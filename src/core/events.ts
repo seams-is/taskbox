@@ -1,10 +1,6 @@
-// The box's one history. Two writers, each with its own folder of one file a day:
-// root's guard writes /opt/taskbox-state/events/, the loop writes <service state>/events/. Each line
-// is one JSON object, written by one write() with O_APPEND, under 4 KB, so lines from one writer never
-// tear. `taskbox events` merges both folders by id, which is a ULID, so the merge is in time order.
-//
-// Every account on the box can read events, so nothing that would harm the box if read goes in one:
-// no key, token, JWT, login URL or code. eventLine refuses text or data shaped like one.
+// Each line is one write() with O_APPEND, under 4 KB, so lines from one writer never tear.
+// Every account on the box can read events, so no key, token, JWT, login URL or code goes in one:
+// eventLine refuses text or data shaped like one.
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Clock } from "../clock.ts";
@@ -14,7 +10,6 @@ import { isObj, plain, readOwnedText, safeParse } from "./rootfile.ts";
 
 export type Writer = "guard" | "loop";
 
-// The closed list of event families per writer. A type is <family>.<word>.
 export const FAMILIES: Record<Writer, readonly string[]> = {
   guard: ["events", "op", "drain", "pause", "resume", "stop", "start", "update", "rollback", "remove", "workspace", "key", "connect", "login", "guard", "check", "settings", "account", "confirm", "takeover", "self-test", "net"],
   loop: ["events", "op", "job", "vm", "image", "selftest", "self-test", "tool", "net", "check"],
@@ -22,42 +17,38 @@ export const FAMILIES: Record<Writer, readonly string[]> = {
 const TYPE = /^([a-z][a-z-]{0,15})\.([a-z][a-z-]{0,23})$/;
 
 export interface Event {
-  id: string; // ev_<ULID>
-  at: string; // ISO 8601, UTC, with milliseconds
+  id: string; // ev_<ULID>, so a merge by id is in time order
+  at: string;
   writer: Writer;
   type: string;
-  op?: string; // op_<ULID>
+  op?: string;
   subject?: string;
   actor: string;
   text: string;
   data?: Record<string, unknown>;
 }
 
-export const LINE_MAX = 4000; // under 4 KB with room for the newline
+export const LINE_MAX = 4000;
 export const TEXT_MAX = 240;
-export const KEEP_MB = 200; // both writers together; each keeps half (keepEvents)
+export const KEEP_MB = 200; // both writers together; each keeps half
 export const READ_FILE_MAX = 64 * 1024 * 1024;
 // A day's events go in parts of at most this many bytes: <day>.jsonl, then <day>.1.jsonl and on, so
 // the cap can take a busy day's older parts and never the one being written.
 export const PART_MAX = 16 * 1024 * 1024;
-// What one reader takes in all, newest first; files past it are named as skipped.
 export const READ_MAX = 256 * 1024 * 1024;
-// Events one actor may write a minute; past it they are counted, and one events.dropped says so.
 export const PER_ACTOR_PER_MINUTE = 60;
 
-// Shapes that are secrets, or carry one, and so never go in an event.
 const SECRET_SHAPES = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bgh[opsu]_[A-Za-z0-9]{20,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // a JWT
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
   /https?:\/\/login\.tailscale\.com\/a\//i,
   /\btskey-[A-Za-z0-9-]{10,}/,
   /[?&](code|token|state)=[A-Za-z0-9._-]{8,}/i,
 ];
 export const looksSecret = (s: string) => SECRET_SHAPES.some((re) => re.test(s));
 
-// Why an event can't be written, or undefined.
 export function eventProblem(e: Event): string | undefined {
   if (!isId("ev", e.id)) return "its id isn't an event id";
   if (typeof e.at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(e.at)) return "its time isn't ISO 8601 in UTC";
@@ -74,7 +65,7 @@ export function eventProblem(e: Event): string | undefined {
   return undefined;
 }
 
-// The line written for an event, or a throw: the caller's bug, never a torn line.
+// A throw is the caller's bug, never a torn line.
 export function eventLine(e: Event): string {
   const why = eventProblem(e);
   if (why) throw new Error(`the event wasn't written: ${why}`);
@@ -89,10 +80,8 @@ export function eventLine(e: Event): string {
   return line;
 }
 
-// id: one made before the write, for a record that names the event before it is written (appendAdmin).
 export type Draft = Omit<Event, "id" | "at" | "writer"> & { at?: number; id?: string };
 
-// A new event from a draft, its id and time from the clock. Text is cut to one printable line.
 export function newEvent(writer: Writer, d: Draft, clock: Pick<Clock, "now">, rand: Rand = realRand, next?: (now: number) => string): Event {
   const now = d.at ?? clock.now();
   const text = d.text.replace(/[^\x20-\x7e]/g, " ").slice(0, TEXT_MAX);
@@ -104,13 +93,9 @@ export function newEvent(writer: Writer, d: Draft, clock: Pick<Clock, "now">, ra
   return e;
 }
 
-// Each file is named by a number taskbox gives it in write order, then the day it was started on:
-// 00000042-2026-11-25.jsonl. The number orders the files; the date is a label for people and decides
-// nothing that removes anything.
-// Only the lasting kinds taskbox names (an op's life, confirm, the guard's own and events.dropped) go
-// in the main files; every other type, progress and refused requests among them, goes in files of its
-// own ("-n"), which the size cap takes first. So an op's end and an approval keep their room whatever
-// a flood of any other type writes. A new lasting kind is named here.
+// 00000042-2026-11-25.jsonl: the number orders the files; the date is a label and removes nothing.
+// Only lasting kinds go in the main files; every other type goes in "-n" files, which the size cap
+// takes first. So an op's end and an approval keep their room whatever a flood of other types writes.
 const SEQ_FILE = /^(\d{8,})-(\d{4}-\d\d-\d\d)(-n)?\.jsonl$/;
 const seqOf = (name: string) => {
   const m = SEQ_FILE.exec(name);
@@ -123,16 +108,13 @@ const byWrite = (a: string, b: string) => seqOf(a)!.seq - seqOf(b)!.seq;
 
 export interface Folder {
   dir: string;
-  owner: number; // the writer's uid
+  owner: number;
   chown?: (path: string, uid: number, gid: number) => void;
-  partMax?: number; // PART_MAX, smaller in tests
+  partMax?: number;
 }
 
-// Appends one event to the newest file, or starts the next file when that one is full or the day
-// has moved on past its label. A clock that went back keeps writing to the newest file, so a clock
-// going back and forth can't make many files. The folder is made when missing, the writer's at 755;
-// a file is made at 644. A link at the file's name is refused (O_NOFOLLOW), and a file that isn't the
-// writer's is never written.
+// A clock that went back keeps writing to the newest file, so a clock going back and forth can't
+// make many files. A link at the file's name is refused, and a file not the writer's is never written.
 export function appendEvent(f: Folder, e: Event): void {
   const line = eventLine(e);
   ensureFolder(f);
@@ -171,7 +153,6 @@ function ensureFolder(f: Folder): void {
   f.chown?.(f.dir, f.owner, 0);
 }
 
-// A reader's view of one writer's folder.
 export interface Source {
   dir: string;
   owner: number;
@@ -181,7 +162,7 @@ export interface Filter {
   until?: number;
   op?: string;
   type?: string; // a family ("drain") or a whole type ("drain.started")
-  limit?: number; // the newest n
+  limit?: number;
 }
 
 function readFile(path: string, owner: number): string | undefined {
@@ -189,7 +170,6 @@ function readFile(path: string, owner: number): string | undefined {
   return f.kind === "ok" ? f.text : undefined;
 }
 
-// Parses one stored line strictly enough that a bad line is skipped and never shown as an event.
 export function parseEvent(line: string, writer: Writer): Event | undefined {
   let v: unknown;
   try {
@@ -204,11 +184,10 @@ export function parseEvent(line: string, writer: Writer): Event | undefined {
 
 export interface EventsRead {
   events: Event[];
-  skipped: string[]; // files that couldn't be read, or past the reader's cap: `taskbox events` says so
+  skipped: string[];
 }
 
-// Both writers' events, merged by id, filtered. Newest files are read first, up to the reader's cap;
-// a file that isn't safe to read, or past the cap, is named in skipped, never passed over unsaid.
+// A file that isn't safe to read, or past the reader's cap, is named in skipped, never passed over unsaid.
 export function readEvents(sources: readonly (Source & { writer: Writer })[], f: Filter = {}, cap: { maxBytes?: number } = {}): EventsRead {
   const out: Event[] = [];
   const skipped: string[] = [];
@@ -271,10 +250,8 @@ export function readEvents(sources: readonly (Source & { writer: Writer })[], f:
   return { events: f.limit !== undefined ? merged.slice(-Math.max(0, f.limit)) : merged, skipped };
 }
 
-// Keeps one writer's folder within maxBytes, removing the files taskbox wrote first. Nothing about
-// it reads the clock, so no clock step, either way, removes an event sooner: a run of fake days only
-// makes small files, which count by their bytes alone. The newest file, the one being written, never
-// goes. The names removed.
+// Nothing here reads the clock, so no clock step removes an event sooner: a run of fake days only
+// makes small files, which count by their bytes alone.
 export function keepEvents(f: Folder, o: { maxBytes?: number } = {}): string[] {
   const maxBytes = o.maxBytes ?? (KEEP_MB / 2) * 1024 * 1024;
   let files: { name: string; size: number }[];
@@ -290,7 +267,6 @@ export function keepEvents(f: Folder, o: { maxBytes?: number } = {}): string[] {
   }
   const gone: string[] = [];
   let total = files.reduce((n, x) => n + x.size, 0);
-  // Never the newest file of either kind; the volume files first, oldest first, then the rest.
   const newest = new Set([files.filter((x) => seqOf(x.name)!.noise).at(-1)?.name, files.filter((x) => !seqOf(x.name)!.noise).at(-1)?.name]);
   const order = [...files.filter((x) => seqOf(x.name)!.noise), ...files.filter((x) => !seqOf(x.name)!.noise)].filter((x) => !newest.has(x.name));
   for (const x of order) {
@@ -312,8 +288,7 @@ function sizeOf(path: string): number {
   }
 }
 
-// Root's private record of which admin did what, by event id: admins.jsonl, root's at 600. Only an
-// admin's `taskbox events` reads it; the event itself says "an admin".
+// Root's at 600: only an admin's `taskbox events` reads it; the event itself says "an admin".
 export function appendAdmin(path: string, e: { id: string; name: string }, chown?: (path: string, uid: number, gid: number) => void): void {
   if (!isId("ev", e.id) || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(e.name)) throw new Error("not an admin's record");
   const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
@@ -328,26 +303,22 @@ export function appendAdmin(path: string, e: { id: string; name: string }, chown
   }
 }
 
-// A writer bound to its folder and clock: what the guard and the loop hold.
 export interface EventLog {
   write(d: Draft): Event;
-  // A refused request whose sender the verifier knows (statement.ts Verified): its actor comes from
-  // the Verified, and it is capped per key or principal, 60 a minute, its first drop written at once.
   // Built from named fields only, so nothing in a request reaches the cap's key.
   refused(d: { type: string; text: string; subject?: string; op?: string; data?: Record<string, unknown> }, by: Verified): Event;
 }
 
-// Only chatty types are limited: progress lines, by actor, and refused requests, which anyone who can
-// write a spool can make many of, by one cap for all. An op's start and end, every state change and every
+// Only progress and refused requests are limited. An op's start and end, every state change and every
 // security-relevant event are always written, so no flood can hide them.
 export const LIMITED = (type: string) => /\.progress$/.test(type);
 export const REFUSED = (type: string) => /\.refused$/.test(type);
-// Refused requests have one window per writer's folder, whoever they name: a name comes from the
-// request, so a cap by name could be passed by changing it.
+// One window per folder, whoever they name: a name comes from the request, so a cap by name could
+// be passed by changing it.
 export const REFUSED_PER_MINUTE = 60;
 export const WINDOWS_MAX = 1000;
-// Known keys and principals have a map of their own, never pushed out by progress: pinned keys and
-// principals are few. Past KNOWN_MAX, a new one shares the folder's refused window.
+// Never pushed out by progress: pinned keys and principals are few. Past KNOWN_MAX, a new one shares
+// the folder's refused window.
 export const KNOWN_MAX = 100;
 type Window = { from: number; n: number; dropped: number; actor: string };
 
@@ -359,7 +330,6 @@ interface Limiter {
   known: Map<string, Window>;
   refused: { from: number; n: number; dropped: number };
 }
-// One limiter per writer's folder in this process, shared by every eventLog on it.
 const limiters = new Map<string, Limiter>();
 
 function refusedSummary(l: Limiter): void {
@@ -379,8 +349,6 @@ function summary(l: Limiter, w: Window): void {
   w.dropped = 0;
 }
 
-// Writes the count of every window whose minute is over (or every window, with all), so a count is
-// never left unsaid: the keeping pass calls this every full pass, and the guard before it exits.
 export function flushEvents(o: { all?: boolean } = {}): void {
   for (const l of limiters.values()) {
     const now = l.clock.now();
@@ -397,8 +365,7 @@ export function flushEvents(o: { all?: boolean } = {}): void {
   }
 }
 
-// On SIGTERM, which is every launchd stop, update and reload of the guard: every count is written,
-// then the process exits, as SIGTERM's own default would. The remover it gives takes the handler off.
+// SIGTERM is every launchd stop, update and reload of the guard, so counts are written then.
 export function installTermFlush(proc: Pick<NodeJS.Process, "on" | "off" | "exit"> = process): () => void {
   const onTerm = () => {
     try {
@@ -411,9 +378,6 @@ export function installTermFlush(proc: Pick<NodeJS.Process, "on" | "off" | "exit
   return () => void proc.off("SIGTERM", onTerm);
 }
 
-// Its ids keep their order within a millisecond. One actor writes at most perActorPerMinute progress
-// events a minute; past it they are counted, and one events.dropped says how many went, when the
-// minute ends (flushEvents), when its window is pushed out, or at the actor's next write after it.
 export function eventLog(writer: Writer, f: Folder, clock: Pick<Clock, "now">, rand: Rand = realRand, o: { perActorPerMinute?: number } = {}): EventLog {
   const key = `${writer} ${resolve(f.dir)}`;
   let l = limiters.get(key);
@@ -433,7 +397,6 @@ export function eventLog(writer: Writer, f: Folder, clock: Pick<Clock, "now">, r
   const lim = l;
   return {
     write(d) {
-      // Every refusal written here is junk, whoever it names: known ones come through refused().
       if (REFUSED(d.type)) return junk(d);
       return windowed(d, d.actor, lim.windows, WINDOWS_MAX);
     },
@@ -458,14 +421,12 @@ export function eventLog(writer: Writer, f: Folder, clock: Pick<Clock, "now">, r
           r.n++;
           return lim.put(d);
         }
-        // The moment the cap is passed is written at once, so a flood is on disk even if the guard
-        // ends before the minute does.
+        // Written at once, so a flood is on disk even if the guard ends before the minute does.
         if (r.dropped++ === 0) lim.put({ type: "events.dropped", actor: "taskbox", text: `More than ${REFUSED_PER_MINUTE} refused requests this minute: the rest are counted, and the count is written when the minute ends.` });
         return newEvent(writer, d, lim.clock, rand);
       }
   }
-  // Progress, by actor; known refusals, by key or principal. Each still capped, so no sender can fill
-  // the disk; a refusal's first dropped line says so at once.
+  // Each still capped, so no sender can fill the disk.
   function windowed(d: Draft, key: string, map: Map<string, Window>, max: number): Event {
     {
       if (!LIMITED(d.type) && !REFUSED(d.type)) return lim.put(d);

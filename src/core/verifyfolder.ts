@@ -1,9 +1,6 @@
-// The one way taskbox hands ssh-keygen -Y verify a pin and a signature: a fresh folder from mkdtemp,
-// owned by whoever runs this (root's when run as root), both files written into it from bytes in
-// memory as new files, and the folder removed after, whatever happens, a partial write included. So
-// ssh-keygen reads only files nobody else could have placed or swapped, whatever folder the caller
-// keeps. readable: the folder at 755 and the files at 644, for ssh-keygen run as nobody (hop.ts);
-// else 700 and 600.
+// A fresh mkdtemp folder, written from bytes in memory and removed after whatever happens, so
+// ssh-keygen reads only files nobody else could have placed or swapped. readable: 755 and 644, for
+// ssh-keygen run as nobody.
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

@@ -1,16 +1,5 @@
-// Long operations. An op is something a person starts that has phases: a drain, an
-// update, a key rotation. Each is one file, ops/<id>.json, written by the one writer that runs it
-// (the guard for root's ops, the loop for its own), at 644 so every account can follow it.
-//
-// The rules every op keeps live here, as pure functions over the records:
-// - one at a time per type and subject: the same parameters attach, others are refused as busy;
-// - box-level exclusion: update, rollback, remove, stop, settings apply and a restarting key rotation
-//   never run together;
-// - past its point of no return an op can't be cancelled, and the refusal names the way back;
-// - on boot, each running op is resumed, failed ("the box restarted") or cancelled, as its type says;
-// - records carry v, and a record an older release wrote is read and resumed;
-// - records are kept 30 days after they end.
-// What each op does in its phases is its own package's.
+// Each op is one file with one writer, at 644 so every account can follow it. One runs at a time per
+// type and subject; past its point of no return an op can't be cancelled.
 import { lstatSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { looksSecret } from "./events.ts";
@@ -26,7 +15,6 @@ export const OP_MAX_BYTES = 64 * 1024;
 const TYPE = /^[a-z][a-z0-9-]{0,31}$/;
 const PHASE = /^[a-z][a-z0-9-]{0,31}$/;
 
-// Ops that never run beside each other on one box, whatever their subject.
 export const BOX_EXCLUSIVE = ["update", "rollback", "remove", "stop", "settings-apply", "key-rotate-runner", "key-rotate-source", "key-rotate-tailscale", "migrate-v3"] as const;
 
 export interface Progress {
@@ -48,22 +36,20 @@ export interface Op {
   endedAt: number | null;
   deadline: number | null;
   cancellable: boolean;
-  pointOfNoReturn: string | null; // the phase from which it can't be cancelled
-  phases: string[]; // the type's phases, in order, so the point of no return can be placed
+  pointOfNoReturn: string | null;
+  phases: string[]; // in order, so the point of no return can be placed
   progress: Progress | null;
   result: Record<string, Json> | null;
-  why?: string; // why it failed or was cancelled
+  why?: string;
   [k: string]: unknown; // fields a newer release added are kept
 }
 
-// What a type says about itself.
 export interface OpType {
   type: string;
   phases: string[];
   pointOfNoReturn?: string;
-  cancellable?: boolean; // false for ops nobody may cancel; true by default
-  exclusive?: boolean; // box-level exclusion: BOX_EXCLUSIVE's types are, whatever this says
-  // What a restart of the box does to a running op of this type, given the phase it was in.
+  cancellable?: boolean;
+  exclusive?: boolean; // BOX_EXCLUSIVE's types are, whatever this says
   onBoot: (op: Op) => "resume" | "fail" | "cancel";
 }
 
@@ -92,8 +78,7 @@ export function opProblem(v: unknown): string | undefined {
   return undefined;
 }
 
-// A record read from its file. An older release's record lacks fields this release added; it is read
-// with their defaults, so it can be resumed.
+// A record missing newer fields is read with their defaults, so it can be resumed.
 export function parseOp(v: unknown): Op | string {
   if (isObj(v) && v.v === 1) {
     v = { deadline: null, cancellable: true, pointOfNoReturn: null, phases: [], progress: null, result: null, ...v };
@@ -110,8 +95,6 @@ const same = (a: unknown, b: unknown) => {
   return x !== undefined && y !== undefined && JSON.stringify(x) === JSON.stringify(y);
 };
 
-// Starts an op, attaches to the running one it repeats, or refuses as busy. The type is a declared
-// one (src/optypes, through opType), never a bare OpType.
 export function begin(running: readonly Op[], t: OpDecl, o: { subject: string; params: Record<string, Json>; actor: string; deadline?: number | null }, now: number, rand: Rand = realRand): Begun {
   if (!isObj(canonical(o.params))) throw new Error("an op's params are an object of JSON values, with no key that reaches a prototype");
   const live = running.filter((r) => r.state === "running");
@@ -154,7 +137,6 @@ export function begin(running: readonly Op[], t: OpDecl, o: { subject: string; p
 
 export const pastNoReturn = (op: Op) => op.pointOfNoReturn !== null && op.phases.indexOf(op.phase) >= op.phases.indexOf(op.pointOfNoReturn);
 
-// The next phase. Phases only move on; an op never goes back to one it left.
 export function toPhase(op: Op, phase: string, progress: Progress | null = null): Op {
   if (op.state !== "running") throw new Error(`${op.id} has ended`);
   const at = op.phases.indexOf(op.phase);
@@ -176,7 +158,6 @@ export function end(op: Op, state: Exclude<OpState, "running">, now: number, o: 
 
 export type Cancelled = { ok: true; op: Op; changed: boolean } | { ok: false; why: string };
 
-// op cancel. wayBack: the line naming the way back once past the point of no return.
 export function cancel(op: Op, now: number, actor: string, wayBack = "It can only finish."): Cancelled {
   if (op.state !== "running") return { ok: true, op, changed: false };
   if (!op.cancellable) return { ok: false, why: `A ${op.type} can't be cancelled. ${wayBack}` };
@@ -184,7 +165,6 @@ export function cancel(op: Op, now: number, actor: string, wayBack = "It can onl
   return { ok: true, op: end(op, "cancelled", now, { why: `cancelled by ${actor}`.slice(0, 240) }), changed: true };
 }
 
-// The writer's folder of records. owner: the writer's uid.
 export interface OpFolder {
   dir: string;
   owner: number;
@@ -192,8 +172,7 @@ export interface OpFolder {
 }
 const FILE = /^(op_[0-9A-HJKMNP-TV-Z]{26})\.json$/;
 
-// A record gets its place in write order the first time it is written: seq, one more than any record
-// there. Retention and listing order go by seq, never by the clock.
+// Retention and listing order go by seq, never by the clock.
 export function writeOp(f: OpFolder, op: Op): void {
   if (!Number.isSafeInteger(op.seq)) {
     const was = readOp(f, op.id);
@@ -215,10 +194,8 @@ export function readOp(f: Pick<OpFolder, "dir" | "owner">, id: string): Read<Op>
 }
 
 const order = (x: Op) => (Number.isSafeInteger(x.seq) ? (x.seq as number) : 0);
-// Newest by write order first; a record with no seq (an older release's) is oldest, then by id.
 const newestFirst = (a: Op, b: Op) => order(b) - order(a) || (a.id < b.id ? 1 : -1);
-// Every record is read: a cut in the folder's own order could hide a running op. keepOps keeps the
-// folder at OPS_KEEP records and OPS_MAX_BYTES, so the read stays small while keeping works.
+// Every record is read: a cut in the folder's own order could hide a running op.
 
 function allOps(f: Pick<OpFolder, "dir" | "owner">): { ops: Op[]; bad: string[] } {
   let names: string[];
@@ -239,8 +216,6 @@ function allOps(f: Pick<OpFolder, "dir" | "owner">): { ops: Op[]; bad: string[] 
   return { ops: ops.sort(newestFirst), bad };
 }
 
-// Every running op, then the newest max other records by write order. One that doesn't read is
-// passed over and named.
 export function listOps(f: Pick<OpFolder, "dir" | "owner">, o: { max?: number } = {}): { ops: Op[]; bad: string[] } {
   const { ops, bad } = allOps(f);
   const running = ops.filter((x) => x.state === "running");
@@ -248,10 +223,8 @@ export function listOps(f: Pick<OpFolder, "dir" | "owner">, o: { max?: number } 
   return { ops: [...running, ...rest].sort(newestFirst), bad };
 }
 
-// Keeps the newest OPS_KEEP ended records by write order, and the folder within maxBytes, removing
-// the records written first. Nothing about it reads the clock, so no clock step, either way, removes a
-// record sooner. Never removed: a running op, or one whose child's job is still loaded (child.ts
-// settles it first). A removed record's child files go with it. The ids removed.
+// Nothing here reads the clock, so no clock step removes a record sooner. Never removed: a running op,
+// or one whose child's job is still loaded.
 export const OPS_KEEP = 1_000;
 export const OPS_MAX_BYTES = 256 * 1024 * 1024;
 const CHILD_FILES = ["reports", "progress", "lease", "log", "plist"];
@@ -291,7 +264,6 @@ export function keepOps(f: OpFolder, o: { maxBytes?: number; keep?: number } = {
   return gone;
 }
 
-// The event an op's change writes (events.ts Draft): op.started, op.progress and so on.
 export function opEvent(before: Op | undefined, after: Op): { type: string; op: string; subject: string; actor: string; text: string } | undefined {
   const base = { op: after.id, subject: after.subject, actor: after.actor };
   if (!before) return { ...base, type: "op.started", text: `${after.type} started.` };

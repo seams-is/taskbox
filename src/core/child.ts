@@ -1,35 +1,12 @@
-// The child runner. Work that takes long (an update, a connect, a key
-// rotation, settings apply) runs as a child of its own, so the pf tick is never held up, and the
-// guard alone writes the op's record and events: one writer for root's state.
-//
-// Each op's child is a launchd job of its own, local.taskbox.op.<id>, which the guard bootstraps:
-// - launchd owns the job's processes, so a reload of the guard never touches the child, and
-//   `launchctl bootout` ends the child and what it started in its process group. No pid is read,
-//   compared or signalled, so nothing taskbox does can reach a process that isn't the job's. A
-//   program that leaves the group (setsid or setpgid) escapes it: macOS has nothing like a cgroup,
-//   and taskbox would rather miss it than signal a process it can't prove is its own. The rules
-//   below keep op children from running such programs;
-// - the child's life is a lock: it holds an exclusive lock on <id>.lease from its first line to its
-//   end. The guard's question "can I take it?" is answered by the kernel, with no ps and no guess;
-// - reports go one way, through the child's own files in root's ops folder: <id>.reports, numbered,
-//   appended, and <id>.progress, the newest progress only. The job's output goes to <id>.log, which
-//   nothing reads as a report. Every guard follows every op the same way (follow), so a guard reloaded
-//   part-way, or a new guard after a restart, carries on where the last one was.
-//
-// Rules for every caller of runChild, so that nothing an agent controls reaches root, and nothing
-// leaves the job's process group (bootout ends the group; a program that calls setsid or setpgid
-// leaves it and outlives bootout, seen in a Tart guest):
-// 1. argv is fixed: taskbox's Bun and one file of the app, nothing more (runChild enforces it). An
-//    op's parameters are read from its record, and are values only: never options, commands, env,
-//    or paths under a folder an agent can write.
-// 2. No git in a folder an agent can write: its .git/config can run code (hooks, fsmonitor,
-//    sshCommand). The job's env turns off git's system and global config and its prompts.
-// 3. No ssh with ControlPersist, no ssh-agent, no gpg-agent, no git credential cache: each daemonizes
-//    and leaves the group. The job's env carries no SSH_AUTH_SOCK.
-// 4. Nothing run with detached, nohup or setsid of its own.
-//
-// A child that must reload a daemon, the guard included, asks launchd to do it through a one-shot
-// LaunchDaemon of launchd's own (oneShot below), as v2's undo already does for tailscaled.
+// Long ops run as their own launchd job, so the pf tick is never held up. No pid is read or signalled:
+// bootout ends the job's process group, and the child's life is a kernel lock on <id>.lease.
+
+// Rules for every caller of runChild, so nothing a guest controls reaches root and nothing leaves the
+// process group (a program that calls setsid or setpgid outlives bootout; macOS has no cgroup):
+// - argv is fixed: taskbox's Bun and one app file. Parameters come from the op's record, values only.
+// - No git in a folder anyone but root can write: its .git/config can run code (hooks, fsmonitor).
+// - No ssh ControlPersist, ssh-agent, gpg-agent or git credential cache: each daemonizes.
+// - Nothing run detached, nohup or setsid.
 import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, renameSync, rmSync, truncateSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { waitSync } from "../clock.ts";
@@ -40,26 +17,23 @@ import { end, listOps, type Op, readOp, opEvent, type OpFolder, type OpType, pas
 import { isObj, plain, readOwnedText, safeParse, writeOwnedText } from "./rootfile.ts";
 import { canonical, type Json } from "./statement.ts";
 
-// A report line: this prefix, then one JSON object.
 export const REPORT = "taskbox-report ";
 export const REPORT_MAX = 4000;
 
 export interface Report {
-  n?: number; // the report's number from its child, from 1, so no report applies twice
+  n?: number; // numbered from 1, so no report applies twice
   phase?: string;
   progress?: Progress;
   event?: { type: string; text: string; data?: Record<string, Json> };
   end?: { state: "succeeded" | "failed" | "cancelled"; why?: string; result?: Record<string, Json> };
 }
 
-// The child's side: the line it prints for a report.
 export function reportLine(r: Report): string {
   const line = `${REPORT}${JSON.stringify(r)}`;
   if (line.length > REPORT_MAX || parseReport(line) === undefined) throw new Error("that report isn't one the guard reads");
   return line;
 }
 
-// The op's files, all in root's ops folder beside its record.
 export const reportsPath = (f: Pick<OpFolder, "dir">, id: string) => join(f.dir, `${id}.reports`);
 export const progressPath = (f: Pick<OpFolder, "dir">, id: string) => join(f.dir, `${id}.progress`);
 export const leasePath = (f: Pick<OpFolder, "dir">, id: string) => join(f.dir, `${id}.lease`);
@@ -74,7 +48,6 @@ export const REPORTS_MAX = 1024 * 1024;
 export const END_ROOM = 8 * 1024;
 export const KEEP_MAX = REPORTS_MAX - END_ROOM;
 export const FULL_WHY = "its reports filled the 1 MB handoff file, so it was stopped there";
-// The exit code a child stops with once its handoff file is full.
 export const FULL_EXIT = 70;
 
 // macOS's O_EXLOCK: open(2) takes an exclusive flock on the file, or fails with EAGAIN beside
@@ -84,7 +57,6 @@ const darwin = () => {
   if (process.platform !== "darwin") throw new Error("an op's lease needs macOS's O_EXLOCK");
 };
 
-// Whether the lease is held by a child now. Free when no file is there or the lock can be taken.
 export function leaseHeld(path: string): boolean {
   darwin();
   let fd: number;
@@ -100,9 +72,7 @@ export function leaseHeld(path: string): boolean {
   return false;
 }
 
-// The child's side: takes the lease, for the child's whole life. The guard's probe holds the lock for
-// an instant, so a busy lock is tried again a few times, 10 ms apart, before it is refused as held
-// by another child.
+// The guard's probe holds the lock for an instant, so a busy lock is tried a few more times.
 export function takeLease(path: string, o: { tries?: number; wait?: () => void } = {}): number {
   darwin();
   const wait = o.wait ?? (() => waitSync(10));
@@ -118,12 +88,8 @@ export function takeLease(path: string, o: { tries?: number; wait?: () => void }
   }
 }
 
-// The child's side. With lease, it takes the op's lease first, so no second reporter can run for one
-// op and restart its numbers. A report with progress alone overwrites <id>.progress. Every other
-// report is numbered once and appended to <id>.reports; a number is never taken back. END_ROOM stays
-// free for the end. A report that would pass KEEP_MAX fills the file: the reporter keeps a failed end
-// in its place and the child exits with FULL_EXIT, so the op fails with a reason. After an end,
-// nothing more is sent.
+// The lease is taken first, so no second reporter can run for one op and restart its numbers.
+// A report that would pass KEEP_MAX is replaced by a failed end, so the op fails with a reason.
 export function reporter(o: { op: string; reports: string; progress: string; lease?: string; exit?: (code: number) => never }) {
   if (o.lease) takeLease(o.lease);
   const exit = o.exit ?? ((c: number) => process.exit(c));
@@ -166,14 +132,12 @@ export function reporter(o: { op: string; reports: string; progress: string; lea
   };
 }
 
-// The reporter a child makes from the environment its job gave it. It takes the lease.
 export const reporterFromEnv = (env: Record<string, string | undefined> = process.env) => {
   const { TASKBOX_OP: op, TASKBOX_OP_REPORTS: reports, TASKBOX_OP_PROGRESS: progress, TASKBOX_OP_LEASE: lease } = env;
   if (!op || !reports || !progress || !lease) throw new Error("this isn't an op's child");
   return reporter({ op, reports, progress, lease });
 };
 
-// The guard's side: a report from one line, strictly, or undefined for any other line.
 export function parseReport(line: string): Report | undefined {
   if (!line.startsWith(REPORT) || line.length > REPORT_MAX) return undefined;
   let v: unknown;
@@ -206,30 +170,28 @@ export interface ChildDeps {
   ops: OpFolder;
   events: EventLog;
   log: (line: string) => void;
-  boot: string; // this boot's uuid (boot.ts bootId), so a later guard can tell a restart
-  types?: readonly OpType[]; // to ask a type what a restart does to its op
-  said?: Set<string>; // what was logged already, so a file that can't be read is said once
+  boot: string;
+  types?: readonly OpType[];
+  said?: Set<string>;
 }
 
-// The one program an op's child may be: taskbox's own Bun, running a file of taskbox's app.
 export const CHILD_BUN = "/opt/taskbox/bin/bun";
 const APP_FILE = /^\/opt\/taskbox\/app\/src\/[a-z0-9/_-]+\.ts$/;
 // How long a new job has to take its lease before a free lease means it never started.
 export const STARTUP_MS = 30_000;
 const LAUNCHCTL_MS = 20_000;
 
-// What the op's record keeps of its child.
 export interface ChildInfo {
   label: string;
   boot: string;
   spawnedAt: number;
-  applied: number; // the number of the last report applied
+  applied: number;
   events: string[];
-  done?: true; // its job has been booted out
-  limitMs?: number; // how long it may run: its op's deadline less its start, measured on mono time
-  monoAt?: number; // monoNow() when its limit started to count; unread at the start, taken on a tick
-  elapsedMs?: number; // mono time it has run, saved about once a minute, for a resume after a restart
-  overrun?: true; // past its limit, but not cancellable: flagged, never ended
+  done?: true;
+  limitMs?: number; // measured on mono time, so no clock step ends it
+  monoAt?: number;
+  elapsedMs?: number;
+  overrun?: true; // past its limit but not cancellable: flagged, never ended
 }
 
 export { monoNow } from "./boot.ts";
@@ -239,12 +201,11 @@ const childOf = (op: Op): ChildInfo | undefined => {
   return c as unknown as ChildInfo;
 };
 
-// Applies one report to the op, writing the record and its events. A report that can't apply (a phase
-// that goes back, an event type its op doesn't allow) is logged and dropped; the op carries on.
-// events: the event types this op's child may write, each a whole type or a family ending in ".".
+// A report that can't apply (a phase that goes back, an event type its op doesn't allow) is
+// dropped and the op carries on. events: whole types, or a family ending in ".".
 export function applyReport(d: Pick<ChildDeps, "sys" | "ops" | "events" | "log">, op: Op, r: Report, events: readonly string[] = []): Op {
   const c = childOf(op);
-  // A numbered report applies once: the next guard may read one the first already took.
+  // The next guard may read a report the first already took.
   if (r.n !== undefined && c && r.n <= c.applied) return op;
   let next = op;
   try {
@@ -307,12 +268,10 @@ ${Object.entries(env)
 `;
 }
 
-// Starts the op's child as a launchd job of its own. Its plist lives in root's ops folder, outside
-// /Library/LaunchDaemons, so a restart never starts it again. The op's record names the job first,
-// then launchd is asked to load it; a job launchd won't take fails its op. The op as written.
+// The plist lives in root's ops folder, outside /Library/LaunchDaemons, so a restart never starts it
+// again. The record names the job before launchd loads it.
 export async function runChild(d: ChildDeps, op: Op, cmd: string, args: string[], o: { events?: readonly string[] } = {}): Promise<Op> {
-  // A refusal ends the op it was asked for, with why, if a record of it is there, so no op is left
-  // running with no child; then it throws to the caller.
+  // So no op is left running with no child.
   const refuse = (why: string): never => {
     if (readOp(d.ops, op.id).kind === "ok") {
       try {
@@ -338,21 +297,16 @@ export async function runChild(d: ChildDeps, op: Op, cmd: string, args: string[]
     TASKBOX_OP_REPORTS: reportsPath(d.ops, op.id),
     TASKBOX_OP_PROGRESS: progressPath(d.ops, op.id),
     TASKBOX_OP_LEASE: leasePath(d.ops, op.id),
-    // Rule 2: no git config but a repo's own, and no prompts.
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
   };
   const w = { owner: d.ops.owner, ...(d.ops.chown ? { chown: d.ops.chown } : {}) };
-  // Its output file is made first, root's at 600: launchd would make it at 644, and what a program
-  // prints may be private.
+  // Made first at 600: launchd would make it 644, and what a program prints may be private.
   writeOwnedText(logPath(d.ops, op.id), "", { ...w, mode: 0o600 });
   writeOwnedText(plistPath(d.ops, op.id), plist(label, cmd, args, env, logPath(d.ops, op.id)), { ...w, mode: 0o644 });
-  // A deadline becomes a length of time from now, on the monotonic clock, so no clock step ends it.
   const limit = op.deadline !== null ? Math.max(0, op.deadline - op.startedAt) : undefined;
   const monoAt = limit !== undefined ? await monoNow(d.sys) : undefined;
-  // The limit is kept even when mono can't be read yet: the first tick that reads it starts the count,
-  // and the "Op deadlines" row warns until then.
   const child: ChildInfo = { label, boot: d.boot, spawnedAt: d.sys.now(), applied: 0, events: [...(o.events ?? [])], ...(limit !== undefined ? { limitMs: limit } : {}), ...(limit !== undefined && monoAt !== undefined ? { monoAt } : {}) };
   let cur: Op = { ...op, child };
   writeOp(d.ops, cur);
@@ -361,13 +315,12 @@ export async function runChild(d: ChildDeps, op: Op, cmd: string, args: string[]
   return cur;
 }
 
-// Boots the op's job out, which ends whatever of it still runs, and removes its plist. Once.
 async function settle(d: Pick<ChildDeps, "sys" | "ops" | "log">, op: Op): Promise<Op> {
   const c = childOf(op);
   if (!c || c.done) return op;
   // The label is made again from the op's id, never taken from the record.
   const r = await d.sys.run("/bin/launchctl", ["bootout", `system/${jobLabel(op.id)}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: -1 }));
-  // 3 and 113: launchd has no such job, which is booted out too.
+  // 3 and 113: launchd has no such job.
   if (r.code !== 0 && r.code !== 3 && r.code !== 113) {
     d.log(`${op.id}: its job couldn't be booted out (launchctl exit ${r.code}); the guard tries again`);
     return op;
@@ -378,15 +331,7 @@ async function settle(d: Pick<ChildDeps, "sys" | "ops" | "log">, op: Op): Promis
   return next;
 }
 
-// Every guard's one path, every tick, for every op with a child, whichever guard started it:
-// - after a restart of the box, a running op fails, "the box restarted", unless its type resumes it;
-// - the reports written since the last one applied are taken from the handoff file, once each, in
-//   number order, then the newest progress;
-// - a running op whose lease is free (and was free for STARTUP_MS since its job started) fails: its
-//   child is gone. The lease is read before the reports, so an end written right before the child
-//   exited still counts;
-// - an op that has ended has its job booted out, once.
-// The ops that ended this pass.
+// The lease is read before the reports, so an end written right before the child exited still counts.
 export async function follow(d: ChildDeps): Promise<Op[]> {
   const ended: Op[] = [];
   for (const op of listOps(d.ops).ops) {
@@ -398,8 +343,7 @@ export async function follow(d: ChildDeps): Promise<Op[]> {
       if (c.boot !== d.boot) {
         const t = d.types?.find((x) => x.type === op.type);
         if (t?.onBoot(op) === "resume") {
-          // Its type carries it on: the new boot is written, and it is followed as any op is. Its
-          // limit goes on from what it had used; the count starts again on this boot's clock.
+          // The limit goes on from what it had used; the count starts again on this boot's clock.
           const { monoAt: _, ...rest } = c;
           const left = c.limitMs !== undefined ? { limitMs: Math.max(0, c.limitMs - (c.elapsedMs ?? 0)), elapsedMs: 0 } : {};
           cur = { ...cur, child: { ...rest, boot: d.boot, ...left } };
@@ -423,9 +367,6 @@ export async function follow(d: ChildDeps): Promise<Op[]> {
   return ended;
 }
 
-// An op past its deadline, by the monotonic clock in this boot: a cancellable op before its point of
-// no return fails and its job is booted out; any other is never ended, only flagged once, with an
-// op.overrun event, for the "Op deadlines" row.
 async function overrun(d: ChildDeps, op: Op): Promise<Op> {
   let c = childOf(op)!;
   const mono = await monoNow(d.sys);
@@ -475,8 +416,7 @@ function takeReports(d: ChildDeps, op: Op): Op {
   return cur;
 }
 
-// The job's output is kept under LOG_MAX: past it, it is cut back to nothing, and says so. launchd
-// writes it with O_APPEND, so its next line goes at the new end.
+// launchd writes the log with O_APPEND, so after a truncate its next line goes at the new end.
 export const LOG_MAX = 1024 * 1024;
 function trimLog(path: string): void {
   try {
@@ -487,10 +427,8 @@ function trimLog(path: string): void {
   } catch {}
 }
 
-// What undo does before it swaps, and the hop's sweep: every running op's job is booted out and its op
-// cancelled with why, then every op job launchd lists that no record names. So no op child of a newer
-// release runs on against an older install. The ops cancelled, and the labels it couldn't end.
-// keep: an op whose own child is the caller (an update or a rollback going back), left running.
+// Also boots out op jobs no record names, so no op child of a newer release runs on against an
+// older install. keep: the op whose child is the caller.
 export async function endOpJobs(d: Pick<ChildDeps, "sys" | "ops" | "events" | "log">, why: string, keep?: string): Promise<{ cancelled: Op[]; missed: string[] }> {
   const missed: string[] = [];
   const cancelled = await stopChildren({ ...d, log: (l) => (missed.push(l), d.log(l)) }, why, keep);
@@ -498,7 +436,6 @@ export async function endOpJobs(d: Pick<ChildDeps, "sys" | "ops" | "events" | "l
   return { cancelled, missed };
 }
 
-// Boots out every op job launchd lists, but those in skip. The labels it couldn't end.
 export async function bootOutListed(sys: Pick<Sys, "run">, skip: ReadonlySet<string> = new Set()): Promise<string[]> {
   const missed: string[] = [];
   const r = await sys.run("/bin/launchctl", ["list"], { timeoutMs: LAUNCHCTL_MS }).catch(() => undefined);
@@ -511,8 +448,6 @@ export async function bootOutListed(sys: Pick<Sys, "run">, skip: ReadonlySet<str
   return missed;
 }
 
-// What remove does first: every running op's job is booted out, which ends its child and what that
-// started, and its op cancelled with why. A job launchd can't boot out is said.
 export async function stopChildren(d: Pick<ChildDeps, "sys" | "ops" | "events" | "log">, why: string, keep?: string): Promise<Op[]> {
   const out: Op[] = [];
   for (const op of listOps(d.ops).ops) {
@@ -526,7 +461,7 @@ export async function stopChildren(d: Pick<ChildDeps, "sys" | "ops" | "events" |
   return out;
 }
 
-// Whether a pid is a live process, by signal 0. EPERM is a live process of another user.
+// EPERM is a live process of another user.
 export const pidAlive = (pid: number): boolean => {
   if (!Number.isSafeInteger(pid) || pid <= 1) return false;
   try {
@@ -537,20 +472,16 @@ export const pidAlive = (pid: number): boolean => {
   }
 };
 
-// The one-shot reload. A LaunchDaemon of launchd's own, RunAtLoad and no KeepAlive, root's, in
-// /Library/LaunchDaemons, whose script reloads one daemon and then removes itself:
-// - its steps run only while the token the asker wrote is there, and the token goes first, so a load
-//   at the next boot only loads the daemon if it isn't, then removes itself;
-// - between the bootout and the bootstrap it waits for the daemon to go, since launchd refuses a
-//   bootstrap while the job is still listed;
-// - it ends by deleting its own plist and booting itself out.
+// A child that reloads a daemon, the guard included, asks launchd to do it through this one-shot.
+// Its steps run only while the asker's token is there, and the token goes first, so a load at the
+// next boot only loads the daemon if it isn't. launchd refuses a bootstrap while the job is listed.
 export interface OneShot {
-  job: string; // the one-shot's own label
-  target: string; // the label to reload
-  plist: string; // the target's plist
-  token: string; // the asker's token file
-  self: string; // the one-shot's plist path
-  waitS: number; // how long to wait for the target to go
+  job: string;
+  target: string;
+  plist: string;
+  token: string;
+  self: string;
+  waitS: number;
 }
 
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -560,7 +491,7 @@ export function oneShotScript(o: OneShot): string {
   if (!LABEL.test(o.job) || !LABEL.test(o.target)) throw new Error("not a launchd label");
   const end = `/bin/rm -f ${q(o.self)}; exec /bin/launchctl bootout system/${o.job}`;
   return [
-    // No token: the asker's run ended, or this is a boot after one. The target is loaded if it isn't.
+    // No token: the asker's run ended, or this is a boot after one.
     `[ -f ${q(o.token)} ] || { /bin/launchctl print system/${o.target} >/dev/null 2>&1 || /bin/launchctl bootstrap system ${q(o.plist)}; ${end}; }`,
     `/bin/rm -f ${q(o.token)}`,
     `/bin/launchctl bootout system/${o.target}`,
@@ -592,7 +523,6 @@ export function oneShotPlist(job: string, script: string): string {
 `;
 }
 
-// The one-shot's label for a daemon: local.taskbox.<name>-reload.
 export const oneShotLabel = (name: string) => {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) throw new Error("not a one-shot's name");
   return `local.taskbox.${name}-reload`;
@@ -602,19 +532,15 @@ export interface OneShotDeps {
   sys: Pick<Sys, "run">;
   chown: (path: string, uid: number, gid: number) => void;
   timeoutMs: number;
-  rootUid?: number; // 0 on the box
+  rootUid?: number;
 }
 
-// The folder a root file goes in must be root's and writable by nobody else, so nothing in it can
-// be swapped for a link between the check and the write.
+// Root's and writable by nobody else, so nothing in it can be swapped for a link between check and write.
 function rootFolder(path: string, rootUid: number): void {
   const st = lstatSync(dirname(path));
   if (!st.isDirectory() || st.uid !== rootUid || (st.mode & 0o022) !== 0) throw new Error(`${dirname(path)} isn't root's alone, so the one-shot isn't written there`);
 }
 
-// Asks launchd to reload o.target through the one-shot: writes the token, boots out a one-shot left
-// from before, writes the one-shot's plist as root's, and bootstraps it. True when launchd took it.
-// Both files are written root's way (rootfile.ts): a new name of their own, no link followed.
 export async function reloadThroughLaunchd(d: OneShotDeps, o: OneShot): Promise<boolean> {
   const root = d.rootUid ?? 0;
   rootFolder(o.token, root);

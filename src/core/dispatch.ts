@@ -1,18 +1,6 @@
-// The agent spool's one reader: each request the agent account leaves there, taken by the guard
-// (passes/requests.ts) and handed to the handler that took its kind (src/handlers/). Kinds:
-// - signed `{ word, action, args }`: the handler for the action checks the args, then names the
-//   subject from them; consumeSigned checks the word against the pinned keys, this box, the clock,
-//   that subject's nonce, the action and the args, and rotates the nonce. The handler is given the
-//   signed statement and never the request's body, so what applies is only what the owner signed.
-// - nonce `{ subject }`: the subject's nonce made when it has none, for a subject that exists.
-// - each unsigned kind a handler takes: its body checked by the handler, then applied by it.
-// Anything else is refused by name. Every request gets one outcome by its id, and an id answered
-// before is never applied again. That id is the asker's to choose, so it makes nothing single-use:
-// an unsigned kind keeps its own single-use state (the connect code's open op, say).
-//
-// Handlers apply what they are given and answer within HANDLER_MS: a long change starts an op
-// (core/child.ts) and returns its id. One that takes longer is answered `timeout` and left running,
-// so a handler must be safe to leave.
+// A signed handler is given the signed statement, never the request's body, so what applies is only
+// what was signed. A request id is the asker's to choose, so it makes nothing single-use: an unsigned
+// kind keeps its own single-use state. A handler past HANDLER_MS is left running, so must be safe to leave.
 import type { ErrorCode } from "../command.ts";
 import { ERROR_CODES } from "../command.ts";
 import type { Config, Paths } from "../config.ts";
@@ -32,7 +20,7 @@ import { HANDLER_MS, isSignedWord, NONCE, SIGNED } from "./word.ts";
 export { HANDLER_MS, NONCE, SIGNED };
 
 const KIND = /^[a-z][a-z-]{0,23}$/;
-// Who sent a request when no key says: the spool's owner, known by its uid.
+// The sender when no key says: the spool's user, known by its uid.
 export const AGENT = () => Verified.principal("agent account");
 
 export type Answer = { ok: true; said: string; op?: string } | { ok: false; said: string; code: ErrorCode; op?: string };
@@ -44,21 +32,21 @@ export interface HandlerCtx {
   state: RootState;
   rootUid: number;
   chown?: WriteRules["chown"];
-  events: EventLog; // root's event log
+  events: EventLog;
   log(line: string): void;
   now: number;
 }
 
 export interface SignedHandler {
-  action: string; // the command's path with a dot, as the statement names it: drain, job.cancel
-  subject(args: Args): string | undefined; // box, rules or a workspace's name; undefined refuses
+  action: string;
+  subject(args: Args): string | undefined;
   check?(args: Args): string | undefined; // checked before the signature, so a refusal uses no nonce
-  exists?(subject: string): boolean; // whether a subject of its own exists, so a nonce may be made
+  exists?(subject: string): boolean; // so a nonce is made only for a subject that exists
   apply(c: HandlerCtx, r: { id: string; statement: Statement; by: Verified }): Promise<Answer>;
 }
 
 export interface UnsignedHandler {
-  kind: string; // the request file's kind: connect-code, poll
+  kind: string;
   check(body: Record<string, unknown>): string | undefined;
   apply(c: HandlerCtx, r: { id: string; body: Record<string, unknown>; by: Verified }): Promise<Answer>;
 }
@@ -68,7 +56,6 @@ export interface Handlers {
   unsigned: readonly UnsignedHandler[];
 }
 
-// Why a set of handlers can't be the registry, or undefined.
 export function handlersProblem(h: Handlers): string | undefined {
   const actions = new Set<string>();
   for (const s of h.signed) {
@@ -86,15 +73,11 @@ export function handlersProblem(h: Handlers): string | undefined {
   return undefined;
 }
 
-// One package's handlers, as its file in src/handlers/ exports them; src/handlers/index.ts lists
-// every file by static import.
 export interface HandlerFile {
   file: string;
   handlers: unknown;
 }
 
-// The handlers of every file, checked: each exports `handlers` with signed or unsigned lists, and
-// together they fit. Throws when one doesn't.
 export function handlersFrom(files: readonly HandlerFile[]): Handlers {
   const signed: SignedHandler[] = [];
   const unsigned: UnsignedHandler[] = [];
@@ -124,16 +107,16 @@ function nonceBody(b: Record<string, unknown>): string | undefined {
   return typeof b.subject === "string" && SUBJECT.test(b.subject) ? undefined : "that isn't a subject taskbox has nonces for";
 }
 
-// Kinds by rank: signed, nonce, the handlers' kinds, then kinds nobody takes, so their askers hear so.
+// Kinds nobody takes still rank, so their askers hear so.
 export const rankOf = (h: Handlers) => (kind: string) => (kind === SIGNED ? 0 : kind === NONCE ? 1 : h.unsigned.some((u) => u.kind === kind) ? 2 : 3);
 
 export interface DispatchDeps {
   ctx: Omit<HandlerCtx, "now">;
   handlers: Handlers;
   verify: VerifyDeps;
-  agent: number; // the spool's owner
+  agent: number;
   installId(): string | undefined;
-  outcomes: string; // the agent spool's outcomes folder
+  outcomes: string;
   boot?: string;
   mono?(): Promise<number | undefined>;
 }
@@ -141,16 +124,13 @@ export interface DispatchDeps {
 const no = (code: ErrorCode, said: string): Answer => ({ ok: false, code, said });
 type Refuse = (code: ErrorCode, said: string, by: Verified, data?: Record<string, unknown>) => Answer;
 
-// A handler that didn't answer within HANDLER_MS.
 export class Late extends Error {
   constructor(readonly what: string) {
     super(`the box's handler for ${what} took over ${HANDLER_MS / 1000} s`);
   }
 }
 
-// One request from the spool, already unlinked: read, checked, applied, and its outcome recorded.
-// f is what drainSpool read, or undefined when it couldn't be opened. The outcome, or undefined when
-// none is due (the name isn't a request's, or its id was answered before).
+// An id answered before is never applied again.
 export async function takeRequest(d: DispatchDeps, name: string, f: SpoolFile | undefined): Promise<Outcome | undefined> {
   const m = REQUEST_NAME.exec(name);
   if (!m) return undefined;
@@ -169,7 +149,7 @@ export async function takeRequest(d: DispatchDeps, name: string, f: SpoolFile | 
   } catch (e) {
     if (e instanceof Late) done = no("timeout", `${e.message[0]!.toUpperCase()}${e.message.slice(1)}, and may still finish. taskbox logs at the box says what it did.`);
     else {
-      // The whole message stays at root: a handler's error may quote a file the agent mustn't read.
+      // The whole message stays at root: a handler's error may quote a file the asker mustn't read.
       d.ctx.log(`the agent spool's ${kind} request ${id} failed: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 300)}`);
       done = no("failed", `The ${kind} request failed on the box. taskbox logs at the box says why (${id}).`);
     }
@@ -235,10 +215,8 @@ async function nonce(d: DispatchDeps, c: HandlerCtx, subject: string, refused: R
   return { ok: true, said: `The nonce for ${subject} is ready.` };
 }
 
-// A handler's answer within HANDLER_MS, checked: one printable line, an op id or none, and a code from
-// the envelope's list, any other code being failed.
 async function timed(c: HandlerCtx, what: string, p: Promise<Answer>): Promise<Answer> {
-  p.catch(() => {}); // a handler left running may still fail; that is logged by its own code
+  p.catch(() => {}); // a handler left running may still fail; its own code logs that
   let cancel = () => {};
   const late = new Promise<"late">((res) => {
     cancel = c.sys.after(HANDLER_MS, () => res("late"));
