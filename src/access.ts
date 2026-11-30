@@ -1,36 +1,27 @@
-// taskbox.json's accounts block: every account taskbox uses, named by its role. This file is pure: no Sys, no files, no commands.
+// taskbox.json's accounts block, each account named by its role.
 import { approverKeyProblem, keyChangeProblem } from "./approver.ts";
 
-// macOS's short-name shape.
 export const USER_NAME = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 
-// Names macOS keeps for itself, or that would make a role mean root.
 // "shared" would make the service's home /Users/Shared, which every user can write.
 const RESERVED = new Set(["root", "daemon", "nobody", "admin", "wheel", "staff", "everyone", "guest", "shared"]);
 
 export const MAX_PEOPLE = 8;
 
-// Workspaces: the pool accounts are <pool>1 to <pool><size>, each in a group of its own by the
-// same name. With no workspaces block, one account, taskbox-ws1.
 export const DEFAULT_POOL = "taskbox-ws";
 export const MAX_POOL = 8;
 export const POOL_USER = `${DEFAULT_POOL}1`;
 
-// The account taskbox makes for its own part, whatever the settings say: the GitHub key broker's.
-// No shell, no home, hidden. A leading "_" keeps it out of every role. NET_USER was network
-// capture's, from an older release: remove deletes it by the record, and retired.ts empties its folder.
+// A leading "_" keeps these out of every role. NET_USER is retired: remove deletes it by the record.
 export const NET_USER = "_taskboxnet";
 export const GH_USER = "_taskboxgh";
 export const SYSTEM_USERS = [GH_USER] as const;
 
-// A Tailscale login: an email, or a name at a provider such as name@github.
 export const TAILNET_LOGIN = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$/;
 
-// The accounts block's keys this release reads. Any other key is passed over, so a box can read a
-// newer release's block during its update, and the install names it before the yes.
+// Any other key is passed over, so a box can read a newer release's block during its update.
 export const ACCOUNT_KEYS = ["service", "agent", "people", "ssh", "workspaces"] as const;
 
-// The keys of an accounts block that this release passes over. The install names them before the yes.
 export function unknownAccountKeys(raw: unknown): string[] {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? Object.keys(raw).filter((k) => !(ACCOUNT_KEYS as readonly string[]).includes(k)) : [];
 }
@@ -38,24 +29,20 @@ export function unknownAccountKeys(raw: unknown): string[] {
 export type Accounts = {
   service: string;
   agent?: string;
-  // The people's account names. A person given as { user, tailnet } has their login in tailnet.
   people: string[];
-  // A person's Tailscale login, by account name: only that login reaches that account by SSH.
+  // Only that login reaches that account by SSH.
   tailnet?: Record<string, string>;
-  // The people who may log in by Tailscale SSH, in check mode. A person gets Screen Sharing, and SSH
-  // only when named here: an account that logs in at the screen is no reason to let agents on the
-  // owner's controller log in as it. Empty by default.
+  // SSH only when named here: an account that logs in at the screen is no reason to let processes
+  // on the controller log in as it.
   ssh?: string[];
   workspaces?: { pool: string; size: number };
 };
 
-// The pool accounts' names, from the settings.
 export function poolNames(a: Pick<Accounts, "workspaces">): string[] {
   const w = a.workspaces ?? { pool: DEFAULT_POOL, size: 1 };
   return Array.from({ length: w.size }, (_, i) => `${w.pool}${i + 1}`);
 }
 
-// Every name the accounts block uses, each with its role.
 export function named(a: Accounts): { name: string; role: "service" | "agent" | "person" }[] {
   const out: { name: string; role: "service" | "agent" | "person" }[] = [{ name: a.service, role: "service" }];
   if (a.agent !== undefined) out.push({ name: a.agent, role: "agent" });
@@ -70,7 +57,6 @@ function nameProblem(field: string, v: unknown): string | undefined {
   return undefined;
 }
 
-// Reads and checks taskbox.json's accounts block. Throws one line naming the field.
 export function validateAccounts(raw: unknown): Accounts {
   const fail = (line: string): never => {
     throw new Error(`taskbox.json: ${line}`);
@@ -127,7 +113,7 @@ export function validateAccounts(raw: unknown): Accounts {
     const o = w as Record<string, unknown>;
     const pool = "pool" in o ? o.pool : DEFAULT_POOL;
     const size = "size" in o ? o.size : 1;
-    // The prefix with its number must still be a short name, so it has room for one digit.
+    // Room for one digit, so the name with its number is still a short name.
     if (typeof pool !== "string" || !/^[A-Za-z_][A-Za-z0-9._-]{0,30}$/.test(pool)) fail("accounts.workspaces.pool is the start of a macOS short name: letters, digits, '.', '_' or '-', at most 31");
     const q = nameProblem("workspaces.pool", pool);
     if (q) fail(q);
@@ -150,8 +136,7 @@ export function validateAccounts(raw: unknown): Accounts {
   return a;
 }
 
-// Old keys. remoteUser and screenSharingUsers stay accepted beside accounts for one release, when
-// they agree with it, since v2.6.x's code reads them during the update to v2.7.0.
+// remoteUser and screenSharingUsers stay accepted when they agree, since older code reads them in an update.
 export function oldKeyProblem(c: Record<string, unknown>): string | undefined {
   const a = c.accounts as Record<string, unknown> | undefined;
   if ("remoteUser" in c) {
@@ -168,8 +153,6 @@ export function oldKeyProblem(c: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-// approverKey turns workspaces on. Workspaces need the agent,
-// whose commands ask for one. Why the settings can't have workspaces, or undefined.
 export function workspacesProblem(c: { approverKey?: unknown; approverKeyChange?: unknown; accounts: Accounts }): string | undefined {
   const key = c.approverKey; // shape, not trust
   if (key === undefined) return c.approverKeyChange === undefined ? undefined : "taskbox.json: approverKeyChange names a new approver key, so approverKey is needed beside it";
@@ -183,8 +166,6 @@ export function workspacesProblem(c: { approverKey?: unknown; approverKeyChange?
   return undefined;
 }
 
-// The pool accounts the box has: the settings' names while it trusts an approver key (approver.ts
-// trustedKey, or the key an update pins after the yes), else none.
 export function poolOf(a: Pick<Accounts, "workspaces">, trusted: string | undefined): string[] {
   return trusted !== undefined ? poolNames(a) : [];
 }

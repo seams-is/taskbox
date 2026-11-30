@@ -1,8 +1,4 @@
-// The UPS row in taskbox check --away (v2.5.0). Under the restart plan accept, a UPS keeps the box and the
-// router up through a short power cut, so a cut doesn't leave the box at the FileVault screen.
-// macOS sees a UPS only over its USB cable, in pmset -g ps; one without the cable can't be seen.
-// The row reads OK when a UPS is seen and the box runs on AC through it, WARN when none is seen
-// under accept (the owner may have one without the cable), and SKIP for other plans.
+// OK when a UPS is seen over its USB cable (pmset -g ps) and the box runs on AC through it, WARN when none is seen under accept, SKIP for other plans.
 import type { Check, CheckContext } from "./checks.ts";
 import { awayOf } from "./config.ts";
 
@@ -10,16 +6,14 @@ type Row = Omit<Check, "name">;
 export const UPS_LIMIT_MS = 10_000;
 
 export interface PowerSource {
-  from: string; // "AC Power", "UPS Power" or "Battery Power"
+  from: string;
   ups?: { name: string; percent?: number; state?: string };
 }
 
 // The device's name comes from its USB descriptor, so it is cut to printable text.
 const clean = (s: string, max: number) => s.replace(/[^\x20-\x7e]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, max);
 
-// pmset -g ps: "Now drawing from 'AC Power'", then one line per battery or UPS, such as
-// " -Example UPS 1500 (id=1234)	100%; charged; 0:00 remaining present: true". The Mac's own battery
-// is InternalBattery; anything else is a UPS.
+// The Mac's own battery is InternalBattery; anything else is a UPS.
 export function parsePowerSource(out: string): PowerSource | undefined {
   const from = /^Now drawing from '([^']{1,40})'/m.exec(out)?.[1];
   if (!from) return undefined;

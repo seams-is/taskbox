@@ -1,9 +1,5 @@
-// taskbox op list, op show and op cancel: the box's long operations (core/ops.ts), root's and the
-// loop's. Anyone reads them: each record is 644, read only when its writer owns it. op cancel is
-// the guard's to apply, as every root op has one writer: the owner's is signed (handlers/op.ts); the
-// service account's comes through the service spool, an admin's (run as root at the box) through
-// root's admin spool; the op's type says who may cancel it and how (src/optypes/). The one watcher
-// (followOp) and the one asker of the guard (askGuard) for every command at the box live here too.
+// Anyone reads ops: each record is 644, read only when its writer owns it. op cancel is the guard's to apply, as every root op has one writer;
+// the op's type says who may cancel it and how (src/optypes/).
 import { declOf } from "./optypes/index.ts";
 import type { BoxCtx, ErrorBody, Outcome } from "./command.ts";
 import { duration, EXIT } from "./command.ts";
@@ -19,8 +15,6 @@ export const WATCH_MS = 2_000;
 const clean = (s: unknown, n = 120) => String(s ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, n);
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
-
-// Both writers' folders: root's, and the loop's in the service account's state.
 function folders(c: Pick<BoxCtx, "root" | "deps" | "own" | "cu">) {
   const out: { dir: string; owner: number; writer: "guard" | "loop" }[] = [{ dir: rootState(c.root).ops, owner: c.deps.rootUid ?? 0, writer: "guard" }];
   if (c.cu !== undefined) out.push({ dir: loopState(c.own.state).ops, owner: c.cu, writer: "loop" });
@@ -63,7 +57,6 @@ export function opLines(o: Op): string[] {
   ];
 }
 
-// How a running op is cancelled, by its type's declaration.
 function cancelLine(o: Op): string {
   const d = declOf(o.type);
   if (!d) return "It can't be cancelled: this release doesn't declare its type.";
@@ -96,7 +89,6 @@ export interface Interrupt {
   hit(): boolean;
   off(): void;
 }
-// Ctrl-C while an op is watched: noted, so the watch ends with 130 and the op goes on.
 type Signals = { on(s: "SIGINT", f: () => void): unknown; off(s: "SIGINT", f: () => void): unknown };
 const realSignals: Signals = { on: (s, f) => process.on(s, f), off: (s, f) => process.off(s, f) };
 export function onInterrupt(proc: Signals = realSignals): Interrupt {
@@ -106,7 +98,6 @@ export function onInterrupt(proc: Signals = realSignals): Interrupt {
   return { hit: () => hit, off: () => proc.off("SIGINT", f) };
 }
 
-// Why the guard can't take a request now, or undefined: its beat is missing or stale in this boot.
 export async function guardDown(c: Pick<BoxCtx, "ops" | "own" | "deps">): Promise<string | undefined> {
   const w = watchPaths(c.own);
   const b = await beatState(c.ops.sys, w.guardBeat, c.deps.rootUid ?? 0, w.record, GUARD_LABEL, c.deps.rootUid ?? 0).catch(() => ({ none: "its beat can't be read", gaveUp: false }));
@@ -114,8 +105,6 @@ export async function guardDown(c: Pick<BoxCtx, "ops" | "own" | "deps">): Promis
   return b.age > STALE_MS ? `its beat is ${Math.round(b.age / 60_000)} minutes old` : undefined;
 }
 
-// One request to the guard from the box, through the service spool or root's admin spool, and its
-// outcome; or the command's failed answer, said.
 export type Asked = { ok: true; outcome: { ok: boolean; said: string; code?: ErrorBody["code"]; op?: string }; id: string } | { ok: false; out: Outcome };
 export async function askGuard(c: BoxCtx, spool: "service" | "admin", kind: string, body: Record<string, unknown>): Promise<Asked> {
   const s = rootState(c.root);
@@ -135,8 +124,6 @@ export async function askGuard(c: BoxCtx, spool: "service" | "admin", kind: stri
   return { ok: true, outcome: r.outcome, id: r.id };
 }
 
-// The one watcher: an op followed to its end, each change of its phase or progress said once.
-// polls: 0 for no limit. again: the command that watches again; undo: the one that cancels it.
 export async function followOp(c: Pick<BoxCtx, "say" | "ops" | "root" | "deps" | "own" | "cu" | "stream">, id: string, o: { polls: number; interrupt: Interrupt; again: string; undo?: string; done?: string }): Promise<{ exit: number; result: Record<string, unknown>; error?: ErrorBody; next?: string }> {
   const tail = `${o.again} watches again${o.undo ? `; ${o.undo} cancels it` : ""}.`;
   let last = "";
@@ -150,11 +137,9 @@ export async function followOp(c: Pick<BoxCtx, "say" | "ops" | "root" | "deps" |
     }
     const what = clean(cur.type, 20);
     const text = clean(cur.progress?.text ?? "");
-    // Each change is said, and with --json also sent at once as its own envelope line.
     const change: string[] = [];
     if (i > 0 && cur.phase !== phase && cur.state === "running") change.push(`Now ${clean(cur.phase, 30)}.`);
     if (text && text !== last) change.push(`${text[0]!.toUpperCase()}${text.slice(1)}.`);
-    // -q leaves the progress lines out of the text; --json still streams them.
     if (!(c as { flags?: { quiet?: unknown } }).flags?.quiet) for (const l of change) c.say(l);
     if (change.length && cur.state === "running") c.stream?.(change, { op: opJson(cur) });
     last = text;
@@ -200,7 +185,6 @@ export async function opShow(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Prom
     }
     return { exit: EXIT.ok, result: { op: opJson(first) } };
   }
-  // -w: every change until it ends. Ctrl-C stops the watching only.
   const limit = typeof c.flags.timeout === "string" ? duration(c.flags.timeout)! : 0;
   const interrupt = o.interrupt ?? onInterrupt();
   try {
@@ -210,8 +194,6 @@ export async function opShow(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Prom
   }
 }
 
-// op cancel at the box: the service account's request in the service spool, an admin's (run as
-// root, as the cli elevates it) in root's admin spool. The guard applies it as the op's type declares.
 export async function opCancel(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const op = findOp(c, id);
@@ -224,8 +206,7 @@ export async function opCancel(c: BoxCtx): Promise<Outcome> {
     c.say(`The ${clean(op.type, 20)} has ended already: ${op.state}.`);
     return { exit: EXIT.ok, changed: false, result: { op: opJson(op) } };
   }
-  // The loop's own ops: the guard never writes in the service's home. One its type marks byLoop the
-  // service account ends here, and the loop stops it at its next step; any other says its way back.
+  // The loop's own ops: the guard never writes in the service's home. One its type marks byLoop is ended here, and the loop stops it at its next step.
   if (op.writer !== "guard") {
     const d = declOf(op.type);
     if (!d?.byLoop || !op.cancellable || pastNoReturn(op) || c.uid !== c.cu) {

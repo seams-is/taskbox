@@ -1,9 +1,5 @@
-// connect github from the controller: the guard's side of its signed connect begin. The statement
-// carries the hash of each App's state (the codes GitHub sends the controller's browser carry the
-// states themselves) and the jobs repo, if one is named. The guard writes the op's record with those
-// hashes (openControllerConnect) and starts the op's child (connectchild.ts) through runChild; the
-// child says in the op's progress what the controller's browser makes, and takes each code from the
-// inbox the connect-code handler fills. Nothing secret comes back to the controller.
+// The guard's side of a signed connect begin. The statement carries the hash of each App's state (the codes
+// GitHub sends the controller's browser carry the states themselves). Nothing secret comes back to the controller.
 import { bootId } from "./core/boot.ts";
 import { CHILD_BUN, runChild } from "./core/child.ts";
 import type { Answer, HandlerCtx } from "./core/dispatch.ts";

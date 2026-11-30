@@ -1,7 +1,5 @@
-// Priority classes. The owner's rules rank waiting
-// jobs. The first rule that matches wins, and a job no rule matches is in the last class, jobs.
-// An event matches only when the source vouches for it: a label comes from the workflow, which a
-// pull request can change in its own copy, so a label alone never matches a rule that names events.
+// Priority classes: the first rule that matches wins, and a job no rule matches is in the last class, jobs.
+// An event matches only when the source vouches for it: a pull request can change a label in its own copy of the workflow.
 import type { ClassRule, LabelMatch } from "./config.ts";
 import type { WaitingItem } from "./source.ts";
 
@@ -11,7 +9,6 @@ function labelMatches(m: LabelMatch, labels: string[]): boolean {
   return labels.some((l) => (m.equals !== undefined && l === m.equals) || (m.startsWith !== undefined && l.startsWith(m.startsWith)) || (m.endsWith !== undefined && l.endsWith(m.endsWith)));
 }
 
-// The item's class: its rank (0 is first) and name. Rules run in order; the last class is rules.length.
 export function classOf(item: WaitingItem, rules: ClassRule[]): { rank: number; name: string } {
   for (const [i, r] of rules.entries()) {
     const ev = r.when.event;
@@ -22,8 +19,6 @@ export function classOf(item: WaitingItem, rules: ClassRule[]): { rank: number; 
   return { rank: rules.length, name: LAST_CLASS };
 }
 
-// The items in the order the box serves them: the best class first, then the oldest, then by key so
-// the order never depends on how the source listed them.
 export function ranked(items: WaitingItem[], rules: ClassRule[]): (WaitingItem & { rank: number; className: string })[] {
   return items
     .map((it) => {

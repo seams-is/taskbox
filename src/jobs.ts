@@ -1,8 +1,4 @@
-// taskbox job list: one record per job the box ran, for all time, newest first. The loop appends a line
-// after each VM is deleted. The file sits in a folder the install makes the service's and readable by every
-// user, so the owner and agents can read it as remote too. Nothing leaves the box.
-// A job controls its own name and the runner's lines, so every text field is cleaned when written
-// and again when shown. Times, numbers and results come from the loop.
+// taskbox job list. Text fields come from the job, so each is cleaned when written and again when shown.
 import { type JobUsage, usageLines, validUsage } from "./usage.ts";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -11,63 +7,54 @@ import type { Config, Paths } from "./config.ts";
 import { clean } from "./progress.ts";
 import type { JobSource, Snapshot } from "./source.ts";
 
-// A wait before a VM started: why (the guard, memory, or a hold before v2.2.0) and for how long.
 export interface Wait {
   why: string;
   minutes: number;
 }
 
-// v2.4.0: when each phase of a VM began, in ms after the slot asked for it. queued is before that,
-// so it is negative; it is there only when the job source said when the job was queued.
+// ms after the slot asked for the VM; queued is before that, so negative.
 export const PHASES = ["queued", "cloned", "guestUp", "sealed", "runnerStarted", "jobStarted", "jobDone", "deleted"] as const;
 export type Phases = Partial<Record<(typeof PHASES)[number], number>>;
 
 export interface JobRecord {
   v: 1;
   kind?: undefined;
-  startedAt: number; // when the VM started
-  jobAt?: number; // when the runner took the job
+  startedAt: number;
+  jobAt?: number;
   endedAt: number;
-  repo: string; // the one repository that may send the box jobs
-  vmKind?: "macos" | "linux"; // v2.1.0 on; a line from before is macOS
-  slot?: number; // v2.2.0 on, with more than one slot: which slot ran it, from 1
-  job?: string; // the runner's "Running job" name, cleaned
+  repo: string;
+  vmKind?: "macos" | "linux";
+  slot?: number;
+  job?: string;
   result: "passed" | "failed" | "cancelled" | "finished" | "stopped" | "no job" | "box failure"; // finished: the runner gave no result
-  why?: string; // the loop's outcome, when it isn't a plain finish
+  why?: string;
   vmDeleted: boolean;
   guard: "ok" | "rules went missing at start" | "not read";
-  cpus?: number; // the VM's size
+  cpus?: number;
   memoryMB?: number;
-  beside?: string[]; // the box's other users logged in when the VM started
-  pressure?: "normal" | "high" | "very high"; // the highest memory pressure seen while it ran
+  beside?: string[];
+  pressure?: "normal" | "high" | "very high";
   waits?: Wait[];
-  // Filled once the box may read the Actions runs of the repo in jobsFrom. Until then, absent.
   workflow?: string;
   trigger?: string;
   run?: string;
   commit?: string;
-  phases?: Phases; // v2.4.0; a line from before has none
-  // v2.4.0: the class of the waiting job the VM was started for, or absent for a VM that waited ready
-  // with no job in mind. GitHub may give the VM another job of the same labels.
+  phases?: Phases;
   className?: string;
-  // v2.5.0: the labels the VM's runner took, label first, and what the job used (usage.ts).
   labels?: string[];
   usage?: JobUsage;
-  // v3: the box's id, the VM it named, and GitHub's job and run, when GitHub tied them (hooks/identity.ts).
   id?: string;
   vm?: string;
   githubJob?: number;
   githubRun?: number;
-  event?: string; // GitHub's word for what started the run
+  event?: string;
   state?: JobState;
   reason?: FailReason;
   stoppedBy?: string;
-  tools?: string; // the tool cache's generation the VM's base carried (tools/), short
+  tools?: string;
 }
 
-// The runner's own word for a job's end, from "Job <name> completed with result: <Result>".
-// The job's name is the job's own text, so only the runner's end-of-job line counts, read from its
-// end: a name that holds the phrase can't speak for the result. The loop keeps the last such line.
+// A job's name is its own text, so only the runner's end-of-job line, read from its end, counts.
 export function runnerResult(line: string): JobRecord["result"] | undefined {
   if (/Running job:/.test(line)) return undefined;
   const r = /\bJob .+ completed with result: (\w+)\s*$/.exec(line)?.[1]?.toLowerCase();
@@ -77,10 +64,9 @@ export function runnerResult(line: string): JobRecord["result"] | undefined {
 export function appendJob(p: Paths, r: JobRecord): void {
   const line = { ...r, job: r.job === undefined ? undefined : clean(r.job).slice(0, 120) };
   appendFileSync(p.jobsFile, `${JSON.stringify(line)}\n`, { mode: 0o644 });
-  chmodSync(p.jobsFile, 0o644); // whatever the service's umask
+  chmodSync(p.jobsFile, 0o644);
 }
 
-// v3's job states and failure reasons.
 export const JOB_STATES = ["queued", "starting", "running", "succeeded", "failed", "stopped", "cancelled"] as const;
 export type JobState = (typeof JOB_STATES)[number];
 export const ENDED: readonly JobState[] = ["succeeded", "failed", "stopped", "cancelled"];
@@ -102,13 +88,10 @@ const V3_FIELDS: Record<string, (v: unknown) => boolean> = {
 
 export const RESULT_WORDS: readonly JobRecord["result"][] = ["passed", "failed", "cancelled", "finished", "stopped", "no job", "box failure"];
 const RESULTS = new Set<string>(RESULT_WORDS);
-// A GitHub repo, as owner/name.
 export const REPO_SHAPE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const GUARDS = new Set(["ok", "rules went missing at start", "not read"]);
 const str = (v: unknown) => v === undefined || typeof v === "string";
 const count = (v: unknown) => v === undefined || (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 1e6);
-// A line counts only when every field has its type and every enum its value.
-// Phases as the loop writes them: known names, whole ms, at most a day; only queued is before 0.
 export function validPhases(v: unknown): v is Phases {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
   return Object.entries(v).every(([k, x]) => (PHASES as readonly string[]).includes(k) && typeof x === "number" && Number.isInteger(x) && Math.abs(x) <= 7 * 86_400_000 && (k === "queued" || x >= 0));
@@ -145,7 +128,6 @@ export function validJob(r: unknown): r is JobRecord {
   );
 }
 
-// The folder and file must be the service's, not links, and writable by the service only; anything else reads as none.
 export function readJobs(p: Paths, serviceUid: number | undefined, maxBytes = 5_000_000): JobRecord[] | undefined {
   if (serviceUid === undefined) return undefined;
   try {
@@ -158,14 +140,13 @@ export function readJobs(p: Paths, serviceUid: number | undefined, maxBytes = 5_
   try {
     fd = openSync(p.jobsFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (e) {
-    // No file yet is no jobs yet. A link, or anything else, isn't shown.
     return (e as NodeJS.ErrnoException).code === "ENOENT" ? [] : undefined;
   }
   try {
     const st = fstatSync(fd);
-    // The service's alone and not a link. A hard link someone else made changes nothing they can read.
+    // A hard link someone else made changes nothing they can read.
     if (!st.isFile() || st.uid !== serviceUid || (st.mode & 0o022) !== 0) return undefined;
-    // The last maxBytes only, read from the end, so a huge file costs its reader nothing more.
+    // Read from the end, so a huge file costs its reader nothing more.
     const len = Math.min(st.size, maxBytes);
     const buf = Buffer.alloc(len);
     readSync(fd, buf, 0, len, st.size - len);
@@ -175,12 +156,10 @@ export function readJobs(p: Paths, serviceUid: number | undefined, maxBytes = 5_
     for (const line of lines) {
       try {
         const r: unknown = JSON.parse(line);
-        // Phases out of their shape go; the line stays.
+        // Fields out of their shape are dropped and the line stays, so a guest that lied can't hide its job.
         if (r && typeof r === "object" && "phases" in r && !validPhases((r as { phases?: unknown }).phases)) delete (r as { phases?: unknown }).phases;
-        // v2.5.0: so do a use record or labels out of their shape: a guest that lied can't hide its job.
         if (r && typeof r === "object" && "usage" in r && !validUsage((r as { usage?: unknown }).usage)) delete (r as { usage?: unknown }).usage;
         if (r && typeof r === "object" && "labels" in r && !validLabels((r as { labels?: unknown }).labels)) delete (r as { labels?: unknown }).labels;
-        // v3: so does an id or a GitHub field out of its shape.
         if (r && typeof r === "object") for (const [k, ok] of Object.entries(V3_FIELDS)) if (k in r && !ok((r as Record<string, unknown>)[k])) delete (r as Record<string, unknown>)[k];
         if (validJob(r)) out.push(r);
       } catch {}
@@ -218,8 +197,6 @@ const WHY: Record<string, string> = {
 };
 const WAIT_WORDS: Record<string, string> = { hold: "a hold", guard: "the guard", memory: "memory" };
 
-// Three lines at most per job: what ran, where it came from, and what went wrong.
-// repoWidth: the repo column's width, the longest repo shown.
 export function jobLines(r: JobRecord, repoWidth = 16): string[] {
   const head = [
     pad(when(r.startedAt), 14),
@@ -257,14 +234,8 @@ export function jobLines(r: JobRecord, repoWidth = 16): string[] {
   return out;
 }
 
-
-
-// ---- v3: jobs with an identity ----
-
-// The box's id for a job: j_ and 8 base32 characters (40 random bits), made when a slot starts a VM.
-// It names the VM, job-<id>, so cleanup and the id agree.
+// j_ plus 8 base32 characters (40 random bits). The VM is job-<id>, so cleanup and the id agree.
 export const JOB_ID = /^j_[0-9abcdefghjkmnpqrstvwxyz]{8}$/;
-// What every job command takes: the box's id, GitHub's job id, or the VM's name.
 export const JOB_REF = /^(j_[0-9abcdefghjkmnpqrstvwxyz]{8}|[1-9][0-9]{0,15}|job-j_[0-9abcdefghjkmnpqrstvwxyz]{8})$/;
 const B32 = "0123456789abcdefghjkmnpqrstvwxyz";
 export function newJobId(bytes: Uint8Array = randomBytes(5)): string {
@@ -276,13 +247,8 @@ export function newJobId(bytes: Uint8Array = randomBytes(5)): string {
 }
 export const vmOfJob = (id: string) => `job-${id}`;
 export const jobOfVm = (vm: string): string | undefined => (vm.startsWith("job-") && JOB_ID.test(vm.slice(4)) ? vm.slice(4) : undefined);
-// The runner's name on GitHub: the prefix, the slot, and the id's 8 characters, in the letters, digits
-// and hyphens runner names have always had. GitHub names the runner on the job it gives, which is how
-// the job is tied to GitHub's ids (hooks/identity.ts).
+// GitHub names the runner on the job it gives, which ties the job to GitHub's ids (hooks/identity.ts).
 export const runnerNameFor = (cfg: Pick<Config, "runnerNamePrefix">, slot: number, vm: string) => `${cfg.runnerNamePrefix}-${slot}-${vm.slice(6)}`;
-
-// A job's state and reason. A v2 line has neither, so its result and the loop's why are mapped when
-// read; its line stays as written.
 export function stateOf(r: Pick<JobRecord, "result" | "why" | "jobAt" | "state" | "reason" | "stoppedBy">): { state: JobState; reason?: FailReason; stoppedBy?: string } {
   if (r.state && ENDED.includes(r.state)) return { state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.stoppedBy ? { stoppedBy: r.stoppedBy } : {}) };
   if (r.why === "ceiling") return { state: "failed", reason: "timed-out" };
@@ -290,16 +256,12 @@ export function stateOf(r: Pick<JobRecord, "result" | "why" | "jobAt" | "state" 
   if (r.result === "passed") return { state: "succeeded" };
   if (r.result === "failed") return { state: "failed" };
   if (r.result === "cancelled") return { state: "cancelled" };
-  // The runner ended after it took a job, with no word on how it went.
   if (r.result === "finished") return { state: "failed", reason: "lost" };
   if (r.result === "box failure") return { state: "failed", reason: r.jobAt === undefined && r.why === "failed" ? "runner" : "vm" };
   return { state: "stopped", stoppedBy: r.why && /^[a-z][a-z-]{0,20}$/.test(r.why) ? `taskbox (${r.why})` : "taskbox" };
 }
 
-// The files beside jobs.jsonl, each the service's: a job on a VM now (live/<id>.json) and a stop asked
-// for (stops/<id>.json), which every user may read, and what the source last saw waiting
-// (queued.json). GitHub's log of an ended job (logs/<id>.log) is job content: the service's and
-// root's alone.
+// logs/ is job content: the service's and root's alone. The rest is readable by every user.
 export const jobsDir = (p: Pick<Paths, "jobsFile">) => dirname(p.jobsFile);
 const liveDir = (p: Pick<Paths, "jobsFile">) => join(jobsDir(p), "live");
 const stopsDir = (p: Pick<Paths, "jobsFile">) => join(jobsDir(p), "stops");
@@ -311,8 +273,6 @@ export const LOGS_KEPT = 200;
 // A queued line older than this is left out: the source has stopped reading.
 export const QUEUED_FRESH_MS = 5 * 60_000;
 
-// A folder made with its mode, or one already there that its owner alone writes and, for a private
-// one, that nobody else reads.
 function folder(dir: string, mode: 0o755 | 0o700): void {
   try {
     const st = lstatSync(dir);
@@ -325,7 +285,6 @@ function folder(dir: string, mode: 0o755 | 0o700): void {
   chmodSync(dir, mode);
 }
 
-// Written whole and renamed into place, at its mode whatever the service's umask.
 function writeWhole(file: string, text: string, mode: 0o644 | 0o600 = 0o644): void {
   folder(dirname(file), mode === 0o600 ? 0o700 : 0o755);
   const tmp = `${file}.new.${process.pid}`;
@@ -334,8 +293,7 @@ function writeWhole(file: string, text: string, mode: 0o644 | 0o600 = 0o644): vo
   renameSync(tmp, file);
 }
 
-// A file a reader trusts: its folder and the file the service's, written by it alone, not a link; for a
-// private one, read by nobody else. undefined when absent or not to be trusted.
+// The folder and the file the service's, written by it alone, not a link; a private one read by nobody else.
 function readOwned(file: string, serviceUid: number | undefined, max: number, priv = false): string | undefined {
   if (serviceUid === undefined) return undefined;
   const others = priv ? 0o077 : 0o022;
@@ -377,7 +335,6 @@ const names = (dir: string): string[] => {
   }
 };
 
-// A job a runner has taken, as the identity hook keeps it until the job's line is written.
 export interface LiveJob {
   v: 1;
   id: string;
@@ -388,13 +345,13 @@ export interface LiveJob {
   className?: string;
   repo: string;
   state: "running";
-  at: number; // when the runner took it
-  job?: string; // the runner's name for the job, cleaned
+  at: number;
+  job?: string;
   githubJob?: number;
   githubRun?: number;
   workflow?: string;
   event?: string;
-  commit?: string; // the run's head commit, for job timings' pushes
+  commit?: string;
 }
 const SHA = /^[0-9a-f]{40}$/;
 export function validLive(v: unknown): v is LiveJob {
@@ -444,9 +401,7 @@ export function readLive(p: Pick<Paths, "jobsFile">, serviceUid: number | undefi
 export function removeLive(p: Pick<Paths, "jobsFile">, id: string): void {
   if (JOB_ID.test(id)) rmSync(join(liveDir(p), `${id}.json`), { force: true });
 }
-// At the loop's start no job runs, so every live file and stop left by a loop that ended goes, and the
-// kept logs get their modes again (700 and 600), whatever an earlier build left. A link or anything
-// but a plain file among them goes.
+// At the loop's start no job runs, so every live file and stop goes.
 export function startJobFiles(p: Pick<Paths, "jobsFile">): void {
   for (const dir of [liveDir(p), stopsDir(p)]) for (const n of names(dir)) rmSync(join(dir, n), { force: true });
   const logs = logsDir(p);
@@ -459,12 +414,9 @@ export function startJobFiles(p: Pick<Paths, "jobsFile">): void {
       else rmSync(f, { recursive: true, force: true });
     }
   } catch {
-    // Not the service's to change: readers refuse such a folder, and writes fail closed.
   }
 }
 
-// A stop asked for: job cancel, or a forced drain. The identity hook reads it at the job's end, so the
-// line records who stopped it.
 export interface StopMark {
   v: 1;
   by: string;
@@ -483,7 +435,6 @@ export function removeStop(p: Pick<Paths, "jobsFile">, id: string): void {
   if (JOB_ID.test(id)) rmSync(join(stopsDir(p), `${id}.json`), { force: true });
 }
 
-// What the job source last saw waiting: GitHub's job id, the labels and when it was queued.
 export interface QueuedJob {
   githubJob: number;
   repo?: string;
@@ -493,14 +444,12 @@ export interface QueuedJob {
 export function writeQueued(p: Pick<Paths, "jobsFile">, at: number, jobs: QueuedJob[]): void {
   writeWhole(queuedFile(p), JSON.stringify({ v: 1, at, jobs: jobs.slice(0, 500) }));
 }
-// Only a read from the last QUEUED_FRESH_MS counts.
 export function readQueued(p: Pick<Paths, "jobsFile">, serviceUid: number | undefined, now: number): QueuedJob[] {
   const v = parse(readOwned(queuedFile(p), serviceUid, 1_000_000)) as { v?: unknown; at?: unknown; jobs?: unknown } | undefined;
   if (!v || v.v !== 1 || !Number.isFinite(v.at) || Math.abs(now - (v.at as number)) > QUEUED_FRESH_MS || !Array.isArray(v.jobs)) return [];
   return v.jobs.filter((j): j is QueuedJob => !!j && typeof j === "object" && ghId(j.githubJob) && (j.repo === undefined || (typeof j.repo === "string" && REPO_SHAPE.test(j.repo))) && validLabels(j.labels) && Number.isFinite(j.queuedAt));
 }
 
-// GitHub's log of an ended job: printable text only, with secrets' usual shapes taken out.
 const SECRETS = [
   /gh[pousr]_[A-Za-z0-9]{20,}/g,
   /github_pat_[A-Za-z0-9_]{20,}/g,
@@ -511,7 +460,6 @@ const SECRETS = [
   /(?<=[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+(?=@)/gi, // a password in a URL
 ];
 export function cleanLog(text: string): string[] {
-  // A private key, from its BEGIN line to its END line, goes whole.
   let inKey = false;
   const lines = text.split(/\r?\n/).map((raw) => {
     const l = clean(raw.replace(/\t/g, "  ").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")).replace(/[^\x20-\x7e]/g, "?").slice(0, 400);
@@ -534,7 +482,6 @@ export function readJobLog(p: Pick<Paths, "jobsFile">, id: string, serviceUid: n
   const text = readOwned(join(logsDir(p), `${id}.log`), serviceUid, LOG_MAX + 100_000, true);
   return text === undefined ? undefined : cleanLog(text);
 }
-// Keeps the logs of the jobs in keep, and removes every other file there. No clock decides it.
 export function keepJobLogs(p: Pick<Paths, "jobsFile">, keep: ReadonlySet<string>): void {
   for (const n of names(logsDir(p))) {
     const id = /^(j_[0-9a-z]{8})\.log$/.exec(n)?.[1];
@@ -542,8 +489,6 @@ export function keepJobLogs(p: Pick<Paths, "jobsFile">, keep: ReadonlySet<string
   }
 }
 
-// One job as every command shows it: a line in jobs.jsonl, a job a runner has now, or one GitHub has
-// queued that no VM has taken.
 export interface JobView {
   id?: string;
   githubJob?: number;
@@ -560,7 +505,7 @@ export interface JobView {
   reason?: FailReason;
   stoppedBy?: string;
   result?: JobRecord["result"];
-  at: number; // when it was queued, or its VM started, or its runner took it
+  at: number;
   jobAt?: number;
   endedAt?: number;
   phases?: Phases;
@@ -578,8 +523,6 @@ export function viewOfRecord(r: JobRecord): JobView {
 export const viewOfLive = ({ v: _v, ...j }: LiveJob): JobView => ({ ...j, jobAt: j.at });
 const viewOfQueued = (q: QueuedJob, repo: string, kind: "macos" | "linux"): JobView => ({ githubJob: q.githubJob, repo: q.repo ?? repo, kind, labels: q.labels, state: "queued", at: q.queuedAt });
 
-// Every job the box knows, newest first. A job both live and in the record is the record's; a queued
-// job a runner has taken is the runner's.
 export function allJobs(p: Pick<Paths, "jobsFile">, serviceUid: number | undefined, repo: string, now: number, kindOf?: (labels: string[]) => "macos" | "linux" | undefined): JobView[] | undefined {
   const records = readJobs(p as Paths, serviceUid);
   if (records === undefined) return undefined;
@@ -590,7 +533,6 @@ export function allJobs(p: Pick<Paths, "jobsFile">, serviceUid: number | undefin
   return [...live.map(viewOfLive), ...queued, ...records.map(viewOfRecord)].sort((a, b) => b.at - a.at);
 }
 
-// The job a word names. Several jobs with one GitHub id are refused: the caller names the box's id.
 export type Found = { job: JobView } | { none: true } | { several: JobView[] };
 export function findJob(all: readonly JobView[], ref: string): Found {
   const hits = JOB_ID.test(ref) ? all.filter((j) => j.id === ref) : ref.startsWith("job-") ? all.filter((j) => j.vm === ref) : /^[1-9][0-9]*$/.test(ref) ? all.filter((j) => j.githubJob === Number(ref)) : [];
@@ -605,7 +547,7 @@ export interface JobFilter {
   size?: string;
   className?: string;
   result?: string;
-  since?: number; // ms, the earliest at
+  since?: number;
 }
 export function filterJobs(all: readonly JobView[], f: JobFilter): JobView[] {
   return all.filter(
@@ -619,7 +561,6 @@ export function filterJobs(all: readonly JobView[], f: JobFilter): JobView[] {
   );
 }
 
-// GitHub's own page for a job, from ids GitHub gave.
 export function githubLink(j: Pick<JobView, "repo" | "githubJob" | "githubRun">): string | undefined {
   if (!REPO_SHAPE.test(j.repo) || !j.githubRun) return undefined;
   return `https://github.com/${j.repo}/actions/runs/${j.githubRun}${j.githubJob ? `/job/${j.githubJob}` : ""}`;
@@ -632,7 +573,6 @@ const secs = (ms: number) => {
 const KIND_NAME = { macos: "macOS", linux: "Linux" } as const;
 export const stateWords = (j: Pick<JobView, "state" | "reason">) => `${j.state}${j.reason ? ` (${j.reason})` : ""}`;
 
-// What each phase took, short: from the record's phases, or how long a live job has gone on.
 function phasesShort(j: JobView, now: number): string {
   if (j.state === "queued") return `queued ${secs(now - j.at)}`;
   if (j.state === "running") return `running ${secs(now - j.at)}`;
@@ -641,7 +581,6 @@ function phasesShort(j: JobView, now: number): string {
   return j.endedAt !== undefined ? `took ${secs(j.endedAt - (j.jobAt ?? j.at))}` : "-";
 }
 
-// One line per job: id, GitHub job, kind and size, state, phases, used.
 export function jobListLine(j: JobView, now: number): string {
   const size = j.size ?? (j.record?.cpus && j.record.memoryMB ? `${j.record.cpus} CPUs ${Math.round(j.record.memoryMB / 1024)} GB` : "");
   const used = j.usage ? `mem ${(j.usage.memPeakMB / 1024).toFixed(1)} GB cpu ${j.usage.cpuPeak.toFixed(1)}` : "-";
@@ -654,7 +593,6 @@ export function jobListScreen(shown: readonly JobView[], total: number, now: num
   return [`taskbox job list: ${shown.length} of ${total}, newest first.${more}`, "", `${pad("ID", 12)}${pad("GITHUB JOB", 13)}${pad("KIND", 20)}${pad("STATE", 20)}${pad("PHASES", 24)}USED`, ...shown.map((j) => jobListLine(j, now))];
 }
 
-// Every field of one job.
 export function jobShowLines(j: JobView, now: number): string[] {
   const link = githubLink(j);
   const what = [j.workflow, j.job].filter((x): x is string => !!x).map((x) => clean(x).slice(0, 60)).join(" / ");
@@ -669,9 +607,7 @@ export function jobShowLines(j: JobView, now: number): string[] {
   ];
 }
 
-// The job cancel API: stops a job's VM on the box. The VM's own slot deletes it and writes the job's
-// line, and the identity hook records who stopped it. Needs no GitHub permission and no network. A
-// stop that fails leaves no mark, so the job's own end is never recorded as a stop.
+// A stop that fails leaves no mark, so the job's own end is never recorded as a stop.
 export interface StopDeps {
   paths: Pick<Paths, "jobsFile">;
   engine: { stop(vm: string, seconds: number): Promise<{ code: number; stderr: string }> };
@@ -685,8 +621,6 @@ export async function stopJob(d: StopDeps, j: Pick<LiveJob, "id" | "vm">, by: st
   return { stopped: false, why: clean(r.stderr).slice(0, 160) || `tart stop answered ${r.code}` };
 }
 
-// The job source, with what it last saw waiting kept for job list's queued lines: GitHub's own job
-// ids only (the GitHub adapter's keys, gh-<id>), from a read that knew the queue.
 export function recordQueued(src: JobSource, p: Pick<Paths, "jobsFile">): JobSource {
   let last = "";
   const read = async (now: number): Promise<Snapshot> => {

@@ -1,8 +1,6 @@
-// The guard: Screen Sharing over Tailscale only. macOS can't bind Screen
-// Sharing to one interface, so pf drops port 5900 on every interface but tailscaled's. A root
-// LaunchDaemon runs `taskbox guard` every minute: it keeps pf on and the anchor loaded, then writes
-// what it found to a root-owned file that the service's loop and taskbox check read. The service can't read pf itself.
-// VMs never reach the box's 5900: Softnet blocks them from the box except for DNS (loop.ts).
+// Screen Sharing over Tailscale only: macOS can't bind it to one interface, so pf drops 5900 on every
+// interface but tailscaled's. The service can't read pf, so root writes what it found to a file.
+// VMs never reach the box's 5900: Softnet blocks them from the box except for DNS.
 import { existsSync, lstatSync } from "node:fs";
 import { type Config, DEFAULT_TUN, GUARD_LABEL, type Installed, LAUNCHCTL_MS, type Paths, readJson, readStateJson, TAILSCALED_LABEL } from "./config.ts";
 import type { Sys } from "./sys.ts";
@@ -24,13 +22,11 @@ import { settleTsRotation } from "./tsbox.ts";
 export const PFCTL = "/sbin/pfctl";
 // A child of the com.apple anchor, which macOS's own /etc/pf.conf evaluates, so no system file changes.
 export const ANCHOR = SCREEN_SHARING_ANCHOR;
-// Tailscale's address ranges: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
 export const TAILSCALE_V4 = "100.64.0.0/10";
 export const TAILSCALE_V6 = "fd7a:115c:a1e0::/48";
 export const SCREEN_SHARING_PORT = 5900;
-// The guard reads its rules back every 2 s, and does a full pass every minute. The record is written
-// on every read, so a VM start can wait for a read made after it. A record older than three full
-// passes counts as no guard.
+// The record is written on every read, so a VM start can wait for a read made after it. A record
+// older than three full passes counts as no guard.
 export const GUARD_TICK_MS = 2_000;
 export const GUARD_FULL_MS = 60_000;
 export const GUARD_FRESH_MS = 3 * 60_000;
@@ -42,7 +38,7 @@ export function tunOf(cfg: Config): string {
 export function anchorRules(tun: string): string {
   if (!/^utun\d{1,3}$/.test(tun)) throw new Error(`not a utun name: ${tun}`);
   return [
-    // The box's own connections to itself, such as taskbox check's probe of 127.0.0.1.
+    // The box's own connections to itself, such as taskbox check's probe.
     `pass in quick on lo0 proto { tcp udp } from any to any port ${SCREEN_SHARING_PORT}`,
     `pass in quick on ${tun} inet proto { tcp udp } from ${TAILSCALE_V4} to any port ${SCREEN_SHARING_PORT}`,
     `pass in quick on ${tun} inet6 proto { tcp udp } from ${TAILSCALE_V6} to any port ${SCREEN_SHARING_PORT}`,
@@ -51,8 +47,7 @@ export function anchorRules(tun: string): string {
   ].join("\n");
 }
 
-// pfctl prints each loaded rule in its own form, one per protocol and family. The anchor holds
-// exactly these, so a rule added by hand, or one missing, counts as not loaded.
+// A rule added by hand, or one missing, counts as not loaded.
 export function expectedLoaded(tun: string): string[] {
   const p = SCREEN_SHARING_PORT;
   return [
@@ -78,29 +73,24 @@ export interface GuardRecord {
   detail: string;
   at: number;
   tun: string;
-  tunUp?: boolean; // the utun exists with a Tailscale address, so Screen Sharing reaches the tailnet
-  missingAt?: number; // the last time a pass found the rules gone, put them back, and dropped Screen Sharing's states
-  missingMono?: number; // the same on the monotonic clock (core/boot.ts), which a VM start compares against
-  missingUnread?: true; // the last loss was found on a pass that couldn't read mono: every VM start refuses until a later pass reads the rules in place
-  // The boot, by kern.bootsessionuuid (which a clock step leaves alone), in which this guard has had
-  // the rules in place. Rules found gone after that went missing; at a boot's first pass they were
-  // never there (v2.1.1). A number is v2's boot seconds, which matches no uuid.
+  tunUp?: boolean;
+  missingAt?: number;
+  missingMono?: number;
+  missingUnread?: true; // every VM start refuses until a later pass reads the rules in place
+  // By kern.bootsessionuuid, which a clock step leaves alone. Rules found gone after this guard had
+  // them in place went missing; at a boot's first pass they were never there. A number matches no uuid.
   inPlaceBoot?: string | number;
-  passes?: string[]; // guard passes left out or failing (core/passes.ts), for the "Guard passes" row
+  passes?: string[];
 }
 
-
-// Whether an address is in Tailscale's ranges, 100.64.0.0/10 or fd7a:115c:a1e0::/48.
 export function inTailnet(host: string): boolean {
   if (/^fd7a:115c:a1e0:/i.test(host)) return true;
   return /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host) && host.split(".").every((o) => Number(o) <= 255);
 }
 
-// The far end of each pf state on Screen Sharing's port that isn't on Tailscale's utun, from
-// `pfctl -s states`, whose lines read "en0 tcp 192.168.1.20:5900 <- 192.168.1.30:51234 ...". A line
-// on the utun is a tailnet session, which stays. So does a floating state ("ALL" or "all") made to
-// one of the utun's own addresses from a tailnet address. The range alone can't say it reached the
-// utun: a LAN that hands out carrier-grade NAT addresses puts the box's en0 in 100.64.0.0/10 too.
+// Lines read "en0 tcp 192.168.1.20:5900 <- 192.168.1.30:51234 ...". A floating state ("ALL") stays
+// only when made to the utun's own address from a tailnet one: the range alone can't say it reached
+// the utun, as a LAN that hands out carrier-grade NAT addresses puts en0 in 100.64.0.0/10 too.
 export function screenSharingPeers(states: string, tun: string, tunAddrs: string[]): string[] {
   const peers = new Set<string>();
   for (const line of states.split("\n")) {
@@ -122,9 +112,7 @@ export function screenSharingPeers(states: string, tun: string, tunAddrs: string
   return [...peers];
 }
 
-// Drops every pf state to or from each host that has a Screen Sharing state off Tailscale, so a
-// connection opened while the rules were gone ends now. Other connections, a VM's included, live.
-// pfctl -k kills states from the first host, and with a second -k from the first to the second.
+// So a connection opened while the rules were gone ends now.
 export async function flushScreenSharing(sys: Sys, tun: string): Promise<string[]> {
   const st = await sys.run(PFCTL, ["-s", "states"], { timeoutMs: 10_000 });
   if (st.code !== 0) return [];
@@ -139,31 +127,28 @@ export async function flushScreenSharing(sys: Sys, tun: string): Promise<string[
   return peers;
 }
 
-// The Tailscale addresses, v4 and v6, in one interface's `ifconfig` output, lowercased.
 export function tunAddresses(ifconfig: string): string[] {
   return [...ifconfig.matchAll(/^\s*inet6? ([0-9a-f.:]+)[%\s]/gim)].map((m) => m[1]!.toLowerCase()).filter(inTailnet);
 }
 
-// The utun's Tailscale IPv4 address, or null.
 export function tunAddress(ifconfig: string): string | null {
   for (const [, ip] of ifconfig.matchAll(/^\s*inet (\d{1,3}(?:\.\d{1,3}){3}) /gm)) if (inTailnet(ip!)) return ip!;
   return null;
 }
 
-// Whether the utun carries a Tailscale address. Without one, pf still drops 5900 everywhere else.
+// Without one, pf still drops 5900 everywhere else.
 export function tunUp(ifconfig: string): boolean {
   return tunAddress(ifconfig) !== null;
 }
 
-// One pass, as root. Each step is read back from pf, never assumed.
+// Each step is read back from pf, never assumed.
 export async function guardOnce(sys: Sys, cfg: Config, last?: GuardRecord): Promise<GuardRecord> {
   const tun = tunOf(cfg);
   const at = sys.now();
   const boot = await bootId(sys);
   const mono = await monoNow(sys);
-  // Whether this guard had the rules in place earlier in this boot. A failed pass in between doesn't
-  // forget it. With the boot unread, any sign of rules in place before counts, so a loss is never
-  // passed over for a clock the box can't read.
+  // With the boot unread, any sign of rules in place before counts, so a loss is never passed over
+  // for a clock the box can't read.
   const hadRules = boot !== undefined ? last?.inPlaceBoot === boot : last?.ok === true || last?.inPlaceBoot !== undefined;
   // A loss's mono time, or its mark that mono was unread, holds only in the boot it was found in.
   const thisBoot = boot === undefined || last?.inPlaceBoot === boot;
@@ -173,17 +158,13 @@ export async function guardOnce(sys: Sys, cfg: Config, last?: GuardRecord): Prom
   if (main.code !== 0) return done(false, "pf's rules could not be read");
   if (!/^anchor "com\.apple\/\*"/m.test(main.stdout)) return done(false, "pf's main rules don't include macOS's com.apple anchors");
   const before = await sys.run(PFCTL, ["-a", ANCHOR, "-s", "rules"], { timeoutMs: 10_000 });
-  // The rules weren't in place, so a connection to 5900 opened in the gap would keep its pf state.
-  // Each time, at any uptime, the time is recorded for the loop and check, before anything below can
-  // fail, and those states go once the rules are back. Rules that were never in place this boot, at
-  // the guard's first start after an install or a restart, didn't go missing: only rules this guard
-  // had in place count. The states go either way.
+  // A connection to 5900 opened in the gap would keep its pf state. The time is recorded before
+  // anything below can fail.
   const wasMissing = before.code !== 0 || !loadedMatches(before.stdout, tun);
   let missingAt = keep.missingAt;
   let missingMono = keep.missingMono;
   let missingUnread = keep.missingUnread;
-  // A pass that can't read mono still marks the loss now, and drops the older mono time, so a VM
-  // start never reads an old one and misses this loss (loop.ts vmStartGuard refuses without it).
+  // Without mono the older mono time is dropped, so a VM start never misses this loss.
   if (wasMissing && hadRules) {
     missingAt = at;
     keep.missingAt = at;
@@ -197,9 +178,7 @@ export async function guardOnce(sys: Sys, cfg: Config, last?: GuardRecord): Prom
       keep.missingUnread = true;
     }
   }
-  // Rules read in place on a later pass clear a loss marked while mono was unread. The loss came
-  // before this pass, so this pass's mono, when read, bounds it: a VM that started before still
-  // counts it. Never on a pass that finds them missing, or can't read them (that returns above).
+  // The loss came before this pass, so this pass's mono bounds it.
   if (!wasMissing && keep.missingUnread) {
     delete keep.missingUnread;
     missingUnread = undefined;
@@ -224,55 +203,41 @@ export async function guardOnce(sys: Sys, cfg: Config, last?: GuardRecord): Prom
   const up = ifc.code === 0 && tunUp(ifc.stdout);
   let detail = `pf drops port ${SCREEN_SHARING_PORT} everywhere but Tailscale's ${tun}`;
   if (!up) {
-    // A Tailscale address on another interface means tailscaled isn't on its fixed utun.
     const all = await sys.run("/sbin/ifconfig", [], { timeoutMs: 10_000 });
     const elsewhere = all.code === 0 && tunAddress(all.stdout) !== null;
     detail = `pf drops port ${SCREEN_SHARING_PORT} everywhere. ${elsewhere ? `Tailscale is on another interface than ${tun}` : `Tailscale isn't up on ${tun}`}, so Screen Sharing reaches nowhere`;
   }
-  // The rules are in place now, read back above.
   return { ...done(true, detail), tunUp: up, ...(missingAt !== undefined ? { missingAt } : {}), ...(missingMono !== undefined ? { missingMono } : {}), ...(missingUnread ? { missingUnread } : {}), ...(boot !== undefined ? { inPlaceBoot: boot } : {}) };
 }
 
-// Whether the rules are in place now: one read of the anchor, cheap enough for every tick.
 export async function rulesInPlace(sys: Sys, tun: string): Promise<boolean> {
   const r = await sys.run(PFCTL, ["-a", ANCHOR, "-s", "rules"], { timeoutMs: 5_000 });
   return r.code === 0 && loadedMatches(r.stdout, tun);
 }
 
-// The guard's life, as root: a full pass now and every minute, and a read every 2 s between them.
-// Rules found gone on a read get a full pass at once, which puts them back and records the time.
-// Everything else is a pass beside the tick (core/passes.ts, src/passes/): the workspaces, the loop's
-// watch, tailscaled's log, tailscaled's watch, and what later packages add. Each runs one at a time
-// and is never awaited, so a slow or failing pass never holds up pf. ws: the workspace pass cli.ts
-// chose by the guard's label. makers: the passes, for tests.
+// Other passes run beside the tick and are never awaited, so a slow or failing pass never holds up pf.
 export async function guardWatch(sys: Sys, cfg: Config, p: Paths, keepGoing: () => boolean = () => true, ws?: () => Promise<unknown>, makers: PassMaker[] = passMakers()): Promise<void> {
-  // Each restart of the loop, in root's own log under /var/log (1 MB, then rotated), beside the
-  // record the next loop logs in its own.
   const log = new Log(p.guardLog, undefined, 1_000_000);
-  // Only the guard under its current label writes root's shared state (labelProblem).
+  // Only the guard under its current label writes root's shared state.
   const writer = labelProblem(process.env.XPC_SERVICE_NAME) === undefined;
   const ctx = { sys, cfg, p, log, writer, ...(ws ? { ws } : {}) };
   const say = (l: string) => log.write(l);
-  // Each pass problem once, as a guard.pass-failed event, by the one writer only.
   const tellPasses = passTeller(writer ? eventLog("guard", { dir: rootStateOf(p).events, owner: 0 }, sys) : undefined);
   const problems = new Map<string, string>();
   const passes = new Passes(makePasses(makers, ctx, say, problems), sys, say, problems);
-  // First, before the rules: after a restart, the pool's processes stop before anything else.
-  // A launchd stop is SIGTERM: the counts are written then too (core/events.ts).
+  // A launchd stop is SIGTERM: the counts are written then too.
   const offTerm = installTermFlush();
   try {
     await watchWith(sys, cfg, p, keepGoing, passes, tellPasses);
   } finally {
     offTerm();
-    // Every event count the limiter holds is written before this guard ends (core/events.ts).
     flushEvents({ all: true });
   }
 }
 
 async function watchWith(sys: Sys, cfg: Config, p: Paths, keepGoing: () => boolean, passes: Passes, tellPasses: (ps: Passes) => void): Promise<void> {
   passes.begin("before");
-  // The record from before a restart of the guard, however old: its boot says whether the rules
-  // were in place earlier in this boot.
+  // However old: its boot says whether the rules were in place earlier in this boot.
   let last = await guardOnce(sys, cfg, readGuard(p, sys.now(), 0, false));
   writeGuard(p, withPasses(last, passes));
   tellPasses(passes);
@@ -287,16 +252,11 @@ async function watchWith(sys: Sys, cfg: Config, p: Paths, keepGoing: () => boole
     } else last = { ...last, at: sys.now() };
     writeGuard(p, withPasses(last, passes));
     tellPasses(passes);
-    // Never awaited: each pass runs one at a time beside the tick (core/passes.ts).
     passes.tick();
   }
 }
 
-// tailscaled's LaunchDaemon on disk but not loaded, for TAILSCALED_DOWN_MS in a row: an undo's reload
-// that died, or a bootstrap that failed every time. The guard loads it, then waits TAILSCALED_RETRY_MS
-// before it tries again, twice as long each time up to 5 minutes, and says each try in its log. The
-// wait covers an install's and an undo's own bootout and bootstrap, a few seconds apart, and the 20 s
-// an undo's reload waits for tailscaled to go.
+// Covers an install's or undo's bootout and bootstrap, and the 20 s an undo's reload waits for tailscaled.
 export const TAILSCALED_DOWN_MS = 30_000;
 export const TAILSCALED_RETRY_MS = 10_000;
 export function tailscaledWatch(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Promise<void> {
@@ -327,17 +287,14 @@ export function tailscaledWatch(sys: Sys, p: Paths, log: Pick<Log, "write">): ()
   };
 }
 
-// The workspace pass with its memory, each finding written to root's log once, when it changes.
-// tailscaled's socket folder is put back first (tssocket.ts): a failure there never stops the pass.
+// A failure putting back tailscaled's socket folder never stops the pass.
 export function workspaceRunner(d: WsDeps, log: Pick<Log, "write">): () => Promise<void> {
   const mem = newWsMemory();
-  // Each workspace step the box takes itself goes in root's event log, as the handlers' do.
   if (!d.events) d = { ...d, events: eventLog("guard", { dir: rootStateOf(d.p).events, owner: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}) }, d.sys) };
   const sock = newSocketMemory();
   let said = "";
   return async () => {
-    // A key rotate tailscale that ended while it held the lock is settled; while one holds it, the
-    // service's entries stay off.
+    // While a key rotation holds the lock, the service's entries stay off.
     const settled = await settleTsRotation({ sys: d.sys, p: d.p, state: rootStateOf(d.p), rootUid: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}), events: d.events!, log: (l) => log.write(`tailscale: ${l}`) }).catch((e: Error) => `the Tailscale rotation couldn't be settled: ${String(e?.message ?? e).slice(0, 120)}`);
     if (settled) log.write(`tailscale: ${settled}`);
     const locked = readLock(lockPath(rootStateOf(d.p).dir), d.rootUid ?? 0, d.sys.now()) !== undefined;
@@ -351,10 +308,8 @@ export function workspaceRunner(d: WsDeps, log: Pick<Log, "write">): () => Promi
   };
 }
 
-// No lease: only a guard under the current label, which launchd gives it as XPC_SERVICE_NAME, runs
-// the workspace pass. A guard under an earlier prefix's label (config.ts previousLabels), or one
-// started by hand, would be a second writer of the workspaces state, so it runs the fence alone,
-// which writes nothing, and keeps Screen Sharing's pf rules as any guard does. A pid file would be no better: a
+// No lease: only a guard under the label launchd gives as XPC_SERVICE_NAME runs the workspace pass.
+// Any other would be a second writer, so it runs the fence alone. A pid file would be no better: a
 // pool account could fork until it held a dead guard's pid.
 export function labelProblem(xpcServiceName: string | undefined): string | undefined {
   if (xpcServiceName === GUARD_LABEL) return undefined;
@@ -362,15 +317,13 @@ export function labelProblem(xpcServiceName: string | undefined): string | undef
   return `the guard writes workspaces only as ${GUARD_LABEL}, and this one ${was ? `runs as ${was}` : "wasn't started by launchd"}, so it keeps Screen Sharing's rules only: two guards would be two writers`;
 }
 
-// The fence alone, with its memory, for a guard under the wrong label.
 export function fenceRunner(d: WsDeps): () => Promise<void> {
   const mem = newWsMemory();
   return async () => void (await fencePass(d, mem));
 }
 
-// v2.5.1: an update run by an older release's code lays the install out the old way (vm.ts settle).
-// This guard runs the new code as root, so each pass settles it, until it has, once no VM is starting.
-// Only the install the guard started with: an undo puts back an older one, which keeps its layout.
+// An update run by an older release's code lays the install out the old way. This guard runs the
+// new code as root, so it settles it. Only the install the guard started with: an undo keeps its layout.
 export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Promise<void> {
   const commit = () => {
     try {
@@ -399,13 +352,10 @@ export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Prom
   };
 }
 
-// Writes each pass problem once, as a guard.pass-failed event, however many ticks it lasts. With no
-// event log (a guard that isn't the one writer), it writes nothing.
 export function passTeller(events: EventLog | undefined): (ps: Passes) => void {
   const told = new Set<string>();
   return (ps) => {
     const now = ps.problemsByPass();
-    // A pass that works again may be told again when it next fails.
     for (const name of [...told]) if (!now.has(name)) told.delete(name);
     for (const [name, why] of now) {
       if (told.has(name)) continue;
@@ -417,21 +367,18 @@ export function passTeller(events: EventLog | undefined): (ps: Passes) => void {
   };
 }
 
-// The record with the passes' problems now, or without the field when there are none.
 function withPasses(r: GuardRecord, passes: Passes): GuardRecord {
   const { passes: _, ...rest } = r;
   const now = passes.problems();
   return now.length ? { ...rest, passes: now.map((l) => l.replace(/[^\x20-\x7e]/g, " ").slice(0, 200)).slice(0, 20) } : rest;
 }
 
-// Through root's safe writer: /var/run is group-writable on macOS, so the new name is made with
-// O_EXCL and no link followed (core/rootfile.ts).
+// /var/run is group-writable on macOS, so the new name is made with O_EXCL and no link followed.
 export function writeGuard(p: Paths, r: GuardRecord): void {
   writeOwnedText(p.guardState, JSON.stringify(r), { mode: 0o644 });
 }
 
-// What the guard last found, for anyone. Only a fresh, root-owned record that only root can change
-// counts: anything else is the guard not running.
+// Only a fresh record that only root can change counts: anything else is the guard not running.
 export function readGuard(p: Paths, now: number, rootUid = 0, fresh = true): GuardRecord | undefined {
   try {
     const st = lstatSync(p.guardState);

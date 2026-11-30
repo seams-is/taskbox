@@ -1,8 +1,5 @@
-// The first install's trust, checked at the box's own screen (spec 4.8.6): the install keeps the
-// fingerprints of the release keys it pins in root's trust.json, and until an admin at the box's
-// screen has typed yes to each (taskbox confirm), the box takes no update and starts no workspace.
-// CI runs meanwhile. Nothing is pinned from the controller's word alone: the approver key's own yes
-// is the approver offer's (approverkeys.ts), at the same screen.
+// Until an admin at the box's own screen confirms the release keys the install pinned, the box takes
+// no update and starts no workspace. Nothing is pinned from the controller's word alone.
 import { join } from "node:path";
 import type { Check, CheckContext } from "./checks.ts";
 import { rootStateOf } from "./core/paths.ts";
@@ -31,8 +28,7 @@ export const writeTrust = (p: { installId: string }, t: Trust, w: Pick<WriteRule
 
 export const TRUST_WAITS = "the release keys wait for an admin's yes at the box's screen: taskbox confirm there";
 
-// Why the box waits on its first trust, or undefined. No record (a box from before this, or a guest
-// test) waits on nothing; a record that can't be read waits, so a broken file never opens the box.
+// No record waits on nothing. A record that can't be read waits, so a broken file never opens the box.
 export function trustWaiting(p: { installId: string }, rootUid = 0): string | undefined {
   const r = readTrust(p, rootUid);
   if (r.kind === "missing") return undefined;
@@ -45,5 +41,4 @@ export async function trustRow(c: CheckContext): Promise<Omit<Check, "name">> {
   return why ? { status: "FAIL", detail: `No updates and no workspaces yet: ${why}` } : { status: "OK", detail: "an admin checked the release keys at the box's screen, or none wait" };
 }
 
-// After "Loop clock" (2117).
 export const TRUST_ROWS: Row[] = [{ name: "Release keys checked", fn: trustRow, order: 2118, in: ["check", "away"] }];

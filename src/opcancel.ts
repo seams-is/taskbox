@@ -1,7 +1,5 @@
-// op cancel, as the guard applies it, whoever asks: signed from the controller, the service account from its
-// spool, an admin at the box from root's admin spool. The op's type says who may start it, and so who
-// may cancel it, and how (src/optypes/). One the type can't cancel, or past its point of no return,
-// is refused with the way back.
+// op cancel, as the guard applies it, whoever asks: signed from the controller, the service account from its spool, an admin at the box
+// from root's admin spool. The op's type says who may cancel it and how (src/optypes/); one it can't cancel, or past its point of no return, is refused.
 import type { Answer, HandlerCtx } from "./core/dispatch.ts";
 import { isId } from "./core/ids.ts";
 import { cancel, opEvent, pastNoReturn, readOp, writeOp } from "./core/ops.ts";
@@ -10,7 +8,6 @@ import type { OpDecl, Starter } from "./optypes/decl.ts";
 import { opDecls } from "./optypes/index.ts";
 
 export const opIdOf = (a: Args | Record<string, unknown>): string | undefined => (Array.isArray(a.words) && a.words.length === 1 && isId("op", a.words[0]) ? (a.words[0] as string) : undefined);
-// The body an op-cancel request carries: its op id, and for an admin the admin's name.
 export function cancelProblem(a: Record<string, unknown>, admin = false): string | undefined {
   const keys = Object.keys(a).sort().join(",");
   if (keys !== (admin ? "admin,words" : "words") || !opIdOf(a)) return "op cancel takes one op id";
@@ -36,8 +33,6 @@ export async function cancelOp(c: HandlerCtx, id: string, role: Starter, actor: 
   return { ...a, op: id };
 }
 
-// The cancel a type with a child uses: the guard ends the op as cancelled, and the ops pass then
-// boots out its child (core/child.ts follow).
 export async function endAsCancelled(c: HandlerCtx, op: { id: string; type: string }, actor: string): Promise<Answer> {
   const ops = { dir: c.state.ops, owner: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) };
   const r = readOp(ops, op.id);

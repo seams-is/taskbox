@@ -1,6 +1,4 @@
-// What the release trials said (trial.ts), from the loop's event log: the newest selftest.* event of
-// a release trial for that version decides. A trial that didn't run says nothing. The guard reads it
-// before an auto-update to a trial release (update/auto.ts); the loop, before it starts one.
+// What the release trials said (trial.ts), from the loop's event log: the newest selftest.* event of a release trial for that version decides. A trial that didn't run says nothing.
 import { readEvents } from "./core/events.ts";
 
 export type TrialSays = "passed" | "failed" | "none";

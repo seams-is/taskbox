@@ -1,8 +1,6 @@
-// An op the service account asks for at the box and the loop runs: selftest run and image pull, as
-// tools/refresh.ts does for tool refresh. The command writes the op's record and a small ask file
-// beside it in the loop's ops folder (ask-<name>.json, which listOps never reads as an op); the loop
-// reads the ask when a slot is free, runs it with each phase on the op, and removes the ask. The op
-// is cancelled by ending its record (op cancel, byLoop), which the loop reads before each step.
+// An op the service account asks for at the box and the loop runs: selftest run and image pull. The command writes the op's record and
+// an ask file beside it (ask-<name>.json, which listOps never reads as an op); the loop reads the ask when a slot is free, runs it with
+// each phase on the op, and removes the ask. The op is cancelled by ending its record (op cancel, byLoop), read before each step.
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Json } from "./core/statement.ts";
@@ -22,7 +20,6 @@ export const askPath = (f: Pick<OpFolder, "dir">, name: string) => {
   return join(f.dir, `ask-${name}.json`);
 };
 
-// The ask, read without following a link, owned by the loop's account. undefined when there is none.
 export function readAsk(f: Pick<OpFolder, "dir" | "owner">, name: string): LoopAsk | undefined {
   let fd: number;
   try {
@@ -46,7 +43,6 @@ export function readAsk(f: Pick<OpFolder, "dir" | "owner">, name: string): LoopA
 
 export const dropAsk = (f: Pick<OpFolder, "dir">, name: string) => rmSync(askPath(f, name), { force: true });
 
-// The command's side: start the op, or attach to the one running with the same params.
 export function askLoop(f: OpFolder, type: string, name: string, params: Record<string, Json>, now: number, actor = "service"): { op: Op; attached: boolean } | { busy: string } {
   mkdirSync(f.dir, { recursive: true, mode: 0o755 });
   const b = begin(listOps(f).ops, opType(type), { subject: name, params, actor }, now);
@@ -56,7 +52,6 @@ export function askLoop(f: OpFolder, type: string, name: string, params: Record<
   return { op: b.op, attached: b.kind === "attach" };
 }
 
-// The loop's side: the asked op's steps, or undefined when it ended meanwhile (the ask goes then).
 export interface AskSteps {
   op: Op;
   phase(p: string, text?: string): void;
@@ -80,7 +75,6 @@ export function takeAsk(f: Pick<OpFolder, "dir" | "owner">, name: string, now: (
     return cur.kind === "ok" && cur.value.state === "running";
   };
   const put = (next: Op) => {
-    // A cancel wins: the record is read again before each write.
     if (!live()) return;
     op = next;
     writeOp(f, op);
@@ -109,8 +103,6 @@ export function takeAsk(f: Pick<OpFolder, "dir" | "owner">, name: string, now: (
   };
 }
 
-// The command's watch of an asked op: each new phase or progress line once, until it ends or the
-// --timeout runs out (exit 3; the op carries on). With --detach, the id at once.
 export async function watchAsk(c: { say(l: string): void; sys: { now(): number; sleep(ms: number): Promise<void> } }, f: Pick<OpFolder, "dir" | "owner">, id: string, what: string, limitMs: number): Promise<{ exit: number; op?: Op }> {
   const until = limitMs ? c.sys.now() + limitMs : Infinity;
   let shown = "";

@@ -1,7 +1,5 @@
-// v2.5.0 away-ready check rows. Each is its own function, run by
-// `taskbox check` (CHECK_EXTRA) and by `taskbox check --away`, never before a VM. Every row says what to do
-// and where: at the box, from away, or nothing. Rows that need ci or root show, for anyone else, the
-// loop's last recorded result, and never name a user.
+// Away-ready check rows, run by `taskbox check` (CHECK_EXTRA) and `taskbox check --away`, never before a VM.
+// Rows that need ci or root show, for anyone else, the loop's last recorded result, and never name a user.
 import { lstatSync, readFileSync } from "node:fs";
 import { beatState } from "./beat.ts";
 import { bootId, monoNow } from "./core/boot.ts";
@@ -28,8 +26,7 @@ const ago = (ms: number) => {
   return m < 2 ? "a minute ago" : m < 120 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 };
 
-// The App's key, its installation and the clock, by one read-only call, as ci or root. For anyone
-// else, who can't read the key, the loop's last recorded runner request and its age.
+// Anyone else, who can't read the key, gets the loop's last recorded runner request and its age.
 export async function githubRow(c: CheckContext, gh?: GitHub): Promise<Row> {
   const mayReadKey = c.uid === 0 || (c.serviceUid !== undefined && c.uid === c.serviceUid);
   if (!mayReadKey) {
@@ -60,7 +57,6 @@ export async function githubRow(c: CheckContext, gh?: GitHub): Promise<Row> {
   }
 }
 
-// Every slot's heartbeat, from the loop's state.
 export async function heartbeatRow(c: CheckContext): Promise<Row> {
   const loop = readLoop(c.paths.loopState);
   const running = Object.entries(loop.slots ?? {}).filter(([n]) => Number(n) <= (loop.slotCount ?? 1)).map(([, s]) => s);
@@ -72,9 +68,7 @@ export async function heartbeatRow(c: CheckContext): Promise<Row> {
   return ok(`${beats === 1 ? "the loop's beat" : `every slot's beat (${beats})`} is within its deadline; the oldest is from ${ago(c.sys.now() - oldest)}`);
 }
 
-// macOS installing its own updates restarts the box to the FileVault screen. The managed file (a
-// profile) wins over the box's own setting; a key that isn't set reads as on, as macOS's default can be.
-// managed: the value came from a profile, which the install's write under /Library/Preferences can't change.
+// macOS installing its own updates restarts the box to the FileVault screen. A profile's managed file wins over the box's setting.
 const SU = "com.apple.SoftwareUpdate";
 async function suKey(c: CheckContext, key: string): Promise<{ on: boolean; managed: boolean } | undefined> {
   for (const managed of [true, false]) {
@@ -89,15 +83,13 @@ export async function macosUpdatesRow(c: CheckContext): Promise<Row> {
   const macos = await suKey(c, "AutomaticallyInstallMacOSUpdates");
   const responses = (await suKey(c, "CriticalUpdateInstall"))?.on !== false || (await suKey(c, "ConfigDataInstall"))?.on !== false;
   const plan = awayOf(c.cfg).restartPlan;
-  // With a plan that gets past the FileVault screen, a restart for an update comes back by itself.
   if (macos?.on !== false && (plan === "kvm" || plan === "filevault-off")) return ok("macOS may install its own updates; the restart plan brings the box back");
   if (macos === undefined) return fail(`macOS may install its own updates and restart the box, since it isn't set. ${UPDATE_FIX}`);
   if (macos.on) return fail(macos.managed ? PROFILE_FIX : `macOS installs its own updates, which restarts the box to the FileVault screen. ${UPDATE_FIX}`);
   return ok(`macOS doesn't install its own updates${responses ? '; security responses can still restart it ("Install Security Responses and system files")' : ""}`);
 }
 
-// Restart after power loss: on a desktop Mac, pmset's autorestart. With FileVault on, it brings the
-// box only to the unlock screen, unless the restart plan gets past it.
+// Restart after power loss: pmset's autorestart. With FileVault on, it brings the box only to the unlock screen.
 export async function powerRestartRow(c: CheckContext): Promise<Row> {
   const r = await c.sys.run("/usr/bin/pmset", ["-g"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
   const v = /^\s*autorestart\s+(\d)/m.exec(r.stdout)?.[1];
@@ -108,7 +100,6 @@ export async function powerRestartRow(c: CheckContext): Promise<Row> {
   return ok(plan === "kvm" || plan === "filevault-off" ? "it starts up again after a power cut" : "it starts up again after a power cut, as far as the FileVault screen");
 }
 
-// The restart plan, set in taskbox.json in the settings repo, then taskbox update.
 export const PLAN_STEP = "Set away.restartPlan in taskbox.json in your settings repo, in a PR. Then, as your admin user, type taskbox update";
 export async function restartPlanRow(c: CheckContext): Promise<Row> {
   const plan = awayOf(c.cfg).restartPlan;
@@ -123,8 +114,6 @@ export async function restartPlanRow(c: CheckContext): Promise<Row> {
   return ok(`FileVault is off, as the restart plan in taskbox.json chooses, and ${c.paths.service} logs in by itself after a restart`);
 }
 
-// In taskbox check (CHECK_EXTRA) and taskbox check --away. The restart plan is in taskbox check --away only: a box
-// nobody leaves needs none.
 export const AWAY_ROWS: [string, (c: CheckContext) => Promise<Row>][] = [
   ["GitHub", (c) => githubRow(c)],
   ["Loop heartbeat", heartbeatRow],
@@ -132,12 +121,8 @@ export const AWAY_ROWS: [string, (c: CheckContext) => Promise<Row>][] = [
   ["Restart after power loss", powerRestartRow],
 ];
 
-// v3's rows for leaving: the guard's beat and the key broker's, lasting changes waiting at the box,
-// the tailnet name, the power-loss history and the IP-KVM.
 
-// One beat row: the beat's age, or why there is none, and who acts. guardwatch restarts a beat that
-// stands still, or a process that never beats, up to its hourly limit; past it, or with no beat
-// to judge, someone at the box does.
+// guardwatch restarts a stalled or never-beating process up to its hourly limit; past it, someone at the box does.
 const AT_BOX_UPDATE = "At the box: as your admin user, type taskbox update";
 async function beatRow(c: CheckContext, what: string, label: string, file: string, owner: number | undefined, plistMissing?: string): Promise<Row> {
   const w = watchPaths(c.paths);
@@ -159,7 +144,6 @@ export async function brokerBeatRow(c: CheckContext): Promise<Row> {
   return beatRow(c, "the key broker", BROKER_LABEL, w.brokerBeat, Number(r.stdout.trim()));
 }
 
-// Lasting changes waiting for confirm at the box, which lapse after 24 hours.
 export async function confirmRow(c: CheckContext): Promise<Row> {
   const r = readPending(rootStateOf(c.paths).pending, c.rootUid ?? 0);
   if (r.kind === "missing") return ok("no lasting change waits for confirm");
@@ -190,16 +174,13 @@ export async function tailnetRow(c: CheckContext): Promise<Row> {
   if (st.BackendState !== "Running") return skip("the box's Tailscale isn't running. The Tailscale line says what to do");
   const name = word(st.Self?.DNSName);
   const tailnet = word(st.CurrentTailnet?.Name);
-  // The name its settings give it (runnerNamePrefix): the controller and the hold variable use it.
   const want = String(c.cfg.runnerNamePrefix ?? "").toLowerCase();
   if (!name) return fail(`the box has no name in its tailnet, so the controller can't reach it as ${want}. At the box: as your admin user, type taskbox update`);
   if (name.split(".")[0]!.toLowerCase() !== want) return fail(`the box is ${name.split(".")[0]} in its tailnet, but its settings name it ${want}, so the controller looks for the wrong name. ${UPDATE_FIX}`);
   return ok(`the box is ${name}${tailnet ? `, in the tailnet ${tailnet}` : ""}`);
 }
 
-// macOS's power log: each shutdown's cause. 5 is a shutdown asked for, 3 a held power button; 0 and
-// the negative causes are a power cut or a crash. The last 30 days' unexpected ones are listed, as a
-// warning: the box came back, and the UPS row says whether a cable is in.
+// 5 is a shutdown asked for, 3 a held power button; 0 and the negative causes are a power cut or a crash. The last 30 days' unexpected ones are a warning.
 export const POWER_DAYS = 30;
 export function powerLosses(log: string, now: number): number[] {
   const out: number[] = [];
@@ -220,9 +201,6 @@ export async function powerHistoryRow(c: CheckContext): Promise<Row> {
   return { status: "WARN", detail: `${lost.length} unexpected ${lost.length === 1 ? "shutdown" : "shutdowns"} in the last ${POWER_DAYS} days (${days.join(", ")}): a power cut or a crash. Worth a look before leaving: the UPS line says whether one is connected` };
 }
 
-// The IP-KVM a kvm restart plan names: online in the box's own tailnet view, with its tag. That the
-// tailnet policy lets only the owner reach it is for the owner to check in the admin console, with
-// what taskbox policy show prints.
 export async function kvmRow(c: CheckContext): Promise<Row> {
   const a = awayOf(c.cfg);
   if (a.restartPlan !== "kvm") return skip("the restart plan uses no KVM");
@@ -244,7 +222,6 @@ const isFile = (p: string) => {
   }
 };
 
-// The job source's failed reads in a row, as the loop counts them (sourcefail.ts).
 export async function sourceRow(c: CheckContext): Promise<Row> {
   if (sourceOf(c.cfg).type === "none") return skip("the job source is none, so the box follows the jobs its own VMs take");
   const loop = readLoop(c.paths.loopState);

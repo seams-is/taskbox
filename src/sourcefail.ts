@@ -1,7 +1,5 @@
-// The job source's failed reads in a row, counted once per read however many slots ask. At
-// away.sourceFailures in a row, status says the box is choosing without the source, check --away's
-// "Job source" row fails, and job.source-failing is written once; a read that sees the queue clears
-// it. The box keeps running jobs on the no-source rules. Kept in the loop's state.
+// The job source's failed reads in a row, counted once per read however many slots ask. At away.sourceFailures in a row, status says the box is choosing
+// without the source, check --away's "Job source" row fails, and job.source-failing is written once; a read that sees the queue clears it. Kept in the loop's state.
 import type { Snapshot, SourceKind } from "./source.ts";
 import { hhmm } from "./clock.ts";
 
@@ -11,7 +9,7 @@ export interface SourceCount {
   sourceFailingSince?: number;
   sourceWhy?: string;
   sourceKind?: SourceKind;
-  sourceRetryAt?: number; // a rate limit: when GitHub's reset lets it read again
+  sourceRetryAt?: number;
 }
 
 export function sourceStep(was: SourceCount, snap: Snapshot, threshold: number): { patch: SourceCount; failing: boolean } | undefined {
@@ -22,13 +20,11 @@ export function sourceStep(was: SourceCount, snap: Snapshot, threshold: number):
   return { patch: { sourceReadAt: snap.at, sourceFailures: n, sourceWhy: snap.why.replace(/[^\x20-\x7e]/g, "").slice(0, 120), sourceKind: snap.kind, sourceRetryAt: snap.kind === "rate" && snap.waitMs ? snap.at + snap.waitMs : undefined, ...(failing ? { sourceFailingSince: snap.at } : {}) }, failing };
 }
 
-// Status's words, once the count has reached the threshold (the loop sets sourceFailingSince then).
 export function sourceWords(c: SourceCount): string | undefined {
   if (c.sourceFailingSince === undefined) return undefined;
   return `choosing without the job source since ${hhmm(c.sourceFailingSince)} (${c.sourceWhy ?? "no reason given"})`;
 }
 
-// Who acts on a source that keeps failing, by its class.
 export function sourceNext(c: SourceCount): string {
   switch (c.sourceKind) {
     case "rate":

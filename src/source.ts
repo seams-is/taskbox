@@ -1,13 +1,9 @@
-// Job sources: what is waiting, as plain items the
-// scheduler ranks. A source never decides priority; it reports, and the classes rank (classes.ts).
-// Two adapters: GitHub Actions, read as a read-only App the owner makes (queue.ts), and none, which
-// always answers that it can't see the queue, so the scheduler follows the jobs its own VMs take.
+// Job sources: what is waiting, as plain items the scheduler ranks. A source never decides priority; the classes rank (classes.ts).
 import { type Config, sourceOf } from "./config.ts";
 import { RATE_WAIT_MAX_MS } from "./ghfail.ts";
 import { QueueError, queueWhy } from "./queue.ts";
 
 export type SourceKind = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server";
-// A failed read's class: GitHub's answer as the runner chain classes it, a time limit, or the network.
 export function failureOf(e: unknown): { kind: SourceKind; waitMs?: number } {
   if (e instanceof QueueError && e.failure) return { kind: e.failure.kind, ...(e.failure.kind === "rate" ? { waitMs: Math.min(RATE_WAIT_MAX_MS, e.failure.waitMs ?? 60_000) } : {}) };
   if (e instanceof QueueError) return { kind: "refused" };
@@ -16,17 +12,14 @@ export function failureOf(e: unknown): { kind: SourceKind; waitMs?: number } {
 }
 
 export interface WaitingItem {
-  key: string; // opaque, stable while it waits
-  labels: string[]; // what it asks a runner for, less the labels every runner has
+  key: string;
+  labels: string[];
   queuedAt: number;
-  // What the source vouches for: GitHub's run event, which a workflow can't set. trusted false: the
-  // source said nothing, so no class that needs an event matches it.
+  // trusted false: the source said nothing, so no class that needs an event matches it.
   origin: { event?: string; trusted: boolean };
-  // A label out of shape, or too many: the job fits no kind.
   odd?: boolean;
 }
 
-// kind: the runner chain's class for a failed read (ghfail.ts), and for rate, how long GitHub asked to wait.
 export type Snapshot = { known: true; at: number; items: WaitingItem[] } | { known: false; at: number; why: string; kind?: SourceKind; waitMs?: number };
 
 export interface JobSource {
@@ -34,7 +27,6 @@ export interface JobSource {
   read(now: number): Promise<Snapshot>;
 }
 
-// What the GitHub adapter needs from the reader: each waiting job as an item.
 export interface ItemReader {
   items(): Promise<WaitingItem[]>;
 }
@@ -47,8 +39,7 @@ export class NoSource implements JobSource {
   }
 }
 
-// Read at most once every pollMs, whichever slot asks, so more slots cost the source no more reads.
-// A read that fails is an answer too: unknown, with why, and the next ask reads again.
+// Read at most once every pollMs, whichever slot asks, so more slots cost the source no more reads. A failed read is an answer too: unknown, with why.
 export class GitHubActionsSource implements JobSource {
   readonly id = "github-actions";
   private last?: { at: number; p: Promise<Snapshot> };
@@ -63,8 +54,6 @@ export class GitHubActionsSource implements JobSource {
     this.pending = true;
     const p = this.reader.items().finally(() => (this.pending = false)).then(
       (items): Snapshot => ({ known: true, at: now, items }),
-      // A failed read is kept for four polls, so an outage or a refusal isn't read again at every ask;
-      // a rate limit until GitHub's reset.
       (e): Snapshot => {
         const f = failureOf(e);
         if (this.last) this.last.at = now + (f.kind === "rate" ? Math.max(this.pollMs, f.waitMs ?? 0) - this.pollMs : 3 * this.pollMs);
@@ -76,7 +65,6 @@ export class GitHubActionsSource implements JobSource {
   }
 }
 
-// The source for this box: the reader, or the reason there is none.
 export function sourceFor(cfg: Config, reader: ItemReader | string | undefined, pollMs: number): JobSource {
   if (sourceOf(cfg).type === "none") return new NoSource("the job source is none");
   if (reader === undefined) return new NoSource();

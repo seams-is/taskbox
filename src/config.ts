@@ -16,11 +16,8 @@ export { loadConfig, loadConfigFrom } from "./settings/layers.ts";
 export { CLASS_NAME, checkScheduling, type ClassRule, DEFAULT_TIMINGS, type LabelMatch, type ServedRepo, servedRepos, sourceAppId, sourceKeyPath, sourceOf, type SourceSettings, type Timings, timingsOf, withSourceKey } from "./settings/scheduling.ts";
 
 export const DEFAULT_TUN = "utun99";
-// The agent account's login shell: taskbox's commands only (src/shell.ts).
 export const REMOTE_SHELL = "/opt/taskbox/bin/taskbox-shell";
-// The pool account's login shell: the gate, from the install.
 export const GATE_SHELL = "/opt/taskbox/bin/taskbox-gate";
-// The box's tag on the tailnet: the policy's rules for it are the only ones that reach it.
 export const TAILNET_TAG = "tag:taskbox";
 export const tagOf = (c: { tailnetTag?: string }): string => c.tailnetTag ?? TAILNET_TAG;
 
@@ -35,22 +32,14 @@ export interface Versions {
   tart: Pin;
   softnet: Pin;
   runner: Pin;
-  // v2.1.0: the Linux arm64 runner, for the Linux kind's VMs. An install run by v2.0's code doesn't
-  // fetch it; the next taskbox update does, and until then the box serves macOS jobs only.
   runnerLinux?: Pin;
-  // A .tar.gz holding tailscale and tailscaled, attached to a release of taskbox's own repo (org and
-  // repo in taskbox.json) as the asset with this ID, and each binary's own SHA-256 too, checked after
-  // it is unpacked. A missing asset stops the install.
-  // url is the same asset's address, kept only for installs from before asset, which run the next
-  // update. When it is there it must match.
+  // A .tar.gz of tailscale and tailscaled attached to a release of taskbox's own repo as the asset with this ID, with each binary's SHA-256 checked after it is unpacked.
+  // A missing asset stops the install. url is the same asset's address; when present it must match.
   tailscale?: { version: string; asset: number; url?: string; sha256: string; files?: { tailscale?: string; tailscaled?: string } };
 }
 
-// A state file that the service (or a job that reached the service) could have replaced. Read without following a
-// symlink or blocking on a pipe, capped in size, and only as a JSON object. Anything else reads as
-// missing. Root reads these during update and undo.
-// oneLink false is for a file in a folder only root writes, such as accounts.json, where a second name
-// made from elsewhere gives nobody more.
+// A state file the service (or a job that reached it) could have replaced, read by root during update and undo: no symlink followed,
+// no blocking on a pipe, capped in size, only a JSON object. oneLink false is for a file in a folder only root writes, where a second name gives nobody more.
 export function readStateJson<T extends object>(path: string, maxBytes = 1_000_000, oneLink = true): T | undefined {
   let fd: number;
   try {
@@ -71,7 +60,6 @@ export function readStateJson<T extends object>(path: string, maxBytes = 1_000_0
   }
 }
 
-// The last part of a text file the service could have replaced, on the same terms as readStateJson.
 export function readStateTail(path: string, maxBytes = 2_000_000): string {
   let fd: number;
   try {
@@ -97,20 +85,16 @@ export function readJson<T>(path: string): T {
   return JSON.parse(readFileSync(path, "utf8")) as T;
 }
 
-// The project's name and an earlier label prefix, from a taskbox.json that may not be complete yet,
-// for the paths every command needs before anything else is read.
 export type BoxNames = { project: string; service: string; agent?: string };
 
 export function boxNames(dir: string, rootUid = 0): BoxNames {
   let c: unknown;
-  // The settings in force from the settings repo first (settings/inforce.ts), then the install's own.
   const f = readInForce(settingsFilesForApp(dir), rootUid);
   if (f.kind === "ok") c = f.value.doc;
   else {
     try {
       c = readJson<unknown>(join(dir, "taskbox.json"));
     } catch {
-      // At the hop: v2.6.1's own file, converted (migrate/v2settings.ts).
       c = existsSync(join(dir, "taskbox.json")) ? undefined : hopSettings(dir, rootUid);
       if (!c) throw new Error("taskbox.json can't be read");
     }
@@ -118,7 +102,6 @@ export function boxNames(dir: string, rootUid = 0): BoxNames {
   const o = c && typeof c === "object" ? (c as { project?: unknown; accounts?: unknown }) : {};
   if (typeof o.project !== "string" || !PROJECT_NAME.test(o.project)) throw new Error("taskbox.json has no project");
   if (o.accounts === undefined) throw new Error("taskbox.json has no accounts.service");
-  // validateAccounts says which field is wrong, as "taskbox.json: ...".
   const a = validateAccounts(o.accounts);
   return { project: o.project, service: a.service, ...(a.agent !== undefined ? { agent: a.agent } : {}) };
 }
@@ -127,94 +110,84 @@ export function loadVersions(dir: string): Versions {
   return readJson<Versions>(join(dir, "versions.json"));
 }
 
-// The longest any launchctl call may take. A bootout returns at once, and the job stays listed while
-// its process exits (availability.ts, install.ts gone); a minute covers a hung launchctl.
+// A bootout returns at once and the job stays listed while its process exits; a minute covers a hung launchctl.
 export const LAUNCHCTL_MS = 60_000;
-// launchd's names for taskbox's three services, and their plist files' names (LABEL_PREFIX).
 export const AGENT_LABEL = `${LABEL_PREFIX}.loop`;
 export const TAILSCALED_LABEL = `${LABEL_PREFIX}.tailscaled`;
 export const GUARD_LABEL = `${LABEL_PREFIX}.guard`;
-// tailscaled's socket, in a folder of root's that only root and the service account may enter
-// (tssocket.ts), so no other account on the box, a workspace's pool account included, reaches
-// tailscaled's local API. Every caller and the LaunchDaemon's --socket name it from here.
+// Root's folder that only root and the service account may enter, so no other account, a workspace's pool account included, reaches tailscaled's local API.
 export const TAILSCALE_SOCKET = "/var/run/taskbox-tailscale/tailscaled.socket";
-// Where it was before, for remove and for an undo to a release that still uses it.
 export const OLD_TAILSCALE_SOCKET = "/var/run/taskbox-tailscaled.socket";
 
-// The same three services under an earlier install's prefix, which an update retires.
 export function previousLabels(prefix: string): { loop: string; guard: string; tailscaled: string } {
   return { loop: `${prefix}.loop`, guard: `${prefix}.guard`, tailscaled: `${prefix}.tailscaled` };
 }
 
 export interface Paths {
-  opt: string; // /opt/taskbox: root's link to the install folder (layout.ts)
-  app: string; // the installed source
+  opt: string;
+  app: string;
   bin: string;
   bun: string;
   tart: string;
   softnet: string;
   runnerTarball: string;
-  runnerTarballLinux: string; // the Linux arm64 runner, from v2.1.0's own install on
-  installed: string; // installed.json
-  pathsD: string; // /etc/paths.d/taskbox, which installs before the command link made; removed
-  commandLink: string; // /usr/local/bin/taskbox, on every user's PATH
-  agentPlist: string; // /Library/LaunchAgents/...
-  guardPlist: string; // /Library/LaunchDaemons/<GUARD_LABEL>.plist, run by root
-  tailscaledPlist: string; // /Library/LaunchDaemons/<TAILSCALED_LABEL>.plist, run by root
-  tailscaledEnvFile: string; // /etc/tailscale/tailscaled-env.txt: tailscaled reads its switches from it, so it must not exist
-  tailscale: string; // the tailscale command, which talks to tailscaled over its socket
-  tailscaleSocket: string; // TAILSCALE_SOCKET
-  tailscaleSocketDir: string; // its folder: root's, 700, with an access entry for the service account
-  oldTailscaleSocket: string; // OLD_TAILSCALE_SOCKET
-  tailscaleState: string; // /var/db/taskbox-tailscale: root's alone
-  guardState: string; // /var/run/taskbox-guard.json: what the guard last found, written by root
-  loopWatchState: string; // /var/run/taskbox-loopwatch.json: the guard's last restart of a stuck loop, written by root
-  guardLog: string; // /var/log/taskbox-guard.log: what the guard did to the loop, written by root, read by anyone
-  tailscaledLog: string; // /var/log/taskbox-tailscaled.log: tailscaled's output, root's, group admin, 640, kept under 2 MB by the guard (tslog.ts)
-  // The record of Tailscale SSH logins an older release kept: retired.ts removes them.
-  loginsRecord: string; // /var/log/taskbox-logins.json
-  loginsSeen: string; // /var/db/taskbox-logins.json
-  shared: string; // /opt/taskbox-state/<project>: the service's, readable by every user, for taskbox job list
-  installId: string; // /opt/taskbox-state/install-id: root's, read-only, made once (answers.ts)
-  accountsRecord: string; // /opt/taskbox-state/accounts.json: root's, the accounts taskbox made (accounts.ts)
-  boxSettings: string; // /opt/taskbox-state/box.json: root's, the box's own settings (boxsettings.ts)
-  agentHome?: string; // /private/var/taskbox-<agent>: the agent's home, root's and empty (install.ts placeAgent)
-  approverPin: string; // /opt/taskbox-state/approver.json: root's, the approver key the box trusts (pin.ts)
-  poolRecord: string; // /opt/taskbox-state/pool.json: root's, the pool account and group taskbox made (pin.ts)
-  poolHome: string; // /Users/<pool account>: its own, mode 700
-  workspaces: string; // /opt/taskbox-state/workspaces.json: root's, 644, the guard its only writer (workspace/store.ts)
-  verifyTmp: string; // /var/run/taskbox-verify: root's, 755, where ssh-keygen as nobody reads a signature (approval.ts)
-  cronDeny: string; // /usr/lib/cron/cron.deny: users cron refuses
-  atDeny: string; // /usr/lib/cron/at.deny: users at refuses
-  cronAllow: string; // /usr/lib/cron/cron.allow: when there, the only users cron takes
-  atAllow: string; // /usr/lib/cron/at.allow: when there, the only users at takes
-  jobsFile: string; // one line per job, for all time
-  rmPlist: string; // Screen Sharing's VNC password and permission settings
+  runnerTarballLinux: string;
+  installed: string;
+  pathsD: string;
+  commandLink: string;
+  agentPlist: string;
+  guardPlist: string;
+  tailscaledPlist: string;
+  tailscaledEnvFile: string;  // tailscaled reads its switches from it, so it must not exist
+  tailscale: string;
+  tailscaleSocket: string;
+  tailscaleSocketDir: string;  // root's, 700, with an access entry for the service account
+  oldTailscaleSocket: string;
+  tailscaleState: string;  // root's alone
+  guardState: string;
+  loopWatchState: string;
+  guardLog: string;  // root writes, anyone reads
+  tailscaledLog: string;  // root's, group admin, 640, kept under 2 MB by the guard
+  loginsRecord: string;
+  loginsSeen: string;
+  shared: string;
+  installId: string;  // root's, read-only, made once
+  accountsRecord: string;
+  boxSettings: string;
+  agentHome?: string;  // root's and empty
+  approverPin: string;  // root's, the approver key the box trusts
+  poolRecord: string;
+  poolHome: string;  // mode 700
+  workspaces: string;  // root's, 644, the guard its only writer
+  verifyTmp: string;  // root's, 755, where ssh-keygen as nobody reads a signature
+  cronDeny: string;
+  atDeny: string;
+  cronAllow: string;
+  atAllow: string;
+  jobsFile: string;
+  rmPlist: string;
   vncPassword: string;
-  service: string; // accounts.service, the account that runs the loop
-  agent?: string; // accounts.agent
-  serviceHome: string; // /Users/<service>
-  state: string; // /Users/<service>/.taskbox: the box's key, and a folder per project
-  project: string; // the project this box serves, from taskbox.json
-  projectState: string; // /Users/<service>/.taskbox/<project>
-  prev: string; // /opt/taskbox.prev: root's link to the install before, kept for taskbox rollback
-  key: string; // the runner App's key: /opt/taskbox-keys/runner.pem, or oldKey while that is missing
-  oldKey: string; // ~/.taskbox/app-key.pem: where the runner App's key was before v2.8.0, read only
-  actionsKeyDir: string; // /opt/taskbox-keys: root's, 755, outside every install folder
-  actionsKey: string; // the second App's key in it: the service's, mode 600, Actions read on jobsFrom only
+  service: string;
+  agent?: string;
+  serviceHome: string;
+  state: string;
+  project: string;
+  projectState: string;
+  prev: string;  // root's link to the old install, kept for rollback
+  key: string;  // oldKey while runner.pem is missing
+  oldKey: string;
+  actionsKeyDir: string;  // root's, 755, outside every install folder
+  actionsKey: string;  // the service's, mode 600, Actions read on jobsFrom only
   log: string;
   loopState: string;
-  pull: string; // the download's progress, written by the loop: the macOS image's
-  pullLinux: string; // the Linux image's download
-  tartHome: string; // Tart's own folder, ~<service>/.tart, where it caches the image
+  pull: string;
+  pullLinux: string;
+  tartHome: string;
 }
 
-// Each project's state is in its own folder, so a second project in its own VM later gets its own
-// without moving anything. The project's name comes from taskbox.json (projectOf).
 export function paths(root: string, box: BoxNames): Paths {
   const { project, service, agent } = box;
   if (!PROJECT_NAME.test(project)) throw new Error(`not a project name: ${project.replace(/[^\x20-\x7e]/g, "").slice(0, 30)}`);
-  // Checked again here, since a path is made from each name.
   validateAccounts({ service, ...(agent !== undefined ? { agent } : {}) });
   const opt = join(root, "opt/taskbox");
   const serviceHome = join(root, "Users", service);
@@ -270,8 +243,7 @@ export function paths(root: string, box: BoxNames): Paths {
     project,
     projectState: proj,
     prev: `${opt}.prev`,
-    // Read when it is used: the first update to v2.8.0 is run by the release before, which leaves the
-    // key in the service's home, so it is read there until runner.pem is written.
+    // An update run by the old release leaves the key in the service's home, so it is read there until runner.pem is written.
     get key() {
       const runner = join(root, "opt/taskbox-keys/runner.pem");
       return !existsSync(runner) && existsSync(this.oldKey) ? this.oldKey : runner;
@@ -292,12 +264,10 @@ export interface Installed {
   pr: number;
   title: string;
   mergedAt: string;
-  tag?: string; // the release, such as v2.0.0
+  tag?: string;
   installedAt: string;
-  files: Record<string, string>; // path under opt to SHA-256
-  format?: number; // 2 from this PR on: the install has undo, and state under ~<service>/.taskbox/<project>
-  // v2.6.1: a release installed by the hop to v3, with its statement, signature and signing key.
+  files: Record<string, string>;
+  format?: number;
   release?: { repo: string; statement: string; signature: string; signer: string };
-  // v3: when the box's first v3 install was, carried by each install after it (pfstarts.ts reads it).
   v3Since?: string;
 }

@@ -1,8 +1,5 @@
-// Which jobs wait on GitHub for each kind of VM (v2.1.0), read as a second App that holds Actions
-// read only, installed on the jobsFrom repository only. The first App never gets that repository:
-// its key could then mint tokens for its source. This App's key can read Actions runs and
-// jobs there, and nothing else.
-// Only labels, statuses and times are used: no job name, branch or log is read or shown.
+// Which jobs wait on GitHub per kind of VM, read through a second App with Actions read only, installed on the jobsFrom repository only.
+// The first App never gets that repository, or its key could mint tokens for its source. Only labels, statuses and times are read.
 import { serviceName } from "./names.ts";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { appJwt } from "./github.ts";
@@ -13,38 +10,29 @@ import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
 
 const API = "https://api.github.com";
-// GitHub's installation tokens last an hour. One is kept for 55 minutes.
 export const TOKEN_KEEP_MS = 55 * 60_000;
-// At most this many runs are read for their jobs on each look.
 export const MAX_RUNS = 30;
-// One look at the queue gives up after this, whatever each call's own limit, so a slow GitHub never
-// holds a slot past its beat.
 export const READ_DEADLINE_MS = 60_000;
-// At most this many jobs from one look of the repo: more than any queue the box could start VMs
-// for in a day.
 export const MAX_JOBS = 500;
 
 export class QueueError extends Error {
   constructor(
     message: string,
     readonly status?: number,
-    readonly failure?: GitHubError, // the runner chain's class for it (ghfail.ts classify)
+    readonly failure?: GitHubError,
   ) {
     super(message);
   }
 }
 
-// Why the queue can't be read, in words for check and status.
 export function queueWhy(e: unknown): string {
   if (e instanceof QueueError && (e.status === 403 || e.status === 404)) return "the second App can't read the jobs repo's Actions (no permission, or not installed there)";
   if (e instanceof QueueError && e.status === 401) return "GitHub refused the second App's key";
   return "GitHub's queued jobs couldn't be read";
 }
 
-// Why the second App's key can't be used, or undefined. It sits in root's own folder, outside every
-// install and outside the service's home, so the service can read it but can't replace it or plant a link in its place.
-// The folder: a real folder, root's, not writable by group or others. The file: a plain file, not a
-// link, the service's, mode 600 exactly, one name.
+// Why the second App's key can't be used, or undefined. It sits in root's own folder, outside every install and the service's home, so the
+// service can read it but can't replace it or plant a link in its place.
 export function actionsKeyProblem(dir: string, file: string, serviceUid: number | undefined, rootUid = 0): string | undefined {
   let d;
   try {
@@ -54,7 +42,6 @@ export function actionsKeyProblem(dir: string, file: string, serviceUid: number 
   }
   if (d.isSymbolicLink() || !d.isDirectory()) return `${dir} isn't a folder`;
   if (d.uid !== rootUid) return `${dir} isn't root's`;
-  // Mode 700: only root, and the service through its ACL entry, reach the key's name.
   if ((d.mode & 0o077) !== 0) return `${dir} is open to other users`;
   let f;
   try {
@@ -70,7 +57,6 @@ export function actionsKeyProblem(dir: string, file: string, serviceUid: number 
   return undefined;
 }
 
-// The key itself, read without following a link, after the checks above.
 export function readActionsKey(dir: string, file: string, serviceUid: number | undefined, rootUid = 0): string | undefined {
   if (actionsKeyProblem(dir, file, serviceUid, rootUid)) return undefined;
   let fd: number;
@@ -94,19 +80,13 @@ export class QueueReader {
   private seen = new Map<string, { etag: string; body: unknown }>();
   private owner: string;
   private repo: string;
-  // Each run's jobs from the last look, kept while the run hasn't changed, by repo and run.
   private runJobs = new Map<string, { updatedAt?: string; jobs: unknown[] }>();
-  // The last look's cost to the token's rate limit, and the limit GitHub named, for job timings
-  // (sourcerate.ts). A 304 costs nothing.
   lastLook?: { counted: number; limit?: number };
   private counted = 0;
   private limit?: number;
-  // The running look's deadline, which ends its calls themselves.
   private deadline?: AbortSignal;
-  // v3: tokens from the GitHub key keeper (broker.ts), by repo, so the loop holds no key.
   tokens?: (repo: string) => Promise<string>;
 
-  // events: the events the classes name, whose runs are read first (v2.4.0).
   constructor(
     private sys: Sys,
     private appId: number,
@@ -139,7 +119,6 @@ export class QueueReader {
     });
   }
 
-  // A token with Actions read on jobsFrom only, kept for 55 minutes.
   private async tokenNow(): Promise<string> {
     const now = this.sys.now();
     const kept = this.token;
@@ -166,14 +145,11 @@ export class QueueReader {
     return token;
   }
 
-  // The job hooks' tokens (core/hooks.ts TokenSource): Actions read on the jobs repo.
-  // The GitHub key keeper's source token takes this one's place.
   async actionsRead(repo: string): Promise<string> {
     if (repo === `${this.owner}/${this.repo}`) return this.tokenNow();
     throw new Error("a token was asked for a repo the job source doesn't read");
   }
 
-  // A GET with the ETag of the last answer, so an unchanged list costs no rate limit.
   private async get<T>(path: string): Promise<T> {
     const token = await this.tokenNow();
     const seen = this.etags.get(path) ?? this.seen.get(path);
@@ -193,14 +169,12 @@ export class QueueReader {
     return body;
   }
 
-  // For each label, when its oldest waiting job was queued. A label with no waiting job is absent.
   async waiting(labels: string[]): Promise<Map<string, number>> {
     const oldest = new Map<string, number>();
     for (const j of await this.queued(labels)) if (!oldest.has(j.label) || j.at < oldest.get(j.label)!) oldest.set(j.label, j.at);
     return oldest;
   }
 
-  // Each waiting job once, with the first of labels it names and when it was queued (v2.2.0).
   async queued(labels: string[]): Promise<{ label: string; at: number }[]> {
     const out: { label: string; at: number }[] = [];
     for (const it of await this.items()) {
@@ -210,12 +184,7 @@ export class QueueReader {
     return out;
   }
 
-  // Each waiting job as the scheduler reads it (v2.4.0, source.ts): every label it asks for, as
-  // GitHub lists them, when it was queued, and its run's event, which GitHub sets and a workflow
-  // can't. A job with a label out of shape, or more than 16, is odd: it fits no kind, so it never
-  // holds a VM.
-  // Queued jobs sit in queued runs and in runs already in progress, so both are read. The runs of
-  // the events the classes name are read first, so other runs can't push them out of view. A run's jobs are read again only when the run changed since the last look.
+  // A job with a label out of shape, or more than 16, fits no kind. Queued jobs sit in queued and in-progress runs, so both are read; the runs of the events the classes name come first.
   async items(): Promise<WaitingItem[]> {
     this.deadline = this.sys.timeout(this.deadlineMs);
     this.counted = 0;
@@ -228,7 +197,6 @@ export class QueueReader {
   }
 
   private async look(): Promise<WaitingItem[]> {
-    // Only the lists this look reads keep their ETags, so the cache never grows past one look.
     const kept = new Map(this.etags);
     this.etags.clear();
     this.seen = kept;
@@ -246,7 +214,6 @@ export class QueueReader {
       const r = await this.get<{ workflow_runs?: { id?: unknown; event?: unknown; updated_at?: unknown }[] }>(path);
       for (const run of r.workflow_runs ?? []) {
         if (!Number.isInteger(run.id) || runs.some((x) => x.id === run.id)) continue;
-        // The event is GitHub's word for what started the run. Kept only when it is an event's shape.
         const event = typeof run.event === "string" && /^[a-z][a-z_]{0,40}$/.test(run.event) ? run.event : undefined;
         runs.push({ id: run.id as number, ...(event ? { event } : {}), ...(typeof run.updated_at === "string" ? { updatedAt: run.updated_at } : {}) });
       }
@@ -274,9 +241,6 @@ export class QueueReader {
   }
 }
 
-// The reader for this box, or why there is none. cfg.actionsAppId and the key both come from the
-// owner: until the second App exists, the box takes turns.
-// v3: the reader with the keeper's tokens, so the loop holds no key.
 export function brokerQueueReader(sys: Sys, cfg: Config, log: Log, tokens: (repo: string) => Promise<string>): QueueReader | string {
   const appId = sourceAppId(cfg);
   if (!appId) return (cfg.base ?? cfg).sources?.[0]?.type === "none" ? "the job source is none" : "there is no job source App yet";
@@ -298,13 +262,10 @@ export function queueReaderFor(sys: Sys, cfg: Config, keyDir: string, keyPath: s
   return new QueueReader(sys, appId, pem, cfg.jobsFrom, log, events);
 }
 
-// taskbox check's row for the second App's key (v2.1.0). SKIP while there is no second App: the box
-// takes turns. FAIL when there is one and its key is missing or isn't held as the loop needs it.
 export const SECOND_KEY_ROW = "Job source App key";
 export async function secondKeyRow(c: { cfg: Config; paths: { actionsKeyDir: string; actionsKey: string }; uid: number; serviceUid: number | undefined; rootUid?: number }): Promise<{ status: "OK" | "FAIL" | "SKIP"; detail: string }> {
   const appId = sourceAppId(c.cfg);
   if (!appId) return { status: "SKIP", detail: "no job source App, so the box follows the jobs its VMs take. To connect one, as your admin user type taskbox connect github" };
-  // Only root and the service reach the key's folder.
   if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: `run as ${serviceName()} to check` };
   const why = actionsKeyProblem(c.paths.actionsKeyDir, c.paths.actionsKey, c.serviceUid, c.rootUid ?? 0);
   if (why) return { status: "FAIL", detail: `${why}, so the box follows the jobs its VMs take. As your admin user, type taskbox connect github` };

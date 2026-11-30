@@ -1,9 +1,6 @@
-// taskbox connect github's listener. It runs as the person at the browser (the owner on the controller,
-// the admin at the box), never as root: root never parses HTTP. It reads its setup as one line of
-// JSON on stdin, so no token is on a command line, serves on 127.0.0.1 only, and writes JSON lines on
-// stdout: {"port":N} once it listens, then {"code":...,"state":...} or {"timeout":true}, and ends.
-// It answers two requests at most (the start page, then GitHub's redirect), checks Host exactly,
-// compares tokens in constant time, and ends at /done, a signal, its parent's exit, or its time.
+// taskbox connect github's listener. It runs as the person at the browser, never as root: root never parses HTTP. Setup is one line of
+// JSON on stdin (no token on a command line); it serves 127.0.0.1 only, checks Host exactly, compares tokens in constant time, answers
+// two requests at most, ends at /done, a signal, its parent's exit or its time, and writes {"port":N}, then {"code","state"} or {"timeout":true}.
 import { spawnSync } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -12,10 +9,8 @@ import { join } from "node:path";
 import { type Clock, realClock } from "./clock.ts";
 import { type AppRole, CODE, manifestFor, pageHeaders, ROLES, startPage } from "./connect.ts";
 
-// open: the listener opens its own start page in the browser, through a private file, so the page
-// token is never on a command line any local user can read.
-// watch: the pid of the command that started it, whose exit ends the listener within a second, a
-// SIGKILL too (at the box its parent is sudo, which outlives the command).
+// open: the start page is opened through a private file, so the page token is never on a command line any local user can read.
+// watch: the pid of the command that started it, whose exit ends the listener within a second, a SIGKILL too (its parent is sudo, which outlives the command).
 export type ListenSetup = { role: AppRole; org: string; appName: string; state: string; pageToken: string; minutes: number; open?: boolean; watch: number };
 export type ListenEvent = { port: number } | { code: string; state: string } | { timeout: true } | { parent: true };
 
@@ -28,7 +23,6 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-// A setup read from stdin, or why it isn't one.
 export function setupProblem(v: unknown): string | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return "not a setup";
   const s = v as Record<string, unknown>;
@@ -42,12 +36,9 @@ export function setupProblem(v: unknown): string | undefined {
   return undefined;
 }
 
-// Deletes the start file, which holds the token: once /start is served, on a signal, at exit, or
-// after 30 s, whichever comes first (Tart run of #34: root's SIGTERM skipped the exit handler).
+// Deletes the start file, which holds the token: once /start is served, on a signal, at exit, or after 30 s. In a Tart run root's SIGTERM skipped the exit handler.
 let dropStart: () => void = () => {};
 
-// A file only this user can read, which sends the browser to the start page: open is given the
-// file's name, never the token.
 export function openPrivately(url: string, opener: (file: string) => void = (f) => void spawnSync("/usr/bin/open", [f], { env: {}, stdio: "ignore" }), clock: Clock = realClock): void {
   const dir = mkdtempSync(join(tmpdir(), "taskbox-connect-"));
   const file = join(dir, "start.html");
@@ -59,7 +50,6 @@ export function openPrivately(url: string, opener: (file: string) => void = (f) 
   process.on("exit", gone);
 }
 
-// The start file gone, and the listener ended, on SIGTERM, SIGINT (Ctrl-C) or SIGHUP.
 export function endOnSignals(): void {
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(sig, () => {
@@ -72,14 +62,10 @@ export function endOnSignals(): void {
 export interface ServeOpts {
   opener?: (file: string) => void;
   clock?: Clock;
-  // Whether the process that started the listener is still there, asked each second. A SIGKILL of the
-  // command ends the listener within a second this way.
   parentAlive?: () => boolean;
 }
 
-// Serves the start page once and takes one redirect, then stops. A request with a wrong host, path,
-// method or token is answered 404 and isn't one of the two, so a favicon or a stranger can't use one
-// up. Every answer carries the page's headers.
+// A request with a wrong host, path, method or token is answered 404 and isn't one of the two, so a favicon or a stranger can't use one up.
 export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: ServeOpts = {}): { stop(): void; port: number } {
   const why = setupProblem(s);
   if (why) throw new Error(`bad setup: ${why}`);
@@ -150,7 +136,6 @@ export function pidWatch(pid: number, kill: (pid: number, sig: 0) => void = (p, 
   };
 }
 
-// taskbox connect listen: the listener's run, as the person at the browser.
 export async function listenMain(): Promise<number> {
   const line = await new Response(Bun.stdin.stream()).text();
   let setup: ListenSetup;

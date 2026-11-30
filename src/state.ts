@@ -1,6 +1,5 @@
-// The box's state for one project, as one word the owner always sees, with what it means and the
-// one next step. Every command ends with it, watch and status lead with it, and the root update
-// daemon writes the same record to the taskbox status issue.
+// The box's state for one project, as one word with what it means and the one next step. Every command ends with it, watch and status lead with it,
+// and the root update daemon writes the same record to the taskbox status issue.
 import { serviceName } from "./names.ts";
 import { BUG, BUG_IF_STAYS, REPORT } from "./bug.ts";
 import { beatState, restartsState } from "./beat.ts";
@@ -15,8 +14,8 @@ export type StateWord = "Stopped" | "Downloading" | "Ready" | "Running" | "Waiti
 export interface State {
   word: StateWord;
   detail: string;
-  next: string; // the owner's one step, or "Nothing to do..."
-  notify: boolean; // whether the status issue mentions the owner
+  next: string;
+  notify: boolean;
   asIs?: boolean; // the detail starts with a user name, so it keeps its case
 }
 
@@ -27,21 +26,20 @@ export const UPDATE_FIX = "Switch to your admin user and type taskbox update.";
 
 export interface StateInputs {
   now: number;
-  loopRunning?: boolean; // undefined when it can't be read (not the service)
+  loopRunning?: boolean;
   stoppedAt?: number;
   pull?: PullState;
   loop: LoopView & { failing?: string };
-  updating?: string; // "#6 fix: ..." while an update installs
-  others?: string[]; // other users logged in at the box
-  unfinished?: boolean; // /opt/taskbox is still a folder: the update to the links needs its second run
-  service?: string; // accounts.service, for the lines that name it
+  updating?: string;
+  others?: string[];
+  unfinished?: boolean;
+  service?: string;
   serviceAway?: boolean; // read as anyone but the service: the service has no login session, so the loop can't be running
-  guardStaleSince?: number; // the guard's beat has stood still since then (guardwatch.ts)
-  sourceLine?: string; // the box chooses without its job source (sourcefail.ts)
-  unwatched?: boolean; // the guard runs with no guardwatch to restart it
+  guardStaleSince?: number;
+  sourceLine?: string;
+  unwatched?: boolean;
 }
 
-// Another logged-in user's apps share the box's memory and disk with the VM, so the state says so.
 function alongside(detail: string, others?: string[]): string {
   if (!others?.length) return detail;
   const who = others.join(" and ");
@@ -58,7 +56,6 @@ export const softnetFix = () => `As ${serviceName()}, type taskbox start to run 
 export const serviceAwayLine = (s: string) => `nobody is logged in as ${s}, so the loop isn't running`;
 export const serviceAwayFix = (s: string) => `Log in as ${s} at the box. To keep the box free, type taskbox pause after.`;
 
-// While a drain runs (taskbox drain), Running and Waiting say it, and what comes next.
 export function computeState(i: StateInputs): State {
   const s = stateOf(i);
   return i.sourceLine && ["Running", "Waiting", "Ready"].includes(s.word) ? { ...s, detail: `${s.detail}; ${i.sourceLine}` } : s;
@@ -68,15 +65,11 @@ function stateOf(i: StateInputs): State {
   const since = i.loop.drainingSince;
   if (since === undefined || (s.word !== "Running" && s.word !== "Waiting" && s.word !== "Downloading")) return s;
   const at = since > 0 ? ` since ${hhmm(since)}` : "";
-  // A download the drain stopped: it starts again once the box is active.
   if (s.word === "Downloading") return { word: "Waiting", detail: `draining${at}: the download stopped, and starts again after taskbox resume; no new job starts`, next: "Nothing to do: it ends by itself. taskbox resume cancels the drain.", notify: false };
   return { ...s, detail: s.word === "Waiting" ? `draining${at}: no new job starts` : `${s.detail}; draining${at}: no new job starts once ${s.detail.startsWith("1 job") || !/^\d+ jobs/.test(s.detail) ? "this job finishes" : "these jobs finish"}`, next: "Nothing to do: it ends by itself. taskbox resume cancels the drain." };
 }
 
-// While the loop holds the box (loop.ts showHold), Running, Waiting, Ready and Downloading say why. A
-// Whole the owner approved is expected: CI paused for it, never a failure. A bad or stale workspaces
-// state is the box's own problem. A newer one holds no slot, so the word stays, and the detail adds
-// the update; check's row is the fail.
+// A Whole the person approved is expected: CI paused for it, never a failure. A newer workspaces state holds no slot, so the word stays.
 export const HOLD_NEXT = "Nothing to do. CI starts again by itself once the workspace pauses or is done.";
 export const STALE_NEXT = "Restart the Mac if it stays so.";
 function withHold(s: State, loop: LoopView): State {
@@ -92,47 +85,34 @@ function withHold(s: State, loop: LoopView): State {
 
 function baseState(i: StateInputs): State {
   if (i.updating) return { word: "Updating", detail: `installing ${clean(i.updating)}`, next: NOTHING, notify: false };
-  // Failing: the box has a problem the person at it can't fix; each line says what happens next.
-  // A Softnet that stayed root stops the loop for good: nothing restarts it, so the owner is told how
-  // to (v2.4.2). Every VM's start checks again, so a real fault stops it again.
+  // A Softnet that stayed root stops the loop for good: nothing restarts it, so the person is told how to.
   if (i.loop.failing && /^Softnet runs as root/.test(i.loop.failing)) {
     return { word: "Failing", detail: clean(i.loop.failing), next: softnetFix(), notify: true };
   }
   if (i.loop.failing) return { word: "Failing", detail: clean(i.loop.failing) || "the loop stopped itself", next: BUG, notify: false };
-  // One kind's VMs kept failing; the other kind still runs (v2.1.0).
   if (i.loop.kindPaused) return { word: "Failing", detail: clean(i.loop.kindPaused), next: `Nothing to do: after the hour the box tries that kind's VMs again. ${BUG_IF_STAYS}`, notify: false };
-  // v2.5.0: a kind whose image Tart lists with its files gone (loop.ts). The loop fetches it again after an hour.
   if (i.loop.imageBroken) return { word: "Failing", detail: clean(i.loop.imageBroken), next: `Nothing to do: the box fetches the image again within the hour. ${BUG_IF_STAYS}`, notify: true };
   if (i.pull && i.pull.state === "failed" && i.pull.failures >= 3) {
     return { word: "Failing", detail: `the download of ${clean(i.pull.image)} has stopped ${i.pull.failures} times in a row`, next: `Nothing to do: it starts again within a minute. ${BUG_IF_STAYS}`, notify: false };
   }
-  // The loop starts no VM until the update is finished, so this comes before every other loop state.
   if (i.unfinished) return { word: "Needs you", detail: "the update isn't finished", next: UPDATE_FIX, notify: true };
-  // The loop runs in the service's login session. Anyone else reads the loop's last state from files, which
-  // stays as it was when the service logged out, so a missing session comes first (v2.1.1).
-  // After a reboot, or a log out to keep the box free: taskbox pause keeps it free with the loop on.
+  // The loop runs in the service's login session, so a missing session comes first, as after a reboot or a log out to keep the box free.
   if (i.serviceAway) return { word: "Needs you", detail: serviceAwayLine(i.service ?? serviceName()), next: serviceAwayFix(i.service ?? serviceName()), notify: true };
   // Stopped only after taskbox stop, by control.json, so it reads stopped even when the loop can't be
   // asked (root, during update and undo).
   if (i.loopRunning !== true && i.stoppedAt !== undefined) return { word: "Stopped", detail: stoppedLine(i.stoppedAt), next: "Type taskbox start.", notify: false };
   if (i.loopRunning === false) return { word: "Needs you", detail: "the loop isn't running, and nobody stopped it", next: "Type taskbox start.", notify: true };
-  // v2.5.0: a slot whose heartbeat is past its own deadline plus the grace: the loop has stopped
-  // moving, though launchd may still say it runs. Before the last check and the download, which a
-  // hung loop leaves as they were, so a hung loop reads Failing.
-  // The same hang coming back: the loop restarted itself several times in a few hours.
+  // A slot whose heartbeat is past its deadline plus the grace: the loop has stopped moving, though launchd may still say it runs.
   const again = restartsState(i.loop, i.now);
   if (again) return { ...again, notify: true };
   const stale = beatState(i.loop, i.now);
   if (stale) return { ...stale, notify: true };
   if (i.unwatched) return { word: "Needs you", detail: "guardwatch isn't installed, so nothing restarts the guard if it sticks", next: UPDATE_FIX, notify: true };
-  // The guard frozen: no VM starts without it, and guardwatch restarts it within minutes.
   if (i.guardStaleSince !== undefined) return { word: "Failing", detail: `the guard hasn't moved since ${hhmm(i.guardStaleSince)}`, next: "Waits by itself: guardwatch restarts it within a few minutes. If this stays, at the box: as your admin user, type taskbox update.", notify: true };
   if (i.loop.lastCheck === "FAIL") {
     return { word: "Needs you", detail: `a check failed: ${clean((i.loop.failed ?? []).join(", "))}`, next: "Type taskbox check: each FAIL line has its fix.", notify: true };
   }
   if (i.pull && i.pull.state !== "ready") return { word: "Downloading", detail: alongside(pullLine(i.pull, i.now, i.loopRunning, i.stoppedAt), i.others), next: "Nothing to do. taskbox status -w shows it live.", notify: false };
-  // v2.5.0: GitHub refusing the runner chain reads Failing at its threshold, naming who acts, and a
-  // rate limit's wait reads Waiting. After Stopped, ci away and Downloading, which keep their words.
   const gh = githubState(i.loop.github, i.now);
   if (gh?.word === "Failing") return { word: gh.word, detail: gh.detail, next: gh.next, notify: true };
   if (i.loop.slot === "waiting" && i.loop.waitingFor) {
@@ -142,7 +122,6 @@ function baseState(i: StateInputs): State {
   if (i.loop.slot === "no public address") {
     return { word: "Waiting", detail: "the box can't read its public address, so it starts no VM. It tries again in a minute", next: "Nothing to do. It carries on by itself once the network is back.", notify: false };
   }
-  // v2.2.0: more than one job at once, each with its time.
   const running = runningJobs(i.loop);
   if (running.length > 1) {
     const each = running.map((r) => `${clean(r.job ?? "a job")}${r.slotAt ? `, for ${ago(i.now - r.slotAt)}` : ""}`);
@@ -152,19 +131,16 @@ function baseState(i: StateInputs): State {
     const size = i.loop.vmSize ? `: ${clean(i.loop.vmSize)}` : "";
     return { word: "Running", detail: alongside(`${clean(i.loop.job ?? "a job")}${i.loop.slotAt ? `, for ${ago(i.now - i.loop.slotAt)}` : ""}${size}`, i.others), next: NOTHING, notify: false };
   }
-  // A rate limit's wait, after Running: a slot running a job says so first.
   if (gh?.word === "Waiting") return { word: "Waiting", detail: gh.detail, next: gh.next, notify: false };
   const what = i.loop.vmKind === "linux" ? "the Linux VM" : i.pull ? clean(i.pull.image) : undefined;
   return { word: "Ready", detail: alongside(what ? `${what}, waiting for a job` : "waiting for a job", i.others), next: NOTHING, notify: false };
 }
 
-// The state word and what it means, as one line: "Needs you. The loop isn't running...".
 export function headline(s: State): string {
   const d = clean(s.detail) || "no detail";
   return `${s.word}. ${s.asIs ? d : `${d[0]!.toUpperCase()}${d.slice(1)}`}.`;
 }
 
-// The three lines every command ends with.
 export function footer(s: State, did: string, next = s.next): string[] {
   return ["", `Now: ${headline(s)}`, `Did: ${clean(did)}`, `Next: ${clean(next)}`];
 }

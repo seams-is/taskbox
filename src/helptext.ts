@@ -1,9 +1,6 @@
-// The words help prints beside each flag, and each command's examples. Kept here, apart from the
-// command files, so help reads the same on the box and the controller. A test checks that every
-// command a person may type has two or three examples that parse, and every flag a line here.
+// The words help prints beside each flag, and each command's examples. A test checks that every command a person may type has two or three examples that parse, and every flag a line here.
 import type { GlobalFlag } from "./command.ts";
 
-// The global flags, one line each.
 export const FLAG_HELP: Record<GlobalFlag, string> = {
   json: "Prints one JSON envelope on stdout.",
   watch: "Draws it again as it changes, until Ctrl-C.",
@@ -22,7 +19,6 @@ export const FLAG_HELP: Record<GlobalFlag, string> = {
   noInput: "Never asks a question. A command that needs a typed answer stops with exit 2.",
 };
 
-// Each command's own flags, by "path|--flag".
 export const OPTION_HELP: Record<string, string> = {
   "check|--away": "Adds the checks for leaving the box.",
   "confirm|--refuse": "Refuses the change with this ID.",
@@ -98,8 +94,6 @@ export const OPTION_HELP: Record<string, string> = {
   "sign|--setup-key": "Moves the release key to a security key.",
 };
 
-// Each command's examples, by path: lines that run as they are. A command with one example, or none
-// (taskbox and its path), also shows that line with --json when it takes --json (help.ts examplesOf).
 export const EXAMPLES: Record<string, string[]> = {
   check: ["taskbox check", "taskbox check --away", "taskbox check --json"],
   "connect github": ["taskbox connect github", "taskbox connect github --jobs example-org/jobs"],

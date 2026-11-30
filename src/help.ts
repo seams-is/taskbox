@@ -1,6 +1,4 @@
-// Help and the version, one path for the box and the controller. Both read the line here first,
-// before renames, settings or the controller's forwarding: -h, --help and help ask for help,
-// -V, -v, --version and version for the version.
+// Help and the version for the box and the controller, read first, before renames, settings or forwarding.
 import { type CommandSpec, closest, didYouMean, EVERY, EXIT, expand, GLOBAL_FLAGS, type GlobalFlag, HELP_FLAGS, usage, VERSION_FLAGS } from "./command.ts";
 import { envelope } from "./envelope.ts";
 import { EXAMPLES, FLAG_HELP, OPTION_HELP } from "./helptext.ts";
@@ -10,11 +8,10 @@ export type Where = "box" | "controller";
 export interface HelpSet {
   where: Where;
   groups: { title: string; specs: CommandSpec[] }[];
-  all: CommandSpec[]; // every command help may show, internal ones included
+  all: CommandSpec[];
 }
 type Row = [string, string];
 
-// What the line asks for before anything else is read, or undefined for a command to run.
 export function front(argv: readonly string[]): Front | undefined {
   const all = expand(argv);
   const before = all.includes("--") ? all.slice(0, all.indexOf("--")) : all;
@@ -26,10 +23,8 @@ export function front(argv: readonly string[]): Front | undefined {
   return undefined;
 }
 
-// A bare taskbox, or one with only flags, is taskbox status.
 export const withStatus = (argv: readonly string[]): string[] => (!argv.length || argv[0]!.startsWith("-") ? ["status", ...argv] : [...argv]);
 
-// The second line of a usage error: a hint, or the usage line.
 export const hintOf = (p: { usage?: string; hint?: string }) => p.hint ?? p.usage ?? "Type taskbox help for the commands.";
 
 const byPath = (a: CommandSpec, b: CommandSpec) => (a.path.join(" ") < b.path.join(" ") ? -1 : 1);
@@ -54,7 +49,6 @@ const EXIT_ROWS: Row[] = [
 ];
 const MORE = "Type taskbox help COMMAND for its options and examples.";
 
-// taskbox help: every command a person may type, by group, one a line, sorted, with what it does.
 function top(set: HelpSet): string[] {
   const w = Math.max(...set.groups.flatMap((g) => g.specs.map((s) => s.path.join(" ").length))) + 2;
   const lines = [`taskbox: the commands ${set.where === "box" ? "at this box" : "on this controller"}.`, "Usage: taskbox [COMMAND] [OPTIONS]", set.where === "box" ? "A bare taskbox shows the box's status, as taskbox status does." : "A bare taskbox shows the status of your boxes."];
@@ -63,22 +57,18 @@ function top(set: HelpSet): string[] {
   return [...lines, "", "Options for every command:", ...table(options), "", "Exit codes:", ...table(EXIT_ROWS), "", MORE];
 }
 
-// The options a command takes, each with its names, value and one line.
 export function optionRows(s: CommandSpec, where: Where): Row[] {
   const flags = (s.flags ?? []).filter((f) => f !== "signed" && !EVERY.includes(f));
   return [...flags.map((f): Row => [flagName(f), FLAG_HELP[f]]), ...(s.options ?? []).map((o): Row => [`${o.name}${o.value ? ` ${o.value}` : ""}`, OPTION_HELP[`${s.path.join(" ")}|${o.name}`] ?? ""]), ...everyFlag(where), ["-h, --help", "Shows this help."]];
 }
 
-// A command's examples: its own, or taskbox and its path; one alone is shown with --json too.
 export function examplesOf(s: CommandSpec): string[] {
   const own = EXAMPLES[s.path.join(" ")] ?? [`taskbox ${s.path.join(" ")}`];
   return own.length === 1 && (s.flags ?? []).includes("json") ? [own[0]!, `${own[0]} --json`] : own;
 }
 
-// taskbox status --help: what it does, how to type it, its options and examples.
 export const commandHelp = (s: CommandSpec, where: Where): string[] => [`taskbox ${s.path.join(" ")}: ${s.summary}`, "", usage(s), "", "Options:", ...table(optionRows(s, where)), "", "Examples:", ...examplesOf(s).map((e) => `  ${e}`)];
 
-// Help for the words after help, or before --help: its lines, exit, and the same as one envelope.
 export function helpFor(set: HelpSet, words: readonly string[], now: number): { exit: number; lines: string[]; json: string } {
   const out = (lines: string[], result: Record<string, unknown> | null, error: { message: string; fix: string } | null = null) => {
     const exit = error ? EXIT.usage : EXIT.ok;
@@ -95,8 +85,6 @@ export function helpFor(set: HelpSet, words: readonly string[], now: number): { 
   return out([line, didYouMean(near && `taskbox help ${near}`)], null, { message: line, fix: near ? `taskbox help ${near}` : "taskbox help" });
 }
 
-// Help or the version, when the line asks for one: printed, and its exit. Undefined for a command.
-// tag: this install's release, such as v3.0.0, from its install record.
 export function answerFront(argv: readonly string[], set: () => HelpSet, tag: () => unknown, now: number, out: (l: string) => void, err: (l: string) => void): number | undefined {
   const asked = front(argv);
   if (asked?.kind === "version") {
@@ -113,8 +101,7 @@ export function answerFront(argv: readonly string[], set: () => HelpSet, tag: ()
   return h.exit;
 }
 
-// What -w draws: the screen cleared and drawn again when stdout is a terminal and TERM isn't dumb;
-// plain snapshots one after another anywhere else, so a pipe or a log gets no escapes.
+// -w clears and redraws only at a terminal with TERM not dumb; elsewhere plain snapshots, so a pipe or a log gets no escapes.
 export const redraws = (tty: boolean | undefined, term: string | undefined) => tty === true && !!term && term !== "dumb";
 export function screenDraw(redraw: boolean, say: (l: string) => void, write: (s: string) => void = (s) => void process.stdout.write(s)): (lines: string[]) => void {
   let first = true;
@@ -126,9 +113,7 @@ export function screenDraw(redraw: boolean, say: (l: string) => void, write: (s:
   };
 }
 
-// The footer lines dropped for -q, and a read's "Did: Nothing changed." in text: each line through
-// out, the footer's blank line held until the next shows it isn't the footer's. The watch screen's
-// own first line, "Now: ... Next: ...", isn't the footer.
+// The footer's blank line is held until the next line shows it isn't the footer's. The watch screen's own first line, "Now: ... Next: ...", isn't the footer.
 export function footerFilter(out: (l: string) => void, o: { quiet: boolean }): (l: string) => void {
   let held = false;
   return (l) => {
@@ -140,8 +125,6 @@ export function footerFilter(out: (l: string) => void, o: { quiet: boolean }): (
   };
 }
 
-// A finished command's text: all on stdout when it worked; after a failure its footer, from the
-// blank line before Now, goes to stderr.
 export function emit(lines: readonly string[], exit: number, out: (l: string) => void, err: (l: string) => void): void {
   const now = exit ? lines.findLastIndex((l) => l.startsWith("Now: ")) : -1;
   const at = now < 0 ? lines.length : now > 0 && lines[now - 1] === "" ? now - 1 : now;

@@ -5,9 +5,7 @@ import { dirname } from "node:path";
 
 export type BoxFile = { settings?: Record<string, unknown>; problem?: string };
 
-// The box file, read only when it is root's, a plain file with one name, not writable by group or
-// others, in a folder of root's that is 755 or closer. Missing is no settings. Anything else is set
-// aside with a reason, so it never stops the loop.
+// Read only when it is root's, a plain file, not writable by group or others, in a folder of root's. Anything else is set aside so it never stops the loop.
 export function readBoxFile(path: string, rootUid = 0): BoxFile {
   try {
     const dir = lstatSync(dirname(path));
@@ -35,6 +33,5 @@ export function readBoxFile(path: string, rootUid = 0): BoxFile {
   }
 }
 
-// The one line that says how to clear a box file taskbox set aside: connect writes it anew.
 export const BOX_FIX = "To keep or replace the job source, type taskbox connect github, or taskbox disconnect github to go without one.";
 

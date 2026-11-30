@@ -1,20 +1,18 @@
-// The answers envelope, version 4. Every command with --json prints one. The box
-// writes it here; src/schema.ts reads it, on the box's own tests and on the controller.
+// The answers envelope every --json command prints. src/schema.ts reads it.
 import { UPDATE_OR_BUG_LINE } from "./bug.ts";
 import type { ErrorBody } from "./command.ts";
 
 export const ANSWERS_V4 = 4;
-// The versions this taskbox writes (its own) and reads (its own and the one before, N-1, which a
-// box still on v2.6.1 answers in).
+// Reads N-1 too, so a box one version behind still answers.
 export const WRITES = [4] as const;
 export const READS = [4, 3] as const;
 export const LINE_MAX = 120;
 export const LINES_MAX = 200;
 
 export interface BoxId {
-  name: string | null; // the Mac's name, as MagicDNS gives it
+  name: string | null;
   installId: string | null;
-  release: string | null; // 3.0.0, or 3.0.0-rc.1
+  release: string | null;
 }
 
 export interface Envelope {
@@ -33,10 +31,9 @@ export interface Envelope {
   final: boolean;
 }
 
-// One line of the box's text: printable ASCII, spaces squeezed, cut to 120 characters.
 export const cleanLine = (v: string) => v.replace(/[^\x20-\x7e]+/g, " ").replace(/ {2,}/g, " ").trimEnd().slice(0, LINE_MAX);
 
-// At most 200 lines. A longer text keeps its start and its end, where the footer is, and says what went.
+// A longer text keeps its end too, where the footer is.
 export function capLines(lines: readonly string[], command: string): string[] {
   const out = lines.map(cleanLine);
   if (out.length <= LINES_MAX) return out;
@@ -45,15 +42,14 @@ export function capLines(lines: readonly string[], command: string): string[] {
   return [...out.slice(0, head), cleanLine(`(${out.length - head - tail} lines left out here: taskbox ${command.replace(/\./g, " ")} at the box shows them all.)`), ...out.slice(-tail)];
 }
 
-// The commands the owner may type next, from the footer's Next line. Only a command the box itself
-// has goes in: `known` says which. No text a job or an agent wrote can name one.
+// Only a command the box itself has goes in, so no text a job wrote can name one.
 export function nextOf(lines: readonly string[], known: (words: string[]) => string | undefined): string[] {
   const line = [...lines].reverse().find((l) => l.startsWith("Next: "));
   if (!line) return [];
   const out: string[] = [];
   for (const m of line.matchAll(/taskbox((?: -?[a-z][a-z0-9-]*)+)/g)) {
     const words = m[1]!.trim().split(" ");
-    // The longest run of the words that is a command: "taskbox update first" is taskbox update.
+    // Longest match: "taskbox update first" is taskbox update.
     for (let k = words.length; k > 0; k--) {
       const path = known(words.slice(0, k));
       if (path === undefined) continue;
@@ -64,18 +60,17 @@ export function nextOf(lines: readonly string[], known: (words: string[]) => str
   return out.slice(0, 5);
 }
 
-// The version both sides take: the highest this box writes that the reader reads, or undefined.
 export function agree(theirs: readonly number[], mine: readonly number[] = WRITES): number | undefined {
   return [...mine].sort((a, b) => b - a).find((v) => theirs.includes(v));
 }
 
-// The versions a reader names, "4,3" or "4", or undefined when it isn't a list of versions.
+// "4,3" or "4".
 export function versionsOf(v: string): number[] | undefined {
   if (!/^[1-9]\d{0,2}(,[1-9]\d{0,2}){0,4}$/.test(v)) return undefined;
   return v.split(",").map(Number);
 }
 
-// Why two sides can't talk, in words, with who updates: the side with the older versions.
+// The side with the older versions updates.
 export function gapError(theirs: readonly number[], mine: readonly number[] = WRITES): ErrorBody {
   const older = Math.max(...theirs) < Math.max(...mine) ? "controller" : "box";
   return { code: "failed", message: `This box answers in versions ${mine.join(" and ")}, and the reader takes ${theirs.join(" and ")}.`, fix: `update the ${older}`, who: "waits" };
@@ -100,13 +95,11 @@ export function envelope(e: { command: string; box: BoxId | null; at: number; ex
   };
 }
 
-// A version 3 answer's own fields, for the v4 result: everything but answers and kind.
 export function resultOf(v3: Record<string, unknown>): Record<string, unknown> {
   const { answers: _a, kind: _k, ...rest } = v3;
   return rest;
 }
 
-// A version 3 error word as a v4 error: each names its cause and who acts.
 export function errorFromV3(word: unknown): ErrorBody {
   const why: Record<string, string> = {
     "state-unreadable": "The box's state can't be shown to you.",

@@ -1,11 +1,5 @@
-// What a feature taskbox no longer has left on a box, and the tidy that takes it away. Network
-// capture ran netwatch, a root LaunchDaemon, which started a capture and a parser for each VM
-// bridge. It kept bridge jobs and FIFOs in a folder under /var/run, a record beside it, rings in
-// _taskboxnet's own folder and a file per job in the service's, and ran as the _taskboxnet account,
-// which goes too once nothing runs as it. The logins display kept a record of
-// Tailscale SSH logins, root's, in two files. Each install, the guard's keeping
-// pass after an update, the move from v2.6.1 and remove call tidyRetired. Once the box is clean it
-// does nothing. root never walks a folder another account owns: that account empties it.
+// Tidies what a removed feature left on a box: the netwatch LaunchDaemon, its jobs, records and rings, the _taskboxnet account and the logins record.
+// root never walks a folder another account owns: that account empties it.
 import { chownSync, existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NET_USER } from "./access.ts";
@@ -17,12 +11,12 @@ const BRIDGE_JOB = /^(local\.[a-z0-9.-]+\.netwatch\.bridge[0-9]{1,4}(\.capture)?
 const SUDO = "/usr/bin/sudo";
 
 export function retiredPaths(p: { guardState: string; guardPlist: string; projectState: string; loginsRecord: string; loginsSeen: string }) {
-  const run = dirname(p.guardState); // .../private/var/run
+  const run = dirname(p.guardState);
   return {
-    logins: [p.loginsRecord, `${p.loginsRecord}.new`, p.loginsSeen, `${p.loginsSeen}.new`], // root's
+    logins: [p.loginsRecord, `${p.loginsRecord}.new`, p.loginsSeen, `${p.loginsSeen}.new`],
     plist: join(dirname(p.guardPlist), `${NETWATCH_LABEL}.plist`),
-    jobs: join(run, "taskbox-net"), // root's: each bridge's two plists and its FIFO
-    record: join(run, "taskbox-netwatch.json"), // root's
+    jobs: join(run, "taskbox-net"),
+    record: join(run, "taskbox-netwatch.json"),
     rings: join(dirname(run), "taskbox-net"), // _taskboxnet's
     details: join(p.projectState, "net"), // the service's: a file per job
   };
@@ -44,7 +38,6 @@ export interface TidyDeps {
   rootUid?: number;
 }
 
-// What it took away, for a log line. Nothing throws: what is left is tried again next time.
 export async function tidyRetired(d: TidyDeps): Promise<string[]> {
   const r = retiredPaths(d.paths);
   const done: string[] = [];
@@ -74,7 +67,6 @@ export async function tidyRetired(d: TidyDeps): Promise<string[]> {
     for (const f of r.logins) rmSync(f, { force: true });
     done.push("the record of Tailscale SSH logins");
   }
-  // Each folder is emptied by its own account, then root takes the empty folder.
   for (const [dir, user, what] of [
     [r.rings, NET_USER, "network capture's rings"],
     [r.details, d.paths.service, "jobs' network records"],
@@ -90,9 +82,8 @@ export async function tidyRetired(d: TidyDeps): Promise<string[]> {
   return done;
 }
 
-// _taskboxnet and its group, once nothing runs as it: only the account the record names as
-// taskbox's, with the IDs it was made with, and only the group the record names. Each leaves the
-// record once it is gone. An account someone else made under that name is left alone.
+// _taskboxnet and its group, once nothing runs as it: only the account the record names as taskbox's, with the IDs it was made with, and only the group the record names.
+// An account someone else made under that name is left alone.
 async function dropNetAccount(d: TidyDeps): Promise<string[]> {
   const a = await import("./accounts.ts");
   const rec = a.readRecord(d.paths.accountsRecord);

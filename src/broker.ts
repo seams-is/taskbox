@@ -20,34 +20,29 @@ export const ASK_MAX = 4096;
 export const ANSWER_MAX = 2 * 1024 * 1024;
 export const ASK_MS = 30_000;
 
-// The closed set. Anything else is refused.
 export const ASKS = ["source-token", "jit-config", "group-state", "remove-runner", "org-runners", "group-workflows", "settings-files", "runner-repos", "settings-rules"] as const;
 export type AskName = (typeof ASKS)[number];
-// Asks served on the guard's socket only.
 export const GUARD_ONLY: ReadonlySet<AskName> = new Set(["org-runners", "group-workflows", "settings-files", "runner-repos", "settings-rules"]);
 // The most of each ask an hour, so a stolen service account can't mint runners without end.
 export const PER_HOUR: Partial<Record<AskName, number>> = { "jit-config": 120, "remove-runner": 240, "source-token": 240 };
 
 export type Ask = { ask: AskName } & Record<string, unknown>;
 export type Answer = ({ ok: true } & Record<string, unknown>) | { ok: false; why: string; class: FailClass };
-// The classes the runner chain counts (ghfail.ts), and refusals of the ask itself.
 export type FailClass = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server" | "ask";
 
 export interface BrokerDeps {
   sys: Pick<Sys, "fetch" | "timeout" | "now" | "after" | "every">;
   log: Pick<Log, "secret" | "write">;
-  // The settings in force, read at each ask, so a connect or an update needs no restart.
   settings(): Config;
   keysDir: string;
-  ownerUid: number; // _taskboxgh's uid: the owner each key must have
-  // box.json alone, for the settings read when no settings are in force yet (a fresh box).
+  ownerUid: number; // _taskboxgh's uid: the uid each key file must belong to
   box?(): Record<string, unknown> | undefined;
 }
 
 const no = (why: string, c: FailClass = "ask"): Answer => ({ ok: false, why, class: c });
 const classOf = (status: number): FailClass => (status === 401 ? "key" : status === 404 ? "gone" : status === 429 ? "rate" : status >= 500 ? "server" : status === 0 ? "network" : "refused");
 const failed = (what: string, status: number): Answer => no(`GitHub answered ${status || "nothing"} for ${what}`, classOf(status));
-// A 401 with GitHub's clock far from the box's is the clock's, never the key's (v2's guard).
+// A 401 with GitHub's clock far from the box's is the clock's, never the key's.
 const failedRes = (d: BrokerDeps, what: string, r: Response): Answer => {
   const off = r.status === 401 ? clockOffsetS(r, d.sys.now()) : null;
   return off !== null && Math.abs(off) > CLOCK_LIMIT_S ? no(`the box's clock is ${off} s off GitHub's, so GitHub refuses every key`, "clock") : failed(what, r.status);
@@ -58,7 +53,6 @@ const RUNNER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const WORKFLOW = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}\/\.github\/workflows\/[A-Za-z0-9._-]{1,100}\.ya?ml@[A-Za-z0-9._/*-]{1,200}$/;
 
-// One App's client, or why there is none: its ID from the settings, its key from the folder.
 function client(d: BrokerDeps, role: AppRole, cfg: Config): AppClient | string {
   const id = role === "runner" ? runnerAppId(cfg) : (() => {
     const s = sourceOf(cfg);
@@ -71,8 +65,7 @@ function client(d: BrokerDeps, role: AppRole, cfg: Config): AppClient | string {
   return new AppClient(d.sys, d.log, id, pem);
 }
 
-// The runner App's token on the org: Self-hosted runners write and nothing else, or Contents read on
-// one repo. Used inside the broker only, revoked once the ask is answered.
+// Used inside the broker only, revoked once the ask is answered.
 async function runnerToken(d: BrokerDeps, cfg: Config, scope: "runners" | { contents: string }): Promise<{ token: string; app: AppClient } | Answer> {
   const app = client(d, "runner", cfg);
   if (typeof app === "string") return no(app, "key");
@@ -88,8 +81,6 @@ async function runnerToken(d: BrokerDeps, cfg: Config, scope: "runners" | { cont
 
 const isAnswer = (v: unknown): v is Answer => !!v && typeof v === "object" && "ok" in v;
 
-// The box's group: checked as the loop always has, limited to selected private repos and listing
-// only its one repo.
 async function groupOf(d: BrokerDeps, cfg: Config, token: string): Promise<RunnerGroup | Answer> {
   const served = servedRepos(cfg)[0]!;
   const r = await tokenCall(d.sys, token, "GET", `/orgs/${cfg.org}/actions/runner-groups?per_page=100`);
@@ -117,8 +108,7 @@ async function groupRunners(d: BrokerDeps, cfg: Config, token: string, groupId: 
   return all;
 }
 
-// Each ask, given the settings. Every token made here is revoked before the answer goes, except the
-// source token, which is the answer.
+// Every token made here is revoked before the answer goes, except the source token, which is the answer.
 async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer> {
   if (!(ASKS as readonly string[]).includes(a.ask)) return no("the GitHub key keeper doesn't answer that ask");
   if (GUARD_ONLY.has(a.ask) && !guard) return no("that ask is the guard's alone");
@@ -178,7 +168,6 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "remove-runner": {
-      // Only a runner in the box's group, named as the box names its own.
       if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0) return no("a runner is named by its ID");
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
@@ -198,8 +187,7 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "org-runners": {
-      // For the "Other runners in the org" row: the org's runner groups and runners, and whether each
-      // is taskbox's. Names only; nothing that acts.
+      // Names only; nothing that acts.
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
@@ -226,8 +214,7 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "group-workflows": {
-      // The runner group's allowed workflows put back to the settings' list. An empty list leaves the
-      // group as the owner set it.
+      // The runner group's allowed workflows put back to the settings' list. An empty list leaves the group as the admin set it.
       const want = a.workflows;
       if (!Array.isArray(want) || want.length > 100 || !want.every((w) => typeof w === "string" && WORKFLOW.test(w))) return no("workflows are org/repo/.github/workflows/file.yml@ref patterns, at most 100");
       const t = await runnerToken(d, cfg, "runners");
@@ -250,14 +237,12 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
   return no("the GitHub key keeper doesn't answer that ask");
 }
 
-// ---- The settings repo, for the guard alone ----
 
 const BOX = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 export const SETTINGS_FILE_MAX = 256 * 1024;
 
-// The runner App's ID from the settings in force, or from box.json alone when none are.
 function runnerIdOf(d: BrokerDeps): number | undefined {
   try {
     return runnerAppId(d.settings());
@@ -267,11 +252,9 @@ function runnerIdOf(d: BrokerDeps): number | undefined {
   }
 }
 
-// A call with an installation token and headers of its own (an ETag), as apiCall makes it.
 const call = (d: BrokerDeps, token: string, path: string, headers: Record<string, string> = {}) =>
   d.sys.fetch(`https://api.github.com${path}`, { method: "GET", headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox", Authorization: `Bearer ${token}`, ...headers }, redirect: "error", signal: d.sys.timeout(30_000) });
 
-// One file of the commit, as text, or undefined when the repo has none at that path.
 async function fileAt(d: BrokerDeps, token: string, repo: string, path: string, sha: string): Promise<string | undefined | Answer> {
   const r = await call(d, token, `/repos/${repo}/contents/${path}?ref=${sha}`);
   if (r.status === 404) return undefined;
@@ -288,7 +271,6 @@ async function settingsAsk(d: BrokerDeps, a: Ask): Promise<Answer> {
   if (!pem) return no("the runner App's key isn't with the GitHub key keeper", "key");
   const app = new AppClient(d.sys, d.log, id, pem);
   if (a.ask === "runner-repos") {
-    // The repos the runner App is installed on, by name, to find the settings repo.
     if (typeof a.org !== "string" || !ORG.test(a.org)) return no("an org is a GitHub organisation's name");
     const inst = await app.call("GET", `/orgs/${a.org}/installation`);
     if (!inst.ok) return failedRes(d, "the runner App's installation", inst);
@@ -310,12 +292,10 @@ async function settingsAsk(d: BrokerDeps, a: Ask): Promise<Answer> {
   if (!inst.ok) return inst.status === 404 ? no(`the runner App isn't installed on ${repo}`, "gone") : failedRes(d, "the runner App's installation on the settings repo", inst);
   const iid = ((await bodyOf(inst)) as { id?: unknown } | undefined)?.id;
   if (!Number.isSafeInteger(iid)) return no("GitHub's answer for the runner App's installation had no ID", "server");
-  // Contents read on the settings repo alone, revoked once the ask is answered.
   const t = await app.token(iid as number, { repositories: [repo.split("/")[1]!], permissions: { contents: "read" } });
   if ("status" in t) return failed("the runner App's token on the settings repo", t.status);
   try {
     if (a.ask === "settings-rules") {
-      // Whether the default branch takes direct pushes: a rule that asks for a pull request stops them.
       const r = await call(d, t.token, `/repos/${repo}`);
       if (!r.ok) return failedRes(d, "the settings repo", r);
       const branch = ((await bodyOf(r)) as { default_branch?: unknown } | undefined)?.default_branch;
@@ -329,7 +309,6 @@ async function settingsAsk(d: BrokerDeps, a: Ask): Promise<Answer> {
     const box = a.box;
     if (typeof box !== "string" || !BOX.test(box)) return no("a box's name is a MagicDNS label");
     const etag = typeof a.etag === "string" && /^[\x21-\x7e]{1,200}$/.test(a.etag) ? a.etag : undefined;
-    // The default branch's head commit, which no PR controls. Unchanged costs nothing with the ETag.
     const head = await call(d, t.token, `/repos/${repo}/commits/HEAD`, etag ? { "If-None-Match": etag } : {});
     if (head.status === 304) return { ok: true, unchanged: true };
     if (!head.ok) return failedRes(d, "the settings repo's head commit", head);
@@ -352,8 +331,7 @@ const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 export const leaks = (text: string) => PEM.test(text) || JWT.test(text);
 
-// Counts of answers by hour and ask. Each hour's line is written once the hour is over, every hour,
-// with no counts too, so a line missing says the keeper isn't writing. No token is in them.
+// Each hour's line is written even with no counts, so a missing line says the keeper isn't writing.
 export class Used {
   private hour = "";
   private counts = new Map<string, number>();
@@ -362,7 +340,6 @@ export class Used {
     private now: () => number,
   ) {}
   private at = () => new Date(this.now()).toISOString().slice(0, 13);
-  // Moves to the hour now, writing the one before it.
   tick(): void {
     const hour = this.at();
     if (hour === this.hour) return;
@@ -381,7 +358,6 @@ export class Used {
   }
 }
 
-// One ask's text to one answer's text. Anything that isn't one JSON object of a known ask is refused.
 export async function handle(d: BrokerDeps, text: string, guard: boolean, used?: Used): Promise<string> {
   let a: unknown;
   let out: Answer;
@@ -408,7 +384,6 @@ export async function handle(d: BrokerDeps, text: string, guard: boolean, used?:
   return line;
 }
 
-// ---- The daemon ----
 
 // A socket left from the keeper's last run is removed: only a socket, never anything else.
 function clearSocket(path: string): void {
@@ -425,8 +400,7 @@ export interface Served {
   stop(): void;
 }
 
-// Serves one socket. One ask per connection: a line in, a line out, then it closes. A slow or large
-// asker is cut off.
+// One ask per connection; a slow or large asker is cut off.
 export function serve(d: BrokerDeps, path: string, guard: boolean, used: Used, mode: number): Served {
   clearSocket(path);
   const server = createServer((s) => {
@@ -434,7 +408,7 @@ export function serve(d: BrokerDeps, path: string, guard: boolean, used: Used, m
     let asked = false;
     const cut = d.sys.after(ASK_MS, () => s.destroy(), { unref: true });
     s.on("data", (chunk) => {
-      if (asked) return; // one ask a connection
+      if (asked) return;
       buf += Buffer.from(chunk).toString("utf8");
       if (buf.length > ASK_MAX + 1) {
         asked = true;
@@ -450,8 +424,7 @@ export function serve(d: BrokerDeps, path: string, guard: boolean, used: Used, m
     s.on("error", () => {});
   });
   server.listen(path);
-  // The socket's mode once it is there: listen is synchronous for a unix path on macOS, but the
-  // chmod waits for it to be sure.
+  // listen is synchronous for a unix path on macOS, but the chmod waits for it to be sure.
   const setMode = () => {
     try {
       chmodSync(path, mode);
@@ -462,7 +435,6 @@ export function serve(d: BrokerDeps, path: string, guard: boolean, used: Used, m
   return { stop: () => void server.close() };
 }
 
-// The keeper's whole run: both sockets, and the counts written each hour.
 export function runBroker(d: BrokerDeps, o: { socket: string; guardSocket: string; usedFile: string }): Served {
   const used = new Used((line) => {
     try {
@@ -483,7 +455,6 @@ export function runBroker(d: BrokerDeps, o: { socket: string; guardSocket: strin
   };
 }
 
-// ---- The client: the loop, check and the guard ask through here ----
 
 export async function askBroker(socket: string, ask: Ask, timeoutMs = ASK_MS, clock: Pick<Clock, "after"> = realClock): Promise<Answer> {
   return new Promise<Answer>((resolve) => {
@@ -523,8 +494,7 @@ const raise = (a: Extract<Answer, { ok: false }>): never => {
   throw new GitHubError(a.class === "ask" ? "refused" : a.class, null, a.why);
 };
 
-// The loop's GitHub, with the keeper holding the runner App's key: the same calls the loop makes,
-// each one ask. token("runners") hands back no token: the asks need none, and the loop holds none.
+// token("runners") hands back no token: the asks need none, and the loop holds none.
 const NO_TOKEN = "taskbox-broker";
 export class BrokerGitHub extends GitHub {
   constructor(
@@ -543,7 +513,6 @@ export class BrokerGitHub extends GitHub {
   override async token(_scope: "contents" | "runners"): Promise<string> {
     return NO_TOKEN;
   }
-  // The runner App reads no release repo in v3, so the status file's head is unknown, with no line.
   override async mainCommit(_token: string): Promise<string> {
     return "unknown";
   }
@@ -553,7 +522,6 @@ export class BrokerGitHub extends GitHub {
   override async runnerGroupId(_token: string): Promise<number> {
     const a = await this.ask({ ask: "group-state" });
     if (!a.ok) {
-      // The loop reads a group set up wrong by these words (loop.ts groupSetupWrong).
       if (a.class === "refused" || a.class === "gone") throw new Error(a.why);
       raise(a);
     }
@@ -580,7 +548,6 @@ export class BrokerGitHub extends GitHub {
   }
 }
 
-// The job source's tokens through the keeper, for the queue reader: Actions read on one repo.
 export const brokerSourceTokens = (ask: Asker) => async (repo: string): Promise<string> => {
   const a = await ask({ ask: "source-token", repo });
   if (!a.ok) throw new Error(a.why);
@@ -589,7 +556,6 @@ export const brokerSourceTokens = (ask: Asker) => async (repo: string): Promise<
   return t;
 };
 
-// Whether this box's keys are with the keeper: its socket is there.
 export function brokerHere(socket: string): boolean {
   try {
     return lstatSync(socket).isSocket();
@@ -598,14 +564,11 @@ export function brokerHere(socket: string): boolean {
   }
 }
 
-// The keeper's beat, in its own folder (keys.ts brokerPaths beat), written as guardwatch reads the
-// guard's: whole by one rename, 644, the keeper's own. The writer, for a timer.
 export async function keeperBeat(sys: Pick<Sys, "run" | "now">, file: string, uid: number, pid: number): Promise<() => Promise<void>> {
   const { beatNow, writeBeat } = await import("./guardwatch.ts");
   const { bootId } = await import("./core/boot.ts");
   const boot = await bootId(sys);
-  // Never throws: a beat that can't be written leaves the last one to age, and guardwatch and the beat
-  // row alarm on it. Install makes the folder (keys.ts brokerFoldersProblem); the keeper can't.
+  // Never throws: a beat that can't be written leaves the last one to age, and the guard alarms on it.
   return async () => {
     try {
       const b = await beatNow(sys, pid, boot);

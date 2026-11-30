@@ -13,14 +13,12 @@ export interface RunResult {
 export interface RunOptions {
   stdin?: string | Uint8Array;
   timeoutMs?: number;
-  env?: Record<string, string>; // added to childEnv's, never in place of it
-  cwd?: string; // the child's folder; the caller's when absent
-  group?: boolean; // the child leads a process group of its own, and a timeout kills the whole group
-  maxBytes?: number; // the most of stdout, and of stderr, read: past it the child is killed (output a guest makes)
+  env?: Record<string, string>;
+  cwd?: string;
+  group?: boolean;
+  maxBytes?: number;
 }
 
-// A stream read whole, or up to max bytes: past it, over() is called once and the rest is left.
-// onLine: each line of the stream as it comes, none kept; a line longer than lineMax is dropped whole.
 export async function readCapped(s: ReadableStream<Uint8Array>, max: number | undefined, over: () => void, onLine?: (line: string) => void, lineMax = Infinity): Promise<{ text: string; over: boolean }> {
   if (max === undefined && !onLine) return { text: await new Response(s).text(), over: false };
   const parts: Uint8Array[] = [];
@@ -58,7 +56,6 @@ export async function readCapped(s: ReadableStream<Uint8Array>, max: number | un
   return { text: new TextDecoder().decode(Buffer.concat(parts)), over: false };
 }
 
-// A response's body, chunk by chunk, stopped with tooBig() once it passes limit bytes.
 export async function readBodyCapped(res: Response, limit: number, chunk: (b: Uint8Array) => void, tooBig: () => Error): Promise<void> {
   if (!res.body) return;
   const reader = res.body.getReader();
@@ -77,23 +74,21 @@ export async function readBodyCapped(res: Response, limit: number, chunk: (b: Ui
 
 export interface Proc {
   exited: Promise<number>;
-  done?: Promise<number>; // exited, once all output has been read
+  done?: Promise<number>;
   kill(): void;
   pid?: number;
 }
 
 export interface SpawnOptions {
   stdin?: string | Uint8Array;
-  env?: Record<string, string>; // added to the fixed child environment
+  env?: Record<string, string>;
   onLine?: (line: string) => void;
 }
 
-// The longest line spawn passes on; the rest of a longer one is dropped.
 export const LINE_MAX = 64 * 1024;
 
 export type ProbeResult = "refused" | "open" | "timeout" | "error";
 
-// The machine's clock is part of it: now, sleep and every timer (clock.ts).
 export interface Sys extends Clock {
   run(cmd: string, args: string[], opts?: RunOptions): Promise<RunResult>;
   spawn(cmd: string, args: string[], opts?: SpawnOptions): Proc;
@@ -107,7 +102,6 @@ export interface Sys extends Clock {
 // environment never reaches Tart or Softnet.
 export function childEnv(home: string): Record<string, string> {
   return {
-    // Softnet's own folder first, where Tart finds it (tart.ts).
     PATH: "/opt/taskbox/softnet:/opt/taskbox/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     HOME: home,
     LANG: "en_US.UTF-8",
@@ -185,7 +179,6 @@ export function realSys(home: string): Sys {
       assertNotTest();
       return new Promise((resolve) => {
         const s = connect({ host, port });
-        // The socket sends nothing, so its time limit is one timer from the start.
         const cancel = realClock.after(timeoutMs, () => done("timeout"));
         const done = (r: ProbeResult) => {
           cancel();

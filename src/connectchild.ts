@@ -1,7 +1,5 @@
-// The connect op's child, started by the guard for a connect the controller asked for (core/child.ts
-// runChild). It reads its op's record, takes the controller's codes from the inbox the guard writes,
-// says what the browser should do in the op's progress, and reports every change. It opens no
-// browser and runs no listener: the controller does both.
+// The connect op's child, started by the guard (core/child.ts runChild). It takes the controller's codes
+// from the inbox and says in the op's progress what the browser should do. It opens no browser and runs no listener.
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { uidOf } from "./accounts.ts";
@@ -21,7 +19,7 @@ export interface ChildRun {
   root: string;
   op: string;
   send(r: Report): void;
-  out(line: string): void; // the op's log
+  out(line: string): void;
   keeper: { uid: number; gid: number };
   rootUid?: number;
 }

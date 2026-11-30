@@ -1,9 +1,5 @@
-// key rotate runner and key rotate source. GitHub's API can't make an App key, so a new key
-// is a new App by manifest, made as connect makes one (connectflow.ts makeApp), its key handed to the
-// keeper as pending. The old App and key stay in use until switching: the new key is promoted, box.json
-// names the new App, and the loop takes it once no job runs. Then retiring: the old App is uninstalled
-// with its own key, and its key file goes. GitHub keeps the old App until the owner deletes it, so it
-// is listed (retired.json) with its delete link, for the Retired Apps row and key list.
+// GitHub's API can't make an App key, so a new key is a new App by manifest. The old App and key stay
+// in use until the new one is proved; then the old App is uninstalled with its own key.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { appPage, type AppRole, deleteLine, installationsOf, ROLE_NAME } from "./connect.ts";
@@ -15,19 +11,17 @@ import { isObj, readOwnedJson, writeOwnedText, type WriteRules } from "./core/ro
 import { dropKey, promoteKey } from "./keys.ts";
 import { ROTATE } from "./optypes/keys.ts";
 
-export const ROTATE_APP_MS = 60 * 60_000; // the manifest code's life on GitHub, as connect's
+export const ROTATE_APP_MS = 60 * 60_000; // the manifest code's life on GitHub
 export type AppPhase = "making" | "installing" | "proving" | "switching" | "retiring";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// What a rotation needs: connect's flow deps, with its own phases.
 export type RotateDeps = Omit<FlowDeps, "phase" | "confirmKeeping"> & {
   phase(p: AppPhase, text?: string): void;
-  // Once switching is reported, waits for the op's record to show it: past it a cancel is refused.
+  // Past switching a cancel is refused, so the op's record must show it first.
   confirmSwitching?(): Promise<void>;
-  retiredFile: string; // root's retired.json
+  retiredFile: string;
 };
 
-// The flow deps connect's helpers take, with connect's phase names mapped onto the rotation's.
 function asFlow(d: RotateDeps): FlowDeps {
   return {
     ...d,
@@ -39,8 +33,6 @@ function asFlow(d: RotateDeps): FlowDeps {
   };
 }
 
-// The rotation: 0 when the new App is in use and the old one retired, 1 when it stopped before the
-// switch (a line says why, and the old App is still in use).
 export async function rotateApp(d: RotateDeps, role: AppRole): Promise<number> {
   try {
     return await rotateOnce(d, role);
@@ -60,8 +52,7 @@ async function rotateOnce(d: RotateDeps, role: AppRole): Promise<number> {
   const oldPem = heldKey(d, role, kept.appId);
   if (!oldPem) return (d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) has no key with the GitHub key keeper. taskbox connect github makes a new App in its place.`), 1);
   const w = wantsOf(d.cfg);
-  // A new App this rotation, or one before it, made and didn't keep: finished, not made again. One
-  // that connect left is connect's to finish.
+  // A new App an earlier rotation made is finished, not made again. One connect left is connect's.
   const pend = readPendingFile(d).apps[role];
   let target: { id: number; slug: string; pem: string } | undefined;
   if (pend) {
@@ -81,7 +72,6 @@ async function rotateOnce(d: RotateDeps, role: AppRole): Promise<number> {
     target = await makeApp(f, role, other, kept.appId);
     if (!target) return 1;
   }
-  // installing: the owner installs the new App on the same repos.
   const app = clientFor(d, target.id, target.pem);
   const first = await proveApp(d, role, app, repoWants(d, role, w));
   if (d.live && !d.live()) throw new Ended("the rotation ended");
@@ -95,7 +85,7 @@ async function rotateOnce(d: RotateDeps, role: AppRole): Promise<number> {
   if (!done.ok) return (d.say(`Not rotated: ${done.why}. The old App is still in use. The new App ${target.slug} is kept for the next try: taskbox key rotate ${role} finishes it, or taskbox op cancel drops it.`), 1);
   d.phase("proving");
   d.event("key.proved", `The new ${ROLE_NAME[role]} ${done.slug} is installed and proved.`, { role, app: target.id, slug: done.slug });
-  // switching: from here the op can't be cancelled.
+  // From here the op can't be cancelled.
   if (d.live && !d.live()) throw new Ended("the rotation ended");
   d.phase("switching");
   await d.confirmSwitching?.();
@@ -107,17 +97,13 @@ async function rotateOnce(d: RotateDeps, role: AppRole): Promise<number> {
   writePendingFile(d, file);
   d.event("key.switched", `${cap(ROLE_NAME[role])} is now ${done.slug}, in place of App ${kept.appId}.`, { role, app: target.id, slug: done.slug, from: kept.appId });
   d.say(`Switched: ${ROLE_NAME[role]} is now ${done.slug}. The loop takes it once no job runs.`);
-  // retiring: the old App uninstalled with its own key and proved gone, then its key goes.
   d.phase("retiring");
   return retire(d, role, { appId: kept.appId, slug: kept.slug ?? `app-${kept.appId}` }, oldPem);
 }
 
 export const RETIRE_TRIES = 5;
-// The old App uninstalled with its own key, tried a few times, then proved gone: GitHub lists no
-// installation of it, or no longer takes its key (the App or the key deleted). Only then is the old
-// key deleted and the rotation a success. Otherwise the key is kept, so the next try can still
-// uninstall with it, the App is recorded as still installed (a FAIL row with no expiry), and the
-// rotation fails, saying what is left and how to finish.
+// The old key is deleted only once the old App is proved gone: no installation listed, or its key no
+// longer taken. Otherwise the key is kept, so the next try can still uninstall with it.
 async function retire(d: RotateDeps, role: AppRole, old: { appId: number; slug: string }, pem: string): Promise<number> {
   const app = clientFor(d, old.appId, pem);
   let gone = false;
@@ -148,14 +134,11 @@ async function provedGone(app: ReturnType<typeof clientFor>): Promise<boolean> {
   return list !== undefined && list.length === 0;
 }
 
-// A rotation that switched and left its old App installed: finished first, with the key it kept.
-// undefined when none is left for this role.
 async function finishRetired(d: RotateDeps, role: AppRole): Promise<number | undefined> {
   const left = readRetired(d.retiredFile, d.rootUid ?? 0).find((r) => r.role === role && r.uninstalled === false);
   if (!left) return undefined;
   const pem = heldKey(d, role, left.appId);
   if (!pem) {
-    // No key kept to try with: only GitHub can finish it, and the row says so until it is marked gone.
     d.say(`The old App ${left.slug} a rotation left installed has no key on this box to uninstall it with. Uninstall it on GitHub: ${appPage(d.cfg.org, left.slug)}/installations. ${deleteLine(d.cfg.org, left.slug)}`);
     return 1;
   }
@@ -163,11 +146,8 @@ async function finishRetired(d: RotateDeps, role: AppRole): Promise<number | und
   return retire(d, role, left, pem);
 }
 
-// ---- Retired Apps: left on GitHub until the owner deletes them ----
 // GitHub can't tell the box when an App is deleted (a private App's page is 404 to the box either
-// way), so each is listed for RETIRED_DAYS, then dropped from the list.
-// uninstalled false: switched from, but not proved uninstalled; its key is kept to try again, and the
-// row fails until it is, with no expiry.
+// way), so each is listed for RETIRED_DAYS. uninstalled false fails its row with no expiry.
 export type Retired = { role: AppRole; appId: number; slug: string; at: number; uninstalled?: boolean };
 export const RETIRED_MAX = 20;
 export const RETIRED_DAYS = 30;
@@ -184,9 +164,7 @@ export function addRetired(path: string, r: Retired, w: Omit<WriteRules, "mode">
 }
 export const retiredPath = (stateDir: string) => join(stateDir, "retired.json");
 
-// ---- The controller's code, through the agent spool ----
-// As connect's (connectflow.ts takeConnectCode): the controller makes one 64-hex state, signs only its
-// hash into key rotate, and the box keeps the hash on the op. A code is taken only with a state whose
+// The controller signs only its state's hash into key rotate. A code is taken only with a state whose
 // hash matches, in constant time, while the op is making its App, once per op.
 export const KEY_CODE = "key-code";
 const OP_ID = /^op_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -237,7 +215,6 @@ export const KEY_CODE_HANDLER: UnsignedHandler = {
   },
 };
 
-// The child's side: this op's code, once.
 export function keyCodeWaiter(d: { sys: Pick<FlowDeps["sys"], "now" | "sleep">; rootUid?: number; live?(): boolean }, path: string, op: string, untilMs: number) {
   return async (): Promise<CodeGot> => {
     for (;;) {
@@ -249,7 +226,6 @@ export function keyCodeWaiter(d: { sys: Pick<FlowDeps["sys"], "now" | "sleep">; 
   };
 }
 
-// Whether an op that touches the Apps is running: a connect, or another App rotation.
 export function appOpRunning(ops: Pick<OpFolder, "dir" | "owner">): Op | undefined {
   return listOps(ops).ops.find((o) => o.state === "running" && (o.type === "connect" || appTypes.includes(o.type)));
 }

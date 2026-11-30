@@ -1,7 +1,5 @@
-// What key rotate tailscale (tsrotate.ts) does to the box, as root: drains it with what is left
-// stopped, counts the service account's VM processes, locks tailscaled's socket (tssocket.ts), and
-// restarts, stops and starts tailscaled through launchd. The child of a rotation from the controller
-// (keychild.ts) and an admin's rotation at the box (keycmd.ts) both use it.
+// What key rotate tailscale (tsrotate.ts) does to the box, as root: drains it with what is left stopped, counts the service account's VM processes, locks tailscaled's socket
+// (tssocket.ts), and restarts, stops and starts tailscaled through launchd. Used by the controller's rotation child (keychild.ts) and an admin's rotation at the box (keycmd.ts).
 import { chmodSync, copyFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readOp } from "./core/ops.ts";
@@ -23,7 +21,6 @@ export interface TsBoxDeps {
   rootUid: number;
   chown?: WriteRules["chown"];
   op: string;
-  // Events the availability change writes, through the rotation's own reports.
   event(type: string, text: string): void;
   log(line: string): void;
 }
@@ -78,10 +75,8 @@ export function tsBox(d: TsBoxDeps): TsBox {
   };
 }
 
-// The guard's part, each pass: a rotation whose op ended (cancelled, past its time, or its child
-// gone) while it held the lock is settled here. The lock goes; the old sign-in is put back from the
-// copy when Tailscale isn't running on the pinned tailnet; the copy and the link file go; and the box
-// is resumed when the rotation's drain is what holds it. A live rotation is left alone.
+// The guard's part, each pass: a rotation whose op ended (cancelled, past its time, or its child gone) while it held the lock is settled here: the lock goes, the old sign-in is put back
+// from the copy when Tailscale isn't running on the pinned tailnet, the copy and the link file go, and the box resumes when the rotation's drain holds it. A live rotation is left alone.
 export async function settleTsRotation(d: Omit<TsBoxDeps, "op" | "event"> & { p: TsBoxDeps["p"] & Pick<Paths, "tailscale">; events: { write(e: { type: string; actor: string; subject: string; text: string; op?: string }): unknown } }): Promise<string | undefined> {
   const file = lockPath(d.state.dir);
   const lock = readLock(file, d.rootUid, d.sys.now(), true);

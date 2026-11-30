@@ -1,8 +1,4 @@
-// pause, drain, resume, stop and start, run at the box as the service account. Each is a request in
-// the service spool, which the guard takes and answers (availability.ts, passes/control.ts). drain
-// and stop then follow their op until it ends (opcmd.ts followOp): Ctrl-C stops the watching only,
-// and running the same command again watches again. With the guard down, stop --force and start act
-// on the loop here. From the controller, the same commands come signed, and the cli sends them on.
+// Each is a request in the service spool, which the guard takes and answers.
 import { type Action, argsProblem, readControl, running, startHere, stopHere } from "./availability.ts";
 import type { BoxCtx, Outcome } from "./command.ts";
 import { duration, EXIT } from "./command.ts";
@@ -34,7 +30,6 @@ export async function availabilityRun(c: BoxCtx, action: Action, o: { interrupt?
   const s = rootState(c.root);
   const rootUid = c.deps.rootUid ?? 0;
   const jobs = () => running(readStateJson<{ slots?: unknown }>(c.own.loopState)?.slots);
-  // stop --force ends running jobs: a typed yes first, unless -y.
   if (action === "stop" && args.force === true && c.flags.yes === undefined && jobs().length) {
     if (c.deps.terminal?.() === false) {
       const line = "stop --force asks a typed yes while jobs run, and there is no terminal here. Add --yes to answer it.";
@@ -76,8 +71,7 @@ export async function availabilityRun(c: BoxCtx, action: Action, o: { interrupt?
   return { exit: EXIT.ok, changed, result, did: changed ? DID[action] : "Nothing changed.", next: NEXT[action] };
 }
 
-// The guard is down: stop --force and start act on the loop here, as the service account; the rest
-// wait for the guard. control.json is root's and isn't changed here.
+// The guard is down: stop --force and start act on the loop here. control.json is root's and isn't changed.
 async function breakGlass(c: BoxCtx, action: Action, args: Record<string, unknown>, why: string): Promise<Outcome> {
   const sd = { sys: c.ops.sys, paths: c.own, uid: c.uid, say: c.say, rootUid: c.deps.rootUid ?? 0 };
   if (action === "stop" && args.force === true) {

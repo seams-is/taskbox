@@ -1,19 +1,14 @@
-// What a command is, and how a command line is read. Each noun's commands
-// are one file in src/cmd/, named in src/cmd/index.ts, and read by cli.ts, shell.ts and elevate.ts.
-// So a later package adds a command by adding a file and its line in that index.
-//
-// A file in src/cmd/ imports types and small helpers only. Its handlers import what they run when
-// they run, so the agent account's shell can read every command's name and flags without loading the box.
+// What a command is, and how a command line is read. Each noun's commands are one file in src/cmd/, named in src/cmd/index.ts.
+// A file there imports types and small helpers only: its handlers import what they run when they run, so the agent account's
+// shell can read every command's name and flags without loading the box.
 import type { Paths } from "./config.ts";
 import { isSignedWord } from "./core/word.ts";
 import type { OpsDeps } from "./ops.ts";
 import type { Sys } from "./sys.ts";
 
-// Exit codes. Readers exit 0 whenever they could report: health lives in check.
 export const EXIT = { ok: 0, failed: 1, usage: 2, timeout: 3, denied: 4, interrupted: 130 } as const;
 
-// The global flags. Every command takes each one it declares, and refuses the others with
-// exit 2. --help, --version, --answers, --box, --quiet and --no-input are taken by every command.
+// Every command takes the flags it declares and refuses the others with exit 2.
 export const GLOBAL_FLAGS = {
   json: { names: ["--json"] },
   watch: { names: ["-w", "--watch"] },
@@ -27,25 +22,19 @@ export const GLOBAL_FLAGS = {
   since: { names: ["--since"], value: "TIME" },
   until: { names: ["--until"], value: "TIME" },
   tail: { names: ["-n", "--tail"], value: "N" },
-  // The owner's signed step, from the controller through the agent account's shell (core/asker.ts).
   signed: { names: ["--signed"], value: "WORD" },
-  // No Now, Did and Next lines, and no progress lines.
   quiet: { names: ["-q", "--quiet"] },
-  // Never ask: a command that needs a typed answer stops with exit 2.
   noInput: { names: ["--no-input"] },
 } as const;
 export type GlobalFlag = keyof typeof GLOBAL_FLAGS;
-// The global flags every command takes, whether it declares them or not.
 export const EVERY: readonly GlobalFlag[] = ["box", "quiet", "noInput"];
 export const HELP_FLAGS: readonly string[] = ["-h", "--help"];
 export const VERSION_FLAGS: readonly string[] = ["-V", "--version", "-v"];
 
-// The one-letter flags, and whether each takes a value: -w, -f, -y, -n N, -q, and help and version.
 const SHORT: Record<string, boolean> = { h: false, V: false, v: false };
 for (const g of Object.values(GLOBAL_FLAGS)) for (const n of g.names) if (/^-[A-Za-z]$/.test(n)) SHORT[n[1]!] = "value" in g;
 
-// The line with each cluster of one-letter flags written out: -wq is -w -q, and -n5 is -n 5. A word
-// with a letter that isn't a one-letter flag stays as it is. Nothing after -- changes.
+// -wq is -w -q, and -n5 is -n 5. Nothing after -- changes.
 export function expand(argv: readonly string[]): string[] {
   const cut = argv.includes("--") ? argv.indexOf("--") : argv.length;
   const one = (w: string): string[] | undefined => {
@@ -59,7 +48,6 @@ export function expand(argv: readonly string[]): string[] {
   return [...argv.slice(0, cut).flatMap((w) => (/^-[A-Za-z]./.test(w) && one(w)) || [w]), ...argv.slice(cut)];
 }
 
-// How far apart two words are: the edits that turn one into the other, a swap of two letters side by side counting as one.
 export function distance(a: string, b: string): number {
   const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
   for (let i = 1; i <= a.length; i++)
@@ -71,7 +59,6 @@ export function distance(a: string, b: string): number {
   return d[a.length]![b.length]!;
 }
 
-// The word a typo most likely meant, or undefined when none is close: two edits at most, and fewer than half its letters.
 export function closest(word: string, words: readonly string[]): string | undefined {
   const bare = (w: string) => w.replace(/^-+/, "");
   let best: { w: string; d: number } | undefined;
@@ -82,10 +69,8 @@ export function closest(word: string, words: readonly string[]): string | undefi
   return best?.w;
 }
 
-// The second line of an error for a word taskbox doesn't know: the command it most likely meant, or where the commands are.
 export const didYouMean = (line: string | undefined, fallback = "Type taskbox help for the commands.") => (line ? `Did you mean ${line}?` : fallback);
 
-// A duration: 90s, 30m, 1h, 2d, or 0 for no limit. In ms, or undefined when it isn't one.
 export function duration(v: string): number | undefined {
   if (v === "0") return 0;
   const m = /^([1-9]\d{0,5})([smhd])$/.exec(v);
@@ -93,7 +78,6 @@ export function duration(v: string): number | undefined {
   return Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
 }
 const count = (v: string) => /^[1-9]\d{0,4}$/.test(v);
-// A value's check for the global flags that take one. --since and --until take a duration or an ISO time.
 const GLOBAL_CHECKS: Partial<Record<GlobalFlag, (v: string) => boolean>> = {
   timeout: (v) => duration(v) !== undefined,
   tail: count,
@@ -103,68 +87,44 @@ const GLOBAL_CHECKS: Partial<Record<GlobalFlag, (v: string) => boolean>> = {
   signed: isSignedWord,
 };
 
-// A command's own flag: --away, --to VERSION, --admin NAME given more than once.
 export interface Option {
   name: string;
-  value?: string; // the value's name in help; none for a flag that is on or off
+  value?: string;
   check?: (v: string) => boolean;
   repeat?: boolean;
 }
 
-// Who may run a command, for help and the shell. The checks themselves stay in each handler.
 export type Role = "anyone" | "agent" | "pool" | "service" | "admin" | "owner" | "launchd";
 
 export interface CommandSpec {
-  path: string[]; // ["job", "list"]; one word for the box's own verbs
-  summary: string; // one line, for help
+  path: string[];
+  summary: string;
   who: Role[];
   flags?: GlobalFlag[];
   options?: Option[];
   args?: { name: string; min: number; max: number; check?: (v: string) => boolean };
-  // The agent account's shell runs it (shell.ts).
   shell?: boolean;
-  // It needs root: anyone else's run goes through sudo, or is told to switch users (elevate.ts).
   root?: boolean;
-  // Internal: launchd's daemons, the install, hello. Not in help.
   internal?: boolean;
-  // A typed confirmation: with no terminal and no --yes it is a usage error.
   typed?: boolean;
-  // Readers that anyone but the service account and root reads from the copies every user may read (shared.ts).
   sharedReads?: boolean;
-  // With -w or -f and --json it prints JSON Lines: one envelope a change, final on the last (ctx.stream).
   streams?: boolean;
-  // Its own parser checks every word. No flag is read here, and the agent shell runs none.
   raw?: boolean;
-  // It takes --signed, and run without it is an unsigned request any account may send, which gives
-  // nobody more of the box (the agent's own workspace end).
+  // Run without --signed it is an unsigned request any account may send, which gives nobody more of the box.
   unsigned?: true;
-  // Its exit 1 is a verdict (check: a row failed), not a failure of the command: the envelope carries
-  // the whole result, with no error.
+  // Its exit 1 is a verdict (check: a row failed), not a failure: the envelope carries the whole result.
   verdict?: boolean;
-  // Its text is a file to copy (YAML, a policy file): the footer goes to stderr.
   file?: boolean | ((c: Ctx) => boolean);
-  // Rules between its words and flags that a flag's own check can't see. A line saying why, or undefined.
   check?: (p: { args: string[]; opts: Values; flags: Partial<Record<GlobalFlag, string | true>> }) => string | undefined;
-  // The folder whose settings name the box's accounts, where it isn't the installed one: the first
-  // install's downloaded folder.
   namesFrom?: (c: Ctx) => string | undefined;
-  // What the footer's Did line says when the handler doesn't say.
   did?: string;
-  // Runs before anything else is read. A number ends the command with that exit; undefined goes on.
   first?: (c: Ctx) => Promise<number | undefined>;
-  // Runs before the box's settings are read: the rollback watcher, the lines for hold and share.
   early?: (c: Ctx) => Promise<Outcome>;
   run?: (c: BoxCtx) => Promise<Outcome>;
-  // The answer in version 3, for --json: the same command's v2.x JSON line. Its fields
-  // become the v4 envelope's result.
-  // result: the v4 result, where it isn't the v3 line's own fields.
   answer?: (c: BoxCtx) => Promise<{ v3: Record<string, unknown>; exit: number; result?: Record<string, unknown> }>;
-  // The envelope's lines made from the result, where running the text form again would repeat slow
-  // work (check's rows).
   linesFrom?: (result: Record<string, unknown>) => string[];
 }
 
-// An error, as the envelope carries it.
 export const ERROR_CODES = ["usage", "renamed", "denied", "expired", "not-found", "busy", "refused-over-ssh", "signature", "unreachable", "timeout", "failed", "stale-state", "needs-confirm"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export const WHO = ["waits", "from-away", "at-the-box"] as const;
@@ -176,7 +136,6 @@ export interface ErrorBody {
   replacement?: string;
 }
 
-// What a handler gives back: an exit code, or the code with what the envelope says.
 export type Outcome =
   | number
   | {
@@ -188,7 +147,6 @@ export type Outcome =
       error?: ErrorBody;
     };
 
-// What main reads from the world. Tests pass their own; the process entry passes none.
 export interface CliDeps {
   sys(home: string): Sys;
   uid: number;
@@ -198,23 +156,14 @@ export interface CliDeps {
   user(): string;
   ask(prompt: string): Promise<string>;
   say(line: string): void;
-  root: string; // where /opt/taskbox and the other paths are: / on a box
-  // Who owns what the root commands write. Tests pass their own; the box's is chown.
+  root: string;
   chown?(path: string, uid: number, gid: number, recursive?: boolean): void;
-  // Human text in --json mode, and a footer beside a file: stderr. Tests record it.
   err?(line: string): void;
-  // Whether a person can answer a typed confirmation. Tests that leave it out have one.
   terminal?(): boolean;
-  // Whether -w may clear the screen: stdout is a terminal and TERM isn't dumb. Tests that leave it
-  // out get plain snapshots.
   redraws?(): boolean;
-  // Tests: how many times -w draws before it ends. Until Ctrl-C when left out.
   watchRounds?: number;
-  // This Mac's name, for the envelope's box.name. The real one reads the host name.
   hostname?(): string;
-  // Tests: whether the guard's watch goes on. launchd's guard runs until it is stopped.
   guardTicks?(): boolean;
-  // Tests: the commands to read the line against, in place of src/cmd/'s; and root's uid, 0 on a box.
   specs?: readonly CommandSpec[];
   rootUid?: number;
 }
@@ -224,11 +173,11 @@ export type Values = Record<string, string | true | string[]>;
 export interface Ctx {
   argv: string[];
   spec: CommandSpec;
-  args: string[]; // the positional words after the path
-  opts: Values; // the command's own flags, by name without the dashes
+  args: string[];
+  opts: Values;
   flags: Partial<Record<GlobalFlag, string | true>>;
   json: boolean;
-  answers: number; // the answers version this reader takes
+  answers: number;
   deps: CliDeps;
   uid: number;
   env: Record<string, string | undefined>;
@@ -238,21 +187,17 @@ export interface Ctx {
   tty(argv: string[]): number;
   chown(path: string, uid: number, gid: number, recursive?: boolean): void;
   root: string;
-  app: string; // /opt/taskbox/app under root
-  // A streaming command's change, as its own envelope line before the final one (--json only).
+  app: string;
   stream?(lines: string[], result?: Record<string, unknown>): void;
 }
 
-// The box's own context, read once settings are: which accounts, which paths, what the reader may see.
 export interface BoxCtx extends Ctx {
   names: { project: string; service: string };
-  own: Paths; // the box's own paths
-  p: Paths; // what this user reads: the own paths, or the copies every user may read
-  S: string; // the service account
-  cu: number | undefined; // its uid
+  own: Paths;
+  p: Paths;
+  S: string;
+  cu: number | undefined;
   ops: OpsDeps;
-  // What this user may read for the footer: the service's and root's own paths, anyone else's the
-  // copies every user may read, for every command.
   view: Paths;
 }
 
@@ -260,7 +205,6 @@ export type Parsed =
   | { ok: true; spec: CommandSpec; path: string[]; args: string[]; opts: Values; flags: Partial<Record<GlobalFlag, string | true>>; help: boolean; version: boolean; answers?: string }
   | { ok: false; line: string; usage?: string; path?: string[]; hint?: string };
 
-// The usage line help prints, and every usage error ends with.
 export function usage(s: CommandSpec): string {
   const parts = [`taskbox ${s.path.join(" ")}`];
   if (s.args) parts.push(s.args.min ? s.args.name : `[${s.args.name}]`);
@@ -275,8 +219,6 @@ export function usage(s: CommandSpec): string {
 
 const clean = (v: string) => v.replace(/[^\x20-\x7e]/g, "").slice(0, 40);
 
-// One command line against the commands. The path is the longest run of leading words that names a
-// command; every word after it is a flag, a flag's value, or one of the command's own words.
 export function parse(specs: readonly CommandSpec[], argv: readonly string[]): Parsed {
   let spec: CommandSpec | undefined;
   for (const s of specs) if (s.path.every((w, i) => argv[i] === w) && (!spec || s.path.length > spec.path.length)) spec = s;
@@ -290,7 +232,6 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
       return { ok: false, line: next === undefined || next.startsWith("-") ? `taskbox ${clean(first)} needs a command after it.` : `taskbox ${clean(first)} has no command ${clean(next)}.`, path: [first], hint: didYouMean(near && `taskbox ${first} ${near}`, `Type taskbox help ${clean(first)} for its commands.`) };
     }
     const near = closest(first, [...new Set(shown.map((s) => s.path[0]!))]);
-    // jbo list: taskbox job list, when that is a command.
     const whole = near && argv[1] !== undefined && shown.some((s) => s.path.length === 2 && s.path[0] === near && s.path[1] === argv[1]) ? `${near} ${argv[1]}` : near;
     return { ok: false, line: `No command ${clean(first)}.`, hint: didYouMean(whole && `taskbox ${whole}`) };
   }
@@ -337,7 +278,6 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
       const g = (Object.keys(GLOBAL_FLAGS) as GlobalFlag[]).find((k) => (GLOBAL_FLAGS[k].names as readonly string[]).includes(flag));
       const o = (spec.options ?? []).find((x) => x.name === flag);
       if (g) {
-        // --box goes with every command: on a box it must name that box, checked once settings are read.
         if (!EVERY.includes(g) && !(spec.flags ?? []).includes(g)) return bad(`${name} doesn't take ${flag}.`, `Type ${name} --help for its options.`);
         if (flags[g] !== undefined) return bad(`${flag} is given twice.`);
         const def = GLOBAL_FLAGS[g];

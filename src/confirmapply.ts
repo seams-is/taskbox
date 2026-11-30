@@ -1,11 +1,5 @@
-// An admin's answer at the box to a lasting change waiting in root's pending.json (core/pending.ts).
-// taskbox confirm, at the box's own screen, sends the answer through root's admin spool; the guard,
-// the one writer of root's state, applies the item here, then takes it out. The kinds: a rotated or
-// second approver key (approverkeys.ts); a release signer
-// removal, whose yes is left for the update pass to settle signers.json (update/signerwatch.ts); and a
-// settings commit, whose answer is left in the settings state for the settings pass, the one writer of what is
-// in force (settings/op.ts takeConfirmed). Which admin
-// answered goes in root's private record, under the id of the event that says "an admin".
+// Applies an admin's answer, typed at the box's own screen, to a change waiting in pending.json.
+// The guard runs it, as the one writer of root's state.
 import type { ErrorCode } from "./command.ts";
 import { applyApprover, endApproverOp } from "./approverkeys.ts";
 import { bootId, monoNow } from "./core/boot.ts";
@@ -40,8 +34,6 @@ export interface ConfirmDeps {
 }
 
 type Said = { ok: boolean; said: string; code?: ErrorCode };
-// An answer's effect. keep: it didn't apply for a reason that can pass (a write failed), so the item
-// stays waiting for another yes.
 type Done = Said & { keep?: true; event?: { type: string; text: string } };
 const why = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 120);
 
@@ -66,7 +58,7 @@ export async function applyConfirm(d: ConfirmDeps, b: { id: string; yes: boolean
   } catch (e) {
     r = { ...r, said: `${r.said} It still shows in taskbox confirm (${why(e)}): refuse it there.` };
   }
-  // Which admin first, in root's private record under the event's id; then the event, which says "an admin".
+  // The admin's name goes only in root's private record. The event says "an admin".
   if (r.event) {
     const id = idOf("ev", d.sys.now());
     appendAdmin(rootStateOf(d.p).admins, { id, name: b.admin }, d.chown);
@@ -78,7 +70,6 @@ export async function applyConfirm(d: ConfirmDeps, b: { id: string; yes: boolean
 async function effect(d: ConfirmDeps, item: Pending, yes: boolean, now: number, own: { rootUid: number; chown?: ConfirmDeps["chown"] }): Promise<Done> {
   const said = (text: string) => ({ type: yes ? "confirm.confirmed" : "confirm.refused", text: `An admin at the box ${yes ? "confirmed" : "said no to"}: ${text}` });
   if (item.kind === "settings") {
-    // The answer is left in the settings state, for the settings pass to apply or pass over.
     const sha = String((item.payload as { sha?: unknown } | null)?.sha);
     if (!SHA.test(sha)) return { ok: false, said: "The waiting settings change names no commit, so nothing changed.", code: "failed" };
     const entry = { pending: item.id, sha, by: "an admin", at: now, yes };
@@ -106,8 +97,7 @@ async function effect(d: ConfirmDeps, item: Pending, yes: boolean, now: number, 
   return { ok: false, said: "That kind of change isn't one taskbox confirms, so nothing changed.", code: "failed" };
 }
 
-// The guard's housekeeping: what waited 24 hours, or across a restart or a clock step, lapses under
-// pending.json's lock, so an answer at the same time is never undone. Each kind's op ends with it.
+// Lapses under pending.json's lock, so an answer at the same time is never undone.
 export async function lapseWaiting(d: ConfirmDeps, at: Moment): Promise<Pending[]> {
   const lapsed = await updatePending(rootStateOf(d.p).pending, { rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) }, (p) => {
     const l = lapse(p, at);

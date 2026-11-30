@@ -1,7 +1,5 @@
-// A key rotation's child, started by the guard for a rotation the controller asked for (core/child.ts
-// runChild). It reads its op's record and runs the rest of the rotation, reporting every change:
-// runner and source make the new App with the controller's code (keyrotate.ts), tailscale follows
-// the sign-in the handler drafted (tsrotate.ts). It opens no browser and runs no listener.
+// A key rotation's child, started by the guard for a rotation the controller asked for.
+// It opens no browser and runs no listener.
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { uidOf } from "./accounts.ts";

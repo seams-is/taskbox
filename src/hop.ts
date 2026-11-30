@@ -1,22 +1,5 @@
-// The hop to v3 (v2.6.1). v3's releases are public and signed: each carries a
-// tarball, a statement (one line of JSON naming the version, the tarball's SHA-256, the tree and the
-// commit) and the statement's signature, made with the owner's release key. v2.6.1 pins that key in
-// its own tree (signers/allowed_signers), merged by the owner, so nothing it
-// verifies comes from the release being verified. In order: the statement and its signature are
-// read with no token, the signature is verified against the pin, the tarball is downloaded to a
-// size-capped file and checked against the statement, its listing is checked, and only then is it
-// unpacked, with every flag that keeps root's tar from restoring owners, modes, flags or metadata.
-// Then the unpacked tree must be the statement's, and the signers file in it the pin itself. The
-// signer's fingerprint is shown before the yes, as a second check.
-//
-// v2.6.1 never reads the v3 tree's settings: v3's own migration does. The new install is the v3 tree
-// beside the tools of the install in place, and its guard and loop plists.
-//
-// Before the swap, v2.6.1 places a rollback watcher, run from its own folder. Once proving
-// passes, v3's guard removes the watcher (its plist, its launchd job and its file) or writes proved in
-// its file. If neither happens by the deadline, the watcher takes the box back to v2.6.1 with
-// v2.6.1's own undo, so a v3 whose guard never starts is still undone. A failed undo leaves it in
-// place: it says so in taskbox check and tries again later.
+// The hop to signed public releases. The release key is pinned in this tree, so nothing verified
+// comes from the release being verified. A rollback watcher undoes a release whose guard never starts.
 import { bootOutListed, jobLabel } from "./core/child.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { createHash } from "node:crypto";
@@ -30,13 +13,11 @@ import { readBodyCapped, type Sys } from "./sys.ts";
 
 export const SIGNERS_IN_TREE = "signers/allowed_signers";
 
-// What a release may weigh. A larger asset is refused before it is downloaded, and its download
-// stops once it passes its limit. unpacked caps the tarball's files, from its listing.
+// A larger asset is refused before it is downloaded, and its download stops once past its limit.
 const LIMITS = { statement: STATEMENT_MAX, signature: STATEMENT_MAX, tarball: 256 * 1024 * 1024, asset: 128 * 1024 * 1024, unpacked: 1024 * 1024 * 1024 };
 export const UNPACKED_LIMIT = LIMITS.unpacked;
 
-// The git tree object ID of an unpacked release: plain files only, mode 100755 when executable, as the
-// export computes it, so the tree the owner signed is the tree that is installed.
+// As the export computes it, so the tree that was signed is the tree that is installed.
 export function gitTreeSha(dir: string): string {
   const sha1 = (type: string, body: Uint8Array) => createHash("sha1").update(`${type} ${body.length}\0`).update(body).digest();
   const tree = (at: string): Buffer => {
@@ -56,13 +37,11 @@ export function gitTreeSha(dir: string): string {
 export interface PublicRelease {
   statement: Uint8Array;
   signature: Uint8Array;
-  // An asset of the release by name, downloaded once it is asked for, never bigger than its limit.
   asset(name: string, limit?: number): Promise<Uint8Array>;
   assetToFile(name: string, limit: number, path: string): Promise<string>;
 }
 
-// How many bytes a gzip file holds once unpacked, counted from the stream itself, never from a
-// listing a name with spaces could skew. Stops reading past limit and answers limit + 1.
+// Counted from the stream itself, never from a listing a name with spaces could skew.
 export async function gunzippedSize(path: string, limit: number): Promise<number> {
   const { createReadStream } = await import("node:fs");
   const { createGunzip } = await import("node:zlib");
@@ -85,8 +64,6 @@ export async function gunzippedSize(path: string, limit: number): Promise<number
   });
 }
 
-// What's wrong with a tarball's listing (tar -tvzf), or undefined: only plain files and folders, no
-// path that is absolute or climbs with .., and no more than limit bytes of files in all.
 export function tarListProblem(listing: string, limit: number): string | undefined {
   let total = 0;
   let n = 0;
@@ -105,15 +82,11 @@ export function tarListProblem(listing: string, limit: number): string | undefin
   return n ? undefined : "it is empty";
 }
 
-// tar's flags for a release: root's tar would otherwise restore each entry's owner, permissions
-// beyond the mode, ACLs, extended attributes, file flags and Mac metadata. Without -P it refuses ..
-// and links that leave the folder, and takes the leading / off an absolute path; tarListProblem
-// refuses both before tar runs.
+// Root's tar would otherwise restore each entry's user and group, permissions beyond the mode, ACLs, extended
+// attributes, file flags and Mac metadata. Without -P it refuses .. and links that leave the folder;
+// tarListProblem refuses both before tar runs.
 export const SAFE_UNTAR = ["--no-same-owner", "--no-same-permissions", "--no-xattrs", "--no-acls", "--no-fflags", "--no-mac-metadata"];
 
-// A release's tarball unpacked into dir, made here at 755: first its size once unpacked, counted from
-// the gzip stream, then its listing, then tar with every restoring flag off. The step that refused
-// it, with the listing's problem, or undefined.
 export type UnpackStop = { step: "size" } | { step: "list"; why?: string } | { step: "unpack" };
 export async function unpackRelease(sys: Pick<Sys, "run">, tarball: string, dir: string): Promise<UnpackStop | undefined> {
   if ((await gunzippedSize(tarball, UNPACKED_LIMIT).catch(() => UNPACKED_LIMIT + 1)) > UNPACKED_LIMIT) return { step: "size" };
@@ -126,8 +99,7 @@ export async function unpackRelease(sys: Pick<Sys, "run">, tarball: string, dir:
   return x.code !== 0 ? { step: "unpack" } : undefined;
 }
 
-// A release of the public repo by tag, read with no token. Its assets are read only from GitHub's own
-// download address for that repo and tag, so the release's JSON can't send the box elsewhere.
+// Assets come only from GitHub's own download address for that repo and tag, never one the JSON names.
 export async function publicRelease(sys: Sys, repo: string, tag: string): Promise<PublicRelease> {
   const res = await sys.fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, {
     redirect: "error",
@@ -157,7 +129,6 @@ export async function publicRelease(sys: Sys, repo: string, tag: string): Promis
     await get(name, limit, (b) => parts.push(b));
     return new Uint8Array(Buffer.concat(parts));
   };
-  // Written to a new file of root's, mode 600, as it comes. Returns its SHA-256.
   const assetToFile = async (name: string, limit: number, path: string): Promise<string> => {
     const h = createHash("sha256");
     const fd = openSync(path, "wx", 0o600);
@@ -176,44 +147,37 @@ export async function publicRelease(sys: Sys, repo: string, tag: string): Promis
 
 export const TARBALL_LIMIT = LIMITS.tarball;
 
-// A reason the hop stopped. owner: the line names a step the owner takes.
+// The flag marks a line that names a step the admin takes.
 export class HopStop extends Error {
   constructor(message: string, readonly owner = false) {
     super(message);
   }
 }
 
-// The rollback watcher: a LaunchDaemon run every minute from the install before, and its file.
 export const ROLLBACK_LABEL = `${LABEL_PREFIX}.rollback-watch`;
-// v3's guard proves a release within 60 minutes (proveMinutes), so the watcher waits 10 more.
+// The guard proves a release within 60 minutes (proveMinutes), so the watcher waits 10 more.
 export const ROLLBACK_AFTER_MS = 70 * 60_000;
 
 export interface RollbackWatch {
   v: 1;
-  tag: string; // the release being proved
-  to: string; // its install folder
-  back: string; // the install to go back to
-  placedAt: number; // ms since 1970
-  // After this, with no proof, the box goes back. v3's guard may move it later while it is proving,
-  // up to MAX_HOLD_MS after placedAt.
+  tag: string;
+  to: string;
+  back: string;
+  placedAt: number;
+  // The guard may move it later while proving, up to MAX_HOLD_MS after placedAt.
   deadline: number;
-  proved?: boolean; // written by v3's guard once proving passes
-  // A go-back that failed: how many, the last reason, and when the next try is (v2.6.1).
+  proved?: boolean;
   failures?: number;
   lastError?: string;
   nextTry?: number;
-  // The update lock held by another process for over 30 minutes, and when that was last logged.
   blocked?: string;
   blockedLogAt?: number;
-  // v3 on: the monotonic clock and the boot when it was placed (core/boot.ts). v3's watcher judges the
-  // deadline by them, so a wall clock step neither rolls back nor holds an update. v2.6.1 ignores them.
+  // The deadline is judged by these, so a wall clock step neither rolls back nor holds an update.
   placedMono?: number;
   boot?: string;
 }
 
-// The latest a deadline may be moved to: 3 hours after the watcher was placed.
 export const MAX_HOLD_MS = 3 * 60 * 60_000;
-// After a failed go-back: 1, 2, 4, 8, 16, 32, then every 60 minutes.
 export function retryAfterMs(failures: number): number {
   return Math.min(60, 2 ** Math.max(0, failures - 1)) * 60_000;
 }
@@ -229,8 +193,7 @@ export function rollbackWatchPaths(p: Pick<Paths, "guardPlist" | "tailscaleState
   return { file: join(dirname(p.tailscaleState), "taskbox-rollback-watch.json"), plist: join(dirname(p.guardPlist), `${ROLLBACK_LABEL}.plist`) };
 }
 
-// The watch file as the watcher finds it: gone (v3's guard removed it: the watch is over), there but
-// unreadable or in a shape v2.6.1 doesn't know (the watcher keeps watching and says so), or read.
+// gone: the guard removed it, so the watch is over. unreadable: the watcher keeps watching and says so.
 export type WatchState = { kind: "gone" } | { kind: "unreadable" } | { kind: "read"; w: RollbackWatch };
 export function rollbackWatchState(p: Pick<Paths, "guardPlist" | "tailscaleState">): WatchState {
   try {
@@ -260,7 +223,6 @@ function renameSyncSafe(from: string, to: string): void {
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// The watcher's plist: the kept install's own bun and code, with its own bun config, every minute.
 export function rollbackPlist(back: string): string {
   const args = [join(back, "bin/bun"), "--no-install", "--no-env-file", "--cwd=/", `--config=${join(back, "app/bunfig.run.toml")}`, join(back, "app/src/cli.ts"), "rollback-watch"];
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -285,12 +247,11 @@ ${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
 `;
 }
 
-// Writes the watcher's file and plist, root's, and loads it. Throws when launchd won't take it, with
-// both files gone again, so nothing is swapped without a watcher.
+// Throws when launchd won't take it, with both files gone, so nothing is swapped without a watcher.
 export async function placeRollbackWatch(sys: Sys, p: Pick<Paths, "guardPlist" | "tailscaleState">, w: RollbackWatch, chown: (path: string, uid: number, gid: number) => void): Promise<void> {
   const { file, plist } = rollbackWatchPaths(p);
   await sys.run("/bin/launchctl", ["bootout", `system/${ROLLBACK_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
-  // Root's, read by anyone, so taskbox check can show it: it holds no secret.
+  // Read by anyone, so taskbox check can show it: it holds no secret.
   writeFileSync(file, JSON.stringify(w), { mode: 0o644 });
   chmodSync(file, 0o644);
   chown(file, 0, 0);
@@ -304,35 +265,29 @@ export async function placeRollbackWatch(sys: Sys, p: Pick<Paths, "guardPlist" |
   }
 }
 
-// Removes the watcher's file and plist, then its launchd job. Last, since the job may be this process.
+// The launchd job goes last, since it may be this process.
 export async function removeRollbackWatch(sys: Sys, p: Pick<Paths, "guardPlist" | "tailscaleState">): Promise<void> {
   const { file, plist } = rollbackWatchPaths(p);
   rmSync(file, { force: true });
   rmSync(`${file}.unreadable`, { force: true });
-  // v3's watcher's own count of the time used (ops.ts watchClock).
   rmSync(`${file}.clock`, { force: true });
   rmSync(plist, { force: true });
   await sys.run("/bin/launchctl", ["bootout", `system/${ROLLBACK_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
 }
 
-// launchd labels v2.6.1 knows. Undo boots out every other local.taskbox.* daemon and agent:
-// a later release's own, which the install gone back to doesn't know.
+// Undo boots out every other local.taskbox.* daemon and agent: a later release's own, which the
+// install gone back to doesn't know.
 export const KNOWN_DAEMONS = [GUARD_LABEL, TAILSCALED_LABEL, `${LABEL_PREFIX}.tailscaled-reload`, ROLLBACK_LABEL];
 export const KNOWN_AGENTS = [AGENT_LABEL];
 
-// The daemons of v3 and later that an install keeps, from its install record's tag: guardwatch.
-// Only a tag that says v2 or older drops it; a missing or unreadable tag keeps it, so the guard is
-// never left unwatched (on a v2 install it fails each minute, which check shows).
+// A missing or unreadable tag keeps guardwatch, so the guard is never left unwatched.
 export function laterDaemons(tag: unknown): string[] {
   const major = typeof tag === "string" ? Number(/^v(\d{1,3})\./.exec(tag)?.[1]) : NaN;
   return major < 3 ? [] : [`${LABEL_PREFIX}.guardwatch`];
 }
 
-// agentsUid: whose gui domain the agents run in (ci's); with none, their plists still go.
-// v3's op jobs (core/child.ts) have their plists in root's ops folder, outside these folders, so with
-// an ops folder there, every op job launchd lists is booted out too.
-// missed: the op jobs it couldn't end, for the caller to say.
-// selfOp: the op whose child runs this (an update or rollback going back), whose job stays.
+// Op jobs have their plists in root's ops folder, outside these folders, so every op job launchd
+// lists is booted out too, but selfOp's, whose child runs this.
 export async function bootOutUnknown(sys: Sys, p: Pick<Paths, "guardPlist" | "agentPlist"> & Partial<Pick<Paths, "installId">>, keep: string[] = KNOWN_DAEMONS, agentsUid?: number, missed: string[] = [], selfOp?: string): Promise<string[]> {
   const gone: string[] = [];
   if (p.installId && existsSync(rootStateOf({ installId: p.installId }).ops)) missed.push(...(await bootOutListed(sys, selfOp ? new Set([jobLabel(selfOp)]) : undefined).catch(() => ["launchd's list of jobs couldn't be read"])));

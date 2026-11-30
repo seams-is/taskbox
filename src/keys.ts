@@ -1,14 +1,5 @@
-// The GitHub Apps' keys. Two parts: v2's (below, to the keeper's part) and v3's GitHub key keeper's
-// folder (at the end).
-//
-// v2's second App's key (v2.1.0): Actions read only, installed on jobsFrom only, for the queued-jobs
-// chooser. connect github proves with GitHub that it is that App's key with exactly those rights, and
-// places it in root's own folder, /opt/taskbox-keys, as the service's file at mode 600. Root never writes in the service's home. The loop reads it from
-// there only (queue.ts actionsKeyProblem).
-// The folder is root's at mode 700, with one ACL entry letting the service search it, so no other user can
-// reach the key's name, and so can't hard-link it to make the loop refuse it. The service owns the file, so the service
-// can change its contents or mode; the service holds the first App's key too, so that gives the service nothing new.
-// The key is an App credential: with it, a JWT can change the App's own settings on GitHub.
+// The GitHub Apps' keys and the key keeper's folders. A key is an App credential: with it, a JWT can
+// change the App's own settings on GitHub.
 import { createPrivateKey } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fchmodSync, fchownSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,9 +20,6 @@ const MAX_KEY = KEY_MAX;
 
 const call = (d: Pick<KeyDeps, "sys">, method: string, path: string, auth: string, body?: unknown) => apiCall(d.sys, method, path, auth, body);
 
-
-// Why this key isn't the job source App's, with only Actions read on jobsFrom only, or undefined.
-// GitHub answers for the App the key signs as: its ID and rights, then its one installation's repos.
 // grew: the App has more than it should (rights, events, repos), so its key must never be used.
 // Otherwise the App is gone, uninstalled or refuses the key, which leaves the box with no source.
 export type ProofFail = { why: string; grew: boolean };
@@ -66,7 +54,6 @@ async function proveOnce(d: ProveDeps, cfg: Config, pem: string, appId: number):
   const inst = await call(d, "GET", `/app/installations?per_page=100`, jwt);
   if (!inst.ok) return `GitHub answered ${inst.status} for the App's installations`;
   const list = (await inst.json()) as { id?: unknown; repository_selection?: unknown; account?: { login?: unknown } }[];
-  // jobsFrom, and no other repo.
   const want = servedRepos(cfg).map((r) => r.name);
   const only = `on ${want[0]} only`;
   if (!Array.isArray(list)) return `GitHub's answer for the App's installations had no list`;
@@ -87,25 +74,23 @@ async function proveOnce(d: ProveDeps, cfg: Config, pem: string, appId: number):
     if (!names.includes(want[0]) || !names.every((nm) => typeof nm === "string" && want.includes(nm))) return `that App must be installed ${only}`;
     return undefined;
   } finally {
-    // The proof's token is done with: revoked, whatever the answer.
+    // Revoked, whatever the answer.
     await call(d, "DELETE", "/installation/token", token).catch(() => undefined);
   }
 }
 
-// ---- The GitHub key keeper's folder (v3) ----
-// Both Apps' keys sit with the keeper (broker.ts, as _taskboxgh): keys/ is its own at 0700, each key
-// its own at 0600. Root hands a key in as <role>-<id>.pending.pem and renames it once proved.
+// Root hands a key in as <role>-<id>.pending.pem and renames it once proved.
 export type KeyRole = "runner" | "source";
 export const BROKER_ACCOUNT = "_taskboxgh";
 
 export interface BrokerPaths {
-  dir: string; // /var/db/taskbox-broker: root's, 755
+  dir: string;
   keys: string; // the keeper's, 700, no ACL
-  log: string; // the keeper's, 700: used.jsonl, the counts it handed out
-  beatDir: string; // the keeper's, 755: its beat, which guardwatch and the beat row read
+  log: string; // the keeper's, 700
+  beatDir: string;
   beat: string;
   run: string; // root's, 700, ACL: the keeper makes the socket, the service account reaches it
-  guard: string; // root's, 700, ACL: the keeper only. The guard's socket
+  guard: string; // root's, 700, ACL: the keeper only
   socket: string;
   guardSocket: string;
   used: string;
@@ -137,7 +122,6 @@ export function listKeys(dir: string): HeldKey[] {
   });
 }
 
-// The keys folder as it must be: a folder, not a link, the keeper's, 700.
 export function keysDirProblem(dir: string, ownerUid: number): string | undefined {
   let st: ReturnType<typeof lstatSync>;
   try {
@@ -167,9 +151,8 @@ function syncDir(dir: string): void {
   }
 }
 
-// Root hands a new App's key to the keeper. The name must be new (an App ID is never reused), and its
-// owner and mode are set on the open file, never by path: the folder is the keeper's, and a name in it
-// can be swapped for a hard link to a file of root's.
+// Owner and mode are set on the open file, never by path: the folder is the keeper's, and a name in
+// it can be swapped for a hard link to a file of root's.
 export function placePending(o: { dir: string; ownerUid: number; ownerGid: number }, role: KeyRole, id: number, pem: string): string | undefined {
   const why = keysDirProblem(o.dir, o.ownerUid);
   if (why) return why;
@@ -195,7 +178,6 @@ export function placePending(o: { dir: string; ownerUid: number; ownerGid: numbe
   return undefined;
 }
 
-// The pending key becomes the App's key by one rename.
 export function promoteKey(dir: string, role: KeyRole, id: number): string | undefined {
   try {
     renameSync(join(dir, keyFileName(role, id, true)), join(dir, keyFileName(role, id)));
@@ -215,8 +197,6 @@ export function dropKey(dir: string, role: KeyRole, id: number): void {
   } catch {}
 }
 
-// A key file read with no link followed: a plain file with one name, owner's, nobody else's to read
-// or write, under the size cap, and a private key.
 export function readKeyFile(path: string, owner: number): string | undefined {
   const f = readOwnedText(path, { owner, max: MAX_KEY, oneName: true, closed: 0o077, lossy: true });
   if (f.kind !== "ok" || f.text === "") return undefined;
@@ -230,8 +210,7 @@ export function readKeyFile(path: string, owner: number): string | undefined {
 
 export const readHeldKey = (dir: string, ownerUid: number, role: KeyRole, id: number, pending = false) => readKeyFile(join(dir, keyFileName(role, id, pending)), ownerUid);
 
-// A v2 key, read once by root for the move to v3. Its path runs through folders the service account
-// may control, so no part of it may be a link, and the file must be the service account's own.
+// The path runs through folders the service account may control, so no part of it may be a link.
 export function readAdoptedKey(path: string, serviceUid: number): string | undefined {
   const parts = path.split("/").filter(Boolean);
   for (let i = 1; i < parts.length; i++) {
@@ -244,9 +223,7 @@ export function readAdoptedKey(path: string, serviceUid: number): string | undef
   return readKeyFile(path, serviceUid);
 }
 
-// The keeper's folders, made or put right by root: the folder 755 root's; keys and log 700 the
-// keeper's, beat 755 the keeper's; run and guard 700 root's, each with its ACL. chmod -N first, so no other entry stays, on
-// keys too, so no key inherits one.
+// chmod -N first, so no other ACL entry stays, on keys too, so no key inherits one.
 export async function brokerFoldersProblem(d: { sys: Pick<KeyDeps["sys"], "run">; chown: (path: string, uid: number, gid: number) => void; rootUid?: number }, b: BrokerPaths, o: { brokerUid: number; brokerGid: number; brokerName: string; serviceName: string }): Promise<string | undefined> {
   const root = d.rootUid ?? 0;
   const folder = (path: string, uid: number, gid: number): string | undefined => {

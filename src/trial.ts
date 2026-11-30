@@ -1,10 +1,6 @@
-// selftest run --release VERSION: a signed release tried in taskbox's own macOS VM before the box
-// installs it. The loop runs it, as the service account, in a free slot, under a job's network
-// rules: the release is fetched from the public repo with no token and verified as an update
-// verifies it, then the VM, a clone of the macOS kind's image, takes the release's three files and
-// this box's settings in force (settings hold no secrets), and runs install.sh --guest-test from
-// that tree, the whole install with the steps a guest can't take skipped and named. The VM is
-// deleted after, whatever happened. No GitHub job runs it.
+// selftest run --release VERSION: a signed release tried in taskbox's own macOS VM before the box installs it. The loop runs it as the service account, in a free slot,
+// under a job's network rules: fetched from the public repo with no token and verified as an update verifies it, then the VM takes the release's files and this box's
+// settings (no secrets) and runs install.sh --guest-test. The VM is always deleted. No GitHub job runs it.
 import { bare, SIGNATURE, STATEMENT, type Verdict } from "./release.ts";
 import type { NetPolicy, VmEngine } from "./vm.ts";
 
@@ -20,11 +16,11 @@ export interface TrialRelease {
 
 export interface TrialEnv {
   engine: Pick<VmEngine, "clone" | "size" | "start" | "exec" | "stop" | "delete">;
-  image: string; // the macOS kind's base image
+  image: string;
   cpus: number;
   memoryMB: number;
   net: NetPolicy;
-  vm: string; // the clone's name
+  vm: string;
   fetch(version: string): Promise<TrialRelease>;
   verify(r: TrialRelease, version: string): Promise<Verdict>;
   settings: { text: string; sha: string; repo: string };
@@ -33,8 +29,6 @@ export interface TrialEnv {
   cancelled(): boolean;
 }
 
-// passed, failed, or notRun: the trial couldn't tell (the VM didn't start, the release couldn't be
-// read), so it says nothing about the release.
 export type TrialResult = { ok: boolean; detail: string; notRun?: boolean };
 
 const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim();
@@ -63,8 +57,6 @@ export async function tryRelease(e: TrialEnv, version: string): Promise<TrialRes
     proc = e.engine.start(e.vm, e.net);
     if (!(await e.ready(e.vm, proc.exited))) return { ok: false, notRun: true, detail: "the macOS guest never answered" };
     if (e.cancelled()) return { ok: false, notRun: true, detail: "cancelled" };
-    // The release's files and the settings, each written by the guest's own cat from stdin, beside
-    // one another, as taskbox box install leaves them.
     const files: [string, Uint8Array | string][] = [
       [STATEMENT, rel.statement],
       [SIGNATURE, rel.signature],

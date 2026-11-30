@@ -11,10 +11,7 @@ import { stoppedLine } from "./availability.ts";
 import { type Clock, realClock } from "./clock.ts";
 
 export interface LoopView {
-  drainingSince?: number; // taskbox drain: when it began, or 0 when it can't be read
-  // Why the box is held now (loop.ts showHold): workspace for a Whole the owner approved, which is
-  // expected; bad or stale for a workspaces state the loop can't trust; newer, which holds nothing,
-  // for taskbox update. heldFor is the line.
+  drainingSince?: number;
   heldKind?: string;
   heldFor?: string;
   slot?: string;
@@ -27,36 +24,33 @@ export interface LoopView {
   runner?: string;
   cleanup?: string;
   cleanupAt?: number;
-  waitingFor?: string; // why the box starts no new VM: the guard, memory or disk
-  vmSize?: string; // "4 CPUs, 8 GB" while a job runs
-  beside?: string[]; // the box's other users logged in when the VM started
-  vmKind?: string; // "macos" or "linux": the kind of the VM in the slot now
-  size?: string; // its size, such as small; default for the kind's own
-  budget?: string; // what the VMs hold of the box's memory and CPUs (sizes.ts holdsLine)
-  kindPaused?: string; // a kind whose VMs kept failing, paused for an hour
-  kindChoice?: string; // "queue", or "turns: <why>"
-  linuxProof?: string; // "passed: ..." or "FAIL: ...": the Linux Softnet proof
-  // v2.2.0: each slot's own state, by slot number, and how many slots the loop runs. The fields above
-  // that describe a VM are the busiest slot's.
+  waitingFor?: string;
+  vmSize?: string;
+  beside?: string[];
+  vmKind?: string;
+  size?: string;
+  budget?: string;
+  kindPaused?: string;
+  kindChoice?: string;
+  linuxProof?: string;
   slots?: Record<string, SlotView>;
   slotCount?: number;
-  github?: GitHubRecord; // v2.5.0: the runner chain's count (ghfail.ts)
-  beatGraceMs?: number; // v2.5.0: how far past its deadline a beat may be (beat.ts)
-  imageBroken?: string; // v2.5.0: a kind's image listed with its files gone
-  selfRestartCount?: number; // v2.5.0: the loop's restarts for a stale beat, since selfRestartSince
+  github?: GitHubRecord;
+  beatGraceMs?: number;
+  imageBroken?: string;
+  selfRestartCount?: number;
   selfRestartSince?: number;
-  endingAt?: number; // v2.5.0: the loop is ending on purpose (a halt), so nothing restarts it
-  sourceReadAt?: number; // the job source's failed reads in a row (sourcefail.ts)
+  endingAt?: number;  // the loop is ending on purpose (a halt), so nothing restarts it
+  sourceReadAt?: number;
   sourceFailures?: number;
   sourceFailingSince?: number;
   sourceWhy?: string;
   sourceKind?: import("./source.ts").SourceKind;
   sourceRetryAt?: number;
   endingUntil?: number; // the latest it should take to end; past it, the guard ends it (passes/ending.ts)
-  watchKickSeen?: number; // v2.5.0: the last restart by the guard that the loop has counted (loopwatch.ts)
+  watchKickSeen?: number;
 }
 
-// One slot's state, as the loop writes it under slots.
 export interface SlotView {
   slot?: string;
   slotAt?: number;
@@ -66,11 +60,10 @@ export interface SlotView {
   size?: string;
   beside?: string[];
   waitingFor?: string;
-  why?: string; // v2.4.0: the scheduler's reason for what this slot does now
-  beat?: Beat; // v2.5.0: the slot's heartbeat (beat.ts)
+  why?: string;
+  beat?: Beat;
 }
 
-// The slots in order, read from the state file's slots: at most 9, each a number from 1.
 function readSlots(v: unknown): Record<string, SlotView> | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const out: Record<string, SlotView> = {};
@@ -90,29 +83,24 @@ function readSlots(v: unknown): Record<string, SlotView> | undefined {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => Number(a) - Number(b)));
 }
 
-// The slots shown one by one: only when the loop runs more than one.
 export function slotsShown(loop: LoopView): [string, SlotView][] {
   return (loop.slotCount ?? 1) > 1 && loop.slots ? Object.entries(loop.slots) : [];
 }
 
-// The jobs running now, in slot order.
 export function runningJobs(loop: LoopView): SlotView[] {
   const all = loop.slots ? Object.values(loop.slots).filter((s) => s.slot === "running a job") : [];
   return all.length ? all : loop.slot === "running a job" ? [loop] : [];
 }
 
-// "Linux: " or "macOS: " before the VM line while a VM is in the slot, from v2.1.0 on.
 export function kindPrefix(loop: { vmKind?: string }): string {
   return loop.vmKind === "linux" || loop.vmKind === "macos" ? `${KIND_WORD[loop.vmKind]}: ` : "";
 }
 
-// The loop's state file, as text with no control characters, and numbers as numbers. Text is cut at
-// 200 characters, except the Linux proof's, which names every target it tried.
+// Text is cut at 200 characters, except the Linux proof's, which names every target it tried.
 const LONG_TEXT: Record<string, number> = { linuxProof: 500 };
 export function readLoop(file: string): LoopView & { failing?: string } {
   return loopFrom(readStateJson<Record<string, unknown>>(file) ?? {});
 }
-// The same, from JSON already read (the guard reads the file itself, as root: loopwatch.ts).
 export function loopFrom(v: unknown): LoopView & { failing?: string } {
   const raw = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   const out: Record<string, unknown> = {};
@@ -148,7 +136,6 @@ const SLOT_WORDS: Record<string, string> = {
   waiting: "Waiting: no new VM for now.",
 };
 
-// What one slot's VM is doing, in words.
 export function vmWords(loop: SlotView, now: number): string {
   const waiting = loop.slot === "waiting" && loop.waitingFor ? `No new VM: ${clean(loop.waitingFor)}.` : undefined;
   const words = waiting ?? (loop.slot ? (SLOT_WORDS[loop.slot] ?? loop.slot) : "Not started yet.");
@@ -159,20 +146,17 @@ export function vmWords(loop: SlotView, now: number): string {
   return `${kind}${words}${job}${since}`;
 }
 
-// The download line for watch and check.
 export function downloadLine(pull: PullState | undefined, _loop: LoopView, now: number, loopRunning?: boolean, stoppedAt?: number): string {
   return pullLine(pull, now, loopRunning, stoppedAt);
 }
 
 export const readLoopState = readLoop;
 
-// The time on the box, so a screen that stopped redrawing shows it.
 export function clock(ms: number): string {
   const d = new Date(ms);
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-// The whole screen, as lines. Pure, so tests and check can use it.
 export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; now: number; loopRunning?: boolean; stoppedAt?: number; others?: string[]; unfinished?: boolean }): string[] {
   const pull = readPull(o.pullFile);
   const linux = o.pullLinuxFile ? readPull(o.pullLinuxFile) : undefined;
@@ -188,27 +172,22 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
     lines.push(`Loop:      ${o.loopRunning ? "running" : stopped ? stoppedLine(o.stoppedAt!) : `not running. Type taskbox start, or log out and log in as ${serviceName()}.`}`);
   }
   const shown = slotsShown(loop);
-  // v2.4.0: under each VM line, the scheduler's reason for it.
   const why = (s: SlotView) => (s.why ? [`${" ".repeat(11)}Why: ${clean(s.why)}.`] : []);
   if (shown.length) for (const [k, s] of shown) lines.push(`${`VM ${k}:`.padEnd(11)}${vmWords(s, o.now)}`, ...why(s));
   else if (pull?.state === "ready" || loop.slot) lines.push(`VM:        ${vmWords(loop, o.now)}`, ...why(loop));
   if (loop.budget) lines.push(`Budget:    ${clean(loop.budget)}`);
   if (loop.lastCheck === "FAIL") lines.push(`Checks:    FAIL: ${clean((loop.failed ?? []).join(", "))}. Type taskbox check for the fix.`);
   else if (loop.lastCheck === "OK") lines.push("Checks:    all OK");
-  // Shown for a day after it happens.
   if (loop.cleanup && loop.cleanupAt && o.now - loop.cleanupAt < 24 * 3600_000) lines.push(`Cleanup:   ${clean(loop.cleanup)}`);
   lines.push(`Last job:  ${loop.lastJob ? `${clean(loop.lastJob)}${loop.lastJobResult ? `, ${clean(loop.lastJobResult)}` : ""}` : "none yet"}`);
   return lines;
 }
 
-// draw: the screen cleared at a terminal, plain snapshots elsewhere (help.ts drawFor). rounds: how
-// many times it draws, for tests; until Ctrl-C when left out.
 export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; extra?: () => string[]; clock?: Clock; draw: (lines: string[]) => void; rounds?: number }): Promise<void> {
   const clock = o.clock ?? realClock;
   for (let i = 0; i < (o.rounds ?? Infinity); i++) {
     if (i > 0) await clock.sleep(2000);
     const lines = screen({ ...o, now: clock.now(), loopRunning: await o.loopRunning(), stoppedAt: o.stoppedAt?.(), others: await o.others?.(), unfinished: o.unfinished?.() });
-    // The move to v3 while it runs (migrate/status.ts).
     lines.push(...(o.extra?.() ?? []).map((l) => `  ${l}`));
     o.draw(lines);
   }

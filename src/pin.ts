@@ -1,9 +1,6 @@
-// Root's own files for workspaces, in /opt/taskbox-state:
-// - approver.json, the approver key the box trusts (approver.ts): { key, gen, cleared };
-// - pool.json, the pool account and its group, which taskbox made.
-// Neither is in accounts.json, which releases from before workspaces rewrite without what they don't
-// know. Each is read only when it is root's, a plain file, and closed to writes by group and others. Anything else reads as "bad", never as empty, so a planted or broken file can't
-// let a new key in or make an account taskbox's.
+// Root's files for workspaces: the trusted approver key and the pool account. Each is read only when
+// root's, plain and closed to writes by others. Anything else reads as "bad", never as empty, so a
+// planted or broken file can't let a new key in or make an account taskbox's.
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { readOwnedText } from "./core/rootfile.ts";
@@ -27,8 +24,7 @@ export function readRootJson(path: string, rootUid = 0, maxBytes = 65_536): Root
 
 export type RootWriter = { chown(path: string, uid: number, gid: number): void; rootUid?: number };
 
-// Root's file, 0644, written whole to a new name and renamed into place. A link at the path is
-// replaced, never followed.
+// A link at the path is replaced, never followed.
 export function writeRootJson(d: RootWriter, path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
   const tmp = `${path}.new`;
@@ -39,7 +35,6 @@ export function writeRootJson(d: RootWriter, path: string, value: unknown): void
   renameSync(tmp, path);
 }
 
-// The most fingerprints a pin remembers as cleared.
 export const MAX_CLEARED = 50;
 const MAX_GEN = 4_000_000_000;
 
@@ -64,8 +59,7 @@ export function writePin(d: RootWriter, path: string, pin: { key: string | null;
   writeRootJson(d, path, { key: pin.key, gen: pin.gen, cleared: pin.cleared.slice(-MAX_CLEARED) });
 }
 
-// The pool account and its group, as taskbox made them: name to user ID (and GeneratedUID once it
-// has one), group to group ID. Both only ever take a hidden ID.
+// Both only ever take a hidden ID.
 export type PoolRecord = { made: Record<string, { uid: number; guid?: string }>; groups: Record<string, { gid: number }> };
 export const FIRST_HIDDEN_ID = 470;
 export const LAST_HIDDEN_ID = 499;
