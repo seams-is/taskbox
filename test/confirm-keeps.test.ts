@@ -46,7 +46,6 @@ const fp = () => fingerprint(keyPair().key);
 
 const KINDS: [string, (now: number) => Ask, (dir: string) => (() => void) | Promise<() => void>][] = [
   ["a settings commit", () => ({ kind: "settings", subject: "settings", shows: ["Settings commit."], actor: "owner", payload: { sha: SHA40 } }), (dir) => fileAt(join(dir, "settings"))],
-  ["a standing rule", (now) => ({ kind: "rule", subject: "rules", shows: ["A rule."], actor: "owner", payload: { agent: "nova", key: fp(), size: "light", window: { from: 0, to: 1439 }, expiresAt: now + 86_400_000, signedAt: now, by: "owner" } }), (dir) => folderAt(join(dir, "workspaces.json"))],
   ["an approver key", () => ({ kind: "approver-add", subject: "box", shows: ["A second approver key."], actor: "owner", payload: { key: keyPair().key } }), async (dir) => {
     // The first key, pinned at the box's screen, so a second one can be added.
     await updateApprovers(rootStateIn(dir).approvers, { rootUid: me }, (s) => trustFirst(s, keyPair().key, Date.now(), "screen"));

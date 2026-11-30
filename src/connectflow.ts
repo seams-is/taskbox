@@ -15,7 +15,7 @@ import type { UnsignedHandler } from "./core/dispatch.ts";
 import { readRequest, readSpoolFile } from "./core/spool.ts";
 import type { Json } from "./core/statement.ts";
 import { CLOCK_LIMIT_S, clockOffsetS } from "./ghfail.ts";
-import { AppClient, apiCall, bodyOf, revokeToken, runnerGroupsOf, tokenCall, tokenRepos } from "./github.ts";
+import { AppClient, apiCall, bodyOf, revokeToken, tokenRepos } from "./github.ts";
 import { dropKey, keyFileName, listKeys, placePending, promoteKey, readAdoptedKey, readHeldKey } from "./keys.ts";
 import type { Log } from "./log.ts";
 import { runnerAppId, settingsRepoOf } from "./settings/connect.ts";

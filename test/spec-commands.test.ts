@@ -47,11 +47,6 @@ workspace approve | --size --screen --json
 workspace deny | --reason --json
 workspace pause | --to --now --yes --json
 workspace resume | --json
-workspace jump | --json
-workspace rush | --force --json
-workspace rule add | --agent --size --window --expires --json
-workspace rule list | --json
-workspace rule delete | --json
 workspace clear | --yes --json
 size list | --json
 tool list | --json
@@ -103,11 +98,11 @@ const GAPS = [
   // remove and connect github lack these global flags.
   "remove: missing --yes", "remove: missing --detach", "connect github: missing --detach",
   // Test hooks and plumbing a person can type today.
-  "key add: extra command", "workspace rule add: extra --key",
+  "key add: extra command",
   // Keys builder (taskbox/v3-keys-wiring): key rotate's own words.
   "key rotate: extra --state", "key rotate: extra --seal", "key rotate: extra --new",
   // Small differences from the table, each its own fix.
-  "op show: extra --timeout", "job timings: missing --kind", "workspace connect: extra --json", "workspace rush: extra --yes", "workspace request: extra --user", "template show: extra --json",
+  "op show: extra --timeout", "job timings: missing --kind", "workspace connect: extra --json", "workspace request: extra --user", "template show: extra --json",
   // Controller rows.
   "box add: missing --json", "box add: extra --jobs-repo", "box remove: missing --yes", "box remove: missing --json",
   "self update: extra --auto", "self rollback: missing --json", "self setup: missing --json", "self events: missing --follow", "sign: extra command",

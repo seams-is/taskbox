@@ -24,7 +24,7 @@ import { boxChecksBody, footer, header, jobsBody, logBody, nextFor, nowLine, sta
 import { keySigner } from "./signer.ts";
 import { boxCall, remoteLine, sendable } from "./ssh.ts";
 import { dirname } from "node:path";
-import { CLAIM_ACTIONS, CLAIMS_SUBJECT, claimFor, claimKept, fingerprint, nextProof, proofWord, signRequest } from "../workspace/claim.ts";
+import { CLAIM_ACTIONS, CLAIMS_SUBJECT, claimFor, nextProof, proofWord, signRequest } from "../workspace/claim.ts";
 import { controllerStatus as statusFile, save } from "./statusline.ts";
 
 export const ANSWER_MS = 90_000;
@@ -226,23 +226,6 @@ export async function withClaim(d: Pick<Deps, "home">, box: string, a: Pick<Ask,
   return a.words;
 }
 
-// rule add with no --key names the agent's claim key kept on this controller, so the key is in the
-// signed statement and on the Touch ID sheet, and the fingerprint is printed to compare at confirm.
-export function withRuleKey(d: Pick<Deps, "home" | "out">, box: string, a: Ask): Ask {
-  if (a.spec.path.join(" ") !== "workspace rule add" || a.parsed.opts.key !== undefined || typeof a.parsed.opts.agent !== "string") return a;
-  const k = (() => {
-    try {
-      return claimKept(claimHome(d), lower(box), a.parsed.opts.agent as string);
-    } catch {
-      return undefined;
-    }
-  })();
-  if (!k) return a;
-  const fp = fingerprint(k.pub);
-  d.out(`The rule names ${a.parsed.opts.agent}'s claim key ${fp}, kept on this controller. confirm at the box shows the same fingerprint; say no there if it differs.`);
-  return { ...a, words: [...a.words, "--key", fp], parsed: { ...a.parsed, opts: { ...a.parsed.opts, key: fp } } };
-}
-
 // An envelope from a line, or the stop that says why not.
 async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): Promise<Envelope[] | (Stop & { timedOut?: boolean })> {
   let r: Awaited<ReturnType<typeof boxCall>>;
@@ -260,7 +243,7 @@ async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): P
 // statement.ts makes, the approval signer, then the line with --signed. A nonce that moved on while
 // the owner touched is fetched and signed again, once (spec 3.5).
 async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
-  const a = withRuleKey(d, c.box.name, asked);
+  const a = asked;
   const back = (s: Stop, exit: number = EXIT.failed): One => ({ box: c.box, stop: s, exit });
   const action = a.spec.path.join(".");
   const args = argsOf(a.parsed);

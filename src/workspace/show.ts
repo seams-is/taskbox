@@ -45,11 +45,8 @@ export function workspaceJson(s: WsState, w: Workspace, now: number, r?: Pick<Ru
     word: w.word ? { at: new Date(w.word.at).toISOString(), text: w.word.text, step: w.word.step } : null,
     quietMs: quietFor(w, now),
     usage: w.usage ? { memoryMB: w.usage.memoryMB, cpus: w.usage.cpu, at: new Date(w.usage.at).toISOString() } : null,
-    rule: w.rule ?? null,
     downsizing: w.to === "light",
     stopped: w.frozen ? { at: new Date(w.frozen.at).toISOString(), why: w.frozen.text } : null,
-    rushed: w.rush ? { force: w.rush.force } : null,
-    makingRoomFor: w.rushFor ?? null,
     screen: w.screen ?? null,
   };
 }

@@ -5,7 +5,7 @@
 //
 // `shows` is the box's own text for the change, made when it is raised from the checked request,
 // never text a controller or an agent sent. `payload` is what the guard applies on the yes; the kind's
-// owner (keys, rules, settings, signers) reads it. Nothing secret goes in either: the file
+// owner (keys, settings, signers) reads it. Nothing secret goes in either: the file
 // is readable by every account on the box.
 import { createHash } from "node:crypto";
 import { looksSecret } from "./events.ts";
@@ -22,7 +22,7 @@ export const SHOWS_MAX = 200;
 export const LINE_MAX = 120;
 export const PAYLOAD_MAX = 8 * 1024;
 export const PENDING_MAX_BYTES = 1024 * 1024;
-export const KINDS = ["approver-add", "approver-rotate", "rule", "settings", "signers"] as const;
+export const KINDS = ["approver-add", "approver-rotate", "settings", "signers"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export interface Pending {
@@ -88,13 +88,15 @@ function itemProblem(p: unknown): string | undefined {
 
 export function parsePending(v: unknown): PendingState | string {
   if (!isObj(v) || v.v !== PENDING_V || !Array.isArray(v.items) || v.items.length > PENDING_MAX) return "it isn't a pending file taskbox reads";
-  for (const p of v.items) {
+  // A standing rule an older release asked for: standing rules are gone, so it is dropped.
+  const items = v.items.filter((p) => !(isObj(p) && p.kind === "rule"));
+  for (const p of items) {
     const why = itemProblem(p);
     if (why) return why;
   }
-  const ids = v.items.map((p) => (p as Pending).id);
+  const ids = items.map((p) => (p as Pending).id);
   if (new Set(ids).size !== ids.length) return "an id is there twice";
-  return v as unknown as PendingState;
+  return { ...v, items } as unknown as PendingState;
 }
 
 export interface Ask {

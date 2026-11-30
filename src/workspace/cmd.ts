@@ -12,7 +12,6 @@ import { CLAIMS_SUBJECT, type ClaimAction, claimFor, nextProof, proofWord, signR
 import { boxHold } from "./flows.ts";
 import { agentOf, type Do, doFor, find, isFinal, screenOpen, type Workspace, type WsState } from "./model.ts";
 import { keysDir, readKey } from "./screenkey.ts";
-import { ruleLines } from "./standing.ts";
 import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
 import { expiry, listLines, problem, stateOf, statusLines, workspaceJson } from "./show.ts";
@@ -290,13 +289,3 @@ export async function connectRun(c: BoxCtx): Promise<Outcome> {
   return { exit: EXIT.ok, result: { id, account: w.user, state: w.state } };
 }
 
-// rule list: the standing rules root's state holds.
-export async function ruleListRun(c: BoxCtx): Promise<Outcome> {
-  const r = read(c);
-  const p = problem(r);
-  if (p) return failed(c, p);
-  const s = stateOf(r);
-  const now = c.ops.sys.now();
-  for (const l of ruleLines(s, now)) c.say(l);
-  return { exit: EXIT.ok, result: { rules: (s?.rules ?? []).map((x) => ({ id: x.id, agent: x.agent, key: x.key, size: x.size, window: x.window, expires: new Date(x.expiresAt).toISOString(), signed: new Date(x.signedAt).toISOString(), by: x.by, uses: x.uses, live: x.expiresAt > now })) } };
-}

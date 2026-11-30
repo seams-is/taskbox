@@ -104,16 +104,13 @@ export interface Workspace {
   // The workspace flows' own fields (flows.ts), absent on a record that never used them.
   to?: "light" | null; // while saving: the owner asked it to drop to Light (pause --to light)
   frozen?: { at: number; text: string } | null; // paused for memory: every process stopped at once, kept for resume
-  rush?: { force: boolean; at: number } | null; // the owner rushed it: what stands in its way steps aside
-  rushFor?: string | null; // asked to save and pause for this rushed workspace
   claim?: { key: string; n: number } | null; // its agent's claim key, and the last counter taken
-  rule?: string | null; // the standing rule that approved it
   usage?: { memoryMB: number; cpu: number; at: number } | null; // its account's last sample (caps.ts)
   reach?: { at: number } | null; // its agent's last connect with a claim proof: the gate opens within REACH_MS of it
   own?: true | null; // the owner's own Whole, in a person account: no pool account, no fence (scenario 19)
   // A screen: a desktop session as its own pool account, by Screen Sharing (screenkey.ts). Asked by
-  // the agent, granted only by an approver's signed approve with --screen; never by a standing rule,
-  // and usable only while it is open.
+  // the agent, granted only by an approver's signed approve with --screen, and usable only while it
+  // is open.
   screen?: "asked" | "granted" | null;
 }
 
@@ -153,22 +150,7 @@ export interface WsState {
   fence?: FenceNote;
   proof?: ProofNote;
   notes?: WsNotes;
-  rules?: StandingRule[]; // standing rules, confirmed at the box (standing.ts)
-  ruleSeq?: number; // the last rule number given
   clearing?: string[]; // agents whose pool files the owner asked cleared (a signed clear)
-}
-
-// A standing rule: the owner signed it, an admin confirmed it at the box (standing.ts).
-export interface StandingRule {
-  id: string; // r_4k2
-  agent: string;
-  key: string; // the claim key's fingerprint, SHA256:...
-  size: "light" | "heavy";
-  window: { from: number; to: number }; // minutes of the box's day
-  expiresAt: number;
-  signedAt: number;
-  by: string;
-  uses: number;
 }
 
 export const STATE_V = 1;
@@ -624,7 +606,7 @@ export function parseBoot(out: string): string | undefined {
 export function stateLine(w: Workspace): string {
   if (w.state === "paused" && w.frozen) return `paused: stopped at once, ${w.frozen.text}`;
   if (w.state === "paused" && w.pausedBy) return `paused ${PAUSED_WORD[w.pausedBy]}${w.saved === false ? ", unsaved" : ""}`;
-  if (w.state === "saving") return w.to ? "saving: asked to drop to Light" : w.pausedBy === "quiet" ? "saving: no word from its agent" : w.pausedBy === "memory" ? "saving: over its memory" : w.rushFor ? `saving: making room for ${w.rushFor}` : "saving: an approver asked";
+  if (w.state === "saving") return w.to ? "saving: asked to drop to Light" : w.pausedBy === "quiet" ? "saving: no word from its agent" : w.pausedBy === "memory" ? "saving: over its memory" : "saving: an approver asked";
   // A denial is unsigned (anyone in the agent account can send one), so its words say so.
   if (w.state === "denied") return `denied (unsigned)${w.reason ? `: ${w.reason}` : ""}`;
   if ((w.state === "expired" || w.state === "failed") && w.reason) return `${w.state}: ${w.reason}`;

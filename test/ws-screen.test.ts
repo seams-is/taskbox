@@ -1,5 +1,5 @@
 // An agent workspace's screen on the box: asked for by the agent, given only by an approver's signed
-// approve with --screen, never by a standing rule, open only while the workspace is ready or saving,
+// approve with --screen, open only while the workspace is ready or saving,
 // as a desktop session of its own pool account by Screen Sharing. The model, the guard's grant and
 // revoke, the handler through the real agent spool and ssh-keygen, the acts, and the controller's
 // screen sharing client against a server in this test.
@@ -26,7 +26,6 @@ import { approve, assign, find, pause, ready, request, resume, screenOpen, start
 import { readStateFile } from "../src/workspace/read.ts";
 import { keysOf, parseAct } from "../src/workspace/screenact.ts";
 import { grantScreen, keepScreens, keyFile, keysDir, readKey, revokeScreen, writeKey } from "../src/workspace/screenkey.ts";
-import { addRule } from "../src/workspace/standing.ts";
 import { parseState } from "../src/workspace/store.ts";
 import { writeStateFile } from "../src/workspace/write.ts";
 import { FakeSys } from "./fake.ts";
@@ -232,18 +231,6 @@ describe("the guard's handlers", () => {
     expect(await b.connect("nova-1")).toMatchObject({ ok: false, code: "denied", said: expect.stringContaining("has no screen") });
     expect(await b.connect("nova-1", "vega")).toMatchObject({ ok: false });
     expect(b.granted).toEqual([]);
-  });
-  test("a standing rule never approves a request for a screen", async () => {
-    const b = await box();
-    const added = addRule(emptyState(), { agent: "nova", key: fingerprint(b.claims.keyOf("nova").pub), size: "light", window: { from: 0, to: 1439 }, expiresAt: T + 86_400_000, signedAt: T, by: OWNER }, T);
-    if (!added.ok) throw new Error(added.why);
-    b.put(added.state);
-    await b.send("workspace-request", { agent: "nova", size: "light", why: "Plain work" });
-    await b.send("workspace-request", { agent: "nova", size: "light", why: "Blender scene", screen: true });
-    expect(b.state().workspaces.map((w) => [w.name, w.state])).toEqual([
-      ["nova-1", "approved"],
-      ["nova-2", "requested"],
-    ]);
   });
 });
 

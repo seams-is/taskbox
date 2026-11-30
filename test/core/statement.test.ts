@@ -69,7 +69,7 @@ describe("the box's check", () => {
     ["no nonce", () => check(signedWord(base(), sign(base())), { nonce: undefined }), "stale-state"],
     ["another action", () => check(signedWord(base(), sign(base())), { want: { ...want, action: "pause" } }), "denied"],
     ["other args", () => check(signedWord(base(), sign(base())), { want: { ...want, args: { force: true, timeout: 0 } } }), "denied"],
-    ["another subject", () => check(signedWord(base(), sign(base())), { want: { ...want, subject: "rules" } }), "denied"],
+    ["another subject", () => check(signedWord(base(), sign(base())), { want: { ...want, subject: "claims" } }), "denied"],
     ["a statement the signature isn't over", () => check(`${toB64url(statementText({ ...base(), args: { force: true, timeout: 0 } }))}.${toB64url(sign(base()))}`, { want: { ...want, args: { force: true, timeout: 0 } } }), "signature"],
     ["a word that doesn't split", () => check("nope"), "signature"],
   ];

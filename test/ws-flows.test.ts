@@ -1,8 +1,8 @@
 // The workspace flows on the pure model (workspace/flows.ts): downsize to Light and its time-out,
-// pause now, jump, rush and what stands in its way, the stop at once for memory and its resume,
+// pause now, the stop at once for memory and its resume,
 // accounts bound to claim keys, more pool accounts, and what the box reports for the hold lease.
 import { describe, expect, test } from "bun:test";
-import { boxHold, downsize, downsized, flowsTick, forcing, freeze, inWay, jump, pauseNow, rush, thaw } from "../src/workspace/flows.ts";
+import { boxHold, downsize, downsized, flowsTick, freeze, pauseNow, thaw } from "../src/workspace/flows.ts";
 import { approve, assign, doFor, emptyState, end, find, held, onBoot, queued, ready, request, start, stateLine, tick, type WsState } from "../src/workspace/model.ts";
 import { parseState, stateText } from "../src/workspace/store.ts";
 import { approved, asked, BOOT1, BOOT2, MIN, ok, OWNER, POOL, readyIn, readyState, RULES, started, T } from "./ws-helpers.ts";
@@ -76,83 +76,6 @@ function threeHeavies(): WsState {
   s = approved(s, "vega-3", "heavy", T, POOL3);
   return s;
 }
-
-describe("jump", () => {
-  test("puts one first in its queue and interrupts nothing", () => {
-    const s = threeHeavies();
-    expect(queued(s).map((w) => w.name)).toEqual(["orion-2", "vega-3"]);
-    const j = ok(jump(s, { name: "vega-3" }));
-    expect(queued(j).map((w) => w.name)).toEqual(["vega-3", "orion-2"]);
-    expect(find(j, "nova-1")!.state).toBe("ready");
-    // The order stays a count, and the state reads back.
-    roundTrip(j);
-  });
-  test("first already says so; a request or a running one can't jump", () => {
-    const s = threeHeavies();
-    const j = jump(s, { name: "orion-2" });
-    expect(j.ok && j.said).toContain("first in the queue already");
-    expect(jump(s, { name: "lyra-4" }).ok).toBe(false);
-    expect(jump(s, { name: "nova-1" }).ok).toBe(false);
-  });
-});
-
-describe("rush", () => {
-  test("goes first, asks the Heavy in its way to save and pause, and starts once it has", () => {
-    const s = threeHeavies();
-    const r = ok(rush(s, { name: "vega-3", force: false }, RULES, T + MIN));
-    expect(queued(r)[0]!.name).toBe("vega-3");
-    expect(find(r, "nova-1")).toMatchObject({ state: "saving", pausedBy: "owner", rushFor: "vega-3" });
-    expect(stateLine(find(r, "nova-1")!)).toBe("saving: making room for vega-3");
-    expect(doFor(find(r, "nova-1"))).toBe("save");
-    // nova-1 still holds its room while it saves, so vega-3 waits.
-    expect(find(start(r, RULES, T + MIN).state, "vega-3")!.state).toBe("approved");
-    // The save made: vega-3 starts, ahead of orion-2.
-    const paused = tick(r, RULES, T + MIN + RULES.saveMs + 1).state;
-    const st = start(assign(paused, POOL3, T + 30 * MIN).state, RULES, T + 30 * MIN).state;
-    expect(find(st, "nova-1")).toMatchObject({ state: "paused", saved: false });
-    expect(find(st, "vega-3")!.state).toBe("starting");
-    expect(find(st, "orion-2")!.state).toBe("approved");
-  });
-  test("a Whole rushed past two Lights asks both to step aside; with force the loop's view says so", () => {
-    let s = readyState("light");
-    s = asked(s, "orion", "light");
-    s = approved(s, "orion-2", "light");
-    s = readyIn(started(s), "orion-2");
-    s = approved(asked(s, "vega", "whole"), "vega-3", "whole", T, POOL3);
-    expect(inWay(s, find(s, "vega-3")!, RULES).map((w) => w.name).sort()).toEqual(["nova-1", "orion-2"]);
-    const r = ok(rush(s, { name: "vega-3", force: true }, RULES, T));
-    expect(["nova-1", "orion-2"].map((n) => find(r, n)!.state)).toEqual(["saving", "saving"]);
-    expect(find(r, "vega-3")!.rush).toEqual({ force: true, at: T });
-    expect(forcing(r)).toBeUndefined();
-  });
-  test("only what is in the way: a Light rushed beside one Light asks nobody", () => {
-    let s = readyState("light");
-    s = approved(asked(s, "orion", "light"), "orion-2", "light");
-    const r = ok(rush(s, { name: "orion-2", force: false }, RULES, T));
-    expect(find(r, "nova-1")!.state).toBe("ready");
-    expect(find(start(r, RULES, T).state, "orion-2")!.state).toBe("starting");
-  });
-  test("over the budget, the newest gives way first", () => {
-    // Two Lights ready (16 GB of 21.8), a Heavy (18 GB) rushed: both must go for its room.
-    let s = readyState("light");
-    s = approved(asked(s, "orion", "light"), "orion-2", "light");
-    s = readyIn(started(s, T + MIN), "orion-2", T + MIN);
-    s = approved(asked(s, "vega", "heavy"), "vega-3", "heavy", T, POOL3);
-    expect(inWay(s, find(s, "vega-3")!, RULES).map((w) => w.name)).toEqual(["orion-2", "nova-1"]);
-  });
-  test("a starting workspace in the way is paused at once; the rush flag goes once it has started", () => {
-    let s = asked(emptyState(), "nova", "heavy");
-    s = started(approved(s, "nova-1", "heavy"));
-    expect(find(s, "nova-1")!.state).toBe("starting");
-    s = approved(asked(s, "vega", "heavy"), "vega-2", "heavy");
-    const r = ok(rush(s, { name: "vega-2", force: true }, RULES, T));
-    expect(find(r, "nova-1")).toMatchObject({ state: "paused", rushFor: "vega-2" });
-    const st = start(assign(r, POOL, T).state, RULES, T).state;
-    expect(forcing(st)!.name).toBe("vega-2");
-    const rd = readyIn(st, "vega-2");
-    expect(find(flowsTick(rd, RULES, T).state, "vega-2")!.rush).toBeNull();
-  });
-});
 
 describe("the stop at once for memory", () => {
   test("freeze pauses it, keeps its hold and its boot, and resume in this boot continues it", () => {
@@ -235,13 +158,22 @@ describe("the state keeps the flows' fields", () => {
   test("each new field reads back, and one of the wrong shape is refused", () => {
     const s = readyState("heavy");
     const w = find(s, "nova-1")!;
-    const full: WsState = { ...s, workspaces: [{ ...w, to: null, frozen: null, rush: null, rushFor: null, claim: { key: "C".repeat(43), n: 5 }, rule: "r_001", usage: { memoryMB: 4000, cpu: 1.5, at: T } }] };
+    const full: WsState = { ...s, workspaces: [{ ...w, to: null, frozen: null, claim: { key: "C".repeat(43), n: 5 }, usage: { memoryMB: 4000, cpu: 1.5, at: T } }] };
     roundTrip(full);
-    for (const bad of [{ to: "heavy" }, { claim: { key: "short", n: 1 } }, { rule: "rule-1" }, { usage: { memoryMB: -1, cpu: 0, at: T } }, { frozen: { at: T, text: "\u0007" } }]) {
+    for (const bad of [{ to: "heavy" }, { claim: { key: "short", n: 1 } }, { usage: { memoryMB: -1, cpu: 0, at: T } }, { frozen: { at: T, text: "\u0007" } }]) {
       expect(() => stateText({ ...s, workspaces: [{ ...w, ...bad } as never] })).toThrow();
     }
     expect(() => stateText({ ...s, clearing: ["Nova"] })).toThrow();
     expect(() => stateText({ ...s, accounts: { "taskbox-ws1": { agent: "nova", usedAt: T, key: "x" } } })).toThrow();
+  });
+  test("a state from before, with standing rules and a rush, still reads; those fields are passed over", () => {
+    const s = readyState("heavy");
+    const w = find(s, "nova-1")!;
+    const old = { ...s, rules: [{ id: "r_001", agent: "nova", key: `SHA256:${"C".repeat(43)}`, size: "light", window: { from: 1320, to: 420 }, expiresAt: T + 86_400_000, signedAt: T, by: "owner", uses: 2 }], ruleSeq: 1, workspaces: [{ ...w, rush: { force: true, at: T }, rushFor: "vega-2", rule: "r_001" }] };
+    const r = parseState(JSON.stringify(old));
+    expect(r.kind).toBe("ok");
+    // Nothing reads them: the workspace saves for an approver, and the loop holds its room as before.
+    expect(flowsTick((r as { state: WsState }).state, RULES, T).steps).toEqual([]);
   });
   test("a request and a start still go as before for a record with none of them", () => {
     const r = request(emptyState(), { agent: "nova", size: "light", why: "x" }, RULES, T);

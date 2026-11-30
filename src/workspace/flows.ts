@@ -1,7 +1,7 @@
-// The workspace flows on top of the core model (model.ts): downsize to Light, pause now, jump, rush,
-// the immediate stop for memory and its resume, and what the box reports for the hold lease. Pure,
+// The workspace flows on top of the core model (model.ts): downsize to Light, pause now, the
+// immediate stop for memory and its resume, and what the box reports for the hold lease. Pure,
 // as model.ts is: every step takes the state and the time and returns a new one.
-import { clockOf, find, HOLDS, holdOf, isFinal, move, pausedNow, put, queued, type Result, type Rules, SIZE_WORD, type Step, type Workspace, whyNotStart, type WsState } from "./model.ts";
+import { clockOf, find, HOLDS, holdOf, move, pausedNow, put, type Result, type Rules, SIZE_WORD, type Step, type Workspace, type WsState } from "./model.ts";
 
 const no = (why: string, code?: "not-found" | "busy" | "usage"): Result => ({ ok: false, why, ...(code ? { code } : {}) });
 const label = (w: Pick<Workspace, "name" | "size">) => `${w.name} (${SIZE_WORD[w.size]})`;
@@ -34,7 +34,7 @@ export function downsized(s: WsState, o: { name: string; agent: string }, r: Rul
 }
 
 // On each pass, before the core's own time rules: a downsize not made within saveMs is held to
-// Light anyway (its caps are Light's from then), and never paused for it; expired standing rules go.
+// Light anyway (its caps are Light's from then), and never paused for it.
 export function flowsTick(s: WsState, r: Rules, now: number): { state: WsState; steps: Step[] } {
   let st = s;
   const steps: Step[] = [];
@@ -44,8 +44,6 @@ export function flowsTick(s: WsState, r: Rules, now: number): { state: WsState; 
       st = a.state;
       steps.push(...a.steps);
     }
-    // A rushed workspace that has started needs no more room made for it.
-    if (w.rush && w.state !== "approved" && w.state !== "starting") st = put(st, { ...find(st, w.name)!, rush: null });
   }
   return { state: st, steps };
 }
@@ -57,84 +55,6 @@ export function pauseNow(s: WsState, o: { name: string }, now: number): Result {
   if (!["approved", "starting", "ready", "saving"].includes(w.state)) return no(`${w.name} is ${w.state}, so there is nothing to pause.`);
   const p = pausedNow(s, w, "owner", now, w.state === "ready" || w.state === "saving" ? false : null);
   return p.ok ? { ...p, said: `${w.name} paused now, unsaved: its processes stop on the guard's next pass, and CI has its room back.` } : p;
-}
-
-// The queue with one moved to the front, numbered again from orderSeq so the order stays a count.
-function front(s: WsState, name: string): WsState {
-  const q = queued(s);
-  const order = [q.find((w) => w.name === name)!, ...q.filter((w) => w.name !== name)];
-  let st = s;
-  let seq = s.orderSeq;
-  for (const w of order) st = put(st, { ...find(st, w.name)!, order: ++seq });
-  return { ...st, orderSeq: seq };
-}
-
-// jump: front of the queue. Nothing running is interrupted.
-export function jump(s: WsState, o: { name: string }): Result {
-  const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.state !== "approved") return no(`${w.name} is ${w.state}. Jump moves an approved workspace up its queue.`);
-  const ahead = queued(s).filter((x) => (x.order ?? 0) < (w.order ?? 0));
-  if (!ahead.length) return { ok: true, state: s, name: w.name, said: `${w.name} is first in the queue already.`, steps: [] };
-  return { ok: true, state: front(s, w.name), name: w.name, said: `${w.name} is first in the queue now, ahead of ${ahead.map((x) => x.name).join(", ")}. Nothing running was interrupted.`, steps: [{ name: w.name, type: "jumped", text: `${w.name} moved to the front of the queue, by an approver` }] };
-}
-
-// The live workspaces that stand in a workspace's way: a Whole needs every one; anything else needs
-// a Whole gone, a slot of its size, and room in the budget. Newest first, so the latest give way.
-export function inWay(s: WsState, w: Workspace, r: Rules): Workspace[] {
-  const live = s.workspaces.filter((x) => x.name !== w.name && HOLDS.includes(x.state) && x.state !== "ending").sort((a, b) => b.changedAt - a.changedAt);
-  if (w.size === "whole") return live;
-  const whole = live.filter((x) => x.size === "whole");
-  if (whole.length) return whole;
-  const out: Workspace[] = [];
-  const same = live.filter((x) => x.size === w.size);
-  for (let i = 0; same.length - i >= r.sizes[w.size].maxAtOnce; i++) out.push(same[i]!);
-  if (r.budget.memoryMB !== undefined) {
-    const need = holdOf(w.size, r).memoryMB;
-    let used = live.filter((x) => !out.includes(x)).reduce((n, x) => n + (x.hold?.memoryMB ?? 0), 0);
-    for (const x of live) {
-      if (used + need <= r.budget.memoryMB) break;
-      if (out.includes(x)) continue;
-      out.push(x);
-      used -= x.hold?.memoryMB ?? 0;
-    }
-  }
-  return out;
-}
-
-// rush: to the front, and every workspace in its way asked to save and pause (as pause does), or
-// paused now if it runs nothing yet. CI gives way as for any start: starting holds its room, and
-// with force the loop also stops the jobs in its way.
-export function rush(s: WsState, o: { name: string; force: boolean }, r: Rules, now: number): Result {
-  const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.state !== "approved") return no(`${w.name} is ${w.state}. Rush is for an approved workspace waiting in its queue.`);
-  let st = front(s, w.name);
-  st = put(st, { ...find(st, w.name)!, rush: { force: o.force, at: now } });
-  const steps: Step[] = [{ name: w.name, type: "rushed", text: `${w.name} rushed from the controller${o.force ? ", with CI's jobs in its way stopped" : ""}` }];
-  const asked: string[] = [];
-  for (const x of inWay(st, find(st, w.name)!, r)) {
-    const cur = find(st, x.name)!;
-    if (cur.state === "ready") {
-      st = put(st, move(cur, "saving", now, { saveAskedAt: now, pausedBy: "owner", rushFor: w.name, to: null }));
-      steps.push({ name: x.name, type: "saving", text: `${x.name} asked to save and pause, for ${w.name}` });
-      asked.push(x.name);
-    } else if (cur.state === "starting") {
-      const p = pausedNow(st, cur, "owner", now);
-      if (p.ok) {
-        st = put(p.state, { ...find(p.state, x.name)!, rushFor: w.name });
-        steps.push(...p.steps);
-        asked.push(x.name);
-      }
-    } else if (cur.state === "saving" && cur.to) {
-      // A downsize in its way becomes a save: it has to give all its room, not part.
-      st = put(st, { ...cur, to: null, rushFor: w.name });
-      asked.push(x.name);
-    }
-  }
-  const why = whyNotStart(st, find(st, w.name)!, r);
-  const said = asked.length ? `${w.name} is first, and ${asked.join(", ")} ${asked.length === 1 ? "was" : "were"} asked to step aside. It starts once ${asked.length === 1 ? "it has" : "they have"} saved.` : `${w.name} is first${why ? `, and waits for ${why}` : ", and starts on the guard's next pass"}.`;
-  return { ok: true, state: st, name: w.name, said: `${said}${o.force ? " CI's jobs in its way are stopped." : " CI's running jobs finish first."}`, steps };
 }
 
 // Memory past 150% of the size, or macOS at its highest memory pressure: every process of the
@@ -187,5 +107,3 @@ export function boxHold(s: WsState | undefined): { hold?: { since: number; why: 
   return whole ? { hold: { since: whole.approvedAt ?? whole.changedAt, why: `workspace ${label(whole)}` }, requestWaiting } : { requestWaiting };
 }
 
-// A workspace starting with rush --force: the loop stops CI's running jobs in its way.
-export const forcing = (s: WsState): Workspace | undefined => s.workspaces.find((w) => w.state === "starting" && w.rush?.force === true && !isFinal(w));
