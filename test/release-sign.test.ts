@@ -8,7 +8,7 @@ import type { RunResult, Runner } from "../src/controller/run.ts";
 import { gitTreeSha, tarListProblem } from "../src/hop.ts";
 import { unpack } from "../src/controller/unpack.ts";
 import { NAMESPACE, parseStatement, type Statement, statementText } from "../src/release.ts";
-import { revokeTransition, sign } from "../src/release/sign.ts";
+import { enclaveSigner, revokeTransition, sign } from "../src/release/sign.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { sha, statementFor } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
@@ -82,8 +82,8 @@ function world(o: { real?: boolean; draft?: boolean; commit?: string; treeOverri
       writeFileSync(`${file}.sig`, sshsig(o.signer ?? key, new Uint8Array(readFileSync(file)), { namespace: NAMESPACE }));
       return ok();
     }
-    // gh finds its sign-in only through HOME; the runner passes nothing else on.
-    if (cmd === "/opt/homebrew/bin/gh" && opts.env?.HOME !== "/Users/pat") return { code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login", timedOut: false, tooBig: false };
+    // gh finds its sign-in only through the token it is given; the runner passes nothing else on.
+    if (cmd === "/opt/homebrew/bin/gh" && opts.env?.GH_TOKEN !== "gho_test") return { code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login", timedOut: false, tooBig: false };
     if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ tagName: "v3.0.1", isDraft: o.draft ?? true, isPrerelease: false, assets: [] }));
     if (a[0] === "release" && a[1] === "download") {
       const name = a[a.indexOf("--pattern") + 1]!;
@@ -100,7 +100,7 @@ function world(o: { real?: boolean; draft?: boolean; commit?: string; treeOverri
     if (a[0] === "release" && (a[1] === "upload" || a[1] === "edit")) return ok();
     return { code: 1, stdout: "", stderr: `unexpected ${argv.join(" ")}`, timedOut: false, tooBig: false };
   };
-  const d = { run, gh: "/opt/homebrew/bin/gh", home: "/Users/pat", key: "/k/id_ecdsa_sk_rk", repo: REPO, work: mkdtempSync(join(tmpdir(), "taskbox-sign-work-")), ask: async () => o.answer ?? "yes", out: (l: string) => void said.push(l), tty: o.tty ?? true };
+  const d = { run, gh: "/opt/homebrew/bin/gh", ghEnv: { GH_TOKEN: "gho_test", GH_CONFIG_DIR: "/g", HOME: "/g" }, signer: enclaveSigner("/k/id_ecdsa_sk_rk"), repo: REPO, work: mkdtempSync(join(tmpdir(), "taskbox-sign-work-")), ask: async () => o.answer ?? "yes", out: (l: string) => void said.push(l), tty: o.tty ?? true };
   return { d, calls, said, st, tgz: t.tgz };
 }
 
