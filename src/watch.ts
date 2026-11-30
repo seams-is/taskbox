@@ -205,14 +205,15 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
   return lines;
 }
 
-export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; logins?: () => Promise<string | undefined>; extra?: () => string[]; clock?: Clock }): Promise<void> {
+// draw: the screen cleared at a terminal, plain snapshots elsewhere (help.ts drawFor). rounds: how
+// many times it draws, for tests; until Ctrl-C when left out.
+export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; logins?: () => Promise<string | undefined>; extra?: () => string[]; clock?: Clock; draw: (lines: string[]) => void; rounds?: number }): Promise<void> {
   const clock = o.clock ?? realClock;
-  for (;;) {
+  for (let i = 0; i < (o.rounds ?? Infinity); i++) {
+    if (i > 0) await clock.sleep(2000);
     const lines = screen({ ...o, now: clock.now(), loopRunning: await o.loopRunning(), stoppedAt: o.stoppedAt?.(), others: await o.others?.(), unfinished: o.unfinished?.(), logins: await o.logins?.() });
     // The move to v3 while it runs (migrate/status.ts).
     lines.push(...(o.extra?.() ?? []).map((l) => `  ${l}`));
-    // Clear the screen and draw from the top.
-    process.stdout.write("\x1b[H\x1b[2J" + lines.join("\n") + "\n");
-    await clock.sleep(2000);
+    o.draw(lines);
   }
 }

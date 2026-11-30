@@ -230,6 +230,11 @@ export interface CliDeps {
   err?(line: string): void;
   // Whether a person can answer a typed confirmation. Tests that leave it out have one.
   terminal?(): boolean;
+  // Whether -w may clear the screen: stdout is a terminal and TERM isn't dumb. Tests that leave it
+  // out get plain snapshots.
+  redraws?(): boolean;
+  // Tests: how many times -w draws before it ends. Until Ctrl-C when left out.
+  watchRounds?: number;
   // This Mac's name, for the envelope's box.name. The real one reads the host name.
   hostname?(): string;
   // Tests: whether the guard's watch goes on. launchd's guard runs until it is stopped.
@@ -310,7 +315,9 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
       return { ok: false, line: next === undefined || next.startsWith("-") ? `taskbox ${clean(first)} needs a command after it.` : `taskbox ${clean(first)} has no command ${clean(next)}.`, path: [first], hint: didYouMean(near && `taskbox ${first} ${near}`, `Type taskbox help ${clean(first)} for its commands.`) };
     }
     const near = closest(first, [...new Set(shown.map((s) => s.path[0]!))]);
-    return { ok: false, line: `No command ${clean(first)}.`, hint: didYouMean(near && `taskbox ${near}`) };
+    // jbo list: taskbox job list, when that is a command.
+    const whole = near && argv[1] !== undefined && shown.some((s) => s.path.length === 2 && s.path[0] === near && s.path[1] === argv[1]) ? `${near} ${argv[1]}` : near;
+    return { ok: false, line: `No command ${clean(first)}.`, hint: didYouMean(whole && `taskbox ${whole}`) };
   }
   const path = spec.path;
   if (spec.raw) return { ok: true, spec, path, args: argv.slice(path.length), opts: {}, flags: {}, help: false, version: false };

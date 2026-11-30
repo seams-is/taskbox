@@ -4,10 +4,12 @@ import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { type CommandSpec, EXIT, type GlobalFlag, parse, usage } from "../command.ts";
+import { type CommandSpec, closest, didYouMean, EXIT, expand, type GlobalFlag, parse } from "../command.ts";
+import { emit, footerFilter, front, type HelpSet, helpFor, hintOf, screenDraw, versionOut, withStatus } from "../help.ts";
 import { realClock } from "../clock.ts";
 import { envelope } from "../envelope.ts";
-import { commandList, registry, shellCommands, firstWords } from "../registry.ts";
+import { registry } from "../registry.ts";
+import { renamed } from "../renames.ts";
 import { verifyRelease, verifySigned } from "../release.ts";
 import { check } from "./check.ts";
 import { grouped, makeKey } from "./signer.ts";
@@ -60,26 +62,29 @@ export const CONTROLLER: CommandSpec[] = [
   spec(["self", "events"], "This controller's own event log: pairings, defaults, self updates.", { flags: ["since", "json"] }),
   spec(["self", "trials"], "The trials before rc.1, one after another, each recording its result. Re-run, it goes on from the first not passed.", { flags: ["json"] }),
   spec(["sign"], "Signs a draft release with the release key and publishes it, through your GitHub session, from its root-owned install. --install makes that install; --setup-key moves the release key to a security key; --fingerprint shows the pinned keys; --revoke a release's signer change.", { args: { name: "VERSION", min: 0, max: 1, check: (v) => /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(v) }, options: [{ name: "--fingerprint" }, { name: "--force" }, { name: "--install" }, { name: "--into", value: "DIR", check: (v) => v.startsWith("/") && v.length < 1000 }, { name: "--key", value: "FILE" }, { name: "--repo", value: "OWNER/NAME", check: (v) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(v) }, { name: "--revoke" }, { name: "--setup-key" }] }),
-  spec(["self", "setup"], "Sets up the agents user, the projects folder, their sign-ins and notifications. Re-run, it resumes."),
-  spec(["agent", "shell"], "A terminal as the agents user, in the projects folder. With -- COMMAND, that command."),
+  spec(["self", "setup"], "Sets up the shared account for coding tools, the projects folder, their sign-ins and notifications. Re-run, it resumes."),
+  spec(["agent", "shell"], "A terminal as the shared account for coding tools, in the projects folder. With -- COMMAND, that command."),
   spec(["statusline"], "One line for Claude Code's status line, from the last status read."),
   spec(["notify"], "One run of the notifier: what to post. launchd runs it with --post.", { internal: true, options: [{ name: "--post" }] }),
   spec(["mcp"], "The stdio MCP server for Claude Code.", { internal: true }),
   spec(["install"], "The first install, from install-controller.sh.", { internal: true, options: [{ name: "--from", value: "REPO" }, { name: "--bootstrap", value: "FOLDER" }] }),
 ];
 
-export function help(version: string): string[] {
-  const shown = CONTROLLER.filter((s) => !s.internal);
-  const box = firstWords(shellCommands().filter((s) => !s.internal));
-  return [
-    `taskbox ${version} on this controller.`,
-    "On this controller:",
-    ...shown.map((s) => `  taskbox ${s.path.join(" ")}  ${s.summary}`),
-    `On a box, with --box NAME, --box all for reads, or the box use default: ${box.join(", ")}.`,
-    commandList().replace(/^Commands: /, "At the box only, as the box shows them: "),
-    "Type taskbox and a command with --help for its flags.",
-  ];
+// The controller's commands for help: its own, the box's that run from here, and those that run at
+// the box only. The words are the box's own help's (help.ts).
+export function controllerHelpSet(): HelpSet {
+  const box = registry().filter((s) => !s.internal);
+  return {
+    where: "controller",
+    groups: [
+      { title: "On this controller", specs: CONTROLLER.filter((s) => !s.internal) },
+      { title: "On a box, with --box NAME or your default box", specs: box.filter((s) => s.shell && !s.root) },
+      { title: "At the box only, as your admin user", specs: box.filter((s) => !s.shell || s.root) },
+    ],
+    all: [...CONTROLLER, ...registry()],
+  };
 }
+export const help = (): string[] => helpFor(controllerHelpSet(), [], 0).lines;
 
 const sinceMs = (v: string | true | undefined, now: number): number | undefined => {
   if (typeof v !== "string") return 0;
@@ -192,23 +197,48 @@ export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio
 // The controller's own answer as an envelope, for --json.
 const own = (d: Deps, command: string, s: Screen & { result?: Record<string, unknown> }) => asciiJson(envelope({ command, box: null, at: d.now(), exit: s.code, lines: s.lines, result: s.result ?? {} }));
 
-export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io: Io): Promise<number> {
+export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], outer: Io): Promise<number> {
+  // Help and the version first, before anything is read or forwarded.
+  const asked = front(typed);
+  if (asked?.kind === "version") return outer.out(versionOut(d.version, asked.json, d.now())), EXIT.ok;
+  if (asked?.kind === "help") {
+    const h = helpFor(controllerHelpSet(), asked.words, d.now());
+    if (asked.json) outer.out(h.json);
+    else for (const l of h.lines) (h.exit ? (outer.err ?? outer.out) : outer.out)(l);
+    return h.exit;
+  }
+  if (!typed.length) return ownerScreen(d, outer);
+  // Flags only: taskbox status on the default box, as at the box.
+  const argv = withStatus(expand(typed));
+  const cutAt = argv.indexOf("--");
+  const flagWords = cutAt < 0 ? argv : argv.slice(0, cutAt);
+  const jsonAsked = flagWords.includes("--json");
+  // --no-input: nothing is asked here either.
+  if (flagWords.includes("--no-input")) d = { ...d, ask: async () => "", tty: false };
+  // In text, -q leaves out the footer, and a read's "Did: Nothing changed." goes. Errors go to stderr.
+  const io: Io = jsonAsked ? outer : { ...outer, out: footerFilter(outer.out, { quiet: flagWords.includes("-q") || flagWords.includes("--quiet") }) };
+  const errOut = io.err ?? io.out;
   const print = (s: Screen) => {
-    for (const l of s.lines) io.out(l);
+    if (s.code === EXIT.usage) for (const l of s.lines) errOut(l);
+    else emit(s.lines, s.code, io.out, errOut);
     return s.code;
   };
-  if (!argv.length) return ownerScreen(d, io);
+  // A word neither this controller nor a box has: the command it most likely meant.
+  const known = [...new Set([...CONTROLLER, ...registry()].map((s) => s.path[0]!))];
+  if (!known.includes(argv[0]!) && !renamed(argv)) {
+    const line = `No command ${argv[0]!.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}.`;
+    const near = closest(argv[0]!, [...new Set([...CONTROLLER, ...registry()].filter((s) => !s.internal).map((s) => s.path[0]!))]);
+    const hint = didYouMean(near && `taskbox ${near}`);
+    if (jsonAsked) io.out(asciiJson(envelope({ command: "error", box: null, at: d.now(), exit: EXIT.usage, lines: [line, hint], error: { code: "usage", message: line, fix: null, who: null } })));
+    else for (const l of [line, hint]) errOut(l);
+    return EXIT.usage;
+  }
   // agent shell takes its command after --, word for word.
   if (argv[0] === "agent" && argv[1] === "shell") {
     const cut = argv.indexOf("--");
-    if ((cut < 0 ? argv.length : cut) !== 2) return io.out("taskbox agent shell takes -- and a command, or nothing."), EXIT.usage;
-    if (!d.term) return io.out("taskbox agent shell needs a terminal."), EXIT.usage;
+    if ((cut < 0 ? argv.length : cut) !== 2) return errOut("taskbox agent shell takes -- and a command, or nothing."), EXIT.usage;
+    if (!d.term) return errOut("taskbox agent shell needs a terminal."), EXIT.usage;
     return d.term(agentShellArgv(cut < 0 ? [] : argv.slice(cut + 1)));
-  }
-  if (argv[0] === "--version") return io.out(`taskbox ${d.version}`), EXIT.ok;
-  if (argv[0] === "help" || argv[0] === "--help") {
-    for (const l of help(d.version)) io.out(l);
-    return EXIT.ok;
   }
   // The load test's start and stop do more on the controller than the box's own commands: the
   // dispatch and the cancels go through the owner's GitHub session, with --json too.
@@ -231,7 +261,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
   // workspace connect --screen opens Screen Sharing here, from the account the box names.
   if (argv[0] === "workspace" && argv[1] === "connect" && argv.includes("--screen") && !argv.includes("--help")) {
     const p = parse(registry(), argv);
-    if (!p.ok) return io.out(p.line), io.out(p.usage ?? "Type taskbox help."), EXIT.usage;
+    if (!p.ok) return errOut(p.line), errOut(hintOf(p)), EXIT.usage;
     const box = typeof p.flags.box === "string" ? p.flags.box : undefined;
     if (!argv.includes("--json")) return connectScreen(d, p.args[0]!, box, io.out);
     return asOneEnvelope(d, "workspace.connect", io, (jio) => connectScreen(d, p.args[0]!, box, jio.out));
@@ -240,19 +270,14 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));
   if (!mine) return forward(d, argv, io);
   const p = parse(CONTROLLER, argv);
-  const json = argv.includes("--json");
+  const json = p.ok && p.flags.json === true;
   if (!p.ok) {
-    for (const l of [p.line, p.usage ?? "Type taskbox help."]) io.out(l);
+    for (const l of [p.line, hintOf(p)]) errOut(l);
     return EXIT.usage;
-  }
-  if (p.help) {
-    io.out(p.spec.summary);
-    io.out(usage(p.spec));
-    return EXIT.ok;
   }
   // template apply reads one box's values; the rest are this controller's alone.
   if (p.flags.box !== undefined && p.path.join(" ") !== "template apply") {
-    io.out(`taskbox ${p.spec.path.join(" ")} runs on this controller, and takes no --box.`);
+    errOut(`taskbox ${p.spec.path.join(" ")} runs on this controller, and takes no --box.`);
     return EXIT.usage;
   }
   const f = (g: GlobalFlag) => p.flags[g];
@@ -299,11 +324,11 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
       return print(await rollback(d));
     case "self check":
       const sd = d.term && d.user && d.exists ? { run: d.run, home: d.home, user: d.user, uid: d.uid ?? -1, userHome: d.userHome, term: d.term, exists: d.exists, say: io.out, ask: d.ask } : undefined;
-      if (p.opts.fix) return sd ? fix(sd, d.ask, d.tty) : (io.out("taskbox self check --fix needs a terminal."), EXIT.usage);
+      if (p.opts.fix) return sd ? fix(sd, d.ask, d.tty) : (errOut("taskbox self check --fix needs a terminal."), EXIT.usage);
       return answer(await check(d, sd));
     case "self events": {
       const since = sinceMs(f("since"), d.now());
-      if (since === undefined) return io.out("--since takes a time or a duration, such as 1d."), EXIT.usage;
+      if (since === undefined) return errOut("--since takes a time or a duration, such as 1d."), EXIT.usage;
       const list = readEvents(d.home, since);
       if (json) for (const e of list) io.out(JSON.stringify(e));
       else for (const l of list.length ? list.map(eventLine) : ["No events on this controller yet."]) io.out(l);
@@ -312,7 +337,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
     case "sign":
       return signCommand(d, p.args[0], p.opts, io);
     case "self setup": {
-      if (!d.term || !d.user || !d.exists) return io.out("taskbox self setup needs a terminal."), EXIT.usage;
+      if (!d.term || !d.user || !d.exists) return errOut("taskbox self setup needs a terminal."), EXIT.usage;
       return setup({ run: d.run, home: d.home, user: d.user, uid: d.uid ?? -1, userHome: d.userHome, term: d.term, exists: d.exists, say: io.out, ask: d.ask }, d.ask, d.tty);
     }
     case "notify": {
@@ -338,7 +363,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
       return print(await update(d, { first: { from: { owner: from[1]!, repo: from[2]! }, bootstrap: boot } }));
     }
     default:
-      io.out(`taskbox ${key} runs only as Claude Code starts it.`);
+      errOut(`taskbox ${key} runs only as Claude Code starts it.`);
       return EXIT.usage;
   }
 }
@@ -539,13 +564,15 @@ export async function controllerMain(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
   // A watched view redraws the whole screen each time; the clear is the controller's own, never the box's.
-  const draw = (l: string[]) => process.stdout.write(`\x1b[H\x1b[2J${l.join("\n")}\n`);
-  const stop = interrupted(argv);
+  // At a terminal that takes it, clear and draw from the top; anywhere else, plain snapshots.
+  const draw = screenDraw({ tty: process.stdout.isTTY, term: process.env.TERM, write: (t) => void process.stdout.write(t) });
+  const stop = interrupted(argv.length && !front(argv) ? withStatus(expand(argv)) : argv);
   const watching = stop !== undefined;
   if (stop)
     process.on("SIGINT", () => {
       if (process.stdin.isTTY) process.stdin.setRawMode(false);
-      if (stop.line) console.log(`\n${stop.line}`);
+      // stderr: under --json, stdout carries the envelopes only.
+      if (stop.line) console.error(`\n${stop.line}`);
       process.exit(stop.exit);
     });
   // When taskbox starts, it looks for a newer release alongside the command, and says so after.
@@ -561,7 +588,7 @@ export async function controllerMain(argv: string[]): Promise<number> {
   const keys = !argv.length && process.stdin.isTTY ? rawKeys() : undefined;
   const code = await dispatch({ ...d, ...more }, argv, { out: (l) => console.log(l), draw, err: (l) => console.error(l), ...(keys ? { keys } : {}) });
   const n = await note;
-  if (n) console.log(n);
+  if (n) console.error(n);
   return code;
 }
 

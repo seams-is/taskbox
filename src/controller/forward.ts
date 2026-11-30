@@ -1,7 +1,7 @@
 // Every box command on the controller: parsed by the box's own registry, sent over ssh as the
 // pairing's agent account with --json in the version hello agreed, and read by the shared schema.
 // Text prints the envelope's lines; --json prints a rebuilt envelope in ASCII.
-import { type CommandSpec, EXIT, type Parsed, parse, usage } from "../command.ts";
+import { type CommandSpec, EXIT, type Parsed, parse } from "../command.ts";
 import { POLL_MS, POLLS } from "../core/asker.ts";
 import { cleanLine, type Envelope, envelope, resultOf } from "../envelope.ts";
 import { registry } from "../registry.ts";
@@ -10,6 +10,8 @@ import { NONCE } from "../core/nonces.ts";
 import { handlersFrom } from "../core/dispatch.ts";
 import { handlerFiles } from "../handlers/index.ts";
 import { renamed } from "../renames.ts";
+import { commandHelp, emit, hintOf } from "../help.ts";
+import { expand } from "../command.ts";
 import { commandFor } from "../shell.ts";
 import { readEnvelopes } from "../schema.ts";
 import { type BoxPolicy, policyBlock, policyEntries, policyOfAnswer, policyText } from "../policy.ts";
@@ -111,22 +113,25 @@ export type Ask = Exclude<Asked, { shown: Shown }>;
 export const lineFor = (spec: CommandSpec, words: string[], version: number): string => remoteLine(spec.raw ? words : [...words, "--json", "--answers", String(version)]);
 
 export function readLine(d: Deps, argv: readonly string[], specs: readonly CommandSpec[] = registry()): Asked {
-  const json = argv.includes("--json");
-  const cut = cutBox(argv);
+  const expanded = expand(argv);
+  const end = expanded.indexOf("--");
+  const json = (end < 0 ? expanded : expanded.slice(0, end)).includes("--json");
+  const cut = cutBox(expanded);
   if ("no" in cut) return { shown: refusal(d, json, "error", EXIT.usage, [cut.no], { code: "usage", message: cut.no, fix: null, who: null }) };
   const old = renamed(cut.rest);
   if (old) return { shown: refusal(d, json, "error", EXIT.usage, [old.line], { code: "renamed", message: old.line, fix: `taskbox ${old.replacement}`, who: null, replacement: old.replacement }) };
   const p = parse(specs, cut.rest);
   if (!p.ok) {
-    const lines = [p.line, p.usage ?? "Type taskbox help for the commands."];
+    const lines = [p.line, hintOf(p)];
     return { shown: refusal(d, json, p.path ? p.path.join(".") : "error", EXIT.usage, lines, { code: "usage", message: p.line, fix: p.usage ?? null, who: null }) };
   }
   const spec = p.spec;
   const name = `taskbox ${spec.path.join(" ")}`;
-  if (p.help) return { shown: { lines: [spec.summary, usage(spec), "On the controller it takes --box NAME too."], json: [], exit: EXIT.ok } };
+  if (p.help) return { shown: { lines: commandHelp(spec, "controller"), json: [], exit: EXIT.ok } };
   // The controller draws a watched view again itself, so -w never reaches the box, and --json is added
   // in the version agreed. The agent's own verbs go word for word.
-  const words = spec.raw ? cut.rest : cut.rest.filter((w) => w !== "--json" && w !== "-w" && w !== "--watch");
+  const stop = cut.rest.indexOf("--");
+  const words = spec.raw ? cut.rest : cut.rest.filter((w, i) => (stop >= 0 && i > stop) || (w !== "--json" && w !== "-w" && w !== "--watch"));
   const atBox = (line: string): Asked => ({ shown: refusal(d, json, spec.path.join("."), EXIT.failed, [line], { code: "refused-over-ssh", message: line, fix: null, who: "at-the-box" }) });
   if (!spec.shell || (spec.internal && spec.path[0] !== "hello")) return atBox(`${name} runs at the box: the box's agent account doesn't run it.`);
   if (cut.sel === "all" && !reads(spec)) {
@@ -483,14 +488,17 @@ async function round(d: Deps, a: Ask): Promise<Shown & { done?: boolean }> {
 
 export interface ForwardIo {
   out: (line: string) => void;
+  err?: (line: string) => void; // text errors and a failure's footer: stderr
   draw: (lines: string[]) => void;
   rounds?: number;
 }
 
 export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): Promise<number> {
   const a = readLine(d, argv);
+  const err = io.err ?? io.out;
   if ("shown" in a) {
-    for (const l of a.shown.json.length ? a.shown.json : a.shown.lines) io.out(l);
+    // A line refused here: in text, every line of it is an error, on stderr, unless it is help.
+    for (const l of a.shown.json.length ? a.shown.json : a.shown.lines) (a.shown.json.length || a.shown.exit === EXIT.ok ? io.out : err)(l);
     return a.shown.exit;
   }
   // --force on a signed command cuts the graceful path short: the owner types yes here first, since
@@ -498,7 +506,7 @@ export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): 
   if (a.signed && a.parsed.flags.force && !a.parsed.flags.yes && (a.spec.flags ?? []).includes("yes")) {
     if (!d.tty) {
       const l = `taskbox ${a.spec.path.join(" ")} --force asks for a typed yes, and there is no terminal here. Add --yes to answer it.`;
-      io.out(l);
+      err(l);
       return EXIT.usage;
     }
     if ((await d.ask(`taskbox ${a.spec.path.join(" ")} --force ends running jobs. Type yes to go on: `)).trim() !== "yes") {
@@ -522,7 +530,8 @@ export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): 
     return last;
   }
   const s = await round(d, a);
-  for (const l of a.json ? s.json : s.lines) io.out(l);
+  if (a.json) for (const l of s.json) io.out(l);
+  else emit(s.lines, s.exit, io.out, err);
   return s.exit;
 }
 

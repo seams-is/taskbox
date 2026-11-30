@@ -164,7 +164,8 @@ export function screenDraw(o: { tty: boolean | undefined; term: string | undefin
 export function footerFilter(out: (l: string) => void, o: { quiet: boolean }): (l: string) => void {
   let held = false;
   return (l) => {
-    const footer = /^(Now|Did|Next): /.test(l);
+    // The watch screen's own first line, "Now: ... Next: ...", isn't the footer.
+    const footer = /^(Now|Did|Next): /.test(l) && !/^Now: .*\. Next: /.test(l);
     if (l === "" && !held) {
       held = true;
       return;
@@ -174,4 +175,27 @@ export function footerFilter(out: (l: string) => void, o: { quiet: boolean }): (
     held = false;
     if (!drop) out(l);
   };
+}
+
+// -w's draw for a box command: the screen cleared at a terminal that takes it, plain snapshots one
+// after another through say anywhere else, so a pipe or a log gets no escapes.
+export function drawFor(c: { deps: { redraws?(): boolean }; say(l: string): void }): (lines: string[]) => void {
+  if (c.deps.redraws?.()) return (lines) => void process.stdout.write(`\x1b[H\x1b[2J${lines.join("\n")}\n`);
+  let first = true;
+  return (lines) => {
+    if (!first) c.say("");
+    first = false;
+    for (const l of lines) c.say(l);
+  };
+}
+
+// A finished command's text: all on stdout when it worked; after a failure its footer, from the
+// blank line before Now, goes to stderr.
+export function emit(lines: readonly string[], exit: number, out: (l: string) => void, err: (l: string) => void): void {
+  let at = lines.length;
+  if (exit !== 0) {
+    const now = lines.findLastIndex((l) => l.startsWith("Now: "));
+    if (now >= 0) at = now > 0 && lines[now - 1] === "" ? now - 1 : now;
+  }
+  lines.forEach((l, i) => (i < at ? out : err)(l));
 }

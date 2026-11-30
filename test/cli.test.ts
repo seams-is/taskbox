@@ -39,6 +39,7 @@ async function run(argv: string[], who: Caller, o: { root?: string; sys?: FakeSy
   // dseditgroup: only the owner is an admin.
   sys.fallbacks.push((cmd, args) => (cmd === "/usr/sbin/dseditgroup" ? { code: args[3] === "owner" ? 0 : 67, stdout: "", stderr: "" } : undefined));
   const said: string[] = [];
+  const errs: string[] = [];
   const ttys: string[][] = [];
   const asked: string[] = [];
   const deps: CliDeps = {
@@ -50,12 +51,13 @@ async function run(argv: string[], who: Caller, o: { root?: string; sys?: FakeSy
     user: () => who.user,
     ask: async (q) => (asked.push(q), ""),
     say: (l) => said.push(l),
+    err: (l) => errs.push(l),
     root: o.root ?? box().root,
     // The test's user can't give a file to root; what is given to whom isn't what these tests read.
     chown: () => {},
   };
   const code = await main(argv, deps);
-  return { code, said, ttys, asked, sys };
+  return { code, said, errs, ttys, asked, sys };
 }
 
 describe("the root commands", () => {
@@ -64,7 +66,7 @@ describe("the root commands", () => {
   test("an admin's command runs again through sudo, which asks for the admin's password", async () => {
     for (const cmd of rootPaths()) {
       const r = await run(typed(cmd), CALLERS.admin);
-      expect([r.code, r.said, r.ttys, r.asked]).toEqual([0, [`taskbox ${cmd} needs your admin password.`], [[SUDO, "-p", "Password for %u: ", "--", TASKBOX, ...typed(cmd)]], []]);
+      expect([r.code, r.errs, r.ttys, r.asked]).toEqual([0, [`taskbox ${cmd} needs your admin password.`], [[SUDO, "-p", "Password for %u: ", "--", TASKBOX, ...typed(cmd)]], []]);
     }
   });
 
@@ -72,7 +74,7 @@ describe("the root commands", () => {
     for (const who of [CALLERS["a standard user"], CALLERS.ci]) {
       for (const cmd of rootPaths()) {
         const r = await run(typed(cmd), who);
-        expect([r.code, r.said, r.ttys, r.asked]).toEqual([1, [`Switch to your admin user and type taskbox ${cmd}.`], [], []]);
+        expect([r.code, r.errs, r.ttys, r.asked]).toEqual([1, [`Switch to your admin user and type taskbox ${cmd}.`], [], []]);
       }
     }
   });
@@ -80,14 +82,14 @@ describe("the root commands", () => {
   test("root with no admin behind it is told to log in as the admin user", async () => {
     for (const cmd of rootPaths()) {
       const r = await run(typed(cmd), CALLERS["root with no SUDO_USER"]);
-      expect([r.code, r.said, r.ttys, r.asked]).toEqual([1, [`Log in as your admin user, then type taskbox ${cmd}.`], [], []]);
+      expect([r.code, r.errs, r.ttys, r.asked]).toEqual([1, [`Log in as your admin user, then type taskbox ${cmd}.`], [], []]);
     }
   });
 
   test("a root command given words it doesn't take is refused before the gate", async () => {
     const r = await run(["unlock", "ci"], CALLERS.admin);
     expect([r.code, r.ttys]).toEqual([2, []]);
-    expect(r.said[0]).toStartWith("taskbox unlock takes no word after it");
+    expect(r.errs[0]).toStartWith("taskbox unlock takes no word after it");
   });
 
   test("an admin's rollback through sudo reaches the command itself", async () => {
@@ -109,7 +111,7 @@ describe("the copies every user reads", () => {
     // The temp root's state folder is the test's, not root's, so the copies can't be trusted.
     for (const cmd of [["status"], ["logs"], ["job", "list"]]) {
       const reader = await run(cmd, CALLERS["a standard user"]);
-      expect(reader.said[0]).toMatch(/^The box's state can't be shown to you: .*taskbox-state\/app isn't there\. Nothing to do: agents fix it\.$/);
+      expect(reader.errs[0]).toMatch(/^The box's state can't be shown to you: .*taskbox-state\/app isn't there\. Nothing to do: agents fix it\.$/);
       const ci = await run(cmd, CALLERS.ci);
       expect(ci.said.some((l) => l.startsWith("The box's state can't be shown to you"))).toBe(false);
     }

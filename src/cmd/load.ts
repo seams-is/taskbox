@@ -27,12 +27,15 @@ async function status(c: BoxCtx): Promise<Outcome> {
   const { loadStatus } = await import("../loadcmd.ts");
   if (!c.flags.watch) return withSettings(c, (cfg) => loadStatus(ops(c), cfg));
   // -w at the box: the view again every 10 s until Ctrl-C, which stops the watching only.
-  for (;;) {
+  const { drawFor } = await import("../help.ts");
+  const draw = drawFor(c);
+  for (let i = 0; i < (c.deps.watchRounds ?? Infinity); i++) {
+    if (i > 0) await c.ops.sys.sleep(10_000);
     const lines: string[] = [];
     await withSettings(c, (cfg) => loadStatus(ops(c, (l) => lines.push(l)), cfg));
-    process.stdout.write(`\x1b[H\x1b[2J${[...lines, "", "Ctrl-C stops watching; the session carries on."].join("\n")}\n`);
-    await c.ops.sys.sleep(10_000);
+    draw([...lines, "", "Ctrl-C stops watching; the session carries on."]);
   }
+  return 0;
 }
 
 const report = (c: BoxCtx, how: "text" | "json" | "replay", say = c.ops.say) =>

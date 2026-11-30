@@ -57,9 +57,10 @@ async function box() {
   const home = mkdtempSync(join(tmpdir(), "agent-home-"));
   const cli = async (argv: string[], o: { uid?: number; home?: string } = {}) => {
     const said: string[] = [];
-    const deps: CliDeps = { sys: () => sys, uid: o.uid ?? me, serviceUid: async () => me + 1, env: { HOME: o.home ?? home }, tty: () => 0, user: () => "taskbox-agent", ask: async () => "", say: (l) => void said.push(l), err: () => {}, terminal: () => false, hostname: () => "taskbox-1.local", root, chown: () => {}, rootUid: me };
+    const errs: string[] = [];
+    const deps: CliDeps = { sys: () => sys, uid: o.uid ?? me, serviceUid: async () => me + 1, env: { HOME: o.home ?? home }, tty: () => 0, user: () => "taskbox-agent", ask: async () => "", say: (l) => void said.push(l), err: (l) => void errs.push(l), terminal: () => false, hostname: () => "taskbox-1.local", root, chown: () => {}, rootUid: me };
     const code = await main(argv, deps);
-    return { code, said, env: () => JSON.parse(said.at(-1)!) };
+    return { code, said, errs, env: () => JSON.parse(said.at(-1)!) };
   };
   const state = (): WsState => (readStateFile(p.workspaces, me) as { state: WsState }).state;
   // A state put in place binds each workspace to its agent's key kept here, as a request at the box would.
@@ -151,7 +152,7 @@ describe("the workspace commands at the box", () => {
       expect(find(b.state(), "nova-1")!.state).toBe("ending");
       for (const verb of ["approve", "pause", "resume"]) {
         const r = await b.cli(["workspace", verb, "nova-1"]);
-        expect([verb, r.code, r.said[0]]).toEqual([verb, 1, `taskbox workspace ${verb} from here needs an approver key's signature: run it from the controller.`]);
+        expect([verb, r.code, r.errs[0]]).toEqual([verb, 1, `taskbox workspace ${verb} from here needs an approver key's signature: run it from the controller.`]);
       }
       const c = await b.cli(["workspace", "connect", "nova-1"]);
       expect(c.code).toBe(1);

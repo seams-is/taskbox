@@ -154,7 +154,8 @@ export async function followOp(c: Pick<BoxCtx, "say" | "ops" | "root" | "deps" |
     const change: string[] = [];
     if (i > 0 && cur.phase !== phase && cur.state === "running") change.push(`Now ${clean(cur.phase, 30)}.`);
     if (text && text !== last) change.push(`${text[0]!.toUpperCase()}${text.slice(1)}.`);
-    for (const l of change) c.say(l);
+    // -q leaves the progress lines out of the text; --json still streams them.
+    if (!(c as { flags?: { quiet?: unknown } }).flags?.quiet) for (const l of change) c.say(l);
     if (change.length && cur.state === "running") c.stream?.(change, { op: opJson(cur) });
     last = text;
     phase = cur.phase;

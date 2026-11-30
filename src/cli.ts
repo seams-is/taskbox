@@ -11,10 +11,11 @@ import { createInterface } from "node:readline/promises";
 import { boxNames, PROJECT_NAME, paths, readJson } from "./config.ts";
 import { readRecord } from "./accounts.ts";
 import { errorAnswer, readInstallId } from "./answers.ts";
-import { type BoxCtx, type CliDeps, type CommandSpec, type Ctx, type ErrorBody, EXIT, type Outcome, usage } from "./command.ts";
+import { type BoxCtx, type CliDeps, type CommandSpec, type Ctx, type ErrorBody, EXIT, expand, type Outcome } from "./command.ts";
+import { footerFilter, front, type HelpSet, helpFor, hintOf, redraws, versionOut, withStatus } from "./help.ts";
 import { elevation, isAdmin } from "./elevate.ts";
 import { agree, type BoxId, cleanLine, envelope, errorFromV3, gapError, nextOf, resultOf, versionsOf } from "./envelope.ts";
-import { commandList, parseLine, pathOf } from "./registry.ts";
+import { parseLine, pathOf, registry } from "./registry.ts";
 import { renamed } from "./renames.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
@@ -62,6 +63,7 @@ const realDeps = (): CliDeps => ({
   say: (l) => console.log(l),
   err: (l) => console.error(l),
   terminal: () => process.stdin.isTTY === true,
+  redraws: () => redraws({ tty: process.stdout.isTTY, term: process.env.TERM }),
   hostname,
   root: "/",
 });
@@ -121,20 +123,38 @@ function errorOf(exit: number, lines: string[]): ErrorBody | null {
   return { code: exit === EXIT.usage ? "usage" : exit === EXIT.timeout ? "timeout" : exit === EXIT.denied ? "denied" : "failed", message: body[0] ?? lines[0] ?? "The command failed.", fix: next ? next.slice(6) : null, who: null };
 }
 
+// The box's commands for help: the everyday ones, and root's, which run as the admin user.
+export function boxHelpSet(specs: readonly CommandSpec[] = registry()): HelpSet {
+  const shown = specs.filter((s) => !s.internal);
+  return { where: "box", groups: [{ title: "Everyday commands", specs: shown.filter((s) => !s.root) }, { title: "At the box, as your admin user", specs: shown.filter((s) => s.root) }], all: [...specs] };
+}
+
 export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<number> {
   const say = deps.say;
   const err = deps.err ?? ((l: string) => console.error(l));
   const APP = join(deps.root, "opt/taskbox/app");
-  const words = argv.length ? argv : ["status"];
-  const json = words.includes("--json");
   const now = () => deps.sys("/").now();
 
-  // taskbox --help: the commands.
-  if (words[0] === "--help" || words[0] === "help") {
-    say(commandList());
-    say("Type taskbox and a command with --help for its flags.");
+  // Help and the version, before anything else is read: -h, --help, help, -V, -v, --version, version.
+  const asked = front(argv);
+  if (asked?.kind === "version") {
+    let tag: unknown;
+    try {
+      tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
+    } catch {}
+    say(versionOut(tag, asked.json, now()));
     return EXIT.ok;
   }
+  if (asked?.kind === "help") {
+    const h = helpFor(boxHelpSet(deps.specs), asked.words, now());
+    if (asked.json) say(h.json);
+    else for (const l of h.lines) (h.exit ? err : say)(l);
+    return h.exit;
+  }
+  // A bare taskbox, or one with flags only, is taskbox status.
+  const words = withStatus(expand(argv));
+  const cut = words.indexOf("--");
+  const json = (cut < 0 ? words : words.slice(0, cut)).includes("--json");
 
   // Each of v2.6.0's old names prints one line and exits 2. Said before anything is read, so it needs no settings.
   const old = renamed(
@@ -148,35 +168,26 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     })(),
   );
   if (old) {
-    say(json ? JSON.stringify(envelope({ command: "error", box: null, at: now(), exit: EXIT.usage, lines: [old.line], error: { code: "renamed", message: old.line, fix: `taskbox ${old.replacement}`, who: null, replacement: old.replacement } })) : old.line);
+    if (json) say(JSON.stringify(envelope({ command: "error", box: null, at: now(), exit: EXIT.usage, lines: [old.line], error: { code: "renamed", message: old.line, fix: `taskbox ${old.replacement}`, who: null, replacement: old.replacement } })));
+    else err(old.line);
     return EXIT.usage;
   }
 
   const parsed = parseLine(words, deps.specs);
   if (!parsed.ok) {
-    const lines = [parsed.line, parsed.usage ?? commandList()];
-    say(json ? JSON.stringify(envelope({ command: parsed.path ? parsed.path.join(".") : "error", box: null, at: now(), exit: EXIT.usage, lines, error: { code: "usage", message: parsed.line, fix: parsed.usage ?? null, who: null } })) : lines.join("\n"));
+    // Two lines at most: what is wrong, and the command it most likely meant or the usage line.
+    const lines = [parsed.line, hintOf(parsed)];
+    if (json) say(JSON.stringify(envelope({ command: parsed.path ? parsed.path.join(".") : "error", box: null, at: now(), exit: EXIT.usage, lines, error: { code: "usage", message: parsed.line, fix: parsed.usage ?? null, who: null } })));
+    else for (const l of lines) err(l);
     return EXIT.usage;
   }
   const spec = parsed.spec;
-  if (parsed.help) {
-    say(spec.summary);
-    say(usage(spec));
-    return EXIT.ok;
-  }
-  // --version: this taskbox's release, from its install record.
-  if (parsed.version) {
-    let tag: unknown;
-    try {
-      tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
-    } catch {}
-    say(`taskbox ${typeof tag === "string" ? cleanLine(tag).slice(0, 30) : "(release not known)"}`);
-    return EXIT.ok;
-  }
+  // --no-input: no question is asked. A typed confirmation is then a usage error, as with no terminal.
+  if (parsed.flags.noInput === true) deps = { ...deps, terminal: () => false, ask: async () => "" };
   // The answers version this reader takes: one number, or for hello the list it reads.
   const theirs = parsed.answers === undefined ? [4] : versionsOf(parsed.answers);
   if (!theirs || (spec.path[0] !== "hello" && theirs.length !== 1)) {
-    say(`--answers takes a version, such as 4${spec.path[0] === "hello" ? ", or the versions you read, such as 4,3" : ""}.`);
+    err(`--answers takes a version, such as 4${spec.path[0] === "hello" ? ", or the versions you read, such as 4,3" : ""}.`);
     return EXIT.usage;
   }
   const answers = agree(theirs);
@@ -215,7 +226,8 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   // The project this box serves, from taskbox.json: one per box.
   const names = namesFor(spec, spec.namesFrom?.(base) ?? APP, APP);
   if (typeof names === "string") {
-    say(base.json ? errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable") : `${names}, so taskbox can't run. Nothing to do: agents fix it.`);
+    if (base.json) say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
+    else err(`${names}, so taskbox can't run. Nothing to do: agents fix it.`);
     return EXIT.failed;
   }
   const own = paths(deps.root, names);
@@ -234,7 +246,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
     return EXIT.failed;
   }
-  if (shared && why) say(`The box's state can't be shown to you: ${why}. Nothing to do: agents fix it.`);
+  if (shared && why) err(`The box's state can't be shown to you: ${why}. Nothing to do: agents fix it.`);
   const p = shared ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
   const sys = deps.sys(uid === cu ? p.serviceHome : (deps.env.HOME ?? "/"));
   const view = reader ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
@@ -244,7 +256,8 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   // On a box, --box must name this box, so a script written for the controller runs here unchanged.
   if (typeof c.flags.box === "string" && c.flags.box.toLowerCase() !== name) {
     const line = `This is ${name ?? "this box"}: --box ${cleanLine(c.flags.box).slice(0, 63)} names another box.`;
-    say(c.json ? errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: null }, "usage") : line);
+    if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: null }, "usage"));
+    else err(line);
     return EXIT.usage;
   }
 
@@ -264,11 +277,12 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
       // One an admin may run at the box goes through sudo, as root's commands do.
       if (spec.who.includes("admin") && !deps.env.SSH_CONNECTION && !deps.env.SSH_CLIENT && (await isAdmin(sys, deps.user()))) {
         const e = elevation(pathOf(spec), words.slice(spec.path.length), true);
-        (c.json ? err : say)(e.say);
+        err(e.say);
         return e.argv ? deps.tty(e.argv) : EXIT.failed;
       }
       const line = `taskbox ${pathOf(spec)} from here needs an approver key's signature: run it from the controller.`;
-      say(c.json ? errorJson(c, spec.path.join("."), EXIT.failed, { code: "denied", message: line, fix: null, who: null }, "usage") : line);
+      if (c.json) say(errorJson(c, spec.path.join("."), EXIT.failed, { code: "denied", message: line, fix: null, who: null }, "usage"));
+      else err(line);
       return EXIT.failed;
     }
   }
@@ -276,12 +290,12 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if (spec.root) {
     if (uid !== 0) {
       const e = elevation(pathOf(spec), words.slice(spec.path.length), await isAdmin(sys, deps.user()));
-      (c.json ? err : say)(e.say);
+      err(e.say);
       return e.argv ? deps.tty(e.argv) : EXIT.failed;
     }
     const by = deps.env.SUDO_USER;
     if (!by || by === "root") {
-      say(`Log in as your admin user, then type taskbox ${pathOf(spec)}.`);
+      err(`Log in as your admin user, then type taskbox ${pathOf(spec)}.`);
       return EXIT.failed;
     }
   }
@@ -291,7 +305,8 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     // A command with --yes asks a typed yes; one without needs a person at the terminal itself (remove's
     // typed name and deletes, unlock's fdesetup).
     const line = (spec.flags ?? []).includes("yes") ? `taskbox ${pathOf(spec)} asks for a typed yes, and there is no terminal here. Add --yes to answer it.` : `taskbox ${pathOf(spec)} asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal.`;
-    say(c.json ? errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: "at-the-box" }, "usage") : line);
+    if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: "at-the-box" }, "usage"));
+    else err(line);
     return EXIT.usage;
   }
 
@@ -304,26 +319,31 @@ const exitOf = (o: Outcome) => (typeof o === "number" ? o : o.exit);
 
 // The footer every command's text ends with: Now, Did and Next. A handler that wrote its own
 // keeps it; one that didn't gets one here, on stderr beside a file.
-async function withFooter(c: BoxCtx, said: string[], o: Outcome, to: (l: string) => void): Promise<void> {
+// In text, a read's "Did: Nothing changed." is left out, and -q leaves out the whole footer.
+async function withFooter(c: BoxCtx, said: string[], o: Outcome, to: (l: string) => void, text = false): Promise<void> {
   if (c.spec.internal && c.spec.path[0] !== "hello") return;
+  if (text && c.flags.quiet === true) return;
   if (said.findLast((l) => l.trim() !== "")?.startsWith("Next: ")) return;
   const { stateNow } = await import("./ops.ts");
   const { footer } = await import("./state.ts");
   const out: { did?: string; next?: string } = typeof o === "number" ? {} : o;
   const lines = footer(await stateNow({ ...c.ops, paths: c.view }), out.did ?? c.spec.did ?? "Nothing changed.", out.next);
-  for (const l of lines) to(l);
+  for (const l of lines) if (!(text && l === "Did: Nothing changed.")) to(l);
 }
 
 async function text(c: BoxCtx, say: (l: string) => void): Promise<number> {
   const said: string[] = [];
+  // A footer the handler writes itself loses its "Did: Nothing changed." too, and all of it for -q.
+  const sink = footerFilter(say, { quiet: c.flags.quiet === true });
   const tee = (l: string) => {
     said.push(l);
-    say(l);
+    sink(l);
   };
   const t: BoxCtx = { ...c, say: tee, ops: { ...c.ops, say: tee } };
   const o = await c.spec.run!(t);
   const file = typeof c.spec.file === "function" ? c.spec.file(c) : c.spec.file === true;
-  await withFooter(t, said, o, file ? c.err : tee);
+  // The footer goes with the output on success, and to stderr beside a file or after a failure.
+  await withFooter(t, said, o, file || exitOf(o) !== EXIT.ok ? c.err : tee, true);
   return exitOf(o);
 }
 
@@ -368,7 +388,8 @@ async function answer(c: BoxCtx, name: string | null): Promise<number> {
     const push = (l: string) => void said.push(l);
     // A streaming command's changes go out as they come, each its own envelope, before the final one.
     const stream = spec.streams && (c.flags.watch || c.flags.follow) ? (ls: string[], r?: Record<string, unknown>) => c.say(JSON.stringify(envelope({ command, box: boxOf(c, name), at: c.ops.sys.now(), exit: 0, result: r ?? {}, lines: ls, final: false }))) : undefined;
-    const t: BoxCtx = { ...quiet, say: push, err: push, ops: { ...c.ops, say: push }, ...(stream ? { stream } : {}) };
+    // While it streams, stderr stays stderr, so stdout carries the envelopes only.
+    const t: BoxCtx = { ...quiet, say: push, err: stream ? c.err : push, ops: { ...c.ops, say: push }, ...(stream ? { stream } : {}) };
     let o: Outcome;
     if (a && spec.linesFrom) {
       said.push(...spec.linesFrom(result!));
