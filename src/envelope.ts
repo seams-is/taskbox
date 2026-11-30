@@ -4,8 +4,9 @@ import { UPDATE_OR_BUG_LINE } from "./bug.ts";
 import type { ErrorBody } from "./command.ts";
 
 export const ANSWERS_V4 = 4;
-// The versions this taskbox writes and reads: its own and the one before (N and N-1).
-export const WRITES = [4, 3] as const;
+// The versions this taskbox writes (its own) and reads (its own and the one before, N-1, which a
+// box still on v2.6.1 answers in).
+export const WRITES = [4] as const;
 export const READS = [4, 3] as const;
 export const LINE_MAX = 120;
 export const LINES_MAX = 200;

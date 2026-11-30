@@ -644,9 +644,7 @@ function freeBytes(path: string): number | undefined {
 // loaded after that, two tailscaleds would fight over one socket, so nothing new is loaded: any old
 // daemon that did stop is loaded again from its file, every old file is kept, and the update stops. The move from v2.6.1 (migrate/box.ts) runs it for v2's earlier prefix.
 // Once both are gone, their files go. The loop runs in the service's login session, maybe with a job: only its
-// file is removed here, so the next login loads the new one. A loop that is running sees the new
-// LaunchAgent in place and restarts as for an update, once no job runs; then it moves to the new name
-// (loop.ts, relabelDue and handOver).
+// file is removed here, so the next login loads the new one.
 export async function retirePrevious(d: Pick<InstallDeps, "sys" | "paths" | "say">, prefix: string): Promise<void> {
   const old = previousLabels(prefix);
   const daemons = dirname(d.paths.guardPlist);
@@ -681,46 +679,6 @@ export async function retirePrevious(d: Pick<InstallDeps, "sys" | "paths" | "say
     }
     rmSync(join(dirname(file), `${then}.plist`), { force: true });
   }
-}
-
-// taskbox rollback to an install from before the label move: that install's code knows only the old
-// labels, so its services go back under them. The new guard and tailscaled are booted out, then the
-// old ones loaded from the kept install's own plists, one at a time, so two never run at once. The
-// loop's file goes back too; the running loop runs the kept code at once and takes its old name at
-// the service's next login. Does nothing when the kept install has the new labels' files. Returns what it did.
-export async function labelsBack(d: Pick<InstallDeps, "sys" | "paths" | "say">, prefix: string): Promise<string | undefined> {
-  const old = previousLabels(prefix);
-  const kept = join(d.paths.app, "launchd");
-  if (existsSync(join(kept, `${AGENT_LABEL}.plist`)) || !existsSync(join(kept, `${old.loop}.plist`))) return undefined;
-  // Services still under their old names (undo straight after the first update to the new labels):
-  // the kept code knows them already, so there is nothing to move.
-  if (!existsSync(d.paths.guardPlist) && !existsSync(d.paths.tailscaledPlist)) return undefined;
-  const daemons = dirname(d.paths.guardPlist);
-  const failed: string[] = [];
-  for (const [now, then, what] of [[GUARD_LABEL, old.guard, "the guard"], [TAILSCALED_LABEL, old.tailscaled, "tailscaled"]] as const) {
-    const text = plist(readFileSync(join(kept, `${then}.plist`), "utf8"));
-    await d.sys.run("/bin/launchctl", ["bootout", `system/${now}`], { timeoutMs: LAUNCHCTL_MS });
-    // The new tailscaled and the old one share a socket, so the old one waits for the new one to go.
-    if (!(await gone(d.sys, `system/${now}`))) {
-      failed.push(what);
-      continue;
-    }
-    const file = join(daemons, `${then}.plist`);
-    writeFileSync(file, text, { mode: 0o644 });
-    rmSync(join(daemons, `${now}.plist`), { force: true });
-    let boot = { code: -1, stdout: "", stderr: "" };
-    for (let i = 0; i < 5 && boot.code !== 0; i++) {
-      if (i) await d.sys.sleep(2000);
-      boot = await d.sys.run("/bin/launchctl", ["bootstrap", "system", file], { timeoutMs: LAUNCHCTL_MS });
-    }
-    if (boot.code !== 0) failed.push(what);
-  }
-  const agents = dirname(d.paths.agentPlist);
-  writeFileSync(join(agents, `${old.loop}.plist`), plist(readFileSync(join(kept, `${old.loop}.plist`), "utf8")), { mode: 0o644 });
-  rmSync(d.paths.agentPlist, { force: true });
-  return failed.length
-    ? `The services went back to their old names, but ${failed.join(" and ")} didn't start. Keep Screen Sharing off and type taskbox update.`
-    : `The guard and tailscaled run under their old names again. Log out ${d.paths.service} and log in again, so the loop does too.`;
 }
 
 // The agent account gets taskbox's shell and a home that is root's, empty and read-only: nothing

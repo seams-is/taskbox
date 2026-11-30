@@ -45,5 +45,5 @@ export async function trustRow(c: CheckContext): Promise<Omit<Check, "name">> {
   return why ? { status: "FAIL", detail: `No updates and no workspaces yet: ${why}` } : { status: "OK", detail: "an admin checked the release keys at the box's screen, or none wait" };
 }
 
-// After "Loop clock" (2127).
-export const TRUST_ROWS: Row[] = [{ name: "Release keys checked", fn: trustRow, order: 2128, in: ["check", "away"] }];
+// After "Loop clock" (2117).
+export const TRUST_ROWS: Row[] = [{ name: "Release keys checked", fn: trustRow, order: 2118, in: ["check", "away"] }];

@@ -4,20 +4,19 @@
 // the box's accounts and paths, gates root's commands, runs the command, and writes its footer or
 // its answers envelope.
 import { UPDATE_OR_BUG } from "./bug.ts";
-import { serviceName, setServiceName } from "./names.ts";
+import { setServiceName } from "./names.ts";
 import { lchownSync, lstatSync, readdirSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { boxNames, PROJECT_NAME, paths, readJson } from "./config.ts";
 import { readRecord } from "./accounts.ts";
-import { errorAnswer, readInstallId } from "./answers.ts";
+import { readInstallId } from "./answers.ts";
 import { type BoxCtx, type CliDeps, type CommandSpec, type Ctx, type ErrorBody, EXIT, expand, type Outcome } from "./command.ts";
 import { answerFront, footerFilter, type HelpSet, hintOf, redraws, withStatus } from "./help.ts";
 import { elevation, isAdmin } from "./elevate.ts";
 import { agree, type BoxId, cleanLine, envelope, errorFromV3, gapError, nextOf, resultOf, versionsOf } from "./envelope.ts";
 import { parseLine, pathOf, registry } from "./registry.ts";
-import { renamed } from "./renames.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
 import { Stop } from "./install.ts";
@@ -116,9 +115,8 @@ function namesFor(spec: CommandSpec, dir: string, app: string, root: string): { 
   }
 }
 
-// An error envelope, or the same in version 3's words, for a reader that asked for --json.
-function errorJson(c: { deps: CliDeps; answers: number }, command: string, exit: number, error: ErrorBody, v3word: Parameters<typeof errorAnswer>[0]): string {
-  if (c.answers === 3) return JSON.stringify(errorAnswer(v3word));
+// An error envelope, for a reader that asked for --json.
+function errorJson(c: { deps: CliDeps }, command: string, exit: number, error: ErrorBody): string {
   return JSON.stringify(envelope({ command, box: null, at: c.deps.sys("/").now(), exit, lines: [error.message], error }));
 }
 
@@ -154,23 +152,6 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const words = withStatus(expand(argv));
   const cut = words.indexOf("--");
   const json = (cut < 0 ? words : words.slice(0, cut)).includes("--json");
-
-  // Each of v2.6.0's old names prints one line and exits 2. Said before anything is read, so it needs no settings.
-  const old = renamed(
-    words,
-    (() => {
-      try {
-        return boxNames(APP).service;
-      } catch {
-        return serviceName();
-      }
-    })(),
-  );
-  if (old) {
-    if (json) say(JSON.stringify(envelope({ command: "error", box: null, at: now(), exit: EXIT.usage, lines: [old.line], error: { code: "renamed", message: old.line, fix: `taskbox ${old.replacement}`, who: null, replacement: old.replacement } })));
-    else err(old.line);
-    return EXIT.usage;
-  }
 
   const parsed = parseLine(words, deps.specs);
   if (!parsed.ok) {
@@ -238,12 +219,12 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     const move = moveOnlyLines(deps.root, now(), deps.rootUid ?? 0);
     // A read succeeds with the move as its answer; anything else can't run until the move has read the settings.
     const exit = spec.sharedReads ? EXIT.ok : EXIT.failed;
-    if (base.json && exit === EXIT.ok && base.answers !== 3) {
+    if (base.json && exit === EXIT.ok) {
       say(JSON.stringify(envelope({ command: spec.path.join("."), box: null, at: now(), exit, result: { moving: true, move: move.map((l) => l.trim()) }, lines: [line, ...move, fix] })));
       return exit;
     }
     if (base.json) {
-      say(errorJson(base, spec.path.join("."), EXIT.failed, { code: "failed", message: line, fix, who: "waits" }, "state-unreadable"));
+      say(errorJson(base, spec.path.join("."), EXIT.failed, { code: "failed", message: line, fix, who: "waits" }));
       return EXIT.failed;
     }
     say(line);
@@ -252,7 +233,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     return exit;
   }
   if (typeof names === "string") {
-    if (base.json) say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
+    if (base.json) say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable")));
     else err(`${names}, so taskbox can't run. ${UPDATE_OR_BUG}`);
     return EXIT.failed;
   }
@@ -269,7 +250,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const why = reader ? sharedProblem(own, cu, deps.rootUid ?? 0) : undefined;
   // With --json, a controller reads one line of JSON: an error in taskbox's own words, no path.
   if (shared && why && base.json) {
-    say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
+    say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable")));
     return EXIT.failed;
   }
   if (shared && why) err(`The box's state can't be shown to you: ${why}. ${UPDATE_OR_BUG}`);
@@ -282,7 +263,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   // On a box, --box must name this box, so a script written for the controller runs here unchanged.
   if (typeof c.flags.box === "string" && c.flags.box.toLowerCase() !== name) {
     const line = `This is ${name ?? "this box"}: --box ${cleanLine(c.flags.box).slice(0, 63)} names another box.`;
-    if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: null }, "usage"));
+    if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: null }));
     else err(line);
     return EXIT.usage;
   }
@@ -307,7 +288,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
         return e.argv ? deps.tty(e.argv) : EXIT.failed;
       }
       const line = `taskbox ${pathOf(spec)} from here needs an approver key's signature: run it from the controller.`;
-      if (c.json) say(errorJson(c, spec.path.join("."), EXIT.failed, { code: "denied", message: line, fix: null, who: null }, "usage"));
+      if (c.json) say(errorJson(c, spec.path.join("."), EXIT.failed, { code: "denied", message: line, fix: null, who: null }));
       else err(line);
       return EXIT.failed;
     }
@@ -331,7 +312,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     // A command with --yes asks a typed yes; one without needs a person at the terminal itself (remove's
     // typed name and deletes, unlock's fdesetup).
     const line = (spec.flags ?? []).includes("yes") ? `taskbox ${pathOf(spec)} asks for a typed yes, and there is no terminal here. Add --yes to answer it.` : `taskbox ${pathOf(spec)} asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal.`;
-    if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: "at-the-box" }, "usage"));
+    if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: "at-the-box" }));
     else err(line);
     return EXIT.usage;
   }
@@ -389,15 +370,6 @@ async function answer(c: BoxCtx, name: string | null): Promise<number> {
   const spec = c.spec;
   const command = spec.path.join(".");
   const quiet: BoxCtx = { ...c, json: false };
-  if (c.answers === 3) {
-    if (!spec.answer) {
-      c.say(JSON.stringify(errorAnswer("usage")));
-      return EXIT.usage;
-    }
-    const a = await spec.answer(quiet);
-    c.say(JSON.stringify(a.v3));
-    return a.exit;
-  }
   let result: Record<string, unknown> | null = null;
   let error: ErrorBody | null = null;
   let changed = false;

@@ -8,7 +8,7 @@ import { logMovedAt } from "./tslog.ts";
 import { dirname, join, relative } from "node:path";
 import { AWAY_ROWS } from "./awaychecks.ts";
 import { granted } from "./workspace/screenkey.ts";
-import { awayOf, type Config, DEFAULT_AWAY, GATE_SHELL, type PublicAddressSource, REMOTE_SHELL, tagOf, TAILSCALED_LABEL, type Installed, type Paths, previousLabels, readJson, readStateJson, sourceKeyPath, sourceOf, vmsAtMostOf } from "./config.ts";
+import { awayOf, type Config, DEFAULT_AWAY, GATE_SHELL, type PublicAddressSource, REMOTE_SHELL, tagOf, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, sourceKeyPath, sourceOf, vmsAtMostOf } from "./config.ts";
 import { readInstallId, text } from "./answers.ts";
 import { adminState } from "./elevate.ts";
 import { canUnlock, poolProblem, readRecord, recordName, UNLOCK_UNKNOWN, uidOf, userKey } from "./accounts.ts";
@@ -838,14 +838,8 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   const { readTailnetPin, tailnetPinPath } = await import("./tsrotate.ts");
   if (!readTailnetPin(tailnetPinPath(rootStateOf(c.paths).dir), c.rootUid ?? 0)) return fail("the box's tailnet isn't pinned, so a sign-in to another tailnet couldn't be told apart. As your admin user, type taskbox update.");
   const loose = "so Tailscale SSH may allow file copying or forwards";
-  // Between the first update to the new labels and the second, tailscaled runs under its old name,
-  // from the old-named plist, which must match the install's own copy under that name.
-  const old = c.paths.previousLabelPrefix ? previousLabels(c.paths.previousLabelPrefix).tailscaled : undefined;
-  const oldPlist = old ? join(dirname(c.paths.tailscaledPlist), `${old}.plist`) : undefined;
-  const underOld = !!old && !lstatExists(c.paths.tailscaledPlist) && lstatExists(oldPlist!);
-  const label = underOld ? old! : TAILSCALED_LABEL;
-  const plistPath = underOld ? oldPlist! : c.paths.tailscaledPlist;
-  if (!sameText(plistPath, join(c.paths.app, "launchd", `${label}.plist`))) return fail(`tailscaled's LaunchDaemon isn't taskbox's, ${loose}. As your admin user, type taskbox update.`);
+  const label = TAILSCALED_LABEL;
+  if (!sameText(c.paths.tailscaledPlist, join(c.paths.app, "launchd", `${label}.plist`))) return fail(`tailscaled's LaunchDaemon isn't taskbox's, ${loose}. As your admin user, type taskbox update.`);
   if (lstatExists(c.paths.tailscaledEnvFile)) return fail(`${c.paths.tailscaledEnvFile} is there, and tailscaled takes its switches from it, ${loose}. taskbox never makes this file. Delete it as your admin user, then type taskbox update.`);
   const job = await c.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: OUTSIDE_CALL_MS }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   const env = tailscaledEnv(job.stdout);
@@ -866,18 +860,7 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   // A move in the last day is said, since it means the log was open to every user for a while.
   const moved = logMovedAt(c.paths);
   const movedNote = moved && c.sys.now() - moved < 86_400_000 ? `. The guard moved aside a log every user could read at ${new Date(moved).toTimeString().slice(0, 5)}, and restarted tailscaled` : "";
-  return ok(`signed in as ${tag}, with Tailscale SSH${underOld ? ", under its old name" : ""}${movedNote}`);
-}
-
-// Between the first update to the new labels, which the install before runs and which keeps every
-// service's old name, and the second, which moves them: one line that says the next step.
-export async function serviceNamesRow(c: CheckContext): Promise<Omit<Check, "name">> {
-  if (!c.paths.previousLabelPrefix) return ok("taskbox's own");
-  const old = previousLabels(c.paths.previousLabelPrefix);
-  const daemons = dirname(c.paths.guardPlist);
-  const stale = [old.guard, old.tailscaled].filter((l) => lstatExists(join(daemons, `${l}.plist`)));
-  if (stale.length) return fail("taskbox's services still run under their old names. As your admin user, type taskbox update once more: it moves them, and the loop follows by itself once no job runs.");
-  return ok("taskbox's own");
+  return ok(`signed in as ${tag}, with Tailscale SSH${movedNote}`);
 }
 
 // The environment block of launchctl print: lines of "KEY => value", one tab deeper than the block.
@@ -944,7 +927,7 @@ async function rollbackRow(c: CheckContext): Promise<Omit<Check, "name">> {
   return ok(`watching ${tag}: back to the install before unless it is proved by ${new Date(Math.min(w.deadline, w.placedAt + MAX_HOLD_MS)).toISOString().slice(11, 16)} UTC`);
 }
 
-export const CHECK_EXTRA: [string, CheckFn][] = [["Rollback watcher", rollbackRow], ["Service names", serviceNamesRow], ["Box settings", boxSettingsRow], ["Job source App", sourceAppRow], ["Runner group", runnerGroupRow], ["Service account", serviceRow], ["People", peopleRow], ["Tailscale", tailscaleRow], ["Restart password", serviceUnlocksDisk], ["Screen lock", screenLockRow], ["Other users", otherUsers], ["Public address", publicAddress], ["Screen Sharing guard", guardRow], ["Agent account", agentRow], ["Approver key", approverRow], ["Workspace account", poolRow], ["Workspaces fence", fenceRow], ["Install ID", installIdRow], ...AWAY_ROWS];
+export const CHECK_EXTRA: [string, CheckFn][] = [["Rollback watcher", rollbackRow], ["Box settings", boxSettingsRow], ["Job source App", sourceAppRow], ["Runner group", runnerGroupRow], ["Service account", serviceRow], ["People", peopleRow], ["Tailscale", tailscaleRow], ["Restart password", serviceUnlocksDisk], ["Screen lock", screenLockRow], ["Other users", otherUsers], ["Public address", publicAddress], ["Screen Sharing guard", guardRow], ["Agent account", agentRow], ["Approver key", approverRow], ["Workspace account", poolRow], ["Workspaces fence", fenceRow], ["Install ID", installIdRow], ...AWAY_ROWS];
 
 // /usr/local/bin/taskbox: what every user types. Its folders must be root's alone, so nobody else can
 // point the command somewhere else.

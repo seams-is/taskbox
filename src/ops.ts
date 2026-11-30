@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lchownSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ANCHOR, PFCTL } from "./guard.ts";
-import { BOOTOUT_WAIT_S, dropReloadJob, keepInert, labelsBack, RELOAD_JOB, reloadPlistPath, setSetuid } from "./install.ts";
+import { BOOTOUT_WAIT_S, dropReloadJob, keepInert, RELOAD_JOB, reloadPlistPath, setSetuid } from "./install.ts";
 export { RELOAD_JOB, reloadPlistPath };
 import { INSTALL_NAME, linkTarget, prune, relink, updateUnfinished, withUpdateLock } from "./layout.ts";
 import { allOk, type Check, type CheckContext, serviceUnlocksDisk, loginSessions, otherLogins, runChecks, screenSharingOn, treeProblem } from "./checks.ts";
@@ -15,7 +15,7 @@ import { GUARDWATCH_LABEL, guardStaleSince, watchPaths } from "./guardwatch.ts";
 import { moveLines } from "./migrate/status.ts";
 import { tidyRetired } from "./retired.ts";
 import { sourceWords } from "./sourcefail.ts";
-import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, previousLabels, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
+import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
 import { checkAnswer, logAnswer, statusAnswer } from "./answers.ts";
 import { cleanLeftovers, engineOf, isJobVm, type LoopDeps, removeOldImages } from "./loop.ts";
 import { kitFor } from "./vm.ts";
@@ -146,7 +146,7 @@ async function stateFrom(d: OpsDeps): Promise<State> {
     service: d.paths.service,
     serviceAway: sessions?.known === true && !sessions.users.includes(d.paths.service),
     now: d.sys.now(),
-    loopRunning: asService(d) ? await loopRunning(d.sys, d.uid, d.paths.loopLabels) : undefined,
+    loopRunning: asService(d) ? await loopRunning(d.sys, d.uid) : undefined,
     stoppedAt: readStopped(d.paths, d.rootUid ?? 0)?.at,
     pull: activePull(readPull(d.paths.pull), readPull(d.paths.pullLinux)),
     loop,
@@ -168,7 +168,7 @@ function installedLine(p: Paths): string {
 export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] = []): Promise<number> {
   const s = await stateNow(d);
   const loop = readLoopState(d.paths.loopState);
-  const running = asService(d) ? await loopRunning(d.sys, d.uid, d.paths.loopLabels) : undefined;
+  const running = asService(d) ? await loopRunning(d.sys, d.uid) : undefined;
   d.say(`${d.paths.project}: ${headline(s)}`);
   d.say(`  Installed: ${installedLine(d.paths)}`);
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
@@ -288,7 +288,7 @@ export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean
   const leftovers = (await engineOf(d).list().catch(() => [])).filter(isJobVm).length;
   // Running is the test here: a loop that is exiting or waiting for its restart has no VM in use,
   // and a restarting loop names its new VMs afresh.
-  const running = await loopRunning(d.sys, d.uid, d.paths.loopLabels);
+  const running = await loopRunning(d.sys, d.uid);
   // A leftover VM is only left over when no job could be using it.
   // While the loop downloads, its download is left alone.
   const downloading = running && [d.paths.pull, d.paths.pullLinux].some((f) => readPull(f)?.state === "downloading");
@@ -465,11 +465,8 @@ function olderThan(a: string, b: string): boolean {
 }
 
 // The label a root service runs under now: taskbox's own, or an earlier install's.
-async function loadedLabel(d: OpsDeps, now: string, then?: string): Promise<string | undefined> {
-  for (const label of [now, ...(then ? [then] : [])]) {
-    if ((await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0) return label;
-  }
-  return undefined;
+async function loadedLabel(d: OpsDeps, label: string): Promise<string | undefined> {
+  return (await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0 ? label : undefined;
 }
 
 const fileHash = (path: string) => {
@@ -490,7 +487,6 @@ const fileHash = (path: string) => {
 // tailscaled unloaded. launchctl submit can't do it: on macOS 27.2 it exits 134 and the job never runs
 // (tried in a Tart test Mac).
 export async function restartServices(d: OpsDeps, now: string, was: string, chown: (path: string, uid: number, gid: number) => void = lchownSync): Promise<string | undefined> {
-  const old = d.paths.previousLabelPrefix ? previousLabels(d.paths.previousLabelPrefix) : undefined;
   const missed: string[] = [];
   const said: string[] = [];
   const restart = async (label: string | undefined, what: string) => {
@@ -498,8 +494,8 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
     const r = await d.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${label}`], { timeoutMs: LAUNCHCTL_MS });
     if (r.code !== 0) missed.push(what);
   };
-  await restart(await loadedLabel(d, GUARD_LABEL, old?.guard), "the guard");
-  const label = await loadedLabel(d, TAILSCALED_LABEL, old?.tailscaled);
+  await restart(await loadedLabel(d, GUARD_LABEL), "the guard");
+  const label = await loadedLabel(d, TAILSCALED_LABEL);
   // Loaded again from the kept install's plist, such as one whose --socket is still the old name, so
   // the kept code reaches tailscaled where it looks.
   let movedSocket = false;
@@ -636,12 +632,9 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
   const gone = await bootOutUnknown(d.sys, d.paths, o.keep ?? [...KNOWN_DAEMONS, ...ships], d.serviceUid, notEnded, o.selfOp).catch(() => [] as string[]);
   for (const m of notEnded) d.say(`  An op job couldn't be ended: ${noControl(m).slice(0, 120)}.`);
   if (gone.length) did += ` Stopped ${gone.join(", ")}, which this install doesn't run.`;
-  // Back across the label move: the kept code knows only the old labels (install.ts, labelsBack).
-  const back = d.paths.previousLabelPrefix ? await labelsBack({ ...d, sys: d.sys }, d.paths.previousLabelPrefix).catch((e: Error) => `The services' names weren't put back: ${noControl(e.message).slice(0, 80)}. Type taskbox update.`) : undefined;
-  if (back) did += ` ${back}`;
-  // Otherwise the root services keep their names but still run the code they started with, until a
+  // The root services keep their names but still run the code they started with, until a
   // restart: the guard is restarted under its current name, and tailscaled too when its binary differs.
-  else {
+  {
     // v2.6.1: a later release may have written its own guard and loop plists. The kept install's go
     // back first: the guard's is loaded again, and the loop's applies at its next load.
     const put = await restorePlists(d, before);
@@ -717,14 +710,9 @@ export async function atBoxScreen(sys: Sys, env: Record<string, string | undefin
 // service stops, then its files go. Each call has a ceiling; together under a minute.
 async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Promise<{ stuck: boolean }> {
   const p = d.paths;
-  // Under either name: a box whose services haven't moved to taskbox's own labels yet runs it under
-  // the earlier install's (previousLabelPrefix).
-  const oldLabel = p.previousLabelPrefix ? previousLabels(p.previousLabelPrefix).tailscaled : undefined;
-  const labels = [TAILSCALED_LABEL, ...(oldLabel ? [oldLabel] : [])];
-  const plists = [p.tailscaledPlist, ...(oldLabel ? [join(dirname(p.tailscaledPlist), `${oldLabel}.plist`)] : [])];
-  if (!plists.some(lstatExists) && !lstatExists(p.tailscaleState) && !lstatExists(p.tailscaleSocketDir) && !lstatExists(p.oldTailscaleSocket)) return { stuck: false };
+  if (!lstatExists(p.tailscaledPlist) && !lstatExists(p.tailscaleState) && !lstatExists(p.tailscaleSocketDir) && !lstatExists(p.oldTailscaleSocket)) return { stuck: false };
   const isLoaded = async (label: string) => (await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: 5_000 }).catch(() => ({ code: -1 }))).code === 0;
-  const loaded = async () => (await Promise.all(labels.map(isLoaded))).some(Boolean);
+  const loaded = () => isLoaded(TAILSCALED_LABEL);
   const ts = (args: string[], timeoutMs: number) => d.sys.run(p.tailscale, [`--socket=${p.tailscaleSocket}`, ...args], { timeoutMs }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   d.say("Signing the box out of your tailnet and stopping taskbox's Tailscale. This takes up to a minute.");
   // The machine's name, so a sign-out that fails can say which machine to remove by hand.
@@ -746,7 +734,7 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   if (out.code === 0) {
     if (state === "Running") done.push("signed the box out of your tailnet");
   } else if (!never) missed.push(`signing out of your tailnet: remove ${name ? `${name} ` : "this box "}in Tailscale's admin console, under Machines`);
-  for (const label of labels) await d.sys.run("/bin/launchctl", ["bootout", `system/${label}`], { timeoutMs: 10_000 }).catch(() => undefined);
+  await d.sys.run("/bin/launchctl", ["bootout", `system/${TAILSCALED_LABEL}`], { timeoutMs: 10_000 }).catch(() => undefined);
   // bootout answers at once, but tailscaled takes a few seconds to exit.
   let gone = false;
   for (let i = 0; i < TAILSCALED_STOP_TRIES; i++) {
@@ -763,7 +751,6 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   done.push("stopped taskbox's Tailscale");
   for (const [path, what] of [
     [p.tailscaledPlist, "Tailscale's LaunchDaemon"],
-    ...(oldLabel ? ([[plists[1]!, "Tailscale's LaunchDaemon under its old name"]] as const) : []),
     [p.tailscaleState, "Tailscale's state"],
     [p.tailscaleSocketDir, "Tailscale's socket"],
     [p.oldTailscaleSocket, "Tailscale's socket under its old name"],
@@ -891,10 +878,8 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   // the owner hears where it is.
   const pending = readStateJson<{ slug?: unknown }>(join(dirname(d.paths.boxSettings), "connect-pending.json"));
   const unfinished = typeof pending?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(pending.slug) ? ` taskbox connect github made the App ${pending.slug} and didn't finish: delete it on GitHub, org Settings, Developer settings, GitHub Apps, ${pending.slug}, Advanced.` : "";
-  // An earlier install's names too, on a box whose loop hasn't moved to the new one yet.
-  const old = d.paths.previousLabelPrefix ? previousLabels(d.paths.previousLabelPrefix) : undefined;
   if (o.serviceUid !== undefined) {
-    for (const label of d.paths.loopLabels) await d.sys.run("/bin/launchctl", ["bootout", `gui/${o.serviceUid}/${label}`], { timeoutMs: LAUNCHCTL_MS });
+    await d.sys.run("/bin/launchctl", ["bootout", `gui/${o.serviceUid}/${AGENT_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
     done.push("stopped the loop");
   }
   // Each runner is a JIT runner the loop deletes after its job. With the loop stopped, any left is
@@ -910,7 +895,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   }
   // What a feature taskbox no longer has left, such as network capture.
   for (const what of await tidyRetired(d).catch(() => [] as string[])) done.push(`removed ${what}`);
-  for (const label of [GUARD_LABEL, ...(old ? [old.guard] : [])]) await d.sys.run("/bin/launchctl", ["bootout", `system/${label}`], { timeoutMs: LAUNCHCTL_MS });
+  await d.sys.run("/bin/launchctl", ["bootout", `system/${GUARD_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
   // Every running op's job, booted out by its label, which ends its child and what that started:
   // launchd owns them, so no pid is signalled. A job that can't be booted out is said.
   const notStopped: string[] = [];
@@ -956,12 +941,6 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     [d.paths.pathsD, "the PATH entry"],
     [d.paths.agentPlist, "the loop's LaunchAgent"],
     [d.paths.guardPlist, "the guard's LaunchDaemon"],
-    ...(old
-      ? ([
-          [join(dirname(d.paths.agentPlist), `${old.loop}.plist`), "the loop's LaunchAgent under its old name"],
-          [join(dirname(d.paths.guardPlist), `${old.guard}.plist`), "the guard's LaunchDaemon under its old name"],
-        ] as const)
-      : []),
     [d.paths.guardState, "the guard's record"],
     // tailscaled's log (tslog.ts). The log stays while tailscaled runs, since it writes there.
     ...(keepInstall

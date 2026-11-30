@@ -17,10 +17,10 @@
 // With the guard down, at the box: stop --force takes the loop out of launchd (stopHere), and start
 // starts it with a note of the gen it was asked over (startHere), which the loop runs past and the
 // guard turns into a start once it is back.
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { duration, type ErrorCode } from "./command.ts";
-import { AGENT_LABEL, LAUNCHCTL_MS, type Paths, previousLabels } from "./config.ts";
+import { AGENT_LABEL, LAUNCHCTL_MS, type Paths } from "./config.ts";
 import { STALE_MS } from "./guardwatch.ts";
 import { bootId, isBootId, monoNow } from "./core/boot.ts";
 import type { HandlerCtx, Answer } from "./core/dispatch.ts";
@@ -64,8 +64,8 @@ async function loadedLabels(sys: Pick<Sys, "run">, uid: number, labels: string[]
 // returns at once; launchd then ends the loop and its process group, which a slow exit stretches.
 export const STOP_WAIT_MS = 30_000;
 
-export async function loopRunning(sys: Pick<Sys, "run">, uid: number, labels: string[] = [AGENT_LABEL]): Promise<boolean> {
-  return (await loadedLabels(sys, uid, labels)).some((l) => l.state === "running");
+export async function loopRunning(sys: Pick<Sys, "run">, uid: number): Promise<boolean> {
+  return (await loadedLabels(sys, uid, [AGENT_LABEL])).some((l) => l.state === "running");
 }
 
 // When the box was stopped, by control.json: for status, watch and check.
@@ -84,7 +84,7 @@ export function stoppedLine(at: number): string {
 // and removes the VMs it left. control.json isn't changed, since only the guard writes it, so the
 // next login runs the loop if control.json says active. The command asks its typed yes first.
 export async function stopHere(d: StopDeps): Promise<number> {
-  if (!(await loadedLabels(d.sys, d.uid, d.paths.loopLabels)).length) {
+  if (!(await loadedLabels(d.sys, d.uid, [AGENT_LABEL])).length) {
     d.say("The loop isn't running here already.");
     return 0;
   }
@@ -94,7 +94,7 @@ export async function stopHere(d: StopDeps): Promise<number> {
   let refused: string | undefined;
   let told = false;
   for (let pass = 0; ; pass++) {
-    const loaded = await loadedLabels(d.sys, d.uid, d.paths.loopLabels);
+    const loaded = await loadedLabels(d.sys, d.uid, [AGENT_LABEL]);
     if (!loaded.length) break;
     if (pass >= STOP_WAIT_MS / 1_000) {
       const why = refused ?? `launchd still has it ${STOP_WAIT_MS / 1000} s after it was taken out`;
@@ -129,15 +129,11 @@ export async function stopHere(d: StopDeps): Promise<number> {
 // The loop's LaunchAgent loaded and running in the service's session: bootstrap, or kickstart when it
 // is loaded already. Run as the service account, or by the guard as root. Undefined, or why not.
 export async function launchLoop(d: Pick<StopDeps, "sys" | "paths" | "uid">): Promise<string | undefined> {
-  if (await loopRunning(d.sys, d.uid, d.paths.loopLabels)) return undefined;
-  // Between the first update to the new labels and the second, only the old LaunchAgent's file is there.
-  const old = d.paths.previousLabelPrefix ? previousLabels(d.paths.previousLabelPrefix).loop : undefined;
-  const oldFile = old ? join(dirname(d.paths.agentPlist), `${old}.plist`) : undefined;
-  const [file, label] = !existsSync(d.paths.agentPlist) && oldFile && existsSync(oldFile) ? [oldFile, old!] : [d.paths.agentPlist, AGENT_LABEL];
-  const boot = await d.sys.run("/bin/launchctl", ["bootstrap", domain(d.uid), file], { timeoutMs: LAUNCHCTL_MS });
-  if (boot.code !== 0) await d.sys.run("/bin/launchctl", ["kickstart", `${domain(d.uid)}/${label}`], { timeoutMs: LAUNCHCTL_MS });
-  for (let i = 0; i < 10 && !(await loopRunning(d.sys, d.uid, d.paths.loopLabels)); i++) await d.sys.sleep(500);
-  if (await loopRunning(d.sys, d.uid, d.paths.loopLabels)) return undefined;
+  if (await loopRunning(d.sys, d.uid)) return undefined;
+  const boot = await d.sys.run("/bin/launchctl", ["bootstrap", domain(d.uid), d.paths.agentPlist], { timeoutMs: LAUNCHCTL_MS });
+  if (boot.code !== 0) await d.sys.run("/bin/launchctl", ["kickstart", `${domain(d.uid)}/${AGENT_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
+  for (let i = 0; i < 10 && !(await loopRunning(d.sys, d.uid)); i++) await d.sys.sleep(500);
+  if (await loopRunning(d.sys, d.uid)) return undefined;
   return clean(boot.stderr.trim()).slice(0, 120) || `launchctl exit ${boot.code}`;
 }
 
@@ -171,7 +167,7 @@ export async function startHere(d: StopDeps & { rootUid?: number }): Promise<num
   const c = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
   const [boot, mono] = [await bootId(d.sys), await monoNow(d.sys)];
   if (c.kind === "ok" && c.value.availability !== "active" && boot && mono !== undefined) writeOwnedText(startedHereFile(d.paths), JSON.stringify({ v: 1, gen: c.value.gen, boot, mono }), { mode: 0o644, owner: d.uid });
-  if (await loopRunning(d.sys, d.uid, d.paths.loopLabels)) {
+  if (await loopRunning(d.sys, d.uid)) {
     d.say("The loop runs already. It takes jobs as if active until the guard is back, which then writes the start.");
     return 0;
   }

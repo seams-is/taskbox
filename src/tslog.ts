@@ -3,7 +3,7 @@
 // a bearer secret until it is approved. So the log is root's, group admin, 640; a log every user could
 // read goes aside for root only; each link's code is blanked in place; and the log stays under 4 MB.
 import { closeSync, constants, fchmodSync, fchownSync, fstatSync, ftruncateSync, lstatSync, openSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs";
-import { LAUNCHCTL_MS, type Paths, previousLabels, TAILSCALED_LABEL } from "./config.ts";
+import { LAUNCHCTL_MS, type Paths, TAILSCALED_LABEL } from "./config.ts";
 import type { Sys } from "./sys.ts";
 
 // A sign-in link's code in a log, blanked where it lies: x for each of its characters.
@@ -95,7 +95,7 @@ export function logMovedAt(p: Pick<Paths, "tailscaledLog">): number | undefined 
   }
 }
 
-type KeeperPaths = Pick<Paths, "tailscaledLog" | "previousLabelPrefix">;
+type KeeperPaths = Pick<Paths, "tailscaledLog">;
 
 // The guard's part: every minute, and sooner when the log grows fast. One per guard, so it reads
 // each byte of the log once: what the log grew by since the last pass.
@@ -196,13 +196,8 @@ export class TailscaledLogKeeper {
     placeTailscaledLog(this.p, (path, uid, gid) => process.getuid?.() === 0 && fchownPath(path, uid, gid), this.rootUid);
     this.offset = 0;
     this.ino = undefined;
-    const labels = [TAILSCALED_LABEL, ...(this.p.previousLabelPrefix ? [previousLabels(this.p.previousLabelPrefix).tailscaled] : [])];
     let restarted = false;
-    for (const l of labels) {
-      if ((await this.sys.run("/bin/launchctl", ["print", `system/${l}`], { timeoutMs: LAUNCHCTL_MS })).code !== 0) continue;
-      restarted = (await this.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${l}`], { timeoutMs: LAUNCHCTL_MS })).code === 0;
-      break;
-    }
+    if ((await this.sys.run("/bin/launchctl", ["print", `system/${TAILSCALED_LABEL}`], { timeoutMs: LAUNCHCTL_MS })).code === 0) restarted = (await this.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${TAILSCALED_LABEL}`], { timeoutMs: LAUNCHCTL_MS })).code === 0;
     said.push(`tailscaled's log could be read by every user, so it was moved to ${aside.split("/").pop()} for root only, and a new one made${restarted ? "; tailscaled restarted to open it" : "; tailscaled didn't restart, so it writes to the old file until it does"}`);
   }
 }

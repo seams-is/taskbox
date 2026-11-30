@@ -32,7 +32,7 @@ async function runIt(c: BoxCtx): Promise<Outcome> {
   const id = got.op.id;
   say(`${got.attached ? "Watching the selftest in progress" : "Asked the loop to run the Linux selftest"}: ${id}. It starts a Linux VM under a job's network rules in the next free slot, and tries the box and its networks from inside. taskbox op cancel ${id} cancels it.`);
   const { loopRunning } = await import("../availability.ts");
-  if (!(await loopRunning(sys, c.uid, c.own.loopLabels).catch(() => true))) say("The loop isn't running, so the selftest starts when it does: taskbox start.");
+  if (!(await loopRunning(sys, c.uid).catch(() => true))) say("The loop isn't running, so the selftest starts when it does: taskbox start.");
   if (c.flags.detach) return { exit: 0, result: { op: id }, did: `Asked for the selftest: ${id}.` };
   const limit = typeof c.flags.timeout === "string" ? (duration(c.flags.timeout) ?? 0) : 0;
   const w = await watchAsk({ say, sys }, f, id, "selftest", limit);

@@ -3,14 +3,12 @@
 // to the end leaves on the box. No GitHub App and no token take part.
 import { BUG } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { type Versions, paths, AGENT_LABEL, GUARD_LABEL, loadConfig, TAILSCALED_LABEL } from "../src/config.ts";
 import { GUARDWATCH_LABEL } from "../src/guardwatch.ts";
 import { install, refuseOddEntries, Stop } from "../src/install.ts";
-import { hashTree } from "../src/checks.ts";
 import { linkTarget } from "../src/layout.ts";
 import { undo } from "../src/ops.ts";
 import { readInForce, settingsFilesForApp } from "../src/settings/inforce.ts";
@@ -276,25 +274,6 @@ describe("an install run to the end", () => {
     expect(basename(linkTarget(d.paths.prev)!)).toBe(now);
   });
 
-  test.serial("undo to an install from before the names moved puts the old names back once /opt/taskbox points at it", async () => {
-    const OLD = "org.example.taskbox";
-    const { sys, d, root, before } = await twice();
-    // The kept install as a release from before the move made it: launchd files under the old names.
-    const kept = join(root, "opt", before);
-    const plists = join(kept, "app/launchd");
-    for (const k of ["loop", "guard", "tailscaled"]) fs.renameSync(join(plists, `local.taskbox.${k}.plist`), join(plists, `${OLD}.${k}.plist`));
-    const rec = JSON.parse(readFileSync(join(kept, "installed.json"), "utf8"));
-    writeFileSync(join(kept, "installed.json"), JSON.stringify({ ...rec, files: hashTree(kept) }));
-    const seen: string[] = [];
-    sys.responders.unshift((cmd, args) => {
-      if (cmd === "/bin/launchctl" && ["kickstart", "bootout", "bootstrap"].includes(args[0]!)) seen.push(`${args[0]} ${basename(args.at(-1)!, ".plist")} on ${basename(linkTarget(d.paths.opt)!)}`);
-      return undefined;
-    });
-    const said: string[] = [];
-    expect(await undo({ sys, paths: paths(root, testBox(OLD)), uid: 0, serviceUid: process.getuid!(), rootUid: process.getuid!(), say: (l) => said.push(l), ask: async () => "yes" })).toBe(0);
-    expect(seen.filter((l) => !l.includes("guardwatch"))).toEqual([`bootout ${GUARD_LABEL} on ${before}`, `bootstrap ${OLD}.guard on ${before}`, `bootout ${TAILSCALED_LABEL} on ${before}`, `bootstrap ${OLD}.tailscaled on ${before}`]);
-    expect(said.some((l) => l.includes("The guard and tailscaled run under their old names again."))).toBe(true);
-  });
 });
 
 describe("the agent accounts.agent named before", () => {

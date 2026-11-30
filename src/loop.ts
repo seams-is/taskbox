@@ -14,7 +14,7 @@ import { loopState, rootStateOf } from "./core/paths.ts";
 import { afterEnd, beforeStart, type GuestAccess, type JobHook, jobStarted, runnerEnded, type TokenSource, withHookFields } from "./core/hooks.ts";
 import { jobHooks } from "./hooks/index.ts";
 import type { Config, Installed, Kind, Paths } from "./config.ts";
-import { AGENT_LABEL, awayOf, budgetOf, DEFAULT_SIZE, keepsOf, forKind, forSize, sizeOf, sizesOf, sizeWord, smallestSize, KIND_WORD, kindsOf, LAUNCHCTL_MS, labelsFor, MACOS_MAX, pathsForKind, previousLabels, readJson, readStateJson, releaseRepoOf, timingsOf, vmsAtMostOf } from "./config.ts";
+import { awayOf, budgetOf, DEFAULT_SIZE, keepsOf, forKind, forSize, sizeOf, sizesOf, sizeWord, smallestSize, KIND_WORD, kindsOf, labelsFor, MACOS_MAX, pathsForKind, readJson, readStateJson, releaseRepoOf, timingsOf, vmsAtMostOf } from "./config.ts";
 import { guestOf } from "./guest.ts";
 import { recordAgreement } from "./net/agree.ts";
 import { verdictWords } from "./net/words.ts";
@@ -86,9 +86,7 @@ export interface LoopDeps {
   // The slots this loop runs (v2.2.0): who holds each, the gate VM starts take one at a time, and
   // the times VMs started and stopped, for the guard. Absent: one slot, as before.
   box?: Slots;
-  // True once this loop, running under an earlier install's label, should restart so handOver moves
-  // it to taskbox's own: the new LaunchAgent is in place (relabelDue). It restarts as an update does,
-  // once no job runs.
+  // True once the loop should restart as an update does, once no job runs.
   relabel?: () => boolean;
   // v2.5.0: the runner chain's count, one for the whole box (ghfail.ts). Absent, each start counts on its own.
   chain?: RunnerChain;
@@ -1570,51 +1568,6 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
   }
 }
 
-// A loop that runs under an earlier install's label (previousLabelPrefix in taskbox.json) moves to
-// taskbox's own label. It runs first, before any job or download. The old loop loads the new
-// LaunchAgent, then boots its own label out, which ends it. The new loop waits for the old one to end,
-// so two loops never take jobs at once. Returns an exit code when this loop must end, else undefined.
-export async function handOver(d: Pick<LoopDeps, "sys" | "cfg" | "paths" | "log">, uid: number, pid: number, waitS = 120): Promise<number | undefined> {
-  if (!d.cfg.previousLabelPrefix) return undefined;
-  const old = `gui/${uid}/${previousLabels(d.cfg.previousLabelPrefix).loop}`;
-  // undefined: not loaded. 0: loaded but not running. Else its process.
-  const oldPid = async (): Promise<number | undefined> => {
-    const r = await d.sys.run("/bin/launchctl", ["print", old], { timeoutMs: 5_000 });
-    if (r.code !== 0) return undefined;
-    return Number(/^\s*pid = (\d+)\s*$/m.exec(r.stdout)?.[1] ?? 0);
-  };
-  let p = await oldPid();
-  if (p === undefined) return undefined;
-  if (p === pid) {
-    // The new LaunchAgent comes with the update that moves the services. Until then, nothing to try.
-    if (!existsSync(d.paths.agentPlist)) {
-      d.log.write("the loop keeps its old name until the next taskbox update moves taskbox's services");
-      return undefined;
-    }
-    const boot = await d.sys.run("/bin/launchctl", ["bootstrap", `gui/${uid}`, d.paths.agentPlist], { timeoutMs: LAUNCHCTL_MS });
-    const loaded = boot.code === 0 || (await d.sys.run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], { timeoutMs: 5_000 })).code === 0;
-    if (!loaded) {
-      // Better a loop under the old name than none. The next login loads the new one.
-      d.log.write(`the loop keeps its old name: launchctl bootstrap ended with ${boot.code}`);
-      return undefined;
-    }
-    d.log.write("the loop moves to its new name");
-    await d.sys.run("/bin/launchctl", ["bootout", old], { timeoutMs: LAUNCHCTL_MS }); // ends this process
-    // Still here: the bootout failed. Exit 0, so launchd doesn't start the old loop again.
-    return 0;
-  }
-  for (let waited = 0; p; waited += 2) {
-    if (waited >= waitS) {
-      d.log.write("the loop under its old name is still running, so this one tries again later");
-      return RESTART;
-    }
-    await d.sys.sleep(2000);
-    p = await oldPid();
-  }
-  if (p === 0) await d.sys.run("/bin/launchctl", ["bootout", old], { timeoutMs: LAUNCHCTL_MS });
-  return undefined;
-}
-
 // How long the Linux proof waits for another job VM to try, with more than one slot.
 export const PEER_WAIT_MS = 30 * 60_000;
 // Passes with no other job VM to try, per loop run, before the proof stops asking for one.
@@ -1638,28 +1591,6 @@ interface LoopShared {
   peerTries: number;
   served: () => Kind[];
   choose: KindChooser;
-}
-
-// Whether this process is the loop under an earlier install's label: handOver left it there because
-// the new LaunchAgent wasn't in place yet (the first update to the new labels is run by the old code).
-export async function underOldLabel(d: Pick<LoopDeps, "sys" | "cfg">, uid: number, pid: number): Promise<boolean> {
-  if (!d.cfg.previousLabelPrefix) return false;
-  const r = await d.sys.run("/bin/launchctl", ["print", `gui/${uid}/${previousLabels(d.cfg.previousLabelPrefix).loop}`], { timeoutMs: LAUNCHCTL_MS });
-  return r.code === 0 && Number(/^\s*pid = (\d+)\s*$/m.exec(r.stdout)?.[1] ?? 0) === pid;
-}
-
-// For a loop under its old label: true once the new LaunchAgent's file is in place, which the next
-// update (run by the new code) writes. Said once in the log.
-export function relabelDue(d: Pick<LoopDeps, "paths" | "log">, oldName: boolean): () => boolean {
-  let said = false;
-  return () => {
-    if (!oldName || !existsSync(d.paths.agentPlist)) return false;
-    if (!said) {
-      said = true;
-      d.log.write("the new LaunchAgent is in place, so the loop restarts under its new name once no job runs");
-    }
-    return true;
-  };
 }
 
 export async function runLoop(d: LoopDeps): Promise<number> {

@@ -44,7 +44,7 @@ function launchd(start: Record<string, St>) {
     if (args[0] === "bootstrap") return labels.set("local.taskbox.loop", "running"), { code: 0, stdout: "", stderr: "" };
     return undefined;
   });
-  const p = { ...paths(tempRoot(), testBox()), loopLabels: ["local.taskbox.loop", "example.old.loop"] };
+  const p = paths(tempRoot(), testBox());
   const said: string[] = [];
   const logged: string[] = [];
   const d: StopDeps = { sys, paths: p, uid: 502, say: (x) => said.push(x), log: (x) => logged.push(x) };
@@ -53,11 +53,11 @@ function launchd(start: Record<string, St>) {
 
 describe("stop --force at the box with the guard down", () => {
   test("takes every label out, then removes the VMs the loop left, and says control.json is as it was", async () => {
-    const b = launchd({ "local.taskbox.loop": "running", "example.old.loop": "spawn scheduled" });
+    const b = launchd({ "local.taskbox.loop": "running" });
     let loadedAtClean = -1;
     b.d.cleanVms = async () => ((loadedAtClean = b.labels.size), { removed: 2, failed: 0 });
     expect(await stopHere(b.d)).toBe(0);
-    expect(new Set(b.booted)).toEqual(new Set(["local.taskbox.loop", "example.old.loop"]));
+    expect(new Set(b.booted)).toEqual(new Set(["local.taskbox.loop"]));
     expect(loadedAtClean).toBe(0);
     expect(b.said.slice(-2)).toEqual(["Removed the 2 VMs the loop left.", "Stopped here, at the box. control.json isn't changed while the guard is down, so logging in as taskbox again starts the loop."]);
   });

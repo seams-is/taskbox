@@ -13,4 +13,4 @@ export async function guardPassesRow(c: CheckContext): Promise<Omit<Check, "name
 }
 
 // After the Screen Sharing guard row (2120), before the agent account (2130).
-export const GUARD_ROWS: Row[] = [{ name: "Guard passes", fn: guardPassesRow, order: 2125, in: ["check", "away"] }];
+export const GUARD_ROWS: Row[] = [{ name: "Guard passes", fn: guardPassesRow, order: 2115, in: ["check", "away"] }];

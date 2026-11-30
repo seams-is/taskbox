@@ -13,7 +13,6 @@ import { type CommandSpec, parse } from "./command.ts";
 import { realClock } from "./clock.ts";
 import { envelope } from "./envelope.ts";
 import { firstWords, registry, shellCommands } from "./registry.ts";
-import { renamed } from "./renames.ts";
 
 // The first word of each command the shell runs, in the registry's order.
 export const shellWords = (): string[] => firstWords(shellCommands());
@@ -42,13 +41,6 @@ export function commandFor(line: string, specs: readonly CommandSpec[] = registr
   if (!args.length) return { args: ["status"] };
   const shell = specs.filter((s) => s.shell);
   const here = `Here you can type: ${firstWords(shell).join(", ")}. Admin work is done at the box, as your admin user.`;
-  // An old name taskbox renamed: taskbox says what it is now, if the new one runs here. It goes as
-  // its own words alone, and --json, so taskbox's rename line is all that runs.
-  const old = renamed(args);
-  if (old) {
-    const now = parse(specs, old.replacement.split(" "));
-    return now.ok && now.spec.shell ? { args: [...old.old.split(" "), ...(args.includes("--json") ? ["--json"] : [])] } : { no: here };
-  }
   const p = parse(specs, args);
   if (!p.ok) {
     // A command the shell runs, typed wrong, gets its own line; anything else the shell's list.

@@ -126,6 +126,6 @@ export async function tailnetPolicyRow(c: CheckContext): Promise<Out> {
 
 // Beside the service account's row (2050) and the Tailscale row.
 export const ACCOUNT_ROWS: Row[] = [
-  { name: "Accounts", fn: accountsRow, order: 2055, in: ["check", "away"] },
-  { name: "Tailnet policy", fn: tailnetPolicyRow, order: 2075, in: ["check", "away"] },
+  { name: "Accounts", fn: accountsRow, order: 2045, in: ["check", "away"] },
+  { name: "Tailnet policy", fn: tailnetPolicyRow, order: 2065, in: ["check", "away"] },
 ];

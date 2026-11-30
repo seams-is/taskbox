@@ -62,7 +62,7 @@ async function pull(c: BoxCtx): Promise<Outcome> {
   const word = KIND_WORD[kind as keyof typeof KIND_WORD];
   say(`${got.attached ? `Watching the ${word} image's pull in progress` : `Asked the loop to pull the ${word} image`}: ${id}. taskbox op cancel ${id} stops it; the bytes already fetched are kept.`);
   const { loopRunning } = await import("../availability.ts");
-  if (!(await loopRunning(sys, c.uid, c.own.loopLabels).catch(() => true))) say("The loop isn't running, so the pull starts when it does: taskbox start.");
+  if (!(await loopRunning(sys, c.uid).catch(() => true))) say("The loop isn't running, so the pull starts when it does: taskbox start.");
   if (c.flags.detach) return { exit: 0, result: { op: id }, did: `Asked for the pull: ${id}.` };
   const limit = typeof c.flags.timeout === "string" ? (duration(c.flags.timeout) ?? 0) : 0;
   const w = await watchAsk({ say, sys }, f, id, "pull", limit);

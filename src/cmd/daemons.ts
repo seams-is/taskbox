@@ -170,7 +170,7 @@ export const commands: CommandSpec[] = [
         c.say("The guard runs by itself. Type taskbox check to see it.");
         return 1;
       }
-      const { GUARD_LABEL, loadConfig, previousLabels } = await import("../config.ts");
+      const { GUARD_LABEL, loadConfig } = await import("../config.ts");
       const { Log } = await import("../log.ts");
       const { guardWatch, labelProblem, workspaceRunner } = await import("../guard.ts");
       const { guardAgent } = await import("../install.ts");
@@ -219,25 +219,7 @@ export const commands: CommandSpec[] = [
       // Runs until launchd stops it. launchd starts it again if it ends. The agent is put back beside
       // the first pass, never before it, so the rules aren't held up by fdesetup.
       const cfg = loadConfig(p.app, p.boxSettings);
-      // The record's file before this guard's first pass: a new one is this guard's own pass.
-      const before = recordFile(p);
-      // An earlier install's guard, left loaded by an update that didn't finish its move, goes once this
-      // guard has written a pass of its own: a guard that crashes before that never leaves the box with none.
-      const retireOld = async () => {
-        if (!p.previousLabelPrefix) return;
-        const { GUARD_TICK_MS, readGuard } = await import("../guard.ts");
-        const old = previousLabels(p.previousLabelPrefix).guard;
-        for (let i = 0; i < 30 && keepGoing(); i++) {
-          await sys.sleep(GUARD_TICK_MS);
-          if (recordFile(p) === before || readGuard(p, 0, c.ops.rootUid ?? 0, false) === undefined) continue;
-          if ((await launchctl(["print", `system/${old}`])).code === 0) {
-            await launchctl(["bootout", `system/${old}`]);
-            glog.write(`Booted out the guard under ${old}, an earlier install's: this guard is the one writer.`);
-          }
-          return;
-        }
-      };
-      await Promise.all([guardAgent({ sys, paths: p, chown }, cfg.accounts.agent, glog), guardWatch(sys, cfg, p, keepGoing, workspaceRunner({ sys, cfg, p, chown }, glog)), retireOld()]);
+      await Promise.all([guardAgent({ sys, paths: p, chown }, cfg.accounts.agent, glog), guardWatch(sys, cfg, p, keepGoing, workspaceRunner({ sys, cfg, p, chown }, glog))]);
       return 1;
     },
   },
@@ -285,7 +267,7 @@ export const commands: CommandSpec[] = [
       const { loadConfig, sourceAppId, sourceKeyPath, timingsOf } = await import("../config.ts");
       const { GitHub } = await import("../github.ts");
       const { Log } = await import("../log.ts");
-      const { handOver, loopStopped, relabelDue, runLoop, underOldLabel } = await import("../loop.ts");
+      const { loopStopped, runLoop } = await import("../loop.ts");
       const { QueueReader, queueReaderFor } = await import("../queue.ts");
       const { mirrorLogLine } = await import("../shared.ts");
       const { sourceFor } = await import("../source.ts");
@@ -304,9 +286,6 @@ export const commands: CommandSpec[] = [
         mkdirSync(p.projectState, { recursive: true, mode: 0o700 });
         const cfg = loadConfig(p.app, p.boxSettings);
         const sys = c.deps.sys(p.serviceHome);
-        // Under an earlier install's label, the loop moves to its own before anything else.
-        const moved = await handOver({ sys, cfg, paths: p, log }, uid, process.pid);
-        if (moved !== undefined) return moved;
         // v3: with the GitHub key keeper on this box, the loop asks it and holds no App key.
         const { askerFor, BrokerGitHub, brokerHere, brokerSourceTokens } = await import("../broker.ts");
         const { brokerPathsOf } = await import("../keys.ts");
@@ -328,9 +307,6 @@ export const commands: CommandSpec[] = [
         // Each look's cost to GitHub's rate limit is kept for job timings (sourcerate.ts).
         const { recordRate } = await import("../sourcerate.ts");
         const source = recordQueued(recordRate(sourceFor(cfg, reader, timingsOf(cfg).sourcePollSeconds * 1000), reader instanceof QueueReader ? reader : undefined, p, cu), p);
-        // Still under the old label: the next update writes the new LaunchAgent, and then this loop
-        // restarts, once no job runs, so handOver moves it.
-        const relabeled = relabelDue({ paths: p, log }, await underOldLabel({ sys, cfg }, uid, process.pid));
         // The box's own settings or either App's key changed (taskbox connect github, or a new key taken
         // by the update): the loop restarts as for an update, once no job runs, and reads them at its start.
         // The settings in force from the settings repo count too (settings/inforce.ts).
@@ -340,7 +316,6 @@ export const commands: CommandSpec[] = [
         let saidSettings = false;
         const relabel = () => {
           if (installMoved(c.root)) return true;
-          if (relabeled?.()) return true;
           if (stamp() === settingsAt) return false;
           // Said once, so taskbox logs shows why the loop restarts (Tart run of #34).
           if (!saidSettings) log.write("This box's own settings, its settings commit or an App's key changed: the loop restarts once no job runs, and reads them.");

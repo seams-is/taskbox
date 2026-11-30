@@ -3,7 +3,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { POOL_USER, validateAccounts } from "./access.ts";
-import { LABEL_PREFIX, LABEL_PREFIX_SHAPE, PROJECT_NAME } from "./settings/core.ts";
+import { LABEL_PREFIX, PROJECT_NAME } from "./settings/core.ts";
 import { readInForce, settingsFilesForApp } from "./settings/inforce.ts";
 import { hopSettings } from "./migrate/v2settings.ts";
 
@@ -101,7 +101,7 @@ export function readJson<T>(path: string): T {
 
 // The project's name and an earlier label prefix, from a taskbox.json that may not be complete yet,
 // for the paths every command needs before anything else is read.
-export type BoxNames = { project: string; service: string; agent?: string; previousLabelPrefix?: string };
+export type BoxNames = { project: string; service: string; agent?: string };
 
 export function boxNames(dir: string, rootUid = 0): BoxNames {
   let c: unknown;
@@ -117,14 +117,12 @@ export function boxNames(dir: string, rootUid = 0): BoxNames {
       if (!c) throw new Error("taskbox.json can't be read");
     }
   }
-  const o = c && typeof c === "object" ? (c as { project?: unknown; previousLabelPrefix?: unknown; accounts?: unknown }) : {};
+  const o = c && typeof c === "object" ? (c as { project?: unknown; accounts?: unknown }) : {};
   if (typeof o.project !== "string" || !PROJECT_NAME.test(o.project)) throw new Error("taskbox.json has no project");
   if (o.accounts === undefined) throw new Error("taskbox.json has no accounts.service");
   // validateAccounts says which field is wrong, as "taskbox.json: ...".
   const a = validateAccounts(o.accounts);
-  const prev = o.previousLabelPrefix;
-  const ok = typeof prev === "string" && LABEL_PREFIX_SHAPE.test(prev) && prev !== LABEL_PREFIX;
-  return { project: o.project, service: a.service, ...(a.agent !== undefined ? { agent: a.agent } : {}), ...(ok ? { previousLabelPrefix: prev } : {}) };
+  return { project: o.project, service: a.service, ...(a.agent !== undefined ? { agent: a.agent } : {}) };
 }
 
 export function loadVersions(dir: string): Versions {
@@ -211,15 +209,12 @@ export interface Paths {
   pull: string; // the download's progress, written by the loop: the macOS image's
   pullLinux: string; // the Linux image's download
   tartHome: string; // Tart's own folder, ~<service>/.tart, where it caches the image
-  // The loop's launchd label, then its label under an earlier install's prefix while it may still run.
-  loopLabels: string[];
-  previousLabelPrefix?: string; // from taskbox.json, for remove
 }
 
 // Each project's state is in its own folder, so a second project in its own VM later gets its own
 // without moving anything. The project's name comes from taskbox.json (projectOf).
 export function paths(root: string, box: BoxNames): Paths {
-  const { project, service, agent, previousLabelPrefix } = box;
+  const { project, service, agent } = box;
   if (!PROJECT_NAME.test(project)) throw new Error(`not a project name: ${project.replace(/[^\x20-\x7e]/g, "").slice(0, 30)}`);
   // Checked again here, since a path is made from each name.
   validateAccounts({ service, ...(agent !== undefined ? { agent } : {}) });
@@ -291,8 +286,6 @@ export function paths(root: string, box: BoxNames): Paths {
     pull: join(proj, "pull.json"),
     pullLinux: join(proj, "pull-linux.json"),
     tartHome: join(serviceHome, ".tart"),
-    loopLabels: previousLabelPrefix ? [AGENT_LABEL, previousLabels(previousLabelPrefix).loop] : [AGENT_LABEL],
-    ...(previousLabelPrefix ? { previousLabelPrefix } : {}),
   };
 }
 

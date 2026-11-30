@@ -5,7 +5,6 @@ import { BUG, ISSUES } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { errorAnswer } from "../src/answers.ts";
 import { readEnvelopes } from "../src/schema.ts";
 import { type CliDeps, main } from "../src/cli.ts";
 import { paths } from "../src/config.ts";
@@ -128,8 +127,6 @@ describe("the copies every user reads", () => {
       expect(readEnvelopes(r.said[0]!).ok).toBe(true);
       expect([e.answers, e.command, e.ok, e.exit, e.error.code, e.error.message]).toEqual([4, cmd[0] === "check" ? "check" : cmd.join("."), false, 1, "failed", "The box's state can't be shown to you."]);
       expect(r.said[0]!.replaceAll(ISSUES, "")).not.toContain("/");
-      const v3 = await run([...cmd, "--json", "--answers", "3"], CALLERS["a standard user"]);
-      expect([v3.code, v3.said]).toEqual([1, [JSON.stringify(errorAnswer("state-unreadable"))]]);
     }
   });
 });
@@ -148,7 +145,7 @@ describe("ci's answers for a controller", () => {
     for (const n of ["Guard beat", "Key broker beat", "Waiting for confirm", "Tailnet name", "Power losses", "KVM", "Job source"]) expect(names).toContain(n);
   });
   test("status --json and logs --json are one envelope each, with the box's lines and v3's fields as the result", async () => {
-    for (const [cmd, kind] of [["status", "status"], ["logs", "log"]] as const) {
+    for (const cmd of ["status", "logs"] as const) {
       const r = await run([cmd, "--json"], CALLERS.ci);
       expect([r.code, r.said.length]).toEqual([0, 1]);
       const read = readEnvelopes(r.said[0]!, { command: cmd });
@@ -156,14 +153,6 @@ describe("ci's answers for a controller", () => {
       const e = JSON.parse(r.said[0]!);
       expect(e.lines.at(-1)).toMatch(/^Next: /);
       expect(e.box.release).toBe("2.0.0");
-      // N-1: the same command with --answers 3 is v2's line, whose fields are the envelope's result.
-      const v3 = await run([cmd, "--json", "--answers", "3"], CALLERS.ci);
-      const old = JSON.parse(v3.said[0]!);
-      expect([old.answers, old.kind]).toEqual([3, kind]);
-      // Version 4's status also carries the box's timings line, which v3's line never had.
-      const v4Only = kind === "status" ? ["timings"] : [];
-      expect(Object.keys(e.result).sort()).toEqual([...Object.keys(old).filter((k) => k !== "answers" && k !== "kind"), ...v4Only].sort());
-      expect(Object.keys(old)).not.toContain("timings");
     }
   });
 
@@ -172,8 +161,6 @@ describe("ci's answers for a controller", () => {
     const r = await run(["check", "--json"], CALLERS.ci).catch((e: Error) => ({ code: -1, said: [e.message] }));
     expect([r.code, r.said.length]).toEqual([1, 1]);
     expect(JSON.parse(r.said[0]!)).toMatchObject({ answers: 4, command: "check", ok: false, exit: 1, error: { message: "taskbox.json can't be read." } });
-    const v3 = await run(["check", "--json", "--answers", "3"], CALLERS.ci);
-    expect([v3.code, v3.said]).toEqual([1, [JSON.stringify(errorAnswer("unreadable"))]]);
   });
 });
 

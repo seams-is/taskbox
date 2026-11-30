@@ -141,7 +141,7 @@ async function watchBox(c: C): Promise<number> {
     stoppedAt: () => readStopped(p, c.deps.rootUid ?? 0)?.at,
     others: async () => otherLogins(c.ops.sys, c.S, typist()),
     unfinished: () => updateUnfinished(p),
-    loopRunning: async () => (c.uid !== c.cu ? undefined : loopRunning(c.ops.sys, c.uid, p.loopLabels)),
+    loopRunning: async () => (c.uid !== c.cu ? undefined : loopRunning(c.ops.sys, c.uid)),
     extra: () => moveLines(rootStateOf(p).dir, p, c.ops.sys.now(), c.deps.rootUid ?? 0),
     clock: c.ops.sys,
   });

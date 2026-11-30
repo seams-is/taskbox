@@ -4,8 +4,7 @@
 // what it found to a root-owned file that the service's loop and taskbox check read. The service can't read pf itself.
 // VMs never reach the box's 5900: Softnet blocks them from the box except for DNS (loop.ts).
 import { existsSync, lstatSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { type Config, DEFAULT_TUN, GUARD_LABEL, type Installed, LAUNCHCTL_MS, type Paths, previousLabels, readJson, readStateJson, TAILSCALED_LABEL } from "./config.ts";
+import { type Config, DEFAULT_TUN, GUARD_LABEL, type Installed, LAUNCHCTL_MS, type Paths, readJson, readStateJson, TAILSCALED_LABEL } from "./config.ts";
 import type { Sys } from "./sys.ts";
 import { linkTarget } from "./layout.ts";
 import { vmStarting } from "./loopwatch.ts";
@@ -306,10 +305,8 @@ export function tailscaledWatch(sys: Sys, p: Paths, log: Pick<Log, "write">): ()
   let wait = TAILSCALED_RETRY_MS;
   let tried = false;
   return async () => {
-    const old = p.previousLabelPrefix ? previousLabels(p.previousLabelPrefix).tailscaled : undefined;
-    const oldPlist = old ? join(dirname(p.tailscaledPlist), `${old}.plist`) : undefined;
-    const [label, plist] = existsSync(p.tailscaledPlist) ? [TAILSCALED_LABEL, p.tailscaledPlist] : old && oldPlist && existsSync(oldPlist) ? [old, oldPlist] : [undefined, undefined];
-    if (!label || !plist) return void (downSince = undefined);
+    if (!existsSync(p.tailscaledPlist)) return void (downSince = undefined);
+    const [label, plist] = [TAILSCALED_LABEL, p.tailscaledPlist];
     const loaded = (await sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0;
     const now = sys.now();
     if (loaded) {

@@ -9,7 +9,6 @@ import { answerFront, emit, footerFilter, front, type HelpSet, hintOf, redraws, 
 import { realClock } from "../clock.ts";
 import { envelope } from "../envelope.ts";
 import { registry } from "../registry.ts";
-import { renamed } from "../renames.ts";
 import { verifyRelease, verifySigned } from "../release.ts";
 import { check } from "./check.ts";
 import { grouped, makeKey } from "./signer.ts";
@@ -215,7 +214,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
   };
   // A word neither this controller nor a box has: the command it most likely meant.
   const known = [...new Set([...CONTROLLER, ...registry()].map((s) => s.path[0]!))];
-  if (!known.includes(argv[0]!) && !renamed(argv)) {
+  if (!known.includes(argv[0]!)) {
     const line = `No command ${argv[0]!.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}.`;
     const near = closest(argv[0]!, [...new Set([...CONTROLLER, ...registry()].filter((s) => !s.internal).map((s) => s.path[0]!))]);
     const hint = didYouMean(near && `taskbox ${near}`);

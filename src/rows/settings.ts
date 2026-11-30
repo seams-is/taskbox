@@ -83,7 +83,7 @@ export async function adminSshRow(c: CheckContext): Promise<Out> {
 }
 
 export const SETTINGS_ROWS: Row[] = [
-  { name: "Temporary admin SSH", fn: adminSshRow as RowFn, order: 2077, in: ["check", "away"], when: (c) => !!c?.cfg?.adminSsh },
+  { name: "Temporary admin SSH", fn: adminSshRow as RowFn, order: 2067, in: ["check", "away"], when: (c) => !!c?.cfg?.adminSsh },
   { name: "Settings", fn: settingsRow as RowFn, order: 8200, in: ["check"], when: readsRepo },
   { name: "Box overlay", fn: overlayRow as RowFn, order: 8210, in: ["check"], when: readsRepo },
   { name: "Settings repo rules", fn: rulesRow as RowFn, order: 8220, in: ["check"], when: readsRepo },

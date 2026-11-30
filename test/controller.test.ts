@@ -312,7 +312,6 @@ describe("box commands over ssh, from a v3 box", () => {
   test("the box's own words and flags: usage errors and renames come from the box's registry, here", async () => {
     const { w, d } = v3();
     expect(await runLine(d, ["status", "x"])).toMatchObject({ code: 2 });
-    expect((await runLine(d, ["watch"])).lines[0]).toBe("taskbox watch is now taskbox status -w.");
     expect((await runLine(d, ["nope"])).lines[0]).toBe("No command nope.");
     for (const cmd of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect((await runLine(d, [cmd])).lines[0]).toBe(`No command ${cmd}.`);
     expect(w.calls).toEqual([]);

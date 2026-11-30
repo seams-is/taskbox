@@ -511,19 +511,6 @@ describe("an update during a pull", () => {
 });
 
 
-describe("taskbox hold and share typed after the update", () => {
-  // test.serial: more than 50 ms of work alone (test/setup.ts).
-  test.serial("each gets one line saying it's gone, exits 2 as v3's other old names do, and changes nothing", () => {
-    for (const cmd of [["hold", "--for", "1h", "--reason", "x"], ["share"]]) {
-      const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src/cli.ts"), ...cmd], { env: { PATH: "/usr/bin:/bin", HOME: tempRoot() } });
-      expect(r.exitCode).toBe(2);
-      // An error line: stderr, and nothing on stdout.
-      expect(r.stdout.toString()).toBe("");
-      expect(r.stderr.toString()).toBe(`taskbox ${cmd[0]} is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, the service account types taskbox stop.\n`);
-    }
-  });
-});
-
 // A runner that takes a job waitMs after it starts.
 function runnerTakesJobAfter(sys: FakeSys, waitMs: number) {
   sys.onSpawn = (p) => {

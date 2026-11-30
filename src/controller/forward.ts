@@ -10,7 +10,6 @@ import { argsOf, signedWord, type Statement, statementFor, statementText } from 
 import { NONCE } from "../core/nonces.ts";
 import { handlersFrom } from "../core/dispatch.ts";
 import { handlerFiles } from "../handlers/index.ts";
-import { renamed } from "../renames.ts";
 import { commandHelp, emit, hintOf } from "../help.ts";
 import { expand } from "../command.ts";
 import { commandFor } from "../shell.ts";
@@ -119,8 +118,6 @@ export function readLine(d: Deps, argv: readonly string[], specs: readonly Comma
   const json = (end < 0 ? expanded : expanded.slice(0, end)).includes("--json");
   const cut = cutBox(expanded);
   if ("no" in cut) return { shown: refusal(d, json, "error", EXIT.usage, [cut.no], { code: "usage", message: cut.no, fix: null, who: null }) };
-  const old = renamed(cut.rest);
-  if (old) return { shown: refusal(d, json, "error", EXIT.usage, [old.line], { code: "renamed", message: old.line, fix: `taskbox ${old.replacement}`, who: null, replacement: old.replacement }) };
   const p = parse(specs, cut.rest);
   if (!p.ok) {
     const lines = [p.line, hintOf(p)];

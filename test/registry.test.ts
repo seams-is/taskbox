@@ -9,7 +9,6 @@ import { type CommandSpec, duration, EXIT, parse } from "../src/command.ts";
 import { paths } from "../src/config.ts";
 import { commandFiles } from "../src/cmd/index.ts";
 import { loadRegistry, parseLine, registry, registryProblem } from "../src/registry.ts";
-import { renamed } from "../src/renames.ts";
 import { readEnvelopes } from "../src/schema.ts";
 import { readAnswer } from "../src/controller/schema.ts";
 import { boxChecksBody } from "../src/controller/screens.ts";
@@ -255,46 +254,6 @@ describe("a second guard", () => {
 });
 
 describe("the guard's label", () => {
-  const OLD_PREFIX = "com.example.taskbox";
-  const root = { uid: 0, user: "root", env: { HOME: "/var/root" } };
-  const withPrefix = (p: ReturnType<typeof paths>) => {
-    const f = join(p.app, "taskbox.json");
-    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), previousLabelPrefix: OLD_PREFIX }));
-  };
-  const cmds = (r: { sys: FakeSys }) => r.sys.calls.map((c) => [c.cmd, ...c.args].join(" "));
-
-  test("L-a: the current guard boots out the old label's guard once it has written a pass of its own", async () => {
-    const { GUARD_LABEL, previousLabels } = await import("../src/config.ts");
-    const old = previousLabels(OLD_PREFIX).guard;
-    let ticks = 0;
-    let guardFile = "";
-    const r = await readAsRoot(
-      (path) => path === guardFile,
-      () =>
-        run(["guard"], { ...root, env: { ...root.env, XPC_SERVICE_NAME: GUARD_LABEL } }, {
-          prep: (p) => {
-            withPrefix(p);
-            guardFile = p.guardState;
-          },
-          healthy: true,
-          guardTicks: () => ++ticks < 4,
-          setup: (sys) => sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && (args[0] === "print" || args[0] === "bootout") && args[1] === `system/${old}` ? { code: 0, stdout: "", stderr: "" } : undefined)),
-        }),
-    );
-    const c = cmds(r);
-    expect(c).toContain(`/bin/launchctl bootout system/${old}`);
-    // After its own first pass, never before it.
-    expect(c.indexOf(`/bin/launchctl bootout system/${old}`)).toBeGreaterThan(c.indexOf("/sbin/pfctl -s rules"));
-  });
-
-  test("L-a: a current guard that never writes a pass never boots the old one out", async () => {
-    const { GUARD_LABEL, previousLabels } = await import("../src/config.ts");
-    const old = previousLabels(OLD_PREFIX).guard;
-    let ticks = 0;
-    // Its record can't be read as root's here, so it reads as no pass of its own.
-    const r = await run(["guard"], { ...root, env: { ...root.env, XPC_SERVICE_NAME: GUARD_LABEL } }, { prep: withPrefix, healthy: true, guardTicks: () => ++ticks < 6, setup: (sys) => sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args[1] === `system/${old}` ? { code: 0, stdout: "", stderr: "" } : undefined)) });
-    expect(cmds(r)).not.toContain(`/bin/launchctl bootout system/${old}`);
-  });
 
   test("L-b: the exit line is written once while it repeats, so it never rotates root's guard log", async () => {
     const { mkdtempSync } = await import("node:fs");
@@ -428,41 +387,6 @@ describe("a lone guard steps down only for a working current guard", () => {
   });
 });
 
-describe("v2.6.0's old names", () => {
-  const ROWS: [string[], string, string][] = [
-    [["watch"], "taskbox watch is now taskbox status -w.", "status -w"],
-    [["watch", "--once"], "taskbox watch --once is now taskbox status.", "status"],
-    [["jobs"], "taskbox jobs is now taskbox job list.", "job list"],
-    [["jobs", "50"], "taskbox jobs 50 is now taskbox job list -n 50.", "job list -n 50"],
-    [["timings"], "taskbox timings is now taskbox job timings.", "job timings"],
-    [["log"], "taskbox log is now taskbox logs.", "logs"],
-    [["away"], "taskbox away is now taskbox check --away.", "check --away"],
-    [["stop", "--drain"], "taskbox stop --drain is now taskbox drain.", "drain"],
-    [["clean"], "taskbox clean is now taskbox prune.", "prune"],
-    [["undo"], "taskbox undo is now taskbox rollback.", "rollback"],
-  ];
-
-  test("each prints its one line and exits 2; each replacement is a command", async () => {
-    for (const [argv, line, replacement] of ROWS) {
-      const r = await run(argv);
-      expect({ argv, code: r.code, said: r.errs }).toEqual({ argv, code: 2, said: [line] });
-      expect({ replacement, ok: parseLine(replacement.split(" ")).ok }).toEqual({ replacement, ok: true });
-    }
-  });
-
-  test("with --json, an error envelope with code renamed and the replacement", async () => {
-    const r = await run(["jobs", "5", "--json"]);
-    expect(r.code).toBe(2);
-    expect(readEnvelopes(r.said[0]!).ok).toBe(true);
-    expect(JSON.parse(r.said[0]!).error).toEqual({ code: "renamed", message: "taskbox jobs 5 is now taskbox job list -n 5.", fix: "taskbox job list -n 5", who: null, replacement: "job list -n 5" });
-  });
-
-  test("hold and share keep v2.2.0's line; stop alone keeps its name", async () => {
-    expect((await run(["hold"])).errs).toEqual(["taskbox hold is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, taskbox types taskbox stop."]);
-    expect(renamed(["stop"])).toBeUndefined();
-  });
-});
-
 describe("the footer on every command", () => {
   // Anyone but the service account and root gets a footer from the copies every user may read.
   test("a reader's footer is read from the shared copies, for every command", async () => {
@@ -553,12 +477,10 @@ describe("hello and the answers version", () => {
     const both = await hello("4,3");
     expect(both.code).toBe(0);
     expect(both.v.answers).toBe(4);
-    expect(both.v.result).toMatchObject({ role: "box", answers: 4, reads: [4, 3], writes: [4, 3], release: "v3.0.0-rc.1" });
+    expect(both.v.result).toMatchObject({ role: "box", answers: 4, reads: [4, 3], writes: [4], release: "v3.0.0-rc.1" });
     expect(both.v.box).toMatchObject({ name: "taskbox-1", release: "3.0.0-rc.1" });
     // A reader one version ahead still talks: 5 and 4 agree on 4.
     expect((await hello("5,4")).v.answers).toBe(4);
-    // A reader on version 3 gets v2's hello line.
-    expect((await hello("3")).v).toMatchObject({ answers: 3, kind: "hello", role: "box" });
   });
 
   test("a gap of two versions says which side to update", async () => {

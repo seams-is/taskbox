@@ -12,5 +12,5 @@ export async function clockRow(c: CheckContext): Promise<Omit<Check, "name">> {
   return { status: "FAIL", detail: `the loop can't read the box's monotonic clock${since}, so a job's ceilings wait until it reads again. sysctl kern.monotonicclock_usecs shows it` };
 }
 
-// After "Op deadlines" (2126).
-export const CLOCK_ROWS: Row[] = [{ name: "Loop clock", fn: clockRow, order: 2127, in: ["check", "away"] }];
+// After "Op deadlines" (2116).
+export const CLOCK_ROWS: Row[] = [{ name: "Loop clock", fn: clockRow, order: 2117, in: ["check", "away"] }];

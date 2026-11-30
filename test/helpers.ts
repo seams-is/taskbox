@@ -47,8 +47,8 @@ export const CFG: Config = {
 };
 
 // The names paths() takes, for the example's accounts. An earlier label prefix when given.
-export function testBox(previousLabelPrefix?: string): BoxNames {
-  return { project: "app", service: "taskbox", agent: "taskbox-agent", ...(previousLabelPrefix ? { previousLabelPrefix } : {}) };
+export function testBox(): BoxNames {
+  return { project: "app", service: "taskbox", agent: "taskbox-agent" };
 }
 
 export function tempRoot(): string {
