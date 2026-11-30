@@ -1,5 +1,3 @@
-// The settings op's wiring on the box: its files in root's state, the guard's socket to the GitHub
-// key keeper, this box's name and box.json, for the guard's pass, the signed handlers and confirm.
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { askerFor, type Asker } from "../broker.ts";
@@ -18,7 +16,6 @@ import type { SettingsDeps } from "./op.ts";
 import { readFileSync } from "node:fs";
 
 export const BOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
-// This Mac's name as MagicDNS gives it: its host name's first label, lower case.
 export function thisBox(name: string = hostname()): string {
   const n = name.split(".")[0]!.toLowerCase();
   if (!BOX_NAME.test(n)) throw new Error("this Mac's name isn't one a box can have in the tailnet");
@@ -52,7 +49,6 @@ export function settingsDepsOf(c: SettingsCtx, o: { ask?: Asker; box?: string } 
       const { writeBoxKeys } = await import("../connectflow.ts");
       writeBoxKeys({ boxFile: c.p.boxSettings, rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) }, set);
     },
-    // v2.6.1's own file, from the install it ran as: the one read of it, for the hop's first commit.
     v2() {
       const hop = hopSettings(c.p.app, c.rootUid);
       if (hop) return hop;

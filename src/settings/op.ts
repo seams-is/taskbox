@@ -1,9 +1,6 @@
-// The settings op, run by root's guard. It reads the settings repo's head commit through the GitHub
-// key keeper, validates it with this release's checks, and applies what needs nobody: every key that
-// isn't guarded, and every guarded change that narrows. A widening guarded change is held at its old
-// value while the op waits in needs-owner for the owner's signed settings apply, and a first-tier one
-// then in needs-confirm for an admin's yes at the box (pending.json). The box's first commit goes
-// straight to confirm: no controller is paired yet to sign.
+// The settings op, run by root's guard: applies every key that isn't guarded and every guarded change that narrows.
+// A widening change waits in needs-owner for the signed settings apply, then in needs-confirm for an admin's yes at the box.
+// for an admin's yes at the box. The box's first commit goes straight to confirm: no controller is paired yet to sign.
 import type { Answer as Asked, Asker } from "../broker.ts";
 import type { Answer } from "../core/dispatch.ts";
 import type { EventLog } from "../core/events.ts";
@@ -30,21 +27,18 @@ export interface SettingsDeps {
   chown?: WriteRules["chown"];
   events: Pick<EventLog, "write">;
   log(line: string): void;
-  ask: Asker; // the guard's own socket
-  box: string; // this box's name: its overlay is boxes/<box>.json
-  // box.json's keys, and a write of some of them (connectflow.ts writeBoxKeys).
+  ask: Asker;
+  box: string;
   boxKeys(): Record<string, unknown> | undefined;
   setBoxKeys(set: Record<string, unknown>): void | Promise<void>;
-  // v2.6.1's own taskbox.json, read once, for the first commit's diff (the hop), or undefined.
   v2?(): Doc | undefined;
   moment(): Promise<Moment>;
-  // The update window and the drain (update/gate.ts, availability.ts): absent, everything applies at once.
   hold?: SettingsHold;
 }
 
 export interface SettingsHold {
   gate(keys: string[], drained: boolean): Gate;
-  drain(op: string): Promise<string | undefined>; // why it couldn't, or undefined
+  drain(op: string): Promise<string | undefined>;
   drained(): boolean;
   resume(op: string): Promise<void>;
 }
@@ -63,7 +57,6 @@ function readSettingsOp(d: SettingsDeps, id: string): Op | undefined {
   const r = readOp(opsOf(d), id);
   return r.kind === "ok" ? r.value : undefined;
 }
-// The op's end, if it still runs.
 function endOp(d: SettingsDeps, id: string, state: "succeeded" | "failed" | "cancelled", o: { why?: string; result?: Record<string, string | number | boolean | string[]> } = {}): void {
   const op = readSettingsOp(d, id);
   if (op?.state === "running") putOp(d, op, end(op, state, d.now(), { ...(o.why ? { why: o.why } : {}), ...(o.result ? { result: o.result } : {}) }));
@@ -72,27 +65,22 @@ function phase(d: SettingsDeps, op: Op, to: string, text?: string): Op {
   return op.phase === to ? op : putOp(d, op, toPhase(op, to, text ? { text } : null));
 }
 
-// What the next commit is compared with: what is in force now, else v2.6.1's own file, else nothing.
 export function baselineOf(d: Pick<SettingsDeps, "files" | "rootUid" | "v2">): { doc: Doc; first: boolean; inForce?: InForce } {
   const f = readInForce(d.files, d.rootUid);
   if (f.kind === "ok") return { doc: f.value.doc, first: false, inForce: f.value };
   return { doc: d.v2?.() ?? {}, first: true };
 }
 
-// The top-level keys whose values differ, for the event that says what applied.
 export const changedKeys = (a: Doc, b: Doc): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== "$comment" && stable(a[k]) !== stable(b[k])).sort();
 
 function inForceOf(v: Validated, doc: Doc, held: string[], now: number): InForce {
   return { v: 1, sha: v.sha, at: now, held, doc, overlayKeys: v.overlay ? Object.keys(v.overlay) : [], overlayIgnored: v.overlayIgnored, ...(v.overlayProblem ? { overlayProblem: v.overlayProblem } : {}), unknown: v.unknown };
 }
 
-// What confirm shows for a commit's waiting changes: a header, then each change's words whole. Its
-// digest goes in the confirm item and in what waits, and a yes applies only when the same words come
-// out of the commit and the settings in force at that moment (takeConfirmed).
+// A yes applies only when the same words come out of the commit and the settings in force at that moment (takeConfirmed).
 export const confirmShows = (v: Pick<Validated, "sha" | "repo">, changes: readonly Change[]): string[] => showLines([`Settings commit ${short(v.sha)} from ${v.repo}:`, ...changes.map((c) => c.words)]);
 const shownOf = (lines: readonly string[]) => createHash("sha256").update(lines.join("\n")).digest("hex");
-// Why a commit's waiting changes can't be confirmed as they stand, or undefined: confirm shows every
-// change whole, so one that can't be shown is refused, never cut.
+// A change that can't be shown whole is refused, never cut.
 export function confirmTooBig(v: Pick<Validated, "sha" | "repo">, changes: readonly Change[]): string | undefined {
   const long = changes.find((c) => c.words.length > WORDS_MAX);
   if (long) return `its change to ${long.path} takes ${long.words.length} characters to say, and confirm shows a change of at most ${WORDS_MAX} whole. Make that change in smaller commits`;
@@ -100,8 +88,6 @@ export function confirmTooBig(v: Pick<Validated, "sha" | "repo">, changes: reado
   return n > SHOWS_MAX ? `its guarded changes take ${n} lines to show, and confirm shows at most ${SHOWS_MAX}. Make them in smaller commits` : undefined;
 }
 
-// The confirm item a waiting commit raises: the box's own words for each change, every line of them,
-// and what applies on the yes. Nothing secret is in settings.
 async function raiseConfirm(d: SettingsDeps, v: Validated, changes: Change[], actor: string, op: string): Promise<{ id: string; shown: string } | undefined> {
   const shows = confirmShows(v, changes);
   const shown = shownOf(shows);
@@ -124,7 +110,6 @@ async function dropConfirm(d: SettingsDeps, id: string | undefined): Promise<voi
   });
 }
 
-// A newer commit passes over the one that waits: its op is cancelled, and its confirm dropped.
 async function supersede(d: SettingsDeps, s: SettingsState, sha: string): Promise<void> {
   const old = s.waiting;
   if (!old || old.sha === sha) return;
@@ -132,7 +117,6 @@ async function supersede(d: SettingsDeps, s: SettingsState, sha: string): Promis
   await dropConfirm(d, old.pending);
 }
 
-// A new commit, read whole: validated, applied as far as it may be, and left waiting for the rest.
 export async function takeCommit(d: SettingsDeps, a: { repo: string; sha: string; etag?: string; product?: string; overlay?: string }): Promise<string> {
   const now = d.now();
   const s0 = readStateOr(d);
@@ -156,11 +140,8 @@ export async function takeCommit(d: SettingsDeps, a: { repo: string; sha: string
   if (big) return refuse(d, op, a, now, big);
   const held = widening.map((x) => x.path);
   const composed = holdBack(v.doc, base.doc, held);
-  // With the guarded keys held back the settings must still pass; if they don't, nothing applies
-  // until the owner's yes lets the whole commit through.
+  // The settings must pass with the guarded keys held back. If not, nothing applies until the admin's yes.
   const stands = docProblem(composed) === undefined;
-  // Keys that change a job VM wait for the update window and a drain; the rest apply at once. The
-  // box's first commit applies at once: nothing ran under settings in force before it.
   const gate = stands && d.hold && !base.first ? d.hold.gate(changedKeys(base.doc, composed), d.hold.drained()) : { phase: "applying" as const };
   if (stands && gate.phase !== "applying" && !widening.length) {
     await updateState(d.files, w(d), (s) => ({ state: { ...s, repo: a.repo, head: { sha: v.sha, ...(a.etag ? { etag: a.etag } : {}), readAt: now }, problem: undefined, waiting: undefined, passed: undefined, deferred: { sha: v.sha, op: op.id, held } }, out: undefined }));
@@ -191,9 +172,7 @@ function applyInForce(d: SettingsDeps, v: Validated, before: Doc, composed: Doc,
   d.events.write({ type: "settings.applied", actor: "taskbox", subject: "settings", op, text: `Settings commit ${short(v.sha)} applied${keys.length ? `: ${keys.join(", ")}` : ", with nothing new"}${held.length ? `; ${held.length} guarded held back` : ""}.`.slice(0, 240), data: { sha: v.sha, keys, held } });
 }
 
-// What applies now, unless it changes a job VM: then it waits for the update window and a drain as
-// any commit does (takeDeferred), whoever let it through, the owner's apply and confirm included.
-// keep: the op goes on after, for first-tier keys still waiting.
+// A change to a job VM waits for the update window and a drain (takeDeferred), whoever let it through.
 async function applyOrDefer(d: SettingsDeps, v: Validated, before: Doc, composed: Doc, held: string[], now: number, op: string, keep: boolean, first = false): Promise<boolean> {
   const g = d.hold && !first ? d.hold.gate(changedKeys(before, composed), d.hold.drained()) : { phase: "applying" as const };
   if (g.phase === "applying") {
@@ -205,7 +184,6 @@ async function applyOrDefer(d: SettingsDeps, v: Validated, before: Doc, composed
   return false;
 }
 
-// A deferred commit, each tick: its window, then its drain, then it applies and the box resumes.
 export async function takeDeferred(d: SettingsDeps): Promise<string> {
   const s = readStateOr(d);
   const df = s.deferred;
@@ -243,7 +221,6 @@ export async function takeDeferred(d: SettingsDeps): Promise<string> {
   return `settings: commit ${short(df.sha)} applied after its window and drain`;
 }
 
-// A commit this release won't use: its op fails, and the row names the first problem.
 async function refuse(d: SettingsDeps, op: Op, a: { repo: string; sha: string; etag?: string }, now: number, why: string): Promise<string> {
   endOp(d, op.id, "failed", { why: `commit ${short(a.sha)} isn't valid: ${why}` });
   d.events.write({ type: "settings.invalid", actor: "taskbox", subject: "settings", op: op.id, text: `Settings commit ${short(a.sha)} isn't used: ${why}`.slice(0, 240), data: { sha: a.sha } });
@@ -257,7 +234,6 @@ function readStateOr(d: Pick<SettingsDeps, "files" | "rootUid">): SettingsState 
   return r.kind === "ok" ? r.value : { v: 1 };
 }
 
-// The repo to read: box.json's, else the one repo the runner App holds beside the v2 release repo.
 async function repoFor(d: SettingsDeps): Promise<string | { why: string }> {
   const named = d.boxKeys()?.settingsRepo;
   if (typeof named === "string" && REPO.test(named)) return named;
@@ -275,7 +251,6 @@ async function repoFor(d: SettingsDeps): Promise<string | { why: string }> {
   return found.repo;
 }
 
-// The guard's read of the head commit: hourly, and at once when asked (readNow).
 export async function readHead(d: SettingsDeps): Promise<string> {
   const now = d.now();
   const s = readStateOr(d);
@@ -287,7 +262,6 @@ export async function readHead(d: SettingsDeps): Promise<string> {
   const etag = s.repo === repo && !s.readNow ? s.head?.etag : undefined;
   const a: Asked = await d.ask({ ask: "settings-files", repo, box: d.box, ...(etag ? { etag } : {}) });
   if (!a.ok) {
-    // A read that fails keeps the commit in use; the row says why.
     await updateState(d.files, w(d), (x) => ({ state: { ...x, problem: { ...(x.problem?.sha ? { sha: x.problem.sha } : {}), why: `the settings repo can't be read: ${a.why}`.slice(0, 240), at: now }, readNow: undefined }, out: undefined }));
     return `settings: the settings repo can't be read: ${a.why}`;
   }
@@ -295,7 +269,6 @@ export async function readHead(d: SettingsDeps): Promise<string> {
   await reraise(d);
   const known = got.unchanged || (s.repo === repo && [s.inUse, s.waiting?.sha, s.problem?.sha, s.passed].includes(got.sha));
   if (known) {
-    // Nothing new: the read's time, and a failed read's problem cleared.
     await updateState(d.files, w(d), (x) => ({ state: { ...x, head: got.unchanged ? (x.head ? { ...x.head, readAt: now } : undefined) : { sha: got.sha!, ...(got.etag ? { etag: got.etag } : {}), readAt: now }, ...(x.problem && !x.problem.sha ? { problem: undefined } : {}), readNow: undefined }, out: undefined }));
     return "";
   }
@@ -303,9 +276,8 @@ export async function readHead(d: SettingsDeps): Promise<string> {
   return takeCommit(d, { repo, sha: got.sha!, ...(got.etag ? { etag: got.etag } : {}), ...(got.product !== undefined ? { product: got.product } : {}), ...(got.overlay !== undefined ? { overlay: got.overlay } : {}) });
 }
 
-// A confirm that went while its commit still waits, inside the 24 hours from its first ask (a
-// restart, or an answer whose write didn't land), is raised again. Past them the commit lapses: its
-// op ends, and it is passed over until a newer one comes.
+// A confirm lost while its commit waits is raised again within 24 hours of the first ask.
+// After that the commit lapses: its op ends and it is passed over until a newer one comes.
 async function reraise(d: SettingsDeps): Promise<void> {
   const s = readStateOr(d);
   const wt = s.waiting;
@@ -327,8 +299,6 @@ async function reraise(d: SettingsDeps): Promise<void> {
   if (id) await updateState(d.files, w(d), (x) => ({ state: x.waiting?.sha === wt.sha ? { ...x, waiting: { ...x.waiting, pending: id.id, shown: id.shown, askedAt: x.waiting.askedAt ?? now } } : x, out: undefined }));
 }
 
-// The owner's signed settings apply: the commit's second-tier keys apply now, and its first-tier
-// keys then wait for confirm at the box.
 export async function applySigned(d: SettingsDeps, sha: string, actor: string): Promise<Answer> {
   const s = readStateOr(d);
   const wt = s.waiting;
@@ -370,8 +340,6 @@ export async function applySigned(d: SettingsDeps, sha: string, actor: string): 
   return { ok: false, code: "needs-confirm", said: `${through.length ? `Applied ${through.map((c) => c.path).join(", ")}. ` : ""}${waitFor.map((c) => c.path).join(", ")} wait${waitFor.length === 1 ? "s" : ""} for confirm at the box: taskbox confirm there.`.slice(0, 240), op: wt.op };
 }
 
-// An admin's answers at the box, which confirm leaves in the state: a yes applies the rest of the
-// commit, a no passes it over. Each tick, by the guard.
 export async function takeConfirmed(d: SettingsDeps): Promise<string[]> {
   const s = readStateOr(d);
   if (!s.confirmed?.length) return [];
@@ -397,8 +365,7 @@ export async function takeConfirmed(d: SettingsDeps): Promise<string[]> {
       next = { ...next, waiting: undefined, problem: { sha: c.sha, why: `it can't apply: ${why}`.slice(0, 240), at: now } };
       continue;
     }
-    // The yes is to the words confirm showed. The same words must come out of the commit and what is
-    // in force now, or nothing applies and confirm asks again with the words as they now stand.
+    // The yes is to the words confirm showed. If the words differ now, nothing applies and confirm asks again.
     const now_ = guardedChanges(baselineOf(d).doc, v.value.doc).filter((x) => !x.narrows);
     if (!wt.shown || shownOf(confirmShows(v.value, now_)) !== wt.shown) {
       const id = now_.length && !confirmTooBig(v.value, now_) ? await raiseConfirm(d, v.value, now_, wt.appliedBy ?? "taskbox", wt.op) : undefined;
@@ -428,8 +395,6 @@ export async function takeConfirmed(d: SettingsDeps): Promise<string[]> {
   return lines;
 }
 
-// The settings op cancelled, or the owner's withdraw: the commit's held changes stay held, and the
-// commit is passed over until a newer one comes.
 export async function passOver(d: SettingsDeps, why: string): Promise<SettingsState["waiting"]> {
   const s = readStateOr(d);
   const wt = s.waiting;

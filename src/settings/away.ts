@@ -1,4 +1,3 @@
-// The away settings, each with a default: how the box behaves while it is left alone for days.
 // publicAddress names sources taskbox knows, never URLs. restartPlan has no default: it is a
 // written choice, made once.
 import type { Config } from "./core.ts";
@@ -7,24 +6,21 @@ export const PUBLIC_ADDRESS_SOURCES = ["cloudflare-trace", "ipify"] as const;
 export type PublicAddressSource = (typeof PUBLIC_ADDRESS_SOURCES)[number];
 export const RESTART_PLANS = ["kvm", "filevault-off", "accept"] as const;
 export type RestartPlan = (typeof RESTART_PLANS)[number];
-// The IP-KVM a kvm restart plan names: its name in the box's tailnet view, and the tag it carries.
 export interface KvmSettings {
   tailnetName: string;
   tag: string;
 }
 export interface AwaySettings {
-  githubFailures: number; // runner-chain failures in a row before the box reads Failing
-  heartbeatGraceMinutes: number; // how far past its own deadline a beat may be before it reads stale
-  proofRetryMinutes: number; // a Linux proof that couldn't run tries again after this
+  githubFailures: number;
+  heartbeatGraceMinutes: number;
+  proofRetryMinutes: number;
   publicAddress: PublicAddressSource[];
   restartPlan?: RestartPlan;
   kvm?: KvmSettings;
-  sourceFailures: number; // the job source's failed reads in a row before status and check say so
+  sourceFailures: number;
 }
 export const DEFAULT_AWAY: AwaySettings = { githubFailures: 3, heartbeatGraceMinutes: 5, proofRetryMinutes: 15, publicAddress: ["cloudflare-trace", "ipify"], sourceFailures: 3 };
 type AwayNumber = "githubFailures" | "sourceFailures" | "heartbeatGraceMinutes" | "proofRetryMinutes";
-// Keys of the hourly box check and the hold lease, which taskbox no longer has. A file that still
-// holds one loads, and the key is passed over with no warning.
 const RETIRED_AWAY = ["watchdogIntervalMinutes", "canaryIntervalMinutes", "waitingAlarmMinutes", "watchdogWaitMinutes", "holdLeaseHours", "holdAlarmHours", "requestAlertMinutes"];
 const AWAY_BOUNDS: Record<AwayNumber, [number, number]> = {
   githubFailures: [1, 20],

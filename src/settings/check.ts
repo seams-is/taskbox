@@ -1,14 +1,9 @@
-// A settings read asked for now, as update --check asks one: readNow in the settings state, which the
-// guard's pass takes on its next tick (passes/settings.ts), then the outcome in the box's own words.
-// The releases package reads the same lines beside its own.
 import type { Sys } from "../sys.ts";
 import { readState, type SettingsFiles, updateState, type Writer } from "./inforce.ts";
 
 export const READ_POLLS = 40;
 export const READ_POLL_MS = 500;
 
-// Asks the guard to read the settings repo's head now, waits up to READ_POLLS for the read, and says
-// what it found. Root's: the state file is root's alone.
 export async function settingsReadNow(sys: Pick<Sys, "now" | "sleep">, files: SettingsFiles, w: Writer): Promise<{ read: boolean; lines: string[] }> {
   const root = w.rootUid ?? 0;
   const was = readState(files, root);
