@@ -1,6 +1,5 @@
-// connect: the owner (from the controller) or an admin at the box starts it. A cancel ends the op,
-// then drops what it left pending: an App made and not kept is uninstalled with its own key, and its
-// key and record go (connectflow.ts cancelConnect). It can't be cancelled once it keeps.
+// connect: the controller (signed) or an admin at the box starts it. A cancel ends the op and drops what it left pending: an App made and not kept is uninstalled with its own key (connectflow.ts cancelConnect).
+// It can't be cancelled once it keeps.
 import type { OpDecl } from "./decl.ts";
 
 export const CONNECT_PHASES = ["making-runner", "installing-runner", "making-source", "installing-source", "keeping"];
@@ -11,7 +10,6 @@ export const optypes: OpDecl[] = [
     phases: CONNECT_PHASES,
     pointOfNoReturn: "keeping",
     cancellable: true,
-    // A restart fails it; the next connect finds a pending App again.
     onBoot: () => "fail",
     who: ["owner", "admin"],
     wayBack: "It is keeping its Apps already: taskbox connect status shows them once it ends.",
