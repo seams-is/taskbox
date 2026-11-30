@@ -21,7 +21,6 @@ import { requestsJob } from "../src/passes/requests.ts";
 import { writePoolRecord } from "../src/pin.ts";
 import { registry } from "../src/registry.ts";
 import type { RunResult } from "../src/sys.ts";
-import { fingerprint } from "../src/workspace/claim.ts";
 import { approve, assign, find, pause, ready, request, resume, screenOpen, start, type WsState } from "../src/workspace/model.ts";
 import { readStateFile } from "../src/workspace/read.ts";
 import { keysOf, parseAct } from "../src/workspace/screenact.ts";

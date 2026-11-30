@@ -122,7 +122,7 @@ const cmp = (a: Priority, b: Priority) => {
 export class Evaluator {
   private out: { net: number; len: number; filters: { r: Rule; block: boolean; pr: Priority }[] }[] = [];
   readonly lists: RuleLists;
-  // host: the bridge's gateway, when known (each Softnet picks its own /29, net/attribute.ts).
+  // host: the bridge's gateway, when known (each Softnet picks its own /29).
   // peers: the other VMs on this Softnet's network: none, as Tart starts one Softnet per VM.
   constructor(lists: RuleLists, private host?: number, peers: number[] = []) {
     this.lists = { block: [...lists.block], allow: [...lists.allow] };
