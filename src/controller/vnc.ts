@@ -5,7 +5,6 @@
 // trusted no further than its frame.
 import { createCipheriv, createDiffieHellman, createHash, randomBytes } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
-import { deflateSync } from "node:zlib";
 import { type Clock, realClock } from "../clock.ts";
 import { charSym, keysOf, type ScreenAct } from "../workspace/screenact.ts";
 
@@ -56,17 +55,11 @@ class Reader {
   }
 }
 
-const u16 = (n: number) => {
-  const b = Buffer.alloc(2);
-  b.writeUInt16BE(n);
-  return b;
-};
-
 // macOS Screen Sharing's login: the account's name and password, each in 64 bytes, after a NUL padded
 // with random bytes, encrypted with AES-128-ECB under the MD5 of the Diffie-Hellman secret.
 export function appleLogin(o: { generator: number; prime: Buffer; serverKey: Buffer; user: string; password: string }): { cipher: Buffer; clientKey: Buffer } {
   const len = o.prime.length;
-  const dh = createDiffieHellman(o.prime, u16(o.generator));
+  const dh = createDiffieHellman(o.prime, Buffer.from([o.generator >> 8, o.generator & 255]));
   const clientKey = Buffer.alloc(len);
   const pub = dh.generateKeys();
   pub.copy(clientKey, len - pub.length);
@@ -89,7 +82,7 @@ export function appleLogin(o: { generator: number; prime: Buffer; serverKey: Buf
 export interface Session {
   width: number;
   height: number;
-  frame(): Promise<Buffer>; // RGB, width * height * 3
+  frame(): Promise<Buffer>; // BGRX, width * height * 4, top row first
   pointer(mask: number, x: number, y: number): void;
   key(down: boolean, sym: number): void;
   close(): void;
@@ -139,38 +132,26 @@ export async function open(o: { host: string; user: string; password: string; di
         req.writeUInt16BE(width, 6);
         req.writeUInt16BE(height, 8);
         s.write(req);
-        const rgb = Buffer.alloc(width * height * 3);
+        const px = Buffer.alloc(width * height * 4);
         for (;;) {
           const t = (await r.read(1))[0]!;
-          if (t === 0) {
-            const rects = (await r.read(3)).readUInt16BE(1);
-            for (let i = 0; i < rects; i++) {
-              const h = await r.read(12);
-              const [x, y, w, hh, enc] = [h.readUInt16BE(0), h.readUInt16BE(2), h.readUInt16BE(4), h.readUInt16BE(6), h.readInt32BE(8)];
-              if (enc !== 0) throw new VncError("the box's screen sent a frame in an encoding taskbox didn't ask for");
-              if (x + w > width || y + hh > height) throw new VncError("the box's screen sent a frame outside its size");
-              const px = await r.read(w * hh * 4);
-              for (let row = 0; row < hh; row++) {
-                for (let col = 0; col < w; col++) {
-                  const src = (row * w + col) * 4;
-                  const dst = ((y + row) * width + x + col) * 3;
-                  rgb[dst] = px[src + 2]!;
-                  rgb[dst + 1] = px[src + 1]!;
-                  rgb[dst + 2] = px[src]!;
-                }
-              }
-            }
-            return rgb;
-          }
-          if (t === 1) {
-            const n2 = (await r.read(5)).readUInt16BE(3);
-            await r.read(n2 * 6);
-          } else if (t === 2) continue;
-          else if (t === 3) {
+          if (t === 2) continue;
+          if (t === 3) {
             const l = (await r.read(7)).readUInt32BE(3);
             if (l > 1_000_000) throw new VncError("the box's screen sent too much text");
             await r.read(l);
-          } else throw new VncError(`the box's screen sent a message taskbox doesn't read (${t})`);
+            continue;
+          }
+          if (t !== 0) throw new VncError(`the box's screen sent a message taskbox doesn't read (${t})`);
+          const rects = (await r.read(3)).readUInt16BE(1);
+          for (let i = 0; i < rects; i++) {
+            const h = await r.read(12);
+            const [x, y, w, hh] = [h.readUInt16BE(0), h.readUInt16BE(2), h.readUInt16BE(4), h.readUInt16BE(6)];
+            if (h.readInt32BE(8) !== 0 || x + w > width || y + hh > height) throw new VncError("the box's screen sent a frame taskbox didn't ask for");
+            const rect = await r.read(w * hh * 4);
+            for (let row = 0; row < hh; row++) rect.copy(px, ((y + row) * width + x) * 4, row * w * 4, (row + 1) * w * 4);
+          }
+          return px;
         }
       },
       pointer(mask, x, y) {
@@ -200,73 +181,35 @@ export async function open(o: { host: string; user: string; password: string; di
   }
 }
 
-// One act on an open session. A shot gives the frame as PNG.
-export async function act(v: Session, a: ScreenAct): Promise<{ png?: Buffer }> {
+// One act on an open session. A shot gives the frame as BMP, which sips makes a PNG on the controller.
+export async function act(v: Session, a: ScreenAct): Promise<{ bmp?: Buffer }> {
   const press = (sym: number) => (v.key(true, sym), v.key(false, sym));
-  switch (a.do) {
-    case "shot":
-      return { png: png(v.width, v.height, await v.frame()) };
-    case "move":
-      v.pointer(0, a.x, a.y);
-      break;
-    case "click": {
-      const bit = a.button === "right" ? 4 : 1;
-      v.pointer(0, a.x, a.y);
-      for (let i = 0; i < a.count; i++) (v.pointer(bit, a.x, a.y), v.pointer(0, a.x, a.y));
-      break;
-    }
-    case "type":
-      for (const ch of a.text) {
-        const sym = charSym(ch);
-        if (sym !== undefined) press(sym);
-      }
-      break;
-    case "key": {
-      const k = keysOf(a.combo)!;
-      for (const m of k.mods) v.key(true, m);
-      press(k.key);
-      for (const m of [...k.mods].reverse()) v.key(false, m);
-      break;
-    }
-    case "scroll": {
-      // Buttons 4 and 5 scroll up and down, 6 and 7 left and right, one line a press.
-      const bit = { up: 8, down: 16, left: 32, right: 64 }[a.dir];
-      for (let i = 0; i < a.n; i++) (v.pointer(bit, 0, 0), v.pointer(0, 0, 0));
-      break;
-    }
+  if (a.do === "shot") return { bmp: bmp(v.width, v.height, await v.frame()) };
+  if (a.do === "move" || a.do === "click") v.pointer(0, a.x, a.y);
+  if (a.do === "click") for (let i = 0; i < (a.double ? 2 : 1); i++) (v.pointer(1, a.x, a.y), v.pointer(0, a.x, a.y));
+  if (a.do === "type") for (const ch of a.text) press(charSym(ch)!);
+  if (a.do === "key") {
+    const k = keysOf(a.combo)!;
+    for (const m of k.mods) v.key(true, m);
+    press(k.key);
+    for (const m of [...k.mods].reverse()) v.key(false, m);
   }
   // A frame request after the events: its answer means the server has read them all.
   await v.frame();
   return {};
 }
 
-// ---- PNG, RGB 8-bit ----
-
-const CRC = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-function crc32(b: Buffer): number {
-  let c = 0xffffffff;
-  for (const x of b) c = CRC[(c ^ x) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-function chunk(type: string, data: Buffer): Buffer {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length);
-  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(body));
-  return Buffer.concat([len, body, crc]);
-}
-export function png(width: number, height: number, rgb: Buffer): Buffer {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-  const raw = Buffer.alloc((width * 3 + 1) * height);
-  for (let y = 0; y < height; y++) rgb.copy(raw, y * (width * 3 + 1) + 1, y * width * 3, (y + 1) * width * 3);
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+// A 32-bit BMP of a BGRX frame: a 54-byte header, then the rows, top first (a negative height).
+export function bmp(width: number, height: number, px: Buffer): Buffer {
+  const h = Buffer.alloc(54);
+  h.write("BM", 0, "latin1");
+  h.writeUInt32LE(54 + px.length, 2);
+  h.writeUInt32LE(54, 10);
+  h.writeUInt32LE(40, 14);
+  h.writeInt32LE(width, 18);
+  h.writeInt32LE(-height, 22);
+  h.writeUInt16LE(1, 26);
+  h.writeUInt16LE(32, 28);
+  h.writeUInt32LE(px.length, 34);
+  return Buffer.concat([h, px]);
 }

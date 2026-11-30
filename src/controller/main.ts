@@ -241,8 +241,8 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
     const p = parse(registry(), argv);
     if (!p.ok) return io.out(p.line), io.out(p.usage ?? "Type taskbox help."), EXIT.usage;
     const box = typeof p.flags.box === "string" ? p.flags.box : undefined;
-    if (!argv.includes("--json")) return screenAct(d, p.args[0]!, p.args.slice(1), box, io.out);
-    return asOneEnvelope(d, "workspace.screen", io, (jio) => screenAct(d, p.args[0]!, p.args.slice(1), box, jio.out));
+    const run = (o: (l: string) => void) => screenAct(d, p.args[0]!, p.args.slice(1), p.opts.double === true, box, o);
+    return argv.includes("--json") ? asOneEnvelope(d, "workspace.screen", io, (jio) => run(jio.out)) : run(io.out);
   }
   // The controller's own: a command it names whole, or a word only it has (box, self).
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));

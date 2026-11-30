@@ -41,7 +41,7 @@ workspace list | --state --watch --json
 workspace status | --watch --json
 workspace wait | --for --timeout --json
 workspace connect | --screen
-workspace screen | --json
+workspace screen | --double --json
 workspace progress | --step --can-pause --busy --saved --downsized --json
 workspace end | --force --json
 workspace approve | --size --screen --json

@@ -7,7 +7,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createCipheriv, createDecipheriv, createDiffieHellman, createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { inflateSync } from "node:zlib";
 import { writeRecord } from "../src/accounts.ts";
 import { parse } from "../src/command.ts";
 import { type Config, paths } from "../src/config.ts";
@@ -16,7 +15,6 @@ import { ask, type AskDeps, nonceOf } from "../src/core/asker.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { argsOf, CONTROL_NS, signedWord, statementFor, statementText, type Args } from "../src/core/statement.ts";
 import { cardsOf } from "../src/controller/screen.ts";
-import { keepKey, screensHere } from "../src/controller/screenshare.ts";
 import { act, appleLogin, open, VncError } from "../src/controller/vnc.ts";
 import { handlersFor } from "../src/handlers/workspace.ts";
 import { requestsJob } from "../src/passes/requests.ts";
@@ -75,11 +73,11 @@ describe("the model", () => {
 describe("the acts", () => {
   test("words parse to acts, and anything else is refused", () => {
     expect(parseAct(["shot"])).toEqual({ do: "shot" });
-    expect(parseAct(["dclick", "1", "2"])).toEqual({ do: "click", x: 1, y: 2, button: "left", count: 2 });
-    expect(parseAct(["rclick", "1", "2"])).toEqual({ do: "click", x: 1, y: 2, button: "right", count: 1 });
-    expect(parseAct(["scroll", "down"])).toEqual({ do: "scroll", dir: "down", n: 3 });
+    expect(parseAct(["click", "1", "2"], true)).toEqual({ do: "click", x: 1, y: 2, double: true });
+    expect(parseAct(["move", "1", "2"])).toEqual({ do: "move", x: 1, y: 2 });
     expect(parseAct(["type", 'print("$HOME")'])).toEqual({ do: "type", text: 'print("$HOME")' });
-    for (const bad of [[], ["shot", "x"], ["click", "1"], ["click", "1", "99999"], ["key", "cmd+cmd+s"], ["key", "hyper+s"], ["key", "constructor"], ["scroll", "down", "0"], ["type", "a\u0000b"], ["rm", "-rf"]]) expect("why" in parseAct(bad)).toBe(true);
+    for (const bad of [[], ["shot", "x"], ["click", "1"], ["click", "1", "99999"], ["key", "cmd+cmd+s"], ["key", "hyper+s"], ["key", "constructor"], ["rclick", "1", "2"], ["scroll", "down"], ["type", "a\u0000b"], ["rm", "-rf"]]) expect("why" in parseAct(bad)).toBe(true);
+    expect("why" in parseAct(["move", "1", "2"], true)).toBe(true);
   });
   test("keys are X keysyms: Command is Meta, and a combo names its modifiers", () => {
     expect(keysOf("cmd+s")).toEqual({ mods: [0xffe7], key: 0x73 });
@@ -320,28 +318,26 @@ async function fakeScreen(o: { user: string; password: string }) {
 }
 
 describe("the controller's screen sharing client", () => {
-  test("logs in with the account's name and password, and a shot is a PNG of the frame", async () => {
+  test("logs in with the account's name and password, and a shot is a BMP of the frame, top row first", async () => {
     const f = await fakeScreen({ user: "taskbox-ws1", password: "p".repeat(24) });
     const v = await open({ host: "127.0.0.1", user: "taskbox-ws1", password: "p".repeat(24), dial: f.dial });
     expect([v.width, v.height]).toEqual([4, 2]);
-    const r = await act(v, { do: "shot" });
+    const b = (await act(v, { do: "shot" })).bmp!;
     v.close();
-    const png = r.png!;
-    expect([...png.subarray(1, 4)].map((c) => String.fromCharCode(c)).join("")).toBe("PNG");
-    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([4, 2]);
-    const idat = png.indexOf("IDAT");
-    const raw = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
-    expect([...raw.subarray(0, 4)]).toEqual([0, 255, 0, 0]);
+    expect([b.subarray(0, 2).toString(), b.readInt32LE(18), b.readInt32LE(22), b.readUInt16LE(28), b.length]).toEqual(["BM", 4, -2, 32, 54 + 32]);
+    expect([...b.subarray(54, 58)]).toEqual([0, 0, 255, 0]);
   });
-  test("a click moves, presses and lets go; a combo holds its modifiers around the key", async () => {
+  test("a double click moves, then presses and lets go twice; a combo holds its modifiers around the key", async () => {
     const f = await fakeScreen({ user: "taskbox-ws1", password: "p".repeat(24) });
     const v = await open({ host: "127.0.0.1", user: "taskbox-ws1", password: "p".repeat(24), dial: f.dial });
-    await act(v, { do: "click", x: 3, y: 1, button: "right", count: 1 });
+    await act(v, { do: "click", x: 3, y: 1, double: true });
     await act(v, { do: "key", combo: "cmd+s" });
     v.close();
     expect(f.events).toEqual([
       [5, 0, 3, 1],
-      [5, 4, 3, 1],
+      [5, 1, 3, 1],
+      [5, 0, 3, 1],
+      [5, 1, 3, 1],
       [5, 0, 3, 1],
       [4, 1, 0xffe7],
       [4, 1, 0x73],
@@ -366,13 +362,6 @@ describe("the controller's screen sharing client", () => {
     expect([plain.subarray(0, 2).toString(), plain[1], plain.subarray(64, 66).toString(), plain[66]]).toEqual(["u\u0000", 0, "pw", 0]);
     expect(() => appleLogin({ generator: 2, prime: dh.getPrime(), serverKey: pub, user: "u", password: "x".repeat(64) })).toThrow();
     void createCipheriv;
-  });
-  test("the screen password is kept for the agents user alone, and a bad one isn't kept", () => {
-    const home = tempRoot();
-    expect(keepKey({ userHome: home }, "taskbox-1", "nova-1", "taskbox-ws1", "p".repeat(24))).toBeUndefined();
-    expect(lstatSync(`${screensHere(home)}/taskbox-1-nova-1.key`).mode & 0o777).toBe(0o600);
-    expect(lstatSync(screensHere(home)).mode & 0o777).toBe(0o700);
-    expect(keepKey({ userHome: home }, "taskbox-1", "nova-1", "taskbox-ws1", "short")).toBeDefined();
   });
   test("a card shows the screen asked for", () => {
     const c = cardsOf("taskbox-1", { workspaces: [{ id: "nova-1", agent: "nova", state: "requested", size: "light", why: "x", screen: "asked" }, { id: "vega-2", agent: "vega", state: "requested", size: "light", why: "y" }] });

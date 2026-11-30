@@ -99,17 +99,14 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "screen"],
-    summary: "Drives an agent workspace's screen from the controller, by Screen Sharing as its account: shot saves a frame; move, click, rclick and dclick X Y; type TEXT; key COMBO; scroll up or down.",
+    summary: "Drives an agent workspace's screen from the controller, by Screen Sharing as its account: shot saves a frame; move X Y; click X Y (--double); type TEXT; key COMBO.",
     who: ["agent"],
     flags: ["json"],
     args: { name: "ID ACTION [ARG...]", min: 2, max: 4 },
-    check: (p) => {
-      if (!ID(p.args[0] ?? "")) return "the first word is the workspace's id, such as nova-3";
-      const a = parseAct(p.args.slice(1));
-      return "why" in a ? a.why : undefined;
-    },
+    options: [{ name: "--double" }],
+    check: (p) => (!ID(p.args[0] ?? "") ? "the first word is the workspace's id, such as nova-3" : (parseAct(p.args.slice(1), p.opts.double === true) as { why?: string }).why),
     shell: true,
-    // The controller runs it (controller/screenshare.ts); at the box there is no screen to send.
+    // The controller runs it (controller/screenshare.ts); the box has no screen to send.
     run: async (c: BoxCtx): Promise<Outcome> => {
       const line = "taskbox workspace screen runs on the controller, which reaches the box's Screen Sharing over Tailscale.";
       c.say(line);
