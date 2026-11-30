@@ -2,6 +2,7 @@
 // one next step. Every command ends with it, watch and status lead with it, and the root update
 // daemon writes the same record to the taskbox status issue.
 import { serviceName } from "./names.ts";
+import { BUG, BUG_IF_STAYS, REPORT } from "./bug.ts";
 import { beatState, restartsState } from "./beat.ts";
 import { githubState } from "./ghfail.ts";
 import { clean, type PullState, pullLine } from "./progress.ts";
@@ -19,12 +20,9 @@ export interface State {
 }
 
 export const NOTHING = "Nothing to do.";
-export const AGENTS_FIX = "Nothing to do: agents fix it.";
 // The fix for an update that stopped between the old layout and the links. Plain taskbox works then:
 // /etc/paths.d still puts /opt/taskbox/bin on every login shell's PATH.
 export const UPDATE_FIX = "Switch to your admin user and type taskbox update.";
-// The second update failed for a reason the owner can't fix.
-export const AGENTS_THEN_UPDATE = "Agents fix the line above. Then switch to your admin user and type taskbox update again.";
 
 export interface StateInputs {
   now: number;
@@ -54,7 +52,7 @@ function ago(ms: number): string {
   return m < 1 ? "under a minute" : m < 90 ? `${m} min` : `${Math.round(m / 60)} h`;
 }
 
-export const softnetFix = () => `As ${serviceName()}, type taskbox start to run jobs again; every VM's start checks Softnet again. Agents look at why: taskbox logs names the process`;
+export const softnetFix = () => `As ${serviceName()}, type taskbox start to run jobs again. Every VM's start checks Softnet again. If it stops again, this is a bug in taskbox. ${REPORT} Add what taskbox logs says about the process`;
 
 export const serviceAwayLine = (s: string) => `nobody is logged in as ${s}, so the loop isn't running`;
 export const serviceAwayFix = (s: string) => `Log in as ${s} at the box. To keep the box free, type taskbox pause after.`;
@@ -84,7 +82,7 @@ function withHold(s: State, loop: LoopView): State {
   const why = clean(loop.heldFor);
   if (!why || !["Running", "Waiting", "Ready", "Downloading"].includes(s.word)) return s;
   if (loop.heldKind === "newer") return { ...s, detail: `${s.detail}; ${why}. ${UPDATE_FIX.replace(/\.$/, "")}`, notify: false };
-  if (loop.heldKind === "bad") return { word: "Failing", detail: why, next: AGENTS_FIX, notify: true };
+  if (loop.heldKind === "bad") return { word: "Failing", detail: why, next: BUG, notify: true };
   if (loop.heldKind === "stale") return { word: "Failing", detail: why, next: STALE_NEXT, notify: true };
   if (loop.heldKind !== "workspace") return s;
   if (s.word === "Running") return { ...s, detail: `${s.detail}; ${why}: running jobs finish, and no new job starts`, next: HOLD_NEXT };
@@ -93,19 +91,19 @@ function withHold(s: State, loop: LoopView): State {
 
 function baseState(i: StateInputs): State {
   if (i.updating) return { word: "Updating", detail: `installing ${clean(i.updating)}`, next: NOTHING, notify: false };
-  // Failing: agents have work to do; the owner doesn't.
+  // Failing: the box has a problem the person at it can't fix; each line says what happens next.
   // A Softnet that stayed root stops the loop for good: nothing restarts it, so the owner is told how
   // to (v2.4.2). Every VM's start checks again, so a real fault stops it again.
   if (i.loop.failing && /^Softnet runs as root/.test(i.loop.failing)) {
     return { word: "Failing", detail: clean(i.loop.failing), next: softnetFix(), notify: true };
   }
-  if (i.loop.failing) return { word: "Failing", detail: clean(i.loop.failing) || "the loop stopped itself", next: AGENTS_FIX, notify: false };
+  if (i.loop.failing) return { word: "Failing", detail: clean(i.loop.failing) || "the loop stopped itself", next: BUG, notify: false };
   // One kind's VMs kept failing; the other kind still runs (v2.1.0).
-  if (i.loop.kindPaused) return { word: "Failing", detail: clean(i.loop.kindPaused), next: AGENTS_FIX, notify: false };
-  // v2.5.0: a kind whose image Tart lists with its files gone (loop.ts). Agents look.
-  if (i.loop.imageBroken) return { word: "Failing", detail: clean(i.loop.imageBroken), next: AGENTS_FIX, notify: true };
+  if (i.loop.kindPaused) return { word: "Failing", detail: clean(i.loop.kindPaused), next: `Nothing to do: after the hour the box tries that kind's VMs again. ${BUG_IF_STAYS}`, notify: false };
+  // v2.5.0: a kind whose image Tart lists with its files gone (loop.ts). The loop fetches it again after an hour.
+  if (i.loop.imageBroken) return { word: "Failing", detail: clean(i.loop.imageBroken), next: `Nothing to do: the box fetches the image again within the hour. ${BUG_IF_STAYS}`, notify: true };
   if (i.pull && i.pull.state === "failed" && i.pull.failures >= 3) {
-    return { word: "Failing", detail: `the download of ${clean(i.pull.image)} has stopped ${i.pull.failures} times in a row`, next: AGENTS_FIX, notify: false };
+    return { word: "Failing", detail: `the download of ${clean(i.pull.image)} has stopped ${i.pull.failures} times in a row`, next: `Nothing to do: it starts again within a minute. ${BUG_IF_STAYS}`, notify: false };
   }
   // The loop starts no VM until the update is finished, so this comes before every other loop state.
   if (i.unfinished) return { word: "Needs you", detail: "the update isn't finished", next: UPDATE_FIX, notify: true };

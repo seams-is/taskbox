@@ -1,6 +1,7 @@
 // The install's part for network capture: the folders, then netwatch's LaunchDaemon. Each install
 // and update makes them true again. Without taskbox's own _taskboxnet account (accounts.ts leaves
 // one it didn't make alone) capture stays off and the install says so.
+import { BUG } from "../bug.ts";
 import { lstatSync, mkdirSync } from "node:fs";
 import { NET_USER } from "../access.ts";
 import type { Paths } from "../config.ts";
@@ -40,7 +41,7 @@ export async function placeNetFolders(d: PlaceDeps): Promise<boolean> {
     st = lstatSync(np.dir);
   }
   if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid) {
-    d.say(`  Network capture stays off: ${np.dir} is there and isn't ${NET_USER}'s. Nothing to do: agents fix it.`);
+    d.say(`  Network capture stays off: ${np.dir} is there and isn't ${NET_USER}'s. ${BUG}`);
     return false;
   }
   const steps: [string, string[]][] = [

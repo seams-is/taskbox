@@ -1,5 +1,6 @@
 // The guard and remote admin: pf keeps Screen Sharing to Tailscale, VMs reach
 // the box only for DNS, and the sharing row allows Screen Sharing only behind a live guard.
+import { BUG_IF_STAYS } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -561,7 +562,7 @@ describe("the guard row in taskbox check", () => {
   test("shows what the guard found, and says to keep Screen Sharing off without it", async () => {
     expect(CHECK_EXTRA.map(([n]) => n)).toContain("Screen Sharing guard");
     const c = ctx(tempRoot(), HEAD);
-    expect((await guardRow(c)).detail).toBe("the guard isn't running, so Screen Sharing must stay off. Nothing to do: agents fix it.");
+    expect((await guardRow(c)).detail).toBe(`the guard isn't running, so Screen Sharing must stay off. Nothing to do if an install or update ran in the last few minutes: the guard starts within a minute. ${BUG_IF_STAYS}`);
     record(c);
     expect(await guardRow(c)).toEqual({ status: "OK", detail: "pf drops port 5900 everywhere but utun99" });
   });

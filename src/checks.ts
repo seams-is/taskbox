@@ -1,6 +1,7 @@
 // The checks behind `taskbox check`, the install preflight and the loop's
 // pre-start check. A check that errors counts as a
 // failure, so a broken check never lets a VM start.
+import { BUG, BUG_IF_STAYS, BUG_ROW } from "./bug.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { readSeen } from "./logins.ts";
@@ -21,7 +22,7 @@ import { GitHub, type GroupRunner } from "./github.ts";
 import { boxLabels } from "./watchdog.ts";
 import { readActionsKey } from "./queue.ts";
 import { readGuard, SCREEN_SHARING_PORT, tunOf } from "./guard.ts";
-import { commandLinkProblem, linkTarget } from "./layout.ts";
+import { commandLinkFix, commandLinkProblem, linkTarget } from "./layout.ts";
 import { UPDATE_FIX } from "./state.ts";
 import { readPull } from "./progress.ts";
 import { DEFAULT_ENGINE, kitFor } from "./vm.ts";
@@ -547,8 +548,8 @@ export async function serviceUnlocksDisk(c: CheckContext): Promise<Omit<Check, "
 // fails VMs while Screen Sharing is on without it.
 export async function guardRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const g = readGuard(c.paths, c.sys.now(), c.rootUid ?? 0);
-  if (!g) return fail("the guard isn't running, so Screen Sharing must stay off. Nothing to do: agents fix it.");
-  if (!g.ok || g.tun !== tunOf(c.cfg)) return fail(`${g.ok ? `the guard is set for ${g.tun}` : g.detail}, so Screen Sharing must stay off. Nothing to do: agents fix it.`);
+  if (!g) return fail(`the guard isn't running, so Screen Sharing must stay off. Nothing to do if an install or update ran in the last few minutes: the guard starts within a minute. ${BUG_IF_STAYS}`);
+  if (!g.ok || g.tun !== tunOf(c.cfg)) return fail(`${g.ok ? `the guard is set for ${g.tun}` : g.detail}, so Screen Sharing must stay off. Nothing to do: the guard tries again each minute. ${BUG_IF_STAYS}`);
   // Rules that went missing since boot were put back within a minute; the box should say so.
   const gone = g.missingAt !== undefined && c.sys.now() - g.missingAt < 24 * 3600_000;
   const start = readStateJson<{ vmStartGuard?: { rulesWentMissing?: boolean } }>(c.paths.loopState)?.vmStartGuard;
@@ -639,7 +640,7 @@ export async function serviceRow(c: CheckContext): Promise<Omit<Check, "name">> 
   if (id.code !== 0) return fail(`${u}, the service account taskbox.json names, isn't on this Mac, so no job runs. As your admin user, type taskbox update.`);
   const a = await adminState(c.sys, u);
   if (a === "admin") return fail(`${u} is an admin, and the service account must be a standard user. Make ${u} a Standard user in System Settings, Users & Groups.`);
-  if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin. Nothing to do: agents fix it.`);
+  if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin. ${BUG}`);
   return ok(`${u}, a standard user, runs the loop`);
 }
 
@@ -654,7 +655,7 @@ export async function peopleRow(c: CheckContext): Promise<Omit<Check, "name">> {
     if (real !== undefined && real !== p) return fail(`accounts.people names ${p}, but the account is spelled ${real}. An agent changes it to ${real} in taskbox.json in a PR.`);
     const a = await adminState(c.sys, p);
     if (a === "admin") return fail(`${p} is an admin, and a person's account must be a standard user. Make ${p} a Standard user in System Settings, Users & Groups.`);
-    if (a === "unknown") return fail(`taskbox can't tell whether ${p} is an admin. Nothing to do: agents fix it.`);
+    if (a === "unknown") return fail(`taskbox can't tell whether ${p} is an admin. ${BUG}`);
   }
   return ok(`${people.join(" and ")}, each a standard user`);
 }
@@ -673,14 +674,14 @@ export async function agentRow(c: CheckContext): Promise<Omit<Check, "name">> {
   }
   const a = await adminState(c.sys, u);
   if (a === "admin") return fail(`${u} is an admin. Make ${u} a Standard user in System Settings, Users & Groups.`);
-  if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin. Nothing to do: agents fix it.`);
+  if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin. ${BUG}`);
   const read = (key: string) => userKey(c.sys, u, key);
   // No way in but Tailscale SSH: off the login window, no password, and off the disk's unlock list.
   // ShadowHashData reads as there only to root, so another user's check reads AuthenticationAuthority alone.
   if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return fail(`${u} shows on the login window. As your admin user, type taskbox update.`);
   if (typeof (await read("AuthenticationAuthority")) === "string" || (c.uid === 0 && (await read("ShadowHashData")) !== undefined)) return fail(`${u} has a password. As your admin user, type taskbox update.`);
   const unlock = await canUnlock(c.sys, u);
-  if (unlock === "unknown") return fail(`${UNLOCK_UNKNOWN}, so taskbox can't tell whether ${u} can unlock the disk. Nothing to do: agents fix it.`);
+  if (unlock === "unknown") return fail(`${UNLOCK_UNKNOWN}, so taskbox can't tell whether ${u} can unlock the disk. ${BUG}`);
   if (unlock === "yes") return fail(`${u} can unlock the disk, so its password works at the FileVault screen. As your admin user, type taskbox update.`);
   const shell = await read("UserShell");
   if (shell !== REMOTE_SHELL) return fail(`${u}'s login shell isn't taskbox's, so a Tailscale SSH login gets a full shell. As your admin user, type taskbox update.`);
@@ -808,7 +809,7 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   } catch {}
   if (state !== "Running") return fail(`tailscaled isn't signed in (${state || "no answer"}). As your admin user, type taskbox update, and open the link it prints.`);
   const tag = tagOf(c.cfg);
-  if (!Array.isArray(tags) || !tags.includes(tag)) return fail(`the box isn't tagged ${tag} on the tailnet, so the tailnet's rules for your own devices reach it. Nothing to do: agents fix it.`);
+  if (!Array.isArray(tags) || !tags.includes(tag)) return fail(`the box isn't tagged ${tag} on the tailnet, so the tailnet's rules for your own devices reach it. In the Tailscale admin console, open the box under Machines, choose Edit ACL tags and add ${tag}. If ${tag} isn't offered, add it to tagOwners in the tailnet policy file first.`);
   const prefs = await ts(["debug", "prefs"]);
   let p: { RunSSH?: boolean; CorpDNS?: boolean; RouteAll?: boolean; ExitNodeID?: string; ExitNodeIP?: string; AdvertiseRoutes?: unknown[] | null; AdvertiseServices?: unknown[] | null; RunWebClient?: boolean; AppConnector?: { Advertise?: boolean } } = {};
   try {
@@ -835,7 +836,10 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   if (served === null && serve.code === 0) served = {};
   if (serve.code !== 0 || !served || typeof served !== "object") extra.push("what it serves couldn't be read");
   else if (["TCP", "Web", "Services", "AllowFunnel", "Foreground"].some((k) => served![k] && Object.keys(served![k] as object).length)) extra.push("Tailscale Serve or Funnel is on");
-  if (extra.length) return fail(`on the tailnet, ${extra.join(", ")}. Nothing to do: agents fix it.`);
+  if (extra.length) {
+    const serveFix = extra.some((e) => typeof e === "string" && /Serve|serves/.test(e)) ? ` An update leaves Serve and Funnel as they are: turn them off as root with ${c.paths.tailscale} --socket=${c.paths.tailscaleSocket} serve reset.` : "";
+    return fail(`on the tailnet, ${extra.join(", ")}. As your admin user, type taskbox update, which turns these off.${serveFix}`);
+  }
   // The tailnet the install signed in to, pinned: a key rotation that lands on another logs out of it.
   const { readTailnetPin, tailnetPinPath } = await import("./tsrotate.ts");
   if (!readTailnetPin(tailnetPinPath(rootStateOf(c.paths).dir), c.rootUid ?? 0)) return fail("the box's tailnet isn't pinned, so a sign-in to another tailnet couldn't be told apart. As your admin user, type taskbox update.");
@@ -848,7 +852,7 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   const label = underOld ? old! : TAILSCALED_LABEL;
   const plistPath = underOld ? oldPlist! : c.paths.tailscaledPlist;
   if (!sameText(plistPath, join(c.paths.app, "launchd", `${label}.plist`))) return fail(`tailscaled's LaunchDaemon isn't taskbox's, ${loose}. As your admin user, type taskbox update.`);
-  if (lstatExists(c.paths.tailscaledEnvFile)) return fail(`${c.paths.tailscaledEnvFile} is there, and tailscaled takes its switches from it, ${loose}. Nothing to do: agents fix it.`);
+  if (lstatExists(c.paths.tailscaledEnvFile)) return fail(`${c.paths.tailscaledEnvFile} is there, and tailscaled takes its switches from it, ${loose}. taskbox never makes this file. Delete it as your admin user, then type taskbox update.`);
   const job = await c.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: OUTSIDE_CALL_MS }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   const env = tailscaledEnv(job.stdout);
   if (job.code !== 0 || !env) return fail("launchd isn't running taskbox's tailscaled. As your admin user, type taskbox update.");
@@ -864,7 +868,7 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
     }
   })();
   if (logMode === undefined) return fail(`tailscaled's log isn't kept, so taskbox logins can't name who logged in. As your admin user, type taskbox update.`);
-  if ((logMode & 0o007) !== 0) return fail(`every user can read tailscaled's log, which names the tailnet user of each login. Nothing to do: within a minute the guard moves it aside for root only, makes a new one and restarts tailscaled, which drops sessions over Tailscale for a few seconds; if this stays, agents fix it.`);
+  if ((logMode & 0o007) !== 0) return fail(`every user can read tailscaled's log, which names the tailnet user of each login. Nothing to do: within a minute the guard moves it aside for root only, makes a new one and restarts tailscaled, which drops sessions over Tailscale for a few seconds. ${BUG_IF_STAYS}`);
   // A move in the last day is said, since it means the log was open to every user for a while.
   const moved = readSeen(c.paths)?.logMovedAt;
   const movedNote = moved && c.sys.now() - moved < 86_400_000 ? `. The guard moved aside a log every user could read at ${new Date(moved).toTimeString().slice(0, 5)}, and restarted tailscaled` : "";
@@ -938,7 +942,7 @@ export async function screenLockRow(c: CheckContext): Promise<Omit<Check, "name"
 async function rollbackRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const state = rollbackWatchState(c.paths);
   if (state.kind === "gone") return ok("none waiting");
-  if (state.kind === "unreadable") return fail("the rollback watcher's file can't be read, so it keeps watching and moves nothing. If the box should go back, type taskbox rollback as your admin user. Otherwise agents fix the file");
+  if (state.kind === "unreadable") return fail(`the rollback watcher's file can't be read, so it keeps watching and moves nothing. If the box should go back, type taskbox rollback as your admin user. ${BUG_ROW}`);
   const { w } = state;
   const tag = w.tag.replace(/[^\x20-\x7e]/g, "").slice(0, 24);
   if (w.blocked) return fail(`${tag} can't be checked by the rollback watcher: ${w.blocked.replace(/[^\x20-\x7e]/g, "").slice(0, 120)}. If no update or undo is running, restart the box`);
@@ -958,7 +962,7 @@ async function commandLink(c: CheckContext): Promise<Omit<Check, "name">> {
   if (!linkTarget(c.paths.opt) && lstatSync(c.paths.opt).isDirectory()) return fail(`the update isn't finished. ${LINK_FIX}`);
   const why = commandLinkProblem(c.paths, c.rootUid ?? 0);
   if (!why) return ok("taskbox is on every user's PATH");
-  return fail(/can be changed|isn't a folder/.test(why) ? `${why}. Nothing to do: agents fix it.` : `${why}. ${LINK_FIX_FULL}`);
+  return fail(/can be changed|isn't a folder/.test(why) ? `${why}. ${commandLinkFix(why)} Then type /opt/taskbox/bin/taskbox update.` : `${why}. ${LINK_FIX_FULL}`);
 }
 
 export const PRESTART: [string, CheckFn][] = [

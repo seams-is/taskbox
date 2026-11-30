@@ -1,5 +1,6 @@
 // The daemons launchd runs: the guard as root, the loop in the service account's session, and the
 // rollback watcher the hop to v3 leaves (v2.6.1). None is typed by a person.
+import { BUG } from "../bug.ts";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { readRecord } from "../accounts.ts";
@@ -379,7 +380,7 @@ export const commands: CommandSpec[] = [
         if (SOURCE_TREE === undefined) throw new Error("The compiled engine has no install folder of its own");
         n = boxNames(SOURCE_TREE);
       } catch (e) {
-        c.say(`${(e as Error).message}, so the rollback watcher can't run. Nothing to do: agents fix it.`);
+        c.say(`${(e as Error).message}, so the rollback watcher can't run. ${BUG}`);
         return 1;
       }
       const wp = paths(c.root, n);

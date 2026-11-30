@@ -1,5 +1,6 @@
 // The answers envelope, version 4. Every command with --json prints one. The box
 // writes it here; src/schema.ts reads it, on the box's own tests and on the controller.
+import { UPDATE_OR_BUG_LINE } from "./bug.ts";
 import type { ErrorBody } from "./command.ts";
 
 export const ANSWERS_V4 = 4;
@@ -114,5 +115,5 @@ export function errorFromV3(word: unknown): ErrorBody {
     "no-session": "No load test session matches.",
   };
   const w = typeof word === "string" ? word : "";
-  return { code: w === "usage" ? "usage" : w === "no-session" ? "not-found" : "failed", message: why[w] ?? "The box couldn't answer.", fix: w === "usage" || w === "no-session" ? null : "Nothing to do: agents fix it.", who: w === "usage" || w === "no-session" ? null : "waits" };
+  return { code: w === "usage" ? "usage" : w === "no-session" ? "not-found" : "failed", message: why[w] ?? "The box couldn't answer.", fix: w === "usage" || w === "no-session" ? null : UPDATE_OR_BUG_LINE, who: w === "usage" || w === "no-session" ? null : "waits" };
 }

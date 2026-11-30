@@ -1,6 +1,7 @@
 // The agent is an account taskbox made, and only that.
 // planAgent refuses any other account before the yes; placeAgent makes it, or puts it back as it
 // should be, before anything is installed. A fake macOS directory stands for dscl and its friends.
+import { bug } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -188,7 +189,7 @@ describe("planAgent, before the yes", () => {
     const line = `${AGENT} is an administrator, and the agent must be a standard user. Nothing was installed. Make ${AGENT} a Standard user in System Settings, Users & Groups, or name a new account in accounts.agent.`;
     expect(await planAgent(new Dir().add(AGENT, made("/h", { admin: true })).sys(), AGENT, rec, REMOTE_SHELL)).toEqual(refused(line));
     expect(await planAgent(new Dir().add(AGENT, earlier({ admin: true })).sys(), AGENT, { made: {} }, REMOTE_SHELL)).toEqual(refused(line));
-    expect(await planAgent(new Dir().add(AGENT, made("/h", { admin: "unknown" })).sys(), AGENT, rec, REMOTE_SHELL)).toEqual(refused(`taskbox can't tell whether ${AGENT} is an admin. Nothing was installed. Nothing to do: agents fix it.`, false));
+    expect(await planAgent(new Dir().add(AGENT, made("/h", { admin: "unknown" })).sys(), AGENT, rec, REMOTE_SHELL)).toEqual(refused(`taskbox can't tell whether ${AGENT} is an admin. ${bug("Nothing was installed.")}`, false));
   });
 
   test("a person's standard account, not recorded, is refused, with nothing written", async () => {

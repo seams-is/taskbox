@@ -1,6 +1,7 @@
 // The rc.1 trial: v2.6.1's update placed v3 and its rollback watcher, and the admin typed taskbox
 // status before the move's step 1 had run. v2.6.1's taskbox.json is in the kept install, which only
 // root can read, and v3 has none. status, as the admin, still shows the box and the move.
+import { UPDATE_OR_BUG } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -118,11 +119,11 @@ describe("status as the admin while the box moves to v3", () => {
     expect(e.error.fix).not.toContain("agents fix it");
   });
 
-  test("with no move under way, a settings file nobody can read is still for agents to fix", async () => {
+  test("with no move under way, a settings file nobody can read says what to do", async () => {
     const { root } = trialBox({ shared: true });
     rmSync(join(root, "private/var/db/taskbox-rollback-watch.json"));
     const r = await asAdmin(["status"], root);
     // An error line: stderr, and nothing on stdout.
-    expect([r.code, r.said, r.errs]).toEqual([1, [], ["taskbox.json can't be read, so taskbox can't run. Nothing to do: agents fix it."]]);
+    expect([r.code, r.said, r.errs]).toEqual([1, [], [`taskbox.json can't be read, so taskbox can't run. ${UPDATE_OR_BUG}`]]);
   });
 });

@@ -1,4 +1,5 @@
 // v2.1.0: the Linux VM kind. One slot serves both labels, a job at a time.
+import { BUG_IF_STAYS } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -529,7 +530,7 @@ describe("images", () => {
   });
 
   test("the loop's own pause note makes the state Failing", () => {
-    expect(computeState({ now: 1, loopRunning: true, loop: { kindPaused: "Linux VMs ended 3 times in a row (no-guest), so the box starts no Linux VM for an hour" } })).toMatchObject({ word: "Failing", next: "Nothing to do: agents fix it." });
+    expect(computeState({ now: 1, loopRunning: true, loop: { kindPaused: "Linux VMs ended 3 times in a row (no-guest), so the box starts no Linux VM for an hour" } })).toMatchObject({ word: "Failing", next: `Nothing to do: after the hour the box tries that kind's VMs again. ${BUG_IF_STAYS}` });
   });
 });
 

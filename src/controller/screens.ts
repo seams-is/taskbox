@@ -44,7 +44,7 @@ export function nextFor(s: Status): string {
     case "Needs you":
       return "Type taskbox check to see what the box needs.";
     case "Failing":
-      return "Nothing to do: agents fix it. taskbox check shows which check fails.";
+      return "Type taskbox check to see what fails. Its line says what to do.";
     case "Stopped":
       return "Nothing to do here: the loop starts again when ci starts it at the box.";
     case "Downloading":

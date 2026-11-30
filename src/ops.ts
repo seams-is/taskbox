@@ -1,6 +1,7 @@
 // The owner's commands at the box. Each one ends with three lines: Now (the state), Did (what
 // changed) and Next (one step). They read the files the loop writes; only clean, undo and remove
 // change anything.
+import { BUG, BUG_ROW } from "./bug.ts";
 import { workspacesBlock } from "./workspace/show.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lchownSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
@@ -38,7 +39,7 @@ import { readRate } from "./sourcerate.ts";
 import { timingsLine } from "./timings.ts";
 import { readJobs } from "./jobs.ts";
 import { currentSession, loadBlind, readLoad } from "./load.ts";
-import { AGENTS_FIX, computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
+import { computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
 import type { Sys } from "./sys.ts";
@@ -90,7 +91,7 @@ const PROOF_LINE_MAX = 500;
 export function linuxProofLine(p: string | undefined): string {
   if (!p) return "not run yet. Linux jobs wait for it. The loop runs it once the Linux image and runner are in place";
   if (p.startsWith("passed: ")) return `OK, ${noControl(p.slice(8)).slice(0, PROOF_LINE_MAX)}`;
-  if (p.startsWith("FAIL: ")) return `FAIL, ${noControl(p.slice(6)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait. It runs again in 6 hours. Nothing to do: agents fix it`;
+  if (p.startsWith("FAIL: ")) return `FAIL, ${noControl(p.slice(6)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait. It runs again in 6 hours. ${BUG_ROW}`;
   // v2.5.0: a proof that couldn't run says nothing about Softnet, and tries again soon.
   if (p.startsWith("couldn't run: ")) return `didn't finish, ${noControl(p.slice(14)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait for it. Nothing to do: it tries again by itself`;
   return `${noControl(p).slice(0, PROOF_LINE_MAX)}. Linux jobs wait for it`;
@@ -601,7 +602,7 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
   }
   if (problem) {
     d.say(`Can't go back: ${problem}.`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", "Nothing to do: agents fix it.")) d.say(l);
+    for (const l of footer(await stateNow(d), "Nothing changed.", "The box keeps running the install it runs now. To install another release, type taskbox update as your admin user.")) d.say(l);
     return 1;
   }
   const prev = readJson<Installed>(join(before, "installed.json"));
@@ -625,7 +626,7 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     if (opened.code !== 0) throw new Error(`chmod failed on ${before}: ${opened.stderr.trim().slice(0, 80)}`);
   } catch (e) {
     d.say(`Can't go back: ${noControl((e as Error).message).slice(0, 200)}`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", "Nothing to do: agents fix it.")) d.say(l);
+    for (const l of footer(await stateNow(d), "Nothing changed.", BUG)) d.say(l);
     return 1;
   }
   // Every op job first: its child runs this release's code, which the swap takes away (core/child.ts).
@@ -643,7 +644,7 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
   } catch (e) {
     await keepInert(d.sys, before).catch(() => {});
     d.say(`Can't go back: ${noControl((e as Error).message).slice(0, 200)}`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", AGENTS_FIX)) d.say(l);
+    for (const l of footer(await stateNow(d), "Nothing changed.", BUG)) d.say(l);
     return 1;
   }
   // Undo has happened by here: what follows is reported, never thrown.

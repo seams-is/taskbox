@@ -1,6 +1,7 @@
 // The first install, from a signed release and the settings repo's taskbox.json (src/install.ts):
 // what it verifies before anything is unpacked, what it says before the yes, and what an install run
 // to the end leaves on the box. No GitHub App and no token take part.
+import { BUG } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -89,7 +90,7 @@ describe("the release is verified before anything is unpacked", () => {
 
   test("files that aren't the statement's tree are refused before the yes", async () => {
     const { d, said } = box("yes", { stage: [CFG, () => {}, () => {}, (s) => (s.tree = "b".repeat(40))] });
-    expect(await outcome(d)).toBe(`v${RELEASE_VERSION}'s tarball can't be installed: its files aren't the tree its statement names. Nothing was installed. Nothing to do: agents fix it.`);
+    expect(await outcome(d)).toBe(`v${RELEASE_VERSION}'s tarball can't be installed: its files aren't the tree its statement names. Nothing was installed. ${BUG}`);
     expect(said.some((l) => l.startsWith("This installs"))).toBe(false);
   });
 
@@ -123,7 +124,7 @@ describe("the release is verified before anything is unpacked", () => {
 
   test.serial("with tailscaled's download not pinned yet, nothing is downloaded or installed", async () => {
     const { sys, d, root } = box("yes", { stage: [CFG, (v) => (v.tailscale = { version: "1.104.5", url: "", sha256: "", files: { tailscale: "", tailscaled: "" } })] });
-    expect(await outcome(d)).toBe("tailscaled has no download pinned yet, so nothing else was installed. Nothing to do: agents fix it.");
+    expect(await outcome(d)).toBe(`This release pins no tailscaled download, so nothing else was installed. ${BUG}`);
     expect(toolFetched(sys)).toBe(false);
     expect(existsSync(join(root, "opt/taskbox"))).toBe(false);
   });
@@ -315,7 +316,7 @@ describe("the agent accounts.agent named before", () => {
     d.paths = paths(root, { ...testBox(), agent: "old-agent" });
     mkdirSync(dirname(d.paths.accountsRecord), { recursive: true });
     writeFileSync(d.paths.accountsRecord, JSON.stringify({ made: { "old-agent": { role: "agent", uid: 480, guid: "0F0F0F0F-0000-0000-0000-000000000480" } } }));
-    expect(await outcome(d)).toContain("tailscaled has no download pinned yet");
+    expect(await outcome(d)).toContain("This release pins no tailscaled download");
     // Planned and said before the yes, and never done: the install stopped first.
     expect(said.some((l) => l.includes("It deletes old-agent"))).toBe(true);
     const touched = sys.calls.filter((c) => c.args.some((a) => a === "old-agent" || a === "/Users/old-agent") && (c.cmd === "/usr/sbin/sysadminctl" || (c.cmd === "/usr/bin/dscl" && (c.args[1] === "-create" || c.args[1] === "-delete")) || c.cmd === "/usr/bin/pkill"));

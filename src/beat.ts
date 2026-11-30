@@ -3,6 +3,7 @@
 // one with every phase it enters, and again on each turn of a wait that repeats, never from a timer,
 // so a hung await stops it. A beat past its own deadline plus the grace reads Failing for every
 // reader, after Stopped, ci away and Downloading.
+import { BUG_IF_STAYS } from "./bug.ts";
 import { serviceName } from "./names.ts";
 
 export interface Beat {
@@ -66,7 +67,7 @@ export function restartsState(loop: { selfRestartCount?: number; selfRestartSinc
   const since = loop.selfRestartSince;
   if (n < RESTARTS_TO_REPORT || since === undefined || now - since > RESTARTS_WINDOW_MS) return undefined;
   // By itself or by the guard (loopwatch.ts): the count holds both.
-  return { word: "Failing", detail: `the loop has been restarted ${n} times since ${hhmm(since)}, because it kept stopping`, next: `At the box: as ${serviceName()}, type taskbox stop, then taskbox start. Agents look at taskbox logs.` };
+  return { word: "Failing", detail: `the loop has been restarted ${n} times since ${hhmm(since)}, because it kept stopping`, next: `At the box: as ${serviceName()}, type taskbox stop, then taskbox start. ${BUG_IF_STAYS}` };
 }
 
 export const staleRestart = () => `At the box: as ${serviceName()}, type taskbox stop, then taskbox start.`;

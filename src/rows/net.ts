@@ -1,6 +1,7 @@
 // The "Network diagnostics" row: whether network capture runs, on how many bridges, with how many
 // gaps today, and that no capture holds anything but a vmnet bridge. The "Network rules" row: the
 // selftest's table of taskbox's rules beside what Softnet did (net/agree.ts). Jobs run either way.
+import { BUG_ROW } from "../bug.ts";
 import type { Check, CheckContext } from "../checks.ts";
 import type { Row } from "../core/rows.ts";
 import { readRules, rulesRow } from "../net/agree.ts";
@@ -29,7 +30,7 @@ export async function netCheck(c: CheckContext): Promise<Omit<Check, "name">> {
   if (!rec.on) return { status: "SKIP", detail: `network capture is off: ${rec.why ?? "not known why"}` };
   const outside = await captureOutsideBridges(c);
   if (outside === undefined) return { status: "SKIP", detail: "the box's processes couldn't be read, so it can't tell what network capture holds" };
-  if (outside.length) return { status: "FAIL", detail: `network capture holds ${outside.join(", ")}, which isn't a VM's bridge. Nothing to do: agents fix it` };
+  if (outside.length) return { status: "FAIL", detail: `network capture holds ${outside.join(", ")}, which isn't a VM's bridge. ${BUG_ROW}` };
   const n = rec.bridges.length;
   return { status: "OK", detail: `${n ? `capturing on ${n} bridge${n === 1 ? "" : "s"}` : "running, no VM up"}, ${rec.gapsToday} gap${rec.gapsToday === 1 ? "" : "s"} today` };
 }

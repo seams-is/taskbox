@@ -4,6 +4,7 @@
 // Remote Login off and reads that back. taskbox never sees a password. Interrupted, it is run again:
 // the install is idempotent. The Mac's host key is checked by ssh itself the first time, against a
 // known-hosts file of its own, apart from the pairings'.
+import { BUG } from "../bug.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -101,7 +102,7 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
   mkdirSync(work, { recursive: true, mode: 0o700 });
   try {
     const v = await d.verify({ statement: files[STATEMENT]!, signature: files[SIGNATURE]!, tarball: files[tarballName(tag)]!, workRoot: work, installed: null, signers, want: tag, channel: c.config.channel });
-    if (!v.ok) return stop(`Not installed: ${v.why.replace(/[^\x20-\x7e]/g, "").slice(0, 160)}.`, "Nothing to do: agents look.");
+    if (!v.ok) return stop(`Not installed: ${v.why.replace(/[^\x20-\x7e]/g, "").slice(0, 160)}.`, BUG);
     const gh = d.gh ?? ownerGh(d);
     if (!gh) return stop("box install reads the settings repo through your own GitHub session, and gh isn't on this Mac.", "Install gh with Homebrew and sign in once: gh auth login.");
     out(`settings: taskbox.json from ${settings}, through your GitHub session.`);

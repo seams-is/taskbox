@@ -1,5 +1,6 @@
 // The answers envelope, version 4, and the one schema module both sides read it with:
 // round trips, N and N-1, lines printable and capped, and failing closed.
+import { UPDATE_OR_BUG_LINE } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { checkAnswer, helloAnswer, jobsAnswer, logAnswer, statusAnswer } from "../src/answers.ts";
 import { agree, capLines, cleanLine, envelope, errorFromV3, gapError, LINES_MAX, nextOf, resultOf, versionsOf } from "../src/envelope.ts";
@@ -55,7 +56,7 @@ describe("the envelope", () => {
   });
 
   test("v3's error words become errors with a code from the closed list, a cause and who acts", () => {
-    expect(errorFromV3("state-unreadable")).toEqual({ code: "failed", message: "The box's state can't be shown to you.", fix: "Nothing to do: agents fix it.", who: "waits" });
+    expect(errorFromV3("state-unreadable")).toEqual({ code: "failed", message: "The box's state can't be shown to you.", fix: UPDATE_OR_BUG_LINE, who: "waits" });
     expect(errorFromV3("usage").code).toBe("usage");
     expect(errorFromV3("anything else").message).toBe("The box couldn't answer.");
   });
@@ -98,7 +99,7 @@ describe("versions: N and N-1", () => {
 
   test("a box's error comes back as its cause and fix", () => {
     const err = JSON.stringify(envelope({ command: "status", box: BOX, at: AT, exit: 1, lines: ["x"], error: errorFromV3("state-unreadable") }));
-    expect(readAnswer("status", err)).toEqual({ ok: false, why: "box-error", error: { code: "failed", message: "The box's state can't be shown to you.", fix: "Nothing to do: agents fix it." } });
+    expect(readAnswer("status", err)).toEqual({ ok: false, why: "box-error", error: { code: "failed", message: "The box's state can't be shown to you.", fix: UPDATE_OR_BUG_LINE } });
   });
 });
 

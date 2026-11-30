@@ -2,6 +2,7 @@
 // what the rules evaluator says Softnet does there. Any address where the two differ fails the
 // "Network rules" row and writes net.rules-disagree, so a Softnet whose rules changed meaning is
 // caught at the next selftest. The selftest's own verdict on Softnet (proof.ts) is unchanged.
+import { BUG_ROW } from "../bug.ts";
 import { renameSync, writeFileSync } from "node:fs";
 import { type Paths, readStateJson } from "../config.ts";
 import { eventLog } from "../core/events.ts";
@@ -69,7 +70,7 @@ export function rulesRow(r: RulesRecord | undefined): { status: "OK" | "FAIL" | 
   if (!r.rows) return { status: "SKIP", detail: `the selftest at ${hhmm(r.at)} reported no tries to compare` };
   if (r.disagree.length) {
     const d = r.disagree.slice(0, 3).map((x) => `${clean(x.name)} ${x.proto} ${x.port}: Softnet ${x.got === "allowed" ? "let it through" : "blocked it"}, taskbox's rules say ${x.want}`);
-    return { status: "FAIL", detail: `taskbox's rules and Softnet disagree (selftest ${hhmm(r.at)}): ${d.join("; ")}. Nothing to do: agents fix it` };
+    return { status: "FAIL", detail: `taskbox's rules and Softnet disagree (selftest ${hhmm(r.at)}): ${d.join("; ")}. ${BUG_ROW}` };
   }
   return { status: "OK", detail: `taskbox's rules and Softnet agree on ${r.rows} tries (selftest ${hhmm(r.at)})` };
 }

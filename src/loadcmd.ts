@@ -2,6 +2,7 @@
 // template. load start comes signed from the controller only (handlers/load.ts); the controller
 // then dispatches the runs (controller/load.ts). load stop at the box is the service account's. status
 // and report are anyone's, remote too, read from the copies every user may read.
+import { BUG } from "./bug.ts";
 import { readFileSync } from "node:fs";
 import { loadReportAnswer } from "./answers.ts";
 import type { CheckContext } from "./checks.ts";
@@ -184,7 +185,7 @@ export async function loadReportRun(d: OpsDeps, cfg: Config, n: number | undefin
   const now = d.sys.now();
   const jobs = readJobs(d.paths, d.serviceUid);
   if (jobs === undefined) {
-    d.say(how !== "text" ? JSON.stringify({ answers: 3, kind: "error", error: "jobs-unreadable" }) : `${d.paths.jobsFile} isn't taskbox's, so the report can't be read. Nothing to do: agents fix it.`);
+    d.say(how !== "text" ? JSON.stringify({ answers: 3, kind: "error", error: "jobs-unreadable" }) : `${d.paths.jobsFile} isn't taskbox's, so the report can't be read. ${BUG}`);
     return 1;
   }
   const st = readStateJson<{ gaveWayLog?: unknown; kindChoice?: unknown }>(d.paths.loopState) ?? {};

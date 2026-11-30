@@ -1,6 +1,7 @@
 // taskbox job list, show, logs, cancel and timings. Every job has the box's id (j_ and 8 characters),
 // tied to GitHub's job and run once GitHub names its runner (hooks/identity.ts). Every command takes
 // either id, or the VM's name.
+import { BUG, UPDATE_OR_BUG } from "../bug.ts";
 import { overSsh } from "../cmdkit.ts";
 import { type BoxCtx, type CommandSpec, duration, type ErrorBody, type Outcome } from "../command.ts";
 import { JOB_REF, JOB_STATES, type JobFilter, type JobView, RESULT_WORDS } from "../jobs.ts";
@@ -13,7 +14,7 @@ export const LOG_WAIT_MS = 160_000;
 export const CANCELLED_BY = "job cancel, at the box";
 
 const err = (code: ErrorBody["code"], message: string, fix: string | null, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix, who });
-const UNREADABLE = "jobs.jsonl isn't the service account's alone, so no job is shown. Nothing to do: agents fix it.";
+const UNREADABLE = `jobs.jsonl isn't the service account's alone, so no job is shown. ${BUG}`;
 
 async function load(c: BoxCtx): Promise<{ all: JobView[]; repo: string } | undefined> {
   const { allJobs } = await import("../jobs.ts");
@@ -366,7 +367,7 @@ async function timings(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, 
   const all = readJobs(p, c.cu);
   if (all === undefined) {
     if (json) return { v3: { answers: 3, kind: "error", error: "jobs-unreadable" }, exit: 1 };
-    c.say(`${p.jobsFile} isn't taskbox's, so it isn't shown. Nothing to do: agents fix it.`);
+    c.say(`${p.jobsFile} isn't taskbox's, so it isn't shown. ${BUG}`);
     return { exit: 1 };
   }
   let cfg: ReturnType<typeof loadConfig>;
@@ -374,7 +375,7 @@ async function timings(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, 
     cfg = loadConfig(p.app, p.boxSettings);
   } catch {
     if (json) return { v3: { answers: 3, kind: "error", error: "unreadable" }, exit: 1 };
-    c.say("taskbox.json can't be read, so the timings can't be shown. Nothing to do: agents fix it.");
+    c.say(`taskbox.json can't be read, so the timings can't be shown. ${UPDATE_OR_BUG}`);
     return { exit: 1 };
   }
   // v2.6.0: the test repo's jobs and its VMs' give-ways are the load report's, never the box's timings.

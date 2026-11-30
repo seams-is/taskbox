@@ -3,6 +3,7 @@
 // not shared in, and Online; and the map's ed25519 host key is the one stored at pairing. Then it
 // runs hello with the stored key only and checks role box, the answers' version and the install
 // ID. A mismatch stops the command and names the cause; only a person re-pairing at a terminal changes it.
+import { BUG, SAME_RELEASE_BUG } from "../bug.ts";
 import { type Config, type ConfigRead, findBox, type Home, knownHostsFor, type Paired, readConfig, writeKnownHosts } from "./home.ts";
 import type { Runner } from "./run.ts";
 import type { Signer } from "./signer.ts";
@@ -79,7 +80,7 @@ export function sshStop(name: string, why: SshFailure, limitMs: number): Stop {
     case "timeout":
       return { stop: `${name} didn't answer within ${Math.round(limitMs / 1000)} s.`, next: "Try again. If it keeps happening, look at the box's screen." };
     case "too-big":
-      return { stop: `${name} sent more than taskbox reads, so the command stopped.`, next: "Nothing to do: agents look at the box." };
+      return { stop: `${name} sent more than taskbox reads, so the command stopped.`, next: BUG };
     default:
       return { stop: `ssh to ${name} failed.`, next: "Type taskbox check." };
   }
@@ -125,9 +126,9 @@ async function read<K extends Kind>(d: Deps, t: Target, name: string, kind: K, l
   if (a.why === "version") return versionStop(name, a.theirs);
   if (a.why === "box-error") {
     if (a.error.code === "usage" && kind === "hello") return { usage: true };
-    return { stop: `${name} says: ${a.error.message}${a.error.fix ? ` The box's own words for the fix: ${a.error.fix}` : ""}`, next: NEXT_FOR[a.error.code] ?? "Nothing to do: agents fix it on the box." };
+    return { stop: `${name} says: ${a.error.message}${a.error.fix ? ` The box's own words for the fix: ${a.error.fix}` : ""}`, next: NEXT_FOR[a.error.code] ?? (a.error.fix ? "Follow the box's own words for the fix, above." : BUG) };
   }
-  return { stop: `${name}'s answer to ${kind} doesn't match what taskbox reads (${a.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." };
+  return { stop: `${name}'s answer to ${kind} doesn't match what taskbox reads (${a.detail}), so the command stopped.`, next: SAME_RELEASE_BUG };
 }
 
 // One of the box's answers, read against the schema. Anything that doesn't match stops the command.

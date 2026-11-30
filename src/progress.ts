@@ -1,6 +1,7 @@
 // The image download, as the owner sees it. The loop records Tart's own percent in a file; check
 // and `taskbox status -w` read it. The box's line is fast, so a download that stops starts again
 // from the beginning: no speed, stall or resume reading.
+import { BUG_IF_STAYS } from "./bug.ts";
 import { serviceName } from "./names.ts";
 import { renameSync, writeFileSync } from "node:fs";
 import { readStateJson } from "./config.ts";
@@ -19,7 +20,7 @@ export interface PullState {
   error?: string;
 }
 
-// After this many stops in a row the state is Failing: agents fix it.
+// After this many stops in a row the state is Failing, and the line asks for a bug report.
 export const FAILURES_TO_REPORT = 3;
 
 // Control characters (C0, DEL, C1) are dropped from anything shown, so job names and Tart's
@@ -143,7 +144,7 @@ export function pullLine(s: PullState | undefined, _now: number, loopRunning?: b
   const pct = s.percent ?? 0;
   const done = s.totalGB !== undefined ? `${gb((s.totalGB * pct) / 100)} of ${gb(s.totalGB)} GB (${pct}%)` : `${pct}%`;
   if (s.state === "failed") {
-    const tell = s.failures >= FAILURES_TO_REPORT ? ` It has stopped ${s.failures} times in a row: agents fix it.` : "";
+    const tell = s.failures >= FAILURES_TO_REPORT ? ` It has stopped ${s.failures} times in a row. ${BUG_IF_STAYS}` : "";
     return `The download of ${s.image} stopped at ${done}: ${s.error ?? "no message"}. It starts again within a minute.${tell}`;
   }
   if (loopRunning === false && stoppedAt !== undefined) return `Stopped at ${done}: you stopped the box. Type taskbox start and the download starts again.`;

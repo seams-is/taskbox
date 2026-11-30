@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { BUG_IF_STAYS } from "../src/bug.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,10 +50,10 @@ describe("what the owner reads", () => {
     expect(pullLine(readPull(file), 1000, false)).toBe("Stopped at 1.2 of 3.1 GB (40%): the loop isn't running. Log out and log in as the service account, and the download starts again.");
   });
 
-  test("three stops in a row say agents fix it; a stop for an update isn't counted", () => {
+  test("three stops in a row ask for a bug report; a stop for an update isn't counted", () => {
     const file = join(dir(), "pull.json");
     for (let i = 0; i < 3; i++) new PullRecorder(file, "x", () => i).finish(false, "unauthorized");
-    expect(pullLine(readPull(file), 10)).toContain("It has stopped 3 times in a row: agents fix it");
+    expect(pullLine(readPull(file), 10)).toContain(`It has stopped 3 times in a row. ${BUG_IF_STAYS}`);
     const other = join(dir(), "pull.json");
     new PullRecorder(other, "x", () => 0).finish(false, "an update was installed", false);
     expect(readPull(other)!.failures).toBe(0);

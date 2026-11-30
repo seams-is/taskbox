@@ -9,7 +9,8 @@ import type { Config } from "../src/config.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { Slots, whyWait, writeLoopState } from "../src/loop.ts";
 import { writeProof } from "../src/proof.ts";
-import { AGENTS_FIX, computeState, headline, HOLD_NEXT } from "../src/state.ts";
+import { BUG } from "../src/bug.ts";
+import { computeState, headline, HOLD_NEXT } from "../src/state.ts";
 import { screen } from "../src/watch.ts";
 import { stateHold, workspacesNow } from "../src/workspace/hold.ts";
 import { end, ended, FRESH_MS, pause, resume, type WsState } from "../src/workspace/model.ts";
@@ -201,7 +202,7 @@ describe("the watchers' lines", () => {
 
   test("a bad or stale state reads as the box's problem, with its fix, never Nothing to do", () => {
     const bad = computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "bad", heldFor: "CI is paused: the workspaces state can't be read (the state isn't root's)", slot: "waiting" }) });
-    expect([bad.word, bad.next, bad.notify]).toEqual(["Failing", AGENTS_FIX, true]);
+    expect([bad.word, bad.next, bad.notify]).toEqual(["Failing", BUG, true]);
     const stale = computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "stale", heldFor: STALE_TEXT, slot: "waiting", waitingFor: STALE_TEXT }) });
     expect([stale.word, headline(stale), stale.next, stale.notify]).toEqual(["Failing", `Failing. The guard hasn't made a pass for 3 minutes, so the workspaces state is stale and no workspace opens.`, "Restart the Mac if it stays so.", true]);
   });

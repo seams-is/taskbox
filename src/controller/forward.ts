@@ -1,6 +1,7 @@
 // Every box command on the controller: parsed by the box's own registry, sent over ssh as the
 // pairing's agent account with --json in the version hello agreed, and read by the shared schema.
 // Text prints the envelope's lines; --json prints a rebuilt envelope in ASCII.
+import { SAME_RELEASE_BUG } from "../bug.ts";
 import { type CommandSpec, EXIT, type Parsed, parse } from "../command.ts";
 import { POLL_MS, POLLS } from "../core/asker.ts";
 import { cleanLine, type Envelope, envelope, resultOf } from "../envelope.ts";
@@ -252,7 +253,7 @@ async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): P
   }
   if (!r.ok) return { ...sshStop(c.box.name, r.why, limitMs), ...(r.why === "timeout" ? { timedOut: true } : {}) };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
-  return e.ok ? e.envelopes : { stop: `${c.box.name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." };
+  return e.ok ? e.envelopes : { stop: `${c.box.name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG };
 }
 
 // The owner's command, signed: the box's nonce for the handler's subject, the statement the box's own
@@ -380,7 +381,7 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
   // The agent's own verbs answer in their own shape: their lines, cleaned, and the box's exit.
   if (a.spec.raw) return { box: c.box, raw: r.stdout.split("\n").filter((l) => l !== "").slice(0, 1000).map(cleanLine), exit: r.code };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
-  if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." }, exit: EXIT.failed };
+  if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG }, exit: EXIT.failed };
   // The owner's own Whole: Screen Sharing over Tailscale, to the account the box names.
   const last = e.envelopes.at(-1)!;
   const r0 = last.result as Record<string, unknown> | undefined;
