@@ -36,14 +36,15 @@ job show | --net --watch --json
 job logs | --follow --tail --json
 job cancel | --yes --json
 job timings | --kind --json
-workspace request | --as --size --why --json
+workspace request | --as --size --why --screen --json
 workspace list | --state --watch --json
 workspace status | --watch --json
 workspace wait | --for --timeout --json
 workspace connect | --screen
+workspace screen | --double --json
 workspace progress | --step --can-pause --busy --saved --downsized --json
 workspace end | --force --json
-workspace approve | --size --json
+workspace approve | --size --screen --json
 workspace deny | --reason --json
 workspace pause | --to --now --yes --json
 workspace resume | --json

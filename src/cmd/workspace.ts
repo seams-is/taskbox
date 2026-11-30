@@ -6,6 +6,7 @@ import { EXIT } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
 import { CLAIM, FINGERPRINT, PROOF, REQUEST_PROOF } from "../workspace/claim.ts";
 import { AGENT, cleanWords, isSize, isState, NAME, PERSON } from "../workspace/model.ts";
+import { parseAct } from "../workspace/screenact.ts";
 import { parseWindow, RULE_ID } from "../workspace/standing.ts";
 
 const ID = (v: string) => NAME.test(v);
@@ -22,7 +23,7 @@ const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
 export const commands: CommandSpec[] = [
   {
     path: ["workspace", "request"],
-    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why. Your own Whole, signed: --size whole --why, no --as.",
+    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why; --screen asks for a desktop session too. Your own Whole, signed: --size whole --why, no --as.",
     who: ["agent", "owner"],
     flags: ["json", "signed"],
     // An agent's runs unsigned; the owner's own Whole only signed (handlers/workspace.ts ownRequest).
@@ -37,10 +38,14 @@ export const commands: CommandSpec[] = [
       { name: "--proof", value: "PROOF", check: (v) => REQUEST_PROOF.test(v) },
       // The owner's own Whole: the person account it runs in, when the box has more than one.
       { name: "--user", value: "ACCOUNT", check: (v) => PERSON.test(v) },
+      // A screen: a desktop session as its pool account, which only an approver's signed approve gives.
+      { name: "--screen" },
     ],
     check: (p) =>
       p.opts.why === undefined
         ? "workspace request needs --why TEXT"
+        : p.opts.as === undefined && p.opts.screen !== undefined
+          ? "--screen is for an agent's request, with --as"
         : p.opts.as === undefined
           ? p.opts.size !== "whole" || p.opts.claim !== undefined || p.opts.proof !== undefined
             ? "workspace request needs --as AGENT; the owner's own request, signed, is --size whole with no --as"
@@ -83,7 +88,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "connect"],
-    summary: "The account a ready workspace runs as; the controller opens the shell there, or with --screen, Screen Sharing to your own Whole.",
+    summary: "The account a ready workspace runs as; the controller opens the shell there. With --screen: Screen Sharing to your own Whole, or a screen password for a coding tool's workspace.",
     who: ["agent", "owner"],
     flags: ["json"],
     args: { name: "ID", min: 1, max: 1, check: ID },
@@ -91,6 +96,22 @@ export const commands: CommandSpec[] = [
     options: [{ name: "--proof", value: "PROOF", check: (v) => PROOF.test(v) }, { name: "--screen" }],
     shell: true,
     run: run("connectRun"),
+  },
+  {
+    path: ["workspace", "screen"],
+    summary: "Drives a workspace's screen from the controller, by Screen Sharing as its account: shot saves a frame; move X Y; click X Y (--double); type TEXT; key COMBO.",
+    who: ["agent"],
+    flags: ["json"],
+    args: { name: "ID ACTION [ARG...]", min: 2, max: 4 },
+    options: [{ name: "--double" }],
+    check: (p) => (!ID(p.args[0] ?? "") ? "the first word is the workspace's id, such as nova-3" : (parseAct(p.args.slice(1), p.opts.double === true) as { why?: string }).why),
+    shell: true,
+    // The controller runs it (controller/screenshare.ts); the box has no screen to send.
+    run: async (c: BoxCtx): Promise<Outcome> => {
+      const line = "taskbox workspace screen runs on the controller, which reaches the box's Screen Sharing over Tailscale.";
+      c.say(line);
+      return { exit: EXIT.usage, error: { code: "usage", message: line, fix: null, who: null } };
+    },
   },
   {
     path: ["workspace", "progress"],
@@ -125,11 +146,12 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "approve"],
-    summary: "Approves a request, at the size asked or a smaller one. Signed from the controller.",
+    summary: "Approves a request, at the size asked or a smaller one, and with --screen the screen it asked for. Signed from the controller.",
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--size", value: "SIZE", check: isSize }],
+    // --screen: the desktop session the request asked for. Left out, it gets none.
+    options: [{ name: "--size", value: "SIZE", check: isSize }, { name: "--screen" }],
     shell: true,
     run: signedOnly("approve"),
   },

@@ -4,12 +4,14 @@
 // the guard's handlers (handlers/workspace.ts) apply both. Nothing here writes root's state.
 import type { BoxCtx, ErrorBody, Outcome } from "../command.ts";
 import { duration, EXIT } from "../command.ts";
+import { dirname } from "node:path";
 import { loadConfig } from "../config.ts";
 import { ask, askDeps, nonceOf } from "../core/asker.ts";
 import { onInterrupt, type Interrupt } from "../opcmd.ts";
 import { CLAIMS_SUBJECT, type ClaimAction, claimFor, nextProof, proofWord, signRequest } from "./claim.ts";
 import { boxHold } from "./flows.ts";
-import { agentOf, type Do, doFor, find, isFinal, type Workspace, type WsState } from "./model.ts";
+import { agentOf, type Do, doFor, find, isFinal, screenOpen, type Workspace, type WsState } from "./model.ts";
+import { keysDir, readKey } from "./screenkey.ts";
 import { ruleLines } from "./standing.ts";
 import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
@@ -107,7 +109,7 @@ export async function requestRun(c: BoxCtx): Promise<Outcome> {
   for (let i = 0; i < 2; i++) {
     const cp = await claimAndProof(c, agent, size);
     if ("why" in cp) return failed(c, cp.why, "denied");
-    r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp });
+    r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp, ...(c.opts.screen === true ? { screen: true } : {}) });
     if (r.ok || typeof c.opts.proof === "string" || (r.out as { error?: ErrorBody }).error?.code !== "stale-state") break;
   }
   if (!r) return failed(c, "The request wasn't sent.");
@@ -270,13 +272,20 @@ export async function connectRun(c: BoxCtx): Promise<Outcome> {
     c.say(`${id} runs in ${w.user}, at the box's screen. From the controller, --screen opens Screen Sharing there; it asks ${w.user}'s password unless the controller's keychain holds it.`);
     return { exit: EXIT.ok, result: { id, account: w.user, state: w.state, size: w.size, screen: true } };
   }
-  if (c.opts.screen === true) return failed(c, `${id} runs in a pool account, which has no screen: taskbox workspace connect ${id} opens a shell.`, "usage");
+  // An agent's screen: only once an approver gave one, while it is ready or saving.
+  if (c.opts.screen === true && !screenOpen(w)) return failed(c, w.screen === "asked" || w.screen === "granted" ? `${id} has no screen open now: it needs an approver's approve --screen, and to be ready or saving.` : `${id} has no screen: its request didn't ask for one. taskbox workspace connect ${id} opens a shell.`, "denied");
   // The gate opens only after a proof by the workspace's claim key.
   if (!w.claim) return failed(c, `${id} isn't bound to an agent's claim key, so nobody connects to it this way.`, "denied");
   const proof = proofHere(c, "connect", id);
   if (!proof) return failed(c, `${id} is bound to its agent's claim key, and none is kept here. Connect from where the request was made.`, "denied");
-  const sent = await send(c, "workspace-connect", { name: id, agent: agentOf(id), proof });
+  const sent = await send(c, "workspace-connect", { name: id, agent: agentOf(id), proof, ...(c.opts.screen === true ? { screen: true } : {}) });
   if (!sent.ok) return sent.out;
+  if (c.opts.screen === true) {
+    const key = readKey(keysDir(dirname(c.own.workspaces)), sent.id, c.uid);
+    if (!key) return failed(c, `${id}'s screen password couldn't be read on the box. Connect again.`);
+    c.say(sent.said);
+    return { exit: EXIT.ok, result: { id, account: w.user, state: w.state, size: w.size, screen: true, password: key } };
+  }
   c.say(`${id} runs as ${w.user}. From the controller, taskbox workspace connect ${id} opens a shell there over Tailscale SSH.`);
   return { exit: EXIT.ok, result: { id, account: w.user, state: w.state } };
 }

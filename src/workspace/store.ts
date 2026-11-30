@@ -90,6 +90,7 @@ const FLOW_FIELDS: [string, (v: unknown) => boolean][] = [
   ["rule", (v) => str(v, RULE_ID)],
   ["reach", (v) => isObj(v) && time(v.at)],
   ["own", (v) => v === true],
+  ["screen", (v) => v === "asked" || v === "granted"],
   ["usage", (v) => isObj(v) && count(v.memoryMB, 64 * 1024 * 1024) && typeof v.cpu === "number" && Number.isFinite(v.cpu) && v.cpu >= 0 && v.cpu <= 4096 && time(v.at)],
 ];
 function flowsProblem(w: Record<string, unknown>): string | undefined {

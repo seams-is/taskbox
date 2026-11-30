@@ -13,6 +13,8 @@
 // 4. below the free-disk floor: the pool's processes are killed first, then the pause;
 // 5. the fence: the pf anchor, and every pool account whose workspace isn't open stopped: its
 //    launchd domains booted out, kill -9 -1 as the account, pkill rounds after, then its crontab.
+//    Then screens: every pool account without a live grant has no password and is off Screen
+//    Sharing's list (screenkey.ts), so its desktop session can't be opened again;
 //    VMs of any pool account are killed at any time;
 // 6. the time rules (expiry, quiet, saves), accounts for approved workspaces, and starts within the
 //    sizes and the VM budget;
@@ -30,6 +32,7 @@ import type { EventLog } from "../core/events.ts";
 import { begin, end as endOp, listOps, type Op, toPhase, writeOp } from "../core/ops.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { heldSlotsEmpty } from "../held.ts";
+import { keepScreens } from "./screenkey.ts";
 import { readOwnedJson } from "../loopwatch.ts";
 import { readLogicalCpus, readMemory } from "../memory.ts";
 import { opType } from "../optypes/index.ts";
@@ -356,8 +359,15 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   // 2. Nothing may be open: every pool account stopped and the fence kept. With no boot stamp or with
   // workspaces off, what was open or waiting is paused by the box, so an old approval never comes
   // back by itself. A state the guard can't read is never written over.
+  // Screens: every pool account without a grant has no password and is off Screen Sharing's list.
+  const screens = async (st: WsState | undefined) => {
+    const k = await keepScreens(sys, st, pool.list.map((a) => a.name));
+    r.did.push(...k.did);
+    r.problems.push(...k.failed);
+  };
   if (!boot || fm.stopPool || !on.on) {
     await closeAll();
+    await screens(undefined);
     const f = await keepAnchor(sys, uids, on.on);
     if (!f.ok) r.problems.push(f.why);
     if (!boot) r.problems.push("the boot stamp can't be read, so every workspace stays closed");
@@ -418,6 +428,8 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
         await killVMs(sys, a.uid);
       }
     }
+    // An account whose fence isn't kept gets no screen either.
+    await screens(holds ? s : undefined);
   }
 
   // 6. The time rules, accounts and starts. The budget is read only when something may start.
@@ -596,5 +608,8 @@ export async function fencePass(d: WsDeps, mem: WsMemory): Promise<PassReport> {
     if (open) await killVMs(d.sys, a.uid);
     else await closeAccount(d, mem, a, r);
   }
+  const k = await keepScreens(d.sys, on.on && f.ok && read.kind === "ok" ? read.state : undefined, pool.list.map((a) => a.name));
+  r.did.push(...k.did);
+  r.problems.push(...k.failed);
   return r;
 }
