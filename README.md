@@ -29,3 +29,7 @@ Type `taskbox help` for every command. Add `--help` to a command for its flags. 
 ## Licences
 
 MIT ([LICENSE](LICENSE)). Tart, Softnet and Tailscale have their own licences ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). taskbox never bundles Tart.
+
+## Contributing
+
+A comment in `src/` says why, never what. Keep only a security invariant, a non-obvious reason, an upstream or OS behaviour, or a format the code parses. No history: no version numbers, "was", "used to", "renamed", "earlier". No narration, step numbers or restated names. A file header is at most 3 lines, and a comment over 3 lines needs a reason to be that long.
