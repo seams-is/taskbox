@@ -1,33 +1,23 @@
-// migrate-v3's journal, in root's state: /opt/taskbox-state/migrate-v3.json, root's, 0644, so the
-// loop's gate and taskbox status read it too. Each step is written done once it has run, so a crash or
-// a restart part way runs the steps not yet done, and only those. Every step is idempotent, so a step
-// whose effect landed before its line was written runs again harmlessly.
+// The move's journal in root's state, 0644 so the loop's gate and taskbox status read it. Every step is idempotent, so one whose effect landed before its line was written runs again harmlessly.
 import { join } from "node:path";
 import { isObj, plain, readOwnedJson, time, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
 
-// The steps, in order. Take-over steps and the migration's own (1 to 8) are one list:
-// - loop: take-over 1, the loop is running under launchd;
-// - read, keys: migration steps 1 and 2, which only read and copy;
-// - v2-jobs: take-over 3, v2.6.1's running jobs end by themselves, with the rollback clock paused;
-// - v3-loop: take-over 4, the loop launchd runs is v3's, gated;
-// - settings, tools, accounts, daemons, events, tidy: migration steps 3 to 8; tidy lifts the gate;
-// - proof: proving, then v2.6.1's watch ends.
 export const STEPS = ["loop", "read", "keys", "v2-jobs", "v3-loop", "settings", "tools", "accounts", "daemons", "events", "tidy", "proof"] as const;
 export type Step = (typeof STEPS)[number];
 
 export interface Journal {
   v: 1;
-  tag: string; // the release moved to, from the watch file
-  to: string; // its install folder
-  back: string; // v2.6.1's install folder
+  tag: string;
+  to: string;
+  back: string;
   startedAt: number;
-  done: Partial<Record<Step, number>>; // when each step ended
-  project?: string; // v2.6.1's project, for the loop's gate (step 1)
-  lifted?: true; // the loop's gate is lifted (step 8)
-  v2Jobs?: { seen: number; since?: number; endedAt?: number }; // take-over 3's count
-  notes?: string[]; // what a step left for a person: each a needs-you line
-  tries?: { step: Step; n: number; why: string }; // the step that keeps failing
-  failed?: string; // why the move gave up, and the box goes back
+  done: Partial<Record<Step, number>>;
+  project?: string;
+  lifted?: true;
+  v2Jobs?: { seen: number; since?: number; endedAt?: number };
+  notes?: string[];
+  tries?: { step: Step; n: number; why: string };
+  failed?: string;
 }
 
 export const JOURNAL_MAX = 64 * 1024;

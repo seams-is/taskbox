@@ -1,9 +1,4 @@
-// The box's MigrateEnv (migrate/run.ts): every effect migrate-v3 has, run as root in its op's child
-// (migrate/child.ts). Each step keeps to the op child's rules (core/child.ts): fixed programs, values
-// from the box's own files only, no git, nothing left running but launchd's own daemons. Each step is
-// idempotent: it reads what is there and makes only what isn't.
-// What v2.6.1 left is only read: its install, its taskbox.json, its key files and its plists stay as
-// they are, so v2.6.1's own undo finds them (the design's table of what a rollback finds).
+// The box's MigrateEnv: every effect of the move, run as root under the op child's rules (core/child.ts), values from the box's own files only. Each step is idempotent and the old release's files are only read.
 import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { GATE_SHELL, REMOTE_SHELL, type Config, LAUNCHCTL_MS, type Paths, readStateJson } from "../config.ts";
@@ -44,22 +39,19 @@ export interface MigrateBoxDeps {
   chown?: (path: string, uid: number, gid: number) => void;
   report(r: Report): void;
   log(line: string): void;
-  clock(): number; // monotonic ms, for the proof's waits
+  clock(): number;
 }
 
-const SETTLE_MS = 2 * 60_000; // how long step 3 waits for the settings op's first read
-const KEEPER_MS = 60_000; // how long step 2 waits for the keeper's first beat
+const SETTLE_MS = 2 * 60_000;
+const KEEPER_MS = 60_000;
 const LOCK_POLL_MS = 5_000;
 const LOCK_WAIT_MS = 10 * 60_000;
 
-// launchctl print's pid for a label in a domain, or undefined when nothing runs under it.
 async function pidOf(sys: Pick<Sys, "run">, target: string): Promise<number | undefined> {
   const r = await sys.run("/bin/launchctl", ["print", target], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
   return r.code === 0 ? runningPid(r.stdout) : undefined;
 }
 
-// A LaunchDaemon from the install's own tree, its plist written as the install writes it, and loaded
-// when launchd doesn't hold it. Throws when launchd won't take it.
 async function placeDaemon(d: MigrateBoxDeps, label: string, plist: string): Promise<void> {
   const { writeOwnedText } = await import("../core/rootfile.ts");
   const text = readFileSync(join(d.p.app, "launchd", `${label}.plist`), "utf8");
@@ -104,12 +96,10 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
     return r.value;
   };
   const serviceUid = () => uidOf(d.sys, d.p.service);
-  let liftedAt: number | undefined; // the proof's start, on d.clock()
+  let liftedAt: number | undefined;
   let liftedWall = 0;
   let before: Record<string, string> | undefined;
 
-  // The watch file, written under the update lock as v2.6.1's watcher reads it there. A busy lock
-  // leaves it for the next pass.
   const setDeadline = async (deadline: number): Promise<void> => {
     await withUpdateLock(d.p, () => d.sys.now(), () => undefined, async () => {
       const w = readRollbackWatch(d.p);
@@ -118,8 +108,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
   };
 
   // The update lock, around a step that moves files or launchd jobs, never across a wait on a person.
-  // A busy lock (v2.6.1 holds it for the seconds after this guard starts) waits and tries again; a
-  // stale one is taken over as v2.6.1 does (layout.ts).
   const locked = (f: () => Promise<string | undefined>) => async (): Promise<string | undefined> => {
     for (let waited = 0; ; waited += LOCK_POLL_MS) {
       const busy = Symbol("busy");
@@ -131,15 +119,12 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
   };
 
   const steps: MigrateEnv["steps"] = {
-    // Take-over 1: launchd runs the loop. A box drained or stopped before the hop had none: its plist,
-    // which hop() wrote, is loaded, and that loop is v3's, gated.
     loop: locked(async () => {
       const uid = await serviceUid();
       if (uid === undefined) throw new Error(`the service account ${d.p.service} isn't on this Mac`);
       const why = await launchLoop({ sys: d.sys, paths: d.p, uid });
       return why ? `needs-you: the loop didn't start (${why}); it starts at ${d.p.service}'s next login` : undefined;
     }),
-    // Step 1: v2.6.1's own settings, read once and kept, converted; the service in use recorded.
     async read() {
       const j = journal();
       const doc = readKeptV2(d.p.app);
@@ -155,8 +140,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       }
       return undefined;
     },
-    // Step 2: the key keeper. Its account and folders, each App's key copied in once it proves with
-    // GET /app, box.json naming the Apps, then its LaunchDaemon. v2.6.1's key files stay where they are.
     keys: locked(async () => {
       const made = await placeSystem(accountDeps(d), BROKER_ACCOUNT, d.p.accountsRecord);
       if (typeof made === "string") throw new Error(made);
@@ -188,16 +171,12 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       if (s.type === "github-actions") set.sources = [sourceSettings(s.appId, await take("source", s.appId, [d.p.actionsKey, join(d.p.actionsKeyDir, `actions-${s.appId}.pem`)]), wantsOf(d.cfg))];
       writeBoxKeys({ boxFile: d.p.boxSettings, rootUid: root, ...(d.chown ? { chown: d.chown } : {}) }, set);
       await placeDaemon(d, BROKER_LABEL, watchPaths(d.p).brokerPlist);
-      // Its first beat, so the loop finds it once the gate lifts.
       for (let waited = 0; waited < KEEPER_MS; waited += 2000) {
         if (readBeat(watchPaths(d.p).brokerBeat, made)) return undefined;
         await d.sys.sleep(2000);
       }
       throw new Error("the GitHub key keeper didn't beat within a minute of its start");
     }),
-    // Step 3: the settings repo, found and read by the settings op (settings/op.ts), now that the
-    // keeper holds the runner App. Its first commit waits for confirm at the box. Without one, v3
-    // runs on v2.6.1's settings, converted. Either way the move goes on.
     async settings() {
       const f = settingsFiles(d.state.dir);
       await updateState(f, { rootUid: root, ...(d.chown ? { chown: d.chown } : {}) }, (s) => ({ state: { ...s, readNow: true }, out: undefined }));
@@ -211,8 +190,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       }
       return "needs-you: the settings repo wasn't read yet: taskbox settings repo ORG/REPO names it";
     },
-    // Step 4: the tools v3 runs on are v2.6.1's copies, each checked against v3's pins; the bin/ links
-    // must resolve into this install's app. A pin that differs is fetched; Tailscale's is said.
     async tools() {
       const mine = linkTarget(d.p.opt);
       for (const name of ["taskbox", "taskbox-shell"]) {
@@ -229,7 +206,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const v3 = pins(join(d.p.app, "versions.json"));
       const v2 = pins(join(keptAppOf(d.p.app), "versions.json"));
       if (!v3 || !v2) return "needs-you: the tool pins couldn't be compared; taskbox update brings v3's own";
-      // Each tool whose pin differs is fetched and moved in (migrate/tools.ts), under the update lock.
       const off = toolsDiffer(v2, v3);
       for (const name of FETCHED) {
         if (!off.includes(name)) continue;
@@ -239,8 +215,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const left = off.filter((n) => !(FETCHED as readonly string[]).includes(n));
       return left.length ? `needs-you: ${left.join(", ")} differ${left.length === 1 ? "s" : ""} from v3's pin: taskbox update brings ${left.length === 1 ? "it" : "them"}` : undefined;
     },
-    // Step 5: the pool accounts and _taskboxgh, as an install makes them, non-interactive. People are
-    // an install's, with a password typed at the prompt, so none is made here.
+    // The pool accounts and _taskboxgh, non-interactive. People need a password typed at the prompt, so none is made here.
     async accounts() {
       const a = d.cfg.accounts;
       const plan = await planAccountsStep(d.sys, d.p, { ...(a.agent !== undefined ? { agent: a.agent } : {}), people: [] }, poolOf(a, undefined), undefined, REMOTE_SHELL, root);
@@ -248,19 +223,15 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       if (done.stop) throw new Error(done.stop);
       return plan.lines.find((l) => /leaves it alone/.test(l)) ? `needs-you: ${plan.lines.find((l) => /leaves it alone/.test(l))!}`.slice(0, 240) : undefined;
     },
-    // Step 6: guardwatch.
     daemons: locked(async () => {
       await placeDaemon(d, GUARDWATCH_LABEL, watchPaths(d.p).plist);
       return undefined;
     }),
-    // Step 7: the event log, with the move's own record so far.
     async events() {
       const j = journal();
       events.write({ type: "takeover.migrated", actor: "taskbox", subject: "box", op: d.op, text: `The box's settings, accounts, keys and daemons moved to ${j.tag}.`.slice(0, 240), data: { tag: j.tag, v2Jobs: j.v2Jobs?.seen ?? 0 } });
       return undefined;
     },
-    // Step 8: services under v2's earlier label prefix go, and what a feature taskbox no longer has
-    // left (retired.ts). run.ts lifts the gate once this is done.
     async tidy() {
       const prefix = d.cfg.previousLabelPrefix;
       if (prefix) await locked(async () => (await retirePrevious({ sys: d.sys, paths: d.p, say: (l) => d.log(l) }, prefix), undefined))();
@@ -269,7 +240,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       return undefined;
     },
     "v3-loop": async () => {
-      // Take-over 4: launchd's loop is v3's, gated: its pid is the one loop-start.json names.
       const uid = await serviceUid();
       if (uid === undefined) throw new Error(`the service account ${d.p.service} isn't on this Mac`);
       for (let waited = 0; waited < 120_000; waited += 2000) {
@@ -340,7 +310,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
         const t = since.find(isTestJob);
         const all = need.every((b) => beats[b]);
         const watch = readRollbackWatch(d.p);
-        // A paused box starts no job VM: the selftest and the test job are waived (update/prove.ts).
         const ctl = readControl(d.state.control, root);
         const paused = ctl.kind === "ok" && ctl.value.availability !== "active" ? `the box is ${ctl.value.availability === "draining" && ctl.value.stop ? "stopping" : ctl.value.availability}` : undefined;
         const p = judge({
@@ -371,7 +340,6 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
   };
 }
 
-// The update package's env deps, for the helpers the proof shares with it.
 const boxDeps = (d: MigrateBoxDeps) => ({ sys: d.sys, p: d.p, cfg: d.cfg, state: d.state, op: d.op, type: "update" as const, actor: "migrate-v3", report: d.report, log: d.log, ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) });
 
 export function readLoopStart(p: Pick<Paths, "serviceHome">, serviceUid: number): LoopStart | undefined {
@@ -379,8 +347,6 @@ export function readLoopStart(p: Pick<Paths, "serviceHome">, serviceUid: number)
   return r.kind === "ok" ? r.value : undefined;
 }
 
-// The tools whose pins differ between v2.6.1's versions.json and v3's: version and archive hash, and
-// for tailscale the binaries' own hashes (its archive is rebuilt per repo, the binaries are the same).
 export function toolsDiffer(v2: Record<string, { version?: string; sha256?: string; files?: Record<string, string> }>, v3: Record<string, { version?: string; sha256?: string; files?: Record<string, string> }>): string[] {
   const out: string[] = [];
   for (const name of ["bun", "tart", "softnet", "tailscale"]) {

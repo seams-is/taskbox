@@ -1,19 +1,5 @@
-// migrate-v3, as its child runs it, over a MigrateEnv: every effect on the box is the env's, so the
-// order, the journal, the rollback clock and what a failure does are all here, and tested with a
-// fake env (test/migrate.test.ts).
-//
-// The steps run in the journal's order (journal.ts), each written done once it has run, so a crash
-// or a restart of the box part way resumes at the first step not done. Nothing here asks a person:
-// a step that needs one leaves a note, shown as needs-you, and the move goes on.
-//
-// The rollback clock: v2.6.1 placed its watcher with a deadline 70 minutes after the swap. While
-// a v2 job runs, the clock is paused: the deadline is written as now plus 70 minutes, never past
-// placedAt plus 3 hours. From the moment no v2 job runs it stops moving, and the rest of the move and
-// the proof share what is left.
-//
-// A step that keeps failing, or a proof that fails, gives up: the watch's deadline is written as now,
-// and v2.6.1's own watcher takes the box back with v2.6.1's own undo within a minute. v3 never moves
-// the links itself here.
+// The move as its child runs it over a MigrateEnv (test/migrate.test.ts): steps run in the journal's order and resume after a crash.
+// Rollback clock: the old watcher's deadline is paused while an old job runs; a failing step or proof sets it to now so the old watcher takes the box back.
 import type { Report } from "../core/child.ts";
 import type { Json } from "../core/statement.ts";
 import { addNote, finished, type Journal, nextStep, type Step } from "./journal.ts";
@@ -21,13 +7,12 @@ import { hhmm } from "../clock.ts";
 
 export const MIGRATE_PHASES = ["taking-over", "reading", "waiting-v2", "migrating", "proving", "proved"];
 const PHASE: Record<Step, string> = { loop: "taking-over", read: "reading", keys: "reading", "v2-jobs": "waiting-v2", "v3-loop": "migrating", settings: "migrating", tools: "migrating", accounts: "migrating", daemons: "migrating", events: "migrating", tidy: "migrating", proof: "proving" };
-export const PAUSE_MS = 70 * 60_000; // ROLLBACK_AFTER_MS: what the clock gives after the pause
-export const CAP_MS = 3 * 60 * 60_000; // MAX_HOLD_MS: v2.6.1 never takes a deadline past this
+export const PAUSE_MS = 70 * 60_000;
+export const CAP_MS = 3 * 60 * 60_000;
 export const POLL_MS = 5_000;
 export const TRIES = 3;
 export const RETRY_MS = 30_000;
-// A v2 job lasts at most jobTimeoutMinutes plus 10 (v2.6.1's ceilingMs). Past this, a job running at
-// the swap could outlast the pause.
+// An old job lasts at most jobTimeoutMinutes plus 10. Past this, a job running at the swap could outlast the pause.
 export const PAUSE_ROOM_MIN = 110;
 
 export interface Watch {
@@ -37,43 +22,39 @@ export interface Watch {
 }
 
 export interface V2Loop {
-  running: boolean; // a process under the loop's label that isn't v3's
-  jobs: number; // the jobs its state file says run
-  since?: number; // when the first of them started
+  running: boolean;
+  jobs: number;
+  since?: number;
 }
 
 export type Proof = { kind: "pass"; text: string; evidence: string[]; waived?: string[] } | { kind: "fail"; why: string; evidence: string[] };
 
-// A step: a line to note for a person, or nothing. It throws when it couldn't run, and is tried again.
 export type StepRun = () => Promise<string | undefined>;
 
 export interface MigrateEnv {
-  now(): number; // the wall clock, ms: the watch file's times are wall times, as v2.6.1 reads them
+  now(): number;
   sleep(ms: number): Promise<void>;
   report(r: Report): void;
   log(line: string): void;
-  // false once /opt/taskbox no longer names the install this child runs from (v2.6.1's watcher went back)
   stillHere(): boolean;
   journal(): Journal;
   saveJournal(j: Journal): void;
   watch(): Watch | undefined;
-  setDeadline(deadline: number): Promise<void>; // writes the watch file's deadline, under the update lock
+  setDeadline(deadline: number): Promise<void>;
   steps: Record<Exclude<Step, "v2-jobs" | "proof">, StepRun>;
   v2Loop(): Promise<V2Loop>;
-  v2JobLimitMinutes(): number | undefined; // the kept install's jobTimeoutMinutes plus 10
+  v2JobLimitMinutes(): number | undefined;
   prove(): Promise<Proof>;
   endWatch(): Promise<void>;
 }
 
 type Ended = { state: "succeeded" | "failed"; why?: string; result?: Record<string, Json> };
 
-// The deadline the clock rule gives now: paused while a v2 job runs, capped, never moved earlier.
 export function clockDeadline(w: Watch, now: number, v2Running: boolean): number {
   if (!v2Running) return w.deadline;
   return Math.max(w.deadline, Math.min(now + PAUSE_MS, w.placedAt + CAP_MS));
 }
 
-// status's one line for the clock, both times from the watch file.
 export function clockLine(w: Watch, v2: V2Loop | undefined): string {
   const cap = hhmm(w.placedAt + CAP_MS);
   if (v2?.running && v2.jobs > 0) {
@@ -89,14 +70,12 @@ const event = (e: MigrateEnv, type: string, text: string, data?: Record<string, 
 
 class Gone extends Error {}
 
-// The journal, marked: one write per step, so the record is the only state across a restart.
 function mark(e: MigrateEnv, change: (j: Journal) => Journal): Journal {
   const j = change(e.journal());
   e.saveJournal(j);
   return j;
 }
 
-// Gives up: the watcher goes back now, by v2.6.1's own undo.
 async function giveUp(e: MigrateEnv, why: string): Promise<Ended> {
   mark(e, (j) => ({ ...j, failed: why.slice(0, 240) }));
   const w = e.watch();
@@ -120,7 +99,6 @@ async function runStep(e: MigrateEnv, step: Exclude<Step, "v2-jobs" | "proof">):
   }
 }
 
-// Take-over 3: v2.6.1's loop ends by itself once its jobs are done. The clock is paused meanwhile.
 async function v2Jobs(e: MigrateEnv): Promise<void> {
   const limit = e.v2JobLimitMinutes();
   if (limit !== undefined && limit > PAUSE_ROOM_MIN) mark(e, (j) => addNote(j, `needs-you: a v2 job may outlast the hop's rollback clock: v2.6.1's jobs may run ${limit} minutes, and the pause lasts at most ${PAUSE_ROOM_MIN}`));

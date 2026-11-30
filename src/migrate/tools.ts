@@ -1,12 +1,5 @@
-// Migration step 4's fetch: a tool whose v3 pin differs from the copy v2.6.1 put in the install is
-// fetched by its pin (https, a size cap, the SHA-256 checked before anything is unpacked), unpacked
-// in the install's own tools/<name>-<version>/, then moved in:
-// - bun and Softnet are files: the new one is renamed over the old path in one step, so a running
-//   bun keeps the file it opened. Softnet gets its setuid bit, checked, before the rename;
-// - Tart's bundle is a folder: the old one is renamed aside into tools/, then the new one in. A
-//   failure of the second rename puts the old one back.
-// Tailscale's build is an asset of the release repo, read with a token: its pin is left to taskbox
-// update, and said.
+// Fetches a tool whose pin differs: https, a size cap, SHA-256 checked before anything is unpacked.
+// Files are renamed over the old path so a running bun keeps its file; Tart's bundle is renamed aside and put back if the second rename fails. Tailscale's build needs a token, so taskbox update handles it.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +14,7 @@ export const FETCHED = ["bun", "tart", "softnet"] as const;
 
 export interface FetchDeps {
   sys: Pick<Sys, "fetch" | "run" | "timeout">;
-  setuid(path: string): Promise<void>; // install.ts setSetuid: 4755, read back
+  setuid(path: string): Promise<void>;
 }
 
 async function must(d: FetchDeps, cmd: string, args: string[]): Promise<void> {
@@ -40,7 +33,6 @@ async function download(d: FetchDeps, name: string, pin: Pin, file: string): Pro
   writeFileSync(file, data, { mode: 0o600 });
 }
 
-// One tool into the install at dir. Run again after a stop part way, it starts its folder afresh.
 export async function fetchTool(d: FetchDeps, dir: string, name: (typeof FETCHED)[number], pin: Pin): Promise<void> {
   const at = join(dir, "tools", `${name}-${pin.version}`);
   rmSync(at, { recursive: true, force: true });
