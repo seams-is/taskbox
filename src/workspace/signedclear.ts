@@ -1,8 +1,5 @@
-// The owner's signed workspace clear: the handler adds the agent to the state's clearing list, and
-// the guard's pass clears it once the agent's account runs nothing: the home moved into root's own
-// folder and made again empty (handover.ts, as a hand-over does), the old files deleted there by
-// root, and the account freed, so the next agent to need one may take it with nothing in it.
-// An account a workspace keeps (approved to ending, or paused) is never cleared: the owner ends it first.
+// A signed clear runs in the guard's pass only once the account runs nothing. An account a workspace
+// keeps (approved to ending, or paused) is never cleared: it is ended first.
 import { readPoolRecord } from "../pin.ts";
 import type { PoolAccount } from "./box.ts";
 import { deleteMoved, type HandoverDeps, moveAside } from "./handover.ts";
@@ -10,7 +7,6 @@ import { AGENT, KEEPS, own, type Step, type WsState } from "./model.ts";
 
 export const CLEARING_MAX = 8;
 
-// The handler's step: the agent asked cleared, once.
 export function askClear(s: WsState, agent: string): { ok: true; state: WsState; said: string; steps: Step[] } | { ok: false; why: string } {
   if (!AGENT.test(agent)) return { ok: false, why: "clear takes an agent's name, such as nova." };
   const users = Object.entries(s.accounts).filter(([, a]) => a.agent === agent).map(([u]) => u);
@@ -23,7 +19,6 @@ export function askClear(s: WsState, agent: string): { ok: true; state: WsState;
   return { ok: true, state: { ...s, clearing: [...list, agent] }, said: `${agent}'s files in ${users.join(", ")} are cleared on the guard's next pass.`, steps: [{ name: agent, type: "clear-asked", text: `${agent}'s files in ${users.join(", ")} to be cleared, by an approver` }] };
 }
 
-// The pass's step: each asked agent's idle accounts cleared and freed.
 export async function clearAsked(o: { h: HandoverDeps; poolRecord: string; pool: readonly PoolAccount[]; emptyNow: Map<string, boolean>; state: WsState; apply: (fn: (s: WsState) => { state: WsState; steps: Step[] }) => Promise<unknown>; problems: string[] }): Promise<void> {
   const list = o.state.clearing ?? [];
   if (!list.length) return;
@@ -32,7 +27,6 @@ export async function clearAsked(o: { h: HandoverDeps; poolRecord: string; pool:
     const users = Object.entries(o.state.accounts).filter(([, a]) => a.agent === agent).map(([u]) => u);
     const busy = o.state.workspaces.some((w) => w.agent === agent && w.user && KEEPS.includes(w.state));
     if (busy) {
-      // It took an account again before the pass came round: its files are in use, so the clear is dropped.
       await o.apply((s) => ({ state: { ...s, clearing: (s.clearing ?? []).filter((x) => x !== agent) }, steps: [{ name: agent, type: "clear-dropped", text: `${agent}'s clear was dropped: it has a workspace again, so its files are in use` }] }));
       continue;
     }

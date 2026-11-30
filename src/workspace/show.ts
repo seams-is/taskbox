@@ -1,6 +1,5 @@
-// What workspace list, workspace status and status show of root's workspaces state. Every account
-// on the box reads the same: root's state is 644. Words an agent wrote carry no authority and are
-// shown as words only.
+// Every account on the box reads the same: root's state is 644. Words an agent wrote carry no
+// authority and are shown as words only.
 import { holdOf } from "../update/auto.ts";
 import { clockOf, FINAL, fresh, quietFor, type Rules, SIZE_WORD, stateLine, type Workspace, type WsState } from "./model.ts";
 import { readStateFile } from "./read.ts";
@@ -11,7 +10,6 @@ export const day = (at: number, now: number) => (new Date(at).toISOString().slic
 export const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const gib = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 
-// Why the state can't be shown, or undefined.
 export function problem(r: StateRead): string | undefined {
   if (r.kind === "missing") return undefined;
   if (r.kind !== "ok") return `The workspaces state can't be read: ${r.why}. Every workspace stays closed.`;
@@ -19,10 +17,8 @@ export function problem(r: StateRead): string | undefined {
 }
 export const stateOf = (r: StateRead): WsState | undefined => (r.kind === "ok" ? r.state : undefined);
 
-// The waiting reason the guard noted for a workspace, while approved or starting.
 export const waitingWhy = (s: WsState, w: Workspace): string | null => (w.state === "approved" || w.state === "starting" ? (s.notes?.waiting.find((x) => x.name === w.name)?.why ?? null) : null);
 
-// One workspace as JSON: the fields a reader acts on, and its words as words.
 export function workspaceJson(s: WsState, w: Workspace, now: number, r?: Pick<Rules, "requestMs" | "approvalMs">) {
   return {
     id: w.name,
@@ -51,20 +47,17 @@ export function workspaceJson(s: WsState, w: Workspace, now: number, r?: Pick<Ru
   };
 }
 
-// When a request or an approval that hasn't started lapses, as ISO 8601, or null.
 export function expiry(w: Workspace, r: Pick<Rules, "requestMs" | "approvalMs">): string | null {
   if (w.state === "requested") return new Date(w.at + r.requestMs).toISOString();
   if (w.state === "approved" && w.approvedAt !== null) return new Date(w.approvedAt + r.approvalMs).toISOString();
   return null;
 }
 
-// The workspaces shown by list: every one that isn't over, and those that ended in the last day.
 export const SHOW_FINAL_MS = 24 * 3_600_000;
 export function shown(s: WsState, now: number, state?: string): Workspace[] {
   return s.workspaces.filter((w) => (state ? w.state === state : !FINAL.includes(w.state) || now - w.changedAt <= SHOW_FINAL_MS));
 }
 
-// One line per workspace: id, agent, size, account, state, why.
 export function listLines(s: WsState | undefined, now: number, state?: string): string[] {
   const out: string[] = [];
   if (s && !fresh(s, now)) out.push(`The guard hasn't made a pass for 3 minutes${s.beat ? ` (its last was at ${day(s.beat, now)} UTC)` : ""}, so every workspace stays closed.`);
@@ -74,10 +67,8 @@ export function listLines(s: WsState | undefined, now: number, state?: string): 
   return out;
 }
 
-// A screen asked for or given, as list shows it beside the size.
 const screenWord = (w: Workspace) => (w.screen === "granted" ? "+screen" : w.screen === "asked" ? "+screen?" : "");
 
-// One workspace in full: state and why, the room it holds, the agent's last words.
 export function statusLines(s: WsState, w: Workspace, now: number): string[] {
   const out = [`${w.name}: ${stateLine(w)}.`, `Agent ${w.agent}, ${SIZE_WORD[w.size]}${w.size !== w.asked ? ` (asked for ${SIZE_WORD[w.asked]})` : ""}, account ${w.user ?? "not given yet"}.`, `Why: ${w.why}`];
   const wait = waitingWhy(s, w);
@@ -95,7 +86,6 @@ export function statusLines(s: WsState, w: Workspace, now: number): string[] {
   return out.map((l) => l.slice(0, 120));
 }
 
-// The status block: one line per live workspace, and why CI is held.
 export function statusBlock(s: WsState | undefined): string[] {
   if (!s) return [];
   const live = s.workspaces.filter((w) => !FINAL.includes(w.state));
@@ -104,13 +94,12 @@ export function statusBlock(s: WsState | undefined): string[] {
   return ["Workspaces:", ...live.map((w) => `  ${w.name} (${SIZE_WORD[w.size]}, ${w.agent}): ${stateLine(w)}${use(w)}${waitingWhy(s, w) ? `, waiting for ${waitingWhy(s, w)}` : ""}`.slice(0, 120))];
 }
 
-// The status block from root's state file, or one line saying it can't be read.
 export function workspacesBlock(path: string, now: number, rootUid = 0): string[] {
   const r = readStateFile(path, rootUid);
   const p = problem(r);
   if (p) return [`Workspaces: ${p}`];
   const s = stateOf(r);
-  // A Whole or Heavy that holds the box's updates, and until when at the latest (update/auto.ts).
+  // A Whole or Heavy holds the box's updates (update/auto.ts).
   const h = s ? holdOf(s, now) : undefined;
   return [...statusBlock(s), ...(h ? [`Updates:   held by ${h.line} until ${new Date(h.until).toISOString().slice(11, 16)} UTC at the latest`] : [])];
 }

@@ -1,13 +1,6 @@
-// The caps a Light or Heavy workspace runs under, on the guard's 2 s tick:
-// - memory, enforced: the pool account's processes' footprint (proc_pid_rusage's phys_footprint,
-//   which counts compressed and swapped pages that resident memory leaves out), summed. Over the size for
-//   60 s, the card warns; at 125% for 60 s, the guard asks it to save (and pauses it after
-//   saveMinutes, by the core's time rule); at 150%, or at macOS's highest memory pressure, every
-//   process of the account is stopped at once, with no grace, so CI's VMs and the guard aren't
-//   pushed into swap. resume continues it. A Whole has no cap beyond the box's own floor.
-// - CPU, by priority: the account's processes run at the size's nice, set again each tick, so CI's
-//   VMs win when they compete. macOS has no per-user CPU quota.
-// The rule is pure (capStep); the pass reads ps and sysctl, and changes the state through write.ts.
+// Memory counts phys_footprint, which holds compressed and swapped pages resident memory leaves out.
+// At 150%, or macOS's highest pressure, the account is stopped at once so CI's VMs and the guard aren't
+// pushed into swap. CPU is by nice only: macOS has no per-user CPU quota.
 import type { PlacedMaker } from "../core/passes.ts";
 import { eventLog } from "../core/events.ts";
 import { rootStateOf } from "../core/paths.ts";
@@ -25,13 +18,11 @@ export const SAVE_AT = 1.25;
 export const STOP_AT = 1.5;
 // kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 the highest.
 export const PRESSURE_HIGHEST = 4;
-// How often a sample is written to the state for status, when nothing else changed.
 export const USAGE_EVERY_MS = 60_000;
 
-// What the rule remembers of one workspace between ticks.
 export interface CapMemory {
-  overSince?: number; // first tick over 100%, in this run of being over
-  saveSince?: number; // first tick at 125% or more
+  overSince?: number;
+  saveSince?: number;
   warned?: boolean;
 }
 
@@ -39,7 +30,6 @@ export type CapDo = { do: "none" } | { do: "warn"; text: string } | { do: "save"
 
 const gb = (mb: number) => (mb / 1024).toFixed(1);
 
-// One tick of the rule for one workspace: what it uses now, against its size.
 export function capStep(m: CapMemory, o: { size: Size; capMB: number; usedMB: number; highest: boolean; saving: boolean; now: number }): { mem: CapMemory; act: CapDo } {
   if (o.size === "whole" || o.capMB <= 0) return { mem: {}, act: { do: "none" } };
   const words = `memory ${gb(o.usedMB)} GB of ${SIZE_WORD[o.size]}'s ${gb(o.capMB)}`;
@@ -54,9 +44,6 @@ export function capStep(m: CapMemory, o: { size: Size; capMB: number; usedMB: nu
   return { mem, act: { do: "none" } };
 }
 
-// ps's lines: pid, rss (KB) and %cpu of every process of one user ID. Each process counts at its
-// footprint when the kernel gives it, else its resident memory, so a compressed or swapped page
-// counts as much as a resident one. MB and CPUs.
 export function parsePs(out: string, footprint: Footprint = () => undefined): { memoryMB: number; cpu: number } {
   let bytes = 0;
   let pc = 0;
@@ -82,11 +69,9 @@ export async function highestPressure(sys: Sys): Promise<boolean> {
   return r?.code === 0 && Number(r.stdout.trim()) >= PRESSURE_HIGHEST;
 }
 
-// Every process of the account stopped at once, or continued. pkill takes a numeric user ID.
 export const stopAllNow = (sys: Sys, uid: number) => sys.run("/usr/bin/pkill", ["-STOP", "-U", String(uid)], { timeoutMs: 5_000 }).catch(() => undefined);
 export const continueAll = (sys: Sys, uid: number) => sys.run("/usr/bin/pkill", ["-CONT", "-U", String(uid)], { timeoutMs: 5_000 }).catch(() => undefined);
-// The size's nice on every process of the account, absolute (renice's -n would add to it each tick);
-// new ones get it from the gate, and any that drifted on the next tick.
+// Absolute: renice's -n would add to it each tick.
 export const reniceAll = (sys: Sys, user: string, nice: number) => sys.run("/usr/bin/renice", [String(nice), "-u", user], { timeoutMs: 5_000 }).catch(() => undefined);
 
 export interface CapsDeps {
@@ -96,18 +81,16 @@ export interface CapsDeps {
   rootUid?: number;
   chown?: (path: string, uid: number, gid: number) => void;
   events?: { write(e: { type: string; subject: string; actor: string; text: string }): unknown };
-  footprint?: Footprint; // one process's phys_footprint; tests give their own
+  footprint?: Footprint;
 }
 
 export interface CapsRun {
-  mem: Map<string, CapMemory>; // by workspace
-  frozen: Set<number>; // user IDs this guard stopped at once
-  usageAt: Map<string, number>; // when each workspace's usage was last written
+  mem: Map<string, CapMemory>;
+  frozen: Set<number>;
+  usageAt: Map<string, number>;
 }
 export const newCapsRun = (): CapsRun => ({ mem: new Map(), frozen: new Set(), usageAt: new Map() });
 
-// One tick: each open workspace's account sampled, reniced and judged; a stop at once, a save
-// asked, a warning told; each workspace stopped for memory kept stopped, and one resumed continued.
 export async function capsTick(d: CapsDeps, run: CapsRun): Promise<string[]> {
   const said: string[] = [];
   const r = readStateFile(d.p.workspaces, d.rootUid ?? 0);
@@ -134,7 +117,6 @@ export async function capsTick(d: CapsDeps, run: CapsRun): Promise<string[]> {
     });
     if (c.ok) tell(steps);
   };
-  // Kept stopped while paused for memory; continued once it is open again.
   for (const w of s.workspaces) {
     const uid = w.user ? uids.get(w.user) : undefined;
     if (uid === undefined) continue;
@@ -180,7 +162,6 @@ export async function capsTick(d: CapsDeps, run: CapsRun): Promise<string[]> {
   return said;
 }
 
-// A save asked for memory, as the owner's pause asks one; the core's time rule pauses it after saveMinutes.
 export function askSave(s: WsState, name: string, text: string, now: number): { state: WsState; steps: Step[] } {
   const w = find(s, name);
   if (!w || w.state !== "ready") return { state: s, steps: [] };
@@ -193,8 +174,6 @@ export function usageOf(s: WsState, name: string, u: { memoryMB: number; cpu: nu
   return { state: put(s, { ...w, usage: u } as Workspace), steps: [] };
 }
 
-// The guard's caps pass: every tick, by the one writer only.
-// After the v3 passes: its own judgement reads the state the workspace pass keeps.
 export const capsPass: PlacedMaker = {
   name: "workspace-caps",
   order: 1300,

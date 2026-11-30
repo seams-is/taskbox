@@ -1,11 +1,5 @@
-// taskbox workspace clear <agent>, as an admin at the box: deletes the files of the pool account that
-// agent last used, after a typed yes naming their size.
-//
-// - It takes only an account pool.json records, by user ID, and only while the account has that ID.
-// - It refuses while a workspace holds room in the account or is ending, or while any of the
-//   account's processes is left. It checks again after the yes.
-// - After the yes the home goes the way the guard's hand-over goes (handover.ts): moved into root's
-//   folder at mode 700, made again empty, and deleted there by root, where nothing else can reach.
+// Takes only an account pool.json records, by user ID, while it has that ID. Refuses while a workspace
+// holds room in it or is ending, or any of its processes is left, and checks again after the yes.
 import { BUG } from "../bug.ts";
 import { lstatSync, type Stats } from "node:fs";
 import { join } from "node:path";
@@ -18,25 +12,23 @@ import { readStateFile } from "./read.ts";
 import { gb } from "./show.ts";
 import { realClock } from "../clock.ts";
 
-// States in which an account's files are in use, or about to be.
 const BUSY: readonly State[] = ["starting", "ready", "saving", "ending"];
 
 export interface ClearDeps {
   sys: Sys;
   say(line: string): void;
   ask(prompt: string): Promise<string>;
-  chown(path: string, uid: number, gid: number): void; // root's lchown
-  state: string; // root's workspaces.json
-  poolRecord: string; // root's pool.json
-  usersDir: string; // /Users
+  chown(path: string, uid: number, gid: number): void;
+  state: string;
+  poolRecord: string;
+  usersDir: string;
   rootUid?: number;
   now?: () => number;
-  lstat?: (path: string) => Stats; // lstatSync on the box
+  lstat?: (path: string) => Stats;
 }
 
 type Target = { agent: string; user: string; uid: number; gid: number; home: string };
 
-// The account to clear, or why not. Each read is root's file, read the safe way.
 async function target(d: ClearDeps, agent: string): Promise<Target | { no: string }> {
   const root = d.rootUid ?? 0;
   if (!AGENT.test(agent)) return { no: "Type taskbox workspace clear and an agent's name, such as nova." };
@@ -62,7 +54,7 @@ async function target(d: ClearDeps, agent: string): Promise<Target | { no: strin
   return { agent, user, uid: made.uid, gid, home: join(d.usersDir, user) };
 }
 
-// A folder's size in bytes, by du, which follows no link. Undefined when it can't be read.
+// du follows no link.
 async function sizeOf(d: ClearDeps, dir: string): Promise<number | undefined> {
   const r = await d.sys.run("/usr/bin/du", ["-s", "-k", "-x", dir], { timeoutMs: 120_000 }).catch(() => ({ code: 1, stdout: "" }));
   const m = /^(\d+)\s/.exec(r.stdout);
@@ -103,7 +95,7 @@ export async function clear(d: ClearDeps, agent: string): Promise<number> {
     d.say("Nothing was cleared.");
     return 1;
   }
-  // Again after the yes: the owner may have resumed the workspace meanwhile.
+  // Again after the yes: the workspace may have been resumed meanwhile.
   const again = await target(d, agent);
   if ("no" in again || again.uid !== t.uid) {
     d.say("no" in again ? again.no : "The account changed after the yes. Nothing was cleared.");
