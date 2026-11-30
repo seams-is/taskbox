@@ -261,4 +261,4 @@ export async function gate(argv: readonly string[], over: Partial<GateEnv> = {})
   return await p.exited;
 }
 
-if (import.meta.main) process.exit(await gate(process.argv.slice(2)));
+if (import.meta.main) void gate(process.argv.slice(2)).then((code) => process.exit(code));

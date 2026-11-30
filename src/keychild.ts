@@ -87,12 +87,14 @@ export async function runKeyChild(c: KeyChildRun): Promise<number> {
 }
 
 if (import.meta.main) {
-  const { reporterFromEnv } = await import("./core/child.ts");
-  const { realSys } = await import("./sys.ts");
-  const r = reporterFromEnv();
-  const sys = realSys("/var/root");
-  const uid = await uidOf(sys, BROKER_ACCOUNT);
-  const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()), () => Number.NaN);
-  const keeper = uid !== undefined && Number.isInteger(gid) ? { uid, gid } : undefined;
-  process.exit(await runKeyChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), ...(keeper ? { keeper } : {}) }));
+  void (async () => {
+    const { reporterFromEnv } = await import("./core/child.ts");
+    const { realSys } = await import("./sys.ts");
+    const r = reporterFromEnv();
+    const sys = realSys("/var/root");
+    const uid = await uidOf(sys, BROKER_ACCOUNT);
+    const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()), () => Number.NaN);
+    const keeper = uid !== undefined && Number.isInteger(gid) ? { uid, gid } : undefined;
+    process.exit(await runKeyChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), ...(keeper ? { keeper } : {}) }));
+  })();
 }

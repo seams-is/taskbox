@@ -77,19 +77,21 @@ async function run(line: string): Promise<number> {
 }
 
 if (import.meta.main) {
-  // sshd and Tailscale SSH start a login shell as "-c <line>" for a command, and with no line for a
-  // session. Login flags are ignored.
-  const argv = process.argv.slice(2).filter((a) => !["-l", "--login", "-i"].includes(a));
-  if (argv[0] === "-c") process.exit(await run(argv[1] ?? ""));
-  if (argv.length) process.exit(await run(argv.join(" ")));
-  console.log(`taskbox. Type ${shellWords().join(", ")}, or exit.`);
-  // Bun reads stdin a line at a time and stops at its end, whether it's a terminal or a pipe.
-  process.stdout.write("taskbox> ");
-  for await (const line of console) {
-    if (/^\s*(exit|logout|quit)\s*$/.test(line)) break;
-    if (line.trim()) await run(line);
+  void (async () => {
+    // sshd and Tailscale SSH start a login shell as "-c <line>" for a command, and with no line for a
+    // session. Login flags are ignored.
+    const argv = process.argv.slice(2).filter((a) => !["-l", "--login", "-i"].includes(a));
+    if (argv[0] === "-c") process.exit(await run(argv[1] ?? ""));
+    if (argv.length) process.exit(await run(argv.join(" ")));
+    console.log(`taskbox. Type ${shellWords().join(", ")}, or exit.`);
+    // Bun reads stdin a line at a time and stops at its end, whether it's a terminal or a pipe.
     process.stdout.write("taskbox> ");
-  }
-  process.stdout.write("\n");
-  process.exit(0);
+    for await (const line of console) {
+      if (/^\s*(exit|logout|quit)\s*$/.test(line)) break;
+      if (line.trim()) await run(line);
+      process.stdout.write("taskbox> ");
+    }
+    process.stdout.write("\n");
+    process.exit(0);
+  })();
 }

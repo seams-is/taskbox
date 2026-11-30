@@ -413,4 +413,4 @@ async function answer(c: BoxCtx, name: string | null): Promise<number> {
   return exit;
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)));
+if (import.meta.main) void main(process.argv.slice(2)).then((code) => process.exit(code));

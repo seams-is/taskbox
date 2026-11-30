@@ -1,7 +1,8 @@
 // Root's workspaces state, read the safe way: no link followed, no FIFO waited on, and store.ts's
 // readState judges the owner, the mode and the bytes. The guard, the gate, the agent's commands and
-// taskbox workspaces all read it here, so this file imports nothing but store.ts.
-import { closeSync, constants, fstatSync, openSync, readSync, statfsSync } from "node:fs";
+// taskbox workspaces all read it here, so this file imports nothing but store.ts and core/rootfile.ts.
+import { closeSync, constants, fstatSync, openSync, statfsSync } from "node:fs";
+import { readUpTo } from "../core/rootfile.ts";
 import { type FileRead, readState, STATE_MAX, type StateRead } from "./store.ts";
 
 // The state file as the guard and the check row read it: no link followed, and store.ts's readState
@@ -24,17 +25,6 @@ export function readStateFile(path: string, rootUid = 0): StateRead {
   } finally {
     closeSync(fd);
   }
-}
-
-export function readUpTo(fd: number, n: number): Uint8Array {
-  const buf = Buffer.alloc(n);
-  let got = 0;
-  while (got < n) {
-    const k = readSync(fd, buf, got, n - got, got);
-    if (k <= 0) break;
-    got += k;
-  }
-  return buf.subarray(0, got);
 }
 
 // Free space for unprivileged writes on the volume holding path, by statfs, which writes nothing and

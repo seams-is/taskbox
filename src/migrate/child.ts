@@ -50,6 +50,8 @@ export async function runMigrateChild(c: MigrateChildRun): Promise<number> {
 }
 
 if (import.meta.main) {
-  const r = reporterFromEnv();
-  process.exit(await runMigrateChild({ sys: realSys("/var/root"), root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l) }));
+  void (async () => {
+    const r = reporterFromEnv();
+    process.exit(await runMigrateChild({ sys: realSys("/var/root"), root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l) }));
+  })();
 }

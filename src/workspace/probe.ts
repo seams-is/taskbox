@@ -224,6 +224,8 @@ export async function probe(args: readonly string[], timeoutMs = PROBE_TIMEOUT_M
 export const probeArgs = (args: readonly string[], stdin: string): string[] => (args[3] === "-" ? [...args.slice(0, 3), stdin.trim()] : [...args]);
 
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  process.exit(await probe(probeArgs(args, args[3] === "-" ? await Bun.stdin.text() : "")));
+  void (async () => {
+    const args = process.argv.slice(2);
+    process.exit(await probe(probeArgs(args, args[3] === "-" ? await Bun.stdin.text() : "")));
+  })();
 }

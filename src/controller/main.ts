@@ -564,4 +564,4 @@ export async function controllerMain(argv: string[]): Promise<number> {
   return code;
 }
 
-if (import.meta.main) process.exit(await controllerMain(process.argv.slice(2)));
+if (import.meta.main) void controllerMain(process.argv.slice(2)).then((code) => process.exit(code));

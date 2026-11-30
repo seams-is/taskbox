@@ -19,7 +19,8 @@ import { settingsPass } from "./settings.ts";
 import { updatePass } from "./update.ts";
 import { loopWatchPass, tailscaledLogPass, tailscaledPass, workspacesPass } from "./v2.ts";
 
-const placed: readonly PlacedMaker[] = [
+// Built on first use: the passes import the guard, which imports this file.
+const placed = (): readonly PlacedMaker[] => [
   pfStartsPass,
   capsPass,
   accountsPass,
@@ -42,7 +43,8 @@ const placed: readonly PlacedMaker[] = [
 ];
 
 export const passMakers = (): PassMaker[] => {
-  const orders = placed.map((m) => m.order);
+  const all = placed();
+  const orders = all.map((m) => m.order);
   if (new Set(orders).size !== orders.length) throw new Error("two guard passes share one order");
-  return [...placed].sort((a, b) => a.order - b.order);
+  return [...all].sort((a, b) => a.order - b.order);
 };

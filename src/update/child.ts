@@ -70,7 +70,9 @@ export async function runUpdateChild(c: ChildRun): Promise<number> {
 }
 
 if (import.meta.main) {
-  const r = reporterFromEnv();
-  const op = process.env.TASKBOX_OP!;
-  process.exit(await runUpdateChild({ sys: realSys("/var/root"), root: "/", op, send: (x) => r.send(x), out: (l) => console.log(l) }));
+  void (async () => {
+    const r = reporterFromEnv();
+    const op = process.env.TASKBOX_OP!;
+    process.exit(await runUpdateChild({ sys: realSys("/var/root"), root: "/", op, send: (x) => r.send(x), out: (l) => console.log(l) }));
+  })();
 }

@@ -14,7 +14,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { dirname, join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { ERROR_CODES, type ErrorCode } from "../command.ts";
-import { readUpTo } from "../workspace/read.ts";
+import { readUpTo } from "./rootfile.ts";
 import { isBootId } from "./boot.ts";
 import { isId, type Rand, realRand, idOf } from "./ids.ts";
 import { isObj, plain, readOwnedJson, readOwnedText, type Read, safeParse, time, writeOwnedText, type WriteRules } from "./rootfile.ts";

@@ -7,10 +7,9 @@
 //   and mode, renamed into place, and the folder flushed, so a power cut leaves the old file or the
 //   new one, never a torn one.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
-import { readUpTo } from "../workspace/read.ts";
 
 export type FileText = { kind: "missing" } | { kind: "ok"; text: string } | { kind: "bad"; why: string };
 
@@ -50,6 +49,18 @@ export function readOwnedText(path: string, r: ReadRules): FileText {
   } finally {
     closeSync(fd);
   }
+}
+
+// Up to n bytes from the start of an open file, fewer at its end.
+export function readUpTo(fd: number, n: number): Uint8Array {
+  const buf = Buffer.alloc(n);
+  let got = 0;
+  while (got < n) {
+    const k = readSync(fd, buf, got, n - got, got);
+    if (k <= 0) break;
+    got += k;
+  }
+  return buf.subarray(0, got);
 }
 
 export interface WriteRules {

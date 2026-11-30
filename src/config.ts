@@ -10,6 +10,7 @@ import { hopSettings } from "./migrate/v2settings.ts";
 export { type AwaySettings, awayOf, checkAway, DEFAULT_AWAY, PUBLIC_ADDRESS_SOURCES, type PublicAddressSource, RESTART_PLANS, type RestartPlan } from "./settings/away.ts";
 export { DEFAULT_WORKSPACES, type WorkspaceSettings, workspacesOf } from "./settings/workspaces.ts";
 export { assetUrl, checkConfig, type Config, LABEL_PREFIX, PROJECT_NAME, releaseRepoOf } from "./settings/core.ts";
+export { TAILNET_TAG_SHAPE } from "./settings/accounts.ts";
 export { allLabelsFor, ANY_LABEL, type Budget, budgetOf, bySize, capOf, DEFAULT_QUIET_TURN_MINUTES, DEFAULT_SIZE, DEFAULT_TURN_IDLE_MINUTES, forKind, forSize, keepsOf, type Kind, kindCapOf, KIND_WORD, kindOfLabel, type KindSettings, kindsOf, labelsFor, MACOS_MAX, MAX_SLOTS, mergeLabels, pathsForKind, RUNNER_DEFAULT_LABELS, runnerDefaults, type Size, sizeOf, sizesOf, sizeWord, smallestSize, vmsAtMostOf, warmSizeOf } from "./settings/kinds.ts";
 export { loadConfig, loadConfigFrom } from "./settings/layers.ts";
 export { CLASS_NAME, checkScheduling, type ClassRule, DEFAULT_TIMINGS, type LabelMatch, type ServedRepo, servedRepos, sourceAppId, sourceKeyPath, sourceOf, type SourceSettings, type Timings, timingsOf, withSourceKey } from "./settings/scheduling.ts";
@@ -21,9 +22,6 @@ export const REMOTE_SHELL = "/opt/taskbox/bin/taskbox-shell";
 export const GATE_SHELL = "/opt/taskbox/bin/taskbox-gate";
 // The box's tag on the tailnet: the policy's rules for it are the only ones that reach it.
 export const TAILNET_TAG = "tag:taskbox";
-// A box's own tag, tailnetTag: tag:taskbox or tag:taskbox-<name>, so two boxes' SSH rules stay apart
-// and a controller still finds every box by the tag:taskbox start.
-export const TAILNET_TAG_SHAPE = /^tag:taskbox(-[a-z0-9]+)*$/;
 export const tagOf = (c: { tailnetTag?: string }): string => c.tailnetTag ?? TAILNET_TAG;
 
 export interface Pin {

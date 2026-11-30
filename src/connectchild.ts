@@ -68,15 +68,17 @@ export async function runConnectChild(c: ChildRun): Promise<number> {
 }
 
 if (import.meta.main) {
-  const { reporterFromEnv } = await import("./core/child.ts");
-  const { realSys } = await import("./sys.ts");
-  const r = reporterFromEnv();
-  const sys = realSys("/var/root");
-  const uid = await uidOf(sys, BROKER_ACCOUNT);
-  const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
-  if (uid === undefined || !Number.isInteger(gid)) {
-    r.send({ end: { state: "failed", why: `the GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac` } });
-    process.exit(1);
-  }
-  process.exit(await runConnectChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), keeper: { uid, gid } }));
+  void (async () => {
+    const { reporterFromEnv } = await import("./core/child.ts");
+    const { realSys } = await import("./sys.ts");
+    const r = reporterFromEnv();
+    const sys = realSys("/var/root");
+    const uid = await uidOf(sys, BROKER_ACCOUNT);
+    const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
+    if (uid === undefined || !Number.isInteger(gid)) {
+      r.send({ end: { state: "failed", why: `the GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac` } });
+      process.exit(1);
+    }
+    process.exit(await runConnectChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), keeper: { uid, gid } }));
+  })();
 }
