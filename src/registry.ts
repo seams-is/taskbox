@@ -3,7 +3,7 @@
 // root through sudo. A later package adds its noun as one more file there, and one line in each list
 // of src/cmd/index.ts, which imports them all so the compiled engine reads nothing from disk.
 import { commandFiles } from "./cmd/index.ts";
-import { type CommandSpec, GLOBAL_FLAGS, type GlobalFlag, parse, type Parsed } from "./command.ts";
+import { type CommandSpec, GLOBAL_FLAGS, type GlobalFlag, HELP_FLAGS, parse, type Parsed, VERSION_FLAGS } from "./command.ts";
 
 // A statement's action (core/statement.ts ACTION): one to three words with dots.
 import { ACTION } from "./core/statement.ts";
@@ -14,7 +14,7 @@ export interface CommandFile {
   module: { commands?: unknown };
 }
 const WORD = /^[a-z][a-z0-9-]{0,30}$/;
-const ALL_NAMES = new Set<string>([...Object.values(GLOBAL_FLAGS).flatMap((g) => [...g.names]), "--help", "--version", "--answers"]);
+const ALL_NAMES = new Set<string>([...Object.values(GLOBAL_FLAGS).flatMap((g) => [...g.names]), ...HELP_FLAGS, ...VERSION_FLAGS, "--answers"]);
 
 // Why a list of commands can't be the registry, or undefined. Each path is unique, and none is a
 // verb with words of its own that a longer path starts with: `release NAME` beside `release list`
