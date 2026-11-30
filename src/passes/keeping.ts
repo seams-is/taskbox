@@ -1,9 +1,4 @@
-// v3's housekeeping of root's shared state, by the one writer only (the guard under its current
-// label): lasting changes past their 24 hours lapse, with a confirm.lapsed event each;
-// root's event log keeps within its share of the size cap, and op records their count and cap, both
-// by write order and never by the clock; outcomes keep an hour; temporary names a crash left are swept; the event log's
-// dropped counts whose minute is over are written. Every full pass. Once each start, so after each
-// update: what a feature taskbox no longer has left on the box goes (retired.ts).
+// Housekeeping of root's shared state, one writer: lasting changes past 24 hours lapse with confirm.lapsed; event log and op records keep within caps by write order, never the clock; outcomes keep an hour; crash temporaries are swept.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pidAlive } from "../core/child.ts";
@@ -35,10 +30,8 @@ export const keepingPass: PlacedMaker = {
         tidied = true;
         for (const what of await tidyRetired({ sys: c.sys, paths: c.p, rootUid: root }).catch(() => [] as string[])) c.log.write(`keeping: removed ${what}, which taskbox no longer has`);
       }
-      // Lapses by wall, wall gone back, boot and monotonic clock, whichever comes first (pending.ts).
       boot ??= await bootId(c.sys);
       const mono = await monoNow(c.sys);
-      // A clock the box can't read lapses every waiting change (pending.ts).
       const at = { wall: now, mono, boot };
       // Under pending.json's lock, so a confirm answered at the same time is never undone (rootfile.ts).
       try {
@@ -49,7 +42,6 @@ export const keepingPass: PlacedMaker = {
         problems.push(`the changes waiting for confirm can't be read: ${String((e as Error).message).replace(/^.*can't be read: /, "")}`);
       }
       flushEvents();
-      // By write order and size, never by the clock (events.ts, ops.ts keep*).
       keepEvents({ dir: s.events, owner: root });
       keepOps({ dir: s.ops, owner: root });
       let spools: string[] = [];

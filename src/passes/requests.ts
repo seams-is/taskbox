@@ -1,17 +1,7 @@
-// The agent spool, every tick, by the one writer only: each request taken by the spool's rules
-// (core/spool.ts) and handed to its handler (core/dispatch.ts). A spool that can't be read safely is
-// closed, and the pass fails, so the "Guard passes" row says so. The guard keeps the spool there: a
-// missing one is made in root's state folder, the agent account's at 700; one that is wrong is only
-// refused.
-//
-// Limits, counted in passes so no clock step moves them: at most SIGNED_PER_PASS signed requests a
-// pass, so a flood of forged words runs at most that many ssh-keygen checks a pass; and at most
-// PER_WINDOW other requests in WINDOW passes (about a minute). Signed requests don't count in the
-// window, so no unsigned flood can hold up the owner's step. Requests past a limit wait in the spool,
-// taken in the order root first saw them, never by the times their asker set. Past the spool's cap,
-// signed requests whose signature fails the in-process check go first, then the other kinds, and a
-// signed request that could be the owner's goes last. Every request root removes unread gets an
-// outcome that says so, so its asker never takes it for applied.
+// The agent spool, every tick, by the one writer only: each request taken by core/spool.ts rules and handed to its handler (core/dispatch.ts).
+// Limits count passes, so no clock step moves them: at most SIGNED_PER_PASS signed requests a pass, so a flood of forged words runs a bounded number of ssh-keygen checks.
+// Other requests: at most PER_WINDOW in WINDOW passes, so no unsigned flood holds up a signed step. Requests past a limit wait in the order root saw them, never by their asker's times.
+// Every request root removes unread gets an outcome, so its asker never takes it for applied.
 import { chmodSync, lchownSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readInstallId } from "../answers.ts";
@@ -29,22 +19,21 @@ import { asNobody, type VerifyDeps, verifyFolder } from "../workspace/approval.t
 import { agentUid } from "../workspace/pass.ts";
 import { CODE_KIND, connectCodeScreen } from "../connectflow.ts";
 
-export const REFRESH = 30; // passes between lookups of the agent account's uid
+export const REFRESH = 30;
 export const WINDOW = 30;
 export const PER_WINDOW = 60;
 export const SIGNED_PER_PASS = 5;
-export const OUTCOMES_KEEP = 1000; // outcomes this guard wrote, newest kept; keeping ages the rest
-// Kinds with a cap of their own in the spool, each screened with no network before the cut. The
-// connect code's: 4, and only one with a state of its open op's hash is kept (connectflow.ts).
+export const OUTCOMES_KEEP = 1000;
+// Kinds with a cap of their own in the spool, each screened with no network before the cut (connect code: 4, one per open op hash, connectflow.ts).
 export const KIND_CAPS: Record<string, number> = { [CODE_KIND]: 4 };
 
 export interface RequestsDeps {
   c: PassCtx;
   handlers: Handlers;
-  verify?: VerifyDeps; // ssh-keygen as nobody in root's folder on the box
+  verify?: VerifyDeps;
   chown?: (path: string, uid: number, gid: number) => void;
-  outcomesKeep?: number; // OUTCOMES_KEEP but in tests
-  perPass?: number; // the spool's PER_PASS but in tests
+  outcomesKeep?: number;
+  perPass?: number;
 }
 
 export function requestsJob(d: RequestsDeps): () => Promise<void> {
@@ -58,13 +47,12 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
   const events = eventLog("guard", { dir: s.events, owner: root, ...(d.chown ? { chown: d.chown } : {}) }, c.sys);
   const rank = rankOf(d.handlers);
   const said = new Set<string>();
-  const seen = new Map<string, number>(); // name: the pass root first saw it in
+  const seen = new Map<string, number>();
   let boot: string | undefined;
   let agent: number | undefined;
   let passes = 0;
   let window = { from: 0, taken: 0 };
   return async () => {
-    // No agent account on this box: nothing can write the spool, and there is nothing to read.
     if (c.cfg.accounts.agent === undefined) return;
     const pass = passes++;
     if (pass % REFRESH === 0) agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root });
@@ -85,9 +73,7 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
     };
     const firstSeen = (e: Entry) => seen.get(e.name) ?? pass;
     const now = c.sys.now();
-    // The word a signed request carries, when it could be the owner's step still to apply: it passes
-    // every check but ssh-keygen's, and names its subject's current nonce. Read only when the spool is
-    // over its cap.
+    // A signed word that could still be genuine: it passes every check but ssh-keygen's and names its subject's current nonce. Read only over the cap.
     const pending = (name: string, keys: readonly string[], installId: string | undefined, nonces: ReturnType<typeof readNonces>): string | undefined => {
       const f = readSpoolFile(join(s.agentSpool, name), agent!);
       if (!f) return undefined;
@@ -100,8 +86,7 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
       if (nonces.kind !== "ok" || currentNonce(nonces.value, st.subject) !== st.nonce) return undefined;
       return keys.some((k) => signsInProcess(k, parts.statement, parts.signature)) ? word : undefined;
     };
-    // Over the cap, signed requests are ranked once a pass, in the order root saw them: the first copy
-    // of each pending word goes last; forged words, used ones and later copies go first.
+    // Over the cap, signed requests are ranked once a pass: the first copy of each pending word goes last; forged, used and later copies go first.
     let owners: Set<string> | undefined;
     const ranked = (): Set<string> => {
       if (owners) return owners;
@@ -129,7 +114,6 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
       const sorted = entries
         .map((e) => ({ e, m: REQUEST_NAME.exec(e.name) }))
         .filter((x) => x.m !== null)
-        // Within a rank, a capped kind's files (screened, and at most its cap) go first.
         .sort((a, b) => rank(a.m![2]!) - rank(b.m![2]!) || Number(Object.hasOwn(KIND_CAPS, b.m![2]!)) - Number(Object.hasOwn(KIND_CAPS, a.m![2]!)) || firstSeen(a.e) - firstSeen(b.e) || (a.e.name < b.e.name ? -1 : 1));
       let left = Math.max(0, perPass);
       let signedLeft = SIGNED_PER_PASS;
@@ -141,7 +125,6 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
           if (signedLeft === 0) continue;
           signedLeft--;
         } else if (Object.hasOwn(KIND_CAPS, x.m![2]!)) {
-          // A capped kind's files passed its screen and are at most its cap: outside the window.
         } else {
           if (otherLeft === 0) continue;
           otherLeft--;
@@ -153,7 +136,6 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
     };
     const late: string[] = [];
     const report: SpoolReport = { did: [], problems: [] };
-    // The connect codes refused this pass, written as one summary, never one event a file.
     const refusedCodes = { screened: 0, refused: 0 };
     let screen: ((name: string) => boolean) | undefined;
     const screenOf = () => (screen ??= connectCodeScreen({ ops: { dir: s.ops, owner: root }, spool: s.agentSpool, agent: agent!, now }));
@@ -166,14 +148,12 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
       if (o.code === "timeout") late.push(o.said);
     });
     for (const l of report.did) c.log.write(`agent spool: ${l}`);
-    // One summary a pass of what was removed unread or refused, never one outcome or event a file.
     refusedCodes.screened = report.drops?.[CODE_KIND]?.screened ?? 0;
     if (report.drops || refusedCodes.refused) {
       try {
         events.write({ type: "guard.spool-drops", actor: "agent account", subject: "box", text: `The agent spool this pass: ${[report.drops && `removed unread, ${dropsLine(report.drops)}`, refusedCodes.refused && `${refusedCodes.refused} connect codes refused by the box`].filter(Boolean).join("; ")}.`.slice(0, 240), data: { ...(report.drops ? { drops: report.drops } : {}), refusedCodes: refusedCodes.refused } });
       } catch {}
     }
-    // A problem is said once while it lasts. A closed spool, or a handler that didn't answer, fails the pass.
     const problems = new Set(report.problems);
     for (const p of problems) if (!said.has(p)) c.log.write(`agent spool: ${p}`);
     said.clear();
@@ -183,8 +163,7 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
   };
 }
 
-// The spool made when it is missing, and only when its folder is root's alone, so the path can't be
-// swapped under the change. Anything at the name is left as it is: drainSpool refuses a wrong one.
+// Made only when its folder is root's alone, so the path can't be swapped under the change. drainSpool refuses a wrong one.
 export function placeSpool(spool: string, agent: number, rootUid: number, chown: (path: string, uid: number, gid: number) => void): void {
   try {
     lstatSync(spool);

@@ -1,6 +1,4 @@
-// Every guard pass, by static import. A package with a pass adds a file here that exports a
-// PlacedMaker, one import and one line in the list below, each sorted by file. The guard runs them
-// in the order each file gives (its `order`), not their place in this list.
+// Every guard pass, by static import. A package adds a file here exporting a PlacedMaker and one line below, sorted. Passes run in each file's `order`.
 import type { PassMaker, PlacedMaker } from "../core/passes.ts";
 import { accountsPass } from "./accounts.ts";
 import { beatPass } from "./beat.ts";

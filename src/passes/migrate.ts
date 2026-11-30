@@ -1,11 +1,5 @@
-// The guard's migrate pass, by the one writer only. After the hop from v2.6.1 it begins migrate-v3
-// (migrate/run.ts) as an op with a child, once, and keeps it going:
-// - the hop is told by the watch v2.6.1 placed: its install is the one /opt/taskbox names, its install
-//   to go back to is /opt/taskbox.prev, and that one is v2's. The journal is then written, so the
-//   move is known from then on whatever happens to the watch file;
-// - a child a restart of the box or a crash ended is started again, and resumes from the journal;
-// - at most RESTARTS_PER_HOUR starts an hour: past that the move waits, and v2.6.1's watcher takes the
-//   box back at its deadline.
+// The guard's migrate pass, one writer: begins the move (migrate/run.ts) once as an op with a child and restarts the child after a crash, resuming from the journal.
+// At most RESTARTS_PER_HOUR starts an hour: past that the move waits and the old watcher takes the box back.
 import { rmSync } from "node:fs";
 import { bootId } from "../core/boot.ts";
 import { CHILD_BUN, progressPath, reportsPath, runChild } from "../core/child.ts";
@@ -24,7 +18,6 @@ import type { Paths } from "../config.ts";
 
 export const RESTARTS_PER_HOUR = 6;
 
-// The move v2.6.1's hop left, or undefined.
 export function hopOf(p: Pick<Paths, "opt" | "prev" | "app" | "guardPlist" | "tailscaleState">): { tag: string; to: string; back: string } | undefined {
   const w = readRollbackWatch(p);
   if (!w || w.proved) return undefined;
@@ -34,7 +27,6 @@ export function hopOf(p: Pick<Paths, "opt" | "prev" | "app" | "guardPlist" | "ta
 
 export type Move = { kind: "none" } | { kind: "wait"; why: string } | { kind: "restart"; op: Op } | { kind: "start" };
 
-// What the pass does next, from the journal, where /opt/taskbox points and the move's ops.
 export function nextMove(o: { journal: Journal; here: string | undefined; ops: readonly Op[]; boot: string; now: number }): Move {
   if (finished(o.journal) || o.here !== o.journal.to) return { kind: "none" };
   const running = o.ops.find((x) => x.state === "running");
@@ -80,7 +72,6 @@ export const migratePass: PlacedMaker = {
       if (next.kind === "none") return;
       if (next.kind === "wait") return once(next.why);
       if (next.kind === "restart") {
-        // The box restarted: the child carries on from the journal, numbering its reports from 1.
         const op = next.op;
         rmSync(reportsPath(ops, op.id), { force: true });
         rmSync(progressPath(ops, op.id), { force: true });

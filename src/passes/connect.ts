@@ -1,5 +1,4 @@
-// The guard's pass over connect and the GitHub key keeper: ended connects cleaned up, and the
-// keeper's counts into root's event log as key.used, each hour once. By the one writer only.
+// The guard's pass over connect and the key keeper: ended connects cleaned up, keeper counts into root's event log as key.used each hour once.
 import { existsSync, readFileSync } from "node:fs";
 import { uidOf } from "../accounts.ts";
 import { cleanEndedConnects } from "../connectflow.ts";
@@ -15,8 +14,6 @@ import { brokerPathsOf } from "../keys.ts";
 
 const HOUR = /^\d{4}-\d{2}-\d{2}T\d{2}$/;
 
-// The keeper's hours after the last one written, as events. The last hour written is kept in root's
-// state, so a restart writes none twice. The hours written.
 export function usedToEvents(o: { usedFile: string; mark: string; rootUid?: number; chown?: (p: string, u: number, g: number) => void }, events: Pick<EventLog, "write">): string[] {
   let text = "";
   try {
@@ -45,8 +42,6 @@ export function usedToEvents(o: { usedFile: string; mark: string; rootUid?: numb
   return done;
 }
 
-// Each full pass: a connect op that was cancelled or passed its deadline has its pending App dropped,
-// and the keeper's hours not yet in root's log are written there.
 export const connectPass: PlacedMaker = {
   name: "key-keeper",
   order: 1000,

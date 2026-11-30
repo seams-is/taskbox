@@ -1,6 +1,4 @@
-// The guard's passes from v2, moved onto the registry as they were: the workspaces pass every tick,
-// first before the guard's first pf pass; the loop's watch every full pass; tailscaled's log every
-// full pass, and sooner once it grows fast (tslog.ts); tailscaled's watch every tick.
+// The workspaces pass runs every tick, before the guard's first pf pass.
 import { everyPass, type GuardPass, type PlacedMaker } from "../core/passes.ts";
 import { GUARD_FULL_MS, settler, tailscaledWatch, workspaceRunner } from "../guard.ts";
 import { FAST_GROWTH, TailscaledLogKeeper } from "../tslog.ts";
@@ -45,7 +43,6 @@ export const tailscaledLogPass: PlacedMaker = {
           err = undefined;
         },
         (e: unknown) => {
-          // Said once until a pass works again, rather than every minute.
           const why = `couldn't keep tailscaled's log: ${String((e as Error)?.message ?? e).slice(0, 120)}`;
           if (why !== err) c.log.write(why);
           err = why;

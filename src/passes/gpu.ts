@@ -1,7 +1,4 @@
-// The box's GPU busy share, each minute (counted in ticks), for each job's `usage.box` (hooks/measure.ts):
-// `powermetrics --samplers gpu_power`, one sample of one second, which only root may run. Box-wide:
-// it can't tell one VM's share from another's or from the box's own. A Mac whose powermetrics gives
-// no GPU line keeps the reason in the file and no sample. By the one writer only.
+// The box's GPU busy share each minute for usage.box (hooks/measure.ts): one one-second powermetrics sample, which only root may run. Box-wide, not per VM.
 import type { PlacedMaker } from "../core/passes.ts";
 import { GUARD_TICK_MS } from "../guard.ts";
 import { type GpuFile, parseGpuBusy, readGpu, writeGpu } from "../measure.ts";
