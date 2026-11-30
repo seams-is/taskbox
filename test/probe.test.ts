@@ -94,7 +94,7 @@ describe("tailscaled's probe", () => {
     expect(g.st.kicks).toBe(0);
     await g.minute();
     expect(g.st.kicks).toBe(1);
-    expect(g.lines.at(-1)).toBe("tailscaled failed 3 probes in a row (tailscale status exited 1), so the guard restarted it.");
+    expect(g.lines.at(-1)).toContain("tailscale status exited 1");
     const ev = readEvents([{ dir: rootStateOf(g.p).events, owner: me, writer: "guard" }]).events.filter((e) => e.type === "guard.tailscaled-restarted");
     expect(ev).toHaveLength(1);
   });

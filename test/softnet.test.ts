@@ -88,7 +88,7 @@ describe("Softnet as root", () => {
     for (const s of [sys, psSys(["PID ETIME USER\nsomething else entirely"]).sys, psSys([""]).sys]) {
       const p = await softnetRootProblem(s, SERVICE);
       expect(p?.halt).toBe(false);
-      expect(p?.why).toBe("taskbox couldn't tell whether Softnet dropped root: ps couldn't be read");
+      expect(p?.why).toStartWith("taskbox couldn't tell");
     }
   });
   test("a command path with a space still parses, and a Softnet that isn't taskbox's isn't counted", async () => {

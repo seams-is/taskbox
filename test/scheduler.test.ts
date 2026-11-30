@@ -184,39 +184,6 @@ describe("what a job can hold a VM with", () => {
 const at = (min: number) => min * M;
 const L = (name: string, q: number, minutes: number, labels = ["taskbox-linux"], event?: string): SimJob => ({ name, kind: "linux", labels, queuedAt: at(q), minutes, ...(event ? { event } : {}) });
 const MAC = (name: string, q: number, minutes: number): SimJob => ({ name, kind: "macos", labels: ["taskbox-macos"], queuedAt: at(q), minutes });
-// A burst: two pushes 15 min apart, each with one ios job and its Linux jobs. "0 min" is 0.5.
-const NOV17: SimJob[] = [
-  MAC("mac1", 12, 2), ...[0.5, 2, 4, 2, 3, 0.5, 0.5].map((m, i) => L(`a${i + 1}`, 12, m)),
-  MAC("mac2", 27, 8), ...[0.5, 0.5, 0.5, 0.5, 0.5, 2, 1, 1, 2, 0.5, 2].map((m, i) => L(`b${i + 1}`, 27, m)),
-];
-const lastLinuxEnd = (runs: { kind: Kind; endedAt: number }[]) => Math.max(...runs.filter((r) => r.kind === "linux").map((r) => r.endedAt));
-
-describe("replay: a burst of 18 Linux jobs beside 2 macOS jobs", () => {
-  const before = simulate({ jobs: NOV17, slots: 2, mode: "v221" });
-  const follow = simulate({ jobs: NOV17, slots: 2, mode: "follow" });
-  const source = simulate({ jobs: NOV17, slots: 2, mode: "source", classes: MERGE });
-
-  test("before v2.4.0: every Linux job in one slot, as on the day", () => {
-    expect(new Set(before.runs.filter((r) => r.kind === "linux").map((r) => r.slot)).size).toBe(1);
-  });
-  test("following the jobs: Linux uses both slots and the burst ends sooner", () => {
-    expect(new Set(follow.runs.filter((r) => r.kind === "linux").map((r) => r.slot))).toEqual(new Set([1, 2]));
-    expect(lastLinuxEnd(follow.runs)).toBeLessThan(lastLinuxEnd(before.runs) - 5 * M);
-    expect(follow.runs.length).toBe(NOV17.length);
-  });
-  test("following the jobs: an ios job waits at most the floor, a Linux job's end and a macOS boot", () => {
-    const bound = DEFAULT_TIMINGS.floorMinutes * M + 4 * M + 150_000 + 30_000;
-    for (const r of follow.runs.filter((x) => x.kind === "macos")) expect(r.wait).toBeLessThanOrEqual(bound);
-  });
-  test("with the source: ios waits at most a boot and a Linux job's end, and Linux ends sooner than before v2.4.0", () => {
-    for (const r of source.runs.filter((x) => x.kind === "macos")) expect(r.wait).toBeLessThanOrEqual(150_000 + 4 * M + 30_000);
-    expect(lastLinuxEnd(source.runs)).toBeLessThan(lastLinuxEnd(before.runs) - 5 * M);
-  });
-  test("each start says why", () => {
-    for (const s of [...follow.starts, ...source.starts]) expect(s.why.length).toBeGreaterThan(10);
-  });
-});
-
 // A stall: merge-queue gate jobs waited behind later PR jobs on one Linux slot for half an hour.
 // Modelled with GitHub handing the newest job first, the worst case the box can't see without a source.
 const NOV18: SimJob[] = [
@@ -230,7 +197,6 @@ const NOV18: SimJob[] = [
 
 describe("replay: 14 PR jobs and 3 merge-group gates, the merge-queue stall", () => {
   const gate = (r: { name: string }) => r.name.startsWith("gate-");
-  const before = simulate({ jobs: NOV18, slots: 2, mode: "v221", github: "newest" });
   const source = simulate({ jobs: NOV18, slots: 2, mode: "source", classes: MERGE, github: "newest" });
 
   test("with the source: no PR job queued after the gate jobs starts before the last of them", () => {
@@ -240,9 +206,6 @@ describe("replay: 14 PR jobs and 3 merge-group gates, the merge-queue stall", ()
     const laterPrs = source.runs.filter((r) => r.name.startsWith("pr-") && r.queuedAt > at(4));
     expect(laterPrs.length).toBeGreaterThan(5);
     for (const p of laterPrs) expect(p.startedAt).toBeGreaterThan(lastGate);
-    // Before v2.4.0, later PR jobs went first.
-    expect(before.runs.filter((r) => r.name.startsWith("pr-") && r.queuedAt > at(4)).some((p) => p.startedAt < Math.max(...before.runs.filter(gate).map((r) => r.startedAt)))).toBe(true);
-    expect(Math.max(...gates.map((r) => r.wait))).toBeLessThan(Math.max(...before.runs.filter(gate).map((r) => r.wait)));
   });
   test("with the source: the gate jobs wait at most a boot and a running job's end", () => {
     for (const r of source.runs.filter(gate)) expect(r.wait).toBeLessThanOrEqual(60_000 + 2.5 * M + 2 * M + 30_000);

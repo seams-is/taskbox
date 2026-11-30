@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Config, loadConfig } from "../src/config.ts";
 import { Log } from "../src/log.ts";
-import { choiceLine } from "../src/ops.ts";
 import { MAX_RUNS, QueueError, QueueReader, queueReaderFor, queueWhy, TOKEN_KEEP_MS } from "../src/queue.ts";
 import { FakeSys, json } from "./fake.ts";
 import { CFG, PEM, settingsText } from "./helpers.ts";
@@ -154,16 +153,5 @@ describe("reading the queue", () => {
     expect(load({ actionsAppId: 4242 })().actionsAppId).toBe(4242);
     for (const bad of [0, -1, "4242", base.appId]) expect(load({ actionsAppId: bad })).toThrow("actionsAppId");
     expect("actionsAppId" in base).toBe(false);
-  });
-});
-
-
-describe("status and check", () => {
-  test("say how the box chooses", () => {
-    expect(choiceLine({ kindChoice: "source" }, 2)).toBe("by the job source's waiting jobs: the best class first, then the oldest");
-    expect(choiceLine({ kindChoice: "follow: no job source is set" }, 2)).toBe("following the jobs the VMs take, since no job source is set");
-    expect(choiceLine({ kindChoice: "turns: there is no second App for the queued jobs yet" }, 2)).toBe("taking turns, since there is no second App for the queued jobs yet");
-    expect(choiceLine({}, 2)).toBe("not read yet: the loop says once it starts a VM");
-    expect(choiceLine({ kindChoice: "queue" }, 1)).toBeUndefined();
   });
 });

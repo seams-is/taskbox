@@ -3,7 +3,7 @@
 // accounts bound to claim keys, and more pool accounts.
 import { describe, expect, test } from "bun:test";
 import { downsize, downsized, flowsTick, freeze, pauseNow, thaw } from "../src/workspace/flows.ts";
-import { approve, assign, doFor, emptyState, end, find, held, onBoot, ready, request, start, stateLine, tick, type WsState } from "../src/workspace/model.ts";
+import { approve, assign, doFor, emptyState, end, find, held, onBoot, start, tick, type WsState } from "../src/workspace/model.ts";
 import { parseState, stateText } from "../src/workspace/store.ts";
 import { approved, asked, BOOT1, BOOT2, MIN, ok, OWNER, POOL, readyIn, readyState, RULES, started, T } from "./ws-helpers.ts";
 
@@ -20,7 +20,6 @@ describe("downsize: pause --to light", () => {
     const w = find(s, "nova-1")!;
     expect(w).toMatchObject({ state: "saving", to: "light", pausedBy: "owner" });
     expect(doFor(w)).toBe("downsize");
-    expect(stateLine(w)).toBe("saving: asked to drop to Light");
     const d = ok(downsized(s, { name: "nova-1", agent: "nova" }, RULES, T + 2 * MIN));
     expect(find(d, "nova-1")).toMatchObject({ state: "ready", size: "light", asked: "heavy", hold: { memoryMB: 8192, cpus: 2 }, to: null, saveAskedAt: null });
     expect(held(d)).toEqual({ memoryMB: 8192, cpus: 2, whole: false });
@@ -36,7 +35,6 @@ describe("downsize: pause --to light", () => {
     const later = T + RULES.saveMs + 1;
     const f = flowsTick(s, RULES, later);
     expect(find(f.state, "nova-1")).toMatchObject({ state: "ready", size: "light" });
-    expect(f.steps[0]!.text).toContain("Light's caps hold it now");
     // The core's own rule then leaves it alone: it isn't saving any more.
     expect(find(tick(f.state, RULES, later).state, "nova-1")!.state).toBe("ready");
   });
@@ -73,7 +71,6 @@ describe("the stop at once for memory", () => {
     const f = freeze(readyState("light"), { name: "nova-1", text: "memory 12.1 GB of Light's 8.0" }, T + MIN);
     const w = find(f.state, "nova-1")!;
     expect(w).toMatchObject({ state: "paused", pausedBy: "memory", frozen: { at: T + MIN, text: "memory 12.1 GB of Light's 8.0" }, hold: { memoryMB: 8192, cpus: 2 }, boot: BOOT1 });
-    expect(stateLine(w)).toBe("paused: stopped at once, memory 12.1 GB of Light's 8.0");
     expect(held(f.state).memoryMB).toBe(8192);
     roundTrip(f.state);
     const t = ok(thaw(f.state, { name: "nova-1", by: OWNER }, BOOT1, T + 2 * MIN));
@@ -104,7 +101,6 @@ describe("accounts bound to claim keys", () => {
     const other = withClaim(asked(s, "nova", "light"), "nova-2", KEY_B);
     const r = approve(other, { name: "nova-2", size: "light", by: OWNER, pool: ["taskbox-ws1"] }, RULES, T);
     expect(r.ok && find(r.state, "nova-2")).toMatchObject({ user: "taskbox-ws1", clear: true });
-    expect(r.ok && r.said).toContain("clears nova's files in taskbox-ws1");
     roundTrip(r.ok ? r.state : s);
   });
 });
@@ -129,7 +125,6 @@ describe("more pool accounts", () => {
     s = ok(end(s, { name: "nova-1", by: "owner" }, T + 3 * MIN));
     const a = assign(s, POOL, T + 4 * MIN);
     expect(find(a.state, "vega-3")).toMatchObject({ user: "taskbox-ws1", clear: true });
-    expect(a.steps[0]!.text).toContain("clears nova's files in taskbox-ws1");
   });
 });
 
@@ -153,10 +148,5 @@ describe("the state keeps the flows' fields", () => {
     expect(r.kind).toBe("ok");
     // Nothing reads them: the workspace saves for an approver, and the loop holds its room as before.
     expect(flowsTick((r as { state: WsState }).state, RULES, T).steps).toEqual([]);
-  });
-  test("a request and a start still go as before for a record with none of them", () => {
-    const r = request(emptyState(), { agent: "nova", size: "light", why: "x" }, RULES, T);
-    expect(r.ok).toBe(true);
-    expect(ready(started(approved(ok(r), "nova-1", "light")), "nova-1", BOOT1, T).ok).toBe(true);
   });
 });

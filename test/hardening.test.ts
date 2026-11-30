@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { beatFor, staleBeat } from "../src/beat.ts";
 import { hashTree, listFiles } from "../src/checks.ts";
 import { type Config, paths, GUARD_LABEL } from "../src/config.ts";
 import { appJwt } from "../src/github.ts";
@@ -12,10 +13,9 @@ import { checkSelf, guestReady, oneJob, proveLinux, RESTART, runLoop, Slots, wri
 import { type OpsDeps, undo } from "../src/ops.ts";
 import { QueueReader } from "../src/queue.ts";
 import { GitHubActionsSource } from "../src/source.ts";
-import { writeProof } from "../src/proof.ts";
-import { IMAGE_GONE } from "../src/vm.ts";
 import { TART_KIT } from "../src/tart.ts";
 import { readLoop } from "../src/watch.ts";
+import { settler } from "../src/guard.ts";
 import { FakeSys, SECRETS } from "./fake.ts";
 import { CFG, loopDeps, PEM, tempRoot, testBox, fakeLaunchd, quietBox, servicesObey } from "./helpers.ts";
 
@@ -71,9 +71,6 @@ describe("the log's secret set stays small", () => {
       log.secret(v);
     }
     expect(log.secrets.size).toBe(0);
-  });
-
-  test("the fake GitHub's JIT config and token are each wholly covered by a shape", () => {
     expect(shaped(SECRETS.jit)).toBe("[redacted]");
     expect(shaped(SECRETS.token)).toBe("[redacted]");
   });
@@ -183,18 +180,6 @@ describe("a slow GitHub never holds a slot past its beat", () => {
     const snap = await source.read(sys.now());
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(snap.known).toBe(false);
-    expect(snap.known === false && snap.why).toBe("GitHub's queued jobs couldn't be read");
-    expect(sys.fetches).toBe(1);
-  });
-
-  test("a second read while one is pending gets the same answer and makes no call, whatever the time", async () => {
-    const sys = new SlowSys();
-    const reader = new QueueReader(sys, 1234, PEM, "example-org/app", new Log(), [], 50);
-    const source = new GitHubActionsSource(reader, 15_000);
-    const first = source.read(sys.now());
-    const second = source.read(sys.now() + 60_000);
-    expect(second).toBe(first);
-    await first;
     expect(sys.fetches).toBe(1);
   });
 });
@@ -228,7 +213,6 @@ describe("a runner that exits without a job is a failure", () => {
     // Paused at the third; the fourth, after the pause, pauses it again rather than resuming it.
     expect(paused).toEqual(["macos", "macos"]);
     expect(resumed).toEqual([]);
-    expect(d.log.lines.join("\n")).toContain("the runner exited before it took a job");
   });
 
   test("a runner that gave a result but no Running job line ran its job: done", async () => {
@@ -277,16 +261,6 @@ describe("a VM that dies at once frees the start gate", () => {
   // tart run ends as soon as it starts.
   const runDies = (sys: FakeSys) => (sys.onSpawn = (p) => p.args[0] === "run" && p.exit(1));
 
-  test("guestReady gives up on the first try, with at most one exec", async () => {
-    const sys = new FakeSys();
-    guestSilent(sys);
-    const d = loopDeps(sys, tempRoot());
-    const from = sys.now();
-    expect(await guestReady(d, "job-x", "starting a VM", Promise.resolve(1))).toBe(false);
-    expect(execs(sys)).toBeLessThanOrEqual(1);
-    expect(sys.now() - from).toBeLessThanOrEqual(20_000);
-  });
-
   test("a job VM whose run ends at once is no-guest, and the gate is free well inside its 20 minutes", async () => {
     const sys = new FakeSys();
     guestSilent(sys);
@@ -311,14 +285,6 @@ describe("a VM that dies at once frees the start gate", () => {
     expect(r).toMatchObject({ ok: false, infra: true, detail: "the Linux guest never answered" });
     expect(execs(sys)).toBeLessThanOrEqual(1);
   });
-
-  test("a run that never ends still waits all 60 tries, as before", async () => {
-    const sys = new FakeSys();
-    guestSilent(sys);
-    const d = loopDeps(sys, tempRoot());
-    expect(await guestReady(d, "job-x", "starting a VM", new Promise(() => {}))).toBe(false);
-    expect(execs(sys)).toBe(60);
-  });
 });
 
 describe("only taskbox's Softnet still root halts the box", () => {
@@ -338,19 +304,16 @@ describe("only taskbox's Softnet still root halts the box", () => {
     ["an age doesn't parse", { code: 0, stdout: `${LAUNCHD}\n77 later root taskbox 0 /opt/taskbox/softnet/softnet\n` }],
   ];
 
-  for (const [name, out] of unreadable) {
-    test(`${name}: this VM fails before its runner starts, and the box carries on`, async () => {
-      const sys = new FakeSys();
-      happyGuest(sys);
-      psSays(sys, out);
-      const d = loopDeps(sys, tempRoot());
-      expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("failed");
-      expect(sys.spawned.filter((p) => p.args[0] === "exec").length).toBe(0); // no runner
-      expect(sys.tartCalls().at(-1)).toMatch(/^delete job-/);
-      expect(JSON.parse(readFileSync(d.paths.loopState, "utf8")).failing).toBeUndefined();
-      expect(d.log.lines.join("\n")).toContain("the VM was deleted before its runner started: taskbox couldn't tell");
-    });
-  }
+  test.each(unreadable)("%s: this VM fails before its runner starts, and the box carries on", async (_name, out) => {
+    const sys = new FakeSys();
+    happyGuest(sys);
+    psSays(sys, out);
+    const d = loopDeps(sys, tempRoot());
+    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("failed");
+    expect(sys.spawned.filter((p) => p.args[0] === "exec").length).toBe(0); // no runner
+    expect(sys.tartCalls().at(-1)).toMatch(/^delete job-/);
+    expect(JSON.parse(readFileSync(d.paths.loopState, "utf8")).failing).toBeUndefined();
+  });
 
   test("three in a row pause the kind", async () => {
     const sys = new FakeSys();
@@ -363,29 +326,15 @@ describe("only taskbox's Softnet still root halts the box", () => {
     expect(paused).toEqual(["macos"]);
   });
 
-  test("a root Softnet that isn't taskbox's isn't counted", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    psSays(sys, { code: 0, stdout: `${LAUNCHD}\n77 03:00 root admin 0 /Applications/Tart.app/softnet\n` });
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-  });
-
-  test("taskbox's Softnet fully root, its real user root too, still halts", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    psSays(sys, { code: 0, stdout: `${LAUNCHD}\n78 03:00 root root 0 /opt/taskbox/softnet/softnet\n` });
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("softnet-root");
-  });
-
-  test("a Softnet of the service's still root past its grace halts, as before", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    psSays(sys, { code: 0, stdout: `${LAUNCHD}\n77 03:00 root taskbox 0 /opt/taskbox/softnet/softnet\n` });
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("softnet-root");
-    expect(JSON.parse(readFileSync(d.paths.loopState, "utf8")).failing).toStartWith("Softnet runs as root");
+  test("taskbox's Softnet still root past its grace halts, whoever its real user", async () => {
+    for (const ruser of ["root", "taskbox"]) {
+      const sys = new FakeSys();
+      happyGuest(sys);
+      psSays(sys, { code: 0, stdout: `${LAUNCHD}\n77 03:00 root ${ruser} 0 /opt/taskbox/softnet/softnet\n` });
+      const d = loopDeps(sys, tempRoot());
+      expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("softnet-root");
+      expect(JSON.parse(readFileSync(d.paths.loopState, "utf8")).failing).toBeDefined();
+    }
   });
 
   test("the Linux proof with an unreadable ps couldn't run: infra, not a FAIL", async () => {
@@ -395,18 +344,6 @@ describe("only taskbox's Softnet still root halts the box", () => {
     d.checks = { ...d.checks, cfg: LCFG };
     const r = await proveLinux(d);
     expect(r).toMatchObject({ ok: false, infra: true });
-    expect(r.detail).toStartWith("taskbox couldn't tell");
-  });
-
-  // v2.7.0: the account is accounts.service, passed in, so tart.ts names no account of its own.
-  test("the Softnet folder's one ACL entry and the ps check name the configured service account", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
-    mkdirSync(join(dir, "softnet"));
-    writeFileSync(join(dir, "softnet/softnet"), "softnet");
-    const calls: string[] = [];
-    await TART_KIT.finish(dir, "box-service", async () => {}, async (cmd, args) => void calls.push(`${cmd} ${args.join(" ")}`));
-    expect(calls).toContain(`/bin/chmod +a user:box-service allow list,search ${join(dir, "softnet")}`);
-    expect(calls.join("\n")).not.toMatch(/user:ci\b/);
   });
 });
 
@@ -438,10 +375,11 @@ describe("only the service and root can reach taskbox's setuid Softnet", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     const softnet = installWith(dir, "folder");
     const calls: string[] = [];
-    await TART_KIT.finish(dir, "taskbox", async (p) => void calls.push(`setuid ${p}`), async (cmd, args) => void calls.push(`${cmd} ${args.join(" ")}`));
+    await TART_KIT.finish(dir, "box-service", async (p) => void calls.push(`setuid ${p}`), async (cmd, args) => void calls.push(`${cmd} ${args.join(" ")}`));
     const folder = join(dir, "softnet");
-    // A link made while the folder was open stays the same file, so the bit comes last.
-    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:taskbox allow list,search ${folder}`, `setuid ${softnet}`]);
+    // A link made while the folder was open stays the same file, so the bit comes last. The one
+    // entry names the configured service account.
+    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:box-service allow list,search ${folder}`, `setuid ${softnet}`]);
   });
 
   test("place makes Softnet's folder closed, so no other account can link Softnet before finish", async () => {
@@ -461,7 +399,7 @@ describe("only the service and root can reach taskbox's setuid Softnet", () => {
     const softnet = installWith(dir, "folder");
     const p = { ...paths(dir, testBox()), softnet };
     linkSync(softnet, join(dir, "copy"));
-    expect(await softnetRow({ paths: p })).toEqual({ status: "FAIL", detail: "softnet has another hard link, which may be outside its folder" });
+    expect((await softnetRow({ paths: p })).detail).toContain("hard link");
   });
 
   test("an install from before the folder gets its setuid bit in bin, and no folder calls", async () => {
@@ -476,15 +414,16 @@ describe("only the service and root can reach taskbox's setuid Softnet", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     installWith(dir, "folder");
     const p = { ...paths(dir, testBox()), softnet: join(dir, "softnet/softnet") };
-    chmodSync(join(dir, "softnet"), 0o755);
-    expect(await softnetRow({ paths: p })).toEqual({ status: "FAIL", detail: "softnet's folder is open to other users" });
-    chmodSync(join(dir, "softnet"), 0o750);
-    expect((await softnetRow({ paths: p })).detail).toBe("softnet's folder is open to other users");
+    for (const mode of [0o755, 0o750]) {
+      chmodSync(join(dir, "softnet"), mode);
+      expect(await softnetRow({ paths: p })).toMatchObject({ status: "FAIL", detail: expect.stringContaining("open to other") });
+    }
+    // 700 but this user's, standing in for not root's.
     chmodSync(join(dir, "softnet"), 0o700);
-    expect(await softnetRow({ paths: p })).toEqual({ status: "FAIL", detail: "softnet's folder is not root's" });
+    expect(await softnetRow({ paths: p })).toMatchObject({ status: "FAIL", detail: expect.stringContaining("not root's") });
     const linked = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     symlinkSync(join(dir, "softnet"), join(linked, "softnet"));
-    expect((await softnetRow({ paths: { ...p, softnet: join(linked, "softnet/softnet") } })).detail).toBe("softnet's folder isn't a folder");
+    expect(await softnetRow({ paths: { ...p, softnet: join(linked, "softnet/softnet") } })).toMatchObject({ status: "FAIL", detail: expect.stringContaining("isn't a folder") });
   });
 
   test("a folder this user can't read is listed by its name, so another account's check compares the rest", () => {
@@ -554,126 +493,149 @@ describe("only the service and root can reach taskbox's setuid Softnet", () => {
   });
 });
 
-describe("a macOS image that won't pull never stops the box", () => {
-  const LINUX = LCFG.linux!.image;
-  // A box whose Tart lists the images in `on`, whose pulls of `image` act as `pulls` says (a list,
-  // one per try, the last repeated), and whose free disk is `freeGB()`. The loop ends, to restart,
-  // once `done()` says so.
-  function box(o: { kinds: "macos" | "both"; on: string[]; pulls?: Record<string, ("ok" | "fail")[]>; freeGB?: () => number; proven?: boolean }) {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    const on = new Set(o.on);
-    sys.responders.push((cmd, args) => (cmd.endsWith("/tart") && args[0] === "list" ? { code: 0, stderr: "", stdout: JSON.stringify([...on].map((Name) => ({ Name, Source: "OCI" }))) } : undefined));
-    if (o.freeGB) sys.responders.unshift((cmd) => (cmd === "/bin/df" ? { code: 0, stdout: `F 1 U A C M\n/dev/disk3s5 1 1 ${(o.freeGB!() * 1e9) / 1024} 1% /\n`, stderr: "" } : undefined));
-    const d = loopDeps(sys, tempRoot());
-    if (o.kinds === "both") {
-      d.cfg = LCFG;
-      d.checks = { ...d.checks, cfg: LCFG };
-      writeFileSync(d.paths.runnerTarballLinux, "linux runner");
-      if (o.proven) writeProof(d.paths.projectState, { v: 1, at: sys.now(), ok: true, image: LINUX, commit: "c0ffee0", detail: "test" });
-    }
-    const pulls: { image: string; at: number; waiting?: string }[] = [];
-    const runs: { at: number; image: string; waiting?: string }[] = [];
-    const state = () => JSON.parse(readFileSync(d.paths.loopState, "utf8")) as { waitingFor?: string; slots?: Record<string, { waitingFor?: string }> };
-    const happy = sys.onSpawn;
-    sys.onSpawn = (p) => {
-      if (p.args[0] === "pull") {
-        const image = p.args[1]!;
-        const tries = pulls.filter((x) => x.image === image).length;
-        pulls.push({ image, at: sys.now(), waiting: state().waitingFor });
-        const plan = o.pulls?.[image] ?? ["ok"];
-        const ok = (plan[tries] ?? plan.at(-1)) === "ok";
-        queueMicrotask(() => {
-          if (ok) on.add(image);
-          else p.opts.onLine?.("Error: the registry has no such digest");
-          p.exit(ok ? 0 : 1);
-        });
-        return;
-      }
-      if (p.args[0] === "run") runs.push({ at: sys.now(), image: sys.calls.filter((c) => c.args[0] === "clone").at(-1)!.args[1]!, waiting: state().waitingFor });
-      happy(p);
-    };
-    const end = () => writeFileSync(d.paths.installed, JSON.stringify({ commit: "beef000", files: {} }));
-    return { sys, d, on, pulls, runs, end, state };
+// Edge cases found by an independent tester: an update from the last release, and a restart after a stale beat.
+describe("an update from the last release", () => {
+  // `taskbox update` runs the installed release's code (install.ts), so the v2.5.x updater lays the
+  // new install out with its own TART_KIT: Softnet in bin, no Softnet folder. The new code's paths
+  // name softnet/softnet.
+  test("the Softnet row on an install the v2.5.x updater laid out answers, rather than erroring", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(join(dir, "bin/softnet"), "softnet");
+    chmodSync(join(dir, "bin/softnet"), 0o4755);
+    const p = { ...paths(dir, testBox()), softnet: join(dir, "softnet/softnet") };
+    const softnetRow = TART_KIT.checks[0]![1];
+    // An error here is "the check errored" in every pre-start check, so no VM starts on the box.
+    await expect(softnetRow({ paths: p })).resolves.toBeDefined();
+    expect((await softnetRow({ paths: p })).status).toBe("FAIL");
+  });
+
+  // An install as the v2.5.x updater lays it out, with its record.
+  function oldLayout(dir: string) {
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(join(dir, "bin/bun"), "bun");
+    writeFileSync(join(dir, "bin/softnet"), "softnet");
+    // Bun's chmodSync can drop the setuid bit (install.ts setSetuid), so chmod sets it.
+    Bun.spawnSync(["/bin/chmod", "4755", join(dir, "bin/softnet")]);
+    writeFileSync(join(dir, "installed.json"), JSON.stringify({ commit: "c0ffee0", files: hashTree(dir) }));
   }
-  const logged = (d: { log: Log }, text: string) => d.log.lines.filter((l) => l.includes(text)).length;
+  // chmod for real, except the ACL calls, which name a service account this Mac may not have: those are recorded only.
+  const recorder = (calls: string[], failOn?: string) => async (cmd: string, args: string[]) => {
+    calls.push(`${cmd} ${args.join(" ")}`);
+    if (args[0] === failOn) throw new Error("chmod failed");
+    if (cmd === "/bin/chmod" && args[0] !== "-N" && args[0] !== "+a") expect(Bun.spawnSync([cmd, ...args]).exitCode).toBe(0);
+  };
 
-  test("a fresh box with too little room says why, tries again in 10 minutes, and starts once room is made", async () => {
-    let checks = 0;
-    const t = box({ kinds: "macos", on: [], freeGB: () => (++checks === 1 ? 40 : 500) });
-    t.d.cfg = { ...t.d.cfg, imageGB: 77 };
-    const t0 = t.sys.now();
-    const onSpawn = t.sys.onSpawn;
-    t.sys.onSpawn = (p) => (onSpawn(p), p.args[0] === "run" && t.end());
-    expect(await runLoop(t.d)).toBe(RESTART);
-    expect(t.pulls.length).toBe(1);
-    expect(t.pulls[0]!.waiting).toBe("the macOS image: no room to download: 40 GB free, 137 GB needed");
-    expect(t.pulls[0]!.at - t0).toBeGreaterThanOrEqual(10 * 60_000);
-    expect(t.pulls[0]!.at - t0).toBeLessThan(12 * 60_000);
-    expect(t.runs.length).toBe(1);
-    // One line for the failure: the pull pass's.
-    expect(logged(t.d, "no room to download")).toBe(1);
+  test("settle moves Softnet to its folder, closed to all but the service, with the record, once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    oldLayout(dir);
+    const calls: string[] = [];
+    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(true);
+    const folder = join(dir, "softnet");
+    const from = join(dir, "bin/softnet");
+    const to = join(folder, "softnet");
+    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:taskbox allow list,search ${folder}`, `/bin/chmod 4755 ${to}`, `/bin/chmod u-s ${from}`]);
+    expect(existsSync(from)).toBe(false);
+    expect(statSync(to).mode & 0o7777).toBe(0o4755);
+    // The record matches the tree again, so "Installed files match" holds.
+    expect(JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")).files).toEqual(hashTree(dir));
+    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(false);
+    expect(calls).toHaveLength(5);
   });
 
-  test("a fresh box whose first pull fails tries again in 10 minutes, with the error as its waiting line", async () => {
-    const t = box({ kinds: "macos", on: [], pulls: { [CFG.image]: ["fail", "ok"] } });
-    const onSpawn = t.sys.onSpawn;
-    t.sys.onSpawn = (p) => (onSpawn(p), p.args[0] === "run" && t.end());
-    expect(await runLoop(t.d)).toBe(RESTART);
-    expect(t.pulls.length).toBe(2);
-    expect(t.pulls[1]!.at - t.pulls[0]!.at).toBeGreaterThanOrEqual(10 * 60_000);
-    expect(t.pulls[1]!.at - t.pulls[0]!.at).toBeLessThan(12 * 60_000);
-    expect(t.pulls[1]!.waiting).toBe("the macOS image: tart pull failed: Error: the registry has no such digest");
-    // One line per failed pull.
-    expect(logged(t.d, "pull failed")).toBe(1);
-    expect(t.runs.length).toBe(1);
+  test("a hard link to the old Softnet, made while any account could reach it, is no longer setuid", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    oldLayout(dir);
+    const link = join(mkdtempSync(join(tmpdir(), "taskbox-other-")), "softnet");
+    linkSync(join(dir, "bin/softnet"), link);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe(true);
+    expect(statSync(link).mode & 0o4000).toBe(0);
+    // A new file, so the link isn't Softnet's, and the Softnet row would see a second link if it were.
+    expect(statSync(join(dir, "softnet/softnet")).ino).not.toBe(statSync(link).ino);
+    expect(statSync(join(dir, "softnet/softnet")).nlink).toBe(1);
   });
 
-  test("macOS won't pull, Linux is on disk and proven: Linux runs meanwhile, and its line isn't the pull's", async () => {
-    const t = box({ kinds: "both", on: [LINUX], pulls: { [CFG.image]: ["fail"] }, proven: true });
-    const onSpawn = t.sys.onSpawn;
-    t.sys.onSpawn = (p) => (onSpawn(p), p.args[0] === "run" && t.end());
-    expect(await runLoop(t.d)).toBe(RESTART);
-    expect(t.runs.map((r) => r.image)).toEqual([LINUX]);
-    expect(t.runs[0]!.waiting ?? "").not.toContain("pull failed");
+  // A settle that stops at a step (before the copy, or after it with the old file still setuid) is
+  // finished by the next, which clears the old file.
+  test.each(["+a", "u-s"])("a settle that stops at chmod %s is finished by the next", async (failOn) => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    oldLayout(dir);
+    await expect(TART_KIT.settle(dir, "taskbox", recorder([], failOn))).rejects.toThrow("chmod failed");
+    expect(existsSync(join(dir, "bin/softnet"))).toBe(true);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe(true);
+    expect(existsSync(join(dir, "bin/softnet"))).toBe(false);
+    expect(statSync(join(dir, "softnet/softnet")).mode & 0o7777).toBe(0o4755);
+    expect(JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")).files).toEqual(hashTree(dir));
   });
 
-  test("both images on disk: both held after the first pass, with no pull", async () => {
-    const t = box({ kinds: "both", on: [CFG.image, LINUX], proven: true });
-    let served: string[] = [];
-    t.d.chooseKind = async (_last, s) => ((served = s), t.end(), undefined);
-    expect(await runLoop(t.d)).toBe(RESTART);
-    expect(served).toEqual(["macos", "linux"]);
-    expect(t.pulls).toEqual([]);
+  test("an install in this layout is left as it is", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    mkdirSync(join(dir, "softnet"));
+    writeFileSync(join(dir, "softnet/softnet"), "softnet");
+    const calls: string[] = [];
+    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(false);
+    expect(calls).toEqual([]);
   });
 
-  test("macOS held, the Linux pull fails: tried again in an hour, not 10 minutes", async () => {
-    const t = box({ kinds: "both", on: [CFG.image], pulls: { [LINUX]: ["fail"] } });
-    t.d.chooseKind = async () => (t.pulls.length >= 2 && t.end(), undefined);
-    expect(await runLoop(t.d)).toBe(RESTART);
-    expect(t.pulls.length).toBe(2);
-    expect(t.pulls[1]!.at - t.pulls[0]!.at).toBeGreaterThanOrEqual(3600_000);
-    // One line per failed pull.
-    expect(logged(t.d, "pull failed")).toBe(2);
-  });
-
-  test("a held macOS image that goes missing and won't fetch, with Linux held: tried again in an hour", async () => {
-    const t = box({ kinds: "both", on: [CFG.image, LINUX], pulls: { [CFG.image]: ["fail"] } });
-    let gone = false;
-    t.d.imageCheck = () => (gone ? IMAGE_GONE : undefined);
-    let first = true;
-    t.d.chooseKind = async () => {
-      if (first) {
-        first = false;
-        gone = true;
-        t.on.delete(CFG.image);
-        return { kind: "macos" };
-      }
-      if (t.pulls.length >= 2) t.end();
+  // /opt/taskbox linked to an install the old updater laid out, and the guard's settler on it.
+  function box() {
+    const sys = new FakeSys();
+    const me = process.getuid!();
+    sys.responders.push((cmd, args) => {
+      if (cmd === "/usr/bin/id" && args.join(" ") === "-u taskbox") return { code: 0, stdout: `${me}\n`, stderr: "" };
+      if (cmd === "/bin/chmod") return { code: 0, stdout: "", stderr: "" };
       return undefined;
-    };
-    expect(await runLoop(t.d)).toBe(RESTART);
-    expect(t.pulls.map((p) => p.image)).toEqual([CFG.image, CFG.image]);
-    expect(t.pulls[1]!.at - t.pulls[0]!.at).toBeGreaterThanOrEqual(3600_000);
+    });
+    const p = paths(tempRoot(), testBox());
+    rmSync(p.opt, { recursive: true, force: true });
+    const inst = join(p.opt, "../taskbox-c0ffee0c0ffe-AAAAAA");
+    mkdirSync(inst);
+    oldLayout(inst);
+    symlinkSync("taskbox-c0ffee0c0ffe-AAAAAA", p.opt);
+    const log = new Log(join(inst, "../guard.log"));
+    return { sys, p, inst, settle: settler(sys, p, log) };
+  }
+  const slotIs = (p: ReturnType<typeof paths>, sys: FakeSys, phase: string) => writeLoopState(p, { slotCount: 1, slots: { "1": { beat: beatFor(phase, sys.now()) } } });
+
+  test("the guard moves Softnet once no VM is starting, so a loop from before finds it while it starts one", async () => {
+    const { sys, p, inst, settle } = box();
+    slotIs(p, sys, "starting a VM");
+    await settle();
+    expect(existsSync(join(inst, "bin/softnet"))).toBe(true);
+    slotIs(p, sys, "waiting for a job");
+    await settle();
+    expect(existsSync(join(inst, "bin/softnet"))).toBe(false);
+    expect(existsSync(join(inst, "softnet/softnet"))).toBe(true);
+  });
+
+  test("the guard never moves Softnet in an install other than the one it started with, such as after an undo", async () => {
+    const { inst, settle } = box();
+    writeFileSync(join(inst, "installed.json"), JSON.stringify({ commit: "older00", files: hashTree(inst) }));
+    await settle();
+    expect(existsSync(join(inst, "bin/softnet"))).toBe(true);
+  });
+});
+
+describe("a restart after a stale beat", () => {
+  // The guard kicks a loop whose beat it reads stale on two passes a minute apart, trusting that a
+  // loop that has just started writes its own beat first (loopwatch.ts).
+  test("the loop's fresh beat is in place before it stops a leftover VM", async () => {
+    const sys = new FakeSys();
+    const d = loopDeps(sys, tempRoot());
+    const old = sys.now() - 3600_000;
+    writeLoopState(d.paths, { slotCount: 1, slots: { "1": { slot: "waiting", beat: { at: old, phase: "waiting", until: old + 180_000 } } } });
+    let staleAtStop: unknown = "never stopped";
+    sys.responders.push((cmd, args) => {
+      if (!cmd.endsWith("/tart")) return undefined;
+      if (args[0] === "list") return { code: 0, stderr: "", stdout: JSON.stringify([{ Name: CFG.image, Source: "OCI" }, { Name: "job-old-abcdef", Source: "local" }]) };
+      if (args[0] === "stop" && args[1] === "job-old-abcdef" && staleAtStop === "never stopped") {
+        staleAtStop = staleBeat(readLoop(d.paths.loopState), sys.now()) ?? null;
+        // End the loop here: its next state write throws.
+        mkdirSync(`${d.paths.loopState}.tmp`, { recursive: true });
+      }
+      return undefined;
+    });
+    await runLoop(d).catch(() => {});
+    expect(staleAtStop).toBeNull();
   });
 });

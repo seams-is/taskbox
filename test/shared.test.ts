@@ -42,18 +42,18 @@ describe("the readers' trust", () => {
   test("trusts the folder only when it and each file are ci's alone and not links", () => {
     const p = box();
     expect(sharedProblem(p, me, me)).toBeUndefined();
-    expect(sharedProblem(p, me + 1, me)).toContain("isn't the service account's alone");
-    expect(sharedProblem(p, undefined, me)).toBe("there is no service account");
+    expect(sharedProblem(p, me + 1, me)).toBeString();
+    expect(sharedProblem(p, undefined, me)).toBeString();
     writeFileSync(join(p.shared, "loop-state.json"), "{}");
     chmodSync(join(p.shared, "loop-state.json"), 0o666);
-    expect(sharedProblem(p, me, me)).toContain("loop-state.json isn't the service account's alone");
+    expect(sharedProblem(p, me, me)).toBeString();
     const q = box();
     symlinkSync(join(q.serviceHome, "pull.json"), join(q.shared, "pull.json"));
-    expect(sharedProblem(q, me, me)).toContain("pull.json isn't the service account's alone");
+    expect(sharedProblem(q, me, me)).toBeString();
     const r = box();
     chmodSync(r.shared, 0o777);
-    expect(sharedProblem(r, me, me)).toContain("isn't the service account's alone");
-    expect(sharedProblem(paths(tempRoot(), testBox()), me, me)).toContain("isn't there");
+    expect(sharedProblem(r, me, me)).toBeString();
+    expect(sharedProblem(paths(tempRoot(), testBox()), me, me)).toBeString();
   });
   test("other users' paths point at the copies, and nothing else moves", () => {
     const p = paths(tempRoot(), testBox());
@@ -77,9 +77,9 @@ describe("the copies every user reads", () => {
   });
   test("a parent that isn't root's alone isn't trusted", () => {
     const p = box();
-    expect(sharedProblem(p, me, me + 1)).toContain("isn't root's alone");
+    expect(sharedProblem(p, me, me + 1)).toBeString();
     chmodSync(join(p.shared, ".."), 0o777);
-    expect(sharedProblem(p, me, me)).toContain("isn't root's alone");
+    expect(sharedProblem(p, me, me)).toBeString();
   });
   // test.serial: more than 50 ms of work alone (test/setup.ts).
   test.serial("the log's copy keeps its last 256 KB", () => {

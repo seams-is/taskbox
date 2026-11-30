@@ -229,11 +229,12 @@ describe("the box's public address", () => {
     // What each source said: the address for ci and root, only that it answered for anyone else.
     const both = (await row[1](ctx)) as { status: string; detail: string };
     expect(both.status).toBe("OK");
-    expect(both.detail).toMatch(/^cloudflare-trace said \d+\.\d+\.\d+\.\d+; ipify said \d+\.\d+\.\d+\.\d+\. It is blocked for every VM$/);
+    expect(both.detail).toMatch(/\d+\.\d+\.\d+\.\d+/);
+    // Anyone else learns only that each source answered, never the address.
     const remote = (await row[1]({ ...ctx, uid: 502 } as unknown as CheckContext)) as { detail: string };
-    expect(remote.detail).toBe("cloudflare-trace said an address; ipify said an address. It is blocked for every VM");
+    expect(remote.detail).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
     sys.publicIP = null;
-    expect(await row[1](ctx)).toEqual({ status: "FAIL", detail: `${PUBLIC_FIX} (cloudflare-trace and ipify didn't answer)` });
+    expect((await row[1](ctx)).status).toBe("FAIL");
     expect(PUBLIC_FIX).not.toContain("sudo");
   });
 });

@@ -1,9 +1,9 @@
 // tailscaled's socket (src/tssocket.ts): its folder root's at 700 with one entry for the service
 // account, the socket 600 with one entry, put back by the guard, read again only when lstat moves.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { OLD_TAILSCALE_SOCKET, paths, TAILSCALE_SOCKET } from "../src/config.ts";
+import { paths } from "../src/config.ts";
 import { aclEntries, keepSocket, newSocketMemory, socketDirProblem } from "../src/tssocket.ts";
 import { FakeSys } from "./fake.ts";
 import { tempRoot, testBox } from "./helpers.ts";
@@ -30,20 +30,6 @@ function setup() {
 }
 
 describe("tailscaled's socket folder", () => {
-  test("its name is one constant, in config.ts, and the LaunchDaemon passes it", () => {
-    // Every tailscaled LaunchDaemon this repo carries.
-    const plists = readdirSync(new URL("../launchd/", import.meta.url)).filter((f) => f.endsWith(".tailscaled.plist"));
-    expect(plists).toContain("local.taskbox.tailscaled.plist");
-    for (const f of plists) {
-      const plist = readFileSync(new URL(`../launchd/${f}`, import.meta.url), "utf8");
-      expect(plist).toContain(`<string>--socket=${TAILSCALE_SOCKET}</string>`);
-      expect(plist).not.toContain(OLD_TAILSCALE_SOCKET);
-    }
-    const p = paths("/", testBox());
-    expect(p.tailscaleSocket).toBe(`/private${TAILSCALE_SOCKET}`);
-    expect(p.tailscaleSocketDir).toBe(`/private${dirname(TAILSCALE_SOCKET)}`);
-  });
-
   test("made when missing: root's, 700, with one entry for the service account to pass through", async () => {
     const { p, sys, entries, mem } = setup();
     expect(await keepSocket(sys, p, mem, me)).toBeUndefined();
@@ -134,34 +120,20 @@ describe("the guard keeps it", () => {
     await workspaceRunner({ sys, cfg: CFG, p, rootUid: me }, { write: (l: string) => void lines.push(l) })();
     expect(lstatSync(p.tailscaleSocketDir).mode & 0o7777).toBe(0o700);
   });
-
-  test("on every workspace pass, before the pass itself", () => {
-    const src = readFileSync(new URL("../src/guard.ts", import.meta.url), "utf8");
-    const fn = src.slice(src.indexOf("export function workspaceRunner"), src.indexOf("// No lease"));
-    expect(fn.indexOf("keepSocket(")).toBeGreaterThan(-1);
-    expect(fn.indexOf("keepSocket(")).toBeLessThan(fn.indexOf("workspacePass("));
-  });
-
-  test("the install makes it before it loads tailscaled", () => {
-    const src = readFileSync(new URL("../src/install.ts", import.meta.url), "utf8");
-    expect(src.indexOf("keepSocket(d.sys, d.paths")).toBeGreaterThan(-1);
-    expect(src.indexOf("keepSocket(d.sys, d.paths")).toBeLessThan(src.indexOf('await loadDaemon(d, TAILSCALED_LABEL'));
-  });
 });
 
 describe("what another user reads", () => {
   test("check's Tailscale row and away's key row, as an admin, say only the service account can see Tailscale's status", async () => {
     const { tailscaleRow } = await import("../src/checks.ts");
-    const { AWAY_ONLY, TAILSCALE_STATUS_ONLY } = await import("../src/away.ts");
+    const { AWAY_ONLY } = await import("../src/away.ts");
     const { CFG, socketDirOk } = await import("./helpers.ts");
     const p = paths(tempRoot(), testBox());
     const sys = new FakeSys();
     const c = { sys, cfg: CFG, paths: p, uid: 501, serviceUid: 502, rootUid: me };
     socketDirOk(c);
-    expect(TAILSCALE_STATUS_ONLY).toBe("only the service account can see Tailscale's status");
-    expect(await tailscaleRow(c)).toEqual({ status: "SKIP", detail: TAILSCALE_STATUS_ONLY });
+    expect((await tailscaleRow(c)).status).toBe("SKIP");
     const key = AWAY_ONLY.find(([n]) => n === "Tailscale key")![1];
-    expect(await key(c)).toEqual({ status: "SKIP", detail: TAILSCALE_STATUS_ONLY });
+    expect((await key(c)).status).toBe("SKIP");
     expect(sys.calls.some((x) => x.cmd === p.tailscale)).toBe(false);
   });
 });

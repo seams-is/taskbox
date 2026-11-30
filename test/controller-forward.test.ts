@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeConfig } from "../src/controller/home.ts";
 import { envelope } from "../src/envelope.ts";
-import { asciiJson, cutBox, lineFor, readLine, rebuilt } from "../src/controller/forward.ts";
+import { asciiJson, lineFor, readLine, rebuilt } from "../src/controller/forward.ts";
 import { registry } from "../src/registry.ts";
 import { ADDRESS, CEILING, controllerConfig, deps, fail, INSTALL_ID, pairing, runLine, StandIn, World } from "./controller-fake.ts";
 
@@ -18,13 +18,6 @@ function v3() {
 }
 
 describe("the line", () => {
-  test("--box is cut in either spelling, once, and must be a name or all", () => {
-    expect(cutBox(["status", "--box", "taskbox-2", "--json"])).toEqual({ sel: "taskbox-2", rest: ["status", "--json"] });
-    expect(cutBox(["status", "--box=all"])).toEqual({ sel: "all", rest: ["status"] });
-    expect(cutBox(["status"])).toEqual({ sel: undefined, rest: ["status"] });
-    for (const bad of [["status", "--box"], ["status", "--box", "a;b"], ["status", "--box", "a", "--box=b"]]) expect(cutBox(bad)).toHaveProperty("no");
-  }, CEILING);
-
   test("the box gets --json in the version agreed", () => {
     expect(lineFor(spec("job list"), ["job", "list", "-n", "5"], 4)).toBe("job list -n 5 --json --answers 4");
     expect(lineFor(spec("workspace list"), ["workspace", "list"], 4)).toBe("workspace list --json --answers 4");

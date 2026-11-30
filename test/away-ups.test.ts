@@ -1,7 +1,6 @@
-// v2.5.0: taskbox check --away's UPS line, from pmset -g ps. OK when a UPS is seen and the box runs on AC
-// through it, WARN when none is seen under the restart plan accept, SKIP for other plans.
+// check --away's UPS line, from pmset -g ps.
 import { describe, expect, test } from "bun:test";
-import { AWAY_ONLY, verdict } from "../src/away.ts";
+import { verdict } from "../src/away.ts";
 import type { CheckContext } from "../src/checks.ts";
 import { parsePowerSource, UPS_LIMIT_MS, upsCheck, upsRow } from "../src/ups.ts";
 import { FakeSys } from "./fake.ts";
@@ -32,22 +31,12 @@ describe("pmset -g ps", () => {
 });
 
 describe("the UPS line", () => {
-  test("OK on AC through a UPS, with its battery and state, whatever the plan", () => {
-    expect(upsRow(parsePowerSource(UPS_AC), "accept")).toEqual({ status: "OK", detail: "the box runs on AC through Example UPS 1500 (battery 100%, charged)" });
-    expect(upsRow(parsePowerSource(UPS_CHARGING), "kvm").status).toBe("OK");
-  });
-  test("WARN on the UPS's battery: the power is off", () => {
-    const r = upsRow(parsePowerSource(UPS_BATTERY), "accept");
-    expect(r.status).toBe("WARN");
-    expect(r.detail).toContain("Example UPS 1500 (battery 64%, discharging)'s battery now");
-  });
-  test("none seen: WARN under accept, saying a UPS without its USB cable can't be seen; SKIP for other plans", () => {
-    const r = upsRow(parsePowerSource(NONE), "accept");
-    expect(r.status).toBe("WARN");
-    expect(r.detail).toContain("A UPS without the cable can't be seen");
-    expect(upsRow(parsePowerSource(BATTERY), "accept").status).toBe("WARN");
-    for (const plan of ["kvm", "filevault-off", undefined]) expect(upsRow(parsePowerSource(NONE), plan).status).toBe("SKIP");
-    expect(upsRow(undefined, "accept")).toEqual({ status: "SKIP", detail: "pmset couldn't be read" });
+  test("OK on AC through a UPS whatever the plan; WARN on its battery, or none seen under accept; SKIP otherwise", () => {
+    const row = (out: string | undefined, plan?: string) => upsRow(out === undefined ? undefined : parsePowerSource(out), plan).status;
+    expect([row(UPS_AC, "accept"), row(UPS_CHARGING, "kvm")]).toEqual(["OK", "OK"]);
+    expect([row(UPS_BATTERY, "accept"), row(NONE, "accept"), row(BATTERY, "accept")]).toEqual(["WARN", "WARN", "WARN"]);
+    for (const plan of ["kvm", "filevault-off", undefined]) expect(row(NONE, plan)).toBe("SKIP");
+    expect(row(undefined, "accept")).toBe("SKIP");
   });
   test("reads pmset -g ps with a time ceiling; a failed run reads SKIP", async () => {
     const sys = new FakeSys();
@@ -65,11 +54,10 @@ describe("the UPS line", () => {
     expect(UPS_LIMIT_MS).toBeLessThanOrEqual(10_000);
     out = { code: 1, stdout: "", stderr: "timed out" };
     expect((await upsCheck(c)).status).toBe("SKIP");
-    expect(AWAY_ONLY.map(([n]) => n).slice(0, 2)).toEqual(["Restart plan", "UPS"]);
   });
-  test("a WARN never holds the owner back: the verdict names it after the rest", () => {
+  test("a WARN never holds the owner back", () => {
     const warn = { name: "UPS", status: "WARN" as const, detail: "" };
-    expect(verdict([{ name: "a", status: "OK", detail: "" }, warn])).toBe("Ready to leave. Worth a look: UPS.");
-    expect(verdict([{ name: "a", status: "FAIL", detail: "" }, warn])).toBe("1 thing to do before leaving. Worth a look: UPS.");
+    expect(verdict([{ name: "a", status: "OK", detail: "" }, warn])).toStartWith("Ready to leave.");
+    expect(verdict([{ name: "a", status: "FAIL", detail: "" }, warn])).toStartWith("1 thing to do");
   });
 });

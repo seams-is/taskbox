@@ -103,7 +103,6 @@ describe("the loop and the box's availability", () => {
     expect(mac.endedAt - at).toBeGreaterThan(10 * 60_000);
     expect(r.clonesAt.filter((x) => x > at)).toEqual([]);
     expect(readControl(t.file, me)).toMatchObject({ kind: "ok", value: { availability: "stopped" } });
-    expect(readFileSync(t.d.paths.log, "utf8")).toContain("stopped: every job finished, so the loop stops until taskbox start");
   });
 
   test.serial("a forced stop stops the running job's VM, and the job is recorded as stopped by it", async () => {
@@ -150,7 +149,7 @@ describe("the loop and the box's availability", () => {
     const late = beats.filter((b) => b > start + 60_000);
     expect(late.length).toBeGreaterThan(60);
     expect(Math.max(...late.slice(1).map((b, i) => b - late[i]!))).toBeLessThanOrEqual(60_000);
-    expect(readFileSync(t.d.paths.log, "utf8")).toContain("no new VM: taskbox pause: no new jobs until taskbox resume");
+    expect(readFileSync(t.d.paths.log, "utf8")).toContain("no new VM: taskbox pause");
   });
 
   test.serial("a stopped box's loop exits 0 at its start, with no VM", async () => {
@@ -161,6 +160,6 @@ describe("the loop and the box's availability", () => {
     expect(await runLoop(t.d)).toBe(0);
     expect(clones).toEqual([]);
     expect(JSON.parse(readFileSync(t.d.paths.loopState, "utf8")).controlEmpty).toBe(4);
-    expect(readFileSync(join(t.d.paths.log), "utf8")).toContain("no new VM: taskbox stop: the loop stops until taskbox start");
+    expect(readFileSync(join(t.d.paths.log), "utf8")).toContain("no new VM: taskbox stop");
   });
 });

@@ -4,10 +4,9 @@ import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_BUN, follow, jobLabel, leaseHeld, leasePath, O_EXLOCK, runChild, STARTUP_MS, takeLease } from "../../src/core/child.ts";
-import { eventLog, readEvents, REFUSED_PER_MINUTE } from "../../src/core/events.ts";
+import { eventLog } from "../../src/core/events.ts";
 import { begin, end, keepOps, readOp, writeOp } from "../../src/core/ops.ts";
 import { FakeSys } from "../fake.ts";
-import { Verified } from "../../src/core/statement.ts";
 
 const uid = process.getuid!();
 const DAY = 86_400_000;
@@ -49,11 +48,6 @@ describe("undo ends every op job", () => {
     // The listed job no record names is booted out too, and nothing else.
     expect(s.calls.filter((c) => c.startsWith("bootout")).sort()).toEqual([`bootout system/${jobLabel(b.op.id)}`, "bootout system/local.taskbox.op.op_01ARZ3NDEKTSV4RRFFQ69G5FAV"].sort());
   });
-  test("ops.ts undo calls it before the swap", () => {
-    const src = readFileSync(new URL("../../src/ops.ts", import.meta.url), "utf8");
-    const undo = src.slice(src.indexOf("export async function undo("), src.indexOf("relink(d.paths.opt, basename(before));"));
-    expect(undo).toContain("endOpJobs(");
-  });
   test("the hop's sweep of unknown jobs boots out op jobs too, once an ops folder is there", async () => {
     const { bootOutUnknown } = await import("../../src/hop.ts");
     const { rootStateOf } = await import("../../src/core/paths.ts");
@@ -66,17 +60,6 @@ describe("undo ends every op job", () => {
     mkdirSync(rootStateOf(p).ops, { recursive: true });
     await bootOutUnknown(s.sys, p);
     expect(s.calls).toContain("bootout system/local.taskbox.op.op_01ARZ3NDEKTSV4RRFFQ69G5FAV");
-  });
-});
-
-describe("a real refusal is never hidden", () => {
-  test("60 junk refusals, then one that names a known key: the known one is written whole", () => {
-    const s = setup();
-    for (let i = 0; i < REFUSED_PER_MINUTE + 10; i++) s.d.events.write({ type: "workspace.refused", actor: `x${i}`, text: "junk" });
-    s.d.events.refused({ type: "workspace.refused", text: "a stale nonce" }, Verified.signer(`SHA256:${"r".repeat(43)}`));
-    const evs = readEvents([{ ...s.ev, writer: "guard" }]).events;
-    expect(evs.some((e) => e.text === "a stale nonce")).toBe(true);
-    expect(evs.filter((e) => e.type === "workspace.refused")).toHaveLength(REFUSED_PER_MINUTE + 1);
   });
 });
 

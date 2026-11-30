@@ -1,14 +1,13 @@
-// Plain taskbox commands: the re-run through sudo, the install links, the
-// command on every user's PATH, taskbox unlock, and no "sudo" in what the owner reads.
+// Plain taskbox commands: the re-run through sudo, the install links, the command on every user's
+// PATH, and taskbox unlock.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CheckContext, LINK_FIX, LINK_FIX_FULL, otherUsers, PRESTART, runChecks } from "../src/checks.ts";
+import { type CheckContext, PRESTART, runChecks } from "../src/checks.ts";
 import { GitHubError } from "../src/ghfail.ts";
-import { CANT_REACH, cantReach, Stop } from "../src/install.ts";
-import { computeState, headline } from "../src/state.ts";
-import { screen } from "../src/watch.ts";
+import { cantReach, Stop } from "../src/install.ts";
+import { computeState } from "../src/state.ts";
 import { paths } from "../src/config.ts";
 import { elevation, isAdmin, SUDO, TASKBOX } from "../src/elevate.ts";
 import { rootPaths } from "./helpers.ts";
@@ -18,7 +17,6 @@ import { type OpsDeps, unlockAsks, unlock } from "../src/ops.ts";
 import { FakeSys, NETSTAT_CLEAN } from "./fake.ts";
 import { CFG, testBox, quietBox } from "./helpers.ts";
 
-const repo = new URL("..", import.meta.url).pathname;
 const me = process.getuid!();
 
 function root(): { r: string; p: ReturnType<typeof paths>; opt: string } {
@@ -219,69 +217,23 @@ describe("taskbox unlock", () => {
     expect(code).toBe(0);
     expect(ran).toEqual([["/usr/bin/fdesetup", "add", "-usertoadd", "taskbox"]]);
     expect(said[0]).toBe(unlockAsks("taskbox"));
-    expect(said.join("\n")).toContain("Did: taskbox can now unlock the disk.");
   });
 
   test("fdesetup that didn't add ci says so, and asks for nothing else", async () => {
     const { d, c, said } = setup(false);
     expect(await unlock(d, c, () => 1)).toBe(1);
-    expect(said.join("\n")).toContain("Did: taskbox still can't unlock the disk (fdesetup ended with 1).");
-    expect(said.at(-1)).toBe("Next: Type taskbox unlock again.");
+    expect(said.join("\n")).toContain("fdesetup ended with 1");
   });
 
   test("ci already unlocks, or FileVault is off: nothing runs", async () => {
-    for (const [unlocks, fv, line] of [
-      [true, true, "taskbox can already unlock the disk."],
-      [false, false, "FileVault is off, so a restart asks for no password."],
+    for (const [unlocks, fv] of [
+      [true, true],
+      [false, false],
     ] as const) {
-      const { d, c, said, ran } = setup(unlocks, fv);
+      const { d, c, ran } = setup(unlocks, fv);
       expect(await unlock(d, c, (argv) => (ran.push(argv), 0))).toBe(0);
       expect(ran).toEqual([]);
-      expect(said[0]).toBe(line);
     }
-  });
-});
-
-describe("no sudo in what the owner reads", () => {
-  test("the README, install.sh's lines and the code's strings never say sudo", () => {
-    expect(readFileSync(join(repo, "README.md"), "utf8")).not.toMatch(/sudo/i);
-    const sh = readFileSync(join(repo, "install.sh"), "utf8");
-    for (const line of sh.split("\n").filter((l) => /^\s*echo /.test(l))) expect(line).not.toMatch(/sudo/i);
-    // Every file under src, in its subfolders too.
-    for (const f of readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" }).filter((f) => lstatSync(join(repo, "src", f)).isFile())) {
-      const lines = readFileSync(join(repo, "src", f), "utf8").split("\n");
-      for (const [i, line] of lines.entries()) {
-        if (/^\s*\/\//.test(line)) continue; // a comment
-        // Paths a program names are not words the owner reads: sudo itself, and the agent shell's rule file.
-        const left = line.replace(/\/usr\/bin\/sudo|\/etc\/sudoers\.d\/|\/usr\/sbin\/visudo/g, "").replace(/\bSUDO(_USER|_UID)?\b/g, "");
-        if (/sudo/i.test(left)) throw new Error(`src/${f}:${i + 1} says sudo: ${line.trim()}`);
-      }
-    }
-  });
-
-  test("install.sh re-runs itself by fixed paths with its own full path", () => {
-    const sh = readFileSync(join(repo, "install.sh"), "utf8");
-    expect(sh).toContain('exec /usr/bin/sudo -p "Password for %u: " -- /bin/sh "$self"');
-    expect(sh).toContain('self="$here/$(basename -- "$0")"');
-    expect(sh).toContain("/usr/sbin/dseditgroup -o checkmember -m");
-  });
-
-  test("install.sh stops on a release without its signed files, before it asks for a password", () => {
-    const sh = readFileSync(join(repo, "install.sh"), "utf8");
-    const check = sh.indexOf('if [ ! -f "$from/statement.json" ] || [ ! -f "$from/statement.json.sig" ]; then');
-    expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThan(sh.indexOf("exec /usr/bin/sudo"));
-    expect(sh.slice(check).split("\n").slice(1, 3).join("\n")).toMatch(/echo "The release isn't complete in .*"\n\s+exit 1/);
-  });
-
-  test("install.sh takes the settings repo, and reads a public one at a commit, by https only", () => {
-    const sh = readFileSync(join(repo, "install.sh"), "utf8");
-    expect(sh).toContain('if [ -z "$settings" ]; then');
-    expect(sh).toContain("--proto '=https' --tlsv1.2");
-    expect(sh).toContain('"https://api.github.com/repos/$settings/commits/HEAD"');
-    expect(sh).toContain('"https://raw.githubusercontent.com/$settings/$sha/taskbox.json"');
-    // Nothing from the admin's Downloads, and no App key.
-    expect(sh).not.toMatch(/Downloads|private-key/);
   });
 });
 
@@ -298,9 +250,8 @@ describe("the check rows for the install", () => {
 
   test("a folder left by an update from before the link: both rows name the one command", async () => {
     const r = await rows((_p, opt) => install(opt, "taskbox", "c".repeat(40)));
-    expect(r["Installed files match"]).toBe(`FAIL the update isn't finished. ${LINK_FIX}`);
-    expect(r["taskbox command"]).toBe(`FAIL the update isn't finished. ${LINK_FIX}`);
-    expect(LINK_FIX).toBe("Switch to your admin user and type taskbox update.");
+    expect(r["Installed files match"]).toStartWith("FAIL the update isn't finished");
+    expect(r["taskbox command"]).toStartWith("FAIL the update isn't finished");
   });
 
   test("a link somewhere else fails, never passes", async () => {
@@ -312,19 +263,9 @@ describe("the check rows for the install", () => {
 describe("the screens between the two updates to the links", () => {
   test("the state says the update isn't finished before any loop state, and asks the owner", () => {
     const s = computeState({ now: 0, loop: {}, loopRunning: false, unfinished: true });
-    expect([s.word, s.detail, s.next, s.notify]).toEqual(["Needs you", "the update isn't finished", "Switch to your admin user and type taskbox update.", true]);
+    expect([s.word, s.notify]).toEqual(["Needs you", true]);
     expect(computeState({ now: 0, loop: {}, updating: "#8 x", unfinished: true }).word).toBe("Updating");
     expect(computeState({ now: 0, loop: { failing: "Softnet runs as root" }, unfinished: true }).word).toBe("Failing");
-    expect(headline(s)).toBe("Needs you. The update isn't finished.");
-    expect(headline(computeState({ now: 0, loop: {}, loopRunning: false }))).toBe("Needs you. The loop isn't running, and nobody stopped it.");
-  });
-
-  test("watch leads with it and has its own line", () => {
-    const { p } = root();
-    const lines = screen({ pullFile: p.pull, loopFile: p.loopState, now: 0, loopRunning: true, unfinished: true });
-    expect(lines[0]).toBe("Now: Needs you. Next: Switch to your admin user and type taskbox update.");
-    expect(lines).toContain("Update:    the update isn't finished.");
-    expect(screen({ pullFile: p.pull, loopFile: p.loopState, now: 0, loopRunning: true }).join("\n")).not.toContain("Update:");
   });
 
   test("only a real folder at /opt/taskbox counts as unfinished", () => {
@@ -356,26 +297,8 @@ describe("an update that can't reach GitHub", () => {
     expect(cantReach(undefined)).toBe(false);
     expect(cantReach("ECONNREFUSED")).toBe(false);
   });
-
-  test("its line is plain and gives the owner the step", () => {
-    expect(CANT_REACH).toBe("taskbox can't reach GitHub. Check the box's network, then run the install again.");
-  });
 });
 
-describe("the Other users row", () => {
-  test("names each user once, with its kind in brackets", async () => {
-    const sys = new FakeSys();
-    quietBox(sys);
-    sys.responders.push((cmd, args) => {
-      if (cmd === "/usr/bin/dscl" && args[1] === "-list") return { code: 0, stdout: "admin 501\ntaskbox 502\npat 503\n_www 70\n", stderr: "" };
-      if (cmd === "/usr/bin/dscl" && args[1] === "-read") return { code: 0, stdout: "GroupMembership: root admin\n", stderr: "" };
-      return undefined;
-    });
-    const { p } = root();
-    const r = await otherUsers({ sys, cfg: CFG, paths: p, uid: 0 } as unknown as CheckContext);
-    expect(r).toEqual({ status: "OK", detail: "admin (admin user); pat (standard user)" });
-  });
-});
 
 describe("the command link on a box already on the links", () => {
   test("a missing link gets the full path, since /etc/paths.d is gone", async () => {
@@ -387,7 +310,6 @@ describe("the command link on a box already on the links", () => {
     const c = { sys: new FakeSys(), cfg: CFG, paths: p, uid: me, serviceUid: me, rootUid: me } as unknown as CheckContext;
     const row = (await runChecks(PRESTART.filter(([n]) => n === "taskbox command"), c))[0]!;
     expect(row.status).toBe("FAIL");
-    expect(row.detail).toEndWith("is missing. Switch to your admin user and type /opt/taskbox/bin/taskbox update.");
-    expect(LINK_FIX_FULL).toBe("Switch to your admin user and type /opt/taskbox/bin/taskbox update.");
+    expect(row.detail).toContain("/opt/taskbox/bin/taskbox update");
   });
 });

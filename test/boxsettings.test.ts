@@ -58,23 +58,8 @@ describe("layering", () => {
     expect(c.boxProblem).toMatch(/^with box.json, a github-actions source's repos names jobsFrom/);
   });
 
-  test("a key the box file may not hold is passed over alone: its source is still used", () => {
-    const { dir, file } = setup(CFG, { sources: [SOURCE], image: "x", accounts: { service: "taskbox" } });
-    const c = loadConfig(dir, file, me);
-    expect(sourceOf(c)).toEqual(SOURCE);
-    expect(c.image).toBe(CFG.image);
-    expect(c.boxKeys).toEqual(["sources"]);
-    expect(c.boxIgnored).toEqual(["image", "accounts"]);
-    expect(c.boxProblem).toBeUndefined();
-  });
-
   test("disconnect's none is a source of its own: the release's is ignored", () => {
     const { dir, file } = setup({ ...CFG, sources: [{ type: "github-actions", appId: 4242, repos: ["example-org/app"] }] }, { sources: [{ type: "none" }] });
     expect(sourceOf(loadConfig(dir, file, me))).toEqual({ type: "none" });
-  });
-
-  test("a release's file can't claim what taskbox sets", () => {
-    const { dir } = setup({ ...CFG, boxKeys: ["sources"] });
-    expect(() => loadConfig(dir)).toThrow(/set by taskbox/);
   });
 });

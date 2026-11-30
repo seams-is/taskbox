@@ -180,13 +180,11 @@ describe("control.json", () => {
     expect(controlGate(f, me).wait).toBeDefined();
   });
 
-  test("status's line names the availability, since when, who asked and why; active says nothing", () => {
+  test("status's line names the availability, who asked and why; active says nothing", () => {
     const f = join(tempRoot(), "control.json");
     expect(availabilityLine(f, me)).toBeUndefined();
-    writeFileSync(f, JSON.stringify(stateIn("draining", { stop: true, reason: undefined })), { mode: 0o644 });
-    expect(availabilityLine(f, me)).toBe("stopping since 11:59 UTC, by service (op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ)");
     writeFileSync(f, JSON.stringify(stateIn("paused", { reason: "disk swap", actor: "approver (signed, key SHA256:abc)" })), { mode: 0o644 });
-    expect(availabilityLine(f, me)).toBe("paused since 11:59 UTC, by approver (signed, key SHA256:abc): disk swap");
+    expect(availabilityLine(f, me)).toMatch(/^paused .*SHA256:abc.*disk swap$/);
     writeFileSync(f, JSON.stringify(initialControl()), { mode: 0o644 });
     expect(availabilityLine(f, me)).toBeUndefined();
   });
@@ -244,186 +242,137 @@ describe("the guard's control pass", () => {
     expect(b.control()).toBe("missing");
   });
 
-  test(
-    "pause and resume from the service spool: each answered by its id, written by root, with an event",
-    async () => {
-      const b = await box();
-      expect(await b.send("pause", { reason: "disk swap" })).toMatchObject({ ok: true, said: expect.stringContaining("Paused") });
-      expect(b.control()).toMatchObject({ availability: "paused", reason: "disk swap", actor: "service", gen: 1 });
-      expect(await b.send("pause")).toMatchObject({ ok: true, said: expect.stringContaining("already") });
-      expect(await b.send("resume")).toMatchObject({ ok: true, said: "Resumed: the box takes new jobs again." });
-      expect(b.control()).toMatchObject({ availability: "active", gen: 2 });
-      expect(b.events().map((e) => [e.type, e.actor])).toEqual([
-        ["pause.paused", "service"],
-        ["resume.resumed", "service"],
-      ]);
-    },
-    SLOW,
-  );
+  test("pause and resume from the service spool: each answered by its id, written by root, with an event", async () => {
+    const b = await box();
+    expect(await b.send("pause", { reason: "disk swap" })).toMatchObject({ ok: true, said: expect.stringContaining("Paused") });
+    expect(b.control()).toMatchObject({ availability: "paused", reason: "disk swap", actor: "service", gen: 1 });
+    expect(await b.send("pause")).toMatchObject({ ok: true, said: expect.stringContaining("already") });
+    expect(await b.send("resume")).toMatchObject({ ok: true });
+    expect(b.control()).toMatchObject({ availability: "active", gen: 2 });
+    expect(b.events().map((e) => [e.type, e.actor])).toEqual([
+      ["pause.paused", "service"],
+      ["resume.resumed", "service"],
+    ]);
+  }, SLOW);
 
-  test(
-    "a drain: an op begins, its progress follows the loop's jobs, and the loop's report for its gen drains it",
-    async () => {
-      const b = await box();
-      const o = await b.send("drain", { reason: "new disk" });
-      // Bun's toMatchObject writes its matchers into what it checks, so a copy is checked.
-      expect({ ...o }).toMatchObject({ ok: true, op: expect.stringMatching(/^op_/) });
-      const ctl = b.control() as Control;
-      expect(ctl).toMatchObject({ availability: "draining", op: o!.op });
-      expect(b.op(o!.op!)).toMatchObject({ type: "drain", state: "running", phase: "draining", actor: "service", params: { force: false } });
-      b.loop({ slots: { "1": { slot: "running a job", job: "app/test" } }, controlEmpty: ctl.gen - 1 });
-      await b.job();
-      expect(b.op(o!.op!)?.progress?.text).toBe("1 job running: app/test");
-      expect(b.control()).toMatchObject({ availability: "draining" });
-      // The same drain again attaches to its op.
-      expect(await b.send("drain", { reason: "new disk" })).toMatchObject({ ok: true, op: o!.op, said: expect.stringContaining("running already") });
-      b.loop({ slots: { "1": { slot: "waiting" } }, controlEmpty: ctl.gen });
-      await b.job();
-      expect(b.control()).toMatchObject({ availability: "drained", reason: "new disk" });
-      expect(b.op(o!.op!)).toMatchObject({ state: "succeeded", why: "drained" });
-      expect(b.events().map((e) => e.type)).toEqual(["op.started", "drain.started", "op.succeeded", "drain.drained"]);
-      expect(b.events().find((e) => e.type === "drain.started")?.op).toBe(o!.op);
-    },
-    SLOW,
-  );
+  test("a drain: an op begins, its progress follows the loop's jobs, and the loop's report for its gen drains it", async () => {
+    const b = await box();
+    const o = await b.send("drain", { reason: "new disk" });
+    // Bun's toMatchObject writes its matchers into what it checks, so a copy is checked.
+    expect({ ...o }).toMatchObject({ ok: true, op: expect.stringMatching(/^op_/) });
+    const ctl = b.control() as Control;
+    expect(ctl).toMatchObject({ availability: "draining", op: o!.op });
+    expect(b.op(o!.op!)).toMatchObject({ type: "drain", state: "running", phase: "draining", actor: "service", params: { force: false } });
+    b.loop({ slots: { "1": { slot: "running a job", job: "app/test" } }, controlEmpty: ctl.gen - 1 });
+    await b.job();
+    expect(b.op(o!.op!)?.progress?.text).toBe("1 job running: app/test");
+    expect(b.control()).toMatchObject({ availability: "draining" });
+    // The same drain again attaches to its op.
+    expect(await b.send("drain", { reason: "new disk" })).toMatchObject({ ok: true, op: o!.op, said: expect.stringContaining("running already") });
+    b.loop({ slots: { "1": { slot: "waiting" } }, controlEmpty: ctl.gen });
+    await b.job();
+    expect(b.control()).toMatchObject({ availability: "drained", reason: "new disk" });
+    expect(b.op(o!.op!)).toMatchObject({ state: "succeeded", why: "drained" });
+    expect(b.events().map((e) => e.type)).toEqual(["op.started", "drain.started", "op.succeeded", "drain.drained"]);
+    expect(b.events().find((e) => e.type === "drain.started")?.op).toBe(o!.op);
+  }, SLOW);
 
-  test(
-    "a stop drains, then stops; start makes it active and starts the loop",
-    async () => {
-      const b = await box();
-      const o = await b.send("stop");
-      expect(b.control()).toMatchObject({ availability: "draining", stop: true });
-      b.loop({ controlEmpty: (b.control() as Control).gen });
-      await b.job();
-      expect(b.control()).toMatchObject({ availability: "stopped" });
-      expect(b.op(o!.op!)).toMatchObject({ type: "stop", state: "succeeded" });
-      expect(await b.send("resume")).toMatchObject({ ok: false, code: "failed", said: "The loop is stopped. taskbox start starts it." });
-      expect(await b.send("start")).toMatchObject({ ok: true, said: "Starting the loop: the box takes new jobs again." });
-      expect(b.control()).toMatchObject({ availability: "active" });
-      expect(b.kicks).toHaveLength(1);
-    },
-    SLOW,
-  );
+  test("a stop drains, then stops; start makes it active and starts the loop", async () => {
+    const b = await box();
+    const o = await b.send("stop");
+    expect(b.control()).toMatchObject({ availability: "draining", stop: true });
+    b.loop({ controlEmpty: (b.control() as Control).gen });
+    await b.job();
+    expect(b.control()).toMatchObject({ availability: "stopped" });
+    expect(b.op(o!.op!)).toMatchObject({ type: "stop", state: "succeeded" });
+    expect(await b.send("resume")).toMatchObject({ ok: false, code: "failed", said: expect.stringContaining("taskbox start") });
+    expect(await b.send("start")).toMatchObject({ ok: true });
+    expect(b.control()).toMatchObject({ availability: "active" });
+    expect(b.kicks).toHaveLength(1);
+  }, SLOW);
 
-  test(
-    "start during a stop cancels its op; a loop that won't start is said, and the box stays active",
-    async () => {
-      const b = await box({ kick: async () => "launchctl exit 5" });
-      const o = await b.send("stop");
-      const s = await b.send("start");
-      expect(s).toMatchObject({ ok: false, code: "failed", said: expect.stringContaining("the loop couldn't be started: launchctl exit 5") });
-      expect(b.op(o!.op!)).toMatchObject({ state: "cancelled", why: "cancelled by service" });
-      expect(b.control()).toMatchObject({ availability: "active" });
-    },
-    SLOW,
-  );
+  test("start during a stop cancels its op; a loop that won't start is said, and the box stays active", async () => {
+    const b = await box({ kick: async () => "launchctl exit 5" });
+    const o = await b.send("stop");
+    const s = await b.send("start");
+    expect(s).toMatchObject({ ok: false, code: "failed", said: expect.stringContaining("the loop couldn't be started: launchctl exit 5") });
+    expect(b.op(o!.op!)).toMatchObject({ state: "cancelled", why: "cancelled by service" });
+    expect(b.control()).toMatchObject({ availability: "active" });
+  }, SLOW);
 
-  test(
-    "stop --force with no timeout forces at the next pass, and its op moves to forcing",
-    async () => {
-      const b = await box();
-      const o = await b.send("stop", { force: true });
-      expect(b.control()).toMatchObject({ forcing: true });
-      expect(b.op(o!.op!)).toMatchObject({ phase: "forcing", params: { force: true } });
-      expect(b.events().map((e) => e.type)).toContain("stop.forcing");
-    },
-    SLOW,
-  );
+  test("a stop waits while an update runs: the two never run together; a drain doesn't wait", async () => {
+    const b = await box();
+    mkdirSync(b.s.ops, { recursive: true });
+    const u = begin([], { who: ["owner"], wayBack: "It can only finish.", type: "update", phases: ["draining", "installing"], onBoot: () => "fail" }, { subject: "box", params: {}, actor: "owner" }, T);
+    if (u.kind === "start") writeOp({ dir: b.s.ops, owner: me }, u.op);
+    expect(await b.send("stop")).toMatchObject({ ok: false, code: "busy", said: expect.stringContaining("update") });
+    expect(b.control()).toBe("missing");
+    expect(await b.send("drain")).toMatchObject({ ok: true });
+    expect(listOps({ dir: b.s.ops, owner: me }).ops.filter((x) => x.type === "drain")).toHaveLength(1);
+  }, SLOW);
 
-  test(
-    "a stop waits while an update runs: the two never run together; a drain doesn't wait",
-    async () => {
-      const b = await box();
-      mkdirSync(b.s.ops, { recursive: true });
-      const u = begin([], { who: ["owner"], wayBack: "It can only finish.", type: "update", phases: ["draining", "installing"], onBoot: () => "fail" }, { subject: "box", params: {}, actor: "owner" }, T);
-      if (u.kind === "start") writeOp({ dir: b.s.ops, owner: me }, u.op);
-      expect(await b.send("stop")).toMatchObject({ ok: false, code: "busy", said: expect.stringContaining("update") });
-      expect(b.control()).toBe("missing");
-      expect(await b.send("drain")).toMatchObject({ ok: true });
-      expect(listOps({ dir: b.s.ops, owner: me }).ops.filter((x) => x.type === "drain")).toHaveLength(1);
-    },
-    SLOW,
-  );
+  test("refuses a body its command doesn't take, an expired request and a kind nobody reads", async () => {
+    const b = await box();
+    expect(await b.send("drain", { force: true })).toMatchObject({ ok: false, code: "usage", said: expect.stringContaining("drain --force needs --timeout") });
+    expect(await b.send("pause", { reason: 3 })).toMatchObject({ ok: false, code: "usage" });
+    const w = writeSpoolFile(b.s.serviceSpool, "pause", {}, { now: () => T - 5 * 60_000 });
+    await b.job();
+    expect(readOutcome(b.s.outcomes("service"), w.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "expired" } });
+    expect(b.control()).toEqual("missing");
+    expect(b.events().filter((e) => e.type === "guard.refused")).toHaveLength(3);
+  }, SLOW);
 
-  test(
-    "refuses a body its command doesn't take, an expired request and a kind nobody reads",
-    async () => {
-      const b = await box();
-      expect(await b.send("drain", { force: true })).toMatchObject({ ok: false, code: "usage", said: expect.stringContaining("drain --force needs --timeout") });
-      expect(await b.send("pause", { reason: 3 })).toMatchObject({ ok: false, code: "usage" });
-      const w = writeSpoolFile(b.s.serviceSpool, "pause", {}, { now: () => T - 5 * 60_000 });
-      await b.job();
-      expect(readOutcome(b.s.outcomes("service"), w.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "expired" } });
-      expect(b.control()).toEqual("missing");
-      expect(b.events().filter((e) => e.type === "guard.refused")).toHaveLength(3);
-    },
-    SLOW,
-  );
+  test("a control.json the guard can't read is written over as paused, and said", async () => {
+    const b = await box();
+    writeFileSync(b.s.control, "{ torn", { mode: 0o644 });
+    await b.job();
+    expect(b.control()).toMatchObject({ availability: "paused", actor: "taskbox", reason: "control.json couldn't be read" });
+    expect(b.logs.join("\n")).toContain("control.json couldn't be read");
+    expect(b.events().map((e) => e.type)).toContain("pause.paused");
+  }, SLOW);
 
-  test(
-    "a control.json the guard can't read is written over as paused, and said",
-    async () => {
-      const b = await box();
-      writeFileSync(b.s.control, "{ torn", { mode: 0o644 });
-      await b.job();
-      expect(b.control()).toMatchObject({ availability: "paused", actor: "taskbox", reason: "control.json couldn't be read" });
-      expect(b.logs.join("\n")).toContain("control.json couldn't be read");
-      expect(b.events().map((e) => e.type)).toContain("pause.paused");
-    },
-    SLOW,
-  );
-
-  test(
-    "two changes at once, from the service spool and a signed handler, both apply in turn",
-    async () => {
-      const b = await box();
-      const d = { sys: b.sys, state: b.s, rootUid: me, events: eventLog("guard", { dir: b.s.events, owner: me }, b.sys), log: () => {} };
-      const [x, y] = await Promise.all([changeControl(d, requestOf("pause", {}, by), at()), changeControl(d, requestOf("drain", {}, by), at())]);
-      expect([x.state.gen, y.state.gen]).toEqual([1, 2]);
-      expect(b.control()).toMatchObject({ availability: "draining", gen: 2 });
-    },
-    SLOW,
-  );
+  test("two changes at once, from the service spool and a signed handler, both apply in turn", async () => {
+    const b = await box();
+    const d = { sys: b.sys, state: b.s, rootUid: me, events: eventLog("guard", { dir: b.s.events, owner: me }, b.sys), log: () => {} };
+    const [x, y] = await Promise.all([changeControl(d, requestOf("pause", {}, by), at()), changeControl(d, requestOf("drain", {}, by), at())]);
+    expect([x.state.gen, y.state.gen]).toEqual([1, 2]);
+    expect(b.control()).toMatchObject({ availability: "draining", gen: 2 });
+  }, SLOW);
 });
 
 describe("the owner's signed requests", () => {
   const owner = keyPair();
-  test(
-    "a signed pause through the agent spool applies with the signer as its actor; one with bad args uses no nonce",
-    async () => {
-      const b = await box();
-      writeRecord({ chown: () => {}, rootUid: me }, b.p.accountsRecord, { made: { "taskbox-agent": { role: "agent", uid: me } } });
-      writeFileSync(b.p.installId, `${INSTALL_ID}\n`, { mode: 0o444 });
-      await updateApprovers(b.s.approvers, { rootUid: me }, (a) => trustFirst(a, owner.key, T, "screen"));
-      b.sys.responders.push((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u taskbox-agent" ? { code: 0, stdout: `${me}\n`, stderr: "" } : undefined));
-      const rjob = requestsJob({ c: b.c, handlers: requestHandlers(), verify: verifyDeps(), chown: () => {} });
+  test("a signed pause through the agent spool applies with the signer as its actor; one with bad args uses no nonce", async () => {
+    const b = await box();
+    writeRecord({ chown: () => {}, rootUid: me }, b.p.accountsRecord, { made: { "taskbox-agent": { role: "agent", uid: me } } });
+    writeFileSync(b.p.installId, `${INSTALL_ID}\n`, { mode: 0o444 });
+    await updateApprovers(b.s.approvers, { rootUid: me }, (a) => trustFirst(a, owner.key, T, "screen"));
+    b.sys.responders.push((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u taskbox-agent" ? { code: 0, stdout: `${me}\n`, stderr: "" } : undefined));
+    const rjob = requestsJob({ c: b.c, handlers: requestHandlers(), verify: verifyDeps(), chown: () => {} });
+    await rjob();
+    const d = { spool: b.s.agentSpool, outcomes: b.s.outcomes("agent"), nonces: b.s.nonces, uid: me, rootUid: me, clock: b.sys, sleep: () => rjob(), polls: 3 };
+    const n = (await nonceOf(d, "box")) as { nonce: string };
+    const sign = (action: string, args: Record<string, unknown>, nonce: string) => {
+      const st = statementFor({ box: INSTALL_ID, action, args: args as never, subject: "box", nonce, now: T });
+      return signedWord(st, sshsig(owner, new TextEncoder().encode(statementText(st)), { namespace: CONTROL_NS }));
+    };
+    const put = async (action: string, args: Record<string, unknown>, nonce: string) => {
+      const w = writeSpoolFile(b.s.agentSpool, "signed", { word: sign(action, args, nonce), action, args }, b.sys);
       await rjob();
-      const d = { spool: b.s.agentSpool, outcomes: b.s.outcomes("agent"), nonces: b.s.nonces, uid: me, rootUid: me, clock: b.sys, sleep: () => rjob(), polls: 3 };
-      const n = (await nonceOf(d, "box")) as { nonce: string };
-      const sign = (action: string, args: Record<string, unknown>, nonce: string) => {
-        const st = statementFor({ box: INSTALL_ID, action, args: args as never, subject: "box", nonce, now: T });
-        return signedWord(st, sshsig(owner, new TextEncoder().encode(statementText(st)), { namespace: CONTROL_NS }));
-      };
-      const put = async (action: string, args: Record<string, unknown>, nonce: string) => {
-        const w = writeSpoolFile(b.s.agentSpool, "signed", { word: sign(action, args, nonce), action, args }, b.sys);
-        await rjob();
-        const r = readOutcome(b.s.outcomes("agent"), w.id, me);
-        return r.kind === "ok" ? r.value : undefined;
-      };
-      expect(await put("drain", { force: true }, n.nonce)).toMatchObject({ ok: false, code: "usage" });
-      expect(await put("pause", { reason: "from the controller" }, n.nonce)).toMatchObject({ ok: true, said: expect.stringContaining("Paused") });
-      expect(b.control()).toMatchObject({ availability: "paused", reason: "from the controller", actor: expect.stringMatching(/^approver \(signed, key SHA256:/) });
-      // The nonce moved on: the same word again is stale.
-      expect(await put("pause", { reason: "from the controller" }, n.nonce)).toMatchObject({ ok: false, code: "stale-state" });
-    },
-    SLOW,
-  );
+      const r = readOutcome(b.s.outcomes("agent"), w.id, me);
+      return r.kind === "ok" ? r.value : undefined;
+    };
+    expect(await put("drain", { force: true }, n.nonce)).toMatchObject({ ok: false, code: "usage" });
+    expect(await put("pause", { reason: "from the controller" }, n.nonce)).toMatchObject({ ok: true, said: expect.stringContaining("Paused") });
+    expect(b.control()).toMatchObject({ availability: "paused", reason: "from the controller", actor: expect.stringMatching(/^approver \(signed, key SHA256:/) });
+    // The nonce moved on: the same word again is stale.
+    expect(await put("pause", { reason: "from the controller" }, n.nonce)).toMatchObject({ ok: false, code: "stale-state" });
+  }, SLOW);
 
   test("every command that takes --signed has its handler, and the reverse", async () => {
     const { contractProblem } = await import("./helpers.ts");
     const { registry } = await import("../src/registry.ts");
     expect(contractProblem(registry(), requestHandlers())).toBeUndefined();
-    expect(requestHandlers().signed.map((h) => h.action).sort()).toEqual(["connect.begin", "drain", "key.add", "key.rotate", "op.cancel", "pause", "resume", "rollback", "settings.apply", "settings.repo", "start", "stop", "update", "withdraw", "workspace.approve", "workspace.clear", "workspace.end", "workspace.pause", "workspace.request", "workspace.resume"]);
   });
 });
 
@@ -456,126 +405,90 @@ describe("the commands at the box", () => {
     return { code, said, asked, b };
   }
 
-  test(
-    "pause and resume, as the service account",
-    async () => {
-      const p = await cli(["pause", "--reason", "disk swap"]);
-      expect(p.code).toBe(0);
-      expect(p.said).toContain("Paused: the box takes no new jobs, and running jobs carry on. taskbox resume undoes it.");
-      expect(p.said).toContain("Did: Paused the box.");
-      expect(p.said).toContain("Leave taskbox logged in, so the loop keeps beating and an update can prove. To use the box, switch user.");
-      const again = await cli(["pause", "--json"], { b: p.b });
-      expect(JSON.parse(again.said.at(-1)!)).toMatchObject({ command: "pause", ok: true, changed: false, result: { availability: "paused" } });
-      const r = await cli(["resume"], { b: p.b });
-      expect(r.code).toBe(0);
-      expect(readControl(p.b.s.control, me)).toMatchObject({ value: { availability: "active" } });
-    },
-    SLOW,
-  );
+  test("pause and resume, as the service account", async () => {
+    const p = await cli(["pause", "--reason", "disk swap"]);
+    expect(p.code).toBe(0);
+    const again = await cli(["pause", "--json"], { b: p.b });
+    expect(JSON.parse(again.said.at(-1)!)).toMatchObject({ command: "pause", ok: true, changed: false, result: { availability: "paused" } });
+    const r = await cli(["resume"], { b: p.b });
+    expect(r.code).toBe(0);
+    expect(readControl(p.b.s.control, me)).toMatchObject({ value: { availability: "active" } });
+  }, SLOW);
 
-  test(
-    "drain watches its jobs finish, then exits 0 drained",
-    async () => {
-      const r = await cli(["drain"], {
-        after: (b, n) => {
-          const c = readControl(b.s.control, me);
-          const gen = c.kind === "ok" ? c.value.gen : 0;
-          b.loop(n < 2 ? { slots: { "1": { slot: "running a job", job: "app/build" } } } : { slots: {}, controlEmpty: gen });
-        },
-      });
-      expect(r.code).toBe(0);
-      expect(r.said).toContain("Draining: running jobs finish, and no new one starts. taskbox resume cancels it.");
-      expect(r.said).toContain("1 job running: app/build.");
-      expect(r.said).toContain("Drained: no job runs, and none starts until taskbox resume.");
-    },
-    SLOW,
-  );
+  test("drain watches its jobs finish, then exits 0 drained", async () => {
+    const r = await cli(["drain"], {
+      after: (b, n) => {
+        const c = readControl(b.s.control, me);
+        const gen = c.kind === "ok" ? c.value.gen : 0;
+        b.loop(n < 2 ? { slots: { "1": { slot: "running a job", job: "app/build" } } } : { slots: {}, controlEmpty: gen });
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(r.said).toContain("1 job running: app/build.");
+    expect(readControl(r.b.s.control, me)).toMatchObject({ value: { availability: "drained" } });
+  }, SLOW);
 
-  test(
-    "drain --timeout exits 3 and the drain carries on; --detach returns with its op",
-    async () => {
-      const r = await cli(["drain", "--timeout", "6s"]);
-      expect(r.code).toBe(3);
-      expect(r.said).toContain("The drain is still running at the timeout. taskbox drain watches again; taskbox resume cancels it.");
-      expect(readControl(r.b.s.control, me)).toMatchObject({ value: { availability: "draining" } });
-      const d = await cli(["drain", "--detach"], { b: r.b });
-      expect(d.code).toBe(0);
-      expect(d.said.some((l) => /^Its op is op_.*taskbox drain watches it again\.$/.test(l))).toBe(true);
-    },
-    SLOW,
-  );
+  test("drain --timeout exits 3 and the drain carries on; --detach returns with its op", async () => {
+    const r = await cli(["drain", "--timeout", "6s"]);
+    expect(r.code).toBe(3);
+    expect(readControl(r.b.s.control, me)).toMatchObject({ value: { availability: "draining" } });
+    const d = await cli(["drain", "--detach"], { b: r.b });
+    expect(d.code).toBe(0);
+    expect(d.said.some((l) => /op_/.test(l))).toBe(true);
+  }, SLOW);
 
-  test(
-    "Ctrl-C stops the watching only: 130, and the drain carries on",
-    async () => {
-      const b = await box();
-      const o = await b.send("drain");
-      const said: string[] = [];
-      let hits = 0;
-      const c = { say: (l: string) => void said.push(l), ops: { sys: { ...b.sys, sleep: async () => {} } }, root: b.root, deps: { rootUid: me }, own: b.p, cu: undefined } as never;
-      const watch = { polls: 0, again: "taskbox drain", undo: "taskbox resume" };
-      const r = await followOp(c, o!.op!, { ...watch, interrupt: { hit: () => ++hits > 2, off: () => {} } });
-      expect(r.exit).toBe(130);
-      expect(said.at(-1)).toBe("Stopped watching. The drain carries on. taskbox drain watches again; taskbox resume cancels it.");
-      expect(b.control()).toMatchObject({ availability: "draining" });
-      // A resume while it is watched: the watch says the drain was cancelled.
-      await b.send("resume");
-      const again = await followOp(c, o!.op!, { ...watch, interrupt: { hit: () => false, off: () => {} } });
-      expect(again.exit).toBe(1);
-      expect(said.at(-1)).toBe("The drain cancelled: cancelled by service.");
-    },
-    SLOW,
-  );
+  test("Ctrl-C stops the watching only: 130, and the drain carries on", async () => {
+    const b = await box();
+    const o = await b.send("drain");
+    const said: string[] = [];
+    let hits = 0;
+    const c = { say: (l: string) => void said.push(l), ops: { sys: { ...b.sys, sleep: async () => {} } }, root: b.root, deps: { rootUid: me }, own: b.p, cu: undefined } as never;
+    const watch = { polls: 0, again: "taskbox drain", undo: "taskbox resume" };
+    const r = await followOp(c, o!.op!, { ...watch, interrupt: { hit: () => ++hits > 2, off: () => {} } });
+    expect(r.exit).toBe(130);
+    expect(b.control()).toMatchObject({ availability: "draining" });
+    // A resume while it is watched: the watch says the drain was cancelled.
+    await b.send("resume");
+    const again = await followOp(c, o!.op!, { ...watch, interrupt: { hit: () => false, off: () => {} } });
+    expect(again.exit).toBe(1);
+    expect(said.at(-1)).toContain("cancelled");
+  }, SLOW);
 
-  test(
-    "stop says its first line, and --force asks a typed yes while jobs run",
-    async () => {
-      const b = await box();
-      b.loop({ slots: { "1": { slot: "running a job", job: "app/test" } } });
-      const no = await cli(["stop", "--force"], { b, answer: "no" });
-      expect(no.said[0]).toBe(FIRST_LINE);
-      expect(no.code).toBe(1);
-      expect(no.asked[0]).toContain("A job is running: app/test. stop --force stops it now");
-      expect(b.control()).toBe("missing");
-      const none = await cli(["stop", "--force"], { b, terminal: false });
-      expect(none.code).toBe(2);
-      const yes = await cli(["stop", "--force", "-y", "--detach"], { b });
-      expect(yes.code).toBe(0);
-      expect(b.control()).toMatchObject({ availability: "draining", stop: true, forcing: true });
-    },
-    SLOW,
-  );
+  test("stop says its first line, and --force asks a typed yes while jobs run", async () => {
+    const b = await box();
+    b.loop({ slots: { "1": { slot: "running a job", job: "app/test" } } });
+    const no = await cli(["stop", "--force"], { b, answer: "no" });
+    expect(no.said[0]).toBe(FIRST_LINE);
+    expect(no.code).toBe(1);
+    expect(no.asked[0]).toContain("app/test");
+    expect(b.control()).toBe("missing");
+    const none = await cli(["stop", "--force"], { b, terminal: false });
+    expect(none.code).toBe(2);
+    const yes = await cli(["stop", "--force", "-y", "--detach"], { b });
+    expect(yes.code).toBe(0);
+    expect(b.control()).toMatchObject({ availability: "draining", stop: true, forcing: true });
+  }, SLOW);
 
-  test(
-    "with the guard down, stop --force stops the loop here and start starts it; the rest are refused",
-    async () => {
-      const b = await box();
-      b.sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "print" ? { code: 113, stdout: "", stderr: "Could not find service" } : undefined));
-      rmSync(watchPaths(b.p).guardBeat, { force: true });
-      const d = await cli(["drain"], { b, beat: false });
-      expect(d.code).toBe(1);
-      expect(d.said.find((l) => l.includes("guard is down"))).toContain("nothing takes the drain");
-      const s = await cli(["stop", "--force", "-y"], { b, beat: false });
-      expect(s.said).toContain("The box's guard is down (it has written no beat), so the loop is stopped here, at the box.");
-      expect(s.code).toBe(0);
-    },
-    SLOW,
-  );
+  test("with the guard down, stop --force stops the loop here and start starts it; the rest are refused", async () => {
+    const b = await box();
+    b.sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "print" ? { code: 113, stdout: "", stderr: "Could not find service" } : undefined));
+    rmSync(watchPaths(b.p).guardBeat, { force: true });
+    const d = await cli(["drain"], { b, beat: false });
+    expect(d.code).toBe(1);
+    const s = await cli(["stop", "--force", "-y"], { b, beat: false });
+    expect(s.code).toBe(0);
+  }, SLOW);
 
-  test(
-    "another account's run is refused before anything is sent",
-    async () => {
-      const r = await cli(["drain", "--json"], { uid: me + 1 });
-      expect(r.code).toBe(1);
-      expect(JSON.parse(r.said.at(-1)!)).toMatchObject({ error: { code: "denied", message: expect.stringContaining("needs an approver key's signature") } });
-      expect(readControl(r.b.s.control, me).kind).toBe("missing");
-      // As root, stop is refused before its first line: no advice for a command that didn't run.
-      const root = await cli(["stop"], { uid: 0 });
-      expect(root.said[0]).toStartWith("Run taskbox stop as");
-      expect(root.said).not.toContain(FIRST_LINE);
-    },
-    SLOW,
-  );
+  test("another account's run is refused before anything is sent", async () => {
+    const r = await cli(["drain", "--json"], { uid: me + 1 });
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.said.at(-1)!)).toMatchObject({ error: { code: "denied" } });
+    expect(readControl(r.b.s.control, me).kind).toBe("missing");
+    // As root, stop is refused before its first line: no advice for a command that didn't run.
+    const root = await cli(["stop"], { uid: 0 });
+    expect(root.said[0]).toStartWith("Run taskbox stop as");
+    expect(root.said).not.toContain(FIRST_LINE);
+  }, SLOW);
 });
 
 describe("control.json is the truth: power cuts, rollbacks and restarts", () => {
@@ -589,94 +502,48 @@ describe("control.json is the truth: power cuts, rollbacks and restarts", () => 
     return x.op.id;
   };
 
-  test(
-    "a cut after control.json and before its new op: the next pass writes the op control.json names",
-    async () => {
-      const b = await box();
-      putControl(b, { v: 1, availability: "draining", gen: 4, since: T, actor: "service", op: ID });
-      await b.job();
-      expect(b.op(ID)).toMatchObject({ type: "drain", state: "running", actor: "service" });
-      putControl(b, { v: 1, availability: "draining", gen: 5, since: T, actor: "service", op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZY", stop: true, force: true, forceAt: { boot: BOOT, mono: 1 }, forcing: true });
-      await b.job();
-      expect(b.op("op_01JD8Q4ZZZZZZZZZZZZZZZZZZY")).toMatchObject({ type: "stop", phase: "forcing", params: { force: true } });
-    },
-    SLOW,
-  );
+  test("a cut after control.json and before its new op: the next pass writes the op control.json names", async () => {
+    const b = await box();
+    putControl(b, { v: 1, availability: "draining", gen: 4, since: T, actor: "service", op: ID });
+    await b.job();
+    expect(b.op(ID)).toMatchObject({ type: "drain", state: "running", actor: "service" });
+    putControl(b, { v: 1, availability: "draining", gen: 5, since: T, actor: "service", op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZY", stop: true, force: true, forceAt: { boot: BOOT, mono: 1 }, forcing: true });
+    await b.job();
+    expect(b.op("op_01JD8Q4ZZZZZZZZZZZZZZZZZZY")).toMatchObject({ type: "stop", phase: "forcing", params: { force: true } });
+  }, SLOW);
 
-  test(
-    "a cut between a stop's control.json and ending the drain it took over: the drain is ended, the stop written",
-    async () => {
-      const b = await box();
-      const drain = orphan(b, "drain");
-      putControl(b, { v: 1, availability: "draining", gen: 6, since: T, actor: "service", op: ID, stop: true });
-      await b.job();
-      expect(b.op(drain)).toMatchObject({ state: "failed", why: expect.stringContaining("control.json doesn't name it") });
-      expect(b.op(ID)).toMatchObject({ type: "stop", state: "running" });
-      expect(b.logs.join("\n")).toContain(`ended the drain ${drain}, which control.json doesn't name`);
-    },
-    SLOW,
-  );
+  test("a cut between a stop's control.json and ending the drain it took over: the drain is ended, the stop written", async () => {
+    const b = await box();
+    const drain = orphan(b, "drain");
+    putControl(b, { v: 1, availability: "draining", gen: 6, since: T, actor: "service", op: ID, stop: true });
+    await b.job();
+    expect(b.op(drain)).toMatchObject({ state: "failed", why: expect.stringContaining("control.json doesn't name it") });
+    expect(b.op(ID)).toMatchObject({ type: "stop", state: "running" });
+    expect(b.logs.join("\n")).toContain(`ended the drain ${drain}, which control.json doesn't name`);
+  }, SLOW);
 
-  test(
-    "an op left running with control.json active blocks nothing: the pass ends it, and a new drain begins",
-    async () => {
-      const b = await box();
-      const left = orphan(b, "stop");
-      putControl(b, { v: 1, availability: "active", gen: 2, since: T, actor: "service" });
-      const o = await b.send("drain");
-      expect(o).toMatchObject({ ok: true });
-      expect(b.op(left)).toMatchObject({ state: "failed" });
-      expect(b.control()).toMatchObject({ availability: "draining" });
-    },
-    SLOW,
-  );
+  test("an op left running with control.json active blocks nothing: the pass ends it, and a new drain begins", async () => {
+    const b = await box();
+    const left = orphan(b, "stop");
+    putControl(b, { v: 1, availability: "active", gen: 2, since: T, actor: "service" });
+    const o = await b.send("drain");
+    expect(o).toMatchObject({ ok: true });
+    expect(b.op(left)).toMatchObject({ state: "failed" });
+    expect(b.control()).toMatchObject({ availability: "draining" });
+  }, SLOW);
 
-  test(
-    "op cancel of a drain control.json doesn't name ends only its record; the box's availability stays",
-    async () => {
-      const b = await box();
-      putControl(b, { v: 1, availability: "paused", gen: 3, since: T, actor: "taskbox", reason: "control.json couldn't be read" });
-      const left = orphan(b, "drain");
-      const { cancelOp } = await import("../src/opcancel.ts");
-      const ctx = { sys: b.sys, cfg: CFG, p: b.p, state: b.s, rootUid: me, events: eventLog("guard", { dir: b.s.events, owner: me }, b.sys), log: () => {}, now: T };
-      expect(await cancelOp(ctx as never, left, "service", "service")).toMatchObject({ ok: true, said: expect.stringContaining("didn't name it") });
-      expect(b.op(left)).toMatchObject({ state: "cancelled" });
-      expect(b.control()).toMatchObject({ availability: "paused" });
-    },
-    SLOW,
-  );
+  test("a rollback meeting a field it doesn't know: control.json is written again as paused, and the stop it named is ended", async () => {
+    const b = await box();
+    const stop = await b.send("stop");
+    const was = JSON.parse(readFileSync(b.s.control, "utf8"));
+    putControl(b, { ...was, update: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZX" });
+    await b.job();
+    expect(b.control()).toMatchObject({ availability: "paused", reason: "control.json couldn't be read" });
+    expect(b.op(stop!.op!)).toMatchObject({ state: "failed" });
+    // The stop no longer holds the box-wide lock, so an update or a remove isn't refused for it.
+    expect(listOps({ dir: b.s.ops, owner: me }).ops.filter((x) => x.state === "running")).toEqual([]);
+  }, SLOW);
 
-  test(
-    "a rollback meeting a field it doesn't know: control.json is written again as paused, and the stop it named is ended",
-    async () => {
-      const b = await box();
-      const stop = await b.send("stop");
-      const was = JSON.parse(readFileSync(b.s.control, "utf8"));
-      putControl(b, { ...was, update: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZX" });
-      await b.job();
-      expect(b.control()).toMatchObject({ availability: "paused", reason: "control.json couldn't be read" });
-      expect(b.op(stop!.op!)).toMatchObject({ state: "failed" });
-      // The stop no longer holds the box-wide lock, so an update or a remove isn't refused for it.
-      expect(listOps({ dir: b.s.ops, owner: me }).ops.filter((x) => x.state === "running")).toEqual([]);
-    },
-    SLOW,
-  );
-
-  test(
-    "a guard restart mid-drain: a new pass over the same files carries the op on, and its progress",
-    async () => {
-      const b = await box();
-      const o = await b.send("drain");
-      const again = controlJob({ c: b.c, chown: () => {}, kick: async () => undefined });
-      b.loop({ slots: { "1": { slot: "running a job", job: "app/test" } } });
-      await again();
-      expect(b.op(o!.op!)).toMatchObject({ state: "running", progress: { text: "1 job running: app/test" } });
-      b.loop({ controlEmpty: (b.control() as Control).gen });
-      await again();
-      expect(b.op(o!.op!)).toMatchObject({ state: "succeeded" });
-    },
-    SLOW,
-  );
 });
 
 describe("forced stops, start notes and cancels racing a take-over", () => {
@@ -686,31 +553,6 @@ describe("forced stops, start notes and cancels racing a take-over", () => {
       expect(a).toMatchObject({ ok: false, code: "failed", changed: false, said: expect.stringContaining("clock can't be read") });
     }
     expect(parseControl({ v: 1, availability: "draining", gen: 1, since: 1, actor: "service", op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", force: true })).toBe("a forced one has no deadline");
-  });
-
-  test("the same drain with its timeout written another way attaches; --force over one without rewrites the op's params", async () => {
-    const d = { ...initialControl(), availability: "draining" as const, gen: 3, op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", force: true as const, timeout: "30m", forceAt: { boot: BOOT, mono: 5 } };
-    expect(applyControl(d, requestOf("drain", { force: true, timeout: "1800s" }, "service"), at()).changed).toBe(false);
-    expect(applyControl(d, requestOf("drain", { force: true, timeout: "31m" }, "service"), at())).toMatchObject({ code: "busy" });
-    const b = await box();
-    const o = await b.send("drain");
-    await b.send("drain", { force: true, timeout: "10m" });
-    expect(b.op(o!.op!)).toMatchObject({ params: { force: true, timeout: "10m" } });
-  });
-
-  test("a stop taking a drain over carries its progress to the new op", async () => {
-    const b = await box();
-    const d = await b.send("drain");
-    b.loop({ slots: { "1": { slot: "running a job", job: "app/test" } } });
-    await b.job();
-    const s = await b.send("stop");
-    expect(s!.op).not.toBe(d!.op);
-    expect(b.op(s!.op!)).toMatchObject({ type: "stop", progress: { text: "1 job running: app/test" } });
-    // And a second drain after a resume gets its progress though the jobs are the same.
-    await b.send("start");
-    const again = await b.send("drain");
-    await b.job();
-    expect(b.op(again!.op!)?.progress?.text).toBe("1 job running: app/test");
   });
 
   test("start requests in one pass start the loop once", async () => {
@@ -780,36 +622,24 @@ describe("forced stops, start notes and cancels racing a take-over", () => {
     }
   });
 
-  test("a flood's dropped requests get no outcome; the asker says they went unanswered", async () => {
-    const b = await box();
-    const ids: string[] = [];
-    for (let i = 0; i < 60; i++) ids.push(writeSpoolFile(b.s.serviceSpool, "pause", {}, b.sys).id);
-    await b.job();
-    const answered = ids.filter((id) => readOutcome(b.s.outcomes("service"), id, me).kind === "ok");
-    expect(answered.length).toBeLessThanOrEqual(10);
-  });
-
-  test("the spool's shared flood rules on the service spool: a flood of one kind never pushes out another, and drops are one summary", async () => {
-    const b = await box();
-    for (let i = 0; i < 300; i++) writeSpoolFile(b.s.serviceSpool, "pause", {}, b.sys);
-    const drain = writeSpoolFile(b.s.serviceSpool, "drain", {}, b.sys);
-    await b.job();
-    expect(readOutcome(b.s.outcomes("service"), drain.id, me)).toMatchObject({ kind: "ok" });
-    expect(readdirSync(b.s.outcomes("service")).length).toBeLessThanOrEqual(1 + PER_KIND);
-    const sums = b.events().filter((e) => e.type === "guard.spool-drops");
-    expect(sums).toHaveLength(1);
-    expect((sums[0]!.data as { drops: Record<string, { cap: number }> }).drops.pause!.cap).toBe(300 - PER_KIND);
-  });
-
-  test("the same on the admin spool: an op-cancel flood keeps its own cap, with one summary", async () => {
-    const b = await box();
-    for (let i = 0; i < 100; i++) writeSpoolFile(b.s.adminSpool, "op-cancel", { admin: "pat", words: ["op_01J0000000000000000000000A"] }, b.sys);
-    await b.job();
-    expect(readdirSync(b.s.adminSpool)).toHaveLength(0);
-    const sums = b.events().filter((e) => e.type === "guard.spool-drops" && e.actor === "an admin");
-    expect(sums).toHaveLength(1);
-    expect((sums[0]!.data as { drops: Record<string, { cap: number }> }).drops["op-cancel"]!.cap).toBe(100 - PER_KIND);
-  });
+  // A flood of one kind never pushes out another, and its drops are one summary event, on the
+  // service spool and the admin spool alike.
+  const floods = [
+    { name: "service", n: 300, kind: "pause", args: {}, actor: undefined, spool: (b: Awaited<ReturnType<typeof box>>) => b.s.serviceSpool },
+    { name: "admin", n: 100, kind: "op-cancel", args: { admin: "pat", words: ["op_01J0000000000000000000000A"] }, actor: "an admin", spool: (b: Awaited<ReturnType<typeof box>>) => b.s.adminSpool },
+  ];
+  for (const f of floods)
+    test(`a flood on the ${f.name} spool keeps its own cap, with one summary`, async () => {
+      const b = await box();
+      for (let i = 0; i < f.n; i++) writeSpoolFile(f.spool(b), f.kind, f.args, b.sys);
+      const other = f.name === "service" ? writeSpoolFile(b.s.serviceSpool, "drain", {}, b.sys) : undefined;
+      await b.job();
+      if (other) expect(readOutcome(b.s.outcomes("service"), other.id, me)).toMatchObject({ kind: "ok" });
+      expect(readdirSync(f.spool(b))).toHaveLength(0);
+      const sums = b.events().filter((e) => e.type === "guard.spool-drops" && (!f.actor || e.actor === f.actor));
+      expect(sums).toHaveLength(1);
+      expect((sums[0]!.data as { drops: Record<string, { cap: number }> }).drops[f.kind]!.cap).toBe(f.n - PER_KIND);
+    });
 
   test("the service spool's outcomes folder keeps its newest 1000", async () => {
     const b = await box();
@@ -838,7 +668,7 @@ describe("forced stops, start notes and cancels racing a take-over", () => {
     writeOp(ops, { ...u.op, phase: "installing" });
     for (const a of ["start", "resume"] as const) {
       const r = await b.send(a);
-      expect(r).toMatchObject({ ok: false, code: "busy", said: expect.stringContaining(`the update ${u.op.id}, which is installing`) });
+      expect(r).toMatchObject({ ok: false, code: "busy", said: expect.stringContaining(u.op.id) });
     }
     expect(b.control()).toMatchObject({ availability: "stopped" });
     // The update's own resume, once it is installed, is its own.

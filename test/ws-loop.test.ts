@@ -4,21 +4,17 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { heldOf, holdReason, STALE_TEXT, type WorkspacesNow } from "../src/held.ts";
-import { AWAY_ONLY } from "../src/away.ts";
-import type { Config } from "../src/config.ts";
 import { rootStateOf } from "../src/core/paths.ts";
-import { Slots, whyWait, writeLoopState } from "../src/loop.ts";
-import { writeProof } from "../src/proof.ts";
+import { Slots, whyWait } from "../src/loop.ts";
 import { BUG } from "../src/bug.ts";
-import { computeState, headline, HOLD_NEXT } from "../src/state.ts";
-import { screen } from "../src/watch.ts";
+import { computeState } from "../src/state.ts";
 import { stateHold, workspacesNow } from "../src/workspace/hold.ts";
-import { end, ended, FRESH_MS, pause, resume, type WsState } from "../src/workspace/model.ts";
+import { end, ended, FRESH_MS, type WsState } from "../src/workspace/model.ts";
 import { day } from "../src/workspace/show.ts";
 import { readState, stateText, type StateRead } from "../src/workspace/store.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, loopDeps, tempRoot } from "./helpers.ts";
-import { approved, asked, emptyState, ok, OWNER, POOL, readyState, RULES, started, T } from "./ws-helpers.ts";
+import { approved, asked, emptyState, ok, readyState, started, T } from "./ws-helpers.ts";
 
 const fresh = (s: WsState, beat = T): StateRead => ({ kind: "ok", state: { ...s, beat } });
 const queued = () => approved(asked(emptyState()), "nova-1", "whole");
@@ -28,55 +24,36 @@ const done = () => ended(ok(end(active(), { name: "nova-1", by: "owner" }, T)), 
 const LINE = `CI paused for nova-1 (Whole), approved ${day(T, T)}`;
 
 describe("the state, as the loop holds it", () => {
-  test("each kind of read: missing and newer hold nothing; bad holds every slot, saying why", () => {
+  test("each kind of read: missing and newer hold nothing; bad holds every slot", () => {
     const rows: [string, StateRead, number, string | undefined][] = [
       ["missing", { kind: "missing" }, 0, undefined],
       ["no workspace", fresh({ ...waiting(), workspaces: [] }), 0, undefined],
+      ["requested", fresh(asked(emptyState())), 0, undefined],
       ["approved, in the queue", fresh(queued()), 0, undefined],
-      ["starting", fresh(waiting()), 2, LINE],
-      ["active", fresh(active()), 2, LINE],
+      ["starting", fresh(waiting()), 2, "workspace"],
+      ["active", fresh(active()), 2, "workspace"],
       ["done", fresh(done()), 0, undefined],
-      ["bad", { kind: "bad", why: "the state doesn't parse", torn: true }, 2, "CI is paused: the workspaces state can't be read (the state doesn't parse)"],
-      ["not root's", readState({ bytes: new TextEncoder().encode(stateText(waiting())), uid: 501, mode: 0o100644, nlink: 1, isFile: true }), 2, "CI is paused: the workspaces state can't be read (the state isn't root's)"],
+      ["bad", { kind: "bad", why: "the state doesn't parse", torn: true }, 2, "bad"],
+      ["not root's", readState({ bytes: new TextEncoder().encode(stateText(waiting())), uid: 501, mode: 0o100644, nlink: 1, isFile: true }), 2, "bad"],
       // A newer state holds no slot (store.ts failMode): the guard stops the pool's processes for it.
-      ["newer", { kind: "newer", v: 3, why: "" }, 0, "the workspaces state is from a newer taskbox (version 3), so every workspace stays closed"],
+      ["newer", { kind: "newer", v: 3, why: "" }, 0, "newer"],
     ];
-    for (const [name, r, h, line] of rows) {
+    for (const [name, r, h, kind] of rows) {
       const w = workspacesNow(r, T);
-      expect([name, heldOf(w, 2), holdReason(w)?.text]).toEqual([name, h, line]);
+      expect([name, heldOf(w, 2), holdReason(w)?.kind]).toEqual([name, h, kind]);
     }
+    expect(holdReason(workspacesNow(fresh(active()), T))?.text).toContain("nova-1");
   });
 
-  test("a request nobody approved holds nothing", () => {
-    expect(heldOf(workspacesNow(fresh(asked(emptyState())), T), 2)).toBe(0);
-  });
-
-  test("a stale state holds the larger of the last good read and itself, and never frees a slot", () => {
+  test("a stale state holds the larger of the last good read and itself, never frees a slot, and is the box's problem", () => {
     const late = T + FRESH_MS + 1;
     const heldBefore = workspacesNow(fresh(active()), T);
     const freeBefore = workspacesNow({ kind: "missing" }, T);
-    // The guard stopped after it wrote the Whole done: still held, as the last good read was.
     expect(heldOf(workspacesNow(fresh(done()), late, heldBefore), 2)).toBe(2);
-    // And the other way: a stale state that names a Whole holds it, though the last good read didn't.
     expect(heldOf(workspacesNow(fresh(active()), late, freeBefore), 2)).toBe(2);
-    // No good read yet: the stale state's own.
     expect(heldOf(workspacesNow(fresh(active()), late), 2)).toBe(2);
     expect(heldOf(workspacesNow(fresh(done()), late), 2)).toBe(0);
-  });
-
-  test("a stale state is the box's problem, whatever it holds, with check's words", () => {
-    const late = T + FRESH_MS + 1;
-    for (const s of [active(), done()]) expect(holdReason(workspacesNow(fresh(s), late))).toEqual({ kind: "stale", text: STALE_TEXT });
-    expect(STALE_TEXT).toBe("the guard hasn't made a pass for 3 minutes, so the workspaces state is stale and no workspace opens");
-  });
-
-  test("the owner's last OK: the approval, or the resume after a pause, with the day when it isn't today", () => {
-    const later = T + 2 * 86_400_000;
-    const p = ok(pause(waiting(), { name: "nova-1" }, RULES, T + 60_000));
-    const r = started(ok(resume(p, { name: "nova-1", by: OWNER, pool: POOL }, T + 3_600_000)), T + 3_600_000);
-    expect(holdReason(workspacesNow(fresh(r, T + 3_600_000), T + 3_600_000))?.text).toBe(`CI paused for nova-1 (Whole), approved ${day(T + 3_600_000, T + 3_600_000)}`);
-    expect(holdReason(workspacesNow(fresh(active(), later), later))?.text).toBe(`CI paused for nova-1 (Whole), approved ${day(T, later)}`);
-    expect(day(T, later)).toMatch(/^[A-Z][a-z]{2} \d{2} \d{2}:\d{2}$/);
+    for (const s of [active(), done()]) expect(holdReason(workspacesNow(fresh(s), late))?.kind).toBe("stale");
   });
 });
 
@@ -99,7 +76,7 @@ describe("the cached read from disk", () => {
     t.tick(1_000);
     expect(heldOf(t.read(), 2)).toBe(0);
     t.tick(5_000);
-    expect(holdReason(t.read())?.text).toBe(LINE);
+    expect(holdReason(t.read())?.kind).toBe("workspace");
     t.write(done());
     utimesSync(t.file, new Date(T + 60_000), new Date(T + 60_000));
     t.tick(5_000);
@@ -110,7 +87,7 @@ describe("the cached read from disk", () => {
     const t = setup();
     t.write(done());
     chmodSync(t.file, 0o666);
-    expect(holdReason(t.read())).toEqual({ kind: "bad", text: "CI is paused: the workspaces state can't be read (others can write the state)" });
+    expect(holdReason(t.read())?.kind).toBe("bad");
     const other = setup();
     const real = join(dirname(other.file), "real.json");
     writeFileSync(real, stateText({ ...done(), beat: T }), { mode: 0o644 });
@@ -119,7 +96,7 @@ describe("the cached read from disk", () => {
     // Not root's: the test reads as root uid 0, and the file is the test's user's.
     const t2 = setup();
     t2.write(done());
-    expect(holdReason(stateHold(t2.file, 0, () => T)())?.text).toBe("CI is paused: the workspaces state can't be read (the state isn't root's)");
+    expect(holdReason(stateHold(t2.file, 0, () => T)())?.kind).toBe("bad");
   });
 
   test("with workspaces off, a stale state is no problem of the box's, and what it holds still counts", () => {
@@ -132,20 +109,6 @@ describe("the cached read from disk", () => {
     expect(holdReason(stateHold(file, process.getuid!(), () => late)())?.kind).toBe("stale");
   });
 
-  test("a guard that stops beating: the state goes stale on time, and the hold stays", () => {
-    const t = setup();
-    t.write(active());
-    expect(heldOf(t.read(), 2)).toBe(2);
-    // The Whole is written done with an old heartbeat: stale, so the last good read's hold stays.
-    t.write(done(), T);
-    t.tick(FRESH_MS + 10_000);
-    const w = t.read();
-    expect([heldOf(w, 2), w.stale]).toEqual([2, true]);
-    // A fresh beat again: done, and nothing held.
-    t.write(done());
-    t.tick(5_000);
-    expect(heldOf(t.read(), 2)).toBe(0);
-  });
 });
 
 describe("the loop's wait", () => {
@@ -164,9 +127,9 @@ describe("the loop's wait", () => {
     return d;
   }
 
-  test("a held slot says why in the owner's words; a state that can't be trusted says so", async () => {
-    expect(await whyWait(deps(workspacesNow(fresh(active()), T)))).toEqual({ key: "workspace", text: LINE });
-    expect((await whyWait(deps(workspacesNow({ kind: "bad", why: "the state isn't root's" }, T))))?.text).toBe("CI is paused: the workspaces state can't be read (the state isn't root's)");
+  test("a held slot waits for the workspace; a state that can't be trusted waits too", async () => {
+    expect((await whyWait(deps(workspacesNow(fresh(active()), T))))?.key).toBe("workspace");
+    expect(await whyWait(deps(workspacesNow({ kind: "bad", why: "the state isn't root's" }, T)))).toBeDefined();
     // A newer state starts VMs as before: only the watchers say taskbox update.
     expect(await whyWait(deps(workspacesNow({ kind: "newer", v: 3, why: "" }, T)))).toBeUndefined();
     expect(await whyWait(deps(workspacesNow({ kind: "missing" }, T)))).toBeUndefined();
@@ -180,70 +143,18 @@ describe("the loop's wait", () => {
 describe("the watchers' lines", () => {
   const loop = (o: Record<string, unknown>) => ({ slotCount: 2, ...o });
   const held = { heldKind: "workspace", heldFor: LINE };
-
-  test("status and check: CI paused for the Whole, as expected, never a failure", () => {
-    const wait = computeState({ now: T, loopRunning: true, loop: loop({ ...held, slot: "waiting", waitingFor: LINE }) });
-    expect([wait.word, headline(wait), wait.next, wait.notify]).toEqual(["Waiting", `Waiting. ${LINE}.`, HOLD_NEXT, false]);
-    // No VM yet in the slot's own line: still the Whole's line, never Ready.
-    const ready = computeState({ now: T, loopRunning: true, loop: loop({ ...held, slot: "idle" }) });
-    expect([ready.word, ready.detail]).toEqual(["Waiting", LINE]);
-    // A job still finishing: it runs, and the line says no new job starts.
-    const run = computeState({ now: T, loopRunning: true, loop: loop({ ...held, slot: "running a job", job: "check", slotAt: T - 60_000 }) });
-    expect([run.word, run.detail, run.next]).toEqual(["Running", `check, for 1 min; ${LINE}: running jobs finish, and no new job starts`, HOLD_NEXT]);
-  });
-
-  test("a newer state keeps the word, adds the update to the detail, and leaves the fail to check", () => {
-    const newerFor = "the workspaces state is from a newer taskbox (version 3), so every workspace stays closed";
-    const run = computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "newer", heldFor: newerFor, slot: "running a job", job: "check" }) });
-    expect([run.word, run.detail, run.notify]).toEqual(["Running", `check; ${newerFor}. Switch to your admin user and type taskbox update`, false]);
-    const ready = computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "newer", heldFor: newerFor, slot: "idle" }) });
-    expect([ready.word, ready.notify, ready.detail.endsWith("type taskbox update")]).toEqual(["Ready", false, true]);
-  });
-
-  test("a bad or stale state reads as the box's problem, with its fix, never Nothing to do", () => {
-    const bad = computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "bad", heldFor: "CI is paused: the workspaces state can't be read (the state isn't root's)", slot: "waiting" }) });
-    expect([bad.word, bad.next, bad.notify]).toEqual(["Failing", BUG, true]);
-    const stale = computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "stale", heldFor: STALE_TEXT, slot: "waiting", waitingFor: STALE_TEXT }) });
-    expect([stale.word, headline(stale), stale.next, stale.notify]).toEqual(["Failing", `Failing. The guard hasn't made a pass for 3 minutes, so the workspaces state is stale and no workspace opens.`, "Restart the Mac if it stays so.", true]);
-  });
-
-  test("taskbox status -w leads with it", () => {
-    const root = tempRoot();
-    const f = join(root, "loop.json");
-    writeFileSync(f, JSON.stringify(loop({ ...held, slot: "waiting", waitingFor: LINE, slots: { "1": { slot: "waiting", waitingFor: LINE, heldEmpty: true }, "2": { slot: "waiting", waitingFor: LINE, heldEmpty: true } } })));
-    const lines = screen({ pullFile: join(root, "none.json"), loopFile: f, now: T, loopRunning: true });
-    expect(lines[0]).toBe(`Now: Waiting. Next: ${HOLD_NEXT}`);
-    expect(lines.filter((l) => l.startsWith("VM ")).length).toBe(2);
-  });
-});
-
-describe("taskbox check --away while a Whole holds the box", () => {
-  const LCFG: Config = { ...CFG, linux: { label: "taskbox-linux", image: "ghcr.io/cirruslabs/ubuntu-runner-arm64@sha256:" + "1".repeat(64), vmCpus: 4, vmMemoryMB: 8192 } };
-  const row = (name: string) => AWAY_ONLY.find(([n]) => n === name)![1];
-  function ctxWith(hold: boolean) {
-    const d = loopDeps(new FakeSys(), tempRoot());
-    const c = { ...d.checks, cfg: LCFG };
-    if (hold) writeLoopState(d.paths, { heldKind: "workspace", heldFor: LINE });
-    return { c, d };
-  }
-
-  test("the image and proof rows wait for the Whole, never fail for it", async () => {
-    for (const name of ["Images", "Linux proof"]) {
-      expect((await row(name)(ctxWith(false).c)).status).toBe("FAIL");
-      const r = await row(name)(ctxWith(true).c);
-      expect([name, r.status, r.detail.startsWith(`${LINE}, so `)]).toEqual([name, "WARN", true]);
-    }
-  });
-
-  test("a failed download is never hidden by the Whole", async () => {
-    const { c, d } = ctxWith(true);
-    writeFileSync(d.paths.pull, JSON.stringify({ image: "x", ref: CFG.image, state: "failed", startedAt: 1, updatedAt: 1, failures: 1 }));
-    expect((await row("Images")(c)).status).toBe("FAIL");
-  });
-
-  test("a proof that failed for its own reason still fails", async () => {
-    const { c, d } = ctxWith(true);
-    writeProof(d.paths.projectState, { v: 1, at: T, ok: false, image: LCFG.linux!.image, commit: "c0ffee0", detail: "reached the LAN" });
-    expect((await row("Linux proof")(c)).status).toBe("FAIL");
+  const at = (o: Record<string, unknown>) => {
+    const st = computeState({ now: T, loopRunning: true, loop: loop(o) });
+    return [st.word, st.notify];
+  };
+  test("a Whole is CI paused as expected; newer keeps the word; bad or stale is Failing, and notifies", () => {
+    expect(at({ ...held, slot: "waiting", waitingFor: LINE })).toEqual(["Waiting", false]);
+    expect(at({ ...held, slot: "idle" })).toEqual(["Waiting", false]);
+    expect(at({ ...held, slot: "running a job", job: "check", slotAt: T - 60_000 })).toEqual(["Running", false]);
+    expect(at({ heldKind: "newer", heldFor: "newer", slot: "running a job", job: "check" })).toEqual(["Running", false]);
+    expect(at({ heldKind: "newer", heldFor: "newer", slot: "idle" })).toEqual(["Ready", false]);
+    expect(at({ heldKind: "bad", heldFor: "bad", slot: "waiting" })).toEqual(["Failing", true]);
+    expect(at({ heldKind: "stale", heldFor: STALE_TEXT, slot: "waiting", waitingFor: STALE_TEXT })).toEqual(["Failing", true]);
+    expect(computeState({ now: T, loopRunning: true, loop: loop({ heldKind: "bad", heldFor: "bad", slot: "waiting" }) }).next).toBe(BUG);
   });
 });

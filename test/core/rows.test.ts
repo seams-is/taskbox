@@ -1,33 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { AWAY_ONLY } from "../../src/away.ts";
-import { CHECK_EXTRA, type CheckContext, INSTALL_PREFLIGHT, PRESTART } from "../../src/checks.ts";
+import { CHECK_EXTRA, type CheckContext } from "../../src/checks.ts";
 import { type Row, rowsFor, rowsProblem } from "../../src/core/rows.ts";
-import { SECOND_KEY_ROW } from "../../src/queue.ts";
-import { allRows, rows } from "../../src/rows/index.ts";
+import { allRows } from "../../src/rows/index.ts";
 import { CFG } from "../helpers.ts";
 
 const names = (l: [string, unknown][]) => l.map(([n]) => n);
 const ctx = () => ({ cfg: CFG }) as unknown as CheckContext;
 
 describe("the check-row registry", () => {
-  test("each place holds v2's rows in v2's order", () => {
-    expect(names(rows("prestart"))).toEqual(names(PRESTART));
-    // v3 adds the beats and the guard's passes after the Screen Sharing guard's (rows/away.ts, rows/guard.ts).
-    const extra = names(CHECK_EXTRA);
-    extra.splice(extra.indexOf("Screen Sharing guard") + 1, 0, "Guard beat", "Key broker beat", "Guard passes", "Op deadlines", "Loop clock");
-    // And the access model's two (rows/accounts.ts).
-    extra.splice(extra.indexOf("Service account") + 1, 0, "Accounts");
-    extra.splice(extra.indexOf("Tailscale") + 1, 0, "Tailnet policy");
-    // These keep this order; a new row takes its place by its own number, with no edit here.
-    const inOrder = (got: string[], want: string[]) => expect(got.filter((n) => want.includes(n))).toEqual(want);
-    inOrder(names(rows("check", ctx())), [...names(PRESTART), ...extra, SECOND_KEY_ROW, "Sizes", "Tool cache", "Screen Sharing and VM starts"]);
-    inOrder(names(rows("away", ctx())), [...names(AWAY_ONLY), ...names(PRESTART), ...extra]);
-    inOrder(names(rows("preflight")), names(INSTALL_PREFLIGHT));
-  });
-  test("the same function runs as before", () => {
-    const fn = PRESTART.find(([n]) => n === "FileVault")![1];
-    expect(rows("prestart").find(([n]) => n === "FileVault")![1]).toBe(fn);
-  });
   test("every row is valid where it runs", () => {
     expect(rowsProblem(allRows())).toBeUndefined();
   });

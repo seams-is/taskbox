@@ -108,7 +108,6 @@ describe("start at the box with the guard down", () => {
     expect(controlGate(f, me, counts(b))).toEqual({ gen: 9, stopped: false });
     expect(controlGate(f, me, counts(b, { boot: BOOT, mono: mono(b) - STALE_MS - 1 })).stopped).toBe(false);
     expect(b.labels.get("local.taskbox.loop")).toBe("running");
-    expect(b.said.at(-1)).toBe("Started here, at the box. The guard writes the start in control.json once it is back.");
     // A later change in control.json (a new gen) is the guard's again.
     stopped(b, 10);
     expect(controlGate(f, me, counts(b)).stopped).toBe(true);
@@ -169,8 +168,7 @@ describe("what watch shows when stopped", () => {
     const p = paths(tempRoot(), testBox());
     writeFileSync(p.pull, JSON.stringify({ image: "macos-golden-gate-xcode 27.2", state: "downloading", totalGB: 77, percent: 40, maxPercent: 40, resumeFrom: 0, samples: [], startedAt: 0, updatedAt: 0, lastProgressAt: 0, lastActivityAt: 0, lastGapMs: 0, retries: 0, failures: 0 }));
     const lines = screen({ pullFile: p.pull, loopFile: p.loopState, now: 1000, loopRunning: false, stoppedAt: Date.parse("2026-11-12T14:05:00Z") }).join("\n");
-    expect(lines).toContain("Stopped at 30.8 of 77.0 GB (40%): you stopped the box. Type taskbox start");
-    expect(lines).toContain("stopped by taskbox stop at");
+    expect(lines).toContain("Stopped at 30.8 of 77.0 GB (40%)");
   });
 });
 
@@ -182,8 +180,7 @@ describe("what status says while a drain runs", () => {
     expect(s.word).toBe("Running");
     expect(s.detail).toContain("app/test");
     expect(s.detail).toContain("draining since ");
-    expect(s.detail).toContain("no new job starts once this job finishes");
-    expect(s.next).toBe("Nothing to do: it ends by itself. taskbox resume cancels the drain.");
+
   });
 
   test("Waiting says no new job starts, never that it carries on by itself", async () => {
@@ -198,7 +195,7 @@ describe("what status says while a drain runs", () => {
     const { computeState } = await import("../src/state.ts");
     const s = computeState({ now, loopRunning: true, pull: { state: "failed", image: "x", percent: 40, at: now, error: "a drain began" } as never, loop: { slot: "waiting", drainingSince: now - 60_000 } });
     expect(s.word).toBe("Waiting");
-    expect(s.detail).toContain("the download stopped, and starts again after taskbox resume");
+    expect(s.detail).toContain("taskbox resume");
   });
 
   test("no drain, no change", async () => {

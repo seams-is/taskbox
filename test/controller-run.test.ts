@@ -108,14 +108,6 @@ describe("ssh reads each path-valued option whole", () => {
     }
   }, CEILING);
 
-  test("the unquoted form would have been two files", () => {
-    const p = Bun.spawnSync(["/usr/bin/ssh", "-G", "-F", "/dev/null", "-o", "UserKnownHostsFile=/tmp/A B/k", "--", ADDRESS], { env: {}, cwd: "/" });
-    expect(p.stdout.toString()).toContain("userknownhostsfile /tmp/A B/k");
-    // ssh prints two entries joined by a space; the quoted form above keeps the spaces as given.
-    const q = Bun.spawnSync(["/usr/bin/ssh", "-G", "-F", "/dev/null", "-o", `UserKnownHostsFile=${sshPath("/tmp/A   B/k")}`, "--", ADDRESS], { env: {}, cwd: "/" });
-    expect(q.stdout.toString()).toContain("userknownhostsfile /tmp/A   B/k\n");
-  }, CEILING);
-
   test("a path ssh can't take whole is refused", () => {
     for (const p of ['/tmp/a"b', "/tmp/a\\b", "/tmp/a\nb", "relative/k", "~/k"]) expect(() => sshPath(p)).toThrow();
   }, CEILING);

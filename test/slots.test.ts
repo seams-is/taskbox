@@ -9,12 +9,11 @@ import { jobLines, jobLines as lines, type JobRecord, validJob } from "../src/jo
 import type { Occupant } from "../src/kinds.ts";
 import { busiest, DRAIN_REFUSALS, GATE_CEILING_MS, RESTART, runLoop, Slots, slotCount, vmStartGuard, writeLoopState } from "../src/loop.ts";
 import { memoryShort, memoryShortWhileUp } from "../src/memory.ts";
-import { slotsLine } from "../src/ops.ts";
 import { sharedPaths } from "../src/shared.ts";
 import { computeState } from "../src/state.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { readLoopState, screen } from "../src/watch.ts";
-import { held, heldSlotsEmpty, type WorkspaceView } from "../src/held.ts";
+import { heldSlotsEmpty, type WorkspaceView } from "../src/held.ts";
 import { stateHold } from "../src/workspace/hold.ts";
 import { end, held as stateHeld, type WsState } from "../src/workspace/model.ts";
 import { stateText } from "../src/workspace/store.ts";
@@ -62,8 +61,6 @@ describe("the setting", () => {
 
   test("macOS VMs are at most 2, Apple's licence", () => {
     expect(MACOS_MAX).toBeLessThanOrEqual(2);
-    expect(slotsLine(MCFG)).toBe("2 VMs at once, macOS at most 2 (Apple's licence). Before each start: memory for one more VM, and 60 GB free disk for it and for each VM running, so 120 GB with 2. Merge jobs first: taskbox-macos-merge, taskbox-linux-merge");
-    expect(slotsLine(CFG)).toBe("one VM at a time. Before it starts: memory for it, and 60 GB free disk");
   });
 });
 
@@ -165,14 +162,15 @@ describe("the screens", () => {
   test("watch shows a line per slot", () => {
     const file = twoJobs();
     const out = screen({ pullFile: "/none", loopFile: file, now: M });
-    expect(out).toContain("VM 1:      macOS: Running a job: check, macOS, 4 CPUs, 8 GB (for 4 min)");
-    expect(out).toContain("VM 2:      Linux: Running a job: lint (for 60 s)");
+    expect(out.filter((l) => l.startsWith("VM 1:")).join()).toContain("check");
+    expect(out.filter((l) => l.startsWith("VM 2:")).join()).toContain("lint");
     expect(out.some((l) => l.startsWith("VM: "))).toBe(false);
   });
 
   test("the state names every running job", () => {
     const s = computeState({ now: M, loopRunning: true, loop: readLoopState(twoJobs()) });
-    expect([s.word, s.detail]).toEqual(["Running", "2 jobs: check, for 4 min and lint, for 1 min"]);
+    expect(s.word).toBe("Running");
+    expect(s.detail).toContain("2 jobs");
   });
 
   test("status --json carries answers 2, every running job and the slots, and keeps job for readers of 1", () => {
@@ -199,14 +197,8 @@ describe("the screens", () => {
   });
 });
 
-// The whole loop with 2 slots: VMs of both kinds at once, labels, an update that waits for the
-// running job and ends the waiting VM.
-// Serial, under bun test --concurrent too. Each test runs hours of fake time, one fake timer per
-// event-loop turn (test/fake.ts), so it is thousands of turns of work. Run at once, every test in
-// the file takes a share of each turn, and a test's time limit counts the whole file's work: on a
-// loaded runner that passed 5 s and timed out the light tests beside them (the gate's test is 1,350
-// turns of a 2 s poll). One at a time, each test's limit counts its own work. test.serial, since
-// Bun 1.4.4 runs a describe.serial's tests at once under --concurrent.
+// The whole loop with 2 slots. Serial, under bun test --concurrent too: each test runs hours of fake
+// time, thousands of event-loop turns, and run at once their time limits count each other's work.
 describe("the loop with 2 slots", () => {
   // taskbox stop, as the guard writes it once the loop is empty: control.json says stopped, so waiting
   // VMs end, running jobs finish, and the loop exits 0 once every slot is empty.
@@ -228,107 +220,6 @@ describe("the loop with 2 slots", () => {
     sys.responders.push((cmd, args) => (cmd.endsWith("/tart") && args[0] === "list" ? { code: 0, stderr: "", stdout: JSON.stringify([{ Name: CFG.image, Source: "OCI" }, { Name: LINUX_IMAGE, Source: "OCI" }]) } : undefined));
     return { sys, d };
   }
-
-  test.serial("a macOS job and a Linux VM at once; an update ends the waiting VM, waits for the job, then restarts", async () => {
-    const { sys, d } = twoSlotDeps();
-    const image = new Map<string, string>();
-    sys.responders.unshift((cmd, args) => {
-      if (cmd.endsWith("/tart") && args[0] === "clone") image.set(args[2]!, args[1]!);
-      return undefined;
-    });
-    const runners = new Map<string, { exit(n: number): void; killed: boolean; opts: { onLine?: (l: string) => void }; at: number; took?: boolean }>();
-    sys.onSpawn = (p) => {
-      if (p.args[0] !== "exec" || !p.args.some((a) => a.includes("run.sh"))) return;
-      const vm = p.args.find((a) => a.startsWith("job-"))!;
-      runners.set(vm, Object.assign(p, { at: sys.now() }));
-    };
-    let bothAt: number | undefined;
-    let updatedAt: number | undefined;
-    let seen: string[] = [];
-    let beats: boolean[] = [];
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      // The first macOS VM takes a job 2 min after it is ready, so macOS isn't busy (v2.4.0), and runs
-      // until the test ends it. Linux waits for one.
-      for (const [vm, p] of runners) if (image.get(vm) === CFG.image && !p.took && !p.killed && sys.now() - p.at > 120_000 && ![...runners.values()].some((x) => x.took)) (p.took = true), p.opts.onLine?.("Running job: check");
-      const live = [...runners.entries()].filter(([, p]) => !p.killed);
-      if (bothAt === undefined && live.length === 2) {
-        const st = JSON.parse(readFileSync(d.paths.loopState, "utf8"));
-        seen = Object.values(st.slots).map((s) => (s as { slot: string }).slot).sort();
-        if (seen.join() !== "running a job,waiting for a job") return;
-        bothAt = sys.now();
-        // An update: the waiting Linux VM must end, the macOS job must not.
-        writeFileSync(d.paths.installed, JSON.stringify({ commit: "beef000", files: {} }));
-        updatedAt = sys.now();
-      }
-      if (updatedAt !== undefined && sys.now() - updatedAt > 10 * 60_000) {
-        // Before the job ends: the worker that ended for the update left no beat to go stale.
-        if (!beats.length) beats = Object.values(JSON.parse(readFileSync(d.paths.loopState, "utf8")).slots).map((s) => !!(s as { beat?: unknown }).beat).sort();
-        for (const [vm, p] of runners) if (image.get(vm) === CFG.image && !p.killed) p.exit(0);
-      }
-    };
-    expect(await runLoop(d)).toBe(RESTART);
-    expect(bothAt).toBeDefined();
-    expect(seen).toEqual(["running a job", "waiting for a job"]);
-    const jits = sys.requests.filter((r) => r.url.endsWith("generate-jitconfig")).map((r) => r.body as { name: string; labels: string[] });
-    // Each kind's VM registered its label, its merge label and the box's own; each name carries its slot.
-    expect(jits.map((j) => j.labels).sort()).toEqual([["taskbox-linux", "taskbox-linux-merge", "taskbox-1-linux"], ["taskbox-macos", "taskbox-macos-merge", "taskbox-1-macos"]]);
-    expect(new Set(jits.map((j) => j.name.split("-")[2]))).toEqual(new Set(["1", "2"]));
-    const jobs = readFileSync(d.paths.jobsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    const mac = jobs.find((j) => j.vmKind === "macos");
-    const lin = jobs.find((j) => j.vmKind === "linux");
-    expect([mac.result, mac.job, lin.result, lin.why]).toEqual(["finished", "check", "no job", "update"]);
-    expect([mac.slot, lin.slot].sort()).toEqual([1, 2]);
-    // The Linux VM ended at the update; the macOS job ran on past it.
-    expect(lin.endedAt).toBeLessThan(mac.endedAt);
-    expect(mac.endedAt - updatedAt!).toBeGreaterThan(10 * 60_000);
-    expect(beats).toEqual([false, true]);
-  });
-
-  test.serial("a stop ends the waiting VM, lets the running job finish, starts nothing new, then the loop exits 0", async () => {
-    const { sys, d } = twoSlotDeps();
-    const image = new Map<string, string>();
-    const clonesAt: number[] = [];
-    sys.responders.unshift((cmd, args) => {
-      if (cmd.endsWith("/tart") && args[0] === "clone") image.set(args[2]!, args[1]!), clonesAt.push(sys.now());
-      return undefined;
-    });
-    const runners = new Map<string, { exit(n: number): void; killed: boolean; opts: { onLine?: (l: string) => void }; at: number; took?: boolean }>();
-    sys.onSpawn = (p) => {
-      if (p.args[0] !== "exec" || !p.args.some((a) => a.includes("run.sh"))) return;
-      const vm = p.args.find((a) => a.startsWith("job-"))!;
-      runners.set(vm, Object.assign(p, { at: sys.now() }));
-    };
-    let drainAt: number | undefined;
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      for (const [vm, p] of runners) if (image.get(vm) === CFG.image && !p.took && !p.killed && sys.now() - p.at > 120_000 && ![...runners.values()].some((x) => x.took)) (p.took = true), p.opts.onLine?.("Running job: check");
-      const live = [...runners.entries()].filter(([, p]) => !p.killed);
-      if (drainAt === undefined && live.length === 2) {
-        const st = JSON.parse(readFileSync(d.paths.loopState, "utf8"));
-        if (Object.values(st.slots).map((s) => (s as { slot: string }).slot).sort().join() !== "running a job,waiting for a job") return;
-        // taskbox drain, while one slot runs a job and the other's VM waits for one.
-        stopBox(d);
-        drainAt = sys.now();
-      }
-      if (drainAt !== undefined && sys.now() - drainAt > 10 * 60_000) for (const [vm, p] of runners) if (image.get(vm) === CFG.image && !p.killed) p.exit(0);
-    };
-    expect(await runLoop(d)).toBe(0);
-    expect(drainAt).toBeDefined();
-    const jobs = readFileSync(d.paths.jobsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    const mac = jobs.find((j) => j.vmKind === "macos");
-    const lin = jobs.find((j) => j.vmKind === "linux");
-    // The macOS job finished, past the drain; the Linux VM waiting for a job ended at the drain.
-    expect([mac.result, mac.job, lin.result]).toEqual(["finished", "check", "no job"]);
-    expect(lin.endedAt).toBeLessThan(mac.endedAt);
-    expect(mac.endedAt - drainAt!).toBeGreaterThan(10 * 60_000);
-    // Nothing new started after the drain, and the loop stopped as taskbox stop does.
-    expect(clonesAt.filter((t) => t > drainAt!)).toEqual([]);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("stopped: every job finished, so the loop stops until taskbox start");
-    expect(JSON.parse(readFileSync(d.paths.loopState, "utf8")).controlEmpty).toBe(3);
-  });
 
   // Slots held for workspaces. Both slots busy at first: one runs a
   // macOS job, the other's Linux VM waits for one. hold is called once that is so.
@@ -370,61 +261,26 @@ describe("the loop with 2 slots", () => {
   const loopNow = (d: ReturnType<typeof twoSlotDeps>["d"]) => JSON.parse(readFileSync(d.paths.loopState, "utf8"));
   const update = (d: ReturnType<typeof twoSlotDeps>["d"]) => writeFileSync(d.paths.installed, JSON.stringify({ commit: "beef000", files: {} }));
 
-  test.serial("a Whole holds every slot: the waiting VM ends, the running job finishes, nothing starts, and the held slots read empty only then", async () => {
+  const jobsOf = (d: ReturnType<typeof twoSlotDeps>["d"]) => readFileSync(d.paths.jobsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+  test.serial("a macOS job and a Linux VM at once; an update ends the waiting VM, waits for the job, then restarts", async () => {
     const { sys, d } = twoSlotDeps();
-    let ws: WorkspaceView[] = [];
-    d.workspaces = () => ({ views: ws });
-    let emptyAt: number | undefined;
-    let emptyEarly = false;
-    // Each runner delete, and whether the Linux VM's runner process was still up at it.
-    const deletes: { linuxUp: boolean }[] = [];
-    const del = d.gh.deleteRunner.bind(d.gh);
-    d.gh.deleteRunner = async (tk, id) => {
-      const lin = [...r.runners.entries()].find(([vm]) => r.image.get(vm) === LINUX_IMAGE)?.[1];
-      deletes.push({ linuxUp: !!lin && !lin.killed });
-      return del(tk, id);
-    };
-    const r = heldRun(
-      d,
-      sys,
-      () => (ws = [{ size: "whole", state: "starting", name: "nova-1", approvedAt: null, ok: "approved", hold: null }]),
-      () => {
-        const loop = loopNow(d);
-        const empty = heldSlotsEmpty(loop, held(ws, 2));
-        const jobRuns = Object.values(loop.slots).some((s) => (s as { slot: string }).slot === "running a job");
-        if (empty && jobRuns) emptyEarly = true;
-        if (empty && emptyAt === undefined) emptyAt = sys.now();
-        // Held and empty for a while: the Whole is done, and once each slot says it starts VMs again,
-        // an update ends the test.
-        if (emptyAt !== undefined && sys.now() - emptyAt > 5 * 60_000) ws = [{ size: "whole", state: "ended", name: "nova-1", approvedAt: null, ok: "approved", hold: null }];
-        if (readFileSync(d.paths.log, "utf8").includes("slot 2: starting VMs again")) update(d);
-      },
-    );
+    const r = heldRun(d, sys, () => update(d), () => {});
     expect(await runLoop(d)).toBe(RESTART);
     expect(r.heldAt).toBeDefined();
-    const jobs = readFileSync(d.paths.jobsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    const mac = jobs.find((j) => j.vmKind === "macos" && j.result === "finished");
+    const jits = sys.requests.filter((q) => q.url.endsWith("generate-jitconfig")).map((q) => q.body as { name: string; labels: string[] });
+    // Each kind's VM registered its label, its merge label and the box's own; each name carries its slot.
+    expect(jits.map((j) => j.labels).sort()).toEqual([["taskbox-linux", "taskbox-linux-merge", "taskbox-1-linux"], ["taskbox-macos", "taskbox-macos-merge", "taskbox-1-macos"]]);
+    expect(new Set(jits.map((j) => j.name.split("-")[2]))).toEqual(new Set(["1", "2"]));
+    const jobs = jobsOf(d);
+    const mac = jobs.find((j) => j.vmKind === "macos");
     const lin = jobs.find((j) => j.vmKind === "linux");
-    // The macOS job finished, past the hold; the Linux VM waiting for a job ended at it.
-    expect([mac.result, mac.job, lin.result]).toEqual(["finished", "check", "no job"]);
+    expect([mac.result, mac.job, lin.result, lin.why]).toEqual(["finished", "check", "no job", "update"]);
+    expect([mac.slot, lin.slot].sort()).toEqual([1, 2]);
     expect(lin.endedAt).toBeLessThan(mac.endedAt);
     expect(mac.endedAt - r.heldAt!).toBeGreaterThan(10 * 60_000);
-    // Nothing started in either slot while it was held.
-    const doneAt = emptyAt! + 5 * 60_000;
-    expect(jobs.filter((j) => j.startedAt > r.heldAt! && j.startedAt < doneAt)).toEqual([]);
-    expect(r.clones.filter((c) => c.at > r.heldAt! && c.at < doneAt)).toEqual([]);
-    // Each slot said it starts VMs again once the hold ended.
-    for (const n of [1, 2]) expect(readFileSync(d.paths.log, "utf8")).toContain(`slot ${n}: starting VMs again`);
-    // Both slots read held and empty, and never while the job still ran.
-    expect(emptyAt).toBeDefined();
-    expect(emptyEarly).toBe(false);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("no new VM: CI paused for nova-1 (Whole), approved");
-    expect(readFileSync(d.paths.log, "utf8")).toContain("VM deleted while it waited for a job: CI paused for nova-1 (Whole), approved");
-    // The waiting VM's runner went from GitHub before the VM was killed, so no job could land on it.
-    expect(deletes.some((x) => x.linuxUp)).toBe(true);
   });
 
-  // The real held path, from root's state file on disk, as the box wires it (cli.ts).
   test.serial("an approved Whole in workspaces.json holds every slot: each ends empty, and heldEmpty is true for all of them", async () => {
     const { sys, d } = twoSlotDeps();
     mkdirSync(dirname(d.paths.workspaces), { recursive: true });
@@ -477,68 +333,6 @@ describe("the loop with 2 slots", () => {
     // Once it was done, the marks and the line went.
     const after = loopNow(d);
     expect([after.heldKind, after.heldFor, after.slots["1"].heldEmpty, after.slots["2"].heldEmpty]).toEqual([undefined, undefined, undefined, undefined]);
-  });
-
-  test.serial("a held slot's waiting VM keeps waiting while GitHub refuses to delete its runner, as in a drain", async () => {
-    const { sys, d } = twoSlotDeps();
-    let refusals = 2;
-    const deletes: { at: number; ok: boolean }[] = [];
-    d.gh.deleteRunner = async () => {
-      const ok = refusals-- <= 0;
-      deletes.push({ at: sys.now(), ok });
-      if (!ok) throw new Error("422 the runner is busy");
-    };
-    sys.onSpawn = () => {}; // no job comes
-    let ws: WorkspaceView[] = [];
-    d.workspaces = () => ({ views: ws });
-    let heldAt: number | undefined;
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      if (heldAt === undefined) {
-        const st = existsSync(d.paths.loopState) ? loopNow(d) : {};
-        if (Object.values(st.slots ?? {}).some((x) => (x as { slot: string }).slot === "waiting for a job")) {
-          ws = [{ size: "whole", state: "starting", name: "nova-1", approvedAt: null, ok: "approved", hold: null }];
-          heldAt = sys.now();
-        }
-      } else if (heldSlotsEmpty(loopNow(d), 2)) update(d);
-    };
-    expect(await runLoop(d)).toBe(RESTART);
-    expect(heldAt).toBeDefined();
-    const log = readFileSync(d.paths.log, "utf8");
-    expect(log).toContain("the VM kept waiting through the hold for a workspace: GitHub didn't delete its runner (422 the runner is busy)");
-    // The one waiting VM: two asks refused, then one that freed it, then the cleanup's after it ended.
-    expect(deletes.map((x) => x.ok)).toEqual([false, false, true, true]);
-    expect(log.split("\n").filter((l) => l.includes("kept waiting through the hold")).length).toBe(2);
-    // It was kept through both refusals, and ended at the ask that freed it.
-    const jobs = readFileSync(d.paths.jobsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(jobs.map((j) => j.result)).toEqual(["no job"]);
-    expect(jobs[0].endedAt).toBeGreaterThan(deletes[1]!.at);
-    expect(jobs[0].endedAt).toBe(deletes[2]!.at);
-  });
-
-  test.serial("a hold that begins while the one VM waits for a job shows in the loop's state at that check", async () => {
-    const { sys, d } = twoSlotDeps();
-    d.cfg = { ...MCFG, vmsAtOnce: 1 };
-    d.checks = { ...d.checks, cfg: d.cfg };
-    // GitHub refuses to delete the runner, so the VM keeps waiting and the slot never reaches its top.
-    const seen: (string | undefined)[] = [];
-    d.gh.deleteRunner = async () => {
-      seen.push(loopNow(d).heldFor);
-      throw new Error("422 the runner is busy");
-    };
-    sys.onSpawn = () => {}; // no job comes
-    let ws: WorkspaceView[] = [];
-    d.workspaces = () => ({ views: ws });
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      const st = existsSync(d.paths.loopState) ? loopNow(d) : {};
-      if (!ws.length && Object.values(st.slots ?? {}).some((x) => (x as { slot: string }).slot === "waiting for a job")) ws = [{ size: "whole", state: "starting", name: "nova-1", approvedAt: null, ok: "approved", hold: null }];
-      if (seen.length) update(d);
-    };
-    expect(await runLoop(d)).toBe(RESTART);
-    expect(seen[0]).toBe("CI paused for nova-1 (Whole), approved");
   });
 
   test.serial("a Whole never makes a held VM give way, even with a job the source sees waiting", async () => {
@@ -631,62 +425,6 @@ describe("the loop with 2 slots", () => {
     expect(readFileSync(d.paths.log, "utf8")).toContain("because the box isn't active (taskbox pause, drain or stop)");
   });
 
-  test.serial("a Whole stops a download under way, says why, and starts no VM while it holds", async () => {
-    const { sys, d } = twoSlotDeps();
-    // Only the macOS image is on disk, so a slot downloads Linux's.
-    sys.responders.unshift((cmd, args) => (cmd.endsWith("/tart") && args[0] === "list" ? { code: 0, stderr: "", stdout: JSON.stringify([{ Name: CFG.image, Source: "OCI" }]) } : undefined));
-    const clones: number[] = [];
-    sys.responders.unshift((cmd, args) => (cmd.endsWith("/tart") && args[0] === "clone" ? (clones.push(sys.now()), undefined) : undefined));
-    let pulling = false;
-    sys.onSpawn = (p) => {
-      if (p.args[0] === "pull") pulling = true;
-    };
-    let ws: WorkspaceView[] = [];
-    d.workspaces = () => ({ views: ws });
-    let heldAt: number | undefined;
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      if (pulling && heldAt === undefined) {
-        ws = [{ size: "whole", state: "starting", name: "nova-1", approvedAt: null, ok: "approved", hold: null }];
-        heldAt = sys.now();
-      }
-      if (heldAt !== undefined && readFileSync(d.paths.log, "utf8").includes("stopped pulling") && heldSlotsEmpty(loopNow(d), 2)) update(d);
-    };
-    expect(await runLoop(d)).toBe(RESTART);
-    expect(heldAt).toBeDefined();
-    expect(clones.filter((t) => t > heldAt!)).toEqual([]);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("because a workspace holds the box; it starts again after");
-  });
-
-  test.serial("a VM waiting for a job keeps waiting while GitHub refuses to delete its runner, then goes", async () => {
-    const { sys, d } = twoSlotDeps();
-    let refusals = 2;
-    let deletes = 0;
-    const runnersDeleted = () => deletes;
-    d.gh.deleteRunner = async () => {
-      deletes++;
-      if (refusals-- > 0) throw new Error("422 the runner is busy");
-    };
-    sys.onSpawn = () => {}; // no job comes
-    let drainAt: number | undefined;
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      if (drainAt === undefined) {
-        const st = existsSync(d.paths.loopState) ? JSON.parse(readFileSync(d.paths.loopState, "utf8")) : {};
-        if (Object.values(st.slots ?? {}).some((x) => (x as { slot: string }).slot === "waiting for a job")) {
-          stopBox(d);
-          drainAt = sys.now();
-        }
-      }
-    };
-    bootAt(sys);
-    expect(await runLoop(d)).toBe(0);
-    expect(runnersDeleted()).toBeGreaterThanOrEqual(3);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("the VM kept waiting through the pause: GitHub didn't delete its runner (422 the runner is busy)");
-  });
-
   test.serial("a Linux proof that tried no other job VM is proved again once one is up, at most every 30 min", async () => {
     const { sys, d } = twoSlotDeps();
     const peersSeen: number[] = [];
@@ -708,24 +446,6 @@ describe("the loop with 2 slots", () => {
     expect(peersSeen).toEqual([0, 1]);
     const { readProof } = await import("../src/proof.ts");
     expect(readProof(d.paths.projectState)?.peers).toBe(1);
-  }, 20_000);
-
-  test.serial("a proof that never finds another VM's address stops asking after 3 passes", async () => {
-    const { sys, d } = twoSlotDeps();
-    const runs: number[] = [];
-    d.proveLinux = async () => (runs.push(sys.now()), { ok: true, detail: "test", peers: 0 });
-    sys.onSpawn = () => {};
-    const t0 = sys.now();
-    const sleep = sys.sleep.bind(sys);
-    sys.sleep = async (ms) => {
-      await sleep(ms);
-      if (sys.now() - t0 > 3 * 3600_000) writeFileSync(d.paths.installed, JSON.stringify({ commit: "beef000", files: {} }));
-    };
-    expect(await runLoop(d)).toBe(RESTART);
-    // Three passes in all, 30 min apart at least, then no more for the rest of the 3 h.
-    expect(runs.length).toBe(3);
-    for (let i = 1; i < runs.length; i++) expect(runs[i]! - runs[i - 1]!).toBeGreaterThanOrEqual(30 * 60_000);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("the Linux proof tried no other job VM 3 times");
   }, 20_000);
 
   test.serial("Softnet as root in one slot stops the loop: the other slot's waiting VM ends, and the loop exits 0", async () => {

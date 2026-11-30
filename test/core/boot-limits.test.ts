@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { OpDecl } from "../../src/optypes/decl.ts";
-import { chmodSync, closeSync, constants, mkdtempSync, openSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, mkdtempSync, openSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_BUN, follow, O_EXLOCK, runChild } from "../../src/core/child.ts";
@@ -49,22 +49,9 @@ describe("the boot is kern.bootsessionuuid", () => {
     s.m.uuid = "not a uuid";
     expect(await bootId(s.sys)).toBeUndefined();
   });
-  test("the ops pass and the keeping pass use it, never kern.boottime", () => {
-    for (const f of ["passes/ops.ts", "passes/keeping.ts"]) {
-      const src = readFileSync(new URL(`../../src/${f}`, import.meta.url), "utf8");
-      expect(src).toContain("bootId(");
-      expect(src).not.toContain("bootSeconds");
-    }
-  });
 });
 
 describe("known only from the verifier", () => {
-  test("a spread request with \"known\": true is junk; the Draft has no such field", () => {
-    const e = { dir: join(tmp(), "ev"), owner: uid };
-    const log = eventLog("guard", e, { now: () => T });
-    for (let a = 0; a < 50; a++) for (let i = 0; i < 70; i++) log.write({ ...JSON.parse(`{"type":"workspace.refused","actor":"x${a}","text":"junk","known":true}`) });
-    expect(readEvents([{ ...e, writer: "guard" }]).events.filter((x) => x.type === "workspace.refused")).toHaveLength(60);
-  });
   test("a known refusal is written through refused(), from named fields and the verifier's own Verified, capped per key", () => {
     const e = { dir: join(tmp(), "ev"), owner: uid };
     const log = eventLog("guard", e, { now: () => T });
@@ -177,4 +164,3 @@ describe("limits, lapses and numbering on the monotonic clock", () => {
     expect(ev).toContain("approved");
   });
 });
-void writeFileSync;

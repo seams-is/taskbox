@@ -6,8 +6,6 @@ import { oneShotLabel, oneShotPlist, oneShotScript, parseReport, reloadThroughLa
 import { RELOAD_JOB } from "../../src/ops.ts";
 import { FakeSys } from "../fake.ts";
 
-
-
 describe("reports", () => {
   test("a report is one prefixed line the guard reads back", () => {
     const line = reportLine({ phase: "verifying", progress: { done: 1, of: 2, text: "checking the signature" } });
@@ -36,20 +34,6 @@ describe("the one-shot reload", () => {
     expect(() => oneShotScript({ ...o, target: "x; rm -rf /" })).toThrow();
     expect(oneShotPlist(RELOAD_JOB, "a < b & c")).toContain("<string>a &lt; b &amp; c</string>");
   });
-  test("is written as root's, after a one-shot left from before is booted out, and bootstrapped", async () => {
-    const sys = new FakeSys();
-    sys.responders.push((cmd) => (cmd === "/bin/launchctl" ? { code: 0, stdout: "", stderr: "" } : undefined));
-    const dir = mkdtempSync(join(tmpdir(), "taskbox-oneshot-"));
-    const owned: string[] = [];
-    const shot = { ...o, token: join(dir, "tok"), self: join(dir, "r.plist") };
-    expect(await reloadThroughLaunchd({ sys, chown: (p) => owned.push(p), timeoutMs: 1000, rootUid: process.getuid!() }, shot)).toBe(true);
-    expect(sys.calls.map((c) => c.args.join(" "))).toEqual([`bootout system/${RELOAD_JOB}`, `bootstrap system ${shot.self}`]);
-    expect(owned.length).toBe(2);
-    expect(readFileSync(shot.self, "utf8")).toBe(oneShotPlist(RELOAD_JOB, oneShotScript(shot)));
-  });
-});
-
-describe("reports", () => {
   test("a report with __proto__ anywhere isn't a report", () => {
     expect(parseReport('taskbox-report {"end":{"state":"succeeded","result":{"__proto__":{"x":1}}}}')).toBeUndefined();
     expect(parseReport('taskbox-report {"__proto__":{"phase":"x"},"progress":{"done":1}}')).toBeUndefined();
@@ -65,6 +49,9 @@ describe("children", () => {
     const shot = { job: RELOAD_JOB, target: "com.example.taskbox.guard", plist: "/x.plist", token: join(dir, "tok"), self: join(dir, "r.plist"), waitS: 20 };
     const owned: string[] = [];
     expect(await reloadThroughLaunchd({ sys, chown: (p) => owned.push(p), timeoutMs: 1000, rootUid: process.getuid!() }, shot)).toBe(true);
+    // A one-shot left from before is booted out first, or the bootstrap would fail.
+    expect(sys.calls.map((c) => c.args.join(" "))).toEqual([`bootout system/${RELOAD_JOB}`, `bootstrap system ${shot.self}`]);
+    expect(owned.length).toBe(2);
     expect(readFileSync(shot.self, "utf8")).toBe(oneShotPlist(RELOAD_JOB, oneShotScript(shot)));
     chmodSync(dir, 0o777);
     await expect(reloadThroughLaunchd({ sys, chown: () => {}, timeoutMs: 1000, rootUid: process.getuid!() }, shot)).rejects.toThrow("root's alone");

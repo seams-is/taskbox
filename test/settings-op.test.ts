@@ -538,7 +538,8 @@ describe("update --check's settings read", () => {
     b.commit(2, { ...BASE, tools: { entries: [PIN] } });
     const sys = { now: () => b.t.now, sleep: async () => void (readState(b.files, me).kind === "ok" && readState(b.files, me).kind === "ok" && (await readHead(b.d))) };
     const r = await settingsReadNow(sys, b.files, { rootUid: me });
-    expect(r).toEqual({ read: true, lines: [`Settings: commit ${sha(2).slice(0, 12)} waits for taskbox settings apply ${sha(2)} from the controller.`] });
+    expect(r.read).toBe(true);
+    expect(r.lines[0]).toContain(`waits for taskbox settings apply ${sha(2)}`);
   });
 
   test("with the guard down it says so, and a box with no settings repo says how to name one", async () => {
@@ -560,21 +561,24 @@ describe("update --check's settings read", () => {
 });
 
 describe("the update window and the drain", () => {
-  test("a commit with a widening and a job VM change: the VM change waits for the window and the drain, even after confirm", async () => {
-    const { takeDeferred } = await import("../src/settings/op.ts");
+  async function held() {
     const { settingsGate } = await import("../src/update/gate.ts");
     const { DEFAULT_UPDATE } = await import("../src/settings/update.ts");
     const b = box({ v2: BASE });
-    let open = false;
-    let drained = false;
-    const did: string[] = [];
+    const w = { open: false, drained: false, did: [] as string[] };
     b.d.hold = {
-      gate: (keys, dr) => settingsGate({ keys, u: DEFAULT_UPDATE, now: open ? Date.UTC(2026, 10, 27, 3) : Date.UTC(2026, 10, 27, 12), offsetMin: 0, drained: dr }),
-      drained: () => drained,
-      drain: async (op) => void did.push(`drain ${op}`),
-      resume: async (op) => void did.push(`resume ${op}`),
+      gate: (keys, dr) => settingsGate({ keys, u: DEFAULT_UPDATE, now: w.open ? Date.UTC(2026, 10, 27, 3) : Date.UTC(2026, 10, 27, 12), offsetMin: 0, drained: dr }),
+      drained: () => w.drained,
+      drain: async (op) => void w.did.push(`drain ${op}`),
+      resume: async (op) => void w.did.push(`resume ${op}`),
     };
     await readHead(b.d);
+    return { b, w };
+  }
+
+  test("a commit with a widening and a job VM change: the VM change waits for the window and the drain, even after confirm", async () => {
+    const { takeDeferred } = await import("../src/settings/op.ts");
+    const { b, w } = await held();
     b.commit(2, { ...BASE, vmMemoryMB: 4096, accounts: { ...CFG.accounts, people: ["person1"] } });
     await readHead(b.d);
     // The VM change doesn't apply mid-job with the rest: it is deferred.
@@ -585,8 +589,8 @@ describe("the update window and the drain", () => {
     await b.confirmYes();
     expect(b.inForce().doc.vmMemoryMB).not.toBe(4096);
     expect(b.st().deferred).toMatchObject({ sha: sha(2), held: [] });
-    open = true;
-    drained = true;
+    w.open = true;
+    w.drained = true;
     await takeDeferred(b.d);
     expect(b.inForce().doc).toMatchObject({ vmMemoryMB: 4096, accounts: { people: ["person1"] } });
     expect(b.op(op).state).toBe("succeeded");
@@ -594,20 +598,7 @@ describe("the update window and the drain", () => {
 
   test("a commit that changes a job VM waits for the window, then a drain, then applies and resumes; the rest apply at once", async () => {
     const { takeDeferred } = await import("../src/settings/op.ts");
-    const { settingsGate } = await import("../src/update/gate.ts");
-    const { DEFAULT_UPDATE } = await import("../src/settings/update.ts");
-    const b = box({ v2: BASE });
-    let open = false;
-    let drained = false;
-    const did: string[] = [];
-    b.d.hold = {
-      gate: (keys, dr) => settingsGate({ keys, u: DEFAULT_UPDATE, now: open ? Date.UTC(2026, 10, 27, 3) : Date.UTC(2026, 10, 27, 12), offsetMin: 0, drained: dr }),
-      drained: () => drained,
-      drain: async (op) => void did.push(`drain ${op}`),
-      resume: async (op) => void did.push(`resume ${op}`),
-    };
-    await readHead(b.d);
-    const first = b.inForce().sha;
+    const { b, w } = await held();
     b.commit(2, { ...BASE, timings: { pollSeconds: 30 } });
     b.t.now += 2 * 3600_000;
     await readHead(b.d);
@@ -619,18 +610,17 @@ describe("the update window and the drain", () => {
     expect(df.sha).toBe(sha(3));
     expect(b.op(df.op).phase).toBe("waiting");
     expect(b.inForce().sha).toBe(sha(2));
-    open = true;
+    w.open = true;
     await takeDeferred(b.d);
     expect(b.op(df.op).phase).toBe("draining");
-    expect(did).toEqual([`drain ${df.op}`]);
+    expect(w.did).toEqual([`drain ${df.op}`]);
     await takeDeferred(b.d);
     expect(b.inForce().sha).toBe(sha(2));
-    drained = true;
+    w.drained = true;
     await takeDeferred(b.d);
     expect(b.inForce().sha).toBe(sha(3));
     expect(b.op(df.op).state).toBe("succeeded");
-    expect(did).toEqual([`drain ${df.op}`, `resume ${df.op}`]);
+    expect(w.did).toEqual([`drain ${df.op}`, `resume ${df.op}`]);
     expect(b.st().deferred).toBeUndefined();
-    expect(first).toBe(sha(1));
   });
 });

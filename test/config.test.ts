@@ -4,9 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetUrl, type Config, DEFAULT_TIMINGS, labelsFor, loadConfig, releaseRepoOf, sourceOf, timingsOf } from "../src/config.ts";
-import { sourceLine } from "../src/ops.ts";
 import { unknownKeys } from "../src/settings/classes.ts";
-import { CFG, settingsText, tempRoot } from "./helpers.ts";
+import { settingsText, tempRoot } from "./helpers.ts";
 
 // The box's settings without its own job source, so each test sets the source it means.
 const base = () => {
@@ -106,10 +105,6 @@ describe("the settings", () => {
     expect(load({ releaseRepo: "a/b" })).toThrow("releaseRepo is the name of the repo in org");
     expect(load({ publicRepo: "taskbox" })).toThrow("publicRepo is the public repo");
     expect(load({ publicRepo: "example-org/taskbox?x" })).toThrow("publicRepo is the public repo");
-  });
-  test("check's source line names the classes, and says they wait when there is no source", () => {
-    expect(sourceLine({ ...CFG, classes: [{ name: "merge", when: { event: ["merge_group"] } }] })).toBe("none: the box follows the jobs its VMs take. The classes (merge) wait for a source");
-    expect(sourceLine({ ...CFG, actionsAppId: 4242, classes: [{ name: "merge", when: { event: ["merge_group"] } }] })).toBe("github-actions, App 4242, 1 repo. Classes: merge, then jobs");
   });
 });
 

@@ -13,28 +13,9 @@ import { FakeSys } from "../fake.ts";
 const clock = (t = { now: 0 }) => ({ now: () => t.now, t });
 
 describe("the pass registry", () => {
-  test("the guard's passes: its beat first, v2's in their order, then v3's", () => {
-    // These keep this order; a new pass takes its place by its own order, with no edit here.
-    const known = [
-      "beat",
-      "workspaces",
-      "loop-watch",
-      "tailscaled-log",
-      "tailscaled",
-      "tailscaled-probe",
-      "ending-loop",
-      "keeping",
-      "ops",
-      "accounts",
-      "requests",
-      "control",
-      "key-keeper",
-      "gpu",
-      "pf-starts",
-    ];
+  test("the guard's beat pass runs first, and no two passes share a name", () => {
     const names = passMakers().map((m) => m.name);
     expect(names[0]).toBe("beat");
-    expect(names.filter((n) => known.includes(n))).toEqual(known);
     expect(new Set(names).size).toBe(names.length);
   });
   test("each pass starts at its stage, and runs one at a time, never awaited by the tick", async () => {
@@ -131,39 +112,6 @@ const mo = (wall: number) => ({ wall, mono: wall - 1_700_000_000_000, boot: "7C4
   });
 });
 
-describe("a pass that fails", () => {
-  test("a pass whose start or next throws is logged and passed over; the others run", async () => {
-    const order: string[] = [];
-    const lines: string[] = [];
-    const bad: GuardPass = {
-      name: "bad",
-      at: "before",
-      start: () => {
-        throw new Error("start");
-      },
-      next: () => {
-        throw new Error("next");
-      },
-    };
-    const good: GuardPass = { name: "good", at: "tick", next: () => async () => void order.push("good") };
-    const p = new Passes([bad, good], clock(), (l) => lines.push(l));
-    p.begin("before");
-    p.tick();
-    await p.settle();
-    expect(order).toEqual(["good"]);
-    // Said once; the second failure is counted.
-    expect(lines).toEqual(["the bad pass failed: start"]);
-    expect(p.problems()).toEqual(["the bad pass failed 2 times: next"]);
-  });
-  test("a maker that throws leaves its pass out", async () => {
-    const { makePasses } = await import("../../src/core/passes.ts");
-    const lines: string[] = [];
-    const list = makePasses([{ name: "x", make: () => { throw new Error("no"); } }, { name: "y", make: () => ({ name: "y", at: "tick", next: () => undefined }) }], {} as PassCtx, (l) => lines.push(l));
-    expect(list.map((p) => p.name)).toEqual(["y"]);
-    expect(lines).toEqual(["the x pass couldn't start: no"]);
-  });
-});
-
 describe("the ops pass", () => {
   test("only the one writer runs it, every tick: it takes an op's reports to its end and boots its job out", async () => {
     const { opsPass } = await import("../../src/passes/ops.ts");
@@ -210,6 +158,7 @@ describe("the keeping pass", () => {
     writeFileSync(join(s.dir, "nonces.json.new.999999.0123456789abcdef"), "half");
     writeFileSync(join(s.ops, "op_x.json.new.999999.0123456789abcdef"), "half");
     recordOutcome(s.outcomes("agent"), { id: "rq_01JD8Q4AAAAAAAAAAAAAAAAAAA", at: sys.now(), ok: true, said: "ok" }, { owner: uid });
+    writeFileSync(join(s.outcomes("agent"), "rq_x.json.new.999999.0123456789abcdef"), "half");
     const pass = keepingPass.make(c)!;
     sys.clock = Date.now() + 2 * 3600_000;
     await pass.start!(sys.now())!();

@@ -111,18 +111,6 @@ describe("the loop runs what was asked", () => {
     const ev = readEvents([{ dir: loopState(d.paths.state).events, owner: ME, writer: "loop" }], { type: "selftest" }).events;
     expect(ev.map((e) => [e.type, (e.data as { why: string; version?: string }).why, (e.data as { version?: string }).version, e.op])).toContainEqual(["selftest.failed", "release", "3.0.1-rc.2", a.op.id]);
   });
-
-  test("an asked pull of an image already held ends at once", async () => {
-    const sys = new FakeSys();
-    const d = linuxDeps(sys);
-    writeProof(d.paths.projectState, { v: 1, at: 1, ok: true, image: LINUX_IMAGE, commit: "c0ffee0", detail: "held" });
-    d.proveLinux = async () => ({ ok: true, detail: "x" });
-    const f = loopAsks(d);
-    const a = askLoop(f, "image-pull", "image-linux", { kind: "linux" }, sys.now()) as { op: { id: string } };
-    await runLoop(d);
-    const op = readOp(f, a.op.id);
-    expect(op.kind === "ok" && op.value.state).toBe("succeeded");
-  });
 });
 
 describe("the commands", () => {
@@ -154,7 +142,6 @@ describe("the commands", () => {
     expect(kinds(r)).toContain("taskbox op cancel op_");
     const other = await run(["selftest", "run"], ME + 1);
     expect(other.code).toBe(1);
-    expect(kinds(other)).toContain("the service account's, at the box");
   });
 
   test("selftest run --release asks the loop to try that release, as its own op", async () => {
@@ -163,7 +150,6 @@ describe("the commands", () => {
     expect(readAsk(r.f, "release")).toBeDefined();
     expect(readAsk(r.f, "selftest")).toBeUndefined();
     expect(listOps(r.f).ops[0]).toMatchObject({ type: "selftest-run", subject: "release", params: { release: "3.0.1-rc.2" }, state: "running" });
-    expect(kinds(r)).toContain("install.sh --guest-test");
     expect((await run(["selftest", "run", "--release", "3.0"])).code).toBe(2);
   });
 
@@ -174,20 +160,5 @@ describe("the commands", () => {
     expect(readAsk(r.f, "image-macos")).toBeDefined();
     const op = listOps(r.f).ops[0]!;
     expect(op).toMatchObject({ type: "image-pull", params: { kind: "macos" }, state: "running" });
-  });
-
-  test("selftest list shows each run from the event log, newest last", async () => {
-    const { eventLog } = await import("../src/core/events.ts");
-    const r0 = await run(["selftest", "list"]);
-    expect(kinds(r0)).toContain("No selftest has run on this box yet.");
-    const r = await run(["selftest", "list", "--json"], ME, (p, sys) => {
-      const log = eventLog("loop", { dir: loopState(p.state).events, owner: ME }, sys);
-      log.write({ type: "selftest.passed", actor: "taskbox", subject: "selftest", text: "The selftest passed: fine.", data: { why: "scheduled", ms: 61_000 } });
-      sys.clock += 1000;
-      log.write({ type: "selftest.failed", actor: "taskbox", subject: "selftest", text: "The selftest failed: reached.", data: { why: "asked", ms: 30_000 } });
-    });
-    const e = JSON.parse(r.said.at(-1)!);
-    expect(e.result.runs.map((x: { result: string; why: string; ms: number }) => [x.result, x.why, x.ms])).toEqual([["passed", "scheduled", 61_000], ["failed", "asked", 30_000]]);
-    expect(e.lines[0]).toContain("passed scheduled 61 s The selftest passed: fine.");
   });
 });

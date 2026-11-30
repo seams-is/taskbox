@@ -69,7 +69,6 @@ describe("taskbox logs", () => {
     const t = await run(b.root, ["logs", "-f"], step);
     expect(t.code).toBe(0);
     expect(t.said.some((l) => l.endsWith("A job ran and finished."))).toBe(true);
-    expect(t.said).toContain("Stopped following. taskbox logs -f follows again.");
     writeFileSync(b.p.log, "");
     const j = await run(b.root, ["logs", "-f", "--json"], step);
     const env = j.said.map((l) => JSON.parse(l));

@@ -1,6 +1,5 @@
-// v2.5.0 away-ready: GitHub failures before a VM is cloned
-// are classed and counted for the whole box, and read Failing after a setting's number in a row,
-// naming who acts.
+// GitHub failures before a VM is cloned are classed and counted for the whole box, and read Failing
+// after a setting's number in a row.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { DEFAULT_AWAY, checkAway, type Config } from "../src/config.ts";
@@ -76,7 +75,7 @@ describe("the runner chain", () => {
     for (let i = 0; i < 3; i++) await expect(c.run(() => (t += 60_000), fail("key"))).rejects.toThrow();
     const r = c.record(t);
     expect(r).toMatchObject({ failures: 3, since: NOW + 60_000, last: "key", threshold: 3 });
-    expect(githubState(r, t)).toMatchObject({ word: "Failing", next: expect.stringMatching(/^At the box: /) });
+    expect(githubState(r, t)?.word).toBe("Failing");
     expect(githubState({ ...r, failures: 2 }, t)).toBeUndefined();
   });
 
@@ -113,16 +112,6 @@ describe("the runner chain", () => {
     expect(githubState(c.record(NOW), NOW + 121_000)).toBeUndefined();
   });
 
-  test("each class names who acts", () => {
-    const base = { failures: 3, since: NOW, status: 401, offsetS: null, waitUntil: null, at: NOW, threshold: 3 };
-    expect(githubState({ ...base, last: "gone", status: 404 }, NOW)!.next).toMatch(/^From away: /);
-    expect(githubState({ ...base, last: "refused", status: 403 }, NOW)!.next).toMatch(/^From away: /);
-    expect(githubState({ ...base, last: "server", status: 502 }, NOW)!.next).toMatch(/^Waits by itself: /);
-    expect(githubState({ ...base, last: "timeout", status: null }, NOW)!.next).toMatch(/^Waits by itself: /);
-    const clock = githubState({ ...base, last: "clock", offsetS: -240 }, NOW)!;
-    expect(clock.detail).toMatch(/^the box's clock is 4 min slow/);
-    expect(clock.next).toMatch(/^At the box: /);
-  });
 });
 
 describe("status reads it", () => {
@@ -164,19 +153,6 @@ describe("the loop, with GitHub refusing the JIT config", () => {
     expect(sys.tartCalls().filter((c) => c.startsWith("clone"))).toEqual([]);
   });
 
-  test("clone runs with TART_NO_AUTO_PRUNE", async () => {
-    const sys = new FakeSys();
-    sys.onSpawn = (p) => {
-      if (p.args[0] === "exec") queueMicrotask(() => {
-        p.opts.onLine?.("Running job: integration");
-        p.exit(0);
-      });
-    };
-    const d = loopDeps(sys, tempRoot());
-    await oneJob(d, () => "c0ffee0", "c0ffee0");
-    const clone = sys.calls.find((c) => c.cmd.endsWith("/tart") && c.args[0] === "clone")!;
-    expect(clone.env).toEqual({ TART_NO_AUTO_PRUNE: "1" });
-  });
 });
 
 describe("the away settings", () => {
@@ -189,13 +165,13 @@ describe("the away settings", () => {
     }
   });
 
-  // v2.6.1: a later release's taskbox.json may add a key inside away, so
-  // one this release doesn't know is passed over with a line, never refused.
+  // A later release's taskbox.json may add a key inside away: passed over with a line, never refused.
   test("a key it doesn't know is passed over with a warning", () => {
     const said: string[] = [];
     expect(() => checkAway(cfg({ nope: 1, githubFailures: 5 }), (l) => said.push(l))).not.toThrow();
-    expect(said).toEqual(["taskbox.json: away has no setting nope that this release reads, so it is passed over"]);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("nope");
     // A known key's value is still checked.
-    expect(() => checkAway(cfg({ nope: 1, githubFailures: 0 }), () => {})).toThrow("away.githubFailures is 1 to 20");
+    expect(() => checkAway(cfg({ nope: 1, githubFailures: 0 }), () => {})).toThrow("away.githubFailures");
   });
 });

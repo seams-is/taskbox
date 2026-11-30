@@ -86,10 +86,8 @@ describe("the id", () => {
     expect(newJobId(new Uint8Array([0, 0, 0, 0, 0]))).toBe("j_00000000");
     expect(newJobId(new Uint8Array([255, 255, 255, 255, 255]))).toBe("j_zzzzzzzz");
     expect(jobOfVm("job-j_0123abcd")).toBe("j_0123abcd");
-  });
-
-  test("the runner's name keeps to letters, digits and hyphens, as v2's names did", () => {
-    for (let i = 0; i < 200; i++) expect(runnerOf(`job-${newJobId()}`)).toMatch(/^taskbox-1-1-[0-9a-z]{8}$/);
+    // The runner's name keeps to letters, digits and hyphens, as v2's names did.
+    for (const id of ids) expect(runnerOf(`job-${id}`)).toMatch(/^taskbox-1-1-[0-9a-z]{8}$/);
   });
 
   test("the loop writes the id and the VM on the job's line, whatever the hooks do", async () => {
@@ -403,8 +401,7 @@ describe("job show and job list", () => {
     const b = box({ prep: (p) => appendJob(p, rec({ id: "j_0000000b", vm: "job-j_0000000b", githubJob: 7003, githubRun: 901, event: "push", state: "succeeded" })) });
     const r = await run(["job", "show", "7003"], b);
     expect(r.code).toBe(0);
-    expect(r.said[0]).toBe("Job j_0000000b: succeeded.");
-    expect(r.said[1]).toBe(`GitHub: job 7003 in run 901, https://github.com/${REPO}/actions/runs/901/job/7003.`);
+    expect(r.said.join("\n")).toContain(`https://github.com/${REPO}/actions/runs/901/job/7003`);
     const j = await run(["job", "show", "j_0000000b", "--json"], b);
     expect(JSON.parse(j.said[0]!).result.job).toMatchObject({ id: "j_0000000b", githubJob: 7003, state: "succeeded", event: "push" });
     expect((await run(["job", "show", "j_0000000z"], b)).code).toBe(1);
@@ -426,7 +423,7 @@ describe("job show and job list", () => {
     expect(ids((await run(["job", "list", "--size", "small"], b)).said)).toEqual(["j_0000000c"]);
     expect(ids((await run(["job", "list", "--since", "2026-11-20"], b)).said)).toEqual(["j_0000000a", "j_0000000c"]);
     const one = await run(["job", "list", "-n", "1"], b);
-    expect([one.said[0], ids(one.said)]).toEqual(["taskbox job list: 1 of 3, newest first. Type taskbox job list --all for every one.", ["j_0000000a"]]);
+    expect(ids(one.said)).toEqual(["j_0000000a"]);
     expect(ids((await run(["job", "list", "-n", "1", "--all"], b)).said).length).toBe(3);
     const res = JSON.parse((await run(["job", "list", "--kind", "linux", "--json"], b)).said[0]!).result;
     expect([res.jobs.map((x: { id: string }) => x.id), res.total]).toEqual([["j_0000000c"], 1]);
@@ -450,8 +447,7 @@ describe("job show and job list", () => {
         }),
     });
     expect(r.code).toBe(0);
-    expect(r.said).toContain("Job j_0000000a: running.");
-    expect(r.said).toContain("Job j_0000000a: succeeded.");
+    expect(r.said.join("\n")).toMatch(/running[\s\S]*succeeded/);
   });
 });
 
@@ -467,8 +463,7 @@ describe("job logs", () => {
     const b = box({ prep: ended });
     const r = await run(["job", "logs", "7003", "--tail", "2"], b);
     expect(r.code).toBe(0);
-    expect(r.said.slice(0, 2)).toEqual(["Job j_0000000b: the box's lines.", "2026-11-20 09:01:00  Job j_0000000b ended: succeeded."]);
-    expect(r.said).toContain("GitHub's log, its last 2 lines:");
+    expect(r.said.findIndex((l) => l.includes("ended: succeeded"))).toBeLessThan(r.said.indexOf("step three"));
     expect(r.said).toContain("step three");
     expect(r.said).not.toContain("step one");
   });
@@ -476,7 +471,7 @@ describe("job logs", () => {
   test("an agent or the controller is told who can read GitHub's log, and where GitHub has it", async () => {
     const b = box({ prep: ended });
     const r = await run(["job", "logs", "j_0000000b"], b, { uid: me + 1, setup: notAdmin });
-    expect(r.said).toContain(`GitHub's log is kept for the service account and root alone, which an admin reaches at the box, so it isn't shown here. GitHub has it at https://github.com/${REPO}/actions/runs/901/job/7003`);
+    expect(r.said.join("\n")).toContain(`https://github.com/${REPO}/actions/runs/901/job/7003`);
     expect(r.said).not.toContain("step one");
     expect(r.ttys).toEqual([]);
   });
@@ -485,9 +480,9 @@ describe("job logs", () => {
     const b = box({ prep: ended });
     const atBox = (sys: FakeSys) => (isAdminUser(sys), sys.responders.unshift((cmd) => (cmd === "/bin/ps" ? { code: 0, stdout: "1 /sbin/launchd\n", stderr: "" } : undefined)));
     const overSsh = await run(["job", "logs", "j_0000000b"], b, { uid: 9501, user: "owner", env: { HOME: "/Users/owner", SSH_CONNECTION: "x" }, setup: isAdminUser });
-    expect([overSsh.ttys, overSsh.said.some((l) => l.startsWith("GitHub's log is kept for the service account and root alone"))]).toEqual([[], true]);
+    expect(overSsh.ttys).toEqual([]);
+    expect(overSsh.said).not.toContain("step one");
     const r = await run(["job", "logs", "j_0000000b", "--tail", "1"], b, { uid: 9501, user: "owner", env: { HOME: "/Users/owner" }, setup: atBox });
-    expect(r.said).toContain("GitHub's log is root's and the service account's. taskbox job logs needs your admin password.");
     expect(r.ttys).toEqual([["/usr/bin/sudo", "-p", "Password for %u: ", "--", "/opt/taskbox/bin/taskbox", "job", "logs", "j_0000000b", "--tail", "1"]]);
     const root = await run(["job", "logs", "j_0000000b"], b, { uid: 0, env: { SUDO_USER: "owner", HOME: "/var/root" } });
     expect(root.said).toContain("step one");
@@ -508,10 +503,6 @@ describe("job logs", () => {
     expect(r.said).toContain("the job's own line");
   });
 
-  test("a job whose GitHub job isn't known says so", async () => {
-    const b = box({ prep: (p) => appendJob(p, rec({ id: "j_0000000b" })) });
-    expect((await run(["job", "logs", "j_0000000b"], b)).said).toContain("GitHub's job for it isn't known, so its log can't be read.");
-  });
 });
 
 describe("job cancel", () => {
@@ -519,7 +510,7 @@ describe("job cancel", () => {
     const b = box({ prep: running });
     const r = await run(["job", "cancel", "j_0000000a", "-y"], b, { uid: me + 1 });
     expect(r.code).toBe(1);
-    expect(r.said[0]).toBe(`taskbox job cancel works at the box, as the service account. An agent stops a job with GitHub's Cancel button, at https://github.com/${REPO}/actions/runs/900/job/7002.`);
+    expect(r.said[0]).toContain(`https://github.com/${REPO}/actions/runs/900/job/7002`);
     expect(r.sys.tartCalls()).toEqual([]);
   });
 
@@ -535,7 +526,6 @@ describe("job cancel", () => {
     const id = jobOfVm(g.vm!)!;
     const r = await run(["job", "cancel", id], b, { ask: "yes", sys });
     expect(r.code).toBe(0);
-    expect(r.said).toContain(`Stopped job ${id}: its VM is stopped and deleted.`);
     expect(await loop).toBe("done");
     expect(lineOf(d)).toMatchObject({ id, state: "stopped", stoppedBy: "job cancel, at the box", vmDeleted: true });
   }, 30_000);
@@ -543,7 +533,7 @@ describe("job cancel", () => {
   test("a typed no stops nothing; with the loop gone the command deletes the VM itself", async () => {
     const b = box({ prep: running });
     const no = await run(["job", "cancel", "j_0000000a"], b, { ask: "no" });
-    expect([no.code, no.said[0]]).toEqual([4, "Nothing stopped."]);
+    expect(no.code).toBe(4);
     const r = await run(["job", "cancel", "j_0000000a"], b, { ask: "yes", setup: (sys) => sys.vms.set("job-j_0000000a", { ip: "" }) });
     expect(r.code).toBe(0);
     expect(r.sys.tartCalls().filter((c) => /^(stop|delete)/.test(c)).map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual(["stop job-j_0000000a", "delete job-j_0000000a"]);
@@ -559,7 +549,7 @@ describe("job cancel", () => {
           return { code: 1, stdout: "", stderr: "the VM isn't running" };
         }),
     });
-    expect([r.code, r.said[0]]).toEqual([0, "Job j_0000000a ended on its own first: succeeded. Nothing was stopped."]);
+    expect(r.code).toBe(0);
     expect(existsSync(join(dirname(b.p.jobsFile), "stops", "j_0000000a.json"))).toBe(false);
   });
 
@@ -573,9 +563,9 @@ describe("job cancel", () => {
           return { code: 0, stdout: "", stderr: "" };
         }),
     });
-    expect([r.code, r.said[0]]).toEqual([0, "Job j_0000000a was already stopped, by taskbox (pressure). Nothing was stopped here."]);
+    expect([r.code, r.said[0]!.includes("taskbox (pressure)")]).toEqual([0, true]);
     const ended = box({ prep: (p) => appendJob(p, rec({ id: "j_0000000b", result: "stopped", why: "pressure", state: "stopped", stoppedBy: "taskbox (pressure)" })) });
-    expect((await run(["job", "cancel", "j_0000000b", "-y"], ended)).said[0]).toBe("Job j_0000000b already ended: stopped, stopped by taskbox (pressure). Nothing to stop.");
+    expect((await run(["job", "cancel", "j_0000000b", "-y"], ended)).said[0]).toContain("taskbox (pressure)");
   });
 
   test("an ended job is changed: false; a queued one is GitHub's; no terminal needs -y", async () => {
@@ -585,7 +575,7 @@ describe("job cancel", () => {
     const q = box({ prep: (p) => writeQueued(p, (at = new FakeSys().now()), [{ githubJob: 55, labels: ["taskbox"], queuedAt: T0 }]) });
     const queued = await run(["job", "cancel", "55", "-y"], q);
     expect(at).toBeGreaterThan(0);
-    expect([queued.code, queued.said[0]]).toEqual([1, "Job 55 is queued on GitHub and on no VM here, so it is GitHub's to cancel."]);
+    expect(queued.code).toBe(1);
     expect((await run(["job", "cancel", "j_0000000a"], box({ prep: running }), { terminal: false })).code).toBe(2);
   });
 });

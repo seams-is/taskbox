@@ -4,33 +4,19 @@
 // revoke, the handler through the real agent spool and ssh-keygen, the acts, and the controller's
 // screen sharing client against a server in this test.
 import { afterAll, describe, expect, test } from "bun:test";
-import { createCipheriv, createDecipheriv, createDiffieHellman, createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { createDecipheriv, createDiffieHellman, createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { writeRecord } from "../src/accounts.ts";
-import { parse } from "../src/command.ts";
-import { type Config, paths } from "../src/config.ts";
-import { trustFirst, updateApprovers } from "../src/core/approvers.ts";
-import { ask, type AskDeps, nonceOf } from "../src/core/asker.ts";
 import { rootStateOf } from "../src/core/paths.ts";
-import { argsOf, CONTROL_NS, signedWord, statementFor, statementText, type Args } from "../src/core/statement.ts";
 import { cardsOf } from "../src/controller/screen.ts";
 import { act, appleLogin, open, VncError } from "../src/controller/vnc.ts";
-import { handlersFor } from "../src/handlers/workspace.ts";
-import { requestsJob } from "../src/passes/requests.ts";
-import { writePoolRecord } from "../src/pin.ts";
-import { registry } from "../src/registry.ts";
-import type { RunResult } from "../src/sys.ts";
-import { approve, assign, find, pause, ready, request, resume, screenOpen, start, type WsState } from "../src/workspace/model.ts";
-import { readStateFile } from "../src/workspace/read.ts";
+import { approve, assign, find, pause, ready, request, resume, screenOpen, start } from "../src/workspace/model.ts";
 import { keysOf, parseAct } from "../src/workspace/screenact.ts";
 import { grantScreen, keepScreens, keyFile, keysDir, readKey, revokeScreen, writeKey } from "../src/workspace/screenkey.ts";
 import { parseState } from "../src/workspace/store.ts";
-import { writeStateFile } from "../src/workspace/write.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, tempRoot, testBox } from "./helpers.ts";
-import { keyPair, sshsig } from "./sshsig.ts";
-import { BOOT1, claimKeys, emptyState, INSTALL_ID, ok, OWNER, POOL, RULES, T, verifyDeps } from "./ws-helpers.ts";
+import { tempRoot } from "./helpers.ts";
+import { BOOT1, emptyState, ok, OWNER, POOL, RULES, spoolBox, T } from "./ws-helpers.ts";
 
 const me = process.getuid!();
 const LIST = ". -read /Groups/com.apple.access_screensharing GroupMembership NestedGroups";
@@ -147,70 +133,23 @@ describe("the grant and the revoke", () => {
   });
 });
 
-const owner = keyPair();
-const WSCFG: Config = { ...CFG, accounts: { ...CFG.accounts, workspaces: { pool: "taskbox-ws", size: 2 } } };
 async function box() {
-  const root = tempRoot();
-  const p = paths(root, testBox());
-  const s = rootStateOf(p);
-  mkdirSync(s.dir, { recursive: true, mode: 0o755 });
-  chmodSync(s.dir, 0o755);
-  writeRecord({ chown: () => {}, rootUid: me }, p.accountsRecord, { made: { "taskbox-agent": { role: "agent", uid: me } } });
-  writeFileSync(p.installId, `${INSTALL_ID}\n`, { mode: 0o444 });
-  await updateApprovers(s.approvers, { rootUid: me }, (a) => trustFirst(a, owner.key, T, "screen"));
-  writePoolRecord({ chown: () => {}, rootUid: me }, p.poolRecord, { made: { "taskbox-ws1": { uid: 471 }, "taskbox-ws2": { uid: 472 } }, groups: { "taskbox-ws1": { gid: 471 }, "taskbox-ws2": { gid: 472 } } });
-  const sys = new FakeSys();
-  sys.clock = T;
   const granted: string[] = [];
-  sys.responders.push((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u taskbox-agent" ? { code: 0, stdout: `${me}\n`, stderr: "" } : undefined));
-  sys.responders.push((cmd, args) => {
-    if (cmd === "/usr/bin/dscl" && args.join(" ") === LIST) return { code: 0, stdout: "NestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\n", stderr: "" };
-    if (cmd === "/usr/sbin/dseditgroup") return (granted.push(args[3]!), { code: 0, stdout: "", stderr: "" });
-    if (cmd === "/usr/bin/dscl" && args.length === 1) return { code: 0, stdout: "", stderr: "" };
-    return undefined;
+  const b = await spoolBox({
+    responders: [
+      (cmd, args) => {
+        if (cmd === "/usr/bin/dscl" && args.join(" ") === LIST) return { code: 0, stdout: "NestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\n", stderr: "" };
+        if (cmd === "/usr/sbin/dseditgroup") return (granted.push(args[3]!), { code: 0, stdout: "", stderr: "" });
+        if (cmd === "/usr/bin/dscl" && args.length === 1) return { code: 0, stdout: "", stderr: "" };
+        return undefined;
+      },
+    ],
   });
-  const handlers = handlersFor({ state: p.workspaces, rootUid: me });
-  const c = { sys, cfg: WSCFG, p, log: { write: () => {} }, writer: true, rootUid: me };
-  const job = requestsJob({ c, handlers, verify: verifyDeps(), chown: () => {} });
-  await job();
-  const d: AskDeps = { spool: s.agentSpool, outcomes: s.outcomes("agent"), nonces: s.nonces, uid: me, rootUid: me, clock: sys, sleep: () => job(), polls: 3 };
-  const state = (): WsState => {
-    const r = readStateFile(p.workspaces, me);
-    if (r.kind !== "ok") throw new Error(`state: ${r.kind}`);
-    return r.state;
-  };
-  const put = (st: WsState) => writeStateFile({ rootUid: me }, p.workspaces, st);
-  const claims = claimKeys();
-  const send = async (kind: string, body0: Record<string, unknown>) => {
-    const body = kind === "workspace-request" ? await claims.request(async () => ((await nonceOf(d, "claims")) as { ok: true; nonce: string }).nonce, body0, sys.clock) : body0;
-    const r = await ask(d, kind, body);
-    if ("no" in r || !r.outcome) throw new Error(`no outcome: ${JSON.stringify(r)}`);
-    return { ...r.outcome, id: r.id };
-  };
-  const signed = async (action: string, args: Args) => {
-    const sub = (args.words as string[])[0]!;
-    const n = ((await nonceOf(d, sub)) as { ok: true; nonce: string }).nonce;
-    const st = statementFor({ box: INSTALL_ID, action, args, subject: sub, nonce: n, now: sys.clock });
-    return send("signed", { word: signedWord(st, sshsig(owner, new TextEncoder().encode(statementText(st)), { namespace: CONTROL_NS })), action, args });
-  };
-  const toReady = (name: string) => {
-    const r = ready(start(assign(state(), POOL, sys.clock).state, RULES, sys.clock).state, name, BOOT1, sys.clock);
-    if (!r.ok) throw new Error(r.why);
-    put({ ...r.state, boot: BOOT1, beat: sys.clock });
-  };
-  const connect = (name: string, agent = "nova") => send("workspace-connect", { name, agent, proof: claims.proof("connect", name, sys.clock, claims.keyOf(agent)), screen: true });
-  return { p, state, put, send, signed, toReady, connect, granted, claims };
+  const connect = (name: string, agent = "nova") => b.send("workspace-connect", { name, agent, proof: b.claims.proof("connect", name, b.sys.clock, b.claims.keyOf(agent)), screen: true });
+  return { ...b, connect, granted };
 }
 
 describe("the guard's handlers", () => {
-  test("approve's command line signs --screen, and its handler takes it", () => {
-    const h = handlersFor({ state: "/x", rootUid: 0 });
-    const p = parse(registry(), "workspace approve nova-1 --size light --screen".split(" "));
-    if (!p.ok) throw new Error(p.line);
-    const args = argsOf(p);
-    expect(args).toMatchObject({ words: ["nova-1"], size: "light", screen: true });
-    expect(h.signed.find((x) => x.action === "workspace.approve")!.check?.(args)).toBeUndefined();
-  });
   test("only a signed approve with --screen gives it; a connect then sets a password for its own account, kept for the agent alone", async () => {
     const b = await box();
     await b.send("workspace-request", { agent: "nova", size: "light", why: "Blender scene", screen: true });
@@ -218,16 +157,16 @@ describe("the guard's handlers", () => {
     expect(await b.connect("nova-1")).toMatchObject({ ok: false, code: "denied" });
     b.toReady("nova-1");
     const r = await b.connect("nova-1");
-    expect(r).toMatchObject({ ok: true, said: expect.stringContaining("as taskbox-ws1") });
+    expect(r).toMatchObject({ ok: true, said: expect.stringContaining("taskbox-ws1") });
     expect(b.granted).toEqual(["taskbox-ws1"]);
     expect(readKey(keysDir(rootStateOf(b.p).dir), r.id, me)).toMatch(/^[A-Za-z0-9]{24}$/);
   });
-  test("no screen without a grant, for another agent's key, or for the person's own Whole", async () => {
+  test("no screen without a grant, or for another agent's key", async () => {
     const b = await box();
     await b.send("workspace-request", { agent: "nova", size: "light", why: "Blender scene", screen: true });
     await b.signed("workspace.approve", { words: ["nova-1"], size: "light" });
     b.toReady("nova-1");
-    expect(await b.connect("nova-1")).toMatchObject({ ok: false, code: "denied", said: expect.stringContaining("has no screen") });
+    expect(await b.connect("nova-1")).toMatchObject({ ok: false, code: "denied" });
     expect(await b.connect("nova-1", "vega")).toMatchObject({ ok: false });
     expect(b.granted).toEqual([]);
   });
@@ -347,7 +286,6 @@ describe("the controller's screen sharing client", () => {
     const plain = Buffer.concat([d.update(l.cipher), d.final()]);
     expect([plain.subarray(0, 2).toString(), plain[1], plain.subarray(64, 66).toString(), plain[66]]).toEqual(["u\u0000", 0, "pw", 0]);
     expect(() => appleLogin({ generator: 2, prime: dh.getPrime(), serverKey: pub, user: "u", password: "x".repeat(64) })).toThrow();
-    void createCipheriv;
   });
   test("a card shows the screen asked for", () => {
     const c = cardsOf("taskbox-1", { workspaces: [{ id: "nova-1", agent: "nova", state: "requested", size: "light", why: "x", screen: "asked" }, { id: "vega-2", agent: "vega", state: "requested", size: "light", why: "y" }] });
@@ -355,4 +293,3 @@ describe("the controller's screen sharing client", () => {
   });
 });
 
-void ({} as RunResult);

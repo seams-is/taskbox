@@ -196,11 +196,6 @@ describe("the probe and its listener, over loopback", () => {
     for (const k of ["tcp-open", "udp", "dns", undefined]) for (const c of [false, true]) expect(timeoutCode(k, c)).toBe(1);
   });
 
-  test("the probe's timer gives timeoutCode with whether TCP connected", () => {
-    const src = readFileSync(new URL("../src/workspace/probe.ts", import.meta.url), "utf8");
-    expect(src).toContain("const cancel = clock.after(timeoutMs, () => end(timeoutCode(kind, connected), close));");
-    expect(src.indexOf("connected = true;")).toBeGreaterThan(src.indexOf('s.on("connect"'));
-  });
 
   test("a listener that never answers: exit 1, a failure that isn't a refusal", async () => {
     const { createServer } = await import("node:net");

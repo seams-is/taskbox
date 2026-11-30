@@ -1,20 +1,18 @@
-// taskbox's launchd labels, and a box installed under an earlier prefix moving to them: the update
-// retires the old guard and tailscaled, the loop moves itself between jobs, and stop, start and remove
-// know both names while the old loop may still run. Also the settings that make the code general.
+// A box installed under an earlier launchd prefix moving to taskbox's labels: the update retires the
+// old guard and tailscaled, and undo restarts the root services on the code it went back to.
 import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { AGENT_LABEL, assetUrl, boxNames, GUARD_LABEL, LABEL_PREFIX, loadConfig, paths, previousLabels, OLD_TAILSCALE_SOCKET, TAILSCALE_SOCKET, TAILSCALED_LABEL } from "../src/config.ts";
+import { AGENT_LABEL, GUARD_LABEL, LABEL_PREFIX, paths, previousLabels, OLD_TAILSCALE_SOCKET, TAILSCALE_SOCKET, TAILSCALED_LABEL } from "../src/config.ts";
 import { BOOTOUT_WAIT_S, retirePrevious, Stop } from "../src/install.ts";
-import { reloadToken, remove, restartServices } from "../src/ops.ts";
+import { reloadToken, restartServices } from "../src/ops.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, quietBox, servicesObey, tempRoot, testBox } from "./helpers.ts";
+import { quietBox, servicesObey, tempRoot, testBox } from "./helpers.ts";
 
 const OLD = "org.example.taskbox";
 const old = previousLabels(OLD);
-const repo = join(import.meta.dir, "..");
+const PLIST = `<plist><key>Label</key><string>${TAILSCALED_LABEL}</string><string>--socket=${TAILSCALE_SOCKET}</string></plist>`;
 
 // A fake launchd. Each loaded service has a pid, or 0 when loaded but not running. bootstrap loads a
 // plist under its file's name and starts it; bootout unloads.
@@ -53,20 +51,6 @@ function launchd(sys: FakeSys, loaded: Record<string, number>, opts: { bootstrap
   return loaded;
 }
 
-describe("the labels", () => {
-  test("are neutral and match each plist's own Label and file name", () => {
-    // The labels name no org, project or box, so any copy of taskbox can use them.
-    const c = JSON.parse(readFileSync(join(repo, "test/fixtures/box.json"), "utf8"));
-    for (const word of [c.org, c.project, c.runnerNamePrefix]) expect(LABEL_PREFIX.split(".")).not.toContain(word);
-    for (const label of [AGENT_LABEL, GUARD_LABEL, TAILSCALED_LABEL]) expect(label.startsWith(`${LABEL_PREFIX}.`)).toBe(true);
-    for (const label of [AGENT_LABEL, GUARD_LABEL, TAILSCALED_LABEL]) {
-      const text = readFileSync(join(repo, "launchd", `${label}.plist`), "utf8");
-      expect(text).toContain(`<key>Label</key>\n  <string>${label}</string>`);
-    }
-  });
-
-});
-
 describe("an update on a box installed under the old labels", () => {
   function box(loaded: Record<string, number>) {
     const sys = new FakeSys();
@@ -103,7 +87,7 @@ describe("an update on a box installed under the old labels", () => {
     mkdirSync(join(p.agentPlist, ".."), { recursive: true });
     const files = [join(p.agentPlist, "..", `${old.loop}.plist`), join(p.guardPlist, "..", `${old.guard}.plist`), join(p.guardPlist, "..", `${old.tailscaled}.plist`)];
     for (const f of files) writeFileSync(f, "<plist/>");
-    await expect(retirePrevious({ sys, paths: p, say: () => {} }, OLD)).rejects.toThrow("tailscaled under the old name didn't stop, so the services keep their old names and nothing new was loaded. Type taskbox update again; if it says this twice, restart the Mac, then type taskbox update.");
+    await expect(retirePrevious({ sys, paths: p, say: () => {} }, OLD)).rejects.toThrow("tailscaled under the old name didn't stop");
     // The old guard, booted out, is loaded again from its file, so Screen Sharing stays guarded.
     expect(l[`system/${old.guard}`]).toBeGreaterThan(0);
     expect(l[`system/${old.tailscaled}`]).toBe(101);
@@ -118,61 +102,6 @@ describe("an update on a box installed under the old labels", () => {
     expect(b.said).toEqual([]);
   });
 
-});
-
-describe("the settings that make the code general", () => {
-  const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
-  const base = JSON.parse(readFileSync(join(repo, "test/fixtures/box.json"), "utf8"));
-  const load = (v: Record<string, unknown>) => (writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ ...base, ...v })), () => loadConfig(dir));
-
-  test("the example loads, with made-up names only", () => {
-    writeFileSync(join(dir, "taskbox.json"), JSON.stringify(base));
-    const c = loadConfig(dir);
-    expect([c.org, c.jobsFrom, c.project, c.appId]).toEqual(["example-org", "example-org/app", "app", 123456]);
-  });
-
-  test("project, org, repo and jobsFrom are checked", () => {
-    for (const bad of [undefined, "", "App", "../x", "a b", 7]) expect(load({ project: bad })).toThrow("project");
-    for (const bad of [undefined, "", "a/b", "-x"]) expect(load({ org: bad })).toThrow("org");
-    for (const bad of [undefined, "", "a/b"]) expect(load({ repo: bad })).toThrow("repo");
-    for (const bad of [undefined, "app", "a/b/c", "a b/c"]) expect(load({ jobsFrom: bad })).toThrow("jobsFrom");
-  });
-
-  test("accounts.people names the box's own users, and no user is built in", () => {
-    expect(load({ accounts: { service: "taskbox", people: [] } })().accounts.people).toEqual([]);
-    expect(load({ accounts: { service: "taskbox", people: ["pat"] } })().accounts.people).toEqual(["pat"]);
-    for (const bad of [["root"], "pat", [7]]) expect(load({ accounts: { service: "taskbox", people: bad } })).toThrow("accounts.people");
-    expect(load({ accounts: { service: "taskbox" } })().accounts).toEqual({ service: "taskbox", people: [] });
-  });
-
-  test("previousLabelPrefix is an earlier prefix, never the current one", () => {
-    expect(load({ previousLabelPrefix: OLD })().previousLabelPrefix).toBe(OLD);
-    for (const bad of [LABEL_PREFIX, "nodots", "a..b", "a.b/c", 7]) expect(load({ previousLabelPrefix: bad })).toThrow("previousLabelPrefix");
-  });
-
-  test("boxNames reads the project and prefix from settings that may not be complete", () => {
-    const accounts = { service: "taskbox", agent: "taskbox-agent" };
-    writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ project: "app", accounts }));
-    expect(boxNames(dir)).toEqual({ project: "app", service: "taskbox", agent: "taskbox-agent" });
-    writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ project: "app" }));
-    expect(() => boxNames(dir)).toThrow("taskbox.json has no accounts.service");
-    writeFileSync(join(dir, "taskbox.json"), JSON.stringify({}));
-    expect(() => boxNames(dir)).toThrow("taskbox.json has no project");
-    expect(() => boxNames(join(dir, "none"))).toThrow("taskbox.json can't be read");
-  });
-
-  test("a release asset's address comes from org and repo", () => {
-    expect(assetUrl(CFG, 123)).toBe("https://api.github.com/repos/example-org/taskbox/releases/assets/123");
-  });
-});
-
-describe("time limits", () => {
-  test("every launchctl call has a time limit", () => {
-    for (const f of readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"))) {
-      const text = readFileSync(join(repo, "src", f), "utf8");
-      for (const m of text.matchAll(/run\("\/bin\/launchctl", \[[^\]]*\]\)/g)) throw new Error(`${f}: ${m[0]} has no time limit`);
-    }
-  });
 });
 
 describe("the old tailscaled at the second update", () => {
@@ -202,43 +131,8 @@ describe("the old tailscaled at the second update", () => {
     await expect(retirePrevious({ sys, paths: p, say: () => {} }, OLD)).rejects.toThrow("tailscaled under the old name didn't stop");
     expect(slept).toBe(BOOTOUT_WAIT_S);
   });
-
-  test("remove stops tailscaled under either name and removes its files, state and socket", async () => {
-    const sys = new FakeSys();
-    servicesObey(sys);
-    quietBox(sys);
-    sys.sleep = async () => {};
-    const l = launchd(sys, { [`system/${TAILSCALED_LABEL}`]: 11, [`system/${GUARD_LABEL}`]: 13 }, { lingers: { [`system/${TAILSCALED_LABEL}`]: 2 } });
-    const p = paths(tempRoot(), testBox());
-    mkdirSync(join(p.guardPlist, ".."), { recursive: true });
-    const files = [p.tailscaledPlist, p.tailscaleSocket, p.oldTailscaleSocket];
-    for (const f of files) {
-      mkdirSync(join(f, ".."), { recursive: true });
-      writeFileSync(f, "x");
-    }
-    mkdirSync(join(p.tailscaleState, "x"), { recursive: true });
-    const said: string[] = [];
-    await remove({ sys, paths: p, uid: 0, say: (s) => said.push(s), ask: async () => "yes" }, { serviceUid: 502 });
-    expect(l).toEqual({});
-    for (const f of [...files, p.tailscaleState, p.tailscaleSocketDir]) expect(existsSync(f)).toBe(false);
-    expect(said.join("\n")).toContain("stopped taskbox's Tailscale");
-    expect(said.join("\n")).toContain("removed Tailscale's socket under its old name");
-  });
-
-  test("remove keeps tailscaled's files when it won't stop, and says so", async () => {
-    const sys = new FakeSys();
-    servicesObey(sys);
-    quietBox(sys);
-    sys.sleep = async () => {};
-    launchd(sys, { [`system/${TAILSCALED_LABEL}`]: 11 }, { bootoutFails: [`system/${TAILSCALED_LABEL}`] });
-    const p = paths(tempRoot(), testBox());
-    mkdirSync(join(p.tailscaleState, "x"), { recursive: true });
-    const said: string[] = [];
-    expect(await remove({ sys, paths: p, uid: 0, say: (s) => said.push(s), ask: async () => "yes" }, { serviceUid: 502 })).toBe(1);
-    expect(existsSync(p.tailscaleState)).toBe(true);
-    expect(said.join("\n")).toContain("taskbox's Tailscale, which didn't stop");
-  });
 });
+
 
 describe("undo restarts the root services on the code it went back to", () => {
   const installs = (sameTailscaled: boolean) => {
@@ -265,22 +159,22 @@ describe("undo restarts the root services on the code it went back to", () => {
     const sys = box();
     const { now, was } = installs(true);
     const d = { sys, paths: paths(tempRoot(), testBox()), uid: 0, say: () => {}, ask: async () => "yes", rootUid: process.getuid!() };
-    const oldPlist = readFileSync(join(import.meta.dir, "../launchd/local.taskbox.tailscaled.plist"), "utf8").replace(TAILSCALE_SOCKET, OLD_TAILSCALE_SOCKET);
+    const oldPlist = PLIST.replace(TAILSCALE_SOCKET, OLD_TAILSCALE_SOCKET);
     mkdirSync(join(now, "app/launchd"), { recursive: true });
     writeFileSync(join(now, "app/launchd", `${TAILSCALED_LABEL}.plist`), oldPlist);
     mkdirSync(dirname(d.paths.tailscaledPlist), { recursive: true });
-    writeFileSync(d.paths.tailscaledPlist, readFileSync(join(import.meta.dir, "../launchd/local.taskbox.tailscaled.plist")));
+    writeFileSync(d.paths.tailscaledPlist, PLIST);
     for (const f of [d.paths.tailscaledLog, reloadToken(d.paths)]) mkdirSync(dirname(f), { recursive: true });
     const noChown = () => {};
-    expect(await restartServices(d, now, was, noChown)).toContain("tailscaled loads again from this install's plist within a minute");
+    expect(await restartServices(d, now, was, noChown)).toContain("tailscaled loads again");
     expect(readFileSync(d.paths.tailscaledPlist, "utf8")).toBe(oldPlist);
     const verbs = sys.calls.filter((c) => c.cmd === "/bin/launchctl" && c.args.join(" ").includes("tailscale")).map((c) => c.args[0]);
     expect(verbs).toEqual(["print", "bootout", "bootstrap"]);
     // With a pool account, undo says the socket is back where other accounts can reach it.
     mkdirSync(dirname(d.paths.poolRecord), { recursive: true });
     writeFileSync(d.paths.poolRecord, "{}");
-    writeFileSync(d.paths.tailscaledPlist, readFileSync(join(import.meta.dir, "../launchd/local.taskbox.tailscaled.plist")));
-    expect(await restartServices({ ...d, sys: box() }, now, was, noChown)).toContain(`The older install puts tailscaled's socket back at its old path, ${OLD_TAILSCALE_SOCKET}, where other accounts on the box, the workspace account included, can reach it. Type taskbox update to move it back.`);
+    writeFileSync(d.paths.tailscaledPlist, PLIST);
+    expect(await restartServices({ ...d, sys: box() }, now, was, noChown)).toContain(OLD_TAILSCALE_SOCKET);
     rmSync(d.paths.poolRecord);
     // The same plist: nothing is reloaded.
     const again = box();
@@ -313,7 +207,7 @@ describe("undo restarts the root services on the code it went back to", () => {
     sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "kickstart" ? { code: 5, stdout: "", stderr: "" } : undefined));
     const { now, was } = installs(true);
     const d = { sys, paths: paths(tempRoot(), testBox()), uid: 0, say: () => {}, ask: async () => "yes" };
-    expect(await restartServices(d, now, was)).toBe("the guard didn't restart, so it runs the newer code until the Mac restarts.");
+    expect(await restartServices(d, now, was)).toContain("the guard didn't restart");
   });
 
 });

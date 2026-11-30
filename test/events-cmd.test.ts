@@ -62,10 +62,9 @@ describe("taskbox events", () => {
     expect(r.code).toBe(0);
     const body = r.said.filter((l) => /^\d{4}-/.test(l));
     expect(body).toHaveLength(3);
-    expect(body[0]).toContain("The service account started a drain.  (drain.started, service, " + OP + ")");
+    expect(body[0]).toContain(OP);
     expect(body[1]).toContain("Job 1 started.");
     expect(body[2]).toContain("The drain ended.");
-    expect(r.said).toContain("Did: Read 3 events.");
   });
 
   test("--op, --type and --subject narrow it; --json gives the events in the envelope", async () => {

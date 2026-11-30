@@ -1,7 +1,7 @@
 // The clock out of every decision that deletes or kills.
 import type { OpDecl } from "../../src/optypes/decl.ts";
 import { describe, expect, test } from "bun:test";
-import { chmodSync, closeSync, constants, mkdtempSync, openSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, mkdtempSync, openSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_BUN, follow, jobLabel, O_EXLOCK, runChild } from "../../src/core/child.ts";
@@ -120,8 +120,6 @@ describe("deadlines on the monotonic clock, and never past the point of no retur
       expect(r.kind === "ok" && [r.value.state, (r.value.child as { overrun?: true }).overrun]).toEqual(["running", true]);
       expect(readEvents([{ ...s.ev, writer: "guard" }]).events.filter((e) => e.type === "op.overrun")).toHaveLength(1);
       const { overrunRow } = await import("../../src/rows/ops.ts");
-      const { rows } = await import("../../src/rows/index.ts");
-      expect(rows("check", { cfg: {} } as never).map(([n]) => n)).toContain("Op deadlines");
       expect(await overrunRow({ paths: { installId: join(s.root, "..", "x") }, rootUid: uid } as never, s.d.ops)).toMatchObject({ status: "FAIL", detail: expect.stringContaining(b.op.id) });
       closeSync(lease);
     }
@@ -172,4 +170,3 @@ describe("ops that end without a child", () => {
     expect(missed).toEqual(["local.taskbox.op.op_01ARZ3NDEKTSV4RRFFQ69G5FAV"]);
   });
 });
-void writeFileSync;

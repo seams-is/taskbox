@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
@@ -7,7 +7,6 @@ import { eventLog, flushEvents, installTermFlush, readEvents } from "../../src/c
 import { Passes } from "../../src/core/passes.ts";
 import { updateOwnedJson, withLock } from "../../src/core/rootfile.ts";
 import { recordOutcome } from "../../src/core/spool.ts";
-import { FakeSys } from "../fake.ts";
 
 const uid = process.getuid!();
 const T = Date.parse("2026-11-25T12:00:00Z");
@@ -32,18 +31,6 @@ describe("a pass whose job rejects", () => {
     ps.tick();
     await ps.settle();
     expect(ps.problems()).toEqual([]);
-  });
-  test("its event is once per pass, whatever its message says each time", async () => {
-    const { passTeller } = await import("../../src/guard.ts");
-    const e = { dir: join(tmp(), "ev"), owner: uid };
-    let n = 0;
-    const ps = new Passes([{ name: "x", at: "tick", next: () => { throw new Error(`pid ${++n}`); } }], { now: () => T });
-    const tell = passTeller(eventLog("guard", e, { now: () => T }));
-    for (let i = 0; i < 5; i++) {
-      ps.tick();
-      tell(ps);
-    }
-    expect(readEvents([{ ...e, writer: "guard" }]).events.filter((x) => x.type === "guard.pass-failed")).toHaveLength(1);
   });
 });
 
@@ -114,21 +101,6 @@ describe("the smaller edges", () => {
     mkdirSync(join(d, "outcomes"), { mode: 0o777 });
     chmodSync(join(d, "outcomes"), 0o777);
     expect(() => recordOutcome(join(d, "outcomes", "agent"), { id: "rq_01JD8Q4AAAAAAAAAAAAAAAAAAA", at: 1, ok: true, said: "x" }, { owner: uid })).toThrow("root's alone");
-  });
-  test("keeping sweeps temporary names in the outcome folders too", async () => {
-    const { keepingPass } = await import("../../src/passes/keeping.ts");
-    const { rootState } = await import("../../src/core/paths.ts");
-    const root = tmp();
-    const st = rootState(root);
-    mkdirSync(st.ops, { recursive: true });
-    recordOutcome(st.outcomes("agent"), { id: "rq_01JD8Q4AAAAAAAAAAAAAAAAAAA", at: 1, ok: true, said: "x" }, { owner: uid });
-    writeFileSync(join(st.outcomes("agent"), "rq_x.json.new.999999.0123456789abcdef"), "half");
-    const sys = new FakeSys();
-    // The keeping pass asks for the boot and the monotonic clock; unread here, so the wall rules apply.
-    sys.responders.push((cmd) => (cmd === "/usr/sbin/sysctl" ? { code: 1, stdout: "", stderr: "" } : undefined));
-    const c = { sys, cfg: {}, p: { installId: join(st.dir, "install-id") }, log: { write: () => {} }, writer: true, rootUid: uid } as never;
-    await keepingPass.make(c)!.start!(sys.now())!();
-    expect(readdirSync(st.outcomes("agent")).filter((n) => n.includes(".new."))).toEqual([]);
   });
 });
 

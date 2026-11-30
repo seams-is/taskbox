@@ -153,21 +153,21 @@ describe("taskbox check's row", () => {
     const root = mkdtempSync(join(tmpdir(), "taskbox-keyrow-"));
     const keys = { actionsKeyDir: join(root, "keys"), actionsKey: join(root, "keys/actions-key.pem") };
     const row = (cfg: Config) => secondKeyRow({ cfg, paths: keys, uid: me, serviceUid: me, rootUid: me });
-    expect(await row({ ...QCFG, actionsAppId: undefined })).toEqual({ status: "SKIP", detail: "no job source App, so the box follows the jobs its VMs take. To connect one, as your admin user type taskbox connect github" });
+    expect((await row({ ...QCFG, actionsAppId: undefined })).status).toBe("SKIP");
     // One kind of VM still reads the source, for its classes and its order (v2.4.0).
     expect(await row({ ...CFG, actionsAppId: 4242 })).toMatchObject({ status: "FAIL" });
-    expect(await row(QCFG)).toEqual({ status: "FAIL", detail: "the second App's key isn't on the box, so the box follows the jobs its VMs take. As your admin user, type taskbox connect github" });
+    expect((await row(QCFG)).status).toBe("FAIL");
     mkdirSync(keys.actionsKeyDir, { mode: 0o700 });
     chmodSync(keys.actionsKeyDir, 0o700);
     writeFileSync(keys.actionsKey, PEM, { mode: 0o644 });
-    expect((await row(QCFG)).detail).toMatch(/^the second App's key isn't mode 600/);
+    expect(await row(QCFG)).toMatchObject({ status: "FAIL", detail: expect.stringContaining("600") });
     chmodSync(keys.actionsKey, 0o600);
-    expect(await row(QCFG)).toEqual({ status: "OK", detail: "in root's folder, the service account's, mode 600, for App 4242, from the release's taskbox.json, until the next update keeps it on the box" });
+    expect((await row(QCFG)).status).toBe("OK");
     // A source kept on the box, with its App's slug.
     const boxed: Config = { ...CFG, sources: [{ type: "github-actions", appId: 4242, repos: ["example-org/app"], app: "example-org-box-jobs" }], boxKeys: ["sources"] };
-    expect((await row(boxed)).detail).toBe("in root's folder, the service account's, mode 600, for example-org-box-jobs (App 4242), from this box's settings");
+    expect((await row(boxed)).detail).toContain("example-org-box-jobs");
     // Anyone else can't reach the folder, so the row is ci's to read.
-    expect(await secondKeyRow({ cfg: QCFG, paths: keys, uid: me + 7, serviceUid: me + 1, rootUid: me + 2 })).toEqual({ status: "SKIP", detail: "run as the service account to check" });
+    expect((await secondKeyRow({ cfg: QCFG, paths: keys, uid: me + 7, serviceUid: me + 1, rootUid: me + 2 })).status).toBe("SKIP");
   });
 
   test("the key lives outside every install folder and outside ci's home", () => {

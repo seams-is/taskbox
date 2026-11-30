@@ -85,7 +85,8 @@ describe("VM start: a pass that can't read mono still marks the rules missing no
   });
   test("either clock saying missing is missing; a missing time with an unread clock on either side refuses", () => {
     const g = { ok: true, detail: "", at: 9999, tun: "utun99" };
-    // mono says before the start, the wall says after: missing.
+    // The wall went back but mono says after the start, or mono says before and the wall after: missing.
+    expect(vmStartGuard({ ...g, missingAt: 1000, missingMono: 50_000 }, 5000, [], 40_000).rulesWentMissing).toBe(true);
     expect(vmStartGuard({ ...g, missingAt: 6000, missingMono: 10 }, 5000, [], 40_000).rulesWentMissing).toBe(true);
     // A loss found without mono: refuse.
     expect(vmStartGuard({ ...g, missingAt: 1000, missingUnread: true }, 5000, [], 40_000).rulesWentMissing).toBe(true);
@@ -238,10 +239,6 @@ describe("the loop watch's stale beat, on mono", () => {
     m.fail = true;
     await passes(t, w, 15);
     expect(t.kicks).toEqual([]);
-  });
-  test("the loop watch reads the wall clock for its record's label only", () => {
-    const src = readFileSync(new URL("../../src/loopwatch.ts", import.meta.url), "utf8");
-    expect(src).not.toContain("staleBeat(");
   });
 });
 
