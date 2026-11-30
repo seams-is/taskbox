@@ -184,7 +184,7 @@ describe("help", () => {
     }
   }, CEILING * 2);
   test("every line help prints keeps the style: no dashes for punctuation, no arrows, none of the banned words", () => {
-    // The words are split so the docs test's own search passes this file.
+    // Split so a search of the repo for the word doesn't find this file.
     const BANNED = new RegExp(`\\b(${["lap" + "top", "owner", "critical", "silently", "honest", "simply", "just", "agents"].join("|")})\\b`, "i");
     const lines = Object.values(sets).flatMap((set) => [...helpFor(set, [], 0).lines, ...set.all.filter((s) => !s.internal).flatMap((s) => helpFor(set, s.path, 0).lines)]);
     for (const l of lines) {
