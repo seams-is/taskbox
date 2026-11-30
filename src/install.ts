@@ -43,7 +43,7 @@ import { gitTreeSha, SAFE_UNTAR, SIGNERS_IN_TREE, TARBALL_LIMIT, UNPACKED_LIMIT,
 import { clean } from "./progress.ts";
 import { commandLinkFix, commandLinkProblem, placeCommandLink, prune, relink, swapIn, withUpdateLock } from "./layout.ts";
 import { poolOf, unknownAccountKeys, workspacesProblem } from "./access.ts";
-import { type AccountDeps, type AccountEvent, agentSteps, applyAccountsStep, applyScreenSharing, ensureUnlock, guidOf, isAgentRole, makeAgent, makeService, planAccountsStep, planAgent, planScreenSharing, planService, readRecord, recordedIds, screenSharingLines, uidOf as accountUid, writeRecord } from "./accounts.ts";
+import { type AccountDeps, type AccountEvent, agentSteps, applyAccountsStep, applyOldAgentStep, applyScreenSharing, ensureUnlock, guidOf, isAgentRole, makeAgent, makeService, planAccountsStep, planAgent, planScreenSharing, planService, readRecord, recordedIds, screenSharingLines, uidOf as accountUid, writeRecord } from "./accounts.ts";
 import { eventLog } from "./core/events.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { poolTrust } from "./core/approvers.ts";
@@ -526,7 +526,9 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
 
     // 10. The service's home.
     await makeServiceHome(d);
-    if (accounts.agent !== undefined) d.say(`  Agents and the controller reach the box as ${accounts.agent}: the controller pairs with that name.`);
+    // The agent account named before, last: the new release is in place and its services run.
+    for (const l of await applyOldAgentStep(accountDeps(d), d.paths, step, { ...(d.paths.agent !== undefined ? { oldAgentHome: agentHomeFor(d, d.paths.agent) } : {}), event: accountEvent(d) })) d.say(`  ${l}`);
+    if (accounts.agent !== undefined) d.say(`  Coding tools and the controller reach the box as ${accounts.agent}: the controller pairs with that name.`);
     if (notStarted.length) throw new Stop(`The install isn't finished: ${notStarted.join(" and ")} didn't start. Run the install again.`, true);
     d.say(guest ? `Installed ${st.version} as a guest test. ${GUEST_SKIPS[2]} is the controller's next step on a real box.` : `Installed ${st.version}. At the box's screen, as your admin user, type taskbox confirm and check the release keys it shows against taskbox sign --fingerprint on the signing Mac. Then, from the controller: taskbox box add, then taskbox connect github.`);
   } finally {

@@ -277,6 +277,35 @@ describe("an install run to the end", () => {
 });
 
 describe("the agent accounts.agent named before", () => {
+  test.serial("gets its shell back once an install ends", async () => {
+    const { sys, d, said } = (() => {
+      const sys = new FakeSys();
+      fakeLaunchd(sys);
+      healthyBox(sys);
+      fakeTailscale(sys);
+      stageRelease(sys);
+      sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args.at(-1) === "taskbox" && !sys.calls.some((c) => c.cmd === "/usr/sbin/sysadminctl") ? { code: 1, stdout: "", stderr: "no such user" } : undefined));
+      sys.responders.unshift((cmd, args) => (cmd === "/usr/sbin/sysadminctl" && args[0] === "-addUser" ? { code: 0, stdout: "", stderr: "" } : cmd === "/usr/bin/dscl" && args[1] === "-authonly" ? { code: 1, stdout: "", stderr: "" } : undefined));
+      sys.probe = "open";
+      sys.responders.unshift((cmd, args) => (cmd === "/usr/sbin/sysctl" && args.join(" ") === "-n kern.hv_vmm_present" ? { code: 0, stdout: "1\n", stderr: "" } : undefined));
+      // The old agent: an account taskbox didn't make, with taskbox's shell. The settings name another.
+      sys.responders.unshift((cmd, args) => {
+        if (!args.some((a) => a === "old-agent" || a === "/Users/old-agent")) return undefined;
+        if (cmd === "/usr/bin/id") return { code: 0, stdout: "481\n", stderr: "" };
+        if (cmd === "/usr/bin/dscl" && args[3] === "UserShell") return { code: 0, stdout: "UserShell: /opt/taskbox/bin/taskbox-shell\n", stderr: "" };
+        return undefined;
+      });
+      const { d, root, said } = installDeps(sys, "no");
+      d.guestTest = true;
+      d.paths = paths(root, { ...testBox(), agent: "old-agent" });
+      return { sys, d, said };
+    })();
+    expect(await outcome(d)).toBe("installed");
+    expect(said.some((l) => l.includes("It sets old-agent's login shell back"))).toBe(true);
+    const set = sys.calls.find((c) => c.cmd === "/usr/bin/dscl" && c.args.some((a) => a === "old-agent" || a === "/Users/old-agent") && c.args.includes("UserShell") && c.args.includes("-create"));
+    expect(set?.args.at(-1)).toBe("/usr/bin/false");
+  });
+
   test.serial("is left as it is when a later step stops the install: only an install that ends puts it back", async () => {
     const sys = new FakeSys();
     healthyBox(sys);
