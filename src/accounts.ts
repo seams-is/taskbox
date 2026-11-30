@@ -577,7 +577,7 @@ async function groupList(sys: Sys, name: string): Promise<{ gid: number; name: s
 // Why the pool isn't in its own group alone, or undefined. Not in staff, as macOS counts it. Its
 // primary group is its own. Any other group must be one macOS gives every account, as nobody's
 // groups show (everyone, localaccounts and what nests them).
-export async function groupsProblem(sys: Sys, name: string, gid: number): Promise<string | undefined> {
+export async function groupsProblem(sys: Sys, name: string, gid: number, allowed: readonly string[] = []): Promise<string | undefined> {
   const staff = await memberOf(sys, name, STAFF);
   if (staff !== "no") return staff === "yes" ? `${name} is in the staff group` : `taskbox can't tell whether ${name} is in the staff group`;
   const mine = await groupList(sys, name);
@@ -585,7 +585,7 @@ export async function groupsProblem(sys: Sys, name: string, gid: number): Promis
   if (!mine || !every) return `${name}'s groups can't be read`;
   if (mine[0]?.gid !== gid) return `${name}'s first group isn't its own`;
   const shared = new Set(every.slice(1).map((g) => g.gid));
-  const extra = mine.slice(1).filter((g) => g.gid !== gid && !shared.has(g.gid));
+  const extra = mine.slice(1).filter((g) => g.gid !== gid && !shared.has(g.gid) && !allowed.includes(g.name));
   return extra.length ? `${name} is also in the group${extra.length > 1 ? "s" : ""} ${extra.map((g) => `${g.name} (${g.gid})`).join(", ")}` : undefined;
 }
 
@@ -749,7 +749,9 @@ async function sharing(sys: Sys, name: string, group: string, uid: number, gid: 
 
 // taskbox check's view of the pool account: why it isn't as placePool leaves it, or undefined.
 // homeStat reads the home without following a link; tests give one that stands in for the pool's ID.
-export async function poolProblem(sys: Sys, rec: PoolRecord | "bad", p: PoolPaths, name: string, group: string, shell: string, asRoot: boolean, rootUid = 0, homeStat: (path: string) => Stats = lstatSync): Promise<string | undefined> {
+// screen: an approver's screen grant stands for it (workspace/screenkey.ts), so a password and a place
+// on Screen Sharing's list are the guard's own, and the guard's pass takes both away when it ends.
+export async function poolProblem(sys: Sys, rec: PoolRecord | "bad", p: PoolPaths, name: string, group: string, shell: string, asRoot: boolean, rootUid = 0, homeStat: (path: string) => Stats = lstatSync, screen = false): Promise<string | undefined> {
   const fix = "As your admin user, type taskbox update.";
   const home = poolHomeOf(p, name);
   if (rec === "bad") return `${p.poolRecord} isn't root's plain file, so taskbox can't tell which account it made. Nothing to do: agents fix it.`;
@@ -761,14 +763,14 @@ export async function poolProblem(sys: Sys, rec: PoolRecord | "bad", p: PoolPath
   if (a !== "standard") return a === "admin" ? `${name} is an admin. Make ${name} a Standard user in System Settings, Users & Groups.` : `taskbox can't tell whether ${name} is an admin. Nothing to do: agents fix it.`;
   const read = (k: string) => userKey(sys, name, k);
   if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return `${name} shows on the login window. ${fix}`;
-  if (typeof (await read("AuthenticationAuthority")) === "string" || (asRoot && (await read("ShadowHashData")) !== undefined)) return `${name} has a password. ${fix}`;
+  if (!screen && (typeof (await read("AuthenticationAuthority")) === "string" || (asRoot && (await read("ShadowHashData")) !== undefined))) return `${name} has a password. ${fix}`;
   if ((await read("UserShell")) !== shell) return `${name}'s login shell isn't the workspace gate. ${fix}`;
   const gid = rec.groups[group]?.gid;
   if (gid === undefined || (await groupGid(sys, group)) !== gid || (await read("PrimaryGroupID")) !== String(gid)) return `${name}'s group isn't ${group}, the group taskbox made for it. ${fix}`;
   const shared = await sharing(sys, name, group, uid, gid);
   if (!shared) return `taskbox can't list the box's users and groups to check ${name}'s IDs. Nothing to do: agents fix it.`;
   if (shared.length) return `${shared.join("; ")}, so it can reach ${name}'s files. Nothing to do: agents fix it.`;
-  const groups = await groupsProblem(sys, name, gid);
+  const groups = await groupsProblem(sys, name, gid, screen ? [SCREEN_SHARING_GROUP] : []);
   if (groups) return `${groups}. Take it out in System Settings, Users & Groups, then type taskbox update as your admin user.`;
   if ((await read("NFSHomeDirectory")) !== home) return `${name}'s home isn't ${home}. ${fix}`;
   let st;

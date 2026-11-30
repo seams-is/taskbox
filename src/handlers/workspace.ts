@@ -26,8 +26,10 @@ import { currentNonce, rotated, updateNonces } from "../core/nonces.ts";
 import { downsize, downsized, jump, pauseNow, reach, rush, thaw } from "../workspace/flows.ts";
 import { askClear } from "../workspace/signedclear.ts";
 import { approveByRule, askRule, deleteRule, matchRule, minuteOf, RULE_ID } from "../workspace/standing.ts";
-import { AGENT, approve, cleanWords, end, find, isFinal, isSize, NAME, ownWhole, pause, PERSON, progress, put, request, resume, type Result, type Size, saved, STEP_MAX, deny as denyStep, type WsState, type Step } from "../workspace/model.ts";
+import { lstatSync } from "node:fs";
+import { AGENT, approve, cleanWords, end, find, screenOpen, isFinal, isSize, NAME, ownWhole, pause, PERSON, progress, put, request, resume, type Result, type Size, saved, STEP_MAX, deny as denyStep, type WsState, type Step } from "../workspace/model.ts";
 import { readStateFile } from "../workspace/read.ts";
+import { grantScreen, keysDir, newKey, writeKey } from "../workspace/screenkey.ts";
 import { rulesOf } from "../workspace/rules.ts";
 import { change } from "../workspace/write.ts";
 
@@ -83,11 +85,11 @@ const agentActor = (agent: string) => `agent ${agent}`;
 // agent, its claim key, a size it covers, inside its window) is approved there and then, by the rule.
 const requestKind: UnsignedHandler = {
   kind: "workspace-request",
-  check: (b) => (keysAre(b, ["agent", "size", "why", "claim", "proof"]) && typeof b.agent === "string" && AGENT.test(b.agent) && isSize(b.size) && words(b.why) && typeof b.claim === "string" && CLAIM.test(b.claim) && typeof b.proof === "string" && REQUEST_PROOF.test(b.proof) ? undefined : "a workspace request names its agent, a size and why, and carries its claim key and a proof by it"),
+  check: (b) => (keysIn(b, ["agent", "size", "why", "claim", "proof"], ["screen"]) && typeof b.agent === "string" && AGENT.test(b.agent) && isSize(b.size) && words(b.why) && typeof b.claim === "string" && CLAIM.test(b.claim) && typeof b.proof === "string" && REQUEST_PROOF.test(b.proof) && (b.screen === undefined || b.screen === true) ? undefined : "a workspace request names its agent, a size and why, and carries its claim key and a proof by it"),
   async apply(c, r) {
     const no = off(c);
     if (no) return no;
-    const b = r.body as { agent: string; size: Size; why: string; claim: string; proof: string };
+    const b = r.body as { agent: string; size: Size; why: string; claim: string; proof: string; screen?: true };
     const own = { rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) };
     // Checked and the nonce moved on under the nonces' lock, before anything applies.
     let proved: ReturnType<typeof checkRequest>;
@@ -103,11 +105,12 @@ const requestKind: UnsignedHandler = {
     if (!proved.ok) return { ok: false, code: proved.stale ? "stale-state" : "denied", said: `${proved.why[0]!.toUpperCase()}${proved.why.slice(1)}. Nothing changed.` };
     const pool = onNow({ cfg: c.cfg, p: c.p, rootUid: c.rootUid }).pool;
     return step(c, agentActor(b.agent), (s) => {
-      const res = request(s, { agent: b.agent, size: b.size, why: b.why, rq: r.id }, rules(c), c.now);
+      const res = request(s, { agent: b.agent, size: b.size, why: b.why, rq: r.id, ...(b.screen ? { screen: true } : {}) }, rules(c), c.now);
       if (!res.ok) return res;
       const w = find(res.state, res.name)!;
       const st = put(res.state, { ...w, claim: { key: b.claim, n: 0 } });
-      const rule = matchRule(st, { agent: b.agent, key: fingerprint(b.claim), size: b.size }, c.now, minuteOf(c.now));
+      // A screen is an approver's to give, with a touch: a request for one never matches a rule.
+      const rule = b.screen ? undefined : matchRule(st, { agent: b.agent, key: fingerprint(b.claim), size: b.size }, c.now, minuteOf(c.now));
       if (!rule) return { ...res, state: st };
       const a = approveByRule(st, res.name, rule, pool, c.now);
       if (!a.ok) return { ...res, state: st };
@@ -161,17 +164,48 @@ const endKind: UnsignedHandler = {
   },
 };
 
-// connect: the agent proves its claim key, and the gate of a bound workspace opens a session for a minute.
+// connect: the agent proves its claim key, and the gate of a bound workspace opens a session for a
+// minute. With screen, for a workspace an approver gave a screen, while it is ready or saving: its
+// pool account gets a fresh password and a place on Screen Sharing's list (screenkey.ts), and the
+// password goes to a file only the agent account reads, named by this request.
 const connectKind: UnsignedHandler = {
   kind: "workspace-connect",
-  check: (b) => (keysIn(b, ["name", "agent", "proof"], []) && typeof b.name === "string" && NAME.test(b.name) && typeof b.agent === "string" && AGENT.test(b.agent) && parseProof(b.proof) !== undefined ? undefined : "a connect names its workspace, its agent and a proof"),
+  check: (b) => (keysIn(b, ["name", "agent", "proof"], ["screen"]) && typeof b.name === "string" && NAME.test(b.name) && typeof b.agent === "string" && AGENT.test(b.agent) && parseProof(b.proof) !== undefined && (b.screen === undefined || b.screen === true) ? undefined : "a connect names its workspace, its agent and a proof"),
   async apply(c, r) {
-    const b = r.body as { name: string; agent: string; proof: string };
-    return step(c, agentActor(b.agent), (s0) => {
+    const b = r.body as { name: string; agent: string; proof: string; screen?: true };
+    let user: string | null = null;
+    const res = await step(c, agentActor(b.agent), (s0) => {
       const cl = claimed(s0, b.name, "connect", b.proof, c.now);
       if (!cl.ok) return { ok: false, why: cl.why, code: "denied" as const };
+      const w = find(cl.state, b.name);
+      if (b.screen && w && w.agent === b.agent && !screenOpen(w)) return { ok: false, why: w.screen === "granted" ? `${w.name} is ${w.state}: its screen works while it is ready or saving.` : `${w.name} has no screen. An approver gives one with taskbox workspace approve ${w.name} --screen, when its request asks for one.`, code: "denied" as const };
+      user = w?.user ?? null;
       return reach(cl.state, b, c.now);
     });
+    if (!res.ok || !b.screen) return res;
+    const pool = onNow({ cfg: c.cfg, p: c.p, rootUid: c.rootUid }).pool;
+    if (!user || !pool.includes(user)) return { ok: false, code: "failed", said: `${b.name}'s account isn't one of the box's pool accounts, so it gets no screen.` };
+    const st = rootStateOf(c.p);
+    let reader: number;
+    try {
+      reader = lstatSync(st.agentSpool).uid;
+    } catch {
+      return { ok: false, code: "failed", said: "The agent account's spool can't be read, so no screen was given. taskbox check at the box says why." };
+    }
+    const key = newKey();
+    const why = await grantScreen(c.sys, user, key);
+    if (why) {
+      c.log(`a screen couldn't be given: ${why}`);
+      return { ok: false, code: "failed", said: `${b.name}'s screen couldn't be opened: ${why}.` };
+    }
+    try {
+      writeKey(keysDir(st.dir), r.id, key, { owner: c.rootUid, reader, ...(c.chown ? { chown: c.chown } : {}), now: c.now });
+    } catch (e) {
+      c.log(`a screen key couldn't be kept: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+      return { ok: false, code: "failed", said: `${b.name}'s screen key couldn't be kept on the box. taskbox check at the box says why.` };
+    }
+    tell(c, [{ name: b.name, type: "screen", text: `${b.name}'s screen opened as ${user}, for its agent ${b.agent}` }], agentActor(b.agent));
+    return { ok: true, said: `${b.name}'s screen opens as ${user}, with a password made for this connect.` };
   },
 };
 
@@ -215,17 +249,18 @@ export function handlersFor(o: { state: string; rootUid: number }) {
     signed: [
       signed(
         "workspace.approve",
-        ["size"],
-        "approve takes the workspace's id and --size",
+        ["size", "screen"],
+        "approve takes the workspace's id, --size and --screen",
         async (c, name, a, by) => {
           const no = off(c);
           if (no) return no;
+          if (a.screen !== undefined && a.screen !== true) return { ok: false, code: "usage", said: "--screen takes no value." };
           const cur = readStateFile(c.p.workspaces, c.rootUid);
           const asked = cur.kind === "ok" ? find(cur.state, name)?.asked : undefined;
           const size = a.size === undefined ? asked : a.size;
           if (!isSize(size)) return { ok: false, code: "usage", said: a.size === undefined ? `No workspace ${name}.` : "The size is light, heavy or whole." };
           const pool = onNow({ cfg: c.cfg, p: c.p, rootUid: c.rootUid }).pool;
-          return step(c, by.actor, (s) => approve(s, { name, size, by: by.actor, pool }, rules(c), c.now));
+          return step(c, by.actor, (s) => approve(s, { name, size, by: by.actor, pool, ...(a.screen === true ? { screen: true } : {}) }, rules(c), c.now));
         },
         at,
       ),

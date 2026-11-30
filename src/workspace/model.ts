@@ -111,6 +111,10 @@ export interface Workspace {
   usage?: { memoryMB: number; cpu: number; at: number } | null; // its account's last sample (caps.ts)
   reach?: { at: number } | null; // its agent's last connect with a claim proof: the gate opens within REACH_MS of it
   own?: true | null; // the owner's own Whole, in a person account: no pool account, no fence (scenario 19)
+  // A screen: a desktop session as its own pool account, by Screen Sharing (screenkey.ts). Asked by
+  // the agent, granted only by an approver's signed approve with --screen; never by a standing rule,
+  // and usable only while it is open.
+  screen?: "asked" | "granted" | null;
 }
 
 // What the guard last found of the fence (fence.ts), and its last proof before ready (probe.ts),
@@ -221,7 +225,7 @@ const label = (w: Pick<Workspace, "name" | "size">) => `${w.name} (${SIZE_WORD[w
 const gbOf = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 
 // An agent asks. The request waits for the owner, holds nothing and gets no account.
-export function request(s: WsState, o: { agent: string; size: Size; why: string; rq?: string }, r: Rules, now: number): Result {
+export function request(s: WsState, o: { agent: string; size: Size; why: string; rq?: string; screen?: boolean }, r: Rules, now: number): Result {
   if (!AGENT.test(o.agent)) return no("An agent's name is a-z and 0-9, starting with a letter, at most 16 characters.", "usage");
   if (RESERVED.includes(o.agent)) return no(`An agent can't ask as ${o.agent}: an unsigned request never speaks for an approver or the box.`, "usage");
   if (!isSize(o.size)) return no(`The size is ${SIZES.join(", ")}.`, "usage");
@@ -232,9 +236,9 @@ export function request(s: WsState, o: { agent: string; size: Size; why: string;
   if (s.workspaces.filter((w) => !isFinal(w)).length >= MAX_WORKSPACES) return no(`${MAX_WORKSPACES} workspaces are live on this box already.`, "busy");
   const n = s.nameSeq + 1;
   if (n > NAME_SEQ_MAX) return no("taskbox has used every workspace number on this box.", "busy");
-  const w: Workspace = { name: `${o.agent}-${n}`, agent: o.agent, asked: o.size, size: o.size, why, state: "requested", user: null, clear: false, hold: null, at: now, changedAt: now, approvedAt: null, by: null, order: null, saveAskedAt: null, pausedBy: null, saved: null, reason: null, endedBy: null, boot: null, word: null, rq: o.rq !== undefined && RQ.test(o.rq) ? o.rq : null };
+  const w: Workspace = { name: `${o.agent}-${n}`, agent: o.agent, asked: o.size, size: o.size, why, state: "requested", user: null, clear: false, hold: null, at: now, changedAt: now, approvedAt: null, by: null, order: null, saveAskedAt: null, pausedBy: null, saved: null, reason: null, endedBy: null, boot: null, word: null, rq: o.rq !== undefined && RQ.test(o.rq) ? o.rq : null, ...(o.screen ? { screen: "asked" as const } : {}) };
   const st = trim({ ...s, nameSeq: n, workspaces: [...s.workspaces, w] });
-  return yes(st, w.name, `${w.name} asks for ${SIZE_WORD[o.size]}. It expires at ${clockOf(now + r.requestMs)} unless it is approved.`, [{ name: w.name, type: "requested", text: `${o.agent} asked for ${label(w)}: ${why}`.slice(0, 240) }]);
+  return yes(st, w.name, `${w.name} asks for ${SIZE_WORD[o.size]}${o.screen ? " with a screen" : ""}. It expires at ${clockOf(now + r.requestMs)} unless it is approved.`, [{ name: w.name, type: "requested", text: `${o.agent} asked for ${label(w)}: ${why}`.slice(0, 240) }]);
 }
 
 // Final records past MAX_WORKSPACES go, oldest first.
@@ -246,15 +250,17 @@ function trim(s: WsState): WsState {
 
 // The owner approves, at the size asked or a smaller one. It joins the queue, with an account now if
 // one is free (assign).
-export function approve(s: WsState, o: { name: string; size: Size; by: string; pool: readonly string[] }, r: Rules, now: number): Result {
+export function approve(s: WsState, o: { name: string; size: Size; by: string; pool: readonly string[]; screen?: boolean }, r: Rules, now: number): Result {
   const w = find(s, o.name);
   if (!w) return no(`No workspace ${o.name}.`, "not-found");
   if (w.state !== "requested") return no(`${w.name} is ${w.state}, so there is nothing to approve.`, w.state === "expired" ? "expired" : undefined);
   if (now - w.at > r.requestMs) return no(`${w.name} expired: nobody approved it within ${hours(r.requestMs)} h.`, "expired");
   if (!isSize(o.size) || !fitsIn(o.size, w.asked)) return no(`${w.name} asked for ${SIZE_WORD[w.asked]}: it can be approved at that size or a smaller one.`, "usage");
+  if (o.screen && w.screen !== "asked") return no(`${w.name} didn't ask for a screen, so none can be approved.`, "usage");
   if (!o.pool.length) return no("This box has no pool account, so no workspace can start.");
-  const next = move(w, "approved", now, { size: o.size, approvedAt: now, by: o.by.slice(0, 120), order: s.orderSeq + 1 });
-  const smaller = o.size !== w.asked ? ` as ${SIZE_WORD[o.size]} (${w.agent} asked for ${SIZE_WORD[w.asked]})` : "";
+  const screen = w.screen === "asked" ? { screen: o.screen ? ("granted" as const) : null } : {};
+  const next = move(w, "approved", now, { size: o.size, approvedAt: now, by: o.by.slice(0, 120), order: s.orderSeq + 1, ...screen });
+  const smaller = `${o.size !== w.asked ? ` as ${SIZE_WORD[o.size]} (${w.agent} asked for ${SIZE_WORD[w.asked]})` : ""}${w.screen === "asked" ? (o.screen ? ", with a screen: a desktop session as its account" : ", with no screen") : ""}`;
   const st = assign(put({ ...s, orderSeq: s.orderSeq + 1 }, next), o.pool, now);
   const got = find(st.state, w.name)!;
   const last = got.user ? own(s.accounts, got.user)?.agent : undefined;
@@ -409,6 +415,9 @@ export function seen(s: WsState, name: string, text: string, now: number): WsSta
   if (w.word && now - w.word.at < 60_000) return s;
   return put(s, { ...w, word: { at: now, text: cleanWords(text) ?? "in use", step: null } });
 }
+
+// Whether the workspace's screen may be used now: granted, open, and an agent's (never the owner's own).
+export const screenOpen = (w: Pick<Workspace, "screen" | "state" | "own">): boolean => w.screen === "granted" && OPEN.includes(w.state) && !w.own;
 
 // The account's last agent's files are gone (the guard cleared them): it may open.
 export function cleared(s: WsState, name: string): WsState {

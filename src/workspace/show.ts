@@ -50,6 +50,7 @@ export function workspaceJson(s: WsState, w: Workspace, now: number, r?: Pick<Ru
     stopped: w.frozen ? { at: new Date(w.frozen.at).toISOString(), why: w.frozen.text } : null,
     rushed: w.rush ? { force: w.rush.force } : null,
     makingRoomFor: w.rushFor ?? null,
+    screen: w.screen ?? null,
   };
 }
 
@@ -72,9 +73,12 @@ export function listLines(s: WsState | undefined, now: number, state?: string): 
   if (s && !fresh(s, now)) out.push(`The guard hasn't made a pass for 3 minutes${s.beat ? ` (its last was at ${day(s.beat, now)} UTC)` : ""}, so every workspace stays closed.`);
   const list = s ? shown(s, now, state) : [];
   if (!list.length) return [...out, state ? `No workspace is ${state}.` : "No workspaces on this box now."];
-  for (const w of list) out.push(`${w.name}  ${w.agent}  ${SIZE_WORD[w.size]}  ${w.user ?? "-"}  ${stateLine(w)}  ${w.why}`.slice(0, 120));
+  for (const w of list) out.push(`${w.name}  ${w.agent}  ${SIZE_WORD[w.size]}${screenWord(w)}  ${w.user ?? "-"}  ${stateLine(w)}  ${w.why}`.slice(0, 120));
   return out;
 }
+
+// A screen asked for or given, as list shows it beside the size.
+const screenWord = (w: Workspace) => (w.screen === "granted" ? "+screen" : w.screen === "asked" ? "+screen?" : "");
 
 // One workspace in full: state and why, the room it holds, the agent's last words.
 export function statusLines(s: WsState, w: Workspace, now: number): string[] {
@@ -84,6 +88,8 @@ export function statusLines(s: WsState, w: Workspace, now: number): string[] {
   if (w.hold && w.size !== "whole") out.push(`Holds ${gib(w.hold.memoryMB)} and ${w.hold.cpus} CPUs of the VM budget.`);
   if (w.size === "whole" && w.hold) out.push("Holds the whole box: CI is paused for it.");
   if (w.usage && (w.state === "ready" || w.state === "saving")) out.push(`Uses ${gib(w.usage.memoryMB)} and ${w.usage.cpu.toFixed(1)} CPUs${w.size === "whole" ? "" : ` of ${SIZE_WORD[w.size]}'s ${gib(w.hold?.memoryMB ?? 0)} and ${w.hold?.cpus ?? 0}`}, at ${clock(w.usage.at)} UTC.`);
+  if (w.screen === "asked") out.push(`Asks for a screen: a desktop session as its account, which only approve --screen gives.`);
+  if (w.screen === "granted") out.push(`Has a screen: a desktop session as ${w.user ?? "its account"} while it is ready or saving.`);
   if (w.by) out.push(`Approved ${day(w.approvedAt ?? w.at, now)} UTC by ${w.by}.`);
   if (w.word) out.push(`Last word, ${day(w.word.at, now)} UTC: ${w.word.text}${w.word.step ? ` (${w.word.step.n}/${w.word.step.m})` : ""}`);
   const q = quietFor(w, now);

@@ -8,12 +8,13 @@ import { SIZES, STATES } from "../workspace/model.ts";
 import { answers, forward, type ForwardIo, type One, readLine, show, WATCH_MS } from "./forward.ts";
 import { type Deps, isStop } from "./reach.ts";
 
-// A box takes p pause, x drain, r resume. A card takes a approve, d deny, p pause, r resume, e end.
-// Approve names the card's size, so the statement signed and its words carry the size shown.
+// A box takes p pause, x drain, r resume. A card takes a approve, s approve with the screen it asks
+// for, d deny, p pause, r resume, e end. Approve names the card's size, so the statement signed and
+// its words carry the size shown; s adds --screen, so they carry the screen too.
 export const BOX_KEYS: Record<string, string[]> = { p: ["pause"], x: ["drain"], r: ["resume"] };
-export const CARD_KEYS: Record<string, string[]> = { a: ["workspace", "approve"], d: ["workspace", "deny"], p: ["workspace", "pause"], r: ["workspace", "resume"], e: ["workspace", "end"] };
+export const CARD_KEYS: Record<string, string[]> = { a: ["workspace", "approve"], s: ["workspace", "approve"], d: ["workspace", "deny"], p: ["workspace", "pause"], r: ["workspace", "resume"], e: ["workspace", "end"] };
 export const KEYS = BOX_KEYS;
-export const HELP = "Up and down pick a box or a card. A box: p pause, x drain, r resume. A card: a approve, d deny, p pause, r resume, e end. Each but deny is signed with Touch ID. q quits.";
+export const HELP = "Up and down pick a box or a card. A box: p pause, x drain, r resume. A card: a approve, s approve with its screen, d deny, p pause, r resume, e end. Each but deny is signed with Touch ID. q quits.";
 // Where the agents' work is: their folder is theirs alone.
 export const WORK = "Your agents' work reaches you as PRs: review and merge them, and work in your own clones.";
 const UP = "\x1b[A";
@@ -33,6 +34,7 @@ export interface Card {
   size: string;
   expires: string | null;
   why: string; // the agent's own words: shown cleaned and cut, as its words
+  screen: "asked" | "granted" | null; // a desktop session as its account, asked for or given
 }
 
 // The cards a box's workspace list gives, read field by field: an id, a state and a size from their
@@ -45,12 +47,12 @@ export function cardsOf(box: string, result: Record<string, unknown> | null | un
     const w = v as Record<string, unknown>;
     if (typeof w.id !== "string" || !/^[a-z][a-z0-9]{0,15}-[1-9][0-9]{0,8}$/.test(w.id)) continue;
     if (!(STATES as readonly unknown[]).includes(w.state) || !(SIZES as readonly unknown[]).includes(w.size) || OVER.has(w.state as string)) continue;
-    out.push({ box, id: w.id, agent: typeof w.agent === "string" ? cleanLine(w.agent).slice(0, 16) : "", state: w.state as string, size: w.size as string, expires: typeof w.expires === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(w.expires) ? w.expires : null, why: typeof w.why === "string" ? cleanLine(w.why).slice(0, 60) : "" });
+    out.push({ box, id: w.id, agent: typeof w.agent === "string" ? cleanLine(w.agent).slice(0, 16) : "", state: w.state as string, size: w.size as string, expires: typeof w.expires === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(w.expires) ? w.expires : null, why: typeof w.why === "string" ? cleanLine(w.why).slice(0, 60) : "", screen: w.screen === "asked" || w.screen === "granted" ? w.screen : null });
   }
   return out;
 }
 
-const cardLine = (c: Card) => `[${c.id}] ${c.state}, ${c.size[0]!.toUpperCase()}${c.size.slice(1)}, agent ${c.agent}${c.expires ? `, expires ${c.expires.slice(11, 16)} UTC` : ""}${c.why ? `: "${c.why}"` : ""}`;
+const cardLine = (c: Card) => `[${c.id}] ${c.state}, ${c.size[0]!.toUpperCase()}${c.size.slice(1)}${c.screen === "asked" ? ", asks for a screen" : c.screen === "granted" ? ", with a screen" : ""}, agent ${c.agent}${c.expires ? `, expires ${c.expires.slice(11, 16)} UTC` : ""}${c.why ? `: "${c.why}"` : ""}`;
 
 type Item = { kind: "box"; box: string } | { kind: "card"; card: Card };
 
@@ -110,7 +112,7 @@ async function screen(d: Deps, io: ScreenIo, keys: AsyncIterator<string>): Promi
     else if (k.value === DOWN) pick = Math.min(items.length - 1, pick + 1);
     else {
       const it = items[pick];
-      const argv = !it ? undefined : it.kind === "box" ? (BOX_KEYS[k.value] ? [...BOX_KEYS[k.value]!, "--box", it.box] : undefined) : CARD_KEYS[k.value] ? [...CARD_KEYS[k.value]!, it.card.id, ...(k.value === "a" ? ["--size", it.card.size] : []), "--box", it.card.box] : undefined;
+      const argv = !it ? undefined : it.kind === "box" ? (BOX_KEYS[k.value] ? [...BOX_KEYS[k.value]!, "--box", it.box] : undefined) : CARD_KEYS[k.value] && (k.value !== "s" || it.card.screen === "asked") ? [...CARD_KEYS[k.value]!, it.card.id, ...(k.value === "a" || k.value === "s" ? ["--size", it.card.size] : []), ...(k.value === "s" ? ["--screen"] : []), "--box", it.card.box] : undefined;
       if (!argv) continue;
       const out: string[] = [];
       // What the signer says (the statement in words, then Touch ID) stays on the screen while it waits.

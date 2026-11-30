@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node
 import { readSeen } from "./logins.ts";
 import { dirname, join, relative } from "node:path";
 import { AWAY_ROWS } from "./awaychecks.ts";
+import { granted } from "./workspace/screenkey.ts";
 import { awayOf, type Config, DEFAULT_AWAY, GATE_SHELL, type PublicAddressSource, REMOTE_SHELL, tagOf, TAILSCALED_LABEL, type Installed, type Paths, previousLabels, readJson, readStateJson, sourceKeyPath, sourceOf, vmsAtMostOf } from "./config.ts";
 import { readInstallId, text } from "./answers.ts";
 import { adminState } from "./elevate.ts";
@@ -698,8 +699,11 @@ export async function poolRow(c: CheckContext): Promise<Omit<Check, "name">> {
   if (c.cfg.approverKey === undefined /* not trust: whether to look at all */) return { status: "SKIP", detail: "taskbox.json names no approver key, so there is no workspace account" };
   const names = poolNames(c.cfg.accounts);
   const rec = readPoolRecord(c.paths.poolRecord, c.rootUid ?? 0);
+  // A pool account with a live screen grant has a password and a place on Screen Sharing's list.
+  const ws = readStateFile(c.paths.workspaces, c.rootUid ?? 0);
+  const screens = granted(ws.kind === "ok" ? ws.state : undefined);
   for (const name of names) {
-    const why = await poolProblem(c.sys, rec, c.paths, name, name, GATE_SHELL, c.uid === 0, c.rootUid ?? 0);
+    const why = await poolProblem(c.sys, rec, c.paths, name, name, GATE_SHELL, c.uid === 0, c.rootUid ?? 0, undefined, screens.has(name));
     if (why) return fail(why);
   }
   return ok(`${names.join(", ")}: ${names.length === 1 ? "a hidden standard user" : "hidden standard users"} with no password, each in its own group alone, its home at mode 700, the gate as its shell, and denied cron and at`);

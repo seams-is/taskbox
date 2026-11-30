@@ -90,6 +90,9 @@ export function poolQuiet(sys: { fallbacks: ((cmd: string, args: string[]) => Ru
   sys.fallbacks.push((cmd, args) => {
     if (cmd === "/bin/launchctl" && args[0] === "bootout" && /^(gui|user)\/\d+$/.test(args[1] ?? "")) return { code: 3, stdout: "", stderr: "Boot-out failed: 3: No such process\n" };
     if (cmd === "/usr/bin/crontab" && args[0] === "-u" && args[2] === "-r") return { code: 1, stdout: "", stderr: `crontab: no crontab for ${args[1]}\n` };
+    // The screens' keep (screenkey.ts): Screen Sharing's list as macOS leaves it, and no password.
+    if (cmd === "/usr/bin/dscl" && args.join(" ") === ". -read /Groups/com.apple.access_screensharing GroupMembership NestedGroups") return { code: 0, stdout: "NestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\n", stderr: "" };
+    if (cmd === "/usr/bin/dscl" && args[1] === "-read" && /^\/Users\//.test(args[2] ?? "") && (args[3] === "AuthenticationAuthority" || args[3] === "ShadowHashData")) return { code: 0, stdout: `No such key: ${args[3]}\n`, stderr: "" };
     return undefined;
   });
 }

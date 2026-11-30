@@ -82,13 +82,14 @@ export function policyFor(a: Accounts, inputs: PolicyInputs = {}, pool: readonly
   for (const l of logins) if (checkFrom(l).length) ssh.push({ action: "check", src: [l], dst: [tag], users: checkFrom(l) });
   if (temp) ssh.push({ action: "check", src: [temp.login], dst: [tag], users: [temp.user] });
 
-  // A port opens only for a role that needs it: SSH for any ssh rule, Screen Sharing for people.
+  // A port opens only for a role that needs it: SSH for any ssh rule, Screen Sharing for people and pool screens.
   const ownerSsh = agent.length > 0 || pool.length > 0 || check.length > 0;
   // A login of its own for the admin window, with no grant yet for SSH: port 22 from it alone.
   const tempLogin = temp ? temp.login : undefined;
   const tempGrant = tempLogin !== undefined && !(logins.includes(tempLogin) && checkFrom(tempLogin).length);
-  // The owner keeps Screen Sharing whenever anyone has it, as the admins do.
-  const ports = [...(ownerSsh ? [22] : []), ...(a.people.length > 0 ? [5900] : [])];
+  // The owner keeps Screen Sharing whenever anyone has it, as the admins do, and with pool accounts,
+  // whose screens agents on the owner's controller drive (workspace/screenkey.ts).
+  const ports = [...(ownerSsh ? [22] : []), ...(a.people.length > 0 || pool.length > 0 ? [5900] : [])];
   const portsOf = (l: string) => [...(checkFrom(l).length ? [22] : []), 5900];
 
   const grants: Rule[] = [{ src: ["autogroup:member"], dst: ["autogroup:self"], ip: ["*"] }];

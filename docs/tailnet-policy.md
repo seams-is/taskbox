@@ -1,8 +1,8 @@
 # The tailnet policy
 
-The box signs in as `tag:taskbox`, or the tag in `tailnetTag`; give each box its own. The policy alone decides who reaches it, in place of Tailscale's allow-all rule: your devices reach the agent and workspace accounts by Tailscale SSH, and the accounts in `accounts.people` by Screen Sharing. Nothing reaches root, the service account or the admins, and the box reaches nothing.
+The box signs in as `tag:taskbox`, or the tag in `tailnetTag`; give each box its own. The policy alone decides who reaches it, in place of Tailscale's allow-all rule: your devices reach the agent and workspace accounts by Tailscale SSH, and the accounts in `accounts.people` and the workspace accounts by Screen Sharing. Nothing reaches root, the service account or the admins, and the box reaches nothing.
 
-It allows your own devices to reach the box by Tailscale SSH as the agent account and the workspace accounts, and by Screen Sharing for the accounts in `accounts.people`. A person given as `{ "user": "sam", "tailnet": "sam@example.com" }` is reached from that Tailscale login only. Nothing reaches root, the service account or the admin users. The box reaches nothing on the tailnet.
+It allows your own devices to reach the box by Tailscale SSH as the agent account and the workspace accounts, and by Screen Sharing for the accounts in `accounts.people` and, once an approver gives a screen, a workspace account. A person given as `{ "user": "sam", "tailnet": "sam@example.com" }` is reached from that Tailscale login only. Nothing reaches root, the service account or the admin users. The box reaches nothing on the tailnet.
 
 For a while, one admin user can be reached: set `adminSsh` in the box's overlay to `{ "login": "pat@example.com", "user": "pat-admin", "until": "2026-12-01T18:00:00Z" }`, at most 30 days off. It is a guarded setting, so it opens after `taskbox settings apply` and `taskbox confirm` at the box. While it is open, the printed policy accepts that login to that user, and `check` warns. After `until`, paste the policy again; `check` then says the access has gone.
 

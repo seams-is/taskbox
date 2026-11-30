@@ -53,4 +53,6 @@ As your admin user:
 
 Type `taskbox help` for all commands, and a command with `--help` for its flags. Agents log in as the agent account. Its shell runs the read commands and the workspace requests (`workspace request`, `wait`, `progress`) only.
 
+An agent's `workspace request --screen` asks for a desktop on the box, with its real GPU, as the workspace's own account. Only `workspace approve ID --screen`, signed with Touch ID, gives it (on the screen's card, `s`); a standing rule never does. While the workspace is ready, the agent drives it from the controller by Screen Sharing: `taskbox workspace screen ID shot` saves a frame under `~/.taskbox/screens`, then `click X Y`, `type TEXT`, `key cmd+s` or `scroll down`. The box makes the account's password at each connect. Once the workspace pauses or ends, the password goes and the session ends.
+
 On the controller, agents run as their own user, `taskbox-agents`, with a projects folder that is theirs alone. Their work reaches you as PRs; work in your own clones.

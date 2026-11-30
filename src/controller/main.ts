@@ -21,7 +21,7 @@ import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, readConfig,
 import { readLines, serve } from "./mcp.ts";
 import { AFTER, boxRemove, boxUse, pair } from "./pair.ts";
 import { boxInstall, HOST } from "./boxinstall.ts";
-import { connectScreen } from "./screenshare.ts";
+import { connectScreen, screenAct } from "./screenshare.ts";
 import { templateApply } from "./templates.ts";
 import { selfTrials } from "./trials.ts";
 import { configOrStop, connectBox, type Deps, isStop, tailnetOrStop } from "./reach.ts";
@@ -235,6 +235,14 @@ export async function dispatch(d: UpdateDeps & Partial<More>, argv: string[], io
     const box = typeof p.flags.box === "string" ? p.flags.box : undefined;
     if (!argv.includes("--json")) return connectScreen(d, p.args[0]!, box, io.out);
     return asOneEnvelope(d, "workspace.connect", io, (jio) => connectScreen(d, p.args[0]!, box, jio.out));
+  }
+  // workspace screen drives an agent workspace's screen from here, by Screen Sharing (screenshare.ts).
+  if (argv[0] === "workspace" && argv[1] === "screen" && !argv.includes("--help")) {
+    const p = parse(registry(), argv);
+    if (!p.ok) return io.out(p.line), io.out(p.usage ?? "Type taskbox help."), EXIT.usage;
+    const box = typeof p.flags.box === "string" ? p.flags.box : undefined;
+    if (!argv.includes("--json")) return screenAct(d, p.args[0]!, p.args.slice(1), box, io.out);
+    return asOneEnvelope(d, "workspace.screen", io, (jio) => screenAct(d, p.args[0]!, p.args.slice(1), box, jio.out));
   }
   // The controller's own: a command it names whole, or a word only it has (box, self).
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));
