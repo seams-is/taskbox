@@ -121,6 +121,16 @@ function errorOf(exit: number, lines: string[]): ErrorBody | null {
   return { code: exit === EXIT.usage ? "usage" : exit === EXIT.timeout ? "timeout" : exit === EXIT.denied ? "denied" : "failed", message: body[0] ?? lines[0] ?? "The command failed.", fix: next ? next.slice(6) : null, who: null };
 }
 
+// --version: this taskbox's release, from its install record. Needs no settings.
+function version(deps: CliDeps): number {
+  let tag: unknown;
+  try {
+    tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
+  } catch {}
+  deps.say(`taskbox ${typeof tag === "string" ? cleanLine(tag).slice(0, 30) : "(release not known)"}`);
+  return EXIT.ok;
+}
+
 export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<number> {
   const say = deps.say;
   const err = deps.err ?? ((l: string) => console.error(l));
@@ -135,6 +145,9 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     say("Type taskbox and a command with --help for its flags.");
     return EXIT.ok;
   }
+
+  // taskbox --version, alone: the same as after a command.
+  if (words.length === 1 && words[0] === "--version") return version(deps);
 
   // Each of v2.6.0's old names prints one line and exits 2. Said before anything is read, so it needs no settings.
   const old = renamed(
@@ -165,14 +178,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     return EXIT.ok;
   }
   // --version: this taskbox's release, from its install record.
-  if (parsed.version) {
-    let tag: unknown;
-    try {
-      tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
-    } catch {}
-    say(`taskbox ${typeof tag === "string" ? cleanLine(tag).slice(0, 30) : "(release not known)"}`);
-    return EXIT.ok;
-  }
+  if (parsed.version) return version(deps);
   // The answers version this reader takes: one number, or for hello the list it reads.
   const theirs = parsed.answers === undefined ? [4] : versionsOf(parsed.answers);
   if (!theirs || (spec.path[0] !== "hello" && theirs.length !== 1)) {
@@ -228,7 +234,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   // its alone. A folder that isn't is read as no state at all, and said once.
   const reader = uid !== cu && uid !== 0;
   const shared = reader && spec.sharedReads === true;
-  const why = reader ? sharedProblem(own, cu) : undefined;
+  const why = reader ? sharedProblem(own, cu, deps.rootUid ?? 0) : undefined;
   // With --json, a controller reads one line of JSON: an error in taskbox's own words, no path.
   if (shared && why && base.json) {
     say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
@@ -238,7 +244,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const p = shared ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
   const sys = deps.sys(uid === cu ? p.serviceHome : (deps.env.HOME ?? "/"));
   const view = reader ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
-  const c: BoxCtx = { ...base, names, own, p, S, cu, view, ops: { sys, paths: p, uid, serviceUid: cu, say, ask: deps.ask } };
+  const c: BoxCtx = { ...base, names, own, p, S, cu, view, ops: { sys, paths: p, uid, serviceUid: cu, say, ask: deps.ask, ...(deps.rootUid !== undefined ? { rootUid: deps.rootUid } : {}) } };
   const name = boxName(deps);
 
   // On a box, --box must name this box, so a script written for the controller runs here unchanged.

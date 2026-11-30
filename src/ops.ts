@@ -177,7 +177,8 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
   d.say(`  Installed: ${installedLine(d.paths)}`);
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
   if (avail) d.say(`  Available: ${avail}`);
-  const waits = avail ? selftestWaits(d, loop) : undefined;
+  const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
+  const waits = ctl.kind === "ok" && ctl.value.availability !== "active" ? selftestWaits(d, loop) : undefined;
   if (waits) d.say(`  Selftest:  ${waits}`);
   for (const l of workspacesBlock(d.paths.workspaces, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   d.say(`  Download:  ${pullLine(readPull(d.paths.pull), d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)}`);
