@@ -113,10 +113,11 @@ describe("status as the admin while the box moves to v3", () => {
     expect(text).toContain("Move:      to v3.0.0-rc.1: v3's guard starts the move");
     expect(text).toMatch(/Rollback clock: deadline \d\d:\d\d\./);
     expect(text).not.toContain("agents fix it");
+    // With --json it succeeds too, the move its result.
     const j = await asAdmin(["status", "--json"], root);
     const e = JSON.parse(j.said[0]!);
-    expect([e.error.message, e.error.who]).toEqual(["The box is moving to v3, and its settings can be read once the move has read v2.6.1's.", "waits"]);
-    expect(e.error.fix).not.toContain("agents fix it");
+    expect([j.code, e.ok, e.error, e.result.moving, e.lines[0]]).toEqual([0, true, null, true, "The box is moving to v3, and its settings can be read once the move has read v2.6.1's."]);
+    expect(e.result.move[0]).toBe("Move:      to v3.0.0-rc.1: v3's guard starts the move");
   });
 
   test("with no move under way, a settings file nobody can read says what to do", async () => {

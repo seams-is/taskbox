@@ -146,7 +146,7 @@ export const EXAMPLES: Record<string, string[]> = {
   "release list": ["taskbox release list", "taskbox release list --all"],
   "release show": ["taskbox release show 3.0.0"],
   remove: ["taskbox remove", "taskbox remove --keep-images"],
-  rollback: ["taskbox rollback", "taskbox rollback --to 3.0.0"],
+  rollback: ["taskbox rollback --dry-run", "taskbox rollback", "taskbox rollback --to 3.0.0"],
   "selftest run": ["taskbox selftest run", "taskbox selftest run --detach"],
   "selftest list": ["taskbox selftest list", "taskbox selftest list -n 5"],
   "settings show": ["taskbox settings show", "taskbox settings show --origin", "taskbox settings show --pending"],

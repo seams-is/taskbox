@@ -33,6 +33,12 @@ export function updateArgsProblem(kind: UpdateKind, args: Record<string, unknown
   return undefined;
 }
 
+// While the last update's watch stands, nothing moves the links: the words that say so, or undefined.
+export function stillProving(p: Parameters<typeof rollbackWatchState>[0]): string | undefined {
+  const w = rollbackWatchState(p);
+  return w.kind !== "gone" && !(w.kind === "read" && w.w.proved === true) ? "The last update is still being proved, and nothing installs until it is. taskbox status follows it." : undefined;
+}
+
 // signed: a request the owner signed. A signed rollback sets no hold, so one swapped statement can't
 // keep a box below a fix until the next release; an admin's rollback at the box does.
 export async function startUpdateOp(c: HandlerCtx, kind: UpdateKind, args: Record<string, unknown>, actor: string, o: { auto?: boolean; signed?: boolean } = {}): Promise<Answer> {
@@ -47,8 +53,8 @@ export async function startUpdateOp(c: HandlerCtx, kind: UpdateKind, args: Recor
     const { serviceAway, updateAwayLine } = await import("../checks.ts");
     if (await serviceAway(c.sys, c.p.service)) return { ok: false, code: "busy", said: updateAwayLine(c.p.service) };
   }
-  const w = rollbackWatchState(c.p);
-  if (w.kind !== "gone" && !(w.kind === "read" && w.w.proved === true)) return { ok: false, code: "busy", said: "The last update is still being proved, and nothing installs until it is. taskbox status follows it." };
+  const proving = stillProving(c.p);
+  if (proving) return { ok: false, code: "busy", said: proving };
   const ops = { dir: c.state.ops, owner: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) };
   const params: Record<string, Json> = {};
   for (const k of TAKES[kind]) if (args[k] !== undefined) params[k] = (k === "to" ? String(args[k]).replace(/^v/, "") : args[k]) as Json;

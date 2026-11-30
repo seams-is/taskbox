@@ -21,7 +21,7 @@ resume | --json
 stop | --timeout --force --detach --yes --json
 start | --json
 update | --check --to --repair --timeout --force --detach --yes --dry-run --json
-rollback | --to --timeout --force --detach --yes --json
+rollback | --to --timeout --force --detach --yes --dry-run --json
 release list | --all --json
 release show | --json
 settings apply | --json

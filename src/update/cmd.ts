@@ -14,12 +14,14 @@ import { rootStateOf } from "../core/paths.ts";
 import { loadConfig } from "../config.ts";
 import { publicRelease } from "../hop.ts";
 import { askGuard, followOp, onInterrupt, WATCH_MS } from "../opcmd.ts";
-import { bare, compareVersions, describeStatement, parseStatement, verifySigned } from "../release.ts";
+import { bare, describeStatement, parseStatement, verifySigned } from "../release.ts";
 import { updateOf } from "../settings/update.ts";
-import { readSigners, runningOf, updateFiles } from "./box.ts";
+import { keptBesides, readSigners, runningOf, updateFiles } from "./box.ts";
 import { listedReleases, type Listed, pick } from "./pick.ts";
 import { frozenLine, isBad, keptInstalls, readMarks, statementOf } from "./records.ts";
-import { type UpdateKind, updateArgsProblem } from "./start.ts";
+import { rollbackTarget } from "./run.ts";
+import { stillProving, type UpdateKind, updateArgsProblem } from "./start.ts";
+import { moveUnderWay } from "../migrate/status.ts";
 import { dirname } from "node:path";
 
 const clean = (t: string, n = 120) => t.replace(/[^\x20-\x7e]/g, " ").slice(0, n);
@@ -48,6 +50,11 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
   } catch (e) {
     c.say(`${clean((e as Error).message)}.`);
     return { exit: EXIT.failed, error: err("failed", (e as Error).message) };
+  }
+  // While the last update or the move to v3 is being proved, nothing installs: that is the answer.
+  if (stillProving(c.own)) {
+    c.say(`This box runs ${installed}. ${moveUnderWay(c.deps.root) ? "A move to v3 is under way" : "The last update is still being proved"}. Type taskbox update --check again once it has proved.`);
+    return { exit: EXIT.ok, result: { installed, channel: u.channel, available: null, proving: true }, did: "Nothing installed.", next: "taskbox status follows it." };
   }
   const l = await listed(c);
   if (typeof l === "string") {
@@ -79,7 +86,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
   if (typeof c.args[0] === "string" && args.to === undefined) args.to = bare(c.args[0]);
   delete args.words;
   if (typeof args.to === "string") args.to = bare(args.to);
-  const checking = kind === "update" && (c.opts.check === true || c.flags.dryRun !== undefined);
+  const checking = c.opts.check === true || c.flags.dryRun !== undefined;
   delete args.check;
   delete args.dryRun;
   const bad = updateArgsProblem(kind, args);
@@ -87,7 +94,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     c.say(`${bad[0]!.toUpperCase()}${bad.slice(1)}.`);
     return { exit: EXIT.usage, error: err("usage", bad) };
   }
-  if (checking) return check(c, args);
+  if (checking && kind === "update") return check(c, args);
   // As root through sudo, from an admin: the cli elevates an admin's run at the box.
   const admin = c.uid === 0 || c.uid === rootOf(c);
   const name = c.env.SUDO_USER;
@@ -130,9 +137,14 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     args.to = p.version;
     c.say(`This updates the box from ${installed} to ${p.version}: it checks the release's signature, waits for running jobs to finish, installs it, then proves it, and goes back by itself if the proof fails. taskbox op cancel cancels it before its swap.`);
   } else {
-    const kept = keptInstalls(dirname(c.own.opt), rootOf(c)).filter((k) => k.record.version !== installed);
-    const to = typeof args.to === "string" ? args.to : kept.find((k) => compareVersions(k.record.version, installed) < 0)?.record.version;
-    c.say(`This takes the box back from ${installed} to ${to ?? "the install before"}, with the settings it was installed with, narrowed where the box's state is narrower now. Running jobs finish first.`);
+    // Where it would go back to, or why it can't: --dry-run stops here.
+    const t = stillProving(c.own) ?? rollbackTarget(keptBesides(c.own, rootOf(c)), installed, typeof args.to === "string" ? args.to : undefined);
+    if (typeof t === "string") {
+      c.say(`No rollback from ${installed} now: ${t[0]!.toLowerCase()}${t.slice(1).replace(/\.?$/, ".")}`);
+      return { exit: EXIT.failed, result: { installed, to: null }, error: err("failed", t), did: "Nothing changed." };
+    }
+    c.say(`This takes the box back from ${installed} to ${t.version}, with the settings it was installed with, narrowed where the box's state is narrower now. Running jobs finish first.`);
+    if (checking) return { exit: EXIT.ok, result: { installed, to: t.version }, did: "Nothing changed.", next: "taskbox rollback" };
   }
   const no = await typedYes(c, kind, "");
   if (no) return no;

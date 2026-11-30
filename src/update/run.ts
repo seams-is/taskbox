@@ -270,13 +270,19 @@ export interface RollbackEnv extends UpdateEnv {
   kept(): { version: string; dir: string; record?: InstallRecord }[]; // newest first, not the running one
 }
 
+// The kept install a rollback goes back to: the one named, else the newest older than the running
+// one, else the newest kept. Or why there is none. taskbox rollback --dry-run says the same.
+export function rollbackTarget<K extends { version: string }>(kept: K[], running: string, to?: string): K | string {
+  const t = to !== undefined ? kept.find((k) => k.version === bare(to)) : (kept.find((k) => compareVersions(k.version, running) < 0) ?? kept[0]);
+  return t ?? (to !== undefined ? `${bare(to)} isn't a kept install. taskbox release list shows the kept ones` : "no other install is kept, so there's nothing to go back to");
+}
+
 export async function runRollback(e: RollbackEnv, p: RollbackParams): Promise<Ended> {
   try {
     const cur = e.running();
-    const kept = e.kept();
-    const target = p.to !== undefined ? kept.find((k) => k.version === bare(p.to!)) : (kept.find((k) => compareVersions(k.version, cur.version) < 0) ?? kept[0]);
-    if (!target) fail(p.to !== undefined ? `${bare(p.to)} isn't a kept install. taskbox release list shows the kept ones` : "no other install is kept, so there's nothing to go back to");
-    const t = target!;
+    const target = rollbackTarget(e.kept(), cur.version, p.to);
+    if (typeof target === "string") fail(target);
+    const t = target as Exclude<typeof target, string>;
     phase(e, "draining", `pausing, then waiting for running jobs, to go back to ${t.version}`);
     const timeout = p.timeout !== undefined ? durationMs(p.timeout) : undefined;
     await drainPhase(e, `rollback to ${t.version}`, { ...(p.force ? { force: true } : {}), ...(timeout !== undefined ? { timeout } : {}) });

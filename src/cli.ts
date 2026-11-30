@@ -226,16 +226,30 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const names = namesFor(spec, spec.namesFrom?.(base) ?? APP, APP, deps.root);
   // Mid-move, before the move has read v2.6.1's settings, that is expected: the move's lines instead.
   if (typeof names === "string" && moveUnderWay(deps.root)) {
+    // An admin's update and rollback run as root through sudo, as at any time: root reads v2.6.1's settings.
+    const elevated = spec.root || ((spec.flags ?? []).includes("signed") && spec.who.includes("admin") && !spec.unsigned);
+    if (elevated && deps.uid !== 0 && typeof parsed.flags.signed !== "string" && !deps.env.SSH_CONNECTION && !deps.env.SSH_CLIENT) {
+      const e = elevation(pathOf(spec), words.slice(spec.path.length), await isAdmin(deps.sys(deps.env.HOME ?? "/"), deps.user()));
+      err(e.say);
+      return e.argv ? deps.tty(e.argv) : EXIT.failed;
+    }
     const line = "The box is moving to v3, and its settings can be read once the move has read v2.6.1's.";
-    const fix = "Nothing to do: the move carries on by itself. Type taskbox status again in a minute.";
+    const fix = `Nothing to do: the move carries on by itself. Type taskbox ${spec.sharedReads ? pathOf(spec) : "status"} again in a minute.`;
+    const move = moveOnlyLines(deps.root, now(), deps.rootUid ?? 0);
+    // A read succeeds with the move as its answer; anything else can't run until the move has read the settings.
+    const exit = spec.sharedReads ? EXIT.ok : EXIT.failed;
+    if (base.json && exit === EXIT.ok && base.answers !== 3) {
+      say(JSON.stringify(envelope({ command: spec.path.join("."), box: null, at: now(), exit, result: { moving: true, move: move.map((l) => l.trim()) }, lines: [line, ...move, fix] })));
+      return exit;
+    }
     if (base.json) {
       say(errorJson(base, spec.path.join("."), EXIT.failed, { code: "failed", message: line, fix, who: "waits" }, "state-unreadable"));
       return EXIT.failed;
     }
     say(line);
-    for (const l of moveOnlyLines(deps.root, now(), deps.rootUid ?? 0)) say(`  ${l}`);
+    for (const l of move) say(`  ${l}`);
     say(fix);
-    return spec.sharedReads ? EXIT.ok : EXIT.failed;
+    return exit;
   }
   if (typeof names === "string") {
     if (base.json) say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));

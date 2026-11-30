@@ -335,17 +335,20 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       if (!record) return undefined;
       return rollbackSettings(settingsFiles(d.state.dir), record.settingsCommit, { rootUid: root, ...own, now: d.sys.now() }).catch((e: Error) => String(e?.message ?? e).slice(0, 160));
     },
-    kept() {
-      const cur = linkTarget(d.p.opt);
-      const v3: { version: string; dir: string; record?: InstallRecord }[] = keptInstalls(dirname(d.p.opt), root)
-        .filter((k) => k.dir !== cur)
-        .map((k) => ({ version: k.record.version, dir: k.dir, record: k.record }));
-      return [...v3, ...keptV2(d.p, cur)];
-    },
+    kept: () => keptBesides(d.p, root),
   };
 }
 
 // The install before, when it is v2's (v2.6.1, while kept): a rollback to it is an admin's at the box.
+// The installs kept beside the running one, newest first: v3's, then v2.6.1's that /opt/taskbox.prev names.
+export function keptBesides(p: Paths, root: number): { version: string; dir: string; record?: InstallRecord }[] {
+  const cur = linkTarget(p.opt);
+  const v3 = keptInstalls(dirname(p.opt), root)
+    .filter((k) => k.dir !== cur)
+    .map((k) => ({ version: k.record.version, dir: k.dir, record: k.record }));
+  return [...v3, ...keptV2(p, cur)];
+}
+
 function keptV2(p: Paths, cur: string | undefined): { version: string; dir: string }[] {
   const prev = linkTarget(p.prev);
   if (!prev || prev === cur || existsSync(join(prev, "install.json"))) return [];

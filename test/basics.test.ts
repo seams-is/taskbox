@@ -4,9 +4,7 @@
 //
 // What is checked, for every run: no line says "agents fix it", shows a stack trace, "undefined" or
 // "[object"; --version and help exit 0; and the exit is the one TABLE expects. TABLE is the only
-// place to change when a command's words or exit change. A row marked `waits` names the rc.2 branch
-// whose change it waits on: its findings go in the transcript, marked, and fail nothing until that
-// branch lands and the mark goes.
+// place to change when a command's words or exit change.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,14 +27,6 @@ const ADMIN_UID = me === 600 ? 601 : 600;
 const VERSIONS = await Bun.file(join(import.meta.dir, "../versions.json")).text();
 const EXAMPLE = await Bun.file(join(import.meta.dir, "../taskbox.example.json")).text();
 
-// The rc.2 branches some rows wait on.
-type Branch = "cli-standards" | "message-rewrite" | "move-status";
-const BRANCH_WORDS: Record<Branch, string> = {
-  "cli-standards": "the CLI standards branch",
-  "message-rewrite": "the message rewrite branch",
-  "move-status": "the status during the move branch",
-};
-
 type State = "fresh" | "mid-move" | "moved" | "paused" | "ci-away" | "rolled-back";
 type Caller = "admin" | "root";
 const STATES: Record<State, string> = {
@@ -49,30 +39,27 @@ const STATES: Record<State, string> = {
 };
 
 // One row a command. exit: what it exits with, for every state and caller, or by caller, or by
-// state and caller as "state/caller"; the most exact key wins. waits: the branch it waits on, for
-// every state ("*") or by state or "state/caller".
+// state and caller as "state/caller"; the most exact key wins.
 type By<T> = T | Partial<Record<"*" | Caller | State | `${State}/${Caller}`, T>>;
 interface Row {
   words: string[];
   exit: By<number>;
-  waits?: By<Branch>;
   note?: string;
 }
 
-// The expectations: what each command should do. A row that doesn't yet, because another rc.2
-// branch brings it, is marked waits. Exits: 0 ok, 1 failed or refused, 2 usage.
+// The expectations: what each command should do. Exits: 0 ok, 1 failed or refused, 2 usage.
 const TABLE: Row[] = [
-  { words: [], exit: 0, waits: { "mid-move/admin": "move-status" }, note: "taskbox alone is status" },
+  { words: [], exit: 0, note: "taskbox alone is status" },
   { words: ["--version"], exit: 0 },
   { words: ["help"], exit: 0 },
-  { words: ["status"], exit: 0, waits: { "mid-move/admin": "move-status" } },
-  { words: ["status", "--json"], exit: 0, waits: { "mid-move/admin": "move-status" } },
-  { words: ["check"], exit: 1, waits: { "*": "message-rewrite", "mid-move/admin": "move-status" }, note: "the fake box has no Tart, Tailscale or guard, so rows fail" },
-  { words: ["pause"], exit: 1, waits: { "mid-move/admin": "move-status" }, note: "the service account's, at the box; an admin and root are told so" },
-  { words: ["resume"], exit: 1, waits: { "mid-move/admin": "move-status" }, note: "the service account's, at the box; an admin and root are told so" },
-  { words: ["update", "--check"], exit: 0, waits: { "mid-move/admin": "move-status" }, note: "an admin's runs again through sudo" },
-  { words: ["rollback", "--dry-run"], exit: 0, waits: { "*": "cli-standards" }, note: "says what it would do and changes nothing; today it is refused as a usage error" },
-  { words: ["rollback"], exit: { admin: 0, root: 1 }, waits: { "mid-move/admin": "move-status" }, note: "the nearest read-only form: it says what it would do, and its typed yes is answered no; an admin's runs again through sudo" },
+  { words: ["status"], exit: 0 },
+  { words: ["status", "--json"], exit: 0 },
+  { words: ["check"], exit: { "*": 1, "mid-move/admin": 0 }, note: "the fake box has no Tart, Tailscale or guard, so rows fail; an admin mid-move runs no row until the move has read the settings, so none fails" },
+  { words: ["pause"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
+  { words: ["resume"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
+  { words: ["update", "--check"], exit: 0, note: "an admin's runs again through sudo" },
+  { words: ["rollback", "--dry-run"], exit: { admin: 0, root: 1, "moved/root": 0 }, note: "says where it would go back to, or why it can't, and changes nothing: only the moved box keeps an install to go back to; an admin's runs again through sudo" },
+  { words: ["rollback"], exit: { admin: 0, root: 1 }, note: "with nowhere to go it refuses; else it asks its typed yes, answered no, and exits 1 as every typed yes answered no does; an admin's runs again through sudo" },
 ];
 
 const pick = <T,>(by: By<T> | undefined, state: State, caller: Caller): T | undefined => {
@@ -241,7 +228,6 @@ interface Run {
   asked: string[];
   sudo: string[][];
   problems: string[];
-  waits?: Branch;
 }
 
 const RUN_MS = 20_000;
@@ -287,6 +273,7 @@ function judge(r: Omit<Run, "problems">, row: Row): string[] {
   for (const [re, what] of BAD) if (re.test(text)) problems.push(`${what}: ${text.split("\n").find((l) => re.test(l))!.trim().slice(0, 160)}`);
   const want = pick(row.exit, r.state, r.caller);
   if (r.code !== want) problems.push(`exits ${r.code}, and the table says ${want}`);
+  if (r.words.includes("--dry-run") && r.asked.length) problems.push("asks a question on a dry run");
   return problems;
 }
 
@@ -302,15 +289,12 @@ describe("the basics, by an admin and by root, in each state", () => {
           b.forCaller?.(caller);
           for (const row of TABLE) {
             const r = { state, ...(await runOne(b, caller, row.words)) };
-            const waits = pick(row.waits, state, caller);
-            runs.push({ ...r, problems: judge(r, row), ...(waits ? { waits } : {}) });
+            runs.push({ ...r, problems: judge(r, row) });
           }
         }
         b.forCaller?.("root");
-        const hard = runs.filter((r) => r.state === state && !r.waits && r.problems.length);
-        // --version and help exit 0, whatever waits.
-        const must = runs.filter((r) => r.state === state && ["--version", "help"].includes(r.words[0] ?? "") && r.code !== 0);
-        expect([...hard, ...must].map((r) => `${r.caller}: taskbox ${r.words.join(" ")}: ${r.problems.join("; ") || `exits ${r.code}`}`)).toEqual([]);
+        const hard = runs.filter((r) => r.state === state && r.problems.length);
+        expect(hard.map((r) => `${r.caller}: taskbox ${r.words.join(" ")}: ${r.problems.join("; ") || `exits ${r.code}`}`)).toEqual([]);
       },
       120_000,
     );
@@ -321,17 +305,13 @@ afterAll(async () => {
   const file = process.env.BASICS_TRANSCRIPT;
   if (!file) return;
   const md: string[] = ["# taskbox basics", "", "Each command as an admin and as root, in each state, through main on a fake box. stdout, stderr and the exit of each.", ""];
-  const failing = runs.filter((r) => r.problems.length && !r.waits);
-  const waiting = runs.filter((r) => r.problems.length && r.waits);
-  const cleanNow = runs.filter((r) => !r.problems.length && r.waits);
-  md.push("## Summary", "", `${runs.length} runs. ${failing.length} with problems. ${waiting.length} with problems that wait on another rc.2 branch.`, "");
+  const failing = runs.filter((r) => r.problems.length);
+  md.push("## Summary", "", `${runs.length} runs. ${failing.length} with problems.`, "");
   for (const r of failing) md.push(`- FAIL ${STATES[r.state]}, ${r.caller}: \`taskbox ${r.words.join(" ")}\`: ${r.problems.join("; ")}`);
-  for (const r of waiting) md.push(`- WAITS on ${BRANCH_WORDS[r.waits!]}: ${STATES[r.state]}, ${r.caller}: \`taskbox ${r.words.join(" ")}\`: ${r.problems.join("; ")}`);
-  if (cleanNow.length) md.push("", "Marked as waiting, and clean now (drop the mark once the branch is in):", "", ...cleanNow.map((r) => `- ${STATES[r.state]}, ${r.caller}: \`taskbox ${r.words.join(" ")}\``));
   for (const state of Object.keys(STATES) as State[]) {
     md.push("", `## ${STATES[state]}`);
     for (const r of runs.filter((x) => x.state === state)) {
-      md.push("", `### ${r.caller}: \`taskbox ${r.words.join(" ")}\``, "", `Exit: ${r.code}${r.problems.length ? `. ${r.waits ? `WAITS on ${BRANCH_WORDS[r.waits]}` : "FAIL"}: ${r.problems.join("; ")}` : ""}`);
+      md.push("", `### ${r.caller}: \`taskbox ${r.words.join(" ")}\``, "", `Exit: ${r.code}${r.problems.length ? `. FAIL: ${r.problems.join("; ")}` : ""}`);
       if (r.sudo.length) md.push("", `Runs again as: \`${r.sudo.map((a) => a.join(" ")).join("`, `")}\``);
       if (r.asked.length) md.push("", "Asked (answered no):", "", "```", ...r.asked, "```");
       md.push("", "stdout:", "", "```", ...(r.out.length ? r.out : ["(none)"]), "```");
