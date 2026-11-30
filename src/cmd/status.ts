@@ -134,10 +134,10 @@ async function watchBox(c: C): Promise<number> {
   const { watch } = await import("../watch.ts");
   const { moveLines } = await import("../migrate/status.ts");
   const { rootStateOf } = await import("../core/paths.ts");
-  const { drawFor } = await import("../help.ts");
+  const { screenDraw } = await import("../help.ts");
   const p = c.p;
   await watch({
-    draw: drawFor(c),
+    draw: screenDraw(c.deps.redraws?.() ?? false, c.say),
     ...(c.deps.watchRounds !== undefined ? { rounds: c.deps.watchRounds } : {}),
     pullFile: p.pull,
     pullLinuxFile: p.pullLinux,

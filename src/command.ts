@@ -41,42 +41,22 @@ export const HELP_FLAGS: readonly string[] = ["-h", "--help"];
 export const VERSION_FLAGS: readonly string[] = ["-V", "--version", "-v"];
 
 // The one-letter flags, and whether each takes a value: -w, -f, -y, -n N, -q, and help and version.
-const SHORT: Record<string, boolean> = Object.fromEntries([
-  ...Object.values(GLOBAL_FLAGS).flatMap((g) => g.names.filter((n) => /^-[A-Za-z]$/.test(n)).map((n) => [n[1]!, "value" in g] as const)),
-  ...[...HELP_FLAGS, ...VERSION_FLAGS].filter((n) => /^-[A-Za-z]$/.test(n)).map((n) => [n[1]!, false] as const),
-]);
+const SHORT: Record<string, boolean> = { h: false, V: false, v: false };
+for (const g of Object.values(GLOBAL_FLAGS)) for (const n of g.names) if (/^-[A-Za-z]$/.test(n)) SHORT[n[1]!] = "value" in g;
 
 // The line with each cluster of one-letter flags written out: -wq is -w -q, and -n5 is -n 5. A word
 // with a letter that isn't a one-letter flag stays as it is. Nothing after -- changes.
 export function expand(argv: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const w = argv[i]!;
-    if (w === "--") {
-      out.push(...argv.slice(i));
-      break;
-    }
-    if (!/^-[A-Za-z]./.test(w)) {
-      out.push(w);
-      continue;
-    }
-    const parts: string[] = [];
-    let whole = true;
-    for (let j = 1; j < w.length; j++) {
-      const c = w[j]!;
-      if (!(c in SHORT)) {
-        whole = false;
-        break;
-      }
-      parts.push(`-${c}`);
-      if (SHORT[c]) {
-        if (j + 1 < w.length) parts.push(w.slice(j + 1));
-        break;
-      }
-    }
-    out.push(...(whole ? parts : [w]));
-  }
-  return out;
+  const cut = argv.includes("--") ? argv.indexOf("--") : argv.length;
+  const one = (w: string): string[] | undefined => {
+    const c = w[1]!;
+    if (!(c in SHORT)) return undefined;
+    if (w.length === 2) return [w];
+    if (SHORT[c]) return [`-${c}`, w.slice(2)];
+    const rest = one(`-${w.slice(2)}`);
+    return rest && [`-${c}`, ...rest];
+  };
+  return [...argv.slice(0, cut).flatMap((w) => (/^-[A-Za-z]./.test(w) && one(w)) || [w]), ...argv.slice(cut)];
 }
 
 // How far apart two words are: the edits that turn one into the other, a swap of two letters side by side counting as one.

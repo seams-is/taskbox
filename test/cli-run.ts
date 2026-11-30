@@ -6,7 +6,7 @@ import { type CliDeps, main } from "../src/cli.ts";
 import { paths } from "../src/config.ts";
 import { writeConfig } from "../src/controller/home.ts";
 import { dispatch } from "../src/controller/main.ts";
-import { screenDraw } from "../src/help.ts";
+import { redraws, screenDraw } from "../src/help.ts";
 import { ADDRESS, controllerConfig, deps as controllerDeps, INSTALL_ID, pairing, StandIn, World } from "./controller-fake.ts";
 import { FakeSys } from "./fake.ts";
 import { fakeLaunchd, quietBox, tempRoot, testBox } from "./helpers.ts";
@@ -65,7 +65,7 @@ export async function atController(argv: string[]): Promise<Out> {
   writeConfig(d.home, controllerConfig([pairing()]));
   const out: string[] = [];
   const err: string[] = [];
-  const draw = screenDraw({ tty: false, term: "xterm-256color", write: (s) => out.push(...s.replace(/\n$/, "").split("\n")) });
+  const draw = screenDraw(redraws(false, "xterm-256color"), (l) => out.push(l));
   const code = await dispatch(d, argv, { out: (l) => out.push(l), err: (l) => err.push(l), draw, rounds: 2 });
   return { code, out, err, asked: [] };
 }

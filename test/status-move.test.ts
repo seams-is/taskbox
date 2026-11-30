@@ -53,6 +53,7 @@ async function asAdmin(argv: string[], root: string) {
   quietBox(sys);
   fakeLaunchd(sys);
   const said: string[] = [];
+  const errs: string[] = [];
   const deps: CliDeps = {
     sys: () => sys,
     uid: ADMIN,
@@ -62,11 +63,12 @@ async function asAdmin(argv: string[], root: string) {
     user: () => "admin",
     ask: async () => "",
     say: (l) => said.push(l),
+    err: (l) => errs.push(l),
     root,
     chown: () => {},
     rootUid: me,
   };
-  return { code: await main(argv, deps), said };
+  return { code: await main(argv, deps), said, errs };
 }
 
 describe("status as the admin while the box moves to v3", () => {
@@ -120,6 +122,7 @@ describe("status as the admin while the box moves to v3", () => {
     const { root } = trialBox({ shared: true });
     rmSync(join(root, "private/var/db/taskbox-rollback-watch.json"));
     const r = await asAdmin(["status"], root);
-    expect([r.code, r.said]).toEqual([1, ["taskbox.json can't be read, so taskbox can't run. Nothing to do: agents fix it."]]);
+    // An error line: stderr, and nothing on stdout.
+    expect([r.code, r.said, r.errs]).toEqual([1, [], ["taskbox.json can't be read, so taskbox can't run. Nothing to do: agents fix it."]]);
   });
 });

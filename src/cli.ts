@@ -12,7 +12,7 @@ import { boxNames, PROJECT_NAME, paths, readJson } from "./config.ts";
 import { readRecord } from "./accounts.ts";
 import { errorAnswer, readInstallId } from "./answers.ts";
 import { type BoxCtx, type CliDeps, type CommandSpec, type Ctx, type ErrorBody, EXIT, expand, type Outcome } from "./command.ts";
-import { footerFilter, front, type HelpSet, helpFor, hintOf, redraws, versionOut, withStatus } from "./help.ts";
+import { answerFront, footerFilter, type HelpSet, hintOf, redraws, withStatus } from "./help.ts";
 import { elevation, isAdmin } from "./elevate.ts";
 import { agree, type BoxId, cleanLine, envelope, errorFromV3, gapError, nextOf, resultOf, versionsOf } from "./envelope.ts";
 import { parseLine, pathOf, registry } from "./registry.ts";
@@ -64,7 +64,7 @@ const realDeps = (): CliDeps => ({
   say: (l) => console.log(l),
   err: (l) => console.error(l),
   terminal: () => process.stdin.isTTY === true,
-  redraws: () => redraws({ tty: process.stdout.isTTY, term: process.env.TERM }),
+  redraws: () => redraws(process.stdout.isTTY, process.env.TERM),
   hostname,
   root: "/",
 });
@@ -142,21 +142,13 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const now = () => deps.sys("/").now();
 
   // Help and the version, before anything else is read: -h, --help, help, -V, -v, --version, version.
-  const asked = front(argv);
-  if (asked?.kind === "version") {
-    let tag: unknown;
+  const installed = () => {
     try {
-      tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
+      return readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
     } catch {}
-    say(versionOut(tag, asked.json, now()));
-    return EXIT.ok;
-  }
-  if (asked?.kind === "help") {
-    const h = helpFor(boxHelpSet(deps.specs), asked.words, now());
-    if (asked.json) say(h.json);
-    else for (const l of h.lines) (h.exit ? err : say)(l);
-    return h.exit;
-  }
+  };
+  const front = answerFront(argv, () => boxHelpSet(deps.specs), installed, now(), say, err);
+  if (front !== undefined) return front;
   // A bare taskbox, or one with flags only, is taskbox status.
   const words = withStatus(expand(argv));
   const cut = words.indexOf("--");

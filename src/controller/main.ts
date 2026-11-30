@@ -5,7 +5,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { type CommandSpec, closest, didYouMean, EXIT, expand, type GlobalFlag, parse } from "../command.ts";
-import { emit, footerFilter, front, type HelpSet, helpFor, hintOf, screenDraw, versionOut, withStatus } from "../help.ts";
+import { answerFront, emit, footerFilter, front, type HelpSet, hintOf, redraws, screenDraw, withStatus } from "../help.ts";
 import { realClock } from "../clock.ts";
 import { envelope } from "../envelope.ts";
 import { registry } from "../registry.ts";
@@ -84,7 +84,6 @@ export function controllerHelpSet(): HelpSet {
     all: [...CONTROLLER, ...registry()],
   };
 }
-export const help = (): string[] => helpFor(controllerHelpSet(), [], 0).lines;
 
 const sinceMs = (v: string | true | undefined, now: number): number | undefined => {
   if (typeof v !== "string") return 0;
@@ -199,14 +198,8 @@ const own = (d: Deps, command: string, s: Screen & { result?: Record<string, unk
 
 export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], outer: Io): Promise<number> {
   // Help and the version first, before anything is read or forwarded.
-  const asked = front(typed);
-  if (asked?.kind === "version") return outer.out(versionOut(d.version, asked.json, d.now())), EXIT.ok;
-  if (asked?.kind === "help") {
-    const h = helpFor(controllerHelpSet(), asked.words, d.now());
-    if (asked.json) outer.out(h.json);
-    else for (const l of h.lines) (h.exit ? (outer.err ?? outer.out) : outer.out)(l);
-    return h.exit;
-  }
+  const answered = answerFront(typed, controllerHelpSet, () => d.version, d.now(), outer.out, outer.err ?? outer.out);
+  if (answered !== undefined) return answered;
   if (!typed.length) return ownerScreen(d, outer);
   // Flags only: taskbox status on the default box, as at the box.
   const argv = withStatus(expand(typed));
@@ -565,7 +558,7 @@ export async function controllerMain(argv: string[]): Promise<number> {
   }
   // A watched view redraws the whole screen each time; the clear is the controller's own, never the box's.
   // At a terminal that takes it, clear and draw from the top; anywhere else, plain snapshots.
-  const draw = screenDraw({ tty: process.stdout.isTTY, term: process.env.TERM, write: (t) => void process.stdout.write(t) });
+  const draw = screenDraw(redraws(process.stdout.isTTY, process.env.TERM), (l) => console.log(l));
   const stop = interrupted(argv.length && !front(argv) ? withStatus(expand(argv)) : argv);
   const watching = stop !== undefined;
   if (stop)

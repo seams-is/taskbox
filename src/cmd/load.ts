@@ -27,8 +27,8 @@ async function status(c: BoxCtx): Promise<Outcome> {
   const { loadStatus } = await import("../loadcmd.ts");
   if (!c.flags.watch) return withSettings(c, (cfg) => loadStatus(ops(c), cfg));
   // -w at the box: the view again every 10 s until Ctrl-C, which stops the watching only.
-  const { drawFor } = await import("../help.ts");
-  const draw = drawFor(c);
+  const { screenDraw } = await import("../help.ts");
+  const draw = screenDraw(c.deps.redraws?.() ?? false, c.say);
   for (let i = 0; i < (c.deps.watchRounds ?? Infinity); i++) {
     if (i > 0) await c.ops.sys.sleep(10_000);
     const lines: string[] = [];

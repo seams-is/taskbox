@@ -5,8 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { closest, expand, parse } from "../src/command.ts";
 import { controllerHelpSet } from "../src/controller/main.ts";
-import { emit, footerFilter, front, helpFor, screenDraw } from "../src/help.ts";
-import { EXAMPLES, OPTION_HELP } from "../src/helptext.ts";
+import { emit, examplesOf, footerFilter, front, helpFor, redraws, screenDraw } from "../src/help.ts";
+import { OPTION_HELP } from "../src/helptext.ts";
 import { registry } from "../src/registry.ts";
 import { readEnvelopes } from "../src/schema.ts";
 import { boxHelpSet } from "../src/cli.ts";
@@ -112,7 +112,7 @@ describe("the parser", () => {
   });
   test("--quiet, --no-input and --box go with every command", () => {
     for (const s of registry().filter((x) => !x.internal)) {
-      const words = (EXAMPLES[s.path.join(" ")]![0]!.match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"|"$/g, "")).slice(1);
+      const words = (examplesOf(s)[0]!.match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"|"$/g, "")).slice(1);
       if (words[0] === "help") continue;
       expect({ cmd: words.join(" "), ok: parse([s], [...words, "-q", "--no-input", "--box", "taskbox-1"]).ok }).toEqual({ cmd: words.join(" "), ok: true });
     }
@@ -142,7 +142,7 @@ describe("help", () => {
     const { CONTROLLER } = require("../src/controller/main.ts") as typeof import("../src/controller/main.ts");
     for (const s of shown) {
       const key = s.path.join(" ");
-      const ex = EXAMPLES[key] ?? [];
+      const ex = examplesOf(s);
       expect({ key, n: ex.length >= 2 && ex.length <= 3 }).toEqual({ key, n: true });
       for (const e of ex) {
         const words = (e.match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"|"$/g, "")).slice(1);
@@ -231,7 +231,7 @@ describe("output", () => {
   test("-w clears the screen only at a terminal that takes it", () => {
     const drawn = (o: { tty: boolean; term: string }) => {
       const w: string[] = [];
-      const d = screenDraw({ ...o, write: (s) => w.push(s) });
+      const d = screenDraw(redraws(o.tty, o.term), (l) => w.push(`${l}\n`), (s) => w.push(s));
       d(["a"]);
       d(["b"]);
       return w.join("");
