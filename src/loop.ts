@@ -1,7 +1,7 @@
 // The runner loop. One fresh VM per job, deleted after it.
 // It runs as ci, in ci's login session, from the LaunchAgent.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { within } from "./clock.ts";
 import { GUARD_TICK_MS, type GuardRecord, readGuard, tunAddress } from "./guard.ts";
@@ -702,7 +702,7 @@ export const TAILNET_RANGE = "100.64.0.0/10";
 
 // What every VM may reach (vm.ts NetPolicy): nothing on the box but DNS, and not the box's public
 // address or the tailnet. The engine enforces it (for Tart, Softnet: tart.ts).
-export function netFor(cfg: Config, pub: string | string[]): NetPolicy {
+export function netFor(pub: string | string[]): NetPolicy {
   const pubs = (typeof pub === "string" ? [pub] : pub).map((p) => `${p}/32`);
   return { block: [...pubs, TAILNET_RANGE], isolatedFromBox: true, boxDns: true };
 }
@@ -874,12 +874,12 @@ function trialEnv(d: LoopDeps, progress: (t: string) => void, cancelled: () => b
     cpus: mac.vmCpus,
     memoryMB: mac.vmMemoryMB,
     get net() {
-      return net ?? netFor(d.cfg, []);
+      return net ?? netFor([]);
     },
     vm,
     async fetch(version) {
       if (!repo) throw new Error("taskbox.json names no publicRepo");
-      net = netFor(d.cfg, (await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses);
+      net = netFor((await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses);
       const rel = await publicRelease(d.sys, repo, `v${version}`);
       return { statement: rel.statement, signature: rel.signature, tarball: await rel.asset(`taskbox-v${version}.tar.gz`, TARBALL_LIMIT) };
     },
@@ -905,7 +905,7 @@ export async function proveLinux(d0: LoopDeps): Promise<ProofRun> {
   const pubs = (await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses;
   const pub = pubs[0];
   if (!pub) return { ok: false, detail: "the box's public address couldn't be read", infra: true };
-  const net = netFor(d.cfg, pubs);
+  const net = netFor(pubs);
   const vm = vmName(d.sys);
   const occ = d.box?.held.get(d.slot);
   if (occ) occ.name = vm; // before the clone, so the idle cleanup never takes it
@@ -1057,7 +1057,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     writeState(d, { slot: "no public address", slotAt: d.sys.now() });
     return "prestart-failed";
   }
-  const net = netFor(d.cfg, pubs);
+  const net = netFor(pubs);
   if (d.box?.halt !== undefined) return "halted";
   // A start that gets this far clears a failure, unless another slot is stopping the loop for one.
   writeState(d, { lastCheck: "OK", failed: [], slot: "starting a VM", slotAt: d.sys.now(), vmKind: kind, size: turn.size ?? DEFAULT_SIZE, waitingFor: undefined, ...(turn.why ? { why: turn.why } : {}), ...(d.box?.halt === undefined ? { failing: undefined } : {}) });

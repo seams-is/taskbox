@@ -20,7 +20,7 @@ const vm = (slot: number, kind: Kind, state: "waiting" | "busy", since = NOW - 1
 const item = (key: string, labels: string[], queuedAt: number, event?: string): WaitingItem => ({ key, labels, queuedAt, origin: event ? { event, trusted: true } : { trusted: false } });
 const input = (o: Partial<SchedulerInput>): SchedulerInput => ({ now: NOW, slots: 2, kinds: kinds(), slotStates: [], snapshot: { known: false, at: NOW, why: "no source" }, classes: MERGE, timings: DEFAULT_TIMINGS, history: { macos: { noVmSince: 0 }, linux: { noVmSince: 0 } }, ...o });
 const known = (items: WaitingItem[]) => ({ known: true as const, at: NOW, items });
-const busy = (k: Kind, ago = 30_000) => ({ fastAt: NOW - ago });
+const busy = (_k: Kind, ago = 30_000) => ({ fastAt: NOW - ago });
 
 describe("classes", () => {
   test("an event counts only when the source vouches for it; a label alone never gives priority", () => {

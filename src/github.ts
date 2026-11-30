@@ -37,36 +37,10 @@ export interface Head {
 // trial's tag, vX.Y.Z-rc.N, is one too.
 // No leading zeros, as semver has it (rule 2), so two tags never name one version.
 export const RELEASE_TAG = /^v(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})(?:-rc\.([1-9]\d{0,3}))?$/;
-export interface Release {
-  tag: string;
-  name: string;
-}
 
 // Whether a release tag names a trial (a prerelease).
 export function isTrial(tag: string): boolean {
   return RELEASE_TAG.exec(tag)?.[4] !== undefined;
-}
-
-// -1, 0 or 1, comparing two release tags as semver orders them: by the three numbers, then a trial
-// before its release (semver's rule 11), so v3.0.0-rc.1 < v3.0.0-rc.2 < v3.0.0.
-export function compareTags(a: string, b: string): number {
-  const x = RELEASE_TAG.exec(a);
-  const y = RELEASE_TAG.exec(b);
-  if (!x || !y) throw new Error("not a release tag");
-  for (let i = 1; i <= 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) < Number(y[i]) ? -1 : 1;
-  const rx = x[4] === undefined ? Infinity : Number(x[4]);
-  const ry = y[4] === undefined ? Infinity : Number(y[4]);
-  return rx === ry ? 0 : rx < ry ? -1 : 1;
-}
-
-// The newest published release, by version. Trials and GitHub's pre-releases count only when the
-// release is asked for by name: an update with no tag never takes one.
-export function newestRelease(list: { tag_name?: unknown; name?: unknown; draft?: unknown; prerelease?: unknown }[], named = false): Release | undefined {
-  const ok = list
-    .filter((r) => typeof r.tag_name === "string" && RELEASE_TAG.test(r.tag_name) && r.draft === false && (named || (r.prerelease === false && !isTrial(r.tag_name))))
-    .map((r) => ({ tag: r.tag_name as string, name: typeof r.name === "string" ? r.name : "" }));
-  ok.sort((a, b) => compareTags(b.tag, a.tag));
-  return ok[0] ? { tag: ok[0].tag, name: ok[0].name } : undefined;
 }
 
 // Whether an error is GitHub saying the release repo isn't there, for a token's request (422: the
@@ -249,11 +223,6 @@ export function parseHead(c: {
     throw new Error("That commit of taskbox is not a pull request merged on GitHub, so nothing was installed.");
   }
   return { sha: c.sha, short: c.sha.slice(0, 7), pr: Number(m[2]), title: m[1]!, mergedAt: c.commit.committer.date };
-}
-
-// "12 November 2026", in UTC, the form main's step 3 message uses too.
-export function mergeDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
 
 // ---- v3: calls as an App, for connect github and the GitHub key keeper (broker.ts) ----

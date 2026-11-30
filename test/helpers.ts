@@ -2,11 +2,14 @@ import { spyOn } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import * as fs from "node:fs";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Check } from "../src/checks.ts";
-import { assetUrl, type BoxNames, type Config, paths } from "../src/config.ts";
+import type { CommandSpec } from "../src/command.ts";
+import type { Handlers } from "../src/core/dispatch.ts";
+import { pathOf, registry } from "../src/registry.ts";
+import { type BoxNames, type Config, paths } from "../src/config.ts";
 import type { InstallDeps } from "../src/install.ts";
 import { gitTreeSha } from "../src/hop.ts";
 import { NAMESPACE as RELEASE_NAMESPACE, type VerifyDeps } from "../src/release.ts";
@@ -301,7 +304,7 @@ export function copyRepo(dir: string, skip: string[] = []): void {
 // each tool's pin matching a fake archive the fake web serves. The fake tar and ditto unpack each
 // archive by its bytes, so nothing real is unpacked. edit changes versions.json after the pins;
 // extra adds files to the tree; statement changes the statement before it is signed.
-export function stageRelease(sys: FakeSys, cfg: Config = CFG, edit: (v: Record<string, any>) => void = () => {}, extra: (dir: string) => void = () => {}, statement: (s: Record<string, unknown>) => void = () => {}): { tree: string } {
+export function stageRelease(sys: FakeSys, _cfg: Config = CFG, edit: (v: Record<string, any>) => void = () => {}, extra: (dir: string) => void = () => {}, statement: (s: Record<string, unknown>) => void = () => {}): { tree: string } {
   const unpack = new Map<string, (dir: string) => void>();
   const archive = (name: string, into: (dir: string) => void) => {
     const bytes = `fake archive: ${name}`;
@@ -479,3 +482,15 @@ export async function approverPinned(p: { installId: string }): Promise<void> {
   mkdirSync(dirname(p.installId), { recursive: true });
   await updateApprovers(rootStateOf(p).approvers, { rootUid: process.getuid!() }, (a) => trustFirst(a, keyPair().key, 1_800_000_000_000, "screen"));
 }
+
+// A command that lists --signed and a signed handler are named by one string, path.join("."): each
+// such command needs a handler for its action, and each signed handler such a command.
+export function contractProblem(specs: readonly CommandSpec[], h: Handlers): string | undefined {
+  const cmds = specs.filter((s) => (s.flags ?? []).includes("signed")).map((s) => s.path.join("."));
+  for (const a of cmds) if (!h.signed.some((x) => x.action === a)) return `taskbox ${a.replace(".", " ")} takes --signed, and no handler takes ${a}`;
+  for (const x of h.signed) if (!cmds.includes(x.action)) return `a handler takes ${x.action}, and no command for it takes --signed`;
+  return undefined;
+}
+
+// The commands marked root in the registry (src/cmd/), by their paths, such as "connect github".
+export const rootPaths = (): string[] => registry().filter((s) => s.root).map(pathOf);

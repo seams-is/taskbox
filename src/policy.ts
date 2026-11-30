@@ -151,30 +151,6 @@ export function policyEntries(p: Policy): string {
   return out.join("\n");
 }
 
-// The people with Tailscale SSH under a box's settings, read loosely from its taskbox.json. Before
-// accounts.ssh, every person (screenSharingUsers, then accounts.people) was in check mode, as the
-// doc's policy had it.
-export function sshPeopleOf(raw: unknown): string[] {
-  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-  const a = r.accounts && typeof r.accounts === "object" && !Array.isArray(r.accounts) ? (r.accounts as Record<string, unknown>) : undefined;
-  if (a) return "ssh" in a ? names(a.ssh) : [];
-  return names(r.screenSharingUsers);
-}
-
-// What an update changes in who may log in by Tailscale SSH, said before the yes. taskbox can't
-// change the tailnet policy itself, so each line names the owner's step.
-export function sshChangeLines(before: string[], after: string[]): string[] {
-  const lost = before.filter((n) => !after.includes(n));
-  const gained = after.filter((n) => !before.includes(n));
-  if (!lost.length && !gained.length) return [];
-  const lines: string[] = [];
-  if (lost.length) lines.push(`${lost.join(" and ")} ${lost.length === 1 ? "loses" : "lose"} Tailscale SSH to the box. Screen Sharing stays.`);
-  if (gained.length) lines.push(`${gained.join(" and ")} ${gained.length === 1 ? "gains" : "gain"} Tailscale SSH to the box, in check mode.`);
-  lines.push("After the update, type taskbox policy show, and in Tailscale's admin console replace taskbox's entries with what it prints. Until then the console keeps the old rules.");
-  return lines;
-}
-
 // One block for every box the controller has paired, for `taskbox policy show --box all`: list by
 // list, each box's entries under a `// taskbox:<installId>` line, so the owner sees which lines are
 // taskbox's and whose. Tailscale's policy file takes comments. The grant every taskbox file has is

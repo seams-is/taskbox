@@ -1,5 +1,5 @@
 // v2.6.1's src/layout.ts at c7d2414, cut to what hop() runs. Each part below is that file's own text, unchanged, unless marked New.
-import { existsSync, lstatSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type Installed, type Paths, readJson } from "./config.ts";
 

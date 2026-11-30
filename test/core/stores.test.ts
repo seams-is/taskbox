@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addKey, findKey, fromPin, noApprovers, parseApprovers, pinnedKeys, readApprovers, replaceKey, resetKeys, trustFirst, updateApprovers } from "../../src/core/approvers.ts";
-import { currentNonce, emptyNonces, type Nonces, readNonces, rotated as rotateNonce, SUBJECTS_MAX, updateNonces, withNonce as nonceFor, withoutSubject as dropNonce } from "../../src/core/nonces.ts";
+import { addKey, findKey, noApprovers, parseApprovers, pinnedKeys, readApprovers, replaceKey, resetKeys, trustFirst, updateApprovers } from "../../src/core/approvers.ts";
+import { currentNonce, emptyNonces, readNonces, rotated as rotateNonce, SUBJECTS_MAX, updateNonces, withNonce as nonceFor } from "../../src/core/nonces.ts";
 import { answer, drop, LAPSE_MS, lapse, noPending, PENDING_MAX, readPending, raise, updatePending, waiting } from "../../src/core/pending.ts";
 import { readOwnedText, writeOwnedText } from "../../src/core/rootfile.ts";
 import { fingerprint } from "../../src/approver.ts";
@@ -75,7 +75,6 @@ describe("nonces", () => {
     expect(Object.keys(s.subjects)).toHaveLength(SUBJECTS_MAX);
     expect(currentNonce(s, "box")).toBeDefined();
     expect(currentNonce(s, "nova-1")).toBeUndefined();
-    expect(currentNonce(dropNonce(s, "nova-5"), "nova-5")).toBeUndefined();
   });
   test("round trip through root's file at 644; a bad file reads as bad", async () => {
     const p = join(tmp(), "nonces.json");
@@ -134,11 +133,6 @@ describe("approvers", () => {
     expect(pinnedKeys(r.state)).toEqual([]);
     expect(trustFirst(r.state, a, T, "screen").ok).toBe(false);
     expect(trustFirst(r.state, b, T, "screen").ok).toBe(true);
-  });
-  test("v2's pin moves over; a bad pin moves nothing", () => {
-    expect(fromPin({ state: "pinned", key: a, gen: 4, cleared: [] }, T)).toMatchObject({ gen: 4, keys: [{ key: a, how: "migrated", gen: 4 }] });
-    expect(fromPin({ state: "bad" }, T)).toBeUndefined();
-    expect(fromPin({ state: "none" }, T)).toEqual(noApprovers());
   });
   test("the file is root's at 644; a planted key with a wrong fingerprint, or one pinned twice, reads as bad", async () => {
     const p = join(tmp(), "approvers.json");

@@ -8,7 +8,7 @@
 // The private half lives on the requesting side only: ~/.taskbox/claims/<box>/<agent>.key, 0600, in
 // the agents user's home on the controller, or the agent account's own home when an agent asks at
 // the box. Agents in one user can read each other's keys (a residual the design states).
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT, NAME } from "./model.ts";
@@ -60,12 +60,6 @@ export function checkRequest(pub: string, agent: string, size: string, nonce: st
 }
 
 const keyOf = (pub: string) => createPublicKey({ key: Buffer.concat([SPKI, Buffer.from(pub, "base64url")]), format: "der", type: "spki" });
-
-// The fingerprint shown at confirm and in rule list: SHA256 of the raw key, as ssh prints its own.
-export function fingerprint(pub: string): string {
-  return `SHA256:${createHash("sha256").update(Buffer.from(pub, "base64url")).digest("base64").replace(/=+$/, "")}`;
-}
-export const FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}$/;
 
 export function makeClaim(): { pub: string; pem: string } {
   const k = generateKeyPairSync("ed25519");

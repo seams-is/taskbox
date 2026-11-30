@@ -10,7 +10,7 @@
 // statement of any other `v` is refused, so a later format can never be read as this one.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { parseSshsig, skFlags as readFlags } from "./core/sshsig.ts";
+import { parseSshsig } from "./core/sshsig.ts";
 import { inVerifyFolder } from "./core/verifyfolder.ts";
 import { EMBEDDED } from "./embedded.ts";
 import type { RunResult } from "./sys.ts";
@@ -82,7 +82,6 @@ export function compareVersions(a: string, b: string): number {
   const ry = y.rc ?? Infinity;
   return rx === ry ? 0 : rx < ry ? -1 : 1;
 }
-export const newer = (a: string, b: string) => compareVersions(a, b) > 0;
 export const bare = (v: string) => v.replace(/^v/, "");
 
 // A prerelease is beta; every other release is stable.
@@ -186,11 +185,6 @@ export function blobApplication(blob: Buffer): string | undefined {
   }
 }
 export const needsPin = (blob: Buffer) => blobApplication(blob) === RELEASE_APP;
-// The flags a security key's signature carries (PROTOCOL.u2f): 1, the user was present; 4, the
-// user was verified. ssh-keygen -Y verify accepts a signature whatever its flags, so taskbox reads them.
-export function skFlags(armoured: Uint8Array): number | undefined {
-  return readFlags(armoured);
-}
 
 // ssh-keygen -Y verify's line for a good signature: the key's fingerprint.
 export function goodSignature(out: string): string | undefined {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createVerify } from "node:crypto";
-import { appJwt, GitHub, mergeDate, parseHead } from "../src/github.ts";
+import { appJwt, GitHub, parseHead } from "../src/github.ts";
 import { Log } from "../src/log.ts";
 import { FakeSys, githubRoutes } from "./fake.ts";
 import { CFG, PEM, PUB } from "./helpers.ts";
@@ -28,7 +28,6 @@ describe("the head of main", () => {
   test("reads the PR number, title and merge date", () => {
     const h = parseHead(good);
     expect([h.pr, h.title, h.short]).toEqual([3, "feat: x", "abc1234"]);
-    expect(mergeDate(h.mergedAt)).toBe("12 November 2026");
   });
 
   test("refuses a commit GitHub did not merge from a PR", () => {

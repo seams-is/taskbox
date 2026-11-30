@@ -19,7 +19,7 @@ import { ownerScreen } from "./screen.ts";
 import { agentShellArgv, fix, setup } from "./setup.ts";
 import { eventLine, readEvents } from "./events.ts";
 import { asciiJson, forward } from "./forward.ts";
-import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, readConfig, REPO } from "./home.ts";
+import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, REPO } from "./home.ts";
 import { readLines, serve } from "./mcp.ts";
 import { AFTER, boxRemove, boxUse, pair } from "./pair.ts";
 import { boxInstall, HOST } from "./boxinstall.ts";

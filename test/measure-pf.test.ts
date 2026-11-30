@@ -238,10 +238,6 @@ describe("v2's closure", () => {
 });
 
 describe("confirm", () => {
-  const ev = () => {
-    const out: { type: string; actor: string; text: string }[] = [];
-    return { out, w: { write: (e: { type: string; actor: string; text: string }) => void out.push(e) } };
-  };
   test("closed to trial at none, judged kept, the event first", async () => {
     const b = box();
     writeAll3(b.p, rec({ seq: 4, mode: "closed", judged: AT, lostAt: AT, clean: 0 }));

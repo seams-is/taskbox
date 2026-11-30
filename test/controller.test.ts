@@ -4,18 +4,16 @@ import { describe, expect, test } from "bun:test";
 import { envelope } from "../src/envelope.ts";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkAnswer, errorAnswer, helloAnswer, jobsAnswer, logAnswer, statusAnswer } from "../src/answers.ts";
+import { helloAnswer } from "../src/answers.ts";
 import { check } from "../src/controller/check.ts";
 import { appendEvent } from "../src/controller/events.ts";
 import { home, isEd25519, readConfig, setUpController, writeConfig } from "../src/controller/home.ts";
 import { pair } from "../src/controller/pair.ts";
-import { ANSWERS, readAnswer } from "../src/controller/schema.ts";
 import { scrub } from "../src/controller/scrub.ts";
 import { boxCall, sshOptions } from "../src/controller/ssh.ts";
 import { boxes, isTailscaleAddress, readTailnet, whichApp } from "../src/controller/tailscale.ts";
 import { ADDRESS, APP, CEILING, controllerConfig, deps, ed25519, fail, INSTALL_ID, INSTALLED, KEY, NODE, pairing, peer, runLine, SSH, StandIn, type TestDeps, World } from "./controller-fake.ts";
 
-const HEADER = "taskbox (controller) · box: taskbox-1 · v2.1.0";
 
 // A controller already paired with taskbox-1.
 function paired(w = new World()): { w: World; d: TestDeps } {

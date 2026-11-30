@@ -13,7 +13,7 @@ import { realRun } from "../src/controller/run.ts";
 import { readTar, Refused, unpack } from "../src/controller/unpack.ts";
 import { rollback, type Statement, update, updateNote, wrapper } from "../src/controller/update.ts";
 import { readEvents } from "../src/controller/events.ts";
-import { EMPTY_REVOKES, REVOKES, revokeListText } from "../src/release/revokes.ts";
+import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import type { SignerState } from "../src/release/signers.ts";
 import { CEILING, deps, runLine, type TestDeps, World } from "./controller-fake.ts";
 import { statementFor } from "./release-fixture.ts";
@@ -91,7 +91,7 @@ function releaseFiles(tag: string, bunSha = sha(ZIP), keys = OWNER.line, extra: 
 function publish(d: TestDeps, tag: string, o: { tarball?: Uint8Array; draft?: boolean; link?: string; list?: string | null; served?: string } = {}) {
   const base = `https://github.com/${SRC.owner}/${SRC.repo}/releases/download/${tag}`;
   const tarball = o.tarball ?? releaseFiles(tag);
-  const list = o.list === undefined ? EMPTY_REVOKES : o.list;
+  const list = o.list === undefined ? revokeListText([]) : o.list;
   const names = ["statement.json", "statement.json.sig", `taskbox-${tag}.tar.gz`, ...(list === null ? [] : [REVOKES])];
   const rel = { tag_name: tag, draft: o.draft ?? false, prerelease: tag.includes("-rc."), assets: names.map((n) => ({ name: n, browser_download_url: o.link ?? `${base}/${n}` })) };
   d.web.set(LIST, { status: 200, body: JSON.stringify([rel]) });

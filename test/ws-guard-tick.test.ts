@@ -2,12 +2,12 @@
 // it never stops pf upkeep. Also the guard's label (no lease), and taskbox check's Workspaces fence
 // row, which reads the agent spool workspace requests come through.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeRecord } from "../src/accounts.ts";
 import { CHECK_EXTRA, type CheckContext, fenceRow } from "../src/checks.ts";
 import { GUARD_LABEL, paths, previousLabels } from "../src/config.ts";
-import { ANCHOR, expectedLoaded, GUARD_TICK_MS, guardWatch, labelProblem, PFCTL, workspacesFor } from "../src/guard.ts";
+import { ANCHOR, expectedLoaded, GUARD_TICK_MS, guardWatch, labelProblem, PFCTL } from "../src/guard.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { emptyState } from "../src/workspace/model.ts";
 import { writeStateFile } from "../src/workspace/pass.ts";
@@ -103,19 +103,6 @@ describe("no lease: only the guard under its current label writes workspaces", (
     expect(labelProblem(GUARD_LABEL)).toBeUndefined();
     expect(labelProblem(previousLabels("com.example.taskbox").guard)).toBe(`the guard writes workspaces only as ${GUARD_LABEL}, and this one runs as com.example.taskbox.guard, so it keeps Screen Sharing's rules only: two guards would be two writers`);
     expect(labelProblem(undefined)).toContain("wasn't started by launchd");
-    let ran = 0;
-    const real = async () => void ran++;
-    expect(workspacesFor(GUARD_LABEL, real)).toBe(real);
-    let fenced = 0;
-    for (const l of [previousLabels("com.example.taskbox").guard, undefined, `${GUARD_LABEL}x`]) await workspacesFor(l, real, async () => void fenced++)();
-    expect([ran, fenced]).toEqual([0, 3]);
-  });
-
-  test("workspacesFor gives a wrong label the fence alone, beside the pf watch", async () => {
-    let ran = 0;
-    const r = await watchFor(5, workspacesFor("com.example.taskbox.guard", async () => void ran++));
-    expect(ran).toBe(0);
-    expect(r.reads()).toBeGreaterThanOrEqual(5);
   });
 
   test("the guard's start: under the current label, the workspace pass and the agent beside the pf watch", () => {

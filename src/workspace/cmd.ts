@@ -56,15 +56,6 @@ export function duties(name: string, progressMinutes: number): string[] {
 // controller, the controller keeps the key and sends --claim and --proof.
 export const HERE = "here";
 const homeOf = (c: BoxCtx) => (typeof c.env.HOME === "string" && c.env.HOME.startsWith("/") ? c.env.HOME : undefined);
-function claimHere(c: BoxCtx, agent: string): string | undefined {
-  const home = homeOf(c);
-  if (!home) return undefined;
-  try {
-    return claimFor(home, HERE, agent).pub;
-  } catch {
-    return undefined;
-  }
-}
 function proofHere(c: BoxCtx, action: ClaimAction, id: string): string | undefined {
   if (typeof c.opts.proof === "string") return c.opts.proof;
   const home = homeOf(c);

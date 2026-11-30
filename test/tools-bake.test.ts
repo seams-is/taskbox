@@ -20,7 +20,7 @@ import { newRun, type ToolsLoop, toolsDue, toolsPass } from "../src/tools/pass.t
 import { askRefresh, readRefresh, refreshSteps } from "../src/tools/refresh.ts";
 import { type ToolEntry, toolsOf } from "../src/tools/settings.ts";
 import { baseColumn, type ToolsState, toolsLine, toolsRow, toolsScreen } from "../src/tools/state.ts";
-import { blobPath, buildGeneration, ensureStore, type Generation, storeOf } from "../src/tools/store.ts";
+import { blobPath, buildGeneration, ensureStore, storeOf } from "../src/tools/store.ts";
 import type { NetPolicy, VmEngine, VmInfo } from "../src/vm.ts";
 import { FakeSys } from "./fake.ts";
 import { web } from "./tools-web.ts";
@@ -206,7 +206,7 @@ describe("the bake", () => {
     let left = 0;
     let stop: string | false = false;
     const d = { ...bakeDeps(e), gate: async () => () => void left++, stopIf: () => stop };
-    e.exec = (async (vm: string, cmd: string[]) => {
+    e.exec = (async (_vm: string, cmd: string[]) => {
       if (cmd[0] === "/usr/bin/true") {
         stop = "a drain began";
         return ok();

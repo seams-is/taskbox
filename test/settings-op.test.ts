@@ -14,7 +14,7 @@ import { rootStateIn } from "../src/core/paths.ts";
 import { handlers } from "../src/handlers/settings.ts";
 import { classOf } from "../src/settings/classes.ts";
 import { findSettingsRepo, overlaid, validateCommit } from "../src/settings/commit.ts";
-import { guarded, guardedChanges, RULES } from "../src/settings/guarded.ts";
+import { guardedChanges, RULES } from "../src/settings/guarded.ts";
 import { readInForce, readState, settingsFiles, settingsFilesForApp, updateState, writeInForce } from "../src/settings/inforce.ts";
 import { applySigned, readHead, type SettingsDeps, takeConfirmed } from "../src/settings/op.ts";
 import { FakeSys } from "./fake.ts";
@@ -125,6 +125,7 @@ describe("the classes and the overlay", () => {
 });
 
 describe("the guarded keys", () => {
+  const guarded = (path: string): boolean => RULES.some((r) => path === r.path || path.startsWith(`${r.path}.`) || r.path.startsWith(`${path}.`));
   test("every key that names an account, a workflow, a channel, an alarm, a pin or a digest is guarded", () => {
     for (const k of ["accounts", "accounts.people", "accounts.ssh", "tailnetTag", "runnerGroup", "jobsFrom", "screenSharingUsers", "away", "update.channel", "tools.entries", "image", "linux.image", "approverKey", "sources", "runnerApp", "appId", "org", "workspaces"]) expect({ k, g: guarded(k) }).toEqual({ k, g: true });
     for (const k of ["timings", "classes", "label", "vmCpus"]) expect({ k, g: guarded(k) }).toEqual({ k, g: false });

@@ -57,7 +57,7 @@ describe("taskbox remove and the box's runners", () => {
     const fetched: string[] = [];
     sys.fetch = async (url) => (fetched.push(url), new Response("{}", { status: 500 }));
     // Typed at the box: taskbox's parents are a shell in Terminal, then launchd.
-    sys.responders.push((cmd, args) => (cmd === "/usr/sbin/scutil" ? { code: 0, stdout: "box-1\n", stderr: "" } : undefined));
+    sys.responders.push((cmd) => (cmd === "/usr/sbin/scutil" ? { code: 0, stdout: "box-1\n", stderr: "" } : undefined));
     sys.responders.push((cmd, args) => (cmd === "/bin/ps" && args[1] === "ppid=,comm=" ? { code: 0, stdout: args[3] === String(process.pid) ? "700 -zsh\n" : "1 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\n", stderr: "" } : undefined));
     const deps: CliDeps = {
       sys: () => sys,

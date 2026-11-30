@@ -9,7 +9,7 @@ import { paths } from "../src/config.ts";
 import { gitTreeSha } from "../src/hop.ts";
 import { prune } from "../src/layout.ts";
 import { statementText } from "../src/release.ts";
-import { EMPTY_REVOKES, REVOKES, revokeListText } from "../src/release/revokes.ts";
+import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import type { SignerState } from "../src/release/signers.ts";
 import { boxEnv, readSigners, runningOf, updateFiles } from "../src/update/box.ts";
 import { readInstallRecord, writeInstallRecord } from "../src/update/records.ts";
@@ -55,7 +55,7 @@ function box() {
 }
 
 // A release tree for 3.0.1 under one top folder, pinning `pin`, its tarball by the real tar.
-function release(root: string, pin: string, extra: Record<string, string> = {}, list: string | null = EMPTY_REVOKES) {
+function release(root: string, pin: string, extra: Record<string, string> = {}, list: string | null = revokeListText([])) {
   const dir = join(root, "rel");
   const top = join(dir, "taskbox");
   mkdirSync(join(top, "src"), { recursive: true });
@@ -66,7 +66,7 @@ function release(root: string, pin: string, extra: Record<string, string> = {}, 
   for (const [k, v] of Object.entries(extra)) writeFileSync(join(top, k), v);
   const tgz = join(dir, "taskbox-v3.0.1.tar.gz");
   Bun.spawnSync(["/usr/bin/tar", "-czf", tgz, "-C", dir, "taskbox"], { env: { PATH: "/usr/bin:/bin" } });
-  const st = statementFor("3.0.1", { tree: gitTreeSha(top), sha256: sha(readFileSync(tgz)), assets: { [REVOKES]: sha(EMPTY_REVOKES) } });
+  const st = statementFor("3.0.1", { tree: gitTreeSha(top), sha256: sha(readFileSync(tgz)), assets: { [REVOKES]: sha(revokeListText([])) } });
   const d: Downloaded = { statement: new TextEncoder().encode(statementText(st)), signature: new TextEncoder().encode("sig"), tarball: tgz, tarballSha256: st.sha256, assets: {}, ...(list === null ? {} : { revokes: new TextEncoder().encode(list) }) };
   return { st, d };
 }

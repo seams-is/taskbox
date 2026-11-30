@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { netFor, TAILNET_RANGE } from "../src/loop.ts";
-import { CFG, settingsText } from "./helpers.ts";
+import { settingsText } from "./helpers.ts";
 
 // SoftnetBlock is gone. Every VM is blocked from the box's public addresses and the
 // tailnet, and a taskbox.json that still names the field is refused, so no block is dropped unsaid.
@@ -40,6 +40,6 @@ describe("softnetBlock", () => {
   });
 
   test("a VM is blocked from exactly the box's address and the tailnet", () => {
-    expect(netFor(CFG, ["203.0.113.7"]).block).toEqual(["203.0.113.7/32", TAILNET_RANGE]);
+    expect(netFor(["203.0.113.7"]).block).toEqual(["203.0.113.7/32", TAILNET_RANGE]);
   });
 });

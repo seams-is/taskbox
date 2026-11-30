@@ -6,10 +6,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { POOL_USER, poolOf, validateAccounts, workspacesProblem } from "../src/access.ts";
-import { approverKeyProblem, approverLine, approverPlan, fingerprint, keyChangeProblem, keyChangeText, NO_VERIFIER, type Pin, rotateConfirmed, trustedKey, type Verifier } from "../src/approver.ts";
+import { approverKeyProblem, approverLine, approverPlan, fingerprint, keyChangeProblem, keyChangeText, type Pin, rotateConfirmed, trustedKey, type Verifier } from "../src/approver.ts";
 import { loadConfig } from "../src/config.ts";
 import { CFG } from "./helpers.ts";
 import { readPin, writePin } from "../src/pin.ts";
+
+// A Verifier that passes nothing.
+const NO_VERIFIER: Verifier = async () => false;
 
 const str = (b: Buffer | string) => {
   const x = Buffer.from(b);
@@ -279,7 +282,8 @@ describe("trustedKey", () => {
 
 describe("taskbox approver at the box", () => {
   test("is an admin's command, key reset approver, that takes nothing else", async () => {
-    const { elevation, rootPaths } = await import("../src/elevate.ts");
+    const { elevation } = await import("../src/elevate.ts");
+    const { rootPaths } = await import("./helpers.ts");
     const { parseLine } = await import("../src/registry.ts");
     expect(rootPaths()).toContain("key reset approver");
     expect(parseLine(["key", "reset", "approver"]).ok).toBe(true);

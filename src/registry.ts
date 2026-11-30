@@ -3,7 +3,7 @@
 // root through sudo. A later package adds its noun as one more file there, and one line in each list
 // of src/cmd/index.ts, which imports them all so the compiled engine reads nothing from disk.
 import { commandFiles } from "./cmd/index.ts";
-import { type CommandSpec, GLOBAL_FLAGS, type GlobalFlag, HELP_FLAGS, parse, type Parsed, VERSION_FLAGS } from "./command.ts";
+import { type CommandSpec, GLOBAL_FLAGS, HELP_FLAGS, parse, type Parsed, VERSION_FLAGS } from "./command.ts";
 
 // A statement's action (core/statement.ts ACTION): one to three words with dots.
 import { ACTION } from "./core/statement.ts";
@@ -76,11 +76,9 @@ export const parseLine = (argv: readonly string[], specs: readonly CommandSpec[]
 
 // The commands the agent account's shell runs, and those that need root, by their paths.
 export const shellCommands = (specs = registry()) => specs.filter((s) => s.shell);
-export const rootCommands = (specs = registry()) => specs.filter((s) => s.root);
 export const pathOf = (s: CommandSpec) => s.path.join(" ");
 // The first word of each command a list holds, once each, in order: what help and the shell name.
 export const firstWords = (specs: readonly CommandSpec[]) => [...new Set(specs.map((s) => s.path[0]!))];
-export const takes = (s: CommandSpec, f: GlobalFlag) => (s.flags ?? []).includes(f);
 
 // The commands a person may type, for help and for a command that isn't one.
 export function commandList(specs: readonly CommandSpec[] = registry()): string {

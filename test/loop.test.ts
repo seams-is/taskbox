@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { ceilingMs, cleanLeftovers, ensureImage, HOLD_CHECK_MS, oneJob, pullImage, removeOldImages, RESTART, runLoop, Slots, whyWait } from "../src/loop.ts";
+import { ceilingMs, cleanLeftovers, ensureImage, oneJob, pullImage, removeOldImages, RESTART, runLoop, Slots, whyWait } from "../src/loop.ts";
 import { dirname, join } from "node:path";
 import { childEnv } from "../src/sys.ts";
 import { paths } from "../src/config.ts";
@@ -399,17 +399,6 @@ describe("the loop", () => {
   });
 });
 
-// pat's login session as the process list shows it. ps "fail" stands for a list that can't be read.
-function sessions(sys: FakeSys, pat: () => "in" | "out" | "fail") {
-  sys.responders.push((cmd) => {
-    if (cmd === "/usr/bin/dscl") return { code: 0, stderr: "", stdout: "taskbox 501\npat 502\nowner 503\n" };
-    if (cmd !== "/bin/ps") return undefined;
-    const now = pat();
-    if (now === "fail") return { code: 1, stderr: "", stdout: "" };
-    const lw = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
-    return { code: 0, stderr: "", stdout: `    0 ${lw}\n  501 ${lw}\n${now === "in" ? `  502 ${lw}\n  502 /Applications/Epic Games Launcher.app/Contents/MacOS/EpicGamesLauncher\n` : ""}` };
-  });
-}
 
 const CFG_IMAGE = "ghcr.io/cirruslabs/macos-tahoe-base@sha256:" + "0".repeat(64);
 

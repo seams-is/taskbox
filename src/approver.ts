@@ -81,9 +81,6 @@ export function keyChangeText(box: string, gen: number, from: string, key: strin
 // Checks an ssh signature: true only when signature is the key's, over message, in namespace.
 export type Verifier = (o: { key: string; namespace: string; message: string; signature: string }) => Promise<boolean>;
 
-// A Verifier that passes nothing, for tests and for any caller with no way to check.
-export const NO_VERIFIER: Verifier = async () => false;
-
 // What root's pin file (pin.ts) holds: no file; a key, with its generation and the fingerprints
 // cleared at the box; a key cleared by taskbox key reset approver; or something taskbox can't read,
 // which is never taken for no key.

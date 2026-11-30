@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { envelope } from "../src/envelope.ts";
 import { writeConfig } from "../src/controller/home.ts";
 import { agentPlist, notifyOnce, OFFLINE_MS, postArgv, readMemory } from "../src/controller/notify.ts";
-import { CARD_KEYS, cardsOf, HELP, KEYS, ownerScreen } from "../src/controller/screen.ts";
+import { BOX_KEYS, CARD_KEYS, cardsOf, HELP, ownerScreen } from "../src/controller/screen.ts";
 import type { Signer } from "../src/controller/signer.ts";
-import { handlers, readPolls } from "../src/handlers/poll.ts";
+import { handlers, parsePolls } from "../src/handlers/poll.ts";
 import { rootStateIn } from "../src/core/paths.ts";
+import { readOwnedJson } from "../src/core/rootfile.ts";
 import { ADDRESS, CEILING, controllerConfig, deps, INSTALL_ID, pairing, StandIn, type TestDeps, World } from "./controller-fake.ts";
 
 function v3(now = { t: Date.UTC(2026, 10, 17, 12, 0) }) {
@@ -153,7 +154,7 @@ describe("the owner's screen", () => {
     expect(JSON.parse(signed[0]!)).toMatchObject({ action: "pause", subject: "box" });
     expect(drawn.at(-1)!.some((l) => l.startsWith("pause on taskbox-1: not done."))).toBe(true);
     // x drains; d is kept for deny.
-    expect(KEYS).toEqual({ p: ["pause"], x: ["drain"], r: ["resume"] });
+    expect(BOX_KEYS).toEqual({ p: ["pause"], x: ["drain"], r: ["resume"] });
   }, CEILING);
 
   test("while the signer waits for Touch ID, its words stay on the screen; the keys end with it", async () => {
@@ -192,7 +193,7 @@ describe("the box keeps each controller's poll", () => {
     const c = (now: number) => ({ state, rootUid: process.getuid!(), now }) as never;
     for (let i = 0; i < 10; i++) await poll.apply(c(i), { id: "x", body: { controller: i.toString(16).padStart(16, "0") }, by: undefined as never });
     await poll.apply(c(99), { id: "x", body: { controller: "0000000000000003" }, by: undefined as never });
-    const r = readPolls(state.polls, process.getuid!());
+    const r = readOwnedJson(state.polls, { owner: process.getuid!(), max: 8_192 }, parsePolls);
     expect(r.kind === "ok" && r.value.polls.map((p) => [p.controller.slice(-1), p.at])).toEqual([["3", 99], ["9", 9], ["8", 8], ["7", 7], ["6", 6], ["5", 5], ["4", 4], ["2", 2]]);
     expect(statSync(state.polls).mode & 0o777).toBe(0o644);
     expect(readFileSync(state.polls, "utf8")).not.toContain("taskbox");

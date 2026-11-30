@@ -2,21 +2,18 @@
 // the old key in use until the new one is proved, the code bound to the op, the Tailscale link never
 // in an event, a log or a file, and a changed tailnet logging the box out.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cancelConnect } from "../src/connectflow.ts";
 import { begin, cancel, pastNoReturn, toPhase } from "../src/core/ops.ts";
-import { eventLog } from "../src/core/events.ts";
 import { rootStateIn } from "../src/core/paths.ts";
-import type { HandlerCtx } from "../src/core/dispatch.ts";
 import { listKeys } from "../src/keys.ts";
 import { KEY_CODE_HANDLER, keyCodeProblem, readRetired, rotateApp, type RotateDeps, stateHash, takeKeyCode } from "../src/keyrotate.ts";
 import { rotateArgsProblem } from "../src/keyops.ts";
 import { opType } from "../src/optypes/index.ts";
 import { ROTATE } from "../src/optypes/keys.ts";
 import { openSealed, seal, sealPair } from "../src/tsrotate.ts";
-import { Verified } from "../src/core/statement.ts";
 import { boxJson, keptBox, PEMS } from "./fakegithub.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG } from "./helpers.ts";

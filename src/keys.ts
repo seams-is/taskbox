@@ -91,68 +91,6 @@ async function proveOnce(d: ProveDeps, cfg: Config, pem: string, appId: number):
   }
 }
 
-// root's folder for keys: made if missing, then root's at mode 700 with one ACL entry for the service to
-// search it. Refused if it is a link, not a folder or not root's. undefined when it is fine.
-export async function keyDirProblem(d: Pick<KeyDeps, "paths" | "chown" | "sys" | "rootUid">): Promise<string | undefined> {
-  const dir = d.paths.actionsKeyDir;
-  try {
-    lstatSync(dir);
-  } catch {
-    // /opt itself may not be there yet on a fresh Mac, before the install's own files.
-    mkdirSync(dirname(dir), { recursive: true, mode: 0o755 });
-    mkdirSync(dir, { mode: 0o700 });
-    d.chown(dir, d.rootUid ?? 0, 0);
-  }
-  const st = lstatSync(dir);
-  if (st.isSymbolicLink() || !st.isDirectory()) return `${dir} isn't a folder`;
-  if (st.uid !== (d.rootUid ?? 0)) return `${dir} isn't root's`;
-  chmodSync(dir, 0o700);
-  // Every ACL entry off, then the service account's one. chmod acts on the folder itself: it is root's and not a link.
-  for (const args of [["-N", dir], ["+a", `user:${d.paths.service} allow search`, dir]]) {
-    const r = await d.sys.run("/bin/chmod", args, { timeoutMs: 10_000 });
-    if (r.code !== 0) return `chmod ${args[0]} failed on ${dir}`;
-  }
-  return undefined;
-}
-
-// Writes the key as a new file that nothing else has a name for: O_EXCL and O_NOFOLLOW, in root's
-// folder. Then the service's, mode 600, and renamed over the old one in one step.
-// Written whole and flushed before the rename, and the folder flushed after, so a power cut leaves
-// the old key or the new one.
-export function writeKey(d: Pick<KeyDeps, "paths" | "chown">, pem: string, serviceUid: number, serviceGid: number, final: string = d.paths.actionsKey): void {
-  const next = `${final}.new`;
-  rmSync(next, { force: true });
-  const fd = openSync(next, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  try {
-    const buf = Buffer.from(pem, "utf8");
-    for (let off = 0; off < buf.length; ) off += writeSync(fd, buf, off, buf.length - off);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  d.chown(next, serviceUid, serviceGid);
-  chmodSync(next, 0o600);
-  renameSync(next, final);
-  const dfd = openSync(d.paths.actionsKeyDir, constants.O_RDONLY);
-  try {
-    fsyncSync(dfd);
-  } finally {
-    closeSync(dfd);
-  }
-}
-
-// Places a proved key: root's folder checked and closed, then the key written as file, in one rename.
-// Returns why it couldn't, or undefined.
-export async function placeKeyAt(d: Pick<KeyDeps, "paths" | "chown" | "sys" | "rootUid">, pem: string, file: string, serviceUid: number): Promise<string | undefined> {
-  const dirWhy = await keyDirProblem(d);
-  if (dirWhy) return `${dirWhy}, so the key wasn't placed`;
-  writeKey(d, pem, serviceUid, 20, file);
-  return undefined;
-}
-
-// A job source App's key, under its App's ID.
-export const placeSourceKey = (d: Pick<KeyDeps, "paths" | "chown" | "sys" | "rootUid">, pem: string, appId: number, serviceUid: number) => placeKeyAt(d, pem, join(d.paths.actionsKeyDir, `actions-${appId}.pem`), serviceUid);
-
 // ---- The GitHub key keeper's folder (v3) ----
 // Both Apps' keys sit with the keeper (broker.ts, as _taskboxgh): keys/ is its own at 0700, each key
 // its own at 0600. Root hands a key in as <role>-<id>.pending.pem and renames it once proved.
@@ -172,7 +110,6 @@ export interface BrokerPaths {
   used: string;
 }
 
-export const brokerPaths = (root: string): BrokerPaths => brokerPathsIn(join(root, "var/db/taskbox-broker"));
 export const brokerPathsOf = (p: { loginsSeen: string }): BrokerPaths => brokerPathsIn(join(dirname(p.loginsSeen), "taskbox-broker"));
 export function brokerPathsIn(dir: string): BrokerPaths {
   return { dir, keys: join(dir, "keys"), log: join(dir, "log"), beatDir: join(dir, "beat"), beat: join(dir, "beat/broker.beat"), run: join(dir, "run"), guard: join(dir, "guard"), socket: join(dir, "run/broker.sock"), guardSocket: join(dir, "guard/broker.sock"), used: join(dir, "log/used.jsonl") };

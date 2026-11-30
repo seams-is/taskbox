@@ -1,6 +1,6 @@
 // v2.2.0: more than one VM at once. Slots, merge jobs first, the gate, and every screen.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { statusAnswer } from "../src/answers.ts";
 import { diskNeed } from "../src/checks.ts";
@@ -8,7 +8,7 @@ import { type Config, labelsFor, loadConfig, MACOS_MAX } from "../src/config.ts"
 import { jobLines, jobLines as lines, type JobRecord, validJob } from "../src/jobs.ts";
 import type { Occupant } from "../src/kinds.ts";
 import { busiest, DRAIN_REFUSALS, GATE_CEILING_MS, RESTART, runLoop, Slots, slotCount, vmStartGuard, writeLoopState } from "../src/loop.ts";
-import { type Memory, memoryShort, memoryShortWhileUp } from "../src/memory.ts";
+import { memoryShort, memoryShortWhileUp } from "../src/memory.ts";
 import { slotsLine } from "../src/ops.ts";
 import { sharedPaths } from "../src/shared.ts";
 import { computeState } from "../src/state.ts";
@@ -22,7 +22,6 @@ import { approved, asked, emptyState, started } from "./ws-helpers.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, loopDeps, settingsDir, settingsText, tempRoot } from "./helpers.ts";
 
-const repo = join(import.meta.dir, "..");
 const LINUX_IMAGE = "ghcr.io/cirruslabs/ubuntu-runner-arm64@sha256:" + "1".repeat(64);
 const MCFG: Config = {
   ...CFG,

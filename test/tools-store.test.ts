@@ -6,7 +6,7 @@ import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkConfig, type Config } from "../src/config.ts";
-import { fetchBlob, hostProblem, privateAddress, STALL_MS } from "../src/tools/fetch.ts";
+import { fetchBlob, hostAddress, privateAddress, STALL_MS } from "../src/tools/fetch.ts";
 import { web } from "./tools-web.ts";
 import { checkTools, entriesFor, type ToolEntry, toolsOf, urlProblem } from "../src/tools/settings.ts";
 import { blobPath, buildGeneration, dropBadBlobs, ensureStore, generationProblem, genIdOf, manifestText, removeTree, storeOf } from "../src/tools/store.ts";
@@ -74,6 +74,10 @@ describe("the box's side of the internet", () => {
     expect(privateAddress(a)).toBe(false);
   });
   test("a name is refused when any address it resolves to is private, and when it resolves to none", async () => {
+    const hostProblem = async (host: string, resolve: Parameters<typeof hostAddress>[1]) => {
+      const a = await hostAddress(host, resolve);
+      return "why" in a ? a.why : undefined;
+    };
     expect(await hostProblem("example.com", async () => ["93.184.216.34", "10.0.0.5"])).toContain("10.0.0.5");
     expect(await hostProblem("example.com", async () => [])).toContain("no address");
     expect(await hostProblem("example.com", async () => Promise.reject(new Error("nx")))).toContain("couldn't be resolved");

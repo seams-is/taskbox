@@ -1,30 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { OpDecl } from "../../src/optypes/decl.ts";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { oneShotLabel, oneShotPlist, oneShotScript, parseReport, reloadThroughLaunchd, reportLine } from "../../src/core/child.ts";
-import { eventLog, readEvents } from "../../src/core/events.ts";
-import { begin, type Op, readOp } from "../../src/core/ops.ts";
 import { RELOAD_JOB } from "../../src/ops.ts";
 import { FakeSys } from "../fake.ts";
-import { CHILD_BUN } from "../../src/core/child.ts";
-const APP = "/opt/taskbox/app/src/cli.ts";
 
-const uid = process.getuid!();
-const update: OpDecl = { who: ["owner"], wayBack: "It can only finish.", type: "update", phases: ["downloading", "verifying", "installing", "proving"], pointOfNoReturn: "installing", onBoot: () => "fail" };
 
-function setup() {
-  const sys = new FakeSys();
-  const root = mkdtempSync(join(tmpdir(), "taskbox-child-"));
-  const ops = { dir: root, owner: uid };
-  const evDir = { dir: join(root, "events"), owner: uid };
-  const lines: string[] = [];
-  const d = { sys, ops, events: eventLog("guard", evDir, sys), log: (l: string) => lines.push(l), boot: "boot-1" };
-  const b = begin([], update, { subject: "box", params: { to: "3.0.1" }, actor: "approver (signed, key SHA256:abc)" }, sys.now());
-  if (b.kind !== "start") throw new Error();
-  return { sys, d, op: b.op, lines, events: () => readEvents([{ ...evDir, writer: "guard" }]).events };
-}
 
 describe("reports", () => {
   test("a report is one prefixed line the guard reads back", () => {

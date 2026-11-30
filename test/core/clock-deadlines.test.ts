@@ -1,7 +1,7 @@
 // The clock out of every decision that deletes or kills.
 import type { OpDecl } from "../../src/optypes/decl.ts";
 import { describe, expect, test } from "bun:test";
-import { chmodSync, closeSync, constants, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, mkdtempSync, openSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_BUN, follow, jobLabel, O_EXLOCK, runChild } from "../../src/core/child.ts";

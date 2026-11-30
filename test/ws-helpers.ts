@@ -1,8 +1,5 @@
 // Workspaces in tests: a fixed clock, the rules a 32 GB box gets, and states made by the model's own
 // steps, so every state a test starts from is one the model can reach.
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { approve, assign, emptyState, ready, request, type Result, type Rules, start, type WsState } from "../src/workspace/model.ts";
 import type { RunResult } from "../src/sys.ts";
 import { type ClaimAction, makeClaim, proofWord, signProof, signRequest } from "../src/workspace/claim.ts";

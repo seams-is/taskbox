@@ -2,11 +2,8 @@
 // through sudo, which asks for the admin's password. Anyone else is told to switch users, since
 // sudo asks for the password of the user typing it and a standard user's never works. Both paths
 // are fixed: nothing looks up PATH, and no environment passes through.
-import { pathOf, rootCommands } from "./registry.ts";
 import type { Sys } from "./sys.ts";
 
-// The commands marked root in the registry (src/cmd/), by their paths, such as "connect github".
-export const rootPaths = (): string[] => rootCommands().map(pathOf);
 export const TASKBOX = "/opt/taskbox/bin/taskbox";
 export const SUDO = "/usr/bin/sudo";
 

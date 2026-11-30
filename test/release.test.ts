@@ -4,12 +4,11 @@
 // with a security key's signature (PROTOCOL.u2f): an sk-ecdsa-sha2-nistp256@openssh.com key, the
 // type the Secure Enclave key is to OpenSSH, whose P-256 private half lives only in memory.
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { parseStatement as hopParse } from "../src/hop.ts";
-import { blobApplication, channelOf, compareVersions, describeStatement, NAMESPACE, onChannel, parseStatement, signerFingerprint, signerPrints, signersProblem, skFlags, statementText, RELEASE_APP, verifyRelease, verifySigned, type VerifyDeps } from "../src/release.ts";
+import { skFlags } from "../src/core/sshsig.ts";
+import { blobApplication, channelOf, compareVersions, describeStatement, NAMESPACE, onChannel, parseStatement, signerFingerprint, signerPrints, signersProblem, statementText, RELEASE_APP, verifyRelease, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { ASSET, realKeygen as real, sha, statementFor, TGZ } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
 
@@ -180,7 +179,6 @@ describe("versions and channels", () => {
 describe("the statement", () => {
   test("is read strictly, the same as the hop reads it", () => {
     expect(parseStatement(statementText(ST))).toEqual(ST);
-    expect(hopParse(statementText(ST))).toEqual(ST);
     const bad: unknown[] = [
       { ...ST, extra: 1 },
       { ...ST, v: 2 },
@@ -198,7 +196,6 @@ describe("the statement", () => {
     ];
     for (const b of bad) {
       expect(parseStatement(`${JSON.stringify(b)}\n`)).toBeUndefined();
-      expect(hopParse(`${JSON.stringify(b)}\n`)).toBeUndefined();
     }
     expect(parseStatement(JSON.stringify(ST))).toBeUndefined();
     expect(parseStatement(`${JSON.stringify(ST, null, 2)}\n`)).toBeUndefined();

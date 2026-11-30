@@ -274,7 +274,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       if (c.value.reason === actor) return "the box is drained for this update";
       return `the box is ${c.value.availability === "draining" && c.value.stop ? "stopping" : c.value.availability}`;
     },
-    async signals(o) {
+    async signals() {
       const w = watchPaths(d.p);
       const mono = await monoNow(d.sys);
       const fresh = (b: { pid: number; mono: number } | undefined, was: number | undefined) => !!b && b.pid !== was && mono !== undefined && mono >= b.mono && mono - b.mono < 120_000;

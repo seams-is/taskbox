@@ -2,9 +2,9 @@
 // the box only for DNS, and the sharing row allows Screen Sharing only behind a live guard.
 import { BUG_IF_STAYS } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type CheckContext, CHECK_EXTRA, guardRow, screenSharingAccess, sharingOff } from "../src/checks.ts";
+import { type CheckContext, CHECK_EXTRA, guardRow, listFine, readScreenSharingList, sharingOff } from "../src/checks.ts";
 import { type Config, loadConfig, paths } from "../src/config.ts";
 import { ANCHOR, anchorRules, expectedLoaded, GUARD_FRESH_MS, guardOnce, inTailnet, loadedMatches, PFCTL, readGuard, screenSharingPeers, tunAddresses, writeGuard } from "../src/guard.ts";
 import { oneJob } from "../src/loop.ts";
@@ -394,7 +394,7 @@ describe("Screen Sharing and the sharing row", () => {
     const c = ctx(tempRoot(), listen("*.5900"), { ...CFG, accounts: { ...CFG.accounts, people: ["pat", "render"] } });
     record(c);
     access(c.sys, "GroupMembership: render pat\n");
-    expect(await screenSharingAccess(c)).toBeUndefined();
+    expect(listFine(await readScreenSharingList(c), c.cfg.accounts.people)).toBe(true);
   });
 });
 

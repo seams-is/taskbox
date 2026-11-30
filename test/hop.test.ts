@@ -3,42 +3,30 @@
 // the install gone back to doesn't know. v2.6.1's hop itself is test/hop-contract.test.ts's.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { type Config, GUARD_LABEL, type Installed, paths, TAILSCALED_LABEL } from "../src/config.ts";
-import { compareTags, GitHub, newestRelease, RELEASE_TAG } from "../src/github.ts";
-import { gitTreeSha, goodSignature, gunzippedSize, sshVerify, hopTag, MAX_HOLD_MS, NAMESPACE, PRINCIPAL, parseStatement, placeRollbackWatch, readRollbackWatch, retryAfterMs, ROLLBACK_AFTER_MS, ROLLBACK_LABEL, rollbackPlist, rollbackWatchPaths, signersProblem, skFlags, type Statement, statementProblem, tarListProblem } from "../src/hop.ts";
+import { GUARD_LABEL, paths, TAILSCALED_LABEL } from "../src/config.ts";
+import { RELEASE_TAG } from "../src/github.ts";
+import { gitTreeSha, gunzippedSize, MAX_HOLD_MS, placeRollbackWatch, readRollbackWatch, retryAfterMs, ROLLBACK_AFTER_MS, ROLLBACK_LABEL, rollbackWatchPaths, tarListProblem } from "../src/hop.ts";
+import { goodSignature, NAMESPACE, parseStatement, PRINCIPAL, signersProblem, type Statement } from "../src/release.ts";
+import { skFlags } from "../src/core/sshsig.ts";
 import { CHECK_EXTRA, type CheckContext } from "../src/checks.ts";
 import { watcherOps } from "../src/cli.ts";
 import { install } from "../src/install.ts";
 import { linkTarget } from "../src/layout.ts";
-import { Log } from "../src/log.ts";
 import { rollbackWatch, undo } from "../src/ops.ts";
-import { FakeSys, githubRoutes } from "./fake.ts";
-import { asRoot, CFG, fakeLaunchd, fakeTailscale, healthyBox, installDeps, PEM, quietBox, stageRelease, testBox } from "./helpers.ts";
+import { FakeSys } from "./fake.ts";
+import { asRoot, CFG, fakeLaunchd, fakeTailscale, healthyBox, installDeps, quietBox, stageRelease, testBox } from "./helpers.ts";
 
 const sha256 = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
-const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 
 describe("trial tags", () => {
   test("vX.Y.Z-rc.N is a release tag, and semver orders a trial before its release", () => {
     for (const t of ["v3.0.0-rc.1", "v2.6.1", "v10.0.0-rc.12"]) expect(RELEASE_TAG.test(t)).toBe(true);
     for (const t of ["v3.0.0-rc", "v3.0.0-beta.1", "v3.0.0-rc.1.2", "3.0.0", "v3.0"]) expect(RELEASE_TAG.test(t)).toBe(false);
-    const order = ["v2.6.1", "v3.0.0-rc.1", "v3.0.0-rc.2", "v3.0.0-rc.10", "v3.0.0", "v3.0.1-rc.1", "v3.0.1"];
-    for (let i = 0; i + 1 < order.length; i++) {
-      expect(compareTags(order[i]!, order[i + 1]!)).toBe(-1);
-      expect(compareTags(order[i + 1]!, order[i]!)).toBe(1);
-    }
-    expect(compareTags("v3.0.0-rc.2", "v3.0.0-rc.2")).toBe(0);
   });
 
-  test("an update with no tag never takes a trial; one asked for by name may be a pre-release", () => {
-    const r = (tag_name: string, prerelease = false) => ({ tag_name, name: tag_name, draft: false, prerelease });
-    expect(newestRelease([r("v2.6.1"), r("v2.7.0-rc.1", true), r("v2.7.0-rc.2")])!.tag).toBe("v2.6.1");
-    expect(newestRelease([r("v2.7.0-rc.1", true)], true)!.tag).toBe("v2.7.0-rc.1");
-    expect(newestRelease([{ ...r("v2.7.0-rc.1", true), draft: true }], true)).toBeUndefined();
-  });
 });
 
 // A security key's SSHSIG, as ssh-keygen -Y sign armours it, with these flags. Its signature bytes
@@ -57,11 +45,7 @@ function sshsig(flags: number): Uint8Array {
   return new TextEncoder().encode(`-----BEGIN SSH SIGNATURE-----\n${blob.toString("base64").match(/.{1,70}/g)!.join("\n")}\n-----END SSH SIGNATURE-----\n`);
 }
 
-const PUB = "example-org/taskbox-public";
 const TAG = "v3.0.0-rc.1";
-const KEY = `taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNh owner's Mac\n`;
-const FINGERPRINT = `SHA256:${"Ab1+".repeat(10)}xyz`;
-const PIN = `# The owner's release key.\n${KEY}`;
 
 function statementFor(tree: string, over: Partial<Statement> = {}): Statement {
   return {
@@ -102,23 +86,6 @@ describe("the statement", () => {
     expect(parseStatement(`${JSON.stringify({ ...st, settingsSchema: [5, 4] })}\n`)).toBeUndefined();
   });
 
-  test.serial("must be newer than the release in place, at most one major past it, and allow it as a start", () => {
-    const st = statementFor("e".repeat(40));
-    expect(statementProblem(st, TAG, "v2.6.1")).toBeUndefined();
-    expect(statementProblem(st, "v3.0.0-rc.2", "v2.6.1")).toBe("the signed statement is for v3.0.0-rc.1, and this is v3.0.0-rc.2");
-    expect(statementProblem(st, TAG, "v3.0.0-rc.1")).toBe("v3.0.0-rc.1 isn't newer than v3.0.0-rc.1, the installed release");
-    expect(statementProblem(st, TAG, undefined)).toContain("has no version taskbox reads");
-    expect(statementProblem({ ...statementFor("e".repeat(40)), version: "4.0.0", tag: "v4.0.0" }, "v4.0.0", "v2.6.1")).toBe("v4.0.0 is more than one major version past v2.6.1");
-    expect(statementProblem({ ...st, minFrom: "2.6.1" }, TAG, "v2.6.0")).toBe("v3.0.0-rc.1 needs v2.6.1 or later first. Type taskbox update v2.6.1");
-  });
-
-  test.serial("the signers file pins one or two security keys for releases, and nothing else", () => {
-    expect(signersProblem(`# a comment\n${KEY}`)).toBeUndefined();
-    expect(signersProblem("# none yet\n")).toBe("v2.6.1 pins no release key yet: a later v2.6.x pins it");
-    expect(signersProblem(KEY + KEY + KEY)).toBe("the signers file pins more than two keys");
-    expect(signersProblem("taskbox-release ssh-ed25519 AAAA\n")).toBe("the signers file has a line taskbox doesn't take");
-  });
-
   // V2.6.1 is the one place the release key can be pinned without trusting the release itself.
   // v2.6.1 isn't released with a placeholder: the repo's signers file must pin a release key.
   test.serial("the repo's signers file pins a release key", () => {
@@ -134,7 +101,7 @@ describe("the statement", () => {
       { stdin: new Blob([readFileSync(fx("release-key-trial.txt"))]), env: { PATH: "/usr/bin:/bin" } },
     );
     expect(out.exitCode).toBe(0);
-    expect(goodSignature(out.stdout.toString())).toEqual({ type: "ECDSA-SK", fingerprint: "SHA256:6svEoyQYx/wAnyJMe9gNoIup7oa5Oq9DDOJz1MOVrGw" });
+    expect(goodSignature(out.stdout.toString())).toBe("SHA256:6svEoyQYx/wAnyJMe9gNoIup7oa5Oq9DDOJz1MOVrGw");
     const flags = skFlags(new Uint8Array(readFileSync(fx("release-key-trial.txt.sig"))));
     expect(flags !== undefined && (flags & 1) === 1).toBe(true);
   });
@@ -153,43 +120,7 @@ describe("the statement", () => {
     writeFileSync(join(dir, "signers"), `taskbox-release namespaces="taskbox-release" ${readFileSync(join(dir, "k.pub"), "utf8")}`);
     const v = run(["-Y", "verify", "-f", join(dir, "signers"), "-I", "taskbox-release", "-n", "taskbox-release", "-s", join(dir, "msg.sig")], "statement\n");
     expect(v.exitCode).toBe(0);
-    const good = goodSignature(v.stdout.toString() + v.stderr.toString())!;
-    expect(good.type).toBe("ED25519");
-    expect(good.fingerprint).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
-  });
-
-  // As far as it goes without Tart: the verify step as the box runs it, with sudo's own part faked
-  // (it runs the rest as this user) and the real ssh-keygen, its files, stdin and line; a security
-  // key's line; and sudo refusing nobody.
-  test.serial("the verify step runs the real ssh-keygen over its own copies, and reads its line", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "taskbox-sshv-"));
-    const kg = (args: string[]) => Bun.spawnSync(["/usr/bin/ssh-keygen", ...args], { env: { PATH: "/usr/bin:/bin" } });
-    kg(["-q", "-t", "ed25519", "-N", "", "-C", "t", "-f", join(dir, "k")]);
-    writeFileSync(join(dir, "st"), "statement\n");
-    kg(["-Y", "sign", "-n", "taskbox-release", "-f", join(dir, "k"), join(dir, "st")]);
-    const signers = `taskbox-release namespaces="taskbox-release" ${readFileSync(join(dir, "k.pub"), "utf8")}`;
-    const sys = new FakeSys();
-    const ran: string[][] = [];
-    sys.responders.push((cmd, args, opts) => {
-      if (cmd !== "/usr/bin/sudo") return undefined;
-      ran.push(args);
-      // sudo -n -u nobody: what follows runs as this user here.
-      const r = Bun.spawnSync(args.slice(3), { stdin: new Blob([opts?.stdin ?? ""]), env: {} });
-      return { code: r.exitCode ?? 1, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
-    });
-    const good = await sshVerify(sys, { statement: new TextEncoder().encode("statement\n"), signature: new Uint8Array(readFileSync(join(dir, "st.sig"))), signers, workRoot: dir });
-    expect(good.type).toBe("ED25519");
-    expect(ran[0]!.slice(0, 3)).toEqual(["-n", "-u", "nobody"]);
-    // Its own folder is gone after.
-    expect(readdirSync(dir).filter((n) => n.startsWith("taskbox-verify-"))).toEqual([]);
-    // Another statement: refused.
-    await expect(sshVerify(sys, { statement: new TextEncoder().encode("other\n"), signature: new Uint8Array(readFileSync(join(dir, "st.sig"))), signers, workRoot: dir })).rejects.toThrow("the release isn't signed by the release key v2.6.1 pins.");
-    // sudo refusing nobody is said as the box's setup.
-    const refusing = new FakeSys();
-    refusing.responders.push((cmd) => (cmd === "/usr/bin/sudo" ? { code: 1, stdout: "", stderr: "sudo: a password is required\n" } : undefined));
-    await expect(sshVerify(refusing, { statement: new TextEncoder().encode("statement\n"), signature: new Uint8Array(), signers, workRoot: dir })).rejects.toThrow("the box couldn't run ssh-keygen as nobody (sudo: a password is required)");
-    // A security key's line, as OpenSSH prints its type.
-    expect(goodSignature(`Good "taskbox-release" signature for taskbox-release with ECDSA-SK key SHA256:${"a".repeat(43)}\n`)).toEqual({ type: "ECDSA-SK", fingerprint: `SHA256:${"a".repeat(43)}` });
+    expect(goodSignature(v.stdout.toString() + v.stderr.toString())).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
   });
 
   // A listing can be skewed by a group name with spaces; the unpacked size is counted from the stream.
@@ -237,8 +168,6 @@ t.close()`;
     // git's own tree ID for the same files.
     const r = Bun.spawnSync(["/bin/sh", "-c", `cd ${dir} && git init -q && git add -A && git write-tree`]);
     expect(ours).toBe(r.stdout.toString().trim());
-    expect(hopTag("v3.0.0-rc.1")).toBe(true);
-    expect(hopTag("v2.9.9")).toBe(false);
   });
 });
 

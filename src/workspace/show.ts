@@ -96,7 +96,7 @@ export function statusLines(s: WsState, w: Workspace, now: number): string[] {
 }
 
 // The status block: one line per live workspace, and why CI is held.
-export function statusBlock(s: WsState | undefined, now: number): string[] {
+export function statusBlock(s: WsState | undefined): string[] {
   if (!s) return [];
   const live = s.workspaces.filter((w) => !FINAL.includes(w.state));
   if (!live.length) return [];
@@ -112,5 +112,5 @@ export function workspacesBlock(path: string, now: number, rootUid = 0): string[
   const s = stateOf(r);
   // A Whole or Heavy that holds the box's updates, and until when at the latest (update/auto.ts).
   const h = s ? holdOf(s, now) : undefined;
-  return [...statusBlock(s, now), ...(h ? [`Updates:   held by ${h.line} until ${new Date(h.until).toISOString().slice(11, 16)} UTC at the latest`] : [])];
+  return [...statusBlock(s), ...(h ? [`Updates:   held by ${h.line} until ${new Date(h.until).toISOString().slice(11, 16)} UTC at the latest`] : [])];
 }

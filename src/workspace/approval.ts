@@ -12,8 +12,6 @@ export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const PRINCIPAL = "taskbox-approve";
 // The public key as taskbox.json holds it: the key type and its base64, as ssh-keygen -K writes it.
 export const APPROVER_KEY = /^sk-ecdsa-sha2-nistp256@openssh\.com [A-Za-z0-9+/]{100,400}={0,2}$/;
-export const STATEMENT_MAX = 1024;
-export const SIGNATURE_MAX = 2000;
 
 // base64url with no padding, and only the one spelling of each value, so a second spelling of the
 // same bytes can't pass a check the first failed.

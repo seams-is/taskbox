@@ -17,71 +17,22 @@
 // its file. If neither happens by the deadline, the watcher takes the box back to v2.6.1 with
 // v2.6.1's own undo, so a v3 whose guard never starts is still undone. A failed undo leaves it in
 // place: it says so in taskbox check and tries again later.
-import { skFlags as readFlags } from "./core/sshsig.ts";
 import { bootOutListed, jobLabel } from "./core/child.ts";
 import { rootStateOf } from "./core/paths.ts";
-import { inVerifyFolder } from "./core/verifyfolder.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, renameSync, lstatSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { SUDO } from "./elevate.ts";
+import { dirname, join } from "node:path";
 import { CALL_LIMIT_MS, DOWNLOAD_LIMIT_MS } from "./ghfail.ts";
-import { compareTags, isTrial, RELEASE_TAG } from "./github.ts";
+import { isTrial } from "./github.ts";
 import { AGENT_LABEL, GUARD_LABEL, LABEL_PREFIX, LAUNCHCTL_MS, type Paths, readStateJson, TAILSCALED_LABEL } from "./config.ts";
 import type { Sys } from "./sys.ts";
 
-// The first major version installed this way. Anything older is a v2 release, read from the private
-// repo with the App's token as before.
-export const HOP_MAJOR = 3;
-export function hopTag(tag: string): boolean {
-  const m = RELEASE_TAG.exec(tag);
-  return m !== null && Number(m[1]) >= HOP_MAJOR;
-}
-
-// The signature's namespace and the signer's name in the signers file, as `taskbox sign` makes them.
-export const NAMESPACE = "taskbox-release";
-export const PRINCIPAL = "taskbox-release";
-export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SIGNERS_IN_TREE = "signers/allowed_signers";
 
 // What a release may weigh. A larger asset is refused before it is downloaded, and its download
 // stops once it passes its limit. unpacked caps the tarball's files, from its listing.
 const LIMITS = { statement: 16_384, signature: 16_384, tarball: 256 * 1024 * 1024, asset: 128 * 1024 * 1024, unpacked: 1024 * 1024 * 1024 };
 export const UNPACKED_LIMIT = LIMITS.unpacked;
-
-// The statement: v3's own reader (release.ts), the same fields v2.6.1 reads.
-export { parseStatement, type Statement } from "./release.ts";
-import type { Statement } from "./release.ts";
-
-// Why the statement can't be installed over the release in place, or undefined.
-export function statementProblem(s: Statement, tag: string, installed: string | undefined): string | undefined {
-  if (s.tag !== tag) return `the signed statement is for ${s.tag}, and this is ${tag}`;
-  if (!installed || !RELEASE_TAG.test(installed)) return "the release in place has no version taskbox reads, so it can't be compared";
-  if (compareTags(s.tag, installed) <= 0) return `${s.tag} isn't newer than ${installed}, the installed release`;
-  const major = (t: string) => Number(RELEASE_TAG.exec(t)![1]);
-  if (major(s.tag) - major(installed) > 1) return `${s.tag} is more than one major version past ${installed}`;
-  if (compareTags(`v${s.minFrom}`, installed) > 0) return `${s.tag} needs v${s.minFrom} or later first. Type taskbox update v${s.minFrom}`;
-  return undefined;
-}
-
-// The pinned signers file: comments, and one or two lines naming PRINCIPAL for NAMESPACE, each with
-// one security key's public half. An empty file pins no key, so nothing verifies.
-export function signersProblem(text: string): string | undefined {
-  const lines = text.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#"));
-  if (!lines.length) return "v2.6.1 pins no release key yet: a later v2.6.x pins it";
-  if (lines.length > 2) return "the signers file pins more than two keys";
-  for (const l of lines) {
-    if (!/^taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2-nistp256@openssh\.com [A-Za-z0-9+/]+={0,2}( [\x20-\x7e]{0,80})?$/.test(l)) return "the signers file has a line taskbox doesn't take";
-  }
-  return undefined;
-}
-
-// The flags a security key's signature carries (PROTOCOL.u2f): 1, the user was present. Read from the
-// armoured SSHSIG, or undefined when it isn't a security key's signature in that form. ssh-keygen -Y
-// verify accepts a signature whatever its flags, so taskbox reads them itself (from #15).
-export function skFlags(armoured: Uint8Array): number | undefined {
-  return readFlags(armoured);
-}
 
 // The git tree object ID of an unpacked release: plain files only, mode 100755 when executable, as the
 // export computes it, so the tree the owner signed is the tree that is installed.
@@ -231,53 +182,6 @@ export class HopStop extends Error {
   constructor(message: string, readonly owner = false) {
     super(message);
   }
-}
-
-// ssh-keygen -Y verify's line for a good signature: the key's type and fingerprint.
-export function goodSignature(out: string): { type: string; fingerprint: string } | undefined {
-  const m = /^Good "taskbox-release" signature for taskbox-release with ([A-Z0-9-]{2,20}) key (SHA256:[A-Za-z0-9+/]{43})\s*$/m.exec(out);
-  return m ? { type: m[1]!, fingerprint: m[2]! } : undefined;
-}
-
-// ssh-keygen -Y verify over the statement, as nobody, with no environment but PATH, from a folder of
-// its own that nobody can read: the signers file and the signature are copied there. Returns the
-// signing key's fingerprint.
-export async function verifySignature(sys: Sys, o: { statement: Uint8Array; signature: Uint8Array; signers: string; workRoot: string }): Promise<string> {
-  let pinned: string;
-  try {
-    pinned = readFileSync(o.signers, "utf8");
-  } catch {
-    throw new HopStop("this install has no signers file.");
-  }
-  const why = signersProblem(pinned);
-  if (why) throw new HopStop(`${why}.`);
-  const flags = skFlags(o.signature);
-  if (flags === undefined || (flags & 0x01) === 0) throw new HopStop("the release's signature doesn't show its signer was present.");
-  const good = await sshVerify(sys, { statement: o.statement, signature: o.signature, signers: pinned, workRoot: o.workRoot });
-  if (good.type !== "ECDSA-SK") throw new HopStop("ssh-keygen didn't name the security key that signed the release.");
-  return good.fingerprint;
-}
-
-// The line the elevating command prints when it won't run one: its own name, then a colon.
-const REFUSED_RUN = new RegExp(`^${basename(SUDO)}: `, "m");
-
-// The ssh-keygen step alone: the signers and the signature copied to a folder of their own
-// (core/verifyfolder.ts), ssh-keygen -Y verify run there as nobody with no environment but PATH, the
-// statement on stdin, and its line read. Tested with the real ssh-keygen (hop.test.ts).
-export async function sshVerify(sys: Sys, o: { statement: Uint8Array; signature: Uint8Array; signers: string; workRoot: string }): Promise<{ type: string; fingerprint: string }> {
-  return inVerifyFolder(o.workRoot, { signers: o.signers, signature: o.signature, readable: true }, async (f) => {
-    const r = await sys.run(
-      SUDO,
-      ["-n", "-u", "nobody", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", SSH_KEYGEN, "-Y", "verify", "-f", f.signers, "-I", PRINCIPAL, "-n", NAMESPACE, "-s", f.signature],
-      { stdin: o.statement, timeoutMs: 20_000 },
-    );
-    // Refused the run as nobody: the box's setup, never a bad release, so said apart.
-    if (r.code !== 0 && REFUSED_RUN.test(r.stderr)) throw new HopStop(`the box couldn't run ssh-keygen as nobody (${r.stderr.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 100)})`);
-    if (r.code !== 0) throw new HopStop("the release isn't signed by the release key v2.6.1 pins.");
-    const good = goodSignature(r.stdout + r.stderr);
-    if (!good) throw new HopStop("ssh-keygen didn't name the key that signed the release.");
-    return good;
-  });
 }
 
 // The rollback watcher: a LaunchDaemon run every minute from the install before, and its file.

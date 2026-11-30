@@ -9,7 +9,11 @@ import { tailscaledWatch } from "../src/guard.ts";
 import { paths, TAILSCALED_LABEL } from "../src/config.ts";
 import { BOOTOUT_WAIT_S, dropReloadJob } from "../src/install.ts";
 import { ADMIN_GID, logMovedAt, placeTailscaledLog, TailscaledLogKeeper } from "../src/tslog.ts";
-import { type OpsDeps, RELOAD_JOB, reloadPlist, reloadPlistPath, reloadScript, reloadToken, remove, restartServices } from "../src/ops.ts";
+import { type OpsDeps, RELOAD_JOB, reloadPlistPath, reloadToken, remove, restartServices } from "../src/ops.ts";
+import { oneShotPlist, oneShotScript } from "../src/core/child.ts";
+
+const reloadScript = (label: string, plist: string, token: string, self: string) => oneShotScript({ job: RELOAD_JOB, target: label, plist, token, self, waitS: BOOTOUT_WAIT_S });
+const reloadPlist = (script: string) => oneShotPlist(RELOAD_JOB, script);
 import { FakeSys } from "./fake.ts";
 import { quietBox, servicesObey, tempRoot, testBox } from "./helpers.ts";
 

@@ -13,7 +13,7 @@ import { parse } from "../../src/command.ts";
 import { paths } from "../../src/config.ts";
 import { trustFirst, updateApprovers } from "../../src/core/approvers.ts";
 import { ask, type AskDeps, nonceOf, POLL_MS, POLLS, sendSigned } from "../../src/core/asker.ts";
-import { type Answer, contractProblem, type DispatchDeps, type Handlers, handlersFrom, handlersProblem, requestHandlers, type SignedHandler, takeRequest } from "../../src/core/dispatch.ts";
+import { type Answer, type DispatchDeps, type Handlers, handlersFrom, handlersProblem, requestHandlers, type SignedHandler, takeRequest } from "../../src/core/dispatch.ts";
 import { eventLog, readEvents } from "../../src/core/events.ts";
 import { currentNonce, nonceFor, readNonces, SUBJECT } from "../../src/core/nonces.ts";
 import { NAME } from "../../src/workspace/model.ts";
@@ -27,7 +27,7 @@ import { PER_WINDOW, placeSpool, REFRESH, requestsJob, requestsPass, SIGNED_PER_
 import { registry, registryProblem } from "../../src/registry.ts";
 import { commandFor } from "../../src/shell.ts";
 import { FakeSys } from "../fake.ts";
-import { CFG, fakeLaunchd, quietBox, tempRoot, testBox } from "../helpers.ts";
+import { CFG, contractProblem, fakeLaunchd, quietBox, tempRoot, testBox } from "../helpers.ts";
 import { type CliDeps, main } from "../../src/cli.ts";
 import { keyPair, sshsig } from "../sshsig.ts";
 import { INSTALL_ID, verifyDeps } from "../ws-helpers.ts";

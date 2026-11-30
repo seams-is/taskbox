@@ -202,12 +202,6 @@ export async function readScreenSharingList(c: CheckContext): Promise<ListView> 
   return { members, ...(group ? { group } : {}) };
 }
 
-// What's wrong with the list, or undefined when it is as it should be.
-export async function screenSharingAccess(c: CheckContext): Promise<ListView | undefined> {
-  const v = await readScreenSharingList(c);
-  return listFine(v, c.cfg.accounts.people) ? undefined : v;
-}
-
 // These rows are reached after the install tried the setting itself, so the fix is the manual step,
 // which works on a first install (no taskbox command yet) and when the install's own write was refused.
 export const FIREWALL_FIX = "As your admin user: System Settings, Network, Firewall, turn it on (and stealth mode in Options). If it won't stay on, a configuration profile manages it.";

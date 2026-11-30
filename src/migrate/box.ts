@@ -4,13 +4,13 @@
 // idempotent: it reads what is there and makes only what isn't.
 // What v2.6.1 left is only read: its install, its taskbox.json, its key files and its plists stay as
 // they are, so v2.6.1's own undo finds them (the design's table of what a rollback finds).
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { GATE_SHELL, REMOTE_SHELL, type Config, LAUNCHCTL_MS, type Paths, readStateJson } from "../config.ts";
 import { poolOf } from "../access.ts";
 import { applyAccountsStep, placeSystem, planAccountsStep, readRecord, uidOf, writeRecord } from "../accounts.ts";
 import { launchLoop, readControl } from "../availability.ts";
-import { bootId, monoNow } from "../core/boot.ts";
+import { monoNow } from "../core/boot.ts";
 import type { Report } from "../core/child.ts";
 import { eventLog } from "../core/events.ts";
 import type { RootState } from "../core/paths.ts";

@@ -15,10 +15,6 @@ import { readStateFile } from "../workspace/read.ts";
 
 export const CHECK_EVERY_MS = 3_600_000;
 
-// What holds an auto-update besides the box's own ops: a workspace ready, starting or saving. The
-// workspaces package names it; with none, nothing holds.
-export type Hold = () => string | undefined;
-
 // The box's own hold: only a Whole or a Heavy whose processes may run (starting, ready, saving or
 // ending: workspace/model.ts HOLDS) holds an update, and for HOLD_MAX_MS at most from the owner's
 // last OK of it (its approval, or its last resume). An approved one in the queue, any Light, and a
@@ -43,10 +39,6 @@ export function holdOf(s: WsState, now: number): UpdateHold | undefined {
     return { name, size: w.size, state: w.state, since, until, line: `workspace ${name} (${w.size}, ${w.state})` };
   }
   return undefined;
-}
-// The workspaces past their bound, for the update.held event and the row.
-export function holdsPast(s: WsState, now: number): string[] {
-  return s.workspaces.filter((w) => HOLDS.includes(w.state) && HOLD_SIZES.includes(w.size) && now >= (w.approvedAt ?? w.changedAt) + HOLD_MAX_MS).map((w) => w.name);
 }
 export function workspaceHold(path: string, rootUid: number, now: number): string | undefined {
   const r = readStateFile(path, rootUid);

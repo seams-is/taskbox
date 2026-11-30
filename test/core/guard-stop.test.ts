@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { OpDecl } from "../../src/optypes/decl.ts";
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
-import { eventLog, flushEvents, installTermFlush, keepEvents, readEvents } from "../../src/core/events.ts";
-import { begin, keepOps, readOp, writeOp } from "../../src/core/ops.ts";
+import { eventLog, flushEvents, installTermFlush, readEvents } from "../../src/core/events.ts";
 import { Passes } from "../../src/core/passes.ts";
 import { updateOwnedJson, withLock } from "../../src/core/rootfile.ts";
 import { recordOutcome } from "../../src/core/spool.ts";
@@ -13,22 +11,8 @@ import { FakeSys } from "../fake.ts";
 
 const uid = process.getuid!();
 const T = Date.parse("2026-11-25T12:00:00Z");
-const DAY = 86_400_000;
 const tmp = () => mkdtempSync(join(tmpdir(), "taskbox-review3-"));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const APP = "/opt/taskbox/app/src/cli.ts";
-const update: OpDecl = { who: ["owner"], wayBack: "It can only finish.", type: "update", phases: ["downloading", "verifying", "installing", "proving"], pointOfNoReturn: "installing", onBoot: () => "fail" };
-function setup() {
-  const sys = new FakeSys();
-  const root = tmp();
-  const ops = { dir: root, owner: uid };
-  const evDir = { dir: join(root, "events"), owner: uid };
-  const lines: string[] = [];
-  const d = { sys, ops, events: eventLog("guard", evDir, sys), log: (l: string) => lines.push(l), boot: "boot-1" };
-  const b = begin([], update, { subject: "box", params: { to: "3.0.1" }, actor: "owner" }, sys.now());
-  if (b.kind !== "start") throw new Error();
-  return { sys, d, op: b.op, lines, root, events: () => readEvents([{ ...evDir, writer: "guard" }]).events };
-}
 
 describe("a pass whose job rejects", () => {
   test("is logged once, counted, and in problems until its job works again", async () => {

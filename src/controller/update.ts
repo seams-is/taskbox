@@ -37,19 +37,6 @@ export const signersIn = (app: string) => join(app, "signers", "allowed_signers"
 // first install, and moved only by a signed transition (./signers.ts).
 export { pinFile };
 
-// Each pinned release key's fingerprint, as ssh-keygen -l shows it.
-export function signerPrints(file: string): string[] {
-  try {
-    return readFileSync(file, "utf8")
-      .split("\n")
-      .map((l) => / ([A-Za-z0-9+/]+={0,2})(?: |$)/.exec(l.trim().startsWith("#") ? "" : l)?.[1])
-      .filter((b): b is string => !!b)
-      .map((b) => `SHA256:${createHash("sha256").update(Buffer.from(b, "base64")).digest("base64").replace(/=+$/, "")}`);
-  } catch {
-    return [];
-  }
-}
-
 // What the screen shows from a signed statement, before the yes: the box's update screen's lines,
 // without the tarball's hash, which verifyRelease has checked.
 export const describe = (s: Statement): string[] => describeStatement(s).filter((l) => !/^(Tarball|Asset):/.test(l.trimStart()));

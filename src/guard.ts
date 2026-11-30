@@ -365,12 +365,6 @@ export function labelProblem(xpcServiceName: string | undefined): string | undef
   return `the guard writes workspaces only as ${GUARD_LABEL}, and this one ${was ? `runs as ${was}` : "wasn't started by launchd"}, so it keeps Screen Sharing's rules only: two guards would be two writers`;
 }
 
-// The workspace pass this guard runs: the real one under the current label, else the fence alone,
-// which writes nothing (workspace/pass.ts fencePass).
-export function workspacesFor(xpcServiceName: string | undefined, real: () => Promise<unknown>, fence: () => Promise<unknown> = async () => undefined): () => Promise<unknown> {
-  return labelProblem(xpcServiceName) === undefined ? real : fence;
-}
-
 // The fence alone, with its memory, for a guard under the wrong label.
 export function fenceRunner(d: WsDeps): () => Promise<void> {
   const mem = newWsMemory();

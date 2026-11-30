@@ -31,7 +31,7 @@ class Reader {
   private buf = Buffer.alloc(0);
   private wait: (() => void) | undefined;
   private done: Error | undefined;
-  constructor(private s: Socket) {
+  constructor(s: Socket) {
     s.on("data", (d: Buffer) => {
       this.buf = Buffer.concat([this.buf, d]);
       this.wait?.();

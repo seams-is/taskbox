@@ -386,9 +386,6 @@ export async function screenSharingList(sys: Sys): Promise<ListNow | undefined> 
 
 export type ListPlan = { make: boolean; add: string[]; drop: string[]; others: string[]; nested: boolean };
 
-// The Administrators group's GeneratedUID, which macOS nests in the list by default (ran: macOS 27).
-export const ADMIN_GROUP_GUID = "ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050";
-
 // What the install changes in the list: it adds each person who is a standard account and isn't on
 // it, and takes off anyone taskbox added who is no longer a person. Anyone else on it is left, and
 // taskbox check names them. Nothing changes here.

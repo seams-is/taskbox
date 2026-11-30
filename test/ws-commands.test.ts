@@ -18,7 +18,7 @@ import { readStateFile, writeStateFile } from "../src/workspace/pass.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, fakeLaunchd, quietBox, tempRoot, testBox } from "./helpers.ts";
 import { keyPair } from "./sshsig.ts";
-import { HOUR, INSTALL_ID, ok, readyState, RULES, T, verifyDeps } from "./ws-helpers.ts";
+import { INSTALL_ID, ok, readyState, RULES, T, verifyDeps } from "./ws-helpers.ts";
 import { pause } from "../src/workspace/model.ts";
 import { claimFor } from "../src/workspace/claim.ts";
 import { HERE } from "../src/workspace/cmd.ts";

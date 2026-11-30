@@ -63,14 +63,6 @@ export function rotated(s: Nonces, subject: string, now: number, rand: NonceRand
   return { state: { v: 1, subjects: trim(subjects) }, nonce };
 }
 
-// A workspace's subject goes when it ends.
-export function withoutSubject(s: Nonces, subject: string): Nonces {
-  if (!Object.hasOwn(s.subjects, subject)) return s;
-  const subjects = { ...s.subjects };
-  delete subjects[subject];
-  return { v: 1, subjects };
-}
-
 function trim(subjects: Nonces["subjects"]): Nonces["subjects"] {
   const keys = Object.keys(subjects);
   if (keys.length <= SUBJECTS_MAX) return subjects;
@@ -110,5 +102,3 @@ export const nonceFor = (path: string, subject: string, o: Owner & { now: number
     return { state: r.state, out: r.nonce };
   });
 
-// A workspace's subject goes, when the workspace ends.
-export const dropNonce = (path: string, subject: string, o: Owner): Promise<void> => updateNonces(path, o, (s) => ({ state: withoutSubject(s, subject), out: undefined }));

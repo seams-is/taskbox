@@ -1,8 +1,8 @@
 // taskbox/v3-clock-safe: the shipped reads that could end, remove or accept something on a wall clock
 // step are on the monotonic clock or the boot's own uuid now.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { oneJob, vmStartGuard } from "../../src/loop.ts";
 import { decideWatch, watchClockFile, watchUsed } from "../../src/ops.ts";
 import { FakeSys } from "../fake.ts";

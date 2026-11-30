@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type CliDeps, main } from "../src/cli.ts";
-import { type CommandSpec, duration, EXIT, memory, parse } from "../src/command.ts";
+import { type CommandSpec, duration, EXIT, parse } from "../src/command.ts";
 import { paths } from "../src/config.ts";
 import { commandFiles } from "../src/cmd/index.ts";
 import { loadRegistry, parseLine, registry, registryProblem } from "../src/registry.ts";
@@ -116,8 +116,6 @@ describe("the registry", () => {
   test("durations and memory take the units help names", () => {
     expect([duration("90s"), duration("30m"), duration("1h"), duration("2d"), duration("0")]).toEqual([90_000, 1_800_000, 3_600_000, 172_800_000, 0]);
     for (const bad of ["", "1", "1.5h", "-1m", "01m", "1w"]) expect(duration(bad)).toBeUndefined();
-    expect([memory("512M"), memory("4G")]).toEqual([512, 4096]);
-    expect(memory("4GB")).toBeUndefined();
   });
 });
 

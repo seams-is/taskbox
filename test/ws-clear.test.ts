@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { elevation, rootPaths } from "../src/elevate.ts";
+import { elevation } from "../src/elevate.ts";
+import { rootPaths } from "./helpers.ts";
 import { parseLine } from "../src/registry.ts";
 import { writePoolRecord } from "../src/pin.ts";
 import { clear, type ClearDeps } from "../src/workspace/clear.ts";

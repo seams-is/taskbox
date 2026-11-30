@@ -228,4 +228,3 @@ describe("the keeping pass", () => {
     expect(readEvents([{ dir: s.events, owner: uid, writer: "guard" }]).events.some((e) => e.type === "events.dropped")).toBe(true);
   });
 });
-const GUARD = 60_000;

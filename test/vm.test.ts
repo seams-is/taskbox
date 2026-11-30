@@ -11,7 +11,7 @@ import { Evaluator } from "../src/net/rules.ts";
 import { softnetRules, TartEngine } from "../src/tart.ts";
 import { DEFAULT_ENGINE, engineFor, ENGINES, kitFor, type NetPolicy, type VmEngine, type VmInfo } from "../src/vm.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, loopDeps, settingsDir, settingsText, tempRoot, testBox } from "./helpers.ts";
+import { CFG, loopDeps, settingsText, tempRoot, testBox } from "./helpers.ts";
 
 const repo = join(import.meta.dir, "..");
 const LINUX_IMAGE = "ghcr.io/cirruslabs/ubuntu-runner-arm64@sha256:" + "1".repeat(64);
@@ -162,7 +162,7 @@ describe("the loop with any VmEngine", () => {
 
 describe("Tart, the one engine", () => {
   test("the policy becomes the same Softnet flags as before the engine", () => {
-    const net = netFor(CFG, "203.0.113.7");
+    const net = netFor("203.0.113.7");
     expect(softnetRules(net)).toEqual({ block: ["203.0.113.7/32", "100.64.0.0/10", "@host"], allow: ["out proto udp @host port 53", "out proto tcp @host port 53"] });
     const sys = new FakeSys();
     const t = new TartEngine(sys, paths("/", testBox()));

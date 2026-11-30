@@ -92,11 +92,6 @@ export function duration(v: string): number | undefined {
   if (!m) return undefined;
   return Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
 }
-// A memory size in M or G. In MiB, or undefined.
-export function memory(v: string): number | undefined {
-  const m = /^([1-9]\d{0,6})([MG])$/.exec(v);
-  return m ? Number(m[1]) * (m[2] === "G" ? 1024 : 1) : undefined;
-}
 const count = (v: string) => /^[1-9]\d{0,4}$/.test(v);
 // A value's check for the global flags that take one. --since and --until take a duration or an ISO time.
 const GLOBAL_CHECKS: Partial<Record<GlobalFlag, (v: string) => boolean>> = {

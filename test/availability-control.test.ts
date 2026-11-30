@@ -420,7 +420,7 @@ describe("the owner's signed requests", () => {
   );
 
   test("every command that takes --signed has its handler, and the reverse", async () => {
-    const { contractProblem } = await import("../src/core/dispatch.ts");
+    const { contractProblem } = await import("./helpers.ts");
     const { registry } = await import("../src/registry.ts");
     expect(contractProblem(registry(), requestHandlers())).toBeUndefined();
     expect(requestHandlers().signed.map((h) => h.action).sort()).toEqual(["connect.begin", "drain", "key.add", "key.rotate", "op.cancel", "pause", "resume", "rollback", "settings.apply", "settings.repo", "start", "stop", "update", "withdraw", "workspace.approve", "workspace.clear", "workspace.end", "workspace.pause", "workspace.request", "workspace.resume"]);

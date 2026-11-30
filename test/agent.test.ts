@@ -3,7 +3,7 @@
 // should be, before anything is installed. A fake macOS directory stands for dscl and its friends.
 import { bug } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { validateAccounts } from "../src/access.ts";
@@ -12,9 +12,8 @@ import { paths, REMOTE_SHELL } from "../src/config.ts";
 import { guardAgent, install, type InstallDeps, keepAgent, placeAgent, Stop } from "../src/install.ts";
 import { Log } from "../src/log.ts";
 import { readFileSync } from "node:fs";
-import { FakeSys, githubRoutes } from "./fake.ts";
-import { CFG, copyRepo, tempRoot, testBox } from "./helpers.ts";
-import { lasting } from "./tmpclean.ts";
+import { FakeSys } from "./fake.ts";
+import { tempRoot, testBox } from "./helpers.ts";
 
 const AGENT = "taskbox-agent";
 const guidFor = (uid: number) => `0F0F0F0F-0000-0000-0000-${String(uid).padStart(12, "0")}`;
@@ -349,9 +348,6 @@ describe("the guard puts the agent back", () => {
 // The whole install, with the commit's tarball this repo: a Stop at the agent leaves everything
 // after it undone, so the release in place stays current and running.
 describe("an agent step that stops the install", () => {
-  const repo = join(import.meta.dir, "..");
-  let srcTree: string | undefined;
-  const TARBALL = "the commit's tarball";
   async function run(dir: Dir, before?: (p: InstallDeps["paths"]) => void) {
     const { healthyBox, installDeps, stageRelease } = await import("./helpers.ts");
     // The service, there already, a standard user who can unlock the disk.

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_BUN, follow, O_EXLOCK, runChild } from "../../src/core/child.ts";
 import { appendEvent, eventLog, keepEvents, newEvent, readEvents } from "../../src/core/events.ts";
-import { begin, opProblem, readOp, writeOp } from "../../src/core/ops.ts";
+import { begin, opProblem, readOp } from "../../src/core/ops.ts";
 import { answer, LAPSE_MS, lapse, noPending, raise } from "../../src/core/pending.ts";
 import { keepOutcomes, recordOutcome } from "../../src/core/spool.ts";
 import { checkSigned, CONTROL_NS, signedWord, statementFor, statementText, Verified } from "../../src/core/statement.ts";

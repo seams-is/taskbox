@@ -51,7 +51,7 @@ describe("a GitHub answer, classed", () => {
     expect(bodyFailed(new SyntaxError("x"), "x").kind).toBe("server");
     expect(bodyFailed(Object.assign(new Error("t"), { name: "TimeoutError" }), "x").kind).toBe("timeout");
     const sys = new FakeSys();
-    sys.routes.unshift((method, url) => (url.endsWith("/installation") ? new Response("<html>proxy</html>", { status: 200 }) : undefined));
+    sys.routes.unshift((_method, url) => (url.endsWith("/installation") ? new Response("<html>proxy</html>", { status: 200 }) : undefined));
     const d = loopDeps(sys, tempRoot());
     await expect(d.gh.token("runners")).rejects.toMatchObject({ kind: "server" });
     const { GitHub } = await import("../src/github.ts");

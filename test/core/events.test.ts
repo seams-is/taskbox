@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendAdmin, appendEvent, type Event, eventLine, eventLog, eventProblem, keepEvents, looksSecret, newEvent, readEvents } from "../../src/core/events.ts";
+import { appendAdmin, appendEvent, eventLine, eventLog, eventProblem, keepEvents, looksSecret, newEvent, readEvents } from "../../src/core/events.ts";
 import { idOf, isId, ulid } from "../../src/core/ids.ts";
 
 const uid = process.getuid!();

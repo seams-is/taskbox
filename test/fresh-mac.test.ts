@@ -1,7 +1,7 @@
 // A stock Mac: the firewall and stealth mode off, AirPlay Receiver on. The install makes the box's
 // own settings true itself, so the preflight passes.
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { install, makeServiceHome, settleBox, Stop } from "../src/install.ts";
 import { FIREWALL_FIX } from "../src/checks.ts";
 import { FakeSys, NETSTAT_CLEAN } from "./fake.ts";

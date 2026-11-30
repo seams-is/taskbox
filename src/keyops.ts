@@ -7,7 +7,7 @@ import type { AppRole } from "./connect.ts";
 import { bootId } from "./core/boot.ts";
 import { CHILD_BUN, jobLabel, leasePath, progressPath, type Report, reporter, reportsPath, runChild } from "./core/child.ts";
 import type { Answer, HandlerCtx } from "./core/dispatch.ts";
-import { begin, end, listOps, type Op, type OpFolder, opEvent, readOp, writeOp } from "./core/ops.ts";
+import { begin, listOps, type Op, type OpFolder, opEvent, readOp, writeOp } from "./core/ops.ts";
 import type { Json } from "./core/statement.ts";
 import { appOpRunning, HEX64, ROTATE_APP_MS } from "./keyrotate.ts";
 import { opType } from "./optypes/index.ts";

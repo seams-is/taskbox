@@ -13,7 +13,7 @@
 // Handlers apply what they are given and answer within HANDLER_MS: a long change starts an op
 // (core/child.ts) and returns its id. One that takes longer is answered `timeout` and left running,
 // so a handler must be safe to leave.
-import type { CommandSpec, ErrorCode } from "../command.ts";
+import type { ErrorCode } from "../command.ts";
 import { ERROR_CODES } from "../command.ts";
 import type { Config, Paths } from "../config.ts";
 import type { Sys } from "../sys.ts";
@@ -111,15 +111,6 @@ export function handlersFrom(files: readonly HandlerFile[]): Handlers {
 }
 let cached: Handlers | undefined;
 export const requestHandlers = (): Handlers => (cached ??= handlersFrom(handlerFiles));
-
-// A command that lists --signed and a signed handler are named by one string, path.join("."): each
-// such command needs a handler for its action, and each signed handler such a command.
-export function contractProblem(specs: readonly CommandSpec[], h: Handlers): string | undefined {
-  const cmds = specs.filter((s) => (s.flags ?? []).includes("signed")).map((s) => s.path.join("."));
-  for (const a of cmds) if (!h.signed.some((x) => x.action === a)) return `taskbox ${a.replace(".", " ")} takes --signed, and no handler takes ${a}`;
-  for (const x of h.signed) if (!cmds.includes(x.action)) return `a handler takes ${x.action}, and no command for it takes --signed`;
-  return undefined;
-}
 
 function signedBody(b: Record<string, unknown>): string | undefined {
   if (Object.keys(b).join(",") !== "word,action,args") return "a signed request's fields aren't word, action and args";

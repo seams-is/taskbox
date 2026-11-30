@@ -144,9 +144,6 @@ export function guardedChanges(from: Doc, to: Doc): Change[] {
   return out;
 }
 
-// Whether a path is guarded: it is a rule's path, or lies under or over one.
-export const guarded = (path: string): boolean => RULES.some((r) => path === r.path || path.startsWith(`${r.path}.`) || r.path.startsWith(`${path}.`));
-
 // A commit's settings with each widening change held back at the value in force.
 export function holdBack(to: Doc, from: Doc, held: readonly string[]): Doc {
   let out = to;

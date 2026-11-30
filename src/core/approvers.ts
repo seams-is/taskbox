@@ -8,7 +8,7 @@
 // - add and replace: only after `confirm` at the box (a lasting change, pending.ts);
 // - remove: a signed request by another pinned key, at once (narrowing), with no ban;
 // - reset: an admin at the box, after a typed yes.
-import { approverKeyProblem, fingerprint, type Pin } from "../approver.ts";
+import { approverKeyProblem, fingerprint } from "../approver.ts";
 import { isObj, readOwnedJson, type Read, time, updateOwnedJson, type WriteRules } from "./rootfile.ts";
 
 export const APPROVERS_V = 1;
@@ -107,17 +107,6 @@ export function resetKeys(s: Approvers): Change {
 }
 
 const keepCleared = (l: string[]) => [...new Set(l)].slice(-CLEARED_MAX);
-
-// v2's one pin (pin.ts) as v3's file, for the move to v3. A pin that can't be read gives nothing:
-// the owner trusts a key at the box again.
-export function fromPin(p: Pin, now: number): Approvers | undefined {
-  if (p.state === "bad") return undefined;
-  if (p.state === "none") return noApprovers();
-  if (p.state === "cleared") return { v: 1, gen: p.gen, keys: [], cleared: keepCleared(p.cleared) };
-  const fp = fingerprint(p.key);
-  if (approverKeyProblem(p.key) !== undefined || p.cleared.includes(fp)) return undefined;
-  return { v: 1, gen: p.gen, keys: [{ key: p.key, fingerprint: fp, pinnedAt: now, how: "migrated", gen: p.gen }], cleared: keepCleared(p.cleared) };
-}
 
 // A file that can't be read pins nothing: no signature checks against it.
 export function readApprovers(path: string, rootUid = 0): Read<Approvers> {

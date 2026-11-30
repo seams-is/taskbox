@@ -13,7 +13,6 @@ import { type Deps, isStop } from "./reach.ts";
 // its words carry the size shown; s adds --screen, so they carry the screen too.
 export const BOX_KEYS: Record<string, string[]> = { p: ["pause"], x: ["drain"], r: ["resume"] };
 export const CARD_KEYS: Record<string, string[]> = { a: ["workspace", "approve"], s: ["workspace", "approve"], d: ["workspace", "deny"], p: ["workspace", "pause"], r: ["workspace", "resume"], e: ["workspace", "end"] };
-export const KEYS = BOX_KEYS;
 export const HELP = "Up and down pick a box or a card. A box: p pause, x drain, r resume. A card: a approve, s approve with its screen, d deny, p pause, r resume, e end. Each but deny is signed with Touch ID. q quits.";
 // Where the agents' work is: their folder is theirs alone.
 export const WORK = "Your agents' work reaches you as PRs: review and merge them, and work in your own clones.";

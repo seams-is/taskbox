@@ -9,7 +9,8 @@ import { errorAnswer } from "../src/answers.ts";
 import { readEnvelopes } from "../src/schema.ts";
 import { type CliDeps, main } from "../src/cli.ts";
 import { paths } from "../src/config.ts";
-import { rootPaths, SUDO, TASKBOX } from "../src/elevate.ts";
+import { SUDO, TASKBOX } from "../src/elevate.ts";
+import { rootPaths } from "./helpers.ts";
 import { FakeSys } from "./fake.ts";
 import { fakeLaunchd, quietBox, tempRoot, testBox } from "./helpers.ts";
 

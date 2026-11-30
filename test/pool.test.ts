@@ -2,8 +2,7 @@
 // it, a re-run changes nothing, remove offers it only when taskbox made it, and taskbox check reads
 // each of its keys. A fake macOS directory stands for dscl, id, dseditgroup and sysadminctl.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { POOL_USER } from "../src/access.ts";
 import { type AccountDeps, denyIn, groupsProblem, listsUser, placePool, planPool, poolProblem, undenyIn } from "../src/accounts.ts";

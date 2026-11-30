@@ -1,20 +1,17 @@
 // v2.1.0: choosing the kind by GitHub's queued jobs, read as a second App, Actions read only.
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Config, loadConfig } from "../src/config.ts";
 import { Log } from "../src/log.ts";
-import { oneJob } from "../src/loop.ts";
 import { choiceLine } from "../src/ops.ts";
 import { MAX_RUNS, QueueError, QueueReader, queueReaderFor, queueWhy, TOKEN_KEEP_MS } from "../src/queue.ts";
-import { FakeSys, githubRoutes, json } from "./fake.ts";
-import { CFG, loopDeps, PEM, settingsDir, settingsText, tempRoot } from "./helpers.ts";
+import { FakeSys, json } from "./fake.ts";
+import { CFG, PEM, settingsText } from "./helpers.ts";
 
-const repo = join(import.meta.dir, "..");
 const LINUX_IMAGE = "ghcr.io/cirruslabs/ubuntu-runner-arm64@sha256:" + "1".repeat(64);
 const LCFG: Config = { ...CFG, linux: { label: "taskbox-linux", image: LINUX_IMAGE, vmCpus: 4, vmMemoryMB: 8192 } };
-const BOTH = ["macos", "linux"] as const;
 const T0 = Date.parse("2026-11-17T10:00:00Z");
 
 // GitHub's Actions API for the jobs repo, as the second App sees it.

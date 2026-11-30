@@ -21,7 +21,6 @@ export interface RevokeList {
 export function revokeListText(shas: readonly string[]): string {
   return `${JSON.stringify({ v: 1, type: "revokes", transitions: [...new Set(shas)].sort() })}\n`;
 }
-export const EMPTY_REVOKES = revokeListText([]);
 
 export function parseRevokeList(text: string): RevokeList | undefined {
   if (text.length > REVOKES_MAX || !text.endsWith("\n") || text.indexOf("\n") !== text.length - 1) return undefined;

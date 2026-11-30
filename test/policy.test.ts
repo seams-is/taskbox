@@ -35,19 +35,6 @@ describe("policyFor", () => {
     const p = policyFor({ service: "old-service", agent: "old-agent", people: ["PERSON"] });
     expect(p.ssh.map((r) => r.action)).toEqual(["accept"]);
     expect(p.sshTests[0]!.deny).toContain("PERSON");
-    const { sshPeopleOf, sshChangeLines } = await import("../src/policy.ts");
-    const before = sshPeopleOf({ remoteUser: "old-agent", screenSharingUsers: ["PERSON"] });
-    expect(before).toEqual(["PERSON"]);
-    const lines = sshChangeLines(before, []);
-    expect(lines[0]).toBe("PERSON loses Tailscale SSH to the box. Screen Sharing stays.");
-    expect(lines.at(-1)).toContain('replace taskbox\'s entries');
-  });
-
-  test("an update that keeps who has SSH says nothing; one that adds someone says so", async () => {
-    const { sshPeopleOf, sshChangeLines } = await import("../src/policy.ts");
-    expect(sshChangeLines(sshPeopleOf({ accounts: { service: "s", people: ["pat"], ssh: ["pat"] } }), ["pat"])).toEqual([]);
-    expect(sshChangeLines(sshPeopleOf({ accounts: { service: "s", people: ["pat"] } }), [])).toEqual([]);
-    expect(sshChangeLines([], ["pat"])[0]).toBe("pat gains Tailscale SSH to the box, in check mode.");
   });
 
   test("the doc's policy is the example's", () => {

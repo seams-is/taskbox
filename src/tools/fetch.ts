@@ -99,10 +99,6 @@ export async function hostAddress(host: string, resolve: Resolve): Promise<{ add
   if (bad) return { why: `${h.slice(0, 80)} resolves to ${bad}, on the box's side of the internet` };
   return { address: addrs[0]!, family: isIP(addrs[0]!) as 4 | 6 };
 }
-export async function hostProblem(host: string, resolve: Resolve): Promise<string | undefined> {
-  const a = await hostAddress(host, resolve);
-  return "why" in a ? a.why : undefined;
-}
 
 // One pin, into the store. maxBytes: what this file may take, from maxGB and the disk floor.
 // ceilingMs: how long this one may take, within the pass's budget for fetching.

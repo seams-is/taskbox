@@ -1,10 +1,9 @@
 // v2.1.0: the Linux VM kind. One slot serves both labels, a job at a time.
 import { BUG_IF_STAYS } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { diskNeed } from "../src/checks.ts";
 import { type Config, DEFAULT_TURN_IDLE_MINUTES, forKind, kindsOf, loadConfig, paths, pathsForKind } from "../src/config.ts";
 import { DOCKER_BIP, DOCKER_NETS_SCRIPT, DOCKER_POOLS, GUESTS } from "../src/guest.ts";
@@ -16,8 +15,8 @@ import { activePull, readPull } from "../src/progress.ts";
 import { plainLogEntries } from "../src/ops.ts";
 import { computeState } from "../src/state.ts";
 import { readLoopState, screen } from "../src/watch.ts";
-import { FakeSys, githubRoutes, json, jwtOf, SECRETS } from "./fake.ts";
-import { CFG, loopDeps, PEM, settingsDir, settingsText, tempRoot, testBox, asRoot, fakeLaunchd, fakeTailscale, healthyBox, installDeps, stageRelease, writeSettings } from "./helpers.ts";
+import { FakeSys, SECRETS } from "./fake.ts";
+import { CFG, loopDeps, settingsDir, settingsText, tempRoot, testBox, asRoot, fakeLaunchd, fakeTailscale, healthyBox, installDeps, stageRelease, writeSettings } from "./helpers.ts";
 
 const repo = join(import.meta.dir, "..");
 const LINUX_IMAGE = "ghcr.io/cirruslabs/ubuntu-runner-arm64@sha256:" + "1".repeat(64);

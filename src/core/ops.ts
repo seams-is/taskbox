@@ -22,7 +22,6 @@ import type { OpDecl } from "../optypes/decl.ts";
 export const OP_V = 1;
 export const STATES = ["running", "succeeded", "failed", "cancelled"] as const;
 export type OpState = (typeof STATES)[number];
-export const KEEP_MS = 30 * 86_400_000;
 export const OP_MAX_BYTES = 64 * 1024;
 const TYPE = /^[a-z][a-z0-9-]{0,31}$/;
 const PHASE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -184,25 +183,6 @@ export function cancel(op: Op, now: number, actor: string, wayBack = "It can onl
   if (pastNoReturn(op)) return { ok: false, why: `The ${op.type} is past ${op.pointOfNoReturn}, so it can't be cancelled. ${wayBack}` };
   return { ok: true, op: end(op, "cancelled", now, { why: `cancelled by ${actor}`.slice(0, 240) }), changed: true };
 }
-
-// After a restart of the box: each running op as its type says. A type this release doesn't know
-// fails, since nothing here can carry it on.
-export function onBoot(ops: readonly Op[], types: readonly OpType[], now: number): { ops: Op[]; changed: Op[] } {
-  const changed: Op[] = [];
-  const out = ops.map((op) => {
-    if (op.state !== "running") return op;
-    const t = types.find((x) => x.type === op.type);
-    const what = t ? t.onBoot(op) : "fail";
-    if (what === "resume") return op;
-    const next = end(op, what === "cancel" ? "cancelled" : "failed", now, { why: "the box restarted" });
-    changed.push(next);
-    return next;
-  });
-  return { ops: out, changed };
-}
-
-// Records ended more than 30 days ago go.
-export const expired = (op: Op, now: number) => op.endedAt !== null && now - op.endedAt > KEEP_MS;
 
 // The writer's folder of records. owner: the writer's uid.
 export interface OpFolder {

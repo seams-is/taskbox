@@ -21,7 +21,7 @@ import { cleanLeftovers, engineOf, isJobVm, type LoopDeps, removeOldImages } fro
 import { kitFor } from "./vm.ts";
 import { rows } from "./rows/index.ts";
 import { bootId, isBootId, monoNow } from "./core/boot.ts";
-import { endOpJobs, oneShotPlist, oneShotScript, pidAlive, reloadThroughLaunchd, stopChildren } from "./core/child.ts";
+import { endOpJobs, pidAlive, reloadThroughLaunchd, stopChildren } from "./core/child.ts";
 import { begin, end, listOps, type Op, type OpFolder, opEvent, toPhase, writeOp } from "./core/ops.ts";
 import { opType } from "./optypes/index.ts";
 import { eventLog } from "./core/events.ts";
@@ -380,7 +380,6 @@ export interface LogRead {
   grep?: string;
   follow?: { stopped(): boolean; stream?(lines: string[], result: Record<string, unknown>): void };
 }
-export const LOG_FROM = ["loop", "guard", "keys", "install"] as const;
 
 export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<number> {
   const file = !o.from || o.from === "loop" ? d.paths.log : o.from === "guard" ? d.paths.guardLog : undefined;
@@ -543,12 +542,6 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
 // install delete one left behind.
 export function reloadToken(p: Pick<Paths, "tailscaleSocket">): string {
   return join(dirname(p.tailscaleSocket), "taskbox-tailscaled-reload");
-}
-export function reloadScript(label: string, plist: string, token: string, self: string): string {
-  return oneShotScript({ job: RELOAD_JOB, target: label, plist, token, self, waitS: BOOTOUT_WAIT_S });
-}
-export function reloadPlist(script: string): string {
-  return oneShotPlist(RELOAD_JOB, script);
 }
 
 function readText(path: string): string | undefined {

@@ -7,7 +7,6 @@ import { GUARD_FULL_MS } from "../guard.ts";
 import { BROKER_ACCOUNT } from "../keys.ts";
 import { Log } from "../log.ts";
 import { join } from "node:path";
-import type { Asker } from "../broker.ts";
 import { eventLog, type EventLog } from "../core/events.ts";
 import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
@@ -44,19 +43,6 @@ export function usedToEvents(o: { usedFile: string; mark: string; rootUid?: numb
   }
   if (done.length) writeOwnedText(o.mark, `${JSON.stringify({ hour: last })}\n`, { mode: 0o644, owner: o.rootUid ?? 0, ...(o.chown ? { chown: o.chown } : {}) });
   return done;
-}
-
-// The runner group's allowed workflows put back to the settings' list, through the guard's socket. The
-// settings op calls it once the settings carry the list.
-export async function groupPass(ask: Asker, workflows: string[], events: Pick<EventLog, "write">, log: (l: string) => void): Promise<string> {
-  const a = await ask({ ask: "group-workflows", workflows });
-  if (!a.ok) return (log(`the runner group's workflows couldn't be checked: ${a.why}`), "unchecked");
-  const did = String((a as { did?: unknown }).did);
-  if (did === "corrected") {
-    const before = (a as { before?: { workflows?: string[] } }).before?.workflows?.length ?? 0;
-    events.write({ type: "connect.group-corrected", actor: "taskbox", subject: "box", text: `The runner group's allowed workflows were put back to the settings' ${workflows.length} (GitHub had ${before}).` });
-  }
-  return did;
 }
 
 // Each full pass: a connect op that was cancelled or passed its deadline has its pending App dropped,

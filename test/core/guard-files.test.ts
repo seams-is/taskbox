@@ -62,23 +62,7 @@ describe("the lock", () => {
       expect(Object.keys(mod).filter((k) => /^write(Nonces|Pending|Approvers|Outcomes)$/.test(k))).toEqual([]);
     }
   });
-  test("issuing a nonce and ending a workspace's subject, at once, beside a signed request's rotation, all land", async () => {
-    const { dropNonce, nonceFor, readNonces, updateNonces } = await import("../../src/core/nonces.ts");
-    const p = join(tmp(), "nonces.json");
-    const o = { now: T, rootUid: uid, exists: () => true };
-    const a = await nonceFor(p, "box", o);
-    await nonceFor(p, "nova-1", o);
-    const { rotated } = await import("../../src/core/nonces.ts");
-    const rotation = updateNonces(p, { rootUid: uid }, async (s) => {
-      await wait(20);
-      return { state: rotated(s, "box", T).state, out: undefined };
-    });
-    await Promise.all([rotation, dropNonce(p, "nova-1", { rootUid: uid })]);
-    const r = readNonces(p, uid);
-    if (r.kind !== "ok") throw new Error();
-    expect(Object.keys(r.value.subjects)).toEqual(["box"]);
-    expect(r.value.subjects.box!.nonce).not.toBe(a);
-  });
+
 });
 
 describe("temporary names left by a crash", () => {

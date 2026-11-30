@@ -2,10 +2,10 @@
 // read by the loop from there only.
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIONS_PERMISSIONS, placeSourceKey, proveActionsKey } from "../src/keys.ts";
+import { ACTIONS_PERMISSIONS, proveActionsKey } from "../src/keys.ts";
 import { type Config, paths, sourceKeyPath } from "../src/config.ts";
 import { Log } from "../src/log.ts";
 import { actionsKeyProblem, queueReaderFor, QueueReader, readActionsKey, secondKeyRow } from "../src/queue.ts";
@@ -86,30 +86,6 @@ describe("proving the key with GitHub", () => {
 });
 
 describe("placing a key", () => {
-  test("written in root's folder under its App's ID, the service's at mode 600", async () => {
-    const { d, sys, p, chowned } = box();
-    expect(await placeSourceKey(d, KEY2, 4242, me)).toBeUndefined();
-    const file = join(p.actionsKeyDir, "actions-4242.pem");
-    expect(readFileSync(file, "utf8")).toBe(KEY2);
-    expect(lstatSync(file).mode & 0o7777).toBe(0o600);
-    // root's at 700, every ACL entry off, then the service's one to search it.
-    expect(lstatSync(p.actionsKeyDir).mode & 0o777).toBe(0o700);
-    expect(sys.calls.filter((c) => c.cmd === "/bin/chmod").map((c) => c.args)).toEqual([["-N", p.actionsKeyDir], ["+a", "user:taskbox allow search", p.actionsKeyDir]]);
-    expect(chowned).toEqual([`/opt/taskbox-keys ${me}:0`, `/opt/taskbox-keys/actions-4242.pem.new ${me}:20`]);
-    expect(actionsKeyProblem(p.actionsKeyDir, file, me, me)).toBeUndefined();
-    expect(sourceKeyPath(p, 4242)).toBe(file);
-  });
-
-  // test.serial: more than 50 ms of work alone (test/setup.ts).
-  test.serial("a second App's key goes beside the first; neither overwrites the other", async () => {
-    const { d, p } = box();
-    await placeSourceKey(d, KEY2, 4242, me);
-    const NEW = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey;
-    await placeSourceKey(d, NEW, 5150, me);
-    expect(readFileSync(join(p.actionsKeyDir, "actions-4242.pem"), "utf8")).toBe(KEY2);
-    expect(readFileSync(join(p.actionsKeyDir, "actions-5150.pem"), "utf8")).toBe(NEW);
-  });
-
   test("the key from before, actions-key.pem, is read while it is the only one", () => {
     const { p } = box();
     mkdirSync(p.actionsKeyDir, { recursive: true });
@@ -117,38 +93,6 @@ describe("placing a key", () => {
     expect(sourceKeyPath(p, 4242)).toBe(join(p.actionsKeyDir, "actions-key.pem"));
     writeFileSync(join(p.actionsKeyDir, "actions-4242.pem"), KEY2);
     expect(sourceKeyPath(p, 4242)).toBe(join(p.actionsKeyDir, "actions-4242.pem"));
-  });
-
-  test("a keys folder that is a link, or not root's: nothing placed", async () => {
-    const b = box();
-    mkdirSync(join(b.root, "elsewhere"));
-    symlinkSync(join(b.root, "elsewhere"), b.p.actionsKeyDir);
-    expect(await placeSourceKey(b.d, KEY2, 4242, me)).toMatch(/isn't a folder, so the key wasn't placed/);
-    expect(existsSync(join(b.root, "elsewhere/actions-4242.pem"))).toBe(false);
-    const c = box();
-    expect(await placeSourceKey({ ...c.d, rootUid: me + 1 }, KEY2, 4242, me)).toMatch(/isn't root's/);
-  });
-
-  test("a link planted at the new file's name is removed, never written through", async () => {
-    const { d, p, root } = box();
-    mkdirSync(p.actionsKeyDir, { mode: 0o755 });
-    writeFileSync(join(root, "target"), "untouched");
-    symlinkSync(join(root, "target"), join(p.actionsKeyDir, "actions-4242.pem.new"));
-    await placeSourceKey(d, KEY2, 4242, me);
-    expect(readFileSync(join(root, "target"), "utf8")).toBe("untouched");
-    expect(readFileSync(join(p.actionsKeyDir, "actions-4242.pem"), "utf8")).toBe(KEY2);
-  });
-
-  test("a folder left open by someone is closed again; a chmod that fails stops it", async () => {
-    const b = box();
-    mkdirSync(b.p.actionsKeyDir);
-    chmodSync(b.p.actionsKeyDir, 0o777);
-    await placeSourceKey(b.d, KEY2, 4242, me);
-    expect(lstatSync(b.p.actionsKeyDir).mode & 0o777).toBe(0o700);
-    const c = box();
-    c.sys.responders.unshift((cmd) => (cmd === "/bin/chmod" ? { code: 1, stdout: "", stderr: "" } : undefined));
-    expect(await placeSourceKey(c.d, KEY2, 4242, me)).toMatch(/^chmod -N failed/);
-    expect(existsSync(join(c.p.actionsKeyDir, "actions-4242.pem"))).toBe(false);
   });
 });
 
