@@ -1,6 +1,5 @@
-// What the tool cache no longer needs: a base VM that no kind clones now goes, then each generation
-// no base and no current pin set holds, then each blob nothing pins. Run only while no VM start holds
-// the gate, so no clone of a base is in progress as it goes. A clone already made is its own copy.
+// Removes what the tool cache no longer needs. Run only while no VM start holds the gate, so no
+// clone of a base is in progress as it goes. A clone already made is its own copy.
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { VmEngine } from "../vm.ts";
@@ -19,7 +18,6 @@ export async function cleanup(d: { engine: VmEngine; log(line: string): void }, 
     }
     await d.engine.stop(r.name, 10).catch(() => undefined);
     const del = await d.engine.delete(r.name).catch(() => ({ code: 1, stdout: "", stderr: "" }));
-    // Gone already counts as gone.
     const listed = await d.engine.list().catch(() => undefined);
     if (del.code === 0 || (listed && !listed.some((v) => v.name === r.name))) {
       dropBase(s, r.name);

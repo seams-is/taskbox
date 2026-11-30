@@ -1,13 +1,10 @@
-// taskbox tool refresh: an op the service account starts and the loop runs. The command writes the op's
-// record and the request (refresh.json) in the service's own folders; the loop's next free slot reads
-// the request, runs the pass with every phase on the op, and removes the request. Pins never change.
+// taskbox tool refresh: an op the service account starts and the loop runs. Pins never change.
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";
 import { begin, end, listOps, type Op, type OpFolder, readOp, toPhase, withProgress, writeOp } from "../core/ops.ts";
 import { opType } from "../optypes/index.ts";
 import { writeOwnedText } from "../core/rootfile.ts";
 import type { Store } from "./store.ts";
 
-// Its type is declared in src/optypes/tools.ts.
 const TOOL_REFRESH = () => opType("tool-refresh");
 
 export interface RefreshAsk {
@@ -16,7 +13,6 @@ export interface RefreshAsk {
   at: number;
 }
 
-// The request, read without following a link. undefined when there is none, or it isn't one.
 export function readRefresh(s: Store): RefreshAsk | undefined {
   let fd: number;
   try {
@@ -40,9 +36,8 @@ export function readRefresh(s: Store): RefreshAsk | undefined {
 
 export const dropRefresh = (s: Store) => rmSync(s.refresh, { force: true });
 
-// The command's side: start the op, or attach to the one running. The request names the op.
 export function askRefresh(f: OpFolder, s: Store, now: number, actor = "service"): { op: Op; attached: boolean } | { busy: string } {
-  // The loop's ops folder, the first time a loop op is asked for: every account may follow an op.
+  // Every account may follow an op.
   mkdirSync(f.dir, { recursive: true, mode: 0o755 });
   const b = begin(listOps(f).ops, TOOL_REFRESH(), { subject: "box", params: {}, actor }, now);
   if (b.kind === "busy") return { busy: b.why };
@@ -51,7 +46,6 @@ export function askRefresh(f: OpFolder, s: Store, now: number, actor = "service"
   return { op: b.op, attached: b.kind === "attach" };
 }
 
-// The loop's side: each phase and step on the op, as the pass reaches it.
 export interface RefreshSteps {
   phase(p: string): void;
   progress(text: string): void;
@@ -67,7 +61,7 @@ export function refreshSteps(f: OpFolder, s: Store, id: string, now: () => numbe
   }
   let op = r.value;
   const put = (next: Op) => {
-    // A cancel (op cancel) wins: the op is read again before each write.
+    // A cancel wins: the op is read again before each write.
     const cur = readOp(f, id);
     if (cur.kind === "ok" && cur.value.state !== "running") return;
     onChange(op, next);
@@ -90,7 +84,6 @@ export function refreshSteps(f: OpFolder, s: Store, id: string, now: () => numbe
   };
 }
 
-// Whether the op was cancelled since the loop took it, so the pass stops.
 export function refreshCancelled(f: Pick<OpFolder, "dir" | "owner">, id: string): boolean {
   const r = readOp(f, id);
   return r.kind === "ok" && r.value.state === "cancelled";

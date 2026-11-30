@@ -1,20 +1,18 @@
-// The pinned tool cache's settings: the tools jobs would download, each pinned by URL and SHA-256 in
-// the settings. A pin is what every job starts with, so until the settings op guards tools.entries it
-// changes only with a signed update (the release's taskbox.json).
+// Tools jobs would download, each pinned by URL and SHA-256. Every job starts with a pin, so until
+// the settings op guards tools.entries it changes only with a signed update.
 export type ToolOs = "macos" | "linux";
 export const TOOL_OS: readonly ToolOs[] = ["macos", "linux"];
 
-// An archive the bake unpacks into the runner's tool cache, as actions/tool-cache's cacheDir lays it
-// out, so setup-node and its kind find it with no download.
+// Laid out as actions/tool-cache's cacheDir does, so setup-node and its kind find it with no download.
 export interface ToolCacheSpec {
   tool: string;
   version: string;
   arch: string;
-  strip?: number; // leading folders taken off each path, 0 to 3
+  strip?: number; // leading folders taken off each path
 }
 
 export interface ToolEntry {
-  name: string; // a file name, unique per os
+  name: string; // unique per os
   os: ToolOs;
   url: string;
   sha256: string;
@@ -41,12 +39,10 @@ const KEYS = ["enabled", "maxGB", "entries"];
 const ENTRY_KEYS = ["name", "os", "url", "sha256", "toolcache"];
 const CACHE_KEYS = ["tool", "version", "arch", "strip"];
 
-// The archives the bake can unpack, by the end of the entry's name.
 export const ARCHIVES = [".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tar", ".zip"] as const;
 export const archiveOf = (name: string): (typeof ARCHIVES)[number] | undefined => ARCHIVES.find((a) => name.endsWith(a));
 
-// Why a URL can't be a pin, or undefined: https only, no user or password, a host name, at most
-// URL_MAX characters. Where it resolves is checked when it is fetched (fetch.ts).
+// Where it resolves is checked when it is fetched (fetch.ts).
 export function urlProblem(raw: string): string | undefined {
   if (typeof raw !== "string" || raw.length > URL_MAX) return `is at most ${URL_MAX} characters`;
   let u: URL;
@@ -64,7 +60,6 @@ export function urlProblem(raw: string): string | undefined {
 
 const plainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-// The tools section's checks, as each settings section has its own (settings/core.ts calls it).
 export function checkTools(c: { tools?: unknown }): void {
   if (!("tools" in c)) return;
   const t = c.tools;
@@ -105,11 +100,9 @@ export interface ToolsView {
   entries: ToolEntry[];
 }
 
-// The settings in force, with their defaults: on, 5 GB, no pins.
 export function toolsOf(c: { tools?: ToolsSettings; base?: { tools?: ToolsSettings } }): ToolsView {
   const t = c.base?.tools ?? c.tools ?? {};
   return { enabled: t.enabled !== false, maxGB: t.maxGB ?? DEFAULT_MAX_GB, entries: [...(t.entries ?? [])] };
 }
 
-// One os's pins, by name.
 export const entriesFor = (v: ToolsView, os: ToolOs): ToolEntry[] => v.entries.filter((e) => e.os === os).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
