@@ -1,17 +1,5 @@
-// Workspace requests, from the agent spool (core/dispatch.ts), applied by the guard to root's
-// workspaces.json through the one lock (workspace/write.ts).
-//
-// Unsigned, from the agent account, giving nobody more of the box:
-// - workspace-request: an agent asks, as the name it gives;
-// - workspace-progress: the agent's words, and --saved after a save was asked;
-// - workspace-end: the agent ends its own, by name;
-// - workspace-deny: the owner says no, which gives nobody anything.
-// Signed by the owner, each naming the workspace as its subject, so its nonce makes each statement
-// work once: workspace.approve (with its size), workspace.pause, workspace.resume, workspace.end.
-//
-// The box-side approval check is here and in model.ts approve: only a signed statement approves; a
-// request that has expired, a size bigger than asked, and workspaces that are off are refused. The
-// signer is the event's actor, never anything the request says.
+// Workspace requests from the agent spool (core/dispatch.ts), applied by the guard to workspaces.json through the one lock (workspace/write.ts).
+// Unsigned requests give nobody more of the box. Signed ones name the workspace as subject, so the nonce makes each work once; the signer is the actor, never the request.
 import type { Answer, HandlerCtx, SignedHandler, UnsignedHandler } from "../core/dispatch.ts";
 import type { Args, Verified } from "../core/statement.ts";
 import { rootStateOf } from "../core/paths.ts";
@@ -29,14 +17,11 @@ import { change } from "../workspace/write.ts";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const keysAre = (b: Record<string, unknown>, keys: string[]) => Object.keys(b).sort().join(",") === [...keys].sort().join(",");
-// The keys a body must have, and those it may: a body from before the flows has none of the optional ones.
 const keysIn = (b: Record<string, unknown>, must: string[], may: string[]) => must.every((k) => Object.hasOwn(b, k)) && Object.keys(b).every((k) => must.includes(k) || may.includes(k));
 const words = (v: unknown) => typeof v === "string" && cleanWords(v) === v;
 
-// The rules for steps that need no budget: requests, approvals, pauses.
 const rules = (c: HandlerCtx) => rulesOf(c.cfg, {});
 
-// Each step's events, by the actor that took it.
 function tell(c: HandlerCtx, steps: readonly Step[], actor: string): void {
   for (const s of steps) {
     try {
@@ -47,7 +32,6 @@ function tell(c: HandlerCtx, steps: readonly Step[], actor: string): void {
   }
 }
 
-// One model step under the state's lock, its events told, and its answer.
 async function step(c: HandlerCtx, actor: string, fn: (s: WsState) => Result): Promise<Answer> {
   const r = await change<Result>({ rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) }, c.p.workspaces, (s) => {
     const res = fn(s);
@@ -64,7 +48,6 @@ async function step(c: HandlerCtx, actor: string, fn: (s: WsState) => Result): P
   return { ok: true, said: out.said };
 }
 
-// Workspaces off refuses everything that asks for one or gives one; ending and denying still work.
 function off(c: HandlerCtx): Answer | undefined {
   const on = onNow({ cfg: c.cfg, p: c.p, rootUid: c.rootUid });
   return on.on ? undefined : { ok: false, code: "failed", said: on.why };
@@ -72,10 +55,7 @@ function off(c: HandlerCtx): Answer | undefined {
 
 const agentActor = (agent: string) => `agent ${agent}`;
 
-// A request carries its agent's claim key and a proof by it, over the box's claims nonce
-// (workspace/claim.ts): so the workspace, and the pool account's files, are bound to a key whose
-// private half the asker holds. The nonce moves on before the request applies, so a proof works
-// once. Every request waits for a person's signed approval.
+// A claim-key proof over the box's claims nonce binds the workspace and pool account to a key whose private half the asker holds; the nonce moves on first, so a proof works once.
 const requestKind: UnsignedHandler = {
   kind: "workspace-request",
   check: (b) => (keysIn(b, ["agent", "size", "why", "claim", "proof"], ["screen"]) && typeof b.agent === "string" && AGENT.test(b.agent) && isSize(b.size) && words(b.why) && typeof b.claim === "string" && CLAIM.test(b.claim) && typeof b.proof === "string" && REQUEST_PROOF.test(b.proof) && (b.screen === undefined || b.screen === true) ? undefined : "a workspace request names its agent, a size and why, and carries its claim key and a proof by it"),
@@ -84,7 +64,6 @@ const requestKind: UnsignedHandler = {
     if (no) return no;
     const b = r.body as { agent: string; size: Size; why: string; claim: string; proof: string; screen?: true };
     const own = { rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) };
-    // Checked and the nonce moved on under the nonces' lock, before anything applies.
     let proved: ReturnType<typeof checkRequest>;
     try {
       proved = await updateNonces(c.state.nonces, own, (n) => {
@@ -96,7 +75,6 @@ const requestKind: UnsignedHandler = {
       return { ok: false, code: "failed", said: "The box's nonces can't be used now, so nothing changed. taskbox check at the box says why." };
     }
     if (!proved.ok) return { ok: false, code: proved.stale ? "stale-state" : "denied", said: `${proved.why[0]!.toUpperCase()}${proved.why.slice(1)}. Nothing changed.` };
-    // Every request waits for a person's signed approval.
     return step(c, agentActor(b.agent), (s) => {
       const res = request(s, { agent: b.agent, size: b.size, why: b.why, rq: r.id, ...(b.screen ? { screen: true } : {}) }, rules(c), c.now);
       if (!res.ok) return res;
@@ -106,9 +84,7 @@ const requestKind: UnsignedHandler = {
   },
 };
 
-// A workspace's agent steps need a proof by its claim key, for that step, and keep the proof's
-// counter, so a proof works once. One with no claim key (the owner's own, or one from before claim
-// keys) takes no unsigned agent step: the owner ends it, signed.
+// An agent step needs a proof by its claim key, for that step, with its counter kept so it works once. No claim key: only the person ends it, signed.
 function claimed(s: WsState, name: string, action: ClaimAction, proof: unknown, now: number): { ok: true; state: WsState } | { ok: false; why: string } {
   const w = find(s, name);
   if (!w) return { ok: true, state: s };
@@ -151,10 +127,7 @@ const endKind: UnsignedHandler = {
   },
 };
 
-// connect: the agent proves its claim key, and the gate of a bound workspace opens a session for a
-// minute. With screen, for a workspace an approver gave a screen, while it is ready or saving: its
-// pool account gets a fresh password and a place on Screen Sharing's list (screenkey.ts), and the
-// password goes to a file only the agent account reads, named by this request.
+// connect with screen: the pool account gets a fresh password and a place on Screen Sharing's list (screenkey.ts); the password goes to a file only the agent account reads.
 const connectKind: UnsignedHandler = {
   kind: "workspace-connect",
   check: (b) => (keysIn(b, ["name", "agent", "proof"], ["screen"]) && typeof b.name === "string" && NAME.test(b.name) && typeof b.agent === "string" && AGENT.test(b.agent) && parseProof(b.proof) !== undefined && (b.screen === undefined || b.screen === true) ? undefined : "a connect names its workspace, its agent and a proof"),
@@ -205,10 +178,8 @@ const denyKind: UnsignedHandler = {
   },
 };
 
-// The signed steps. Each names the workspace in its words, and takes only the flags listed.
 const idOf = (a: Args): string | undefined => (Array.isArray(a.words) && a.words.length === 1 && typeof a.words[0] === "string" && NAME.test(a.words[0]) ? a.words[0] : undefined);
 const argsAre = (a: Args, more: string[]) => Object.keys(a).every((k) => k === "words" || more.includes(k)) && idOf(a) !== undefined;
-// A subject exists, so a nonce may be made for it: a workspace the state holds that isn't over.
 function exists(path: string, rootUid: number): (subject: string) => boolean {
   return (subject) => {
     const r = readStateFile(path, rootUid);
@@ -228,7 +199,6 @@ function signed(action: string, more: string[], why: string, apply: (c: HandlerC
   };
 }
 
-// The handlers, with exists bound to the box's own state. Tests build their own with handlersFor.
 export function handlersFor(o: { state: string; rootUid: number }) {
   const at = { path: o.state, rootUid: o.rootUid };
   return {
@@ -273,7 +243,6 @@ export function handlersFor(o: { state: string; rootUid: number }) {
           const no = off(c);
           if (no) return no;
           const pool = onNow({ cfg: c.cfg, p: c.p, rootUid: c.rootUid }).pool;
-          // One stopped at once for memory in this boot continues where it stopped.
           return step(c, by.actor, (s) => (find(s, name)?.frozen && find(s, name)?.boot === s.boot ? thaw(s, { name, by: by.actor }, s.boot, c.now) : resume(s, { name, by: by.actor, pool }, c.now)));
         },
         at,
@@ -285,9 +254,7 @@ export function handlersFor(o: { state: string; rootUid: number }) {
   };
 }
 
-// workspace request --size whole, signed: the owner's own Whole (scenario 19). The one touch signs
-// it and approves it. It runs in a person account from accounts.people: the one named with --user,
-// or the box's only person. Only a Whole is ever owner-signed; no pool workspace is.
+// A signed --size whole is the person's own Whole, run in a person account from accounts.people (--user, or the box's only person). No pool workspace is signed so.
 const OWN_ARGS = ["size", "why", "user"];
 const ownRequest: SignedHandler = {
   action: "workspace.request",
@@ -303,7 +270,6 @@ const ownRequest: SignedHandler = {
   },
 };
 
-// workspace clear AGENT, signed: the guard clears that agent's idle pool files on its next pass.
 // Its subject is the box: an agent's name has no nonce of its own.
 const clearHandler: SignedHandler = {
   action: "workspace.clear",
@@ -318,6 +284,5 @@ const clearHandler: SignedHandler = {
   },
 };
 
-// The box's own state path: the agent spool's pass reads the handlers with it.
 const BOX_STATE = "/opt/taskbox-state/workspaces.json";
 export const handlers = handlersFor({ state: BOX_STATE, rootUid: 0 });
