@@ -2,7 +2,6 @@
 // itself; this hook keeps the live file while a runner has the job, ties it to GitHub's job and run,
 // and records who stopped it. The tie is GitHub's word: the job whose runner_name is this VM's runner.
 // A job can't change that name, so it can't claim another job's ids.
-import { loadRepoOf } from "../config.ts";
 import type { HookDeps, JobEnd, JobRunning, PlacedHook } from "../core/hooks.ts";
 import { eventLog } from "../core/events.ts";
 import { loopState } from "../core/paths.ts";
@@ -42,7 +41,7 @@ class Answer extends Error {
 const uid = () => process.getuid?.() ?? 0;
 const ghId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 const why = (e: unknown) => clean((e as Error)?.message ?? e).slice(0, 120);
-export const repoOf = (d: Pick<HookDeps, "cfg">, role?: string): string => (role === "load" ? (loadRepoOf(d.cfg)?.name ?? d.cfg.jobsFrom) : d.cfg.jobsFrom);
+export const repoOf = (d: Pick<HookDeps, "cfg">): string => d.cfg.jobsFrom;
 const HEADERS = (token: string) => ({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox", Authorization: `Bearer ${token}` });
 const within = (d: HookDeps, ms: number, signal?: AbortSignal) => (signal ? AbortSignal.any([d.sys.timeout(ms), signal]) : d.sys.timeout(ms));
 
@@ -188,7 +187,7 @@ export const identityHook: PlacedHook = {
   async jobStarted(d: HookDeps, j: JobRunning) {
     const id = jobOfVm(j.vm);
     if (!id) return;
-    const repo = repoOf(d, j.role);
+    const repo = repoOf(d);
     writeLive(d.paths, { v: 1, id, vm: j.vm, slot: j.slot, kind: j.kind, labels: j.labels, ...(j.className ? { className: j.className } : {}), repo, state: "running", at: j.at, job: clean(j.name).slice(0, 120) });
     event(d, "job.started", id, `Job ${id} started on slot ${j.slot}.`, { vm: j.vm, kind: j.kind });
     if (!d.tokens) return;
@@ -213,7 +212,7 @@ export const identityHook: PlacedHook = {
     if (!tie && ran && d.tokens && !gaveUp) {
       const c = new AbortController();
       const off = d.sys.after(LAST_LOOK_MS, () => c.abort());
-      tie = await findByRunner(d, live?.repo ?? repoOf(d, j.role), runnerNameFor(d.cfg, j.slot, j.vm), c.signal, true)
+      tie = await findByRunner(d, live?.repo ?? repoOf(d), runnerNameFor(d.cfg, j.slot, j.vm), c.signal, true)
         .catch((e) => (c.signal.aborted ? undefined : (d.log.write(`slot ${j.slot}: GitHub's job for ${id} couldn't be read: ${why(e)}`), undefined)))
         .finally(off);
     }
@@ -223,7 +222,7 @@ export const identityHook: PlacedHook = {
     const ids = tie ? { githubJob: tie.githubJob, githubRun: tie.githubRun } : {};
     if (stop) event(d, "job.stopped", id, `Job ${id} was stopped on the box, as ${stop.by} asked.`, { vm: j.vm, by: stop.by, ...ids });
     else event(d, "job.finished", id, `Job ${id} ended: ${s.state}${"reason" in s && s.reason ? ` (${s.reason})` : ""}.`, { vm: j.vm, ...ids });
-    if (tie && d.tokens) void keepLog(d, id, live?.repo ?? repoOf(d, j.role), tie.githubJob).catch(() => {});
+    if (tie && d.tokens) void keepLog(d, id, live?.repo ?? repoOf(d), tie.githubJob).catch(() => {});
     return { ...s, ...(tie ?? {}) };
   },
 };

@@ -32,13 +32,12 @@ import { readBoxFile } from "./boxsettings.ts";
 import { type PoolRecord, readPoolRecord, writePoolRecord } from "./pin.ts";
 import { adminState } from "./elevate.ts";
 import { activePull, clean as noControl, pullLine, readPull } from "./progress.ts";
-import { type Config, forKind, KIND_WORD, kindsOf, loadConfig, loadRepoOf, MACOS_MAX, sourceOf, vmsAtMostOf } from "./config.ts";
+import { type Config, forKind, KIND_WORD, kindsOf, loadConfig, MACOS_MAX, sourceOf, vmsAtMostOf } from "./config.ts";
 import { LAST_CLASS } from "./classes.ts";
 import { pfFiles, pfLine } from "./pfstarts.ts";
 import { readRate } from "./sourcerate.ts";
 import { timingsLine } from "./timings.ts";
 import { readJobs } from "./jobs.ts";
-import { currentSession, loadBlind, readLoad } from "./load.ts";
 import { computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
@@ -111,8 +110,7 @@ export function sourceLine(cfg: Config): string {
   const classes = (cfg.classes ?? []).map((r) => r.name);
   const cl = classes.length ? `. Classes: ${[...classes, LAST_CLASS].join(", then ")}` : "";
   if (s.type === "none") return `none: the box follows the jobs its VMs take${classes.length ? `. The classes (${classes.join(", ")}) wait for a source` : ""}`;
-  const load = loadRepoOf(cfg);
-  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${load ? `, a test repo for the load test in runner group ${load.runnerGroup}` : ""}${cl}`;
+  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${cl}`;
 }
 
 // check's line for the slots (v2.2.0): how many VMs at once, and what each start checks.
@@ -193,14 +191,6 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
     const pf = pfLine(d.paths, d.rootUid ?? 0, loadConfig(d.paths.app, d.paths.boxSettings), await screenSharingOn(d.sys));
     if (pf.shown) d.say(`  VM starts: ${pf.line}`);
   } catch {}
-  // v2.6.0: the load test's session, while one is on.
-  const lf = readLoad(d.paths, !asService(d), d.rootUid ?? 0);
-  const ls = currentSession(lf, d.sys.now());
-  const lastLoad = lf.sessions.at(-1);
-  const blind = ls ? loadBlind(lf, d.sys.now()) : undefined;
-  if (ls) d.say(`  Load:      session ${ls.n}${ls.pattern ? ` (${ls.pattern})` : ""}, on until ${new Date(ls.until).toISOString().slice(11, 16)} UTC, ${ls.only ? "the test repo alone" : "beside the real repo"}${blind ? `. Test jobs wait: ${blind}` : ""}`);
-  // A session the box ended itself, in the last day: why, since the owner may not have seen it.
-  else if (lastLoad?.why && d.sys.now() - (lastLoad.endedAt ?? lastLoad.until) < 24 * 3600_000) d.say(`  Load:      the box ended session ${lastLoad.n}: ${lastLoad.why}`);
   const shown = slotsShown(loop);
   if (shown.length) {
     for (const [k, v] of shown) d.say(`  ${`VM ${k}:`.padEnd(11)}${v.vmKind && v.slot && v.slot !== "idle" ? `a ${KIND_WORD[v.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(v.slot)}${v.slot === "running a job" && v.job ? `: ${noControl(v.job).slice(0, 120)}` : ""}` : noControl(v.slot ?? "idle")}`);

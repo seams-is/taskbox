@@ -138,7 +138,7 @@ describe("ci's answers for a controller", () => {
     const r = await run(["template", "list", "--json"], CALLERS.ci);
     const e = JSON.parse(r.said[0]!);
     expect(readEnvelopes(r.said[0]!, { command: "template.list" }).ok).toBe(true);
-    expect((e.result.templates as { name: string; matches: unknown }[]).map((t) => [t.name, t.matches])).toEqual([["box-check", null], ["test-job", null], ["load", null]]);
+    expect((e.result.templates as { name: string; matches: unknown }[]).map((t) => [t.name, t.matches])).toEqual([["box-check", null], ["test-job", null]]);
   });
 
   test("template show box-check --json gives the box's values alone, which a controller checks", async () => {

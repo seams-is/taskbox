@@ -20,7 +20,6 @@ import * as image from "./image.ts";
 import * as install from "./install.ts";
 import * as job from "./job.ts";
 import * as key from "./key.ts";
-import * as load from "./load.ts";
 import * as logins from "./logins.ts";
 import * as logs from "./logs.ts";
 import * as netwatch from "./netwatch.ts";
@@ -61,7 +60,6 @@ export const commandFiles: readonly CommandFile[] = [
   { file: "install.ts", module: install },
   { file: "job.ts", module: job },
   { file: "key.ts", module: key },
-  { file: "load.ts", module: load },
   { file: "logins.ts", module: logins },
   { file: "logs.ts", module: logs },
   { file: "netwatch.ts", module: netwatch },

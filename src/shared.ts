@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Paths } from "./config.ts";
 import { clean } from "./progress.ts";
 
-const FILES = { loopState: "loop-state.json", pull: "pull.json", pullLinux: "pull-linux.json", log: "loop.log", load: "load.json", loadSeen: "load-seen.json" } as const;
+const FILES = { loopState: "loop-state.json", pull: "pull.json", pullLinux: "pull-linux.json", log: "loop.log" } as const;
 type SharedKey = keyof typeof FILES;
 
 // The same paths, with the readable copies in place of the service's own files.
@@ -31,8 +31,6 @@ const COPIED: Record<Exclude<SharedKey, "log">, string[] | undefined> = {
   loopState: ["slot", "slotAt", "job", "lastJob", "lastJobResult", "lastCheck", "failed", "image", "cleanup", "cleanupAt", "waitingFor", "failing", "vmStartGuard", "hostToVM", "guardClosed", "vmSize", "beside", "vmKind", "kindPaused", "kindChoice", "linuxProof", "slots", "slotCount", "why", "gaveWay", "gaveWayLog", "github", "beatGraceMs", "imageBroken", "selfRestartCount", "selfRestartSince", "workflows", "clockUnread", "tools"],
   pull: undefined, // the download's record is the screens' own; every field is read
   pullLinux: undefined,
-  load: undefined, // the load test's sessions: no secret, every field read (v2.6.0)
-  loadSeen: undefined, // what the source last listed, as counts, and each session's numbers (v2.6.0)
 };
 // Each slot's copy keeps the fields the screens read: never its runner's name or labels.
 const SLOT_COPIED = ["slot", "slotAt", "job", "vmKind", "vmSize", "beside", "waitingFor", "why", "beat"];

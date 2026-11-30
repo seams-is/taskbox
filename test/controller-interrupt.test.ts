@@ -10,7 +10,6 @@ describe("Ctrl-C on the controller", () => {
   test("each command that follows an op names the command that watches again and its opposite", () => {
     expect(interrupted(["drain", "--box", "box-1"])).toEqual({ line: "Stopped watching. What it started carries on at the box. taskbox drain --box box-1 watches again; taskbox resume --box box-1 cancels it.", exit: 130 });
     expect(interrupted(["stop"])!.line).toEndWith("taskbox stop watches again; taskbox start cancels it.");
-    expect(interrupted(["load", "start"])!.line).toEndWith("taskbox load stop cancels it.");
     for (const argv of [["update"], ["rollback", "--to", "3.0.0"], ["key", "rotate", "runner"], ["connect", "github"], ["tool", "refresh"]]) expect(interrupted(argv)!.line).toEndWith("taskbox op cancel ID cancels it, and taskbox op list shows the ID.");
     expect(interrupted(["op", "show", "op_01JD8Q000000000000000000DR", "-w"])!.line).toEndWith("watches again; taskbox op cancel op_01JD8Q000000000000000000DR cancels it.");
   });

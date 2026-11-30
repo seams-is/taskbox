@@ -149,17 +149,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The settings the template verbs read: the example, with a made-up load repo. The runner is
-          # thrown away after.
+          # The settings the template verbs read: the example. The runner is thrown away after.
           sudo mkdir -p /opt/taskbox/app
-          bun -e 'const c = JSON.parse(await Bun.file("taskbox.example.json").text()); c.sources = [{ type: "github-actions", appId: c.appId + 1, repos: [c.jobsFrom, { name: `${c.jobsFrom.split("/")[0]}/load`, role: "load", runnerGroup: "taskbox-load" }] }]; console.log(JSON.stringify(c, null, 2));' > "$RUNNER_TEMP/taskbox.json"
-          sudo cp "$RUNNER_TEMP/taskbox.json" /opt/taskbox/app/taskbox.json
+          sudo cp taskbox.example.json /opt/taskbox/app/taskbox.json
           # An empty home, so the controller has no settings and reads no network.
           mkdir "$RUNNER_TEMP/home"
           # Each line: the entry, then its words. Every one is read only, with stdin empty.
           lines=(
             "cli --help" "cli help" "cli --version" "cli status --version" "cli policy show --help"
-            "cli template show --help" "cli template show box-check" "cli template show test-job" "cli template show load" "cli no-such-command"
+            "cli template show --help" "cli template show box-check" "cli template show test-job" "cli no-such-command"
             "shell -c no-such-command" "shell -c remove"
             "gate one two three"
             "workspace/probe" "workspace/probe tcp not-a-host 1 x"
@@ -185,7 +183,7 @@ jobs:
             diff -u "$RUNNER_TEMP/want/$(named "$l")" "$RUNNER_TEMP/got/$(named "$l")"
           done
           # Each workflow came from the template the engine carries, filled in.
-          for t in box-check test-job load; do
+          for t in box-check test-job; do
             f="$RUNNER_TEMP/got/$(named "cli template show $t")"
             if ! grep -q "^exit 0$" "$f" || ! grep -q "^name: " "$f" || grep -q "__[A-Z]*__" "$f"; then
               echo "::error::taskbox template show $t isn't filled in from the template the engine carries."

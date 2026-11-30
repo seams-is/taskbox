@@ -53,5 +53,5 @@ export function recordRate(src: JobSource, reader: { lastLook?: { counted: numbe
     }
     return snap;
   };
-  return { id: src.id, read, ...(src.reads ? { reads: () => src.reads!() } : {}), ...(src.loadProblem ? { loadProblem: () => src.loadProblem!() } : {}) };
+  return { id: src.id, read };
 }

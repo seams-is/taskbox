@@ -6,9 +6,7 @@
 // 2000, rows only `taskbox check` shows from 8000, the install's preflight from 1000 in its own place.
 import { AWAY_ONLY } from "../away.ts";
 import { CHECK_EXTRA, INSTALL_PREFLIGHT, PRESTART } from "../checks.ts";
-import { loadRepoOf } from "../config.ts";
 import { type Place, type Row, type RowFn, numbered, rowsFor, rowsProblem } from "../core/rows.ts";
-import { TEST_REPO_ROW, testRepoRow } from "../loadcmd.ts";
 import { PF_ROWS } from "../pfstarts.ts";
 import { SECOND_KEY_ROW, secondKeyRow } from "../queue.ts";
 import { ACCOUNT_ROWS } from "./accounts.ts";
@@ -31,7 +29,6 @@ function v2Rows(): Row[] {
     ...numbered(PRESTART, 1000, ["prestart", "check", "away"]),
     ...numbered(CHECK_EXTRA, 2000, ["check", "away"]),
     { name: SECOND_KEY_ROW, fn: secondKeyRow as RowFn, order: 8000, in: ["check"] },
-    { name: TEST_REPO_ROW, fn: testRepoRow as RowFn, order: 8010, in: ["check"], when: (c) => !!loadRepoOf(c.cfg) },
     ...numbered(INSTALL_PREFLIGHT, 1000, ["preflight"]),
   ];
 }

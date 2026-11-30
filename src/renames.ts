@@ -39,14 +39,6 @@ export function renamed(argv: readonly string[], service = "the service account"
       return to("canary", "template show test-job");
     case "stop":
       return has("--drain") ? to("stop --drain", "drain") : undefined;
-    case "load": {
-      const sub = rest[0];
-      if (sub === undefined || sub.startsWith("-")) return to("load", "load status");
-      if (sub === "on") return to("load on", "load start");
-      if (sub === "off") return to("load off", "load stop");
-      if (sub === "workflow") return to("load workflow", "template show load");
-      return undefined;
-    }
     case "hold":
     case "share":
       return { old: cmd, replacement: "stop", line: v220(cmd, service) };

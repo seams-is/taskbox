@@ -14,7 +14,7 @@ import { loopState, rootStateOf } from "./core/paths.ts";
 import { afterEnd, beforeStart, type GuestAccess, type JobHook, jobStarted, runnerEnded, type TokenSource, withHookFields } from "./core/hooks.ts";
 import { jobHooks } from "./hooks/index.ts";
 import type { Config, Installed, Kind, Paths } from "./config.ts";
-import { AGENT_LABEL, awayOf, budgetOf, DEFAULT_SIZE, keepsOf, forKind, forSize, sizeOf, sizesOf, sizeWord, smallestSize, sourceAppId, KIND_WORD, kindsOf, LAUNCHCTL_MS, labelsFor, loadRepoOf, MACOS_MAX, pathsForKind, previousLabels, readJson, readStateJson, releaseRepoOf, timingsOf, vmsAtMostOf } from "./config.ts";
+import { AGENT_LABEL, awayOf, budgetOf, DEFAULT_SIZE, keepsOf, forKind, forSize, sizeOf, sizesOf, sizeWord, smallestSize, sourceAppId, KIND_WORD, kindsOf, LAUNCHCTL_MS, labelsFor, MACOS_MAX, pathsForKind, previousLabels, readJson, readStateJson, releaseRepoOf, timingsOf, vmsAtMostOf } from "./config.ts";
 import { guestOf } from "./guest.ts";
 import { recordAgreement } from "./net/agree.ts";
 import { verdictWords } from "./net/words.ts";
@@ -46,7 +46,6 @@ import { readInstallRecord } from "./update/records.ts";
 import { linkTarget } from "./layout.ts";
 import { readInForce, settingsFilesForApp } from "./settings/inforce.ts";
 import { updateOf } from "./settings/update.ts";
-import { groupSetupWrong, LOAD_JOB_MAX_MS, loadFailed, loadNow, noteSeen } from "./load.ts";
 import { sourceStep } from "./sourcefail.ts";
 import type { Snapshot } from "./source.ts";
 import { mirrorJson } from "./shared.ts";
@@ -158,13 +157,6 @@ export function countRestart(p: Paths, now: number, extra: Record<string, unknow
 }
 
 // The guard's restart of a frozen loop, logged and counted once by the loop that starts after it.
-// Why a running job's VM stops now: a forced drain or stop at its deadline, or, for a test job, the
-// end of its load test session, which the box ignores test jobs outside of. undefined: it runs on.
-export const LOAD_ENDED = "the end of the load test session";
-export function stopFor(forcing: string | undefined, role: string | undefined, loadOn: () => boolean): string | undefined {
-  return forcing ?? (role === "load" && !loadOn() ? LOAD_ENDED : undefined);
-}
-
 export function noteGuardRestart(d: Pick<LoopDeps, "paths" | "log"> & { rootUid?: number }, now: number): void {
   const k = readKick(d.paths, d.rootUid ?? 0);
   if (!k || k.at <= (readLoop(d.paths.loopState).watchKickSeen ?? 0)) return;
@@ -1103,10 +1095,6 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     // repo of that name, so GitHub refuses the token. One plain line, and the job goes on.
     d.log.write(step === "token" && repoMissing(e, "token") ? `the release repo ${d.cfg.org}/${releaseRepoOf(d.cfg)} isn't there yet, so the head of taskbox main isn't read` : `could not read the head of taskbox main: ${(e as Error).message}`);
   }
-  // v2.6.0: a VM of the load test registers in the test repo's own runner group, which lists only
-  // that repo, so GitHub never gives it a real job, nor a real VM a load job.
-  const served = turn.role === "load" ? loadRepoOf(d.cfg) : undefined;
-  if (turn.role === "load" && !served) throw new Error("a load VM was chosen, but taskbox.json has no test repo");
   const vm = vmName(d.sys);
   const own = d.box?.held.get(d.slot);
   if (own) own.name = vm; // before the clone, so the idle cleanup never takes it
@@ -1122,19 +1110,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
       () => d.sys.now(),
       async () => {
         const runners = await d.gh.token("runners");
-        let group: number;
-        if (served) {
-          try {
-            group = await d.gh.runnerGroupId(runners, served.runnerGroup, served.name);
-          } catch (e) {
-            // The test repo's group is set up wrong: the session ends, so the box doesn't try each
-            // minute. Anything else, such as GitHub being down, is tried again and counted by the
-            // chain. The real repo carries on either way.
-            const m = (e as Error).message;
-            if (groupSetupWrong(m)) loadFailed(d.paths, d.sys.now(), `the test repo's runner group: ${m}`, d.checks.rootUid ?? 0);
-            throw e;
-          }
-        } else group = await d.gh.runnerGroupId(runners);
+        const group = await d.gh.runnerGroupId(runners);
         return d.gh.jitConfig(runners, group, runnerNameFor(d.cfg, d.slot, vm), labels);
       },
     );
@@ -1166,7 +1142,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
   let from: Awaited<ReturnType<typeof cloneSource>> = { source: d.cfg.image };
   // Set once every hook let this start through, so each hook hears of its end (core/hooks.ts).
   const hooks = d.hooks ?? jobHooks();
-  const hookJob = { slot: d.slot, kind, vm, labels, ...(turn.role ? { role: turn.role } : {}), ...(turn.className ? { className: turn.className } : {}), net };
+  const hookJob = { slot: d.slot, kind, vm, labels, ...(turn.className ? { className: turn.className } : {}), net };
   let hooked = false;
   // The guest while it is up, for the hooks: set once it answered, so a hook reads only a guest that did.
   let guestUp: GuestAccess | undefined;
@@ -1361,8 +1337,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     writeState(d, { slot: "waiting for a job", slotAt: d.sys.now() });
     let exited = false;
     void runner.exited.then(() => (exited = true));
-    // A load job has a short ceiling of its own, whatever its workflow says.
-    const ceiling = turn.role === "load" ? Math.min(ceilingMs(d.cfg), LOAD_JOB_MAX_MS) : ceilingMs(d.cfg);
+    const ceiling = ceilingMs(d.cfg);
     const booted = d.sys.now();
     // The caps below are on the monotonic clock alone, so a wall clock step ends no job (core/boot.ts).
     // The VM's and the job's starts are taken on the first tick that reads mono after each. A tick
@@ -1382,10 +1357,10 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     let forced = false;
     while (!exited) {
       await d.sys.sleep(5000);
-      // A forced drain or stop at its deadline, or the end of the load test session a test job ran
-      // in: the job's VM stops, as job cancel stops it, and the job ends as stopped by it.
+      // A forced drain or stop at its deadline: the job's VM stops, as job cancel stops it, and the
+      // job ends as stopped by it.
       if (started !== undefined && !forced) {
-        const by = stopFor(gateOf(d).forcing ?? rushForcing(d), turn.role, () => !!loadNow(d.paths, d.sys.now(), d.checks.rootUid ?? 0));
+        const by = gateOf(d).forcing ?? rushForcing(d);
         if (by) {
           forced = true;
           const id = jobOfVm(vm);
@@ -1466,7 +1441,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
             const now = d.sys.now();
             const was = readStateJson<{ gaveWayLog?: unknown }>(d.paths.loopState)?.gaveWayLog;
             const log = (Array.isArray(was) ? was : []).filter((x): x is { at: number; kind: string } => !!x && typeof x === "object" && Number.isFinite((x as { at?: unknown }).at) && now - (x as { at: number }).at < 7 * 86_400_000);
-            writeLoopState(d.paths, { gaveWay: { ...d.box.gaveWay, since: d.box.startedAt }, gaveWayLog: [...log, { at: now, kind, ...(turn.role === "load" ? { role: "load" } : {}) }].slice(-500) });
+            writeLoopState(d.paths, { gaveWay: { ...d.box.gaveWay, since: d.box.startedAt }, gaveWayLog: [...log, { at: now, kind }].slice(-500) });
           }
           runner.kill();
           break;
@@ -1575,7 +1550,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
             startedAt: vmStartedAt,
             jobAt,
             endedAt: d.sys.now(),
-            repo: served?.name ?? d.cfg.jobsFrom,
+            repo: d.cfg.jobsFrom,
             vmKind: kind,
             slot: d.box && d.box.count > 1 ? d.slot : undefined,
             job: jobName,
@@ -1817,12 +1792,9 @@ export async function runLoop(d: LoopDeps): Promise<number> {
         // The VMs' share of the box: its memory as last read, less boxKeepsGB, and its CPUs.
         // Less what Lights and Heavies hold of it (held.ts): the scheduler starts only what fits beside them.
         budget: () => lessHeld(budgetOf(d.cfg, box.totalGB, box.logicalCpus), roomHeld(d.workspaces?.() ?? NONE)),
-        // v2.6.0: the load test's window, read each time a slot asks (load.ts).
-        load: () => (loadRepoOf(d.cfg) ? loadNow(d.paths, d.sys.now(), d.checks.rootUid ?? 0) : undefined),
         // The slots held for workspaces, read each time a slot asks: the scheduler sees the rest.
         held: () => heldNow({ ...d, box }),
         seen: (s) => {
-          noteSeen(d.paths, s, d.sys.now(), source.reads?.(), source.loadProblem?.(), d.checks.rootUid ?? 0);
           noteSource(d, s);
         },
       }),
@@ -2147,7 +2119,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
       continue;
     }
     const z = sizeOf(d.cfg, turn.kind, turn.size);
-    c.box.held.set(d.slot, { slot: d.slot, kind: turn.kind, labels: turn.labels?.length ? turn.labels : labelsFor(d.cfg, turn.kind), job: false, since: c.box.held.get(d.slot)?.since ?? d.sys.now(), ...(turn.role === "load" ? { role: turn.role } : {}), size: z.name, memoryMB: z.vmMemoryMB, cpus: z.vmCpus });
+    c.box.held.set(d.slot, { slot: d.slot, kind: turn.kind, labels: turn.labels?.length ? turn.labels : labelsFor(d.cfg, turn.kind), job: false, since: c.box.held.get(d.slot)?.since ?? d.sys.now(), size: z.name, memoryMB: z.vmMemoryMB, cpus: z.vmCpus });
     let outcome: JobOutcome;
     try {
       outcome = await oneJob(d, c.commitNow, c.startCommit, waits.slice(-10), turn);

@@ -12,7 +12,7 @@ import { CLOCK_LIMIT_S, clockOffsetS, GitHubError } from "./ghfail.ts";
 import { readHeldKey } from "./keys.ts";
 import type { Log } from "./log.ts";
 import { runnerAppId } from "./settings/connect.ts";
-import { loadRepoOf, servedRepos, sourceOf } from "./settings/scheduling.ts";
+import { servedRepos, sourceOf } from "./settings/scheduling.ts";
 import type { Sys } from "./sys.ts";
 import { boxLabels } from "./watchdog.ts";
 
@@ -88,11 +88,10 @@ async function runnerToken(d: BrokerDeps, cfg: Config, scope: "runners" | { cont
 
 const isAnswer = (v: unknown): v is Answer => !!v && typeof v === "object" && "ok" in v;
 
-// The box's group, or the load test's: checked as the loop always has, limited to selected private
-// repos and listing only its one repo.
-async function groupOf(d: BrokerDeps, cfg: Config, token: string, which: "jobs" | "load"): Promise<RunnerGroup | Answer> {
-  const served = which === "load" ? loadRepoOf(cfg) : servedRepos(cfg)[0];
-  if (!served) return no("this box has no test repo");
+// The box's group: checked as the loop always has, limited to selected private repos and listing
+// only its one repo.
+async function groupOf(d: BrokerDeps, cfg: Config, token: string): Promise<RunnerGroup | Answer> {
+  const served = servedRepos(cfg)[0]!;
   const r = await tokenCall(d.sys, token, "GET", `/orgs/${cfg.org}/actions/runner-groups?per_page=100`);
   if (!r.ok) return failed("the runner groups", r.status);
   const g = runnerGroupsOf(await bodyOf(r)).find((x) => x.name === served.runnerGroup);
@@ -148,12 +147,11 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       if (!Array.isArray(labels) || labels.length === 0 || labels.length > 10 || !labels.every((l) => typeof l === "string" && LABEL.test(l))) return no("a runner takes one to ten labels");
       const allowed = new Set(boxLabels(cfg));
       if (!labels.every((l) => allowed.has(l as string))) return no("a runner takes only this box's labels");
-      const which = a.group === "load" ? "load" : a.group === undefined || a.group === "jobs" ? "jobs" : undefined;
-      if (!which) return no("a runner goes in this box's group or the test repo's");
+      if (a.group !== undefined && a.group !== "jobs") return no("a runner goes in this box's group");
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
-        const g = await groupOf(d, cfg, t.token, which);
+        const g = await groupOf(d, cfg, t.token);
         if (isAnswer(g)) return g;
         const r = await tokenCall(d.sys, t.token, "POST", `/orgs/${cfg.org}/actions/runners/generate-jitconfig`, { name, runner_group_id: g.id, labels, work_folder: "_work" });
         if (!r.ok) return failed("a runner's config", r.status);
@@ -166,11 +164,11 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "group-state": {
-      const which = a.group === "load" ? "load" : "jobs";
+      if (a.group !== undefined && a.group !== "jobs") return no("only this box's group is read");
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
-        const g = await groupOf(d, cfg, t.token, which);
+        const g = await groupOf(d, cfg, t.token);
         if (isAnswer(g)) return g;
         const runners = await groupRunners(d, cfg, t.token, g.id);
         if (isAnswer(runners)) return runners;
@@ -180,24 +178,21 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "remove-runner": {
-      // Only a runner in one of the box's groups, named as the box names its own.
+      // Only a runner in the box's group, named as the box names its own.
       if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0) return no("a runner is named by its ID");
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
-        for (const which of loadRepoOf(cfg) ? (["jobs", "load"] as const) : (["jobs"] as const)) {
-          const g = await groupOf(d, cfg, t.token, which);
-          if (isAnswer(g)) continue;
-          const runners = await groupRunners(d, cfg, t.token, g.id);
-          if (isAnswer(runners)) return runners;
-          const r = runners.find((x) => x.id === a.id);
-          if (!r) continue;
-          if (!r.name.startsWith(`${cfg.runnerNamePrefix}-`)) return no("that runner isn't one this box made");
-          const del = await tokenCall(d.sys, t.token, "DELETE", `/orgs/${cfg.org}/actions/runners/${r.id}`);
-          if (!del.ok && del.status !== 404) return failed("a runner's removal", del.status);
-          return { ok: true, removed: r.id };
-        }
-        return { ok: true, removed: null };
+        const g = await groupOf(d, cfg, t.token);
+        if (isAnswer(g)) return { ok: true, removed: null };
+        const runners = await groupRunners(d, cfg, t.token, g.id);
+        if (isAnswer(runners)) return runners;
+        const r = runners.find((x) => x.id === a.id);
+        if (!r) return { ok: true, removed: null };
+        if (!r.name.startsWith(`${cfg.runnerNamePrefix}-`)) return no("that runner isn't one this box made");
+        const del = await tokenCall(d.sys, t.token, "DELETE", `/orgs/${cfg.org}/actions/runners/${r.id}`);
+        if (!del.ok && del.status !== 404) return failed("a runner's removal", del.status);
+        return { ok: true, removed: r.id };
       } finally {
         await revokeToken(d.sys, t.token);
       }
@@ -238,7 +233,7 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
-        const g = await groupOf(d, cfg, t.token, "jobs");
+        const g = await groupOf(d, cfg, t.token);
         if (isAnswer(g)) return g;
         const before = { restricted: g.restricted, workflows: g.workflows };
         if (want.length === 0) return { ok: true, did: "left", group: g.name, before, allowsPublic: g.allowsPublic };
@@ -532,7 +527,6 @@ const raise = (a: Extract<Answer, { ok: false }>): never => {
 // each one ask. token("runners") hands back no token: the asks need none, and the loop holds none.
 const NO_TOKEN = "taskbox-broker";
 export class BrokerGitHub extends GitHub {
-  private groupFor = new Map<number, "jobs" | "load">();
   constructor(
     sys: Sys,
     private bcfg: Config,
@@ -556,9 +550,8 @@ export class BrokerGitHub extends GitHub {
   override async head(_token: string, _ref: string): Promise<Head> {
     return { sha: "unknown", short: "unknown", pr: 0, title: "", mergedAt: "" };
   }
-  override async runnerGroupId(_token: string, group = this.bcfg.runnerGroup, repo = this.bcfg.jobsFrom): Promise<number> {
-    const which = repo === this.bcfg.jobsFrom && group === this.bcfg.runnerGroup ? "jobs" : "load";
-    const a = await this.ask({ ask: "group-state", group: which });
+  override async runnerGroupId(_token: string): Promise<number> {
+    const a = await this.ask({ ask: "group-state" });
     if (!a.ok) {
       // The loop reads a group set up wrong by these words (loop.ts groupSetupWrong).
       if (a.class === "refused" || a.class === "gone") throw new Error(a.why);
@@ -566,17 +559,16 @@ export class BrokerGitHub extends GitHub {
     }
     const id = (a as { group?: { id?: unknown } }).group?.id;
     if (!Number.isSafeInteger(id)) throw new GitHubError("server", null, "the GitHub key keeper's answer had no group");
-    this.groupFor.set(id as number, which);
     return id as number;
   }
-  override async groupRunners(_token: string, groupId: number): Promise<GroupRunner[]> {
-    const a = await this.ask({ ask: "group-state", group: this.groupFor.get(groupId) ?? "jobs" });
+  override async groupRunners(_token: string, _groupId: number): Promise<GroupRunner[]> {
+    const a = await this.ask({ ask: "group-state" });
     if (!a.ok) raise(a);
     const list = (a as { runners?: unknown }).runners;
     return Array.isArray(list) ? (list as GroupRunner[]) : [];
   }
-  override async jitConfig(_token: string, groupId: number, name: string, labels: string[] = [this.bcfg.label]): Promise<{ encoded: string; runnerId: number }> {
-    const a = await this.ask({ ask: "jit-config", name, labels, group: this.groupFor.get(groupId) ?? "jobs" });
+  override async jitConfig(_token: string, _groupId: number, name: string, labels: string[] = [this.bcfg.label]): Promise<{ encoded: string; runnerId: number }> {
+    const a = await this.ask({ ask: "jit-config", name, labels });
     if (!a.ok) raise(a);
     const r = a as { encoded?: unknown; runnerId?: unknown };
     if (typeof r.encoded !== "string" || !Number.isSafeInteger(r.runnerId)) throw new GitHubError("server", null, "the GitHub key keeper's answer had no runner config");

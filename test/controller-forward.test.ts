@@ -58,10 +58,6 @@ describe("every command the agent shell runs", () => {
       expect({ argv, code: r.code, line: r.lines[0] }).toEqual({ argv, code: r.code === 2 ? 2 : 1, line: expect.stringMatching(/answers only as text the controller can't read yet|--state/) });
     }
     expect(w.calls).toEqual([]);
-    // template show takes --json, so the box answers with its own lines: this box names no test repo.
-    const t = await runLine(d, ["template", "show", "load"]);
-    expect(box.sent.at(-1)).toBe("template show load --json --answers 4");
-    expect([t.code, t.lines[0]]).toEqual([1, "The box's settings name no test repo, so there is no load test."]);
     await runLine(d, ["workspace", "list", "--json"]);
     expect(box.sent.at(-1)).toBe("workspace list --json --answers 4");
     // A word a workspace command doesn't take is a usage error here, before anything is sent.

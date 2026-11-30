@@ -358,7 +358,7 @@ async function cancel(c: BoxCtx): Promise<Outcome> {
 async function timings(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
   const { readJobs } = await import("../jobs.ts");
   const { timingsAnswer } = await import("../answers.ts");
-  const { kindsOf, loadConfig, loadRepoOf, readStateJson } = await import("../config.ts");
+  const { kindsOf, loadConfig, readStateJson } = await import("../config.ts");
   const { acceptance, kindTimings, suggestions, TIMINGS_JOBS, timingsScreen } = await import("../timings.ts");
   const { labelUsage } = await import("../usage.ts");
   const { stateNow } = await import("../ops.ts");
@@ -378,12 +378,10 @@ async function timings(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, 
     c.say(`taskbox.json can't be read, so the timings can't be shown. ${UPDATE_OR_BUG}`);
     return { exit: 1 };
   }
-  // v2.6.0: the test repo's jobs and its VMs' give-ways are the load report's, never the box's timings.
-  const test = loadRepoOf(cfg)?.name;
-  const jobs = all.filter((j) => j.repo !== test);
+  const jobs = all;
   const kinds = kindsOf(cfg).map((k) => kindTimings(jobs, k));
   const st = readStateJson<{ gaveWay?: Record<string, unknown>; gaveWayLog?: unknown; kindChoice?: unknown }>(p.loopState) ?? {};
-  const log = (Array.isArray(st.gaveWayLog) ? st.gaveWayLog : []).filter((x): x is { at: number } => !!x && typeof x === "object" && Number.isFinite((x as { at?: unknown }).at) && (x as { role?: unknown }).role !== "load");
+  const log = (Array.isArray(st.gaveWayLog) ? st.gaveWayLog : []).filter((x): x is { at: number } => !!x && typeof x === "object" && Number.isFinite((x as { at?: unknown }).at));
   const accept = acceptance(cfg, jobs, log, c.ops.sys.now(), st.kindChoice === "source");
   const { readRate } = await import("../sourcerate.ts");
   const rate = c.cu === undefined ? [] : readRate(p, c.cu);

@@ -6,7 +6,6 @@ import * as connect from "./connect.ts";
 import type { OpDecl } from "./decl.ts";
 import * as image from "./image.ts";
 import * as keys from "./keys.ts";
-import * as load from "./load.ts";
 import * as migrate from "./migrate.ts";
 import * as remove from "./remove.ts";
 import * as selftest from "./selftest.ts";
@@ -20,7 +19,6 @@ export const opTypeFiles: readonly { file: string; optypes: readonly OpDecl[] }[
   { file: "connect.ts", optypes: connect.optypes },
   { file: "image.ts", optypes: image.optypes },
   { file: "keys.ts", optypes: keys.optypes },
-  { file: "load.ts", optypes: load.optypes },
   { file: "migrate.ts", optypes: migrate.optypes },
   { file: "remove.ts", optypes: remove.optypes },
   { file: "selftest.ts", optypes: selftest.optypes },

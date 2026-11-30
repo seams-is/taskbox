@@ -221,7 +221,7 @@ const WHY: Record<string, string> = {
 const WAIT_WORDS: Record<string, string> = { hold: "a hold", guard: "the guard", memory: "memory" };
 
 // Three lines at most per job: what ran, where it came from, and what went wrong.
-// repoWidth: the repo column's width, the longest repo shown (v2.6.0: a test repo beside the real one).
+// repoWidth: the repo column's width, the longest repo shown.
 export function jobLines(r: JobRecord, repoWidth = 16): string[] {
   const head = [
     pad(when(r.startedAt), 14),
@@ -698,7 +698,7 @@ export function recordQueued(src: JobSource, p: Pick<Paths, "jobsFile">): JobSou
     if (!snap.known) return snap;
     const jobs = snap.items.flatMap((it): QueuedJob[] => {
       const id = /^gh-([1-9][0-9]{0,15})$/.exec(it.key)?.[1];
-      return id && validLabels(it.labels) ? [{ githubJob: Number(id), labels: it.labels, queuedAt: it.queuedAt, ...(it.repo ? { repo: it.repo } : {}) }] : [];
+      return id && validLabels(it.labels) ? [{ githubJob: Number(id), labels: it.labels, queuedAt: it.queuedAt }] : [];
     });
     // Written again on a change, and once a minute, so a reader can tell the source still reads.
     const text = `${JSON.stringify(jobs)} ${Math.floor(snap.at / 60_000)}`;
@@ -710,5 +710,5 @@ export function recordQueued(src: JobSource, p: Pick<Paths, "jobsFile">): JobSou
     }
     return snap;
   };
-  return { id: src.id, read, ...(src.reads ? { reads: () => src.reads!() } : {}), ...(src.loadProblem ? { loadProblem: () => src.loadProblem!() } : {}) };
+  return { id: src.id, read };
 }

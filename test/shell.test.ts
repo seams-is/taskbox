@@ -18,7 +18,7 @@ describe("remote's shell", () => {
     }
   });
   test("passes v2.6.0's old names whose new command it runs, so taskbox says what they became", () => {
-    for (const line of ["watch", "watch --once", "jobs 50", "timings", "log", "away --json", "watchdog", "canary", "load", "load workflow", "load on", "load off", "stop --drain", "undo"]) expect({ line, ok: "args" in commandFor(line) }).toEqual({ line, ok: true });
+    for (const line of ["watch", "watch --once", "jobs 50", "timings", "log", "away --json", "watchdog", "canary", "stop --drain", "undo"]) expect({ line, ok: "args" in commandFor(line) }).toEqual({ line, ok: true });
     // The new command is the service account's or root's: refused here, as before.
     for (const line of ["clean"]) expect({ line, no: "no" in commandFor(line) }).toEqual({ line, no: true });
   });

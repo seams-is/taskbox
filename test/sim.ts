@@ -19,14 +19,12 @@ export interface SimJob {
   queuedAt: number; // ms from the start
   minutes: number;
   event?: string; // what the source vouches for, such as merge_group
-  role?: "load"; // a load test job, from the test repo (v2.6.0)
 }
 
 export interface SimRun {
   name: string;
   kind: Kind;
   size?: string;
-  role?: "load";
   slot: number;
   askedAt: number;
   readyAt: number;
@@ -49,8 +47,6 @@ export interface SimOptions {
   github?: "oldest" | "newest";
   untilMs?: number;
   tickMs?: number;
-  // The load test's window for the whole replay (v2.6.0). Absent: off.
-  load?: { on: boolean; only: boolean };
   // How old the source's snapshot is: a job taken in that time is still listed (the real box reads
   // every 15 s, and GitHub lags too).
   lagMs?: number;
@@ -62,7 +58,6 @@ export interface SimOptions {
 }
 
 export interface SimVm {
-  role?: "load";
   className?: string;
   slot: number;
   kind: Kind;
@@ -110,35 +105,34 @@ export function simulate(o: SimOptions): { runs: SimRun[]; starts: { at: number;
     // GitHub gives waiting jobs to ready runners.
     const queued = () => [...waiting].map((n) => byName.get(n)!).filter((j) => j.queuedAt <= now).sort((a, b) => (o.github === "newest" ? b.queuedAt - a.queuedAt : a.queuedAt - b.queuedAt));
     for (const v of vms.filter((x) => !x.job && x.goneAt === undefined && x.readyAt <= now).sort((a, b) => a.slot - b.slot)) {
-      // Each repo has its own runner group, so a VM takes only its own role's jobs.
-      const j = queued().find((q) => (q.role ?? "jobs") === (v.role ?? "jobs") && q.labels.every((l) => v.labels.includes(l)));
+      const j = queued().find((q) => q.labels.every((l) => v.labels.includes(l)));
       if (!j) continue;
       waiting.delete(j.name);
       v.job = { name: j.name, endAt: now + j.minutes * 60_000 };
       vmLabels.set(j.name, v.labels);
-      done.push({ name: j.name, kind: v.kind, ...(v.size ? { size: v.size } : {}), ...(j.role ? { role: j.role } : {}), slot: v.slot, askedAt: v.askedAt, readyAt: v.readyAt, ...(v.className ? { className: v.className } : {}), queuedAt: j.queuedAt, startedAt: now, endedAt: now + j.minutes * 60_000, wait: now - j.queuedAt });
+      done.push({ name: j.name, kind: v.kind, ...(v.size ? { size: v.size } : {}), slot: v.slot, askedAt: v.askedAt, readyAt: v.readyAt, ...(v.className ? { className: v.className } : {}), queuedAt: j.queuedAt, startedAt: now, endedAt: now + j.minutes * 60_000, wait: now - j.queuedAt });
       if (now - v.readyAt <= timings.busyWithinSeconds * 1000) history[v.kind] = { ...history[v.kind], fastAt: now };
     }
     if (!waiting.size && !vms.some((v) => v.job && v.goneAt === undefined)) break;
     o.check?.(vms, now);
     // The scheduler.
-    const slotStates: SlotState[] = vms.map((v) => ({ slot: v.slot, kind: v.kind, labels: v.labels, state: v.job || v.goneAt !== undefined ? "busy" : "waiting", since: v.askedAt, ...(v.readyAt <= now ? { readySince: v.readyAt } : {}), ...(v.role ? { role: v.role } : {}), ...(v.size ? { size: v.size, memoryMB: v.memoryMB, cpus: v.cpus } : {}), ...(v.goneAt !== undefined && !v.job ? { going: v.goneAt - cleanup } : {}) }));
+    const slotStates: SlotState[] = vms.map((v) => ({ slot: v.slot, kind: v.kind, labels: v.labels, state: v.job || v.goneAt !== undefined ? "busy" : "waiting", since: v.askedAt, ...(v.readyAt <= now ? { readySince: v.readyAt } : {}), ...(v.size ? { size: v.size, memoryMB: v.memoryMB, cpus: v.cpus } : {}), ...(v.goneAt !== undefined && !v.job ? { going: v.goneAt - cleanup } : {}) }));
     // With a lag, the snapshot still lists jobs that started in the last lagMs.
     const lag = o.lagMs ?? 0;
     const listed = [...queued(), ...done.filter((r) => now - r.startedAt < lag).map((r) => byName.get(r.name)!)];
-    const items: WaitingItem[] = listed.map((j) => ({ key: j.name, labels: j.labels, queuedAt: j.queuedAt, origin: j.event ? { event: j.event, trusted: true } : { trusted: false }, ...(j.role ? { role: j.role } : {}) }));
+    const items: WaitingItem[] = listed.map((j) => ({ key: j.name, labels: j.labels, queuedAt: j.queuedAt, origin: j.event ? { event: j.event, trusted: true } : { trusted: false } }));
     const starts = (k: Kind) => done.filter((r) => r.kind === k && now - r.startedAt < 5 * 60_000).map((r) => ({ at: r.startedAt, labels: vmLabels.get(r.name) ?? [] }));
     const sizesHist = (k: Kind) => Object.fromEntries((kinds.find((x) => x.kind === k)?.sizes ?? []).map((z) => [z.name, vms.some((v) => v.kind === k && v.size === z.name) ? {} : { noVmSince: sizeEnds.get(`${k}/${z.name}`) ?? 0 }]));
     const hist = Object.fromEntries((["macos", "linux"] as Kind[]).map((k) => [k, { ...(vms.some((v) => v.kind === k) ? { fastAt: history[k]?.fastAt, gaveWayAt: history[k]?.gaveWayAt } : history[k]), jobStarts: starts(k), sizes: sizesHist(k) }]));
     const ds: Decision[] =
       o.mode === "v221"
         ? v221(o.slots, kinds, slotStates)
-        : decide({ now, slots: o.slots, kinds, slotStates, snapshot: o.mode === "source" ? { known: true, at: now, items } : { known: false, at: now, why: "no source" }, classes: o.classes ?? [], timings, history: hist, ...(o.load ? { load: o.load } : {}), ...(o.budget ? { budget: o.budget } : {}) });
+        : decide({ now, slots: o.slots, kinds, slotStates, snapshot: o.mode === "source" ? { known: true, at: now, items } : { known: false, at: now, why: "no source" }, classes: o.classes ?? [], timings, history: hist, ...(o.budget ? { budget: o.budget } : {}) });
     for (const d of ds) {
       if (d.do === "start") {
         if (vms.some((v) => v.slot === d.slot)) throw new Error(`slot ${d.slot} started twice`);
         const z = kinds.find((k) => k.kind === d.kind)?.sizes?.find((x) => x.name === d.size);
-        vms.push({ slot: d.slot, kind: d.kind, labels: d.labels, askedAt: now, readyAt: now + boot[d.kind], ...(d.item ? { className: d.item.className } : {}), ...(d.role === "load" ? { role: "load" as const } : {}), ...(z ? { size: z.name, memoryMB: z.memoryMB, cpus: z.cpus } : {}) });
+        vms.push({ slot: d.slot, kind: d.kind, labels: d.labels, askedAt: now, readyAt: now + boot[d.kind], ...(d.item ? { className: d.item.className } : {}), ...(z ? { size: z.name, memoryMB: z.memoryMB, cpus: z.cpus } : {}) });
         startsMade.push({ at: now, slot: d.slot, kind: d.kind, why: d.why });
       } else if (d.do === "give-way") {
         const v = vms.find((x) => x.slot === d.slot)!;
@@ -196,7 +190,7 @@ export function asJobLines(runs: SimRun[], withSource: boolean, t0 = 1_800_000_0
   }));
 }
 
-// A day of the box's own jobs, from taskbox job list --all --json, or a load test's day session, as
+// A day of the box's own jobs, from taskbox job list --all --json, as
 // a replay: each job's kind, its labels (the merge label for a job of a ranked class), when it was
 // queued, how long it ran, and the peak its use record holds. Names are dropped, so a saved day names
 // none of the repo's jobs. Jobs with no queue time (no source) are taken as queued when their VM was

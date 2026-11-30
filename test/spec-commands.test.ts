@@ -61,7 +61,7 @@ image list | --json
 image pull | --timeout --detach --json
 selftest run | --release --timeout --detach --json
 selftest list | --tail --json
-connect github | --jobs --load --group --timeout --detach --json
+connect github | --jobs --timeout --detach --json
 connect status | --json
 disconnect github | --yes --json
 policy show | --owner --admin --whole --json
@@ -70,10 +70,6 @@ key rotate | --timeout --detach --json
 key trust approver | --yes --json
 key reset approver | --yes --json
 key trust release | --yes --json
-load status | --watch --json
-load start | --pattern --only --for --yes --detach --json
-load stop | --json
-load report | --session --json
 template list | --json
 template show | -
 prune | --dry-run --yes --json
@@ -110,13 +106,13 @@ const GAPS = [
   // remove and connect github lack these global flags.
   "remove: missing --yes", "remove: missing --detach", "connect github: missing --detach",
   // Test hooks and plumbing a person can type today.
-  "load report: extra --replay", "key add: extra command", "workspace rule add: extra --key",
+  "key add: extra command", "workspace rule add: extra --key",
   // Keys builder (taskbox/v3-keys-wiring): key rotate's own words.
   "key rotate: extra --state", "key rotate: extra --seal", "key rotate: extra --new",
   // Small differences from the table, each its own fix.
   "op show: extra --timeout", "job timings: missing --kind", "workspace connect: extra --json", "workspace rush: extra --yes", "workspace request: extra --user", "template show: extra --json",
   // Controller rows.
-  "box add: missing --json", "box add: extra --jobs-repo", "box add: extra --load-repo", "box remove: missing --yes", "box remove: missing --json",
+  "box add: missing --json", "box add: extra --jobs-repo", "box remove: missing --yes", "box remove: missing --json",
   "self update: extra --auto", "self rollback: missing --json", "self setup: missing --json", "self events: missing --follow", "sign: extra command",
 ];
 

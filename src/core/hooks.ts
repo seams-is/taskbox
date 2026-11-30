@@ -41,7 +41,6 @@ export interface JobStart {
   kind: Kind;
   vm: string; // the VM's name, made before the clone
   labels: string[];
-  role?: string; // "load" for the load test's VMs
   className?: string;
   net?: NetPolicy; // what the VM may reach, as the loop gives it to the engine
 }

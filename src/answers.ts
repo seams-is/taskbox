@@ -9,7 +9,6 @@ import type { Check } from "./checks.ts";
 import type { Installed } from "./config.ts";
 import { type JobRecord, PHASES, validLabels, validPhases } from "./jobs.ts";
 import type { Criterion, KindTimings, Spread, Suggestion } from "./timings.ts";
-import type { LoadReport } from "./loadreport.ts";
 import type { State } from "./state.ts";
 import { type LabelUsage, validUsage } from "./usage.ts";
 import { KINDS, OUTCOMES, RESULTS, STATUSES, WORDS } from "./schema.ts";
@@ -134,29 +133,6 @@ export function timingsAnswer(kinds: KindTimings[], sug: Suggestion[], accept: C
       memTotalMB: mb(u.memTotalMB),
       cpus: cpus(u.cpus),
     })),
-  };
-}
-
-// load report --json (v2.6.0): the session, and each criterion as fixed words and short values.
-export function loadReportAnswer(r: LoadReport) {
-  const crit = (c: Criterion[]) => c.map((x) => ({ id: text(x.id, 30), status: oneOf(x.status, ["PASS", "FAIL", "NOT MEASURED"] as const), value: text(x.value, 60), limit: text(x.limit, 30) }));
-  return {
-    answers: ANSWERS,
-    kind: "load-report",
-    session: { n: r.session.n, only: r.session.only, pattern: r.session.pattern ?? null, from: time(r.from), to: time(r.to), running: r.running },
-    loadJobs: r.loadJobs,
-    realJobs: r.realJobs,
-    load: crit(r.load),
-    real: crit(r.real),
-    ahead: r.ahead ?? null,
-    waitedForLoad: r.waitedForLoad ?? null,
-    leftAtEnd: r.session.leftAtEnd ?? null,
-    endedBy: r.session.why ? text(r.session.why, 160) : null,
-    checklist: r.checklist.map((x) => text(x, 120)),
-    reads: r.reads ?? null,
-    sizes: r.sizes,
-    tools: { withCache: r.tools.withCache, without: r.tools.without, generations: r.tools.generations.map((g) => text(g, 40)) },
-    network: { load: r.network.load ?? null, real: r.network.real ?? null },
   };
 }
 

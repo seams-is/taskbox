@@ -38,7 +38,7 @@ export async function connectFromController(d: Deps & ConnectHooks, argv: readon
   if (!org) return (out(`${box.name} didn't say its org, so its Apps can't be made from here. Update taskbox on the box.`), EXIT.failed);
   const states = { runner: randomBytes(32).toString("hex"), source: randomBytes(32).toString("hex") };
   const opts: Record<string, string> = { runner: hash(states.runner), source: hash(states.source) };
-  for (const k of ["jobs", "load", "group"]) if (typeof p.opts[k] === "string") opts[k] = p.opts[k] as string;
+  for (const k of ["jobs"]) if (typeof p.opts[k] === "string") opts[k] = p.opts[k] as string;
   const signer = d.signerFor && box.paired ? d.signerFor(box.paired, out) : keySigner({ run: d.run, home: d.home, uid: d.uid ?? -1, say: out });
   const flow = { signer, say: out, now: d.now, sleep: d.sleep };
   const a = await signedRun(flow, box, ["connect", "begin"], [], opts);

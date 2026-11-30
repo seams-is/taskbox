@@ -4,7 +4,10 @@
 import { EXIT } from "../command.ts";
 import { REPO_NAME } from "../hold.ts";
 import { applyTemplates } from "../templateapply.ts";
-import { boxResult, type LoadDeps, ownerGh, sel } from "./load.ts";
+import { ownerGh } from "./boxinstall.ts";
+import type { Deps } from "./reach.ts";
+import { boxResult, sel } from "./screenshare.ts";
+type LoadDeps = Deps & { gh?: import("../hold.ts").Gh };
 import { isStop } from "./reach.ts";
 import { footer } from "./screens.ts";
 

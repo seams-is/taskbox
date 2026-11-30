@@ -91,13 +91,12 @@ describe("the guard's connect begin", () => {
   }
   const args = { runner: H("r".repeat(64)), source: H("s".repeat(64)), jobs: "example-org/app" };
 
-  test("is a signed handler, and takes only the two hashes, the jobs repo and the load test's", () => {
+  test("is a signed handler, and takes only the two hashes and the jobs repo", () => {
     expect(handlersFrom(handlerFiles).signed.some((h) => h.action === "connect.begin")).toBe(true);
     expect(beginArgsProblem(args)).toBeUndefined();
     expect(beginArgsProblem({ ...args, source: args.runner })).toBeDefined();
     expect(beginArgsProblem({ ...args, extra: "x" })).toBeDefined();
     expect(beginArgsProblem({ ...args, load: "example-org/load" })).toBeDefined();
-    expect(beginArgsProblem({ ...args, load: "example-org/load", group: "taskbox-load" })).toBeUndefined();
   });
 
   test("opens the op with the hashes and starts the connect child; the code then takes only the raw state", async () => {

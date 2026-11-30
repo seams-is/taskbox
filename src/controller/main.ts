@@ -49,7 +49,7 @@ const spec = (path: string[], summary: string, o: Partial<CommandSpec> = {}): Co
 
 // The controller's own commands. The box's are in src/cmd/, and run here with --box.
 export const CONTROLLER: CommandSpec[] = [
-  spec(["box", "add"], "Pairs a box tagged tag:taskbox in this controller's Tailscale, then reads what it still needs.", { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }, { name: "--jobs-repo", value: "REPO", check: (v) => REPO.test(v) }, { name: "--load-repo", value: "REPO", check: (v) => REPO.test(v) }], flags: ["yes"] }),
+  spec(["box", "add"], "Pairs a box tagged tag:taskbox in this controller's Tailscale, then reads what it still needs.", { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }, { name: "--jobs-repo", value: "REPO", check: (v) => REPO.test(v) }], flags: ["yes"] }),
   spec(["box", "list"], "The paired boxes: name, Tailscale ID, install ID, agent account, release, reachable.", { flags: ["json"] }),
   spec(["box", "show"], "One pairing, and its last status.", { args: NAME_WORD, flags: ["json"] }),
   spec(["box", "use"], "Sets the box a command goes to when it names none.", { args: NAME_WORD }),
@@ -120,7 +120,7 @@ function boxShow(d: Deps, sel: string): Screen & { result?: Record<string, unkno
 
 // box add: pairing, then what the box still needs, as the box's own commands.
 async function boxAdd(d: UpdateDeps, args: string[], opts: Record<string, unknown>, yes: boolean, io: { out: (l: string) => void; draw: (l: string[]) => void }): Promise<number> {
-  const p = await pair(d, { name: args[0], agent: typeof opts.agent === "string" ? opts.agent : undefined, yes, ...(typeof opts["jobs-repo"] === "string" ? { jobsRepo: opts["jobs-repo"] } : {}), ...(typeof opts["load-repo"] === "string" ? { loadRepo: opts["load-repo"] } : {}) });
+  const p = await pair(d, { name: args[0], agent: typeof opts.agent === "string" ? opts.agent : undefined, yes, ...(typeof opts["jobs-repo"] === "string" ? { jobsRepo: opts["jobs-repo"] } : {}) });
   if (!("box" in p)) {
     for (const l of p.lines) io.out(l);
     return p.code;
@@ -232,16 +232,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     if ((cut < 0 ? argv.length : cut) !== 2) return errOut("taskbox agent shell takes -- and a command, or nothing."), EXIT.usage;
     if (!d.term) return errOut("taskbox agent shell needs a terminal."), EXIT.usage;
     return d.term(agentShellArgv(cut < 0 ? [] : argv.slice(cut + 1)));
-  }
-  // The load test's start and stop do more on the controller than the box's own commands: the
-  // dispatch and the cancels go through the owner's GitHub session, with --json too.
-  if (argv[0] === "load" && (argv[1] === "start" || argv[1] === "stop") && !argv.includes("--help")) {
-    const { loadStart, loadStop, ownerGh } = await import("./load.ts");
-    const gh = (d as { gh?: import("../hold.ts").Gh }).gh ?? ownerGh(d);
-    const run = argv[1] === "start" ? loadStart : loadStop;
-    const ld = { ...d, ...(gh ? { gh } : {}) };
-    if (!argv.includes("--json")) return run(ld, argv, io);
-    return asOneEnvelope(d, `load.${argv[1]}`, io, (jio) => run(ld, argv, jio));
   }
   // key rotate and key add: this controller makes and signs what the box needs (keyflows.ts).
   if (isKeyFlow(argv)) return keyMain(d, argv, io);
@@ -509,7 +499,6 @@ export function realDeps(): UpdateDeps {
 const FOLLOWS: Record<string, string> = {
   drain: "taskbox resume",
   stop: "taskbox start",
-  "load start": "taskbox load stop",
   update: "taskbox op cancel ID",
   rollback: "taskbox op cancel ID",
   "connect github": "taskbox op cancel ID",

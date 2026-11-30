@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { EXIT } from "../command.ts";
 import { actWords, parseAct } from "../workspace/screenact.ts";
 import { act as vncAct, type Dial, open as openVnc, VncError } from "./vnc.ts";
-import { boxResult, type LoadDeps, sel } from "./load.ts";
-import { chooseBoxes, configOrStop, isStop, peerOrStop, type Stop, tailnetOrStop } from "./reach.ts";
+import { answers, readLine } from "./forward.ts";
+import { chooseBoxes, configOrStop, type Deps, isStop, peerOrStop, type Stop, tailnetOrStop } from "./reach.ts";
 import { footer } from "./screens.ts";
 
 export const OPEN = "/usr/bin/open";
@@ -22,8 +22,24 @@ export function screenUrl(account: string, address: string): string | undefined 
   return `vnc://${account}@${address.includes(":") ? `[${address}]` : address}`;
 }
 
+// One box read: the last envelope's result, from the box named (or the default).
+export async function boxResult(d: Deps, argv: string[]): Promise<Record<string, unknown> | Stop> {
+  const a = readLine(d, argv);
+  if ("shown" in a) return { stop: a.shown.lines.join(" ").slice(0, 200) || "That can't be asked.", next: "Type taskbox help." };
+  const list = await answers(d, a);
+  if (isStop(list)) return list;
+  const one = list[0]!;
+  if (one.stop) return one.stop;
+  const e = one.envelopes?.at(-1);
+  if (!e || !e.result) return { stop: `${one.box.name} gave no answer taskbox reads to taskbox ${argv.slice(0, 2).join(" ")}.`, next: "Update taskbox on the box and this controller." };
+  if (!e.ok) return { stop: e.lines.at(-1) ?? "The box refused.", next: e.error?.fix ?? "Type taskbox check at the box." };
+  return e.result;
+}
+
+export const sel = (box?: string) => (box ? ["--box", box] : []);
+
 // The box chosen, and its Tailscale address, or why not.
-async function boxAt(d: LoadDeps, box: string | undefined): Promise<{ name: string; address: string } | Stop> {
+async function boxAt(d: Deps, box: string | undefined): Promise<{ name: string; address: string } | Stop> {
   const c = configOrStop(d);
   if (isStop(c)) return c;
   const chosen = chooseBoxes(c.config, box, false);
@@ -40,7 +56,7 @@ const stopper = (out: (l: string) => void, now: string) => (line: string, next: 
   return EXIT.failed;
 };
 
-export async function connectScreen(d: LoadDeps, id: string, box: string | undefined, out: (l: string) => void): Promise<number> {
+export async function connectScreen(d: Deps, id: string, box: string | undefined, out: (l: string) => void): Promise<number> {
   const stop = stopper(out, "Nothing opened.");
   const r = await boxResult(d, ["workspace", "connect", id, "--screen", ...sel(box)]);
   if (isStop(r)) return stop(r.stop, r.next);
@@ -62,7 +78,7 @@ export async function connectScreen(d: LoadDeps, id: string, box: string | undef
 export const SIPS = "/usr/bin/sips";
 export const screensHere = (userHome: string) => join(userHome, ".taskbox", "screens");
 
-export async function screenAct(d: LoadDeps & { dialVnc?: Dial }, id: string, words: readonly string[], double: boolean, box: string | undefined, out: (l: string) => void): Promise<number> {
+export async function screenAct(d: Deps & { dialVnc?: Dial }, id: string, words: readonly string[], double: boolean, box: string | undefined, out: (l: string) => void): Promise<number> {
   const stop = stopper(out, "Nothing done.");
   const a = parseAct(words, double);
   if ("why" in a) return stop(a.why, "Type taskbox workspace screen --help.");
