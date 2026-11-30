@@ -2,7 +2,7 @@
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { v3Answer } from "../cmdkit.ts";
 
-const FROM = ["loop", "guard", "capture", "keys", "install"];
+const FROM = ["loop", "guard", "keys", "install"];
 
 // The read the flags ask for. --since and --until take a duration back from now or a time.
 async function readOf(c: BoxCtx, follow: boolean) {

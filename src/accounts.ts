@@ -15,7 +15,8 @@ import { adminState } from "./elevate.ts";
 import type { Sys } from "./sys.ts";
 
 // pool: a workspace account, whose record is pool.json. person: an account taskbox made for a name
-// in accounts.people, which is never deleted. net and gh: network capture's and the key broker's.
+// in accounts.people, which is never deleted. gh: the key broker's. net: network capture's, from an
+// older release, which remove still deletes.
 // placed: an agent taskbox didn't make (v2's), taken as the agent after an admin's typed yes at the
 // box: never deleted, only given its shell back.
 export type MadeRole = "service" | "agent" | "pool" | "person" | "net" | "gh" | "placed";
@@ -822,14 +823,14 @@ export async function stopProcesses(sys: Sys, uid: number): Promise<boolean> {
   return !(await left());
 }
 
-// taskbox's own accounts, for network capture and the GitHub key broker: hidden, standard, no
+// taskbox's own account, for the GitHub key broker: hidden, standard, no
 // password, no shell, no home, each in a group of its own by its name. Made and recorded in
 // accounts.json as the pool's are in pool.json: read each key, write the ones that differ. One by
 // that name that taskbox didn't make is left alone, and that part stays off.
 export const SYSTEM_SHELL = "/usr/bin/false";
 export const SYSTEM_HOME = "/var/empty";
-export const SYSTEM_ROLE: Record<(typeof SYSTEM_USERS)[number], MadeRole> = { _taskboxnet: "net", _taskboxgh: "gh" };
-const SYSTEM_WHAT: Record<string, string> = { net: "network capture", gh: "the GitHub key keeper" };
+export const SYSTEM_ROLE: Record<(typeof SYSTEM_USERS)[number], MadeRole> = { _taskboxgh: "gh" };
+const SYSTEM_WHAT: Record<string, string> = { gh: "the GitHub key keeper" };
 
 export async function planSystem(sys: Sys, rec: AccountsRecord, name: (typeof SYSTEM_USERS)[number]): Promise<PoolPlan> {
   const what = SYSTEM_WHAT[SYSTEM_ROLE[name]]!;

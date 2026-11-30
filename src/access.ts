@@ -16,11 +16,12 @@ export const DEFAULT_POOL = "taskbox-ws";
 export const MAX_POOL = 8;
 export const POOL_USER = `${DEFAULT_POOL}1`;
 
-// The accounts taskbox makes for its own parts, whatever the settings say: network capture's and the
-// GitHub key broker's. No shell, no home, hidden. A leading "_" keeps them out of every role.
+// The account taskbox makes for its own part, whatever the settings say: the GitHub key broker's.
+// No shell, no home, hidden. A leading "_" keeps it out of every role. NET_USER was network
+// capture's, from an older release: remove deletes it by the record, and retired.ts empties its folder.
 export const NET_USER = "_taskboxnet";
 export const GH_USER = "_taskboxgh";
-export const SYSTEM_USERS = [NET_USER, GH_USER] as const;
+export const SYSTEM_USERS = [GH_USER] as const;
 
 // A Tailscale login: an email, or a name at a provider such as name@github.
 export const TAILNET_LOGIN = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$/;

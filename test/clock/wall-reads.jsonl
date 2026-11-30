@@ -41,7 +41,6 @@
 {"file": "github.ts", "reads": 5, "why": "a GitHub App JWT's iat, for the loop and connect, the offset GitHub reports, and a failure's time for a status line"}
 {"file": "guard.ts", "reads": 8, "why": "the guard record's time, its full pass timer, and the freshness readers check (a stale record fails closed). A VM start judges a loss by mono and the boot too; a Tailscale rotation's lock past its time, which only makes the guard settle it and open the socket again"}
 {"file": "guardwatch.ts", "reads": 2, "why": "a beat's wall time and a log line's time, for people to read only: every age is judged on mono"}
-{"file": "hooks/net.ts", "reads": 4, "why": "network diagnostics: the netwatch record's age, a job's window end and the detail files' age; nothing but a diagnostics file past keepDays is removed on it"}
 {"file": "install.ts", "reads": 5, "why": "installedAt labels, the lock's time, the settings' read time, and the wait for Tailscale to start: a step only waits less or more"}
 {"file": "jobs.ts", "reads": 1, "why": "when a stop was asked: a label in the stop's file"}
 {"file": "keychild.ts", "reads": 1, "why": "a rotation's deadline when its record has none: the guard ends the child on mono time"}
@@ -58,8 +57,6 @@
 {"file": "migrate/gate.ts", "reads": 1, "why": "loop-start.json's time, a label: the guard tells v3's loop from v2.6.1's by pid"}
 {"file": "migrate/run.ts", "reads": 4, "why": "the rollback clock: v2.6.1's watcher compares the watch file's wall times with its own wall clock, so the pause is written in them, capped at placedAt plus 3 hours; the journal's step times are labels"}
 {"file": "net/agree.ts", "reads": 1, "why": "when the selftest compared taskbox's rules with Softnet: the row's time label"}
-{"file": "net/netparse.ts", "reads": 4, "why": "netparse's hello and beat lines and its pruning: only its own rings past keepDays go on it"}
-{"file": "net/netwatch.ts", "reads": 1, "why": "netwatch's tick: its record's age, the day's gap count and how old the pf reading is; nothing is removed or accepted on it"}
 {"file": "opcmd.ts", "reads": 2, "why": "op list --since: a duration back from now, which only shows more or fewer records; and a loop op's cancel time, a label"}
 {"file": "ops.ts", "reads": 19, "why": "screens and log reads, the undo's lock time, a pin's label, the hourly line for an unreadable watch, and the rollback watch's wall time: decideWatch uses it only for a watch with no mono count (v2.6.1's, or a clock it can't read), capped at 3 h. Remove's op record takes its start, end and phase times from it, for people to read; no deadline or lapse rests on them. A stale or stopped remove's end time, and the update lock's note of when remove took it, too. The workspaces block's now in status: display Whether the temporary admin SSH window is open, for status --json: display.. status shows the move to v3 for a day once proved: a label"}
 {"file": "passes/control.ts", "reads": 1, "why": "the time label on a control.json written again as paused"}
@@ -76,7 +73,6 @@
 {"file": "rows/connect.ts", "reads": 1, "why": "how old the keeper's counts file is, for a WARN row: display"}
 {"file": "rows/guard.ts", "reads": 1, "why": "the guard's record's freshness: a stale read FAILs, so a step fails closed"}
 {"file": "rows/keys.ts", "reads": 2, "why": "how long a retired App is listed, and each key's age for the Keys row: a step only shows it a little longer or shorter"}
-{"file": "rows/net.ts", "reads": 1, "why": "whether netwatch's record is fresh, for the Network diagnostics row only"}
 {"file": "rows/settings.ts", "reads": 3, "why": "how long since the settings repo was read, and whether the temporary admin SSH window is open: display"}
 {"file": "settings/check.ts", "reads": 1, "why": "when update --check asked for the read, so only a problem from that read is said: display"}
 {"file": "settings/op.ts", "reads": 7, "why": "the time of a settings read, an op's phases and the settings in force: records and display; confirm's lapse uses the monotonic clock and the boot, and a commit's 24 hours waiting for it are judged on the wall clock, stepped back counting as lapsed"}

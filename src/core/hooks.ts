@@ -1,11 +1,11 @@
-// The loop's job hooks. Packages that act around each job (the job's identity, network capture, the
-// tool cache's clone) add a hook file (src/hooks/) and one line in src/hooks/index.ts, and never edit
+// The loop's job hooks. Packages that act around each job (the job's identity, the tool cache's
+// clone) add a hook file (src/hooks/) and one line in src/hooks/index.ts, and never edit
 // loop.ts. Three points, around one VM:
 // - beforeStart: once a slot has a runner and before its VM is cloned. A hook may hold the start,
 //   with a reason: the loop starts nothing, deletes the runner, and logs the reason. A hook that
 //   throws holds the start too, so a hook that can't tell never lets a VM start unwatched.
 // - jobStarted: when the runner takes a job (its "Running job" line). The loop doesn't wait for it,
-//   and a hook that throws is logged. note puts one short line under the slot in status.
+//   and a hook that throws is logged.
 // - runnerEnded: once the runner is done and before the VM stops, for a VM whose guest answered. A
 //   hook may read the guest once, within HOOK_MS. What the guest says is the job's word, since the job
 //   had root in it. A hook that throws is logged.
@@ -15,7 +15,6 @@
 import type { Config, Kind, Paths } from "../config.ts";
 import type { Log } from "../log.ts";
 import type { RunResult, Sys } from "../sys.ts";
-import type { NetPolicy } from "../vm.ts";
 import { badKey } from "./rootfile.ts";
 
 // How long the loop waits for one hook's afterEnd: it runs in the job's cleanup.
@@ -42,7 +41,6 @@ export interface JobStart {
   vm: string; // the VM's name, made before the clone
   labels: string[];
   className?: string;
-  net?: NetPolicy; // what the VM may reach, as the loop gives it to the engine
 }
 
 // The VM's guest while it is up: its address, and one fixed command in it.
@@ -65,7 +63,6 @@ export interface JobRunning extends JobStart {
   at: number; // when the runner took it
   name: string; // the runner's name for the job: the job's own text, cleaned
   guest?: GuestAccess;
-  note?: (text: string) => void; // one short line under the slot in status, or "" for none
 }
 
 export interface JobHook {

@@ -546,7 +546,7 @@ export async function ensureImage(d: LoopDeps, stopIf: () => boolean | string = 
 
 // Each slot's own fields (v2.2.0) go under slots, by slot number. The top-level copies are the
 // busiest slot's, so a reader from before v2.2.0 still reads one slot.
-export const SLOT_KEYS = ["slot", "slotAt", "job", "vmKind", "vmSize", "size", "beside", "runner", "registeredAt", "waitingFor", "labels", "why", "beat", "net"];
+export const SLOT_KEYS = ["slot", "slotAt", "job", "vmKind", "vmSize", "size", "beside", "runner", "registeredAt", "waitingFor", "labels", "why", "beat"];
 // Busiest first: a job running anywhere is what the box is doing.
 // A slot that waits for memory while another has a VM up shows that VM: the box is ready.
 const SLOT_ORDER = ["running a job", "checks failed", "no public address", "proving Linux", "starting a VM", "waiting for a job", "waiting", "cleaning up", "idle"];
@@ -1142,7 +1142,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
   let from: Awaited<ReturnType<typeof cloneSource>> = { source: d.cfg.image };
   // Set once every hook let this start through, so each hook hears of its end (core/hooks.ts).
   const hooks = d.hooks ?? jobHooks();
-  const hookJob = { slot: d.slot, kind, vm, labels, ...(turn.className ? { className: turn.className } : {}), net };
+  const hookJob = { slot: d.slot, kind, vm, labels, ...(turn.className ? { className: turn.className } : {}) };
   let hooked = false;
   // The guest while it is up, for the hooks: set once it answered, so a hook reads only a guest that did.
   let guestUp: GuestAccess | undefined;
@@ -1328,7 +1328,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
         }
         d.box?.jobStarted(kind, started, labels);
         jobName = clean(m[1]!).slice(0, 120);
-        jobStarted(hooks, d, { ...hookJob, at: started, name: jobName, ...(guestUp ? { guest: guestUp } : {}), note: (text) => writeState(d, { net: text ? clean(text).slice(0, 80) : undefined }) });
+        jobStarted(hooks, d, { ...hookJob, at: started, name: jobName, ...(guestUp ? { guest: guestUp } : {}) });
         const me = d.box?.held.get(d.slot);
         if (me) me.job = true;
         writeState(d, { why: undefined, slot: "running a job", job: clean(m[1]!).slice(0, 120), slotAt: started, vmSize: `${sizeWord(kind, turn.size)}, ${d.cfg.vmCpus} CPUs, ${d.cfg.vmMemoryMB / 1024} GB`, beside });
@@ -1520,7 +1520,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     let deleted = { code: -1 };
     // Each on its own: a state file it can't write, such as on a disk this VM filled, never skips the delete.
     try {
-      writeState(d, { slot: "cleaning up", slotAt: d.sys.now(), vmSize: undefined, beside: undefined, net: undefined });
+      writeState(d, { slot: "cleaning up", slotAt: d.sys.now(), vmSize: undefined, beside: undefined });
     } catch {}
     // The hooks read the guest once before it stops (core/hooks.ts).
     if (hooked && guestUp) await runnerEnded(hooks, d, { ...hookJob, guest: guestUp }).catch(() => {});

@@ -32,7 +32,7 @@ op list | --state --type --since --json
 op show | --watch --json
 op cancel | --yes --json
 job list | --state --kind --size --class --result --since --tail --all --watch --json
-job show | --net --watch --json
+job show | --watch --json
 job logs | --follow --tail --json
 job cancel | --yes --json
 job timings | --kind --json

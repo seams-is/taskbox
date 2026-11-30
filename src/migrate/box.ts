@@ -22,8 +22,7 @@ import { retirePrevious, setSetuid } from "../install.ts";
 import { FETCHED, fetchTool } from "./tools.ts";
 import { BROKER_ACCOUNT, brokerFoldersProblem, brokerPathsOf, keyFileName, placePending, promoteKey, readAdoptedKey } from "../keys.ts";
 import { linkTarget, withUpdateLock } from "../layout.ts";
-import { NETWATCH_LABEL, netPaths } from "../net/paths.ts";
-import { placeNetFolders } from "../net/place.ts";
+import { tidyRetired } from "../retired.ts";
 import { installedCommit, readProof } from "../proof.ts";
 import { readState, settingsFiles, updateState } from "../settings/inforce.ts";
 import { sourceOf } from "../config.ts";
@@ -240,7 +239,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const left = off.filter((n) => !(FETCHED as readonly string[]).includes(n));
       return left.length ? `needs-you: ${left.join(", ")} differ${left.length === 1 ? "s" : ""} from v3's pin: taskbox update brings ${left.length === 1 ? "it" : "them"}` : undefined;
     },
-    // Step 5: the pool accounts and _taskboxnet, as an install makes them, non-interactive. People are
+    // Step 5: the pool accounts and _taskboxgh, as an install makes them, non-interactive. People are
     // an install's, with a password typed at the prompt, so none is made here.
     async accounts() {
       const a = d.cfg.accounts;
@@ -249,12 +248,10 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       if (done.stop) throw new Error(done.stop);
       return plan.lines.find((l) => /leaves it alone/.test(l)) ? `needs-you: ${plan.lines.find((l) => /leaves it alone/.test(l))!}`.slice(0, 240) : undefined;
     },
-    // Step 6: guardwatch, then network capture.
+    // Step 6: guardwatch.
     daemons: locked(async () => {
       await placeDaemon(d, GUARDWATCH_LABEL, watchPaths(d.p).plist);
-      const said: string[] = [];
-      if (await placeNetFolders({ sys: d.sys, paths: d.p, chown: d.chown ?? (() => {}), say: (l) => said.push(l.trim()) })) await placeDaemon(d, NETWATCH_LABEL, netPaths(d.p).plist);
-      return said[0] ? `needs-you: ${said[0]}`.slice(0, 240) : undefined;
+      return undefined;
     }),
     // Step 7: the event log, with the move's own record so far.
     async events() {
@@ -262,10 +259,12 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       events.write({ type: "takeover.migrated", actor: "taskbox", subject: "box", op: d.op, text: `The box's settings, accounts, keys and daemons moved to ${j.tag}.`.slice(0, 240), data: { tag: j.tag, v2Jobs: j.v2Jobs?.seen ?? 0 } });
       return undefined;
     },
-    // Step 8: services under v2's earlier label prefix go. run.ts lifts the gate once this is done.
+    // Step 8: services under v2's earlier label prefix go, and what a feature taskbox no longer has
+    // left (retired.ts). run.ts lifts the gate once this is done.
     async tidy() {
       const prefix = d.cfg.previousLabelPrefix;
       if (prefix) await locked(async () => (await retirePrevious({ sys: d.sys, paths: d.p, say: (l) => d.log(l) }, prefix), undefined))();
+      for (const what of await tidyRetired({ sys: d.sys, paths: d.p })) d.log(`removed ${what}, which taskbox no longer has`);
       before = await checkRows(boxDeps(d)).catch(() => ({}));
       return undefined;
     },

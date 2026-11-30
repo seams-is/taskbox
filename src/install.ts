@@ -37,8 +37,7 @@ import { allOk, type Check, type CheckContext, hashTree, macos, runChecks } from
 import { rows } from "./rows/index.ts";
 import { kitFor, type EngineName } from "./vm.ts";
 import { GUARDWATCH_LABEL, watchPaths } from "./guardwatch.ts";
-import { NETWATCH_LABEL, netPaths } from "./net/paths.ts";
-import { placeNetFolders } from "./net/place.ts";
+import { tidyRetired } from "./retired.ts";
 import { AGENT_LABEL, awayOf, LAUNCHCTL_MS, type Config, GATE_SHELL, GUARD_LABEL, loadConfigFrom, previousLabels, REMOTE_SHELL, TAILNET_TAG, tagOf, TAILSCALED_LABEL, type Installed, loadVersions, type Paths, type Pin } from "./config.ts";
 import { gitTreeSha, gunzippedSize, SAFE_UNTAR, SIGNERS_IN_TREE, TARBALL_LIMIT, tarListProblem, UNPACKED_LIMIT } from "./hop.ts";
 import { clean } from "./progress.ts";
@@ -518,8 +517,8 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     if (!(await loadDaemon(d, GUARD_LABEL, d.paths.guardPlist, "the guard"))) notStarted.push("the guard");
     // guardwatch, which restarts a guard whose beat has stood still (guardwatch.ts), after the guard.
     if (!(await loadDaemon(d, GUARDWATCH_LABEL, watchPaths(d.paths).plist, "guardwatch"))) notStarted.push("guardwatch");
-    // Network capture (net/place.ts): its folders, then netwatch, which follows the VMs' bridges.
-    if ((await placeNetFolders(d)) && !(await loadDaemon(d, NETWATCH_LABEL, netPaths(d.paths).plist, "network capture"))) notStarted.push("network capture");
+    // What a feature taskbox no longer has left on the box (retired.ts).
+    for (const what of await tidyRetired(d)) d.say(`  Removed ${what}, which taskbox no longer has.`);
     // tailscaled, with its socket in root's folder that only root and the service account may enter
     // (tssocket.ts), made before it starts; the guard keeps it so from then on.
     if (await dropReloadJob(d.sys, d.paths)) d.say("  Removed a LaunchDaemon an undo left to load tailscaled again.");

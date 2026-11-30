@@ -126,7 +126,7 @@ describe("the classes and the overlay", () => {
 
 describe("the guarded keys", () => {
   test("every key that names an account, a workflow, a channel, an alarm, a pin or a digest is guarded", () => {
-    for (const k of ["accounts", "accounts.people", "accounts.ssh", "tailnetTag", "runnerGroup", "jobsFrom", "screenSharingUsers", "away", "update.channel", "tools.entries", "image", "linux.image", "approverKey", "sources", "runnerApp", "appId", "org", "workspaces", "network.diagnostics"]) expect({ k, g: guarded(k) }).toEqual({ k, g: true });
+    for (const k of ["accounts", "accounts.people", "accounts.ssh", "tailnetTag", "runnerGroup", "jobsFrom", "screenSharingUsers", "away", "update.channel", "tools.entries", "image", "linux.image", "approverKey", "sources", "runnerApp", "appId", "org", "workspaces"]) expect({ k, g: guarded(k) }).toEqual({ k, g: true });
     for (const k of ["timings", "classes", "label", "vmCpus"]) expect({ k, g: guarded(k) }).toEqual({ k, g: false });
     expect(RULES.filter((r) => r.path === "tailnetTag")[0]?.tier).toBe(1);
   });

@@ -2,7 +2,8 @@
 // label): lasting changes past their 24 hours lapse, with a confirm.lapsed event each;
 // root's event log keeps within its share of the size cap, and op records their count and cap, both
 // by write order and never by the clock; outcomes keep an hour; temporary names a crash left are swept; the event log's
-// dropped counts whose minute is over are written. Every full pass.
+// dropped counts whose minute is over are written. Every full pass. Once each start, so after each
+// update: what a feature taskbox no longer has left on the box goes (retired.ts).
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pidAlive } from "../core/child.ts";
@@ -14,6 +15,7 @@ import { keepOps } from "../core/ops.ts";
 import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { GUARD_FULL_MS } from "../guard.ts";
+import { tidyRetired } from "../retired.ts";
 
 export const keepingPass: PlacedMaker = {
   name: "keeping",
@@ -25,9 +27,14 @@ export const keepingPass: PlacedMaker = {
     const events = eventLog("guard", { dir: s.events, owner: root }, c.sys);
     let said = "";
     let boot: string | undefined;
+    let tidied = false;
     return everyPass("keeping", "after", GUARD_FULL_MS, async () => {
       const problems: string[] = [];
       const now = c.sys.now();
+      if (!tidied) {
+        tidied = true;
+        for (const what of await tidyRetired({ sys: c.sys, paths: c.p }).catch(() => [] as string[])) c.log.write(`keeping: removed ${what}, which taskbox no longer has`);
+      }
       // Lapses by wall, wall gone back, boot and monotonic clock, whichever comes first (pending.ts).
       boot ??= await bootId(c.sys);
       const mono = await monoNow(c.sys);

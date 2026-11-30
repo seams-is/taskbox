@@ -7,8 +7,11 @@ export type KeyClass = "product" | "box" | "local";
 const PRODUCT = [
   "org", "repo", "releaseRepo", "publicRepo", "project", "previousLabelPrefix", "appId", "runnerGroup", "jobsFrom", "label", "mergeLabel", "labels",
   "image", "imageName", "imageGB", "slots", "jobTimeoutMinutes", "vmnetPfProven", "approverKey", "approverKeyChange", "screenSharingUsers", "linux",
-  "turnIdleMinutes", "quietTurnMinutes", "actionsAppId", "classes", "timings", "away", "engine", "maxAtOnce", "sizes", "warmSize", "tools", "workspaces", "keys", "network",
+  "turnIdleMinutes", "quietTurnMinutes", "actionsAppId", "classes", "timings", "away", "engine", "maxAtOnce", "sizes", "warmSize", "tools", "workspaces", "keys",
 ];
+// Keys of features taskbox no longer has. A file that still holds one loads, and the key is passed
+// over with no warning.
+export const RETIRED = ["network"];
 const BOX = ["runnerNamePrefix", "vmsAtOnce", "vmsAtMost", "cpuBudget", "boxKeepsGB", "vmCpus", "vmMemoryMB", "minFreeDiskGB", "vmMaxHours", "tailscaleTun", "accounts", "tailnetTag", "adminSsh", "update"];
 const LOCAL = ["sources", "runnerApp", "settingsRepo"];
 // The keys inside linux an overlay may set, for a box with less memory: linux itself is a product key.
@@ -37,4 +40,4 @@ export function within(layer: Record<string, unknown>, cls: KeyClass | readonly 
 
 // The keys a product file names that this release doesn't know: each a WARN, never a refusal, so a
 // settings PR may land before the release that reads it.
-export const unknownKeys = (product: Record<string, unknown>): string[] => Object.keys(product).filter((k) => k !== "$comment" && classOf(k) === undefined).map((k) => k.replace(/[^\x20-\x7e]/g, "").slice(0, 60));
+export const unknownKeys = (product: Record<string, unknown>): string[] => Object.keys(product).filter((k) => k !== "$comment" && !RETIRED.includes(k) && classOf(k) === undefined).map((k) => k.replace(/[^\x20-\x7e]/g, "").slice(0, 60));
