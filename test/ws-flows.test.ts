@@ -3,7 +3,7 @@
 // accounts bound to claim keys, and more pool accounts.
 import { describe, expect, test } from "bun:test";
 import { downsize, downsized, flowsTick, freeze, pauseNow, thaw } from "../src/workspace/flows.ts";
-import { approve, assign, doFor, emptyState, end, find, held, onBoot, queued, ready, request, start, stateLine, tick, type WsState } from "../src/workspace/model.ts";
+import { approve, assign, doFor, emptyState, end, find, held, onBoot, ready, request, start, stateLine, tick, type WsState } from "../src/workspace/model.ts";
 import { parseState, stateText } from "../src/workspace/store.ts";
 import { approved, asked, BOOT1, BOOT2, MIN, ok, OWNER, POOL, readyIn, readyState, RULES, started, T } from "./ws-helpers.ts";
 
@@ -67,14 +67,6 @@ describe("pause --now", () => {
   });
 });
 
-// Three Heavies approved in turn wait for the one Heavy slot.
-function threeHeavies(): WsState {
-  let s = readyState("heavy");
-  for (const a of ["orion", "vega", "lyra"]) s = asked(s, a, "heavy");
-  s = approved(s, "orion-2", "heavy", T, POOL3);
-  s = approved(s, "vega-3", "heavy", T, POOL3);
-  return s;
-}
 
 describe("the stop at once for memory", () => {
   test("freeze pauses it, keeps its hold and its boot, and resume in this boot continues it", () => {

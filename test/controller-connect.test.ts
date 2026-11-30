@@ -1,6 +1,7 @@
 // connect github from the controller: the signed connect begin with each App's state hash, the box's
 // asks in its op's progress, the App made in this controller's browser, and the code given with the
-// state; and the guard's side, which opens the op and starts its child.
+// state; what templates, the hold lease and the load test left in GitHub, removed once; and the
+// guard's side, which opens the op and starts its child.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -15,7 +16,9 @@ import { envelope } from "../src/envelope.ts";
 import { handlerFiles } from "../src/handlers/index.ts";
 import { registry } from "../src/registry.ts";
 import { paths } from "../src/config.ts";
+import { retireInGitHub } from "../src/controller/connect.ts";
 import { writeConfig } from "../src/controller/home.ts";
+import type { Gh } from "../src/controller/boxinstall.ts";
 import { words } from "../src/shell.ts";
 import { ADDRESS, CEILING, controllerConfig, deps, INSTALL_ID, pairing, runLine, StandIn, World } from "./controller-fake.ts";
 import { FakeSys } from "./fake.ts";
@@ -40,7 +43,7 @@ describe("connect github from the controller", () => {
     const codes: string[][] = [];
     box.hook = async (line) => {
       const ws = words(line)!;
-      if (ws[0] === "connect" && ws[1] === "status") return { stdout: env("connect.status", { apps: [], unfinished: false, org: "example-org" }), code: 0 };
+      if (ws[0] === "connect" && ws[1] === "status") return { stdout: env("connect.status", { apps: [], unfinished: false, org: "example-org", jobsFrom: "example-org/app" }), code: 0 };
       if (ws[0] === "nonce") return { stdout: env("nonce", { subject: "box", nonce: "a".repeat(32) }), code: 0 };
       if (ws.includes("--signed")) {
         const word = ws[ws.indexOf("--signed") + 1]!;
@@ -66,7 +69,8 @@ describe("connect github from the controller", () => {
     };
     d.signerFor = () => async (m) => ({ ok: true, signature: sshsig(owner, m, { namespace: CONTROL_NS, flags: 1 }) });
     const made: { role: string; org: string; name: string; state: string }[] = [];
-    Object.assign(d, { makeApp: async (role: string, org: string, name: string, state: string) => (made.push({ role, org, name, state }), "the-code") });
+    const gh = fakeGitHub({ "example-org/app/.github/workflows/taskbox-watchdog-taskbox-1.yml": "# The hourly box check for one box. Made from the box's settings by taskbox\n" }, ["example-org/app/TASKBOX_HOLD_TASKBOX_1"]);
+    Object.assign(d, { gh: gh.gh, makeApp: async (role: string, org: string, name: string, state: string) => (made.push({ role, org, name, state }), "the-code") });
     const r = await runLine(d, ["connect", "github", "--jobs", "example-org/app"]);
     expect(r.code).toBe(0);
     expect(made).toEqual([{ role: "runner", org: "example-org", name: "taskbox-1-runner", state: made[0]!.state }]);
@@ -77,7 +81,61 @@ describe("connect github from the controller", () => {
     expect(codes[0]!.slice(0, 7)).toEqual(["connect", "code", OP, "--state", made[0]!.state, "--code", "the-code"]);
     expect(shows).toBe(2);
     expect(r.lines.join("\n")).toContain("The connect succeeded.");
+    // Before the connect, what taskbox no longer has went from the jobs repo.
+    expect(r.lines).toContain("Removed .github/workflows/taskbox-watchdog-taskbox-1.yml from example-org/app: taskbox no longer has it.");
+    expect(r.lines).toContain("Removed the variable TASKBOX_HOLD_TASKBOX_1 from example-org/app: taskbox no longer has a hold lease.");
+    expect([Object.keys(gh.files), gh.vars]).toEqual([[], []]);
   }, CEILING);
+});
+
+// GitHub as the owner's gh sees it: files by repo and path, and repository variables.
+function fakeGitHub(files: Record<string, string>, vars: string[]) {
+  const s = { files: { ...files }, vars: [...vars] };
+  const gh: Gh = async (args, stdin) => {
+    const del = args[1] === "--method" && args[2] === "DELETE";
+    const path = del ? args[3]! : args[1]!;
+    const m = /^repos\/([^/]+\/[^/]+)\/(contents|actions\/variables)\/(.+)$/.exec(path);
+    if (!m) return { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+    const key = `${m[1]}/${m[3]}`;
+    const no = { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+    if (m[2] === "contents") {
+      if (!(key in s.files)) return no;
+      if (!del) return { code: 0, stdout: JSON.stringify({ sha: "f".repeat(40), content: Buffer.from(s.files[key]!).toString("base64") }), stderr: "" };
+      if (JSON.parse(stdin ?? "{}").sha !== "f".repeat(40)) return { code: 1, stdout: "", stderr: "HTTP 409" };
+      delete s.files[key];
+      return { code: 0, stdout: "{}", stderr: "" };
+    }
+    if (!s.vars.includes(key)) return no;
+    s.vars = s.vars.filter((v) => v !== key);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  return Object.assign(s, { gh });
+}
+
+describe("what taskbox left in GitHub", () => {
+  test("only taskbox's own files and this box's variable go, from the jobs, hold and load repos; a second run finds nothing", async () => {
+    const gh = fakeGitHub(
+      {
+        "example-org/app/.github/workflows/taskbox-canary-taskbox-1.yml": "# The test job for one box. Made from the box's settings by taskbox\n",
+        "example-org/app/.github/workflows/taskbox-watchdog.yml": "# taskbox watchdog. Made by `taskbox watchdog`\n",
+        // The owner's own file of that name, and another box's: both stay.
+        "example-org/app/.github/workflows/taskbox-canary.yml": "name: our own canary\n",
+        "example-org/app/.github/workflows/taskbox-watchdog-taskbox-2.yml": "# The hourly box check for one box. Made\n",
+        "example-org/load/.github/workflows/load.yml": "# The load test's workflow. Made by `taskbox template show load`\n",
+      },
+      ["example-org/jobs/TASKBOX_HOLD_TASKBOX_1", "example-org/jobs/TASKBOX_HOLD_TASKBOX_2"],
+    );
+    const said = await retireInGitHub(gh.gh, { box: "taskbox-1", jobs: "example-org/app", held: "example-org/jobs", load: "example-org/load" });
+    expect(said).toEqual([
+      "Removed .github/workflows/taskbox-canary-taskbox-1.yml from example-org/app: taskbox no longer has it.",
+      "Removed .github/workflows/taskbox-watchdog.yml from example-org/app: taskbox no longer has it.",
+      "Removed .github/workflows/load.yml from example-org/load: taskbox no longer has it.",
+      "Removed the variable TASKBOX_HOLD_TASKBOX_1 from example-org/jobs: taskbox no longer has a hold lease.",
+    ]);
+    expect(Object.keys(gh.files).sort()).toEqual(["example-org/app/.github/workflows/taskbox-canary.yml", "example-org/app/.github/workflows/taskbox-watchdog-taskbox-2.yml"]);
+    expect(gh.vars).toEqual(["example-org/jobs/TASKBOX_HOLD_TASKBOX_2"]);
+    expect(await retireInGitHub(gh.gh, { box: "taskbox-1", jobs: "example-org/app", held: "example-org/jobs", load: "example-org/load" })).toEqual([]);
+  });
 });
 
 describe("the guard's connect begin", () => {

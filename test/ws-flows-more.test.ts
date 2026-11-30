@@ -10,14 +10,13 @@ import { home } from "../src/controller/home.ts";
 import { withClaim } from "../src/controller/forward.ts";
 import { writePoolRecord } from "../src/pin.ts";
 import { registry } from "../src/registry.ts";
-import { checkProof, checkRequest, claimFor, claimKept, fingerprint, parseProof } from "../src/workspace/claim.ts";
+import { checkProof, checkRequest, claimKept, parseProof } from "../src/workspace/claim.ts";
 import { CLEARED, type HandoverDeps } from "../src/workspace/handover.ts";
-import { workspacesNow } from "../src/workspace/hold.ts";
 import { end, ended, type Step, type WsState } from "../src/workspace/model.ts";
 import { askClear, clearAsked } from "../src/workspace/signedclear.ts";
 import { FakeSys } from "./fake.ts";
 import { tempRoot } from "./helpers.ts";
-import { approved, asked, emptyState, ok, readyState, RULES, started, T } from "./ws-helpers.ts";
+import { approved, asked, ok, readyState, T } from "./ws-helpers.ts";
 
 const me = process.getuid!();
 

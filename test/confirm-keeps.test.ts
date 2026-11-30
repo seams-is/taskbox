@@ -4,7 +4,6 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fingerprint } from "../src/approver.ts";
 import { applyConfirm } from "../src/confirmapply.ts";
 import { trustFirst, updateApprovers } from "../src/core/approvers.ts";
 import { bootId, monoNow } from "../src/core/boot.ts";
@@ -41,8 +40,6 @@ async function box(make: (now: number) => Ask, block: (dir: string) => (() => vo
 
 // A file where a folder goes, a folder where a file goes, or a folder taskbox can't write in: the write fails.
 const fileAt = (path: string) => (writeFileSync(path, "x"), () => rmSync(path));
-const folderAt = (path: string) => (mkdirSync(path), () => rmSync(path, { recursive: true }));
-const fp = () => fingerprint(keyPair().key);
 
 const KINDS: [string, (now: number) => Ask, (dir: string) => (() => void) | Promise<() => void>][] = [
   ["a settings commit", () => ({ kind: "settings", subject: "settings", shows: ["Settings commit."], actor: "owner", payload: { sha: SHA40 } }), (dir) => fileAt(join(dir, "settings"))],
