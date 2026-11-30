@@ -1,8 +1,5 @@
-// Every Tailscale call the controller makes. It runs the CLI inside the app by
-// its fixed path, with run.ts's fixed environment, and only reads: `tailscale status --json`. It
-// keeps the peers tagged tag:taskbox. Tags and StableNodeIDs come from the map Tailscale's servers
-// sign, so a box can't set its own. A peer shared in from another tailnet is refused, and the
-// controller talks to a box only while its own Tailscale reads Running and the box reads Online.
+// Every Tailscale call: the CLI by its fixed path with run.ts's environment, reads only. Tags and StableNodeIDs come from the map Tailscale signs, so a box can't set its own.
+// A peer shared in from another tailnet is refused; the controller talks to a box only while its own Tailscale is Running and the box Online.
 import { existsSync } from "node:fs";
 import { isEd25519, NAME } from "./home.ts";
 import type { Runner } from "./run.ts";
@@ -13,15 +10,14 @@ export const APP = "/Applications/Tailscale.app";
 export const CLI = `${APP}/Contents/MacOS/Tailscale`;
 const PLUTIL = "/usr/bin/plutil";
 
-// The App Store app lets the user running it read its status. The standalone app lets admin users
-// only (read: tailscale v1.104.5 source).
+// The App Store app lets the user running it read its status. The standalone app lets admin users only.
 export type AppKind = "app-store" | "standalone" | "unknown" | "none";
 export const APP_NAMES: Record<AppKind, string> = { "app-store": "the App Store app", standalone: "the standalone app", unknown: "a Tailscale app taskbox doesn't know", none: "no Tailscale app" };
 const BUNDLES: Record<string, AppKind> = { "io.tailscale.ipn.macos": "app-store", "io.tailscale.ipn.macsys": "standalone" };
 
 export interface TailscaleDeps {
   run: Runner;
-  app?: string; // the app's folder; tests point it at a fake
+  app?: string;
   exists?: (path: string) => boolean;
 }
 
@@ -35,26 +31,24 @@ export async function whichApp(d: TailscaleDeps): Promise<AppKind> {
   return (r.code === 0 && BUNDLES[r.stdout.trim()]) || "unknown";
 }
 
-// A peer as the controller keeps it. Free text from the map (the name) is scrubbed.
 export interface Peer {
-  node: string; // StableNodeID
+  node: string;
   name: string;
   online: boolean;
   tagged: boolean;
   shared: boolean; // ShareeNode or AltSharerUserID set: shared in from another tailnet
-  address: string | null; // its Tailscale IPv4 address
-  hostKeys: string[]; // ed25519 keys in the map, base64
+  address: string | null;
+  hostKeys: string[];
 }
 
 export interface TailnetState {
-  running: boolean; // this controller's BackendState is Running
+  running: boolean;
   backendState: string;
   peers: Peer[];
 }
 
 export type StatusRead = { ok: true; state: TailnetState } | { ok: false; why: "no-app" | "unreadable" | "timeout" | "not-json"; detail: string };
 
-// 100.64.0.0/10, Tailscale's addresses.
 export function isTailscaleAddress(a: unknown): a is string {
   if (typeof a !== "string") return false;
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
@@ -64,8 +58,7 @@ export function isTailscaleAddress(a: unknown): a is string {
   return n[0] === 100 && n[1]! >= 64 && n[1]! <= 127;
 }
 
-// The box's name for screens: the first label of its MagicDNS name, which Tailscale's servers
-// assign, or else its host name. Letters, digits and hyphens only.
+// The box's name for screens: the first label of its MagicDNS name (Tailscale assigns it), letters, digits and hyphens only.
 function nameOf(p: Record<string, unknown>): string {
   const dns = typeof p.DNSName === "string" ? p.DNSName.split(".")[0]! : "";
   const raw = NAME.test(dns) ? dns : scrub(p.HostName, 63).replace(/[^A-Za-z0-9-]/g, "-").replace(/^-+/, "");
@@ -99,8 +92,6 @@ function peerOf(p: Record<string, unknown>): Peer | undefined {
   };
 }
 
-// Reads `tailscale status --json` and keeps what the controller needs. Every peer is kept here, so
-// pairing and check can say why one was left out; boxes() picks the ones to talk to.
 export async function readTailnet(d: TailscaleDeps): Promise<StatusRead> {
   if (!(d.exists ?? existsSync)(cli(d))) return { ok: false, why: "no-app", detail: "" };
   const r = await d.run([cli(d), "status", "--json"], { limitMs: 10_000, maxBytes: 8_000_000 });
@@ -124,10 +115,8 @@ export async function readTailnet(d: TailscaleDeps): Promise<StatusRead> {
   return { ok: true, state: { running: backendState === "Running", backendState, peers } };
 }
 
-// The peers a controller may treat as boxes: tagged tag:taskbox and not shared in.
 export const boxes = (s: TailnetState): Peer[] => s.peers.filter((p) => p.tagged && !p.shared);
 
-// The line that says why Tailscale can't be read, with its next step.
 export function tailnetProblem(r: Extract<StatusRead, { ok: false }>, app: AppKind): string {
   if (r.why === "no-app") return "Tailscale isn't installed on this Mac. Install it from the App Store, then sign in.";
   if (r.why === "timeout") return "Tailscale didn't answer within 10 s. Open the Tailscale app and check it's connected.";

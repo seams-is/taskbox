@@ -1,6 +1,4 @@
-// The controller's install, self update and self rollback. verifyRelease checks each release before
-// anything is unpacked; the owner says yes; then releases/<tag>/ is filled, bun placed by its pin, and
-// `current` moves in one step. bin/taskbox runs current/app/src/controller/main.ts.
+// The controller's install, self update and self rollback. verifyRelease checks each release before anything is unpacked; the person says yes.
 import { BUG, BUG_IF_STAYS } from "../bug.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -17,15 +15,13 @@ import { type Fetch, findRelease, get, MAX, newer, RELEASE_TAG, releaseProblem, 
 import { footer, header, type Screen } from "./screens.ts";
 import { Refused, refuseOdd, unpack } from "./unpack.ts";
 
-// verifyRelease (src/release.ts) with its deps bound: the owner's signature over the statement
-// against the pinned signers file, then the tarball's SHA-256.
 export type Verify = (o: Parameters<typeof verifyRelease>[1]) => Promise<Verdict>;
 export type { Statement, Verdict };
 
 export interface UpdateDeps extends Deps {
   fetch: Fetch;
   verify: Verify;
-  signed: SignedCheck; // a transition or a revoke, signed by a pinned key
+  signed: SignedCheck;
   arch: string;
 }
 
@@ -33,15 +29,11 @@ export const BUN_URL = /^https:\/\/github\.com\/oven-sh\/bun\/releases\/download
 const DITTO = "/usr/bin/ditto";
 
 export const signersIn = (app: string) => join(app, "signers", "allowed_signers");
-// The release keys this controller pins: signers.json, made from the folder the owner checked at its
-// first install, and moved only by a signed transition (./signers.ts).
+// The release keys this controller pins: signers.json, made from the folder the admin checked at its first install, and moved only by a signed transition (./signers.ts).
 export { pinFile };
 
-// What the screen shows from a signed statement, before the yes: the box's update screen's lines,
-// without the tarball's hash, which verifyRelease has checked.
 export const describe = (s: Statement): string[] => describeStatement(s).filter((l) => !/^(Tarball|Asset):/.test(l.trimStart()));
 
-// bin/taskbox: the one file outside a release. It names this controller's own folder.
 export function wrapper(h: Home): string {
   const q = `'${h.dir.replace(/'/g, `'\\''`)}'`;
   return [
@@ -78,8 +70,7 @@ class Stop extends Error {
   }
 }
 
-// bun beside the release, by its pin: the bun in use when its pin is the same, else downloaded and
-// checked against the pin's SHA-256 before it is unpacked.
+// bun beside the release by its pin: the bun in use if the pin matches, else downloaded and checked against the pin's SHA-256 before unpacking.
 async function placeBun(d: UpdateDeps, app: string, stage: string, work: string): Promise<void> {
   if (d.arch !== "arm64") throw new Stop("This Mac isn't Apple silicon, and taskbox pins bun for Apple silicon only.", "Use a Mac with Apple silicon as the controller.");
   const pin = bunPin(app);
@@ -109,7 +100,6 @@ async function placeBun(d: UpdateDeps, app: string, stage: string, work: string)
   writeFileSync(join(stage, "bun.sha256"), `${pin.sha256}\n`, { mode: 0o644 });
 }
 
-// Keeps the release in use and the one before it; removes the rest and anything left half done.
 function prune(h: Home, keep: string[]): void {
   for (const name of readdirSync(h.releases)) {
     if (keep.includes(name)) continue;
@@ -127,12 +117,12 @@ export const currentTag = (h: Home) => {
 };
 
 export interface UpdateAsk {
-  tag?: string; // a release asked for by name; else the newest
-  check?: boolean; // --check: say what it would take, and install nothing
+  tag?: string;
+  check?: boolean;
   // --auto: the daily run, with no terminal. It installs only when self.auto is on, and the
   // signature is the consent, as an auto-update on a box.
   auto?: boolean;
-  first?: { from: Source; bootstrap: string }; // the first install, from the folder the owner downloaded
+  first?: { from: Source; bootstrap: string };
 }
 
 export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> {
@@ -141,8 +131,7 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
   const screen = (stop: string, next: string, did = "Nothing installed.", code = 1): Screen => ({ lines: [top, stop, ...footer(`taskbox ${d.version} on this controller.`, did, next)], code });
   if (a.tag !== undefined && !RELEASE_TAG.test(a.tag)) return screen("taskbox self update --to takes a release, such as v3.0.0.", "Type taskbox self update.");
 
-  // The first install: the role is set once, and the public repo is the one the owner names. The
-  // release is checked against the signers file in the folder the owner downloaded.
+  // The first install: the role is set once, and the public repo is the one the person names. The release is checked against the signers file in the folder they downloaded.
   const typed = "It asks you to type yes, so it runs only in your own terminal.";
   let source: Source;
   let pin: SignerState;
@@ -214,7 +203,7 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     for (const l of describe(v.statement)) d.out(l);
     if (a.first) {
       d.out(`It is checked against the release key in the folder you downloaded. Later updates are checked against that key, and a change to it waits as it does at a box.`);
-      // Trust on first use: the owner compares these with taskbox sign --fingerprint on the signing Mac.
+      // Trust on first use: compare these with taskbox sign --fingerprint on the signing Mac.
       for (const f of releaseSignerPrints(pin.pinned)) d.out(`  Release key: ${f}`);
     }
     if (!a.auto) {
@@ -226,7 +215,6 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     try {
       mkdirSync(stage, { mode: 0o755 });
       unpack(files[tarballName(tag)]!, join(stage, "app"));
-      // The signed statement, kept for self rollback's floor.
       writeFileSync(join(stage, STATEMENT), files[STATEMENT]!, { mode: 0o644 });
       pin = await carriedKeys(d, join(stage, "app"), pin, v.statement.version, work);
       await placeBun(d, join(stage, "app"), stage, work);
@@ -238,10 +226,9 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
       throw e;
     }
     const final = join(d.home.releases, tag);
-    rmSync(final, { recursive: true, force: true }); // an earlier copy that isn't in use
+    rmSync(final, { recursive: true, force: true });
     renameSync(stage, final);
 
-    // bin/taskbox and bin/bun, then current moves in one step.
     mkdirSync(d.home.bin, { recursive: true, mode: 0o755 });
     const w = join(d.home.bin, ".taskbox.new");
     writeFileSync(w, wrapper(d.home), { mode: 0o755 });
@@ -261,8 +248,6 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
   }
 }
 
-// Before a release is looked for: a waiting add's carrying release read for a revoke; a waiting
-// removal confirmed by the owner's typed yes at this terminal; then the pin moves as settle says.
 async function signerSteps(d: UpdateDeps, a: UpdateAsk, source: Source, s0: SignerState): Promise<SignerState> {
   let s = s0;
   if (waitingOf(s).length) {
@@ -324,8 +309,6 @@ function isLink(p: string): boolean {
 
 export const CHECK_EVERY_MS = 24 * 3600_000;
 
-// When taskbox starts: one line if a newer release exists, from a look at most once a day. It never
-// installs anything, and a failed look says nothing.
 export async function updateNote(d: UpdateDeps): Promise<string | undefined> {
   const c = readConfig(d.home);
   if (!c.ok || !c.config.source) return undefined;
@@ -348,10 +331,9 @@ export async function updateNote(d: UpdateDeps): Promise<string | undefined> {
   return newer(latest, own) ? `taskbox ${latest} is out for this controller. Type taskbox self update to see it.` : undefined;
 }
 
-// taskbox self rollback: back to the release kept beside the one in use. It was verified when it was
-// installed, so nothing is downloaded; current moves in one step. It asks for a typed yes at a
-// terminal, and never goes below the minFrom of the release in use, read from its signed statement
-// kept at its install: a release older than that lacks what the one in use needs.
+// self rollback: back to the release kept beside the one in use, verified at install, so nothing is downloaded.
+// It asks for a typed yes, and never goes below the minFrom of the release in use, read from its signed statement:
+// an older release lacks what the one in use needs.
 export async function rollback(d: Deps): Promise<Screen> {
   const inUse = currentTag(d.home);
   const top = header(null, d.version);

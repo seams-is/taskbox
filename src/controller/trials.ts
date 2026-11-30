@@ -1,6 +1,4 @@
-// taskbox self trials: the trials before rc.1 (spec 1.3), one after another in one guided session.
-// Each says what to do and what to look for, then records its result in this controller's event log
-// (trial.passed, trial.failed, trial.skipped), so a re-run starts at the first trial not passed.
+// self trials: one guided session. Each result is a trial.* event, so a re-run starts at the first trial not passed.
 import { EXIT } from "../command.ts";
 import { appendEvent, readEvents } from "./events.ts";
 import type { Home } from "./home.ts";
@@ -8,8 +6,8 @@ import { footer } from "./screens.ts";
 
 export interface Trial {
   name: string;
-  what: string; // what to do
-  look: string; // what passing looks like
+  what: string;
+  look: string;
 }
 
 export const TRIALS: readonly Trial[] = [
@@ -22,7 +20,6 @@ export const TRIALS: readonly Trial[] = [
 
 export type TrialResult = "passed" | "failed" | "skipped";
 
-// Each trial's last recorded result, from the event log.
 export function trialResults(h: Home): Record<string, { result: TrialResult; at: string; note: string } | null> {
   const out: Record<string, { result: TrialResult; at: string; note: string } | null> = Object.fromEntries(TRIALS.map((t) => [t.name, null]));
   for (const e of readEvents(h)) {

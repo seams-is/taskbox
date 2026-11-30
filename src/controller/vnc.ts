@@ -1,8 +1,5 @@
-// A screen sharing client, enough to drive an agent workspace's desktop on the box: the RFB
-// protocol (RFC 6143) with macOS Screen Sharing's own login (security type 30: Diffie-Hellman, then
-// the account's name and password under AES-128), raw frames in 32-bit colour, and pointer and key
-// events. One connection per act. Everything the server sends is checked and capped: the box is
-// trusted no further than its frame.
+// A screen sharing client for a workspace's desktop: RFB (RFC 6143) with macOS Screen Sharing's login (security type 30: Diffie-Hellman, then name and password under AES-128), raw frames.
+// Everything the server sends is checked and capped: the box is trusted no further than its frame.
 import { createCipheriv, createDiffieHellman, createHash, randomBytes } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import { type Clock, realClock } from "../clock.ts";
@@ -11,7 +8,7 @@ import { charSym, keysOf, type ScreenAct } from "../workspace/screenact.ts";
 export const PORT = 5900;
 export const VNC_MS = 30_000;
 export const APPLE_LOGIN = 30;
-// The largest frame read: 8K in either direction, and 40 million pixels in all.
+// The largest frame read: 8K either way, and 40 million pixels in all.
 export const SIDE_MAX = 8192;
 export const PIXELS_MAX = 40_000_000;
 export type Dial = (host: string, port: number) => Socket;
@@ -26,7 +23,6 @@ export class VncError extends Error {
   }
 }
 
-// The socket's bytes, read in exact lengths.
 class Reader {
   private buf = Buffer.alloc(0);
   private wait: (() => void) | undefined;
@@ -88,7 +84,6 @@ export interface Session {
   close(): void;
 }
 
-// A connection, logged in as the account, with the server's frame size.
 export async function open(o: { host: string; user: string; password: string; dial?: Dial; timeoutMs?: number; clock?: Pick<Clock, "after"> }): Promise<Session> {
   const s = (o.dial ?? dial)(o.host, PORT);
   const cancel = (o.clock ?? realClock).after(o.timeoutMs ?? VNC_MS, () => s.destroy(new VncError("the screen didn't answer in time")), { unref: true });
@@ -181,7 +176,6 @@ export async function open(o: { host: string; user: string; password: string; di
   }
 }
 
-// One act on an open session. A shot gives the frame as BMP, which sips makes a PNG on the controller.
 export async function act(v: Session, a: ScreenAct): Promise<{ bmp?: Buffer }> {
   const press = (sym: number) => (v.key(true, sym), v.key(false, sym));
   if (a.do === "shot") return { bmp: bmp(v.width, v.height, await v.frame()) };
@@ -194,7 +188,6 @@ export async function act(v: Session, a: ScreenAct): Promise<{ bmp?: Buffer }> {
     press(k.key);
     for (const m of [...k.mods].reverse()) v.key(false, m);
   }
-  // A frame request after the events: its answer means the server has read them all.
   await v.frame();
   return {};
 }

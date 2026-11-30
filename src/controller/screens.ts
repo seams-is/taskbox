@@ -1,6 +1,4 @@
-// What the controller draws. Every screen starts with the role, the box and
-// this controller's release, and ends with Now, Did and Next, as the box's do. Everything the box sent
-// is scrubbed again here, whatever the schema already allowed.
+// Everything the box sent is scrubbed again here, whatever the schema already allowed.
 import type { BoxCheck, Jobs, Log, Status } from "./schema.ts";
 import { scrub } from "./scrub.ts";
 import { hhmm } from "../clock.ts";
@@ -10,7 +8,6 @@ export interface Screen {
   code: number;
 }
 
-// One box: `box: taskbox-1`. Several: `boxes: taskbox-1, taskbox-2`.
 export function header(boxes: string | string[] | null, version: string): string {
   const list = boxes === null ? [] : typeof boxes === "string" ? [boxes] : boxes;
   return `taskbox (controller) · ${list.length > 1 ? `boxes: ${list.join(", ")}` : `box: ${list[0] ?? "none"}`} · ${version}`;
@@ -27,7 +24,6 @@ export const dayTime = (ms: number | null) => {
 };
 const minutes = (from: number | null, to: number | null) => (from !== null && to !== null && to >= from ? `${Math.max(1, Math.round((to - from) / 60_000))} min` : "");
 
-// The box's state in a few words, for Now.
 export function nowLine(s: Status): string {
   if (s.state === null) return "A state taskbox doesn't know.";
   if (s.state === "Running" && s.jobs.length > 1) return `Running ${s.jobs.length} jobs.`;
@@ -53,7 +49,6 @@ export function nextFor(s: Status): string {
   }
 }
 
-// The lines between the header and the footer for status and watch.
 export function statusBody(s: Status, own: string): string[] {
   const out: string[] = [];
   out.push(`State: ${s.state ?? "not known"}`);
@@ -64,7 +59,6 @@ export function statusBody(s: Status, own: string): string[] {
   if (s.othersLoggedIn > 0) out.push(`Other users logged in at the box: ${s.othersLoggedIn}`);
   const rel = s.release ?? "release not known";
   out.push(`Box: ${rel}${s.commit ? ` (${s.commit})` : ""}${s.release && s.release !== own ? `. This controller: ${own}.` : ""}`);
-  // One timings line per box; job timings --box has the whole view.
   if (typeof s.timings === "string" && s.timings) out.push(`Timings: ${scrub(s.timings, 300)}`);
   return out;
 }

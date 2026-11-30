@@ -1,9 +1,4 @@
-// taskbox connect github on the controller: the owner's own browser makes and installs the box's
-// Apps, as key rotate runner does (keys.ts). This controller makes one state per App and signs their
-// hashes in connect begin; the guard opens the op and starts its child (connectbegin.ts); this
-// controller reads the op's progress, makes each App the child asks for through the listener here
-// (listen.ts), and gives the box GitHub's code with the App's state, which only it holds. First, through
-// the owner's own gh, it removes what templates, the hold lease and the load test left in GitHub.
+// connect github: the admin's own browser makes the box's Apps. This controller keeps each App's state; the box gets GitHub's code, never the state.
 import { createHash, randomBytes } from "node:crypto";
 import { EXIT } from "../command.ts";
 import { parseAsk } from "../connectflow.ts";
@@ -20,17 +15,13 @@ import { keySigner } from "./signer.ts";
 export const POLL_MS = 3_000;
 export const CONNECT_WAIT_MS = 60 * 60_000;
 
-// Tests put their own browser and App maker here, as Deps.signerFor does the signer.
 export interface ConnectHooks {
   makeApp?: (role: "runner" | "source", org: string, appName: string, state: string, out: (l: string) => void) => Promise<string | undefined>;
   open?: (url: string) => void;
-  gh?: Gh; // the owner's own gh; ownerGh's when absent
+  gh?: Gh;
 }
 
-// What taskbox once put in GitHub for a box and no longer has: the hourly box check and the test job
-// (v3's, by box, and v2's single pair), the load test's workflow, and the hold lease variable. A file
-// goes only when it begins with taskbox's own first line, a variable only by taskbox's name for this
-// box. Through the owner's own gh, straight on the default branch. It says what it removed.
+// A file goes only when it begins with taskbox's own first line, a variable only by taskbox's name for this box.
 const RETIRED_FILES = (box: string): [string, string][] => [
   [`.github/workflows/taskbox-watchdog-${box}.yml`, "# The hourly box check for one box. Made"],
   [`.github/workflows/taskbox-canary-${box}.yml`, "# The test job for one box. Made"],
@@ -41,7 +32,6 @@ const LOAD_FILE: [string, string] = [".github/workflows/load.yml", "# The load t
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const BOX = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
-// The repos an older pairing named in config.json: the hold lease's and the load test's.
 function oldRepos(h: Home, node: string | undefined): { held?: string; load?: string } {
   const f = readSmall(h.config, 1_000_000);
   if ("why" in f || !node) return {};
@@ -146,7 +136,6 @@ export async function connectFromController(d: Deps & ConnectHooks, argv: readon
   return EXIT.timeout;
 }
 
-// The App's page from this controller's browser, and GitHub's code back to the listener here.
 function makeApp(role: "runner" | "source", org: string, appName: string, state: string, out: (l: string) => void): Promise<string | undefined> {
   out(`Your browser opens GitHub to make ${appName}: click Create GitHub App. You need to be an owner of ${org}.`);
   return new Promise((resolve) => {

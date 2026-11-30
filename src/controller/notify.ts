@@ -1,6 +1,4 @@
-// taskbox notify: one run of the notifier. It reads each paired box, leaves a poll in its agent spool,
-// and returns what to post. launchd
-// runs it every 30 s with --post; what it keeps between runs is notify.json, 0600.
+// taskbox notify: one run of the notifier. What it keeps between runs is notify.json, 0600.
 import { randomBytes } from "node:crypto";
 import { cleanLine } from "../envelope.ts";
 import { parseStatement } from "../release.ts";
@@ -22,27 +20,24 @@ export interface Note {
 }
 
 interface BoxMemory {
-  state?: string | null; // the state word last read
+  state?: string | null;
   offlineSince?: number;
-  offline?: boolean; // offline was said
-  told?: Record<string, { at: number; held?: number }>; // each cause's last note
+  offline?: boolean;
+  told?: Record<string, { at: number; held?: number }>;
 }
 export interface Memory {
   v: 1;
-  id: string; // this controller's id, which its polls carry, kept in a file of its own
+  id: string;
   boxes: Record<string, BoxMemory>;
-  self?: BoxMemory; // notes about this Mac itself
+  self?: BoxMemory;
   releases?: ReleaseMemory;
 }
-// The public repo's published releases, as last read: each tag seen, and when the list was read.
 interface ReleaseMemory {
   repo: string;
   seen: string[];
   readAt: number;
 }
 
-// This controller's id, made once and kept apart from the notes' memory, so a lost notify.json
-// doesn't change it (the box names its hold's writer by it).
 export function controllerId(h: Home): string {
   const f = readSmall(h.controllerId, 100);
   const have = "text" in f ? f.text.trim() : "";
@@ -63,13 +58,9 @@ export function readMemory(h: Home): Memory {
 }
 
 export interface NotifyDeps extends Deps {
-  fetch?: Fetch; // GitHub's public API, for the releases
+  fetch?: Fetch;
 }
 
-// Each release published on the repo this controller updates from is said once, with the commit its
-// statement names, so a release nobody here meant to publish is seen before the boxes take it. The
-// list is read once an hour, inside GitHub's limit for a caller with no token. The first read only
-// remembers what is there.
 export const RELEASES_EVERY_MS = 60 * 60_000;
 async function newReleases(d: NotifyDeps, src: Source, kept: ReleaseMemory | undefined, now: number, notes: Note[]): Promise<ReleaseMemory | undefined> {
   const prev = kept && typeof kept.repo === "string" && Array.isArray(kept.seen) && kept.seen.every((t) => typeof t === "string") && Number.isSafeInteger(kept.readAt) ? kept : undefined;
@@ -98,7 +89,6 @@ async function newReleases(d: NotifyDeps, src: Source, kept: ReleaseMemory | und
   return { repo, seen: [...new Set([...tags, ...prev.seen])].slice(0, 50), readAt: now };
 }
 
-// At most one note per box and cause in this long; the next one counts those held back.
 export const NOTE_EVERY_MS = 10 * 60_000;
 function tell(m: BoxMemory, notes: Note[], now: number, cause: string, n: Note): void {
   m.told ??= {};
@@ -119,9 +109,7 @@ async function oneBox(d: NotifyDeps, box: Paired, m: BoxMemory, id: string, stat
   let result: Record<string, unknown> | undefined;
   if (!isStop(c)) {
     const v = c.hello.answers;
-    // The poll first, on a box that takes it: the box knows this controller watches.
     if (v >= 4) await boxCall(sshDeps(d), c.target, remoteLine(["poll", id, "--json", "--answers", String(v)]), 30_000).catch(() => undefined);
-    // A box one release behind answers status in its own words, and is reached all the same.
     const r = await boxCall(sshDeps(d), c.target, v >= 4 ? remoteLine(["status", "--json", "--answers", String(v)]) : "status --json", 30_000).catch(() => undefined);
     const a = r?.ok ? readAnswer("status", r.stdout, box.installId, v) : undefined;
     if (a?.ok) result = a.answer as unknown as Record<string, unknown>;
@@ -142,7 +130,6 @@ async function oneBox(d: NotifyDeps, box: Paired, m: BoxMemory, id: string, stat
   }
 }
 
-// One run: what to post. Nothing is posted here.
 export async function notifyOnce(d: NotifyDeps): Promise<Note[]> {
   const mem = readMemory(d.home);
   const cfg = configOrStop(d);
@@ -151,17 +138,14 @@ export async function notifyOnce(d: NotifyDeps): Promise<Note[]> {
   const notes: Note[] = [];
   const kept: Record<string, BoxMemory> = {};
   if (isStop(ts)) {
-    // This Mac's own Tailscale is off: one note for that, and no box counts as offline.
     for (const b of cfg.config.boxes) kept[b.node] = { ...mem.boxes[b.node], offlineSince: undefined };
     mem.self ??= {};
-    // Said once while it lasts; again only after it was back.
     if (!mem.self.told?.tailscale) tell(mem.self, notes, d.now(), "tailscale", { box: "", title: "Tailscale is off on this Mac", body: "Open Tailscale and connect: the boxes can't be read until it is." });
   } else {
     delete mem.self?.told?.tailscale;
     await Promise.all(
       cfg.config.boxes.map(async (b) => {
         const m = mem.boxes[b.node] ?? {};
-        // The hold lease an older release kept here is gone.
         delete (m as Record<string, unknown>).lease;
         kept[b.node] = m;
         await oneBox(d, b, m, mem.id, ts.state, notes);
@@ -177,7 +161,6 @@ export const OSASCRIPT = "/usr/bin/osascript";
 // osascript's line for one note: the text goes as arguments, never into the script.
 export const postArgv = (n: Note) => [OSASCRIPT, "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", n.title, n.body];
 
-// The owner's LaunchAgent, in the owner's own domain: taskbox notify --post every 30 s.
 export function agentPlist(taskbox: string): string {
   if (!taskbox.startsWith("/") || /[<>&"]/.test(taskbox)) throw new Error("not a path for a plist");
   return `<?xml version="1.0" encoding="UTF-8"?>

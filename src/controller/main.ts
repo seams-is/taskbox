@@ -1,5 +1,4 @@
-// taskbox on the controller, run by bin/taskbox as the owner's user. One grammar with the box: box
-// commands go through forward.ts with --box; box, self and mcp are the controller's own.
+// taskbox on the controller: box commands go through forward.ts with --box.
 import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -32,8 +31,7 @@ import { rollback, update, type UpdateDeps, updateNote } from "./update.ts";
 import { HOME_VAR as SIGN_HOME_VAR, SIGN_ROOT } from "../release/signroot.ts";
 import { SOURCE_TREE } from "../self.ts";
 
-// ssh-keygen for verifyRelease, through the controller's runner: a full path, the fixed environment,
-// the statement as its whole input, and a time limit.
+// ssh-keygen for verifyRelease: full path, fixed environment, the statement as its whole input.
 export const keygen = {
   run: async (cmd: string, args: string[], opts?: { stdin?: string | Uint8Array; timeoutMs?: number }) => {
     const stdin = typeof opts?.stdin === "string" ? new TextEncoder().encode(opts.stdin) : opts?.stdin;
@@ -45,7 +43,6 @@ export const keygen = {
 const NAME_WORD = { name: "NAME", min: 1, max: 1, check: (v: string) => NAME.test(v) };
 const spec = (path: string[], summary: string, o: Partial<CommandSpec> = {}): CommandSpec => ({ path, summary, who: ["owner"], ...o });
 
-// The controller's own commands. The box's are in src/cmd/, and run here with --box.
 export const CONTROLLER: CommandSpec[] = [
   spec(["box", "add"], "Pairs a box tagged tag:taskbox in this controller's Tailscale, then reads what it still needs.", { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }], flags: ["yes"] }),
   spec(["box", "list"], "The paired boxes: name, Tailscale ID, install ID, agent account, release, reachable.", { flags: ["json"] }),
@@ -66,8 +63,6 @@ export const CONTROLLER: CommandSpec[] = [
   spec(["install"], "The first install, from install-controller.sh.", { internal: true, options: [{ name: "--from", value: "REPO" }, { name: "--bootstrap", value: "FOLDER" }] }),
 ];
 
-// The controller's commands for help: its own, the box's that run from here, and those that run at
-// the box only. The words are the box's own help's (help.ts).
 export function controllerHelpSet(): HelpSet {
   const box = registry().filter((s) => !s.internal);
   return {
@@ -89,7 +84,6 @@ const sinceMs = (v: string | true | undefined, now: number): number | undefined 
   return Number.isFinite(t) ? t : undefined;
 };
 
-// box list: each pairing, reached at once for its release.
 async function boxList(d: Deps): Promise<Screen & { result?: Record<string, unknown> }> {
   const c = configOrStop(d);
   if (isStop(c)) return { lines: [header(null, d.version), c.stop, ...footer("Not paired.", "Nothing changed.", c.next)], code: 1 };
@@ -114,26 +108,20 @@ function boxShow(d: Deps, sel: string): Screen & { result?: Record<string, unkno
   return { lines: [...lines, ...footer(`${b.name} paired.`, "Read the pairing.", `Type taskbox status --box ${b.name}.`)], code: 0, result: { name: b.name, node: b.node, installId: b.installId, agent: b.agent, pairedAt: b.pairedAt, default: c.config.default === b.node, last: last ? { at: last.at, reached: last.reached, state: last.state } : null } };
 }
 
-// box add: pairing, then what the box still needs, as the box's own commands.
 async function boxAdd(d: UpdateDeps, args: string[], opts: Record<string, unknown>, yes: boolean, io: { out: (l: string) => void; draw: (l: string[]) => void }): Promise<number> {
   const p = await pair(d, { name: args[0], agent: typeof opts.agent === "string" ? opts.agent : undefined, yes });
   if (!("box" in p)) {
     for (const l of p.lines) io.out(l);
     return p.code;
   }
-  // key: the approver key, made once with Touch ID, and its fingerprint, which the box pins at its own
-  // screen. The box shows what it received there; nothing is pinned from this controller's word.
+  // key: the approver key, made once with Touch ID. The box pins its fingerprint at its own screen; nothing is pinned from this controller's word.
   io.out("key: the approver key, which signs your commands with Touch ID.");
   const k = await makeKey({ run: d.run, home: d.home, uid: d.uid ?? -1, say: io.out, ask: d.ask, tty: d.tty });
   if ("why" in k) {
     io.out(`${k.why} Commands that need Touch ID can't be signed until it is made; the rest goes on.`);
   } else {
-    // trusting: the box pins the key at its own screen, from the fingerprint it shows there. This
-    // controller shows the whole fingerprint the same way, and waits while the two are compared.
     io.out(`Approver key: ${grouped(k.fingerprint)}`);
     io.out(`trusting: ${p.box.name} takes signed commands once an admin pins this key at the box's own screen, after checking it shows every group above.`);
-    // The key is offered to the box, which shows it at key trust approver, or, pinning another
-    // controller's key, waits for that controller's key add approver and confirm at its screen.
     await trustingPhase(d, p.box.name, k.key, io.out);
   }
   let exit = 0;
@@ -150,20 +138,17 @@ async function boxAdd(d: UpdateDeps, args: string[], opts: Record<string, unknow
 export interface Io {
   out: (line: string) => void;
   draw: (lines: string[]) => void;
-  err?: (line: string) => void; // human text in --json mode: stderr
+  err?: (line: string) => void;
   rounds?: number;
-  keys?: AsyncIterator<string>; // key presses, at a terminal: the owner's screen reads them
+  keys?: AsyncIterator<string>;
 }
 
-// What self setup, agent shell and notify need beyond the rest.
 export interface More {
   user: string;
   term(argv: string[]): Promise<number>;
   exists(path: string): boolean;
 }
 
-// A controller flow run with --json: its own lines go to stderr, the box's envelopes it read are kept,
-// and one envelope of the controller's making goes to stdout at the end, with the box's last result.
 export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio: Io) => Promise<number>): Promise<number> {
   const lines: string[] = [];
   let fromBox: Record<string, unknown> | null = null;
@@ -189,22 +174,17 @@ export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio
   return code;
 }
 
-// The controller's own answer as an envelope, for --json.
 const own = (d: Deps, command: string, s: Screen & { result?: Record<string, unknown> }) => asciiJson(envelope({ command, box: null, at: d.now(), exit: s.code, lines: s.lines, result: s.result ?? {} }));
 
 export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], outer: Io): Promise<number> {
-  // Help and the version first, before anything is read or forwarded.
   const answered = answerFront(typed, controllerHelpSet, () => d.version, d.now(), outer.out, outer.err ?? outer.out);
   if (answered !== undefined) return answered;
   if (!typed.length) return ownerScreen(d, outer);
-  // Flags only: taskbox status on the default box, as at the box.
   const argv = withStatus(expand(typed));
   const cutAt = argv.indexOf("--");
   const flagWords = cutAt < 0 ? argv : argv.slice(0, cutAt);
   const jsonAsked = flagWords.includes("--json");
-  // --no-input: nothing is asked here either.
   if (flagWords.includes("--no-input")) d = { ...d, ask: async () => "", tty: false };
-  // In text, -q leaves out the footer, and a read's "Did: Nothing changed." goes. Errors go to stderr.
   const io: Io = jsonAsked ? outer : { ...outer, out: footerFilter(outer.out, { quiet: flagWords.includes("-q") || flagWords.includes("--quiet") }) };
   const errOut = io.err ?? io.out;
   const print = (s: Screen) => {
@@ -212,7 +192,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     else emit(s.lines, s.code, io.out, errOut);
     return s.code;
   };
-  // A word neither this controller nor a box has: the command it most likely meant.
   const known = [...new Set([...CONTROLLER, ...registry()].map((s) => s.path[0]!))];
   if (!known.includes(argv[0]!)) {
     const line = `No command ${argv[0]!.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}.`;
@@ -222,22 +201,18 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     else for (const l of [line, hint]) errOut(l);
     return EXIT.usage;
   }
-  // agent shell takes its command after --, word for word.
   if (argv[0] === "agent" && argv[1] === "shell") {
     const cut = argv.indexOf("--");
     if ((cut < 0 ? argv.length : cut) !== 2) return errOut("taskbox agent shell takes -- and a command, or nothing."), EXIT.usage;
     if (!d.term) return errOut("taskbox agent shell needs a terminal."), EXIT.usage;
     return d.term(agentShellArgv(cut < 0 ? [] : argv.slice(cut + 1)));
   }
-  // key rotate and key add: this controller makes and signs what the box needs (keyflows.ts).
   if (isKeyFlow(argv)) return keyMain(d, argv, io);
-  // connect github from here: this controller's browser makes the box's Apps (connect.ts).
   if (argv[0] === "connect" && argv[1] === "github" && !argv.includes("--help")) {
     const { connectFromController } = await import("./connect.ts");
     if (!argv.includes("--json")) return connectFromController(d, argv, io.out);
     return asOneEnvelope(d, "connect.github", io, (jio) => connectFromController(d, argv, jio.out));
   }
-  // workspace connect --screen opens Screen Sharing here, from the account the box names.
   if (argv[0] === "workspace" && argv[1] === "connect" && argv.includes("--screen") && !argv.includes("--help")) {
     const p = parse(registry(), argv);
     if (!p.ok) return errOut(p.line), errOut(hintOf(p)), EXIT.usage;
@@ -245,7 +220,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     if (!argv.includes("--json")) return connectScreen(d, p.args[0]!, box, io.out);
     return asOneEnvelope(d, "workspace.connect", io, (jio) => connectScreen(d, p.args[0]!, box, jio.out));
   }
-  // workspace screen drives an agent workspace's screen from here, by Screen Sharing (screenshare.ts).
   if (argv[0] === "workspace" && argv[1] === "screen" && !argv.includes("--help")) {
     const p = parse(registry(), argv);
     if (!p.ok) return io.out(p.line), io.out(p.usage ?? "Type taskbox help."), EXIT.usage;
@@ -253,7 +227,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     const run = (o: (l: string) => void) => screenAct(d, p.args[0]!, p.args.slice(1), p.opts.double === true, box, o);
     return argv.includes("--json") ? asOneEnvelope(d, "workspace.screen", io, (jio) => run(jio.out)) : run(io.out);
   }
-  // The controller's own: a command it names whole, or a word only it has (box, self).
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));
   if (!mine) return forward(d, argv, io);
   const p = parse(CONTROLLER, argv);
@@ -262,7 +235,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     for (const l of [p.line, hintOf(p)]) errOut(l);
     return EXIT.usage;
   }
-  // These are this controller's alone.
   if (p.flags.box !== undefined) {
     errOut(`taskbox ${p.spec.path.join(" ")} runs on this controller, and takes no --box.`);
     return EXIT.usage;
@@ -283,7 +255,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
       return print(await boxRemove(d, p.args[0]!));
     case "box install": {
       const settings = typeof p.opts.settings === "string" ? p.opts.settings : undefined;
-      // Then box add for the new box, and connect github from this controller's browser.
       const after = async (name: string, out: (l: string) => void) => {
         const added = await boxAdd(d, [name], {}, false, { ...io, out });
         if (added !== EXIT.ok) return added;
@@ -341,13 +312,12 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
   }
 }
 
-// Where taskbox sign runs from, and how this copy hands over to the root-owned one.
 export interface SignEnv {
-  root: string; // the root-owned install (release/signroot.ts)
-  uid: number; // its owner: 0
-  here: string; // this copy's app folder
-  argv: string[]; // this run's words, to hand over
-  pwd?: string; // the folder taskbox was typed in, for --setup-key's checkout
+  root: string;
+  uid: number;
+  here: string;
+  argv: string[];
+  pwd?: string;
   elevate: string[];
   ghPaths: string[];
   fidoPaths: string[];
@@ -370,9 +340,8 @@ export async function realSignEnv(): Promise<SignEnv> {
   };
 }
 
-// taskbox sign (release/sign.ts). --fingerprint and --install run from any copy; everything else runs
-// from the root-owned install only, after it checks itself (signroot.ts), so no process of this user
-// can change what is shown and signed. This user's copy hands over to it.
+// taskbox sign: everything but --fingerprint and --install runs from the root-owned install only, after it checks itself (signroot.ts),
+// so no process of this user can change what is shown and signed.
 export async function signCommand(d: UpdateDeps, version: string | undefined, opts: Record<string, unknown>, io: { out(l: string): void }, env?: SignEnv): Promise<number> {
   const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { enclaveSigner, fidoSigner, fingerprints, revokeTransition, sign } = await import("../release/sign.ts");
@@ -422,7 +391,6 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     mkdirSync(keyDir, { recursive: true, mode: 0o700 });
     return setupKey({ run: d.run, keygen: fido(join(keyDir, FIDO_HANDLE)).argv, keyDir, oldSigner: enclaveSigner(join(keyDir, "id_ecdsa_sk_rk")), newSigner: fido(join(keyDir, FIDO_HANDLE)), pinned, into: opts.into, version: version.replace(/^v/, ""), force: opts.force === true, work, ask: d.ask, out: io.out, tty: d.tty, signed: d.signed, today });
   }
-  // The key: --key, else the security key's once this controller pins it, else the Secure Enclave key.
   const ykPinned = (() => {
     const k = appOf(join(keyDir, `${FIDO_HANDLE}.pub`));
     return !!k && k.app === RELEASE_APP && signerLines(pinned).some((l) => signerFingerprint(l) === signerFingerprint(k.line));
@@ -432,7 +400,6 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
   const onKey = appOf(`${key}.pub`)?.app === RELEASE_APP;
   if (onKey && !fido) return io.out("That key is on a security key, and this install has no OpenSSH for it: brew install openssh, then taskbox sign --install again."), EXIT.failed;
   const signer = onKey ? fido!(key) : enclaveSigner(key);
-  // gh's token, read once by the install's own gh; then gh runs with it and an empty config.
   const t = await d.run([L.gh, "auth", "token"], { limitMs: 30_000, maxBytes: 8_000, env: { HOME: d.userHome } });
   const token = t.stdout.trim();
   if (t.code !== 0 || !/^[A-Za-z0-9_]{20,255}$/.test(token)) return io.out("gh has no GitHub session on this Mac: type gh auth login, then taskbox sign again."), EXIT.failed;
@@ -446,8 +413,7 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
 }
 
 export function realDeps(): UpdateDeps {
-  // From taskbox sign's root-owned install, bun runs with an empty HOME and the wrapper names the
-  // signing user's (release/signroot.ts).
+  // bun runs with an empty HOME from the root-owned install; the wrapper names the signing user's (release/signroot.ts).
   const signHome = process.env[SIGN_HOME_VAR];
   const userHome = APP_HERE === join(SIGN_ROOT, "app") && signHome?.startsWith("/") ? signHome : homedir();
   const h = home(userHome);
@@ -459,7 +425,6 @@ export function realDeps(): UpdateDeps {
     now: () => realClock.now(),
     sleep: (ms) => realClock.sleep(ms),
     out: (l) => console.log(l),
-    // Lines typed so far are shared by every question. Once input ends, each answer is "", a no.
     ask: async (prompt) => {
       process.stdout.write(prompt);
       lines ??= createInterface({ input: process.stdin, terminal: false })[Symbol.asyncIterator]();
@@ -477,7 +442,6 @@ export function realDeps(): UpdateDeps {
   };
 }
 
-// The commands that follow an op on the box until it ends, and the command that cancels each.
 const FOLLOWS: Record<string, string> = {
   drain: "taskbox resume",
   stop: "taskbox start",
@@ -491,9 +455,6 @@ const FOLLOWS: Record<string, string> = {
   "box add": "",
 };
 
-// What Ctrl-C does on this controller: the bare screen quits with 0; a command that watches the box
-// stops watching only, with 130, naming the command that watches again and the one that cancels.
-// Undefined: Node's own.
 export function interrupted(argv: readonly string[]): { line: string; exit: number } | undefined {
   if (!argv.length) return { line: "", exit: EXIT.ok };
   if (argv.includes("--detach")) return undefined;
@@ -505,7 +466,6 @@ export function interrupted(argv: readonly string[]): { line: string; exit: numb
   const again = plain ? `taskbox ${argv.join(" ")}` : "The same command";
   const at = argv.indexOf("--box");
   const box = plain && at >= 0 && argv[at + 1] ? ` --box ${argv[at + 1]}` : "";
-  // op show ID -w: that op's own cancel.
   const id = argv[0] === "op" && argv[1] === "show" && plain ? argv[2] : undefined;
   const opposite = id ? `taskbox op cancel ${id}` : FOLLOWS[verb];
   const undo = !opposite ? "" : opposite.endsWith(" ID") ? `; ${opposite}${box} cancels it, and taskbox op list${box} shows the ID` : `; ${opposite}${box} cancels it`;
@@ -513,7 +473,6 @@ export function interrupted(argv: readonly string[]): { line: string; exit: numb
   return { line: `Stopped watching.${what} ${again} watches again${undo}.`, exit: EXIT.interrupted };
 }
 
-// Key presses from a terminal in raw mode, one each, until the screen quits.
 async function* rawKeys(): AsyncGenerator<string> {
   process.stdin.setRawMode(true);
   try {
@@ -531,32 +490,26 @@ export async function controllerMain(argv: string[]): Promise<number> {
   const d = realDeps();
   if (argv[0] === "mcp") {
     if (argv.length > 1) return EXIT.usage;
-    // stdout carries the protocol only.
     await serve(d, readLines(Bun.stdin.stream()), (s) => process.stdout.write(s));
     return EXIT.ok;
   }
-  // A watched view redraws the whole screen each time; the clear is the controller's own, never the box's.
-  // At a terminal that takes it, clear and draw from the top; anywhere else, plain snapshots.
+  // The clear is the controller's own, never the box's.
   const draw = screenDraw(redraws(process.stdout.isTTY, process.env.TERM), (l) => console.log(l));
   const stop = interrupted(argv.length && !front(argv) ? withStatus(expand(argv)) : argv);
   const watching = stop !== undefined;
   if (stop)
     process.on("SIGINT", () => {
       if (process.stdin.isTTY) process.stdin.setRawMode(false);
-      // stderr: under --json, stdout carries the envelopes only.
       if (stop.line) console.error(`\n${stop.line}`);
       process.exit(stop.exit);
     });
-  // When taskbox starts, it looks for a newer release alongside the command, and says so after.
   const quiet = !argv.length || ["self", "install", "notify", "mcp"].includes(argv[0]!) || argv.includes("--json") || watching;
   const note = quiet ? Promise.resolve(undefined) : updateNote(d).catch(() => undefined);
   const more: More = {
     user: userInfo().username,
     exists: (p) => existsSync(p),
-    // A program with this terminal, with the controller's fixed environment and nothing more.
     term: async (a) => await Bun.spawn(a, { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: { ...ENV, HOME: d.userHome } }).exited,
   };
-  // The owner's screen reads key presses at a terminal.
   const keys = !argv.length && process.stdin.isTTY ? rawKeys() : undefined;
   const code = await dispatch({ ...d, ...more }, argv, { out: (l) => console.log(l), draw, err: (l) => console.error(l), ...(keys ? { keys } : {}) });
   const n = await note;

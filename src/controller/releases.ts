@@ -1,7 +1,5 @@
-// The public repo's releases, as a controller reads them. GitHub's public API,
-// with no token. Everything here is untrusted until verifyRelease has checked the owner's signature:
-// tags are checked against the release pattern, asset links against the one form GitHub uses, and
-// every download is capped and has a time limit.
+// The public repo's releases, as a controller reads them, from GitHub's public API with no token. Everything here is untrusted until verifyRelease has checked the signature:
+// tags are checked against the release pattern, asset links against the one form GitHub uses, and every download is capped and has a time limit.
 import { type Clock, realClock } from "../clock.ts";
 import { readBodyCapped } from "../sys.ts";
 import { REVOKES } from "../release/revokes.ts";
@@ -17,20 +15,18 @@ export type Fetch = (url: string, init: { headers: Record<string, string>; signa
 
 export interface PublicRelease {
   tag: string;
-  assets: Record<string, string>; // name to download link, for the three files a release carries
+  assets: Record<string, string>;
 }
 
 export type Got<T> = { ok: true; value: T } | { ok: false; why: "offline" | "not-found" | "refused" | "too-big" | "odd" | "off-channel" };
 
 const HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "taskbox", "X-GitHub-Api-Version": "2022-11-28" };
 
-// Whether release tag a is newer than b, as semver orders them (rule 11): v3.0.0-rc.1 < v3.0.0.
 export function newer(a: string, b: string): boolean {
   if (!RELEASE_TAG.test(a) || !RELEASE_TAG.test(b)) return false;
   return compareVersions(a, b) > 0;
 }
 
-// Reads a body up to max bytes. More than that stops the read.
 async function capped(r: Response, max: number): Promise<Uint8Array | undefined> {
   if (Number(r.headers.get("content-length") ?? "0") > max) return undefined;
   const chunks: Uint8Array[] = [];
@@ -61,9 +57,7 @@ export async function get(fetch: Fetch, url: string, max: number, limitMs: numbe
   }
 }
 
-// The newest release on the channel, or the one tagged. Drafts are never taken; GitHub's prerelease
-// flag must agree with the tag (a trial is beta, every other release stable), and a tag off the
-// channel is refused. stable sees stable releases only; beta sees every release, in semver order.
+// A draft is never taken. GitHub's prerelease flag must agree with the tag; a tag off the channel is refused.
 export async function findRelease(fetch: Fetch, s: Source, tag?: string, limitMs = 15_000, channel: Channel = "stable"): Promise<Got<PublicRelease>> {
   if (tag !== undefined && !RELEASE_TAG.test(tag)) return { ok: false, why: "odd" };
   if (tag !== undefined && !onChannel(tag, channel)) return { ok: false, why: "off-channel" };
@@ -89,7 +83,6 @@ export async function findRelease(fetch: Fetch, s: Source, tag?: string, limitMs
   }
   const t = one.tag_name as string;
   const want = [STATEMENT, SIGNATURE, tarballName(t)];
-  // Read when a release has them: its revoke list, and a revoke signed on its own (release/revokes.ts).
   const also = [REVOKES, REVOKE, `${REVOKE}.sig`];
   const assets: Record<string, string> = {};
   for (const a of Array.isArray(one.assets) ? one.assets : []) {

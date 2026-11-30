@@ -1,7 +1,5 @@
-// taskbox self setup: agents on the controller run as their own macOS user, in a projects folder that
-// is theirs alone, with their own GitHub and Claude Code sign-ins. Your user has no access to the
-// folder: their work reaches you through PRs, in your own clones, so nothing they write runs as you.
-// Each step says whether it is done; a re-run resumes at the first that isn't. self check reads them.
+// self setup: the agent runs as its own macOS user, in a folder that is its alone, with its own sign-ins.
+// Your user has no access to the folder: its work reaches you through PRs, so nothing it writes runs as you.
 import { DEFAULT_POOL } from "../access.ts";
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,9 +8,9 @@ import { agentPlist, LABEL } from "./notify.ts";
 import type { Runner } from "./run.ts";
 
 export const AGENTS = "taskbox-agents";
-// Inside the agents user's own home, so no parent is anyone else's to write.
+// Inside the agent user's own home, so no parent is anyone else's to write.
 export const PROJECTS = "/Users/taskbox-agents/projects";
-export const SHARED_OLD = "/Users/Shared/taskbox-projects"; // a shared folder taskbox never keeps
+export const SHARED_OLD = "/Users/Shared/taskbox-projects";
 export const AGENT_RULE_DIR = "/etc/sudoers.d/";
 export const AGENT_RULE = `${AGENT_RULE_DIR}taskbox-agents`;
 export const ruleText = (user: string) => `Defaults>${AGENTS} use_pty\n${user} ALL=(${AGENTS}) NOPASSWD: ALL\n`;
@@ -26,15 +24,14 @@ export const CLAUDE = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
 export interface SetupDeps {
   run: Runner;
   home: Home;
-  user: string; // the owner's short name
+  user: string;
   uid: number;
   userHome: string;
-  // A program with this terminal: sudo's password prompt and the browser sign-ins reach the owner.
   term(argv: string[]): Promise<number>;
   exists(path: string): boolean;
   say(line: string): void;
   ask?(q: string): Promise<string>;
-  stat?(path: string): Stat | undefined; // tests: a path as it would be
+  stat?(path: string): Stat | undefined;
 }
 
 export interface Stat {
@@ -54,20 +51,17 @@ const statOf = (d: SetupDeps, p: string): Stat | undefined => {
     return undefined;
   }
 };
-// Whether a user is in a group, by dscl's membership list.
 async function isMember(d: SetupDeps, group: string, user: string): Promise<boolean> {
   const g = await out(d, [DSCL, ".", "-read", `/Groups/${group}`, "GroupMembership"]);
   return (g?.replace(/^GroupMembership:/, "").trim().split(/\s+/) ?? []).includes(user);
 }
 
-// Why the agents' folder isn't theirs alone, or undefined. Read as the agents user (your user can't
-// see in), and tried as yours: a write that works is the plainest failure.
+// Why the agent folder isn't its alone. Tried as your user: a write that works is the plainest failure.
 export async function folderProblem(d: SetupDeps): Promise<string | undefined> {
   const uid = (await out(d, [DSCL, ".", "-read", `/Users/${AGENTS}`, "UniqueID"]))?.match(/UniqueID: (\d+)/)?.[1];
   const gid = await gidOf(d, AGENTS);
   if (uid === undefined || gid === undefined) return "the agents user isn't made yet";
   if (await isMember(d, AGENTS, d.user)) return `your user is in the ${AGENTS} group`;
-  // A folder shared with your user is a setup taskbox refuses, wherever it was made.
   if (d.exists(SHARED_OLD)) return `${SHARED_OLD} is a folder shared with your user; taskbox keeps the agents' work in ${PROJECTS}, theirs alone. Move what you need into your own clones, then remove it`;
   const parts: [string, string[]][] = [["/Users", ["0"]], [`/Users/${AGENTS}`, [uid]], [PROJECTS, [uid]]];
   for (const [path, owners] of parts) {
@@ -84,7 +78,6 @@ export async function folderProblem(d: SetupDeps): Promise<string | undefined> {
   }
   const ls = await out(d, asAgents(["/bin/ls", "-led", PROJECTS]));
   if (!ls || ls.split("\n")[0]!.split(" ")[0]!.endsWith("+") || /^\s*\d+: /m.test(ls)) return `${PROJECTS} carries an ACL, which could share it`;
-  // A write by your own user must fail.
   const probe = `${PROJECTS}/.taskbox-probe`;
   if (await ok(d, ["/usr/bin/touch", probe])) {
     await ok(d, ["/bin/rm", "-f", probe]);
@@ -93,7 +86,6 @@ export async function folderProblem(d: SetupDeps): Promise<string | undefined> {
   return undefined;
 }
 
-// A group's id, from dscl.
 async function gidOf(d: SetupDeps, group: string): Promise<number | undefined> {
   const r = await d.run([DSCL, ".", "-read", `/Groups/${group}`, "PrimaryGroupID"], { limitMs: 30_000, maxBytes: 4_000 });
   const n = r.code === 0 ? /PrimaryGroupID: (\d+)/.exec(r.stdout)?.[1] : undefined;
@@ -102,36 +94,33 @@ async function gidOf(d: SetupDeps, group: string): Promise<number | undefined> {
 
 export interface Step {
   name: string;
-  signIn?: boolean; // it needs a person at a browser: self setup runs it, self check --fix doesn't
+  signIn?: boolean;
   done(d: SetupDeps): Promise<boolean>;
-  run(d: SetupDeps): Promise<string | undefined>; // why it failed, or undefined
+  run(d: SetupDeps): Promise<string | undefined>;
 }
 
-// Each with your own HOME, so your gh reads your own sign-in; sudo -H gives the agents user its own.
+// Your gh reads your own sign-in under your HOME; sudo -H gives the agent user its own.
 const ok = async (d: SetupDeps, argv: string[]) => (await d.run(argv, { limitMs: 30_000, maxBytes: 200_000, env: { HOME: d.userHome } })).code === 0;
 const out = async (d: SetupDeps, argv: string[]) => {
   const r = await d.run(argv, { limitMs: 30_000, maxBytes: 200_000, env: { HOME: d.userHome } });
   return r.code === 0 ? r.stdout : undefined;
 };
-// As the agents user, with no password: the sudoers line lets the owner do this, and nothing else.
+// As the agent user, with no password: the sudoers line lets the person do this and nothing else.
 const asAgents = (argv: string[]) => [SUDO, "-n", "-u", AGENTS, "-H", ...argv];
 const asAdmin = async (d: SetupDeps, argv: string[]) => ((await d.term([SUDO, ...argv])) === 0 ? undefined : `${argv.join(" ")} didn't finish`);
 const first = (d: SetupDeps, paths: string[]) => paths.find((p) => d.exists(p));
-// Your own gh, in your own home.
 const ownerGh = (_d: SetupDeps, gh: string, args: string[]) => [gh, ...args];
 
-// The taskbox repo this controller updates from: the agents' account never gets access to it.
+// The taskbox repo this controller updates from: the agent's account never gets access to it.
 const isTaskboxRepo = (r: string, src: { owner: string; repo: string } | null | undefined) => !!src && r.toLowerCase() === `${src.owner}/${src.repo}`.toLowerCase();
 
-// The deny rules in the agents user's Claude Code settings: no shell reaching a box's agent account
-// or a workspace account by ssh behind taskbox's back, for each paired box's account. Advisory only.
+// Deny rules in the agent user's Claude Code settings against ssh to a box's accounts. Advisory only.
 export function denyRules(accounts: string[]): string[] {
   const out: string[] = [];
   for (const a of [...new Set(accounts)].sort()) {
     if (!ACCOUNT.test(a)) continue;
     out.push(`Bash(*ssh *${a}@*)`, `Bash(*ssh *-l ${a}*)`, `Bash(*ssh *-l${a}*)`, `Bash(*ssh *User=${a}*)`, `Bash(*tailscale ssh *${a}@*)`);
   }
-  // The workspace accounts too, by the default pool's name with any number after it.
   const w = DEFAULT_POOL;
   out.push(`Bash(*ssh *${w}*@*)`, `Bash(*ssh *-l ${w}*)`, `Bash(*ssh *-l${w}*)`, `Bash(*ssh *User=${w}*)`, `Bash(*tailscale ssh *${w}*@*)`);
   return out;
@@ -145,7 +134,6 @@ export const STEPS: Step[] = [
   {
     name: "The agents user",
     async done(d) {
-      // A user of its own group, hidden, with a home, and no password that logs in.
       const u = await out(d, [DSCL, ".", "-read", `/Users/${AGENTS}`, "PrimaryGroupID", "IsHidden", "NFSHomeDirectory", "Password"]);
       const gid = await gidOf(d, AGENTS);
       if (!u || gid === undefined) return false;
@@ -155,7 +143,6 @@ export const STEPS: Step[] = [
     },
     async run(d) {
       d.say(`macOS asks your admin password once, to make ${AGENTS}.`);
-      // Its own group first, so its files are never staff's.
       if ((await gidOf(d, AGENTS)) === undefined) {
         const why = await asAdmin(d, [DSEDITGROUP, "-o", "create", "-r", "taskbox agents", AGENTS]);
         if (why) return why;
@@ -184,9 +171,8 @@ export const STEPS: Step[] = [
       return !!st && !st.dir && !st.link && st.uid === 0 && st.gid === 0 && st.mode === 0o440 && (await ok(d, asAgents(["/usr/bin/true"])));
     },
     async run(d) {
-      // The owner may run anything as the agents user, which holds less than the owner, on a pty of its
-      // own, so nothing it leaves running keeps the owner's terminal. The file goes in under a name
-      // sudo skips, root's from the start, is checked by visudo there, then is moved into place.
+      // The person may run anything as the agent user, on a pty of its own so nothing it leaves running keeps the terminal.
+      // The file goes in under a name sudo skips, root's from the start, is checked by visudo there, then is moved into place.
       const tmp = mkdtempSync(join(d.home.dir, "rules-"));
       const f = join(tmp, "taskbox-agents");
       const next = `${AGENT_RULE_DIR}.taskbox-agents.new`;
@@ -204,12 +190,11 @@ export const STEPS: Step[] = [
   },
   {
     name: "The agents' projects folder",
-    // Theirs alone: owned by the agents user and its own group, 2770, no ACL, your user in neither,
+    // Theirs alone: owned by the agent user and its own group, 2770, no ACL, your user in neither,
     // and every parent root's or theirs, with nobody else able to write it.
     async done(d) {
       return (await folderProblem(d)) === undefined;
     },
-    // Made as the agents user, inside its home; any access of yours is taken away.
     async run(d) {
       const gid = await gidOf(d, AGENTS);
       if (gid === undefined) return `the ${AGENTS} group couldn't be read`;
@@ -235,10 +220,7 @@ export const STEPS: Step[] = [
       const role = (await out(d, ownerGh(d, gh, ["api", `repos/${a.repos[0]}/collaborators/${a.login}/permission`, "--jq", ".role_name"])))?.trim();
       return role === "read";
     },
-    // Your own gh session invites the agents' machine account to the settings repo with read, as the
-    // spec needs: the agents read the org's settings, and open their work as PRs from their own forks.
-    // An earlier, wider invitation to that repo is brought down to read. The account accepts the
-    // invitation itself, in a private window, so your own browser session stays as it is.
+    // Your gh session invites the agent's machine account with read only; a wider invitation is brought down to read. The account accepts in a private window.
     async run(d) {
       const gh = first(d, GH);
       if (!gh) return "gh isn't installed: brew install gh";
@@ -269,7 +251,7 @@ export const STEPS: Step[] = [
     async done(d) {
       const gh = first(d, GH);
       if (!gh || !(await ok(d, asAgents([gh, "auth", "status"])))) return false;
-      // Never your own account: the agents' sign-in must be another account than your gh session's.
+      // Never your own account: the agent's sign-in must be another account than your gh session's.
       const theirs = (await out(d, asAgents([gh, "api", "user", "--jq", ".id"])))?.trim();
       const mine = (await out(d, ownerGh(d, gh, ["api", "user", "--jq", ".id"])))?.trim();
       return !!theirs && theirs !== mine;
@@ -340,24 +322,19 @@ export const STEPS: Step[] = [
     name: "Notifications",
     done: (d) => ok(d, [LAUNCHCTL, "print", `gui/${d.uid}/${LABEL}`]),
     async run(d) {
-      // A LaunchAgent in the owner's own domain: no admin.
       const plist = join(d.userHome, "Library", "LaunchAgents", `${LABEL}.plist`);
       try {
-        // A fresh user has no LaunchAgents folder yet.
         mkdirSync(dirname(plist), { recursive: true, mode: 0o755 });
         writeFileSync(plist, agentPlist(join(d.home.bin, "taskbox")), { mode: 0o644 });
       } catch {
         return `${plist} couldn't be written`;
       }
-      // One loaded from an older plist goes first, or bootstrap refuses.
       await ok(d, [LAUNCHCTL, "bootout", `gui/${d.uid}/${LABEL}`]);
       return (await ok(d, [LAUNCHCTL, "bootstrap", `gui/${d.uid}`, plist])) ? undefined : "launchctl couldn't start the notifier";
     },
   },
 ];
 
-// self setup: says which steps are left, asks one yes, then runs each in turn, stopping at the first
-// that fails. Re-run, it resumes there.
 export async function setup(d: SetupDeps, ask: (q: string) => Promise<string>, tty: boolean): Promise<number> {
   if (!ACCOUNT.test(d.user) || d.user === AGENTS) {
     d.say(`taskbox self setup runs as your own user, never as ${AGENTS}.`);
@@ -392,8 +369,6 @@ export async function setup(d: SetupDeps, ask: (q: string) => Promise<string>, t
   return 0;
 }
 
-// self check --fix: the steps that are not done and need no sign-in, run after one yes. A newly
-// paired box's deny rules, or a notifier that stopped, are put right this way.
 export async function fix(d: SetupDeps, ask: (q: string) => Promise<string>, tty: boolean): Promise<number> {
   const left: Step[] = [];
   for (const s of STEPS) if (!s.signIn && !(await s.done(d))) left.push(s);
@@ -417,7 +392,5 @@ export async function fix(d: SetupDeps, ask: (q: string) => Promise<string>, tty
   return 0;
 }
 
-// agent shell: a terminal as the agents user, in the projects folder; with -- COMMAND, that command.
-// The words go as arguments, never into the shell's script, and with no -i, so no login shell's -c
-// reads them either.
+// The words go as arguments, never into the shell's script, and with no -i, so no login shell's -c reads them either.
 export const agentShellArgv = (command: string[]) => [SUDO, "-u", AGENTS, "-H", "--", "/bin/zsh", "-lc", command.length ? `cd ${PROJECTS} && exec "$@"` : `cd ${PROJECTS} && exec /bin/zsh -l`, "zsh", ...command];

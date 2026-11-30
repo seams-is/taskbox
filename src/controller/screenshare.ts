@@ -1,7 +1,4 @@
-// The box's screens from the controller, at the box's Tailscale address. workspace connect ID --screen:
-// the box says which account a ready Whole runs as, and this controller opens macOS's Screen Sharing
-// to it, which asks the account's password itself. workspace screen ID ACT: an agent workspace's
-// desktop, as its pool account, with the password the box makes at each connect --screen.
+// workspace connect ID --screen: the box says which account a ready Whole runs as; macOS Screen Sharing asks that account's password itself.
 import { chmodSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT } from "../command.ts";
@@ -14,7 +11,6 @@ import { footer } from "./screens.ts";
 export const OPEN = "/usr/bin/open";
 // A macOS short name, as the box gives it: box text is untrusted here.
 const ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/;
-// A Tailscale address: IPv4 in 100.64.0.0/10, or IPv6 in fd7a:115c:a1e0::/48.
 const TS_ADDRESS = /^(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|fd7a:115c:a1e0(:[0-9a-f]{0,4}){1,5})$/i;
 
 export function screenUrl(account: string, address: string): string | undefined {
@@ -22,7 +18,6 @@ export function screenUrl(account: string, address: string): string | undefined 
   return `vnc://${account}@${address.includes(":") ? `[${address}]` : address}`;
 }
 
-// One box read: the last envelope's result, from the box named (or the default).
 export async function boxResult(d: Deps, argv: string[]): Promise<Record<string, unknown> | Stop> {
   const a = readLine(d, argv);
   if ("shown" in a) return { stop: a.shown.lines.join(" ").slice(0, 200) || "That can't be asked.", next: "Type taskbox help." };
@@ -38,7 +33,6 @@ export async function boxResult(d: Deps, argv: string[]): Promise<Record<string,
 
 export const sel = (box?: string) => (box ? ["--box", box] : []);
 
-// The box chosen, and its Tailscale address, or why not.
 async function boxAt(d: Deps, box: string | undefined): Promise<{ name: string; address: string } | Stop> {
   const c = configOrStop(d);
   if (isStop(c)) return c;
@@ -72,9 +66,8 @@ export async function connectScreen(d: Deps, id: string, box: string | undefined
   return EXIT.ok;
 }
 
-// workspace screen ID ACT: a fresh password from the box (connect --screen, with the claim key's
-// proof), one act over Screen Sharing as the pool account, and for a shot a PNG in the agents
-// user's own ~/.taskbox/screens, made by sips from the frame.
+// workspace screen ID ACT: a fresh password from the box (with the claim key's proof), one act as the pool account;
+// a shot is a PNG in the agent user's own ~/.taskbox/screens.
 export const SIPS = "/usr/bin/sips";
 export const screensHere = (userHome: string) => join(userHome, ".taskbox", "screens");
 

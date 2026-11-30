@@ -1,6 +1,3 @@
-// The controller's own status answer. `taskbox status --json` prints one line of JSON for the boxes
-// it read. Each status read, by the command line, watch or the Claude tool, also saves that answer
-// to status.json, mode 600, which box show reads for each box's last status.
 import type { BoxStatus } from "./commands.ts";
 import { type Home, NAME, NODE, readSmall, writePrivateFile } from "./home.ts";
 import { KINDS, WORDS } from "./schema.ts";
@@ -17,7 +14,7 @@ export interface BoxLine {
   jobs: { name: string | null; kind: (typeof KINDS)[number] | null }[];
   slots: { total: number; busy: number } | null;
   release: string | null;
-  why: string | null; // why it wasn't reached, in taskbox's own words
+  why: string | null;
 }
 
 export interface ControllerStatus {
@@ -44,7 +41,6 @@ export function controllerStatus(list: BoxStatus[]): ControllerStatus {
   };
 }
 
-// The saved answer, read strictly: a file that isn't the controller's own shape reads as none.
 function boxLine(v: unknown): BoxLine | undefined {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
   const b = v as Record<string, unknown>;
@@ -76,8 +72,6 @@ export function readSaved(h: Home): ControllerStatus | undefined {
 
 export const statusFile = (h: Home) => `${h.dir}/status.json`;
 
-// Saves what was read. Boxes not read this time keep their last entry; boxes no longer paired
-// are dropped.
 export function save(h: Home, fresh: ControllerStatus, paired: string[]): void {
   const old = readSaved(h)?.boxes ?? [];
   const byNode = new Map(old.map((b) => [b.node, b]));

@@ -1,5 +1,4 @@
-// The controller's own event log, events/<day>.jsonl at 0600. Not core/events.ts: that log is root's,
-// with a writer per daemon and checks for root's files; this one has one writer, the owner's user.
+// The controller's own event log at 0600, with one writer, this user (core/events.ts is root's).
 import { closeSync, constants, mkdirSync, openSync, readdirSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "../core/ids.ts";
@@ -7,7 +6,7 @@ import { cleanLine } from "../envelope.ts";
 import { type Home, readSmall } from "./home.ts";
 
 export interface ControllerEvent {
-  id: string; // ev_ and a ULID
+  id: string;
   at: string;
   type: string;
   text: string;
@@ -16,7 +15,6 @@ export interface ControllerEvent {
 
 export const TYPE = /^[a-z][a-z0-9-]{0,31}\.[a-z][a-z0-9-]{0,31}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
-// The most of one day's file read.
 export const DAY_MAX = 8_000_000;
 
 export function appendEvent(h: Home, now: number, type: string, text: string, data: ControllerEvent["data"] = {}): void {
@@ -50,7 +48,6 @@ function readOne(line: string): ControllerEvent | undefined {
   }
 }
 
-// Every event since a time, oldest first. A line that isn't an event is left out.
 export function readEvents(h: Home, since = 0): ControllerEvent[] {
   let days: string[];
   try {
