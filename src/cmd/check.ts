@@ -1,5 +1,3 @@
-// taskbox check: every row, OK, FAIL or SKIP, each FAIL with its fix. --away adds the rows for
-// leaving the box for days, and the verdict (v2's away).
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { captured, oneJsonLine, UNREADABLE } from "../cmdkit.ts";
 
@@ -27,12 +25,10 @@ export const commands: CommandSpec[] = [
       const ctx = await context(c);
       return c.opts.away ? away(ctx, c.ops) : check(ctx, c.ops, loadVersions(c.p.app), false);
     },
-    // check runs every row once: the envelope's lines are made from the result, so nothing runs twice.
     answer: async (c) => {
       const { loadVersions } = await import("../config.ts");
       const { check } = await import("../ops.ts");
       const { away } = await import("../away.ts");
-      // The settings and versions.json are read here, so a box missing either answers one line.
       let ctx: Awaited<ReturnType<typeof context>>;
       let versions: ReturnType<typeof loadVersions> | undefined;
       try {

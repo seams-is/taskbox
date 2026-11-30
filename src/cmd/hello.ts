@@ -1,5 +1,4 @@
-// taskbox hello: what the controller reads first when it pairs, and where the two agree an answers
-// version. Internal: help leaves it out. No hostname, serial number, user name or path in the answer.
+// taskbox hello: what the controller reads first when it pairs. Internal. No hostname, serial number, user name or path in the answer.
 import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 

@@ -1,5 +1,3 @@
-// taskbox tool list: each pinned tool, its state, size and hash, and the base VM each kind's jobs
-// clone. taskbox tool refresh: the service account asks the loop to check, fetch, build and bake now.
 import type { BoxCtx, CommandSpec, ErrorBody } from "../command.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {

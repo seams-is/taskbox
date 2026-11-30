@@ -1,5 +1,3 @@
-// taskbox rollback: back to a kept install, verified when it was installed, as an op the guard runs
-// (update/run.ts). To a v2 install, an admin at the box only.
 import type { CommandSpec } from "../command.ts";
 import { VERSION_WORD } from "./update.ts";
 

@@ -1,4 +1,3 @@
-// taskbox status: the box now. -w re-draws it as it changes (v2's watch).
 import type { CommandSpec } from "../command.ts";
 import { v3Answer } from "../cmdkit.ts";
 
@@ -22,12 +21,10 @@ export const commands: CommandSpec[] = [
 
 type C = Parameters<NonNullable<CommandSpec["run"]>>[0];
 
-// The box now, in words, with the commands this user can run.
 async function statusText(c: C) {
   const { loadConfig } = await import("../config.ts");
   const { isAdmin } = await import("../elevate.ts");
   const { status } = await import("../ops.ts");
-  // A config that can't be read lists the service account's commands, as before.
   const name = c.deps.user();
   let who: { remote: boolean; admin: boolean } | undefined;
   const extra: string[] = [];
@@ -48,12 +45,10 @@ async function statusAnswer(c: C) {
   const { statusJson } = await import("../ops.ts");
   const a = await v3Answer(c, (ops) => statusJson(ops, c.deps.user()));
   if (a.v3.kind !== "status") return a;
-  // Version 4 also carries the timings line, for the controller's screen. Version 3's line stays as it was.
   const { resultOf } = await import("../envelope.ts");
   return { ...a, result: { ...resultOf(a.v3), timings: await timingsNow(c) } };
 }
 
-// -w --json: one envelope each time the box's status changes, until Ctrl-C.
 async function streamBox(c: C, stream: NonNullable<C["stream"]>): Promise<number> {
   const { onInterrupt, WATCH_MS } = await import("../opcmd.ts");
   const { captured } = await import("../cmdkit.ts");
@@ -78,8 +73,6 @@ async function streamBox(c: C, stream: NonNullable<C["stream"]>): Promise<number
   return 0;
 }
 
-// The release signers: a change that waits, and a revoke list that couldn't be read, which holds an
-// update and a key add until a read works.
 async function signerLines(c: C): Promise<string[]> {
   const { readOwnedJson } = await import("../core/rootfile.ts");
   const { rootStateOf } = await import("../core/paths.ts");
@@ -91,8 +84,6 @@ async function signerLines(c: C): Promise<string[]> {
   return [...waitingOf(r.value).map((p) => `Signers:   ${clean(changeLine(p))}.`), ...(r.value.revokeProblem ? [`Signers:   FAIL ${clean(r.value.revokeProblem)}. No update installs and no key is added until it can be read.`] : [])];
 }
 
-// The box's timings line, as check shows it, or null when the settings or the jobs can't be read.
-// Kept while the job lines, the rate looks and the settings files are as they were.
 let timingsKept: { key: string; line: string | null } | undefined;
 async function timingsNow(c: C): Promise<string | null> {
   const { statSync } = await import("node:fs");
@@ -121,7 +112,6 @@ async function timingsNow(c: C): Promise<string | null> {
   return line;
 }
 
-// The screen, drawn again as the box changes.
 async function watchBox(c: C): Promise<number> {
   const { otherLogins } = await import("../checks.ts");
   const { typist } = await import("../ops.ts");

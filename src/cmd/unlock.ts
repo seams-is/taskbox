@@ -1,5 +1,4 @@
-// taskbox unlock: gives the service account the disk unlock after a restart. fdesetup asks at the
-// terminal, so it runs only at one.
+// taskbox unlock: gives the service account the disk unlock after a restart. fdesetup asks at the terminal, so it runs only at one.
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [
@@ -8,7 +7,6 @@ export const commands: CommandSpec[] = [
     summary: "Lets the service account unlock the disk after a restart (fdesetup asks).",
     who: ["admin"],
     root: true,
-    // fdesetup asks at the terminal: with none, it is refused before anything is asked.
     typed: true,
     did: "Asked fdesetup.",
     async run(c) {

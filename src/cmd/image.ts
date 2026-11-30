@@ -1,5 +1,3 @@
-// taskbox image list: each kind's pinned image, whether it is held, its download, its digest, and the
-// base VM its jobs clone (the tool cache's, tools/).
 import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec, ErrorBody, Outcome } from "../command.ts";
 
@@ -35,8 +33,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
 
 const err = (code: ErrorBody["code"], message: string, fix: string | null, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix, who });
 
-// taskbox image pull KIND: the service account asks the loop to fetch that kind's pinned image now,
-// as an op (loopask.ts). op cancel stops it; the bytes fetched so far stay for the next pull.
+// image pull KIND: op cancel stops it; the bytes fetched so far stay for the next pull.
 async function pull(c: BoxCtx): Promise<Outcome> {
   const say = (l: string) => (c.json ? c.err(l) : c.say(l));
   const refuse = (line: string, code: ErrorBody["code"], fix: string | null, who: ErrorBody["who"] = null): Outcome => {

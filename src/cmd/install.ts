@@ -1,5 +1,3 @@
-// taskbox install: the first install, run by install.sh as root from a signed release. Updates are
-// taskbox update's (src/update/).
 import { BUG, isBug } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
@@ -45,7 +43,6 @@ export const commands: CommandSpec[] = [
     who: ["admin"],
     internal: true,
     options: [{ name: "--bootstrap", value: "FOLDER" }, { name: "--settings", value: "ORG/REPO", check: (v) => REPO_SHAPE.test(v) }, { name: "--guest-test" }],
-    // The settings beside the release name the box's accounts.
     namesFrom: (c) => (typeof c.opts.bootstrap === "string" ? c.opts.bootstrap : undefined),
     run: (c) => install(c),
   },

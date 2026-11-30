@@ -1,5 +1,4 @@
-// taskbox key list, key rotate, key trust approver and key reset approver (keycmd.ts). key rotate
-// comes signed from the controller, or runs at the box as an admin through sudo.
+// taskbox key list, rotate, trust approver and reset approver (keycmd.ts). rotate comes signed or runs as an admin through sudo.
 import type { CommandSpec } from "../command.ts";
 
 const WHICH = (v: string) => v === "runner" || v === "source" || v === "approver" || v === "tailscale";
@@ -19,8 +18,6 @@ export const commands: CommandSpec[] = [
     who: ["owner", "admin"],
     flags: ["json", "timeout", "detach", "signed"],
     args: { name: "WHICH", min: 1, max: 1, check: WHICH },
-    // The controller's: the hash of the state its new App's code carries, the key that seals the
-    // Tailscale link, and the new approver key's base64.
     options: [
       { name: "--state", value: "HASH", check: (v) => /^[0-9a-f]{64}$/.test(v) },
       { name: "--seal", value: "KEY", check: (v) => /^[A-Za-z0-9_-]{43}$/.test(v) },
@@ -30,7 +27,6 @@ export const commands: CommandSpec[] = [
     run: async (c) => (await import("../keycmd.ts")).keyRotate(c),
   },
   {
-    // A second controller's key, approved from a paired controller: the box's offer, signed in.
     path: ["key", "add"],
     summary: "Approves the approver key a new controller offered this box. Each box then shows it at taskbox confirm.",
     who: ["owner"],
@@ -41,7 +37,6 @@ export const commands: CommandSpec[] = [
     run: async (c) => (await import("../keycmd.ts")).keyAddHere(c),
   },
   {
-    // A controller's box add leaves its approver key here, for key trust approver or key add.
     path: ["key", "offer"],
     summary: "Offers this controller's approver key to the box, for key trust approver at the box.",
     who: ["anyone"],
@@ -53,7 +48,6 @@ export const commands: CommandSpec[] = [
     run: async (c) => (await import("../keycmd.ts")).keyOffer(c),
   },
   {
-    // The new App's code, sent by the controller for its signed key rotate runner or source.
     path: ["key", "code"],
     summary: "Gives the box the code GitHub sent the controller for a rotation's new App.",
     who: ["anyone"],

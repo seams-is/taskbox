@@ -1,4 +1,3 @@
-// taskbox pause: the box takes no new jobs, and running jobs carry on (availability.ts).
 import type { CommandSpec } from "../command.ts";
 import { REASON } from "./resume.ts";
 

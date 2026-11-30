@@ -1,11 +1,8 @@
-// taskbox selftest run: the service account asks the loop to run the Linux selftest now (v2's Linux
-// proof, proof.ts), as an op (loopask.ts). taskbox selftest list: each run's result from the event log.
 import type { BoxCtx, CommandSpec, ErrorBody, Outcome } from "../command.ts";
 
 const VERSION = (v: string) => /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(v);
 const err = (code: ErrorBody["code"], message: string, fix: string | null, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix, who });
 
-// The event types the loop writes for each run (loop.ts): selftest.passed, .failed, .not-run.
 export const SELFTEST_EVENTS = ["passed", "failed", "not-run"] as const;
 
 async function runIt(c: BoxCtx): Promise<Outcome> {
@@ -45,8 +42,7 @@ async function runIt(c: BoxCtx): Promise<Outcome> {
   return op.state === "succeeded" ? { exit: 0, result: { op: id, state: op.state, detail }, did: "Ran the selftest." } : { exit: 1, result: { op: id, state: op.state, detail }, error: err("failed", text.slice(0, 120), "taskbox check", "waits") };
 }
 
-// --release: the loop tries that signed release in a macOS VM of taskbox's own (trial.ts): the
-// whole install, install.sh --guest-test, from its tree.
+// --release: the loop tries that signed release's whole install (install.sh --guest-test) in a macOS VM of taskbox's own (trial.ts).
 async function trial(c: BoxCtx, version: string, say: (l: string) => void, refuse: (line: string, code: ErrorBody["code"], fix: string | null) => Outcome): Promise<Outcome> {
   const { loopState } = await import("../core/paths.ts");
   const { askLoop, watchAsk } = await import("../loopask.ts");
@@ -83,7 +79,6 @@ async function list(c: BoxCtx): Promise<Outcome> {
     });
   for (const x of runs) c.say(`${x.at.slice(0, 16).replace("T", " ")}  ${x.result.padEnd(7)}  ${x.why.padEnd(9)}  ${x.ms === null ? "      " : `${String(Math.round(x.ms / 1000)).padStart(4)} s`}  ${x.detail}`);
   if (!runs.length) {
-    // Runs from before the event log: the one record proof.ts keeps.
     const { readProof } = await import("../proof.ts");
     const p = readProof(c.p.projectState);
     c.say(p ? `${new Date(p.at).toISOString().slice(0, 16).replace("T", " ")}  ${p.ok ? "passed " : "failed "}  the last run, from before the event log: ${p.detail}` : "No selftest has run on this box yet.");

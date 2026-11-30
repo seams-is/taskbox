@@ -1,15 +1,11 @@
-// taskbox events: the box's one history (core/events.ts), both writers merged by id, as sentences or,
-// with --json, in the envelope. -f follows it until Ctrl-C; with --json each new event is its own line.
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
 
 const OP_ID = (v: string) => /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(v);
 const TYPE = (v: string) => /^[a-z][a-z-]{0,15}(\.[a-z][a-z-]{0,23})?$/.test(v);
 const SUBJECT = (v: string) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(v);
-// The day before now when no --since is given; -f then starts with the last 20.
 const DAY_MS = 86_400_000;
 export const FOLLOW_MS = 2_000;
 
-// A --since or --until: a duration back from now, or an ISO day or time.
 export function timeOf(v: string, now: number, duration: (v: string) => number | undefined): number | undefined {
   const d = duration(v);
   if (d !== undefined) return now - d;
@@ -51,7 +47,6 @@ async function eventsRun(c: BoxCtx): Promise<Outcome> {
     for (const u of unread) c.say(`This account can't read ${u}, so they aren't shown.`);
     return { exit: 0, did: `Read ${shown.length} event${shown.length === 1 ? "" : "s"}.`, result: { events: shown, unread } };
   }
-  // -f: what is there, then each new event as it comes, until Ctrl-C. Ids sort by time across writers.
   const seen = new Set(first.events.map((e) => `${e.writer} ${e.id}`));
   const put = (list: typeof shown) => {
     if (c.stream) {

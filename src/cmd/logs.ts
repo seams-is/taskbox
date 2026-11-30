@@ -1,10 +1,8 @@
-// taskbox logs: the daemons' text lines, oldest first (v2's log). -f follows them until Ctrl-C.
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { v3Answer } from "../cmdkit.ts";
 
 const FROM = ["loop", "guard", "keys", "install"];
 
-// The read the flags ask for. --since and --until take a duration back from now or a time.
 async function readOf(c: BoxCtx, follow: boolean) {
   const { duration } = await import("../command.ts");
   const { onInterrupt } = await import("../opcmd.ts");

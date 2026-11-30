@@ -1,5 +1,4 @@
-// taskbox connect github and taskbox disconnect github at the box, as root through sudo, never over
-// SSH. The listener and the browser run as the admin who typed it; root never parses HTTP.
+// taskbox connect github and disconnect github at the box, as root through sudo, never over SSH. The listener and browser run as the admin; root never parses HTTP.
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
 
@@ -48,7 +47,6 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
   if ("why" in opened) return (say(opened.why), 1);
   const { op, send } = opened;
   const { readOp } = await import("../core/ops.ts");
-  // The op's deadline or op cancel ends its record; the command then stops too.
   const live = () => {
     const r = readOp(ops, op.id);
     return r.kind === "ok" && r.value.state === "running";
@@ -77,7 +75,6 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
     open: (url) => void sys.run("/bin/launchctl", asAdmin(["/usr/bin/open", url]), { timeoutMs: 15_000 }),
     code: (role, appName, st) =>
       new Promise((resolve) => {
-        // No longer than the op has left, and it ends with this command, a SIGKILL too.
         const minutes = Math.max(1, Math.min(60, Math.floor((op.deadline! - sys.now()) / 60_000)));
         const setup = { role, org: cfg.org, appName, state: st, pageToken: randomBytes(32).toString("hex"), minutes, open: true, watch: process.pid };
         let done = false;
@@ -101,7 +98,6 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
             } catch {}
           },
         });
-        // SIGTERM, which sudo passes on to the listener.
         listener = { kill: () => void (proc.pid ? process.kill(proc.pid, "SIGTERM") : undefined) };
         void proc.exited?.then(() => finish({ stop: "taskbox's page for GitHub stopped before GitHub sent the App back. Type taskbox connect github to try again." }));
       }),
@@ -130,7 +126,6 @@ export const commands: CommandSpec[] = [
     run: (c) => connect(c, "connect"),
   },
   {
-    // Run by connect github in the admin's session, never by hand: its setup comes on stdin.
     path: ["connect", "listen"],
     summary: "connect github's listener on 127.0.0.1, as the person at the browser.",
     who: ["admin", "owner"],
@@ -138,7 +133,6 @@ export const commands: CommandSpec[] = [
     run: async () => (await import("../listen.ts")).listenMain(),
   },
   {
-    // The controller's connect github, signed: the hash of each App's state, and the jobs repo.
     path: ["connect", "begin"],
     summary: "Starts a connect github the controller's browser runs.",
     who: ["owner"],
@@ -156,7 +150,6 @@ export const commands: CommandSpec[] = [
     },
   },
   {
-    // The code GitHub sent the controller's browser for the connect's App.
     path: ["connect", "code"],
     summary: "Gives the box the code GitHub sent the controller for a connect's App.",
     who: ["anyone"],

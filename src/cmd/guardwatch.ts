@@ -1,6 +1,4 @@
-// guardwatch: launchd runs it every minute as root, and it restarts the guard or the key broker
-// when its beat has stood still (guardwatch.ts). It reads no settings, so a broken settings file
-// never stops it.
+// guardwatch: launchd runs it every minute as root and it restarts the guard or key broker when its beat stands still. It reads no settings, so a broken settings file never stops it.
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [

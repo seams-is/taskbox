@@ -1,5 +1,3 @@
-// taskbox size list: every VM size, what fits now, the mixes that fit, and suggestions from the
-// usage the box records (sizes.ts). The only place size suggestions appear.
 import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
@@ -24,7 +22,6 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
   const cpus = await readLogicalCpus(c.ops.sys);
   const loop = readLoop(c.p.loopState) as { slots?: Record<string, { slot?: unknown; vmKind?: unknown; size?: unknown }> };
   const v = sizesView(cfg, mem.totalGB, cpus, upFromLoop(loop.slots));
-  // Newest first, as the suggestions take them.
   const runs = [...(readJobs(c.p, c.cu) ?? [])].reverse();
   if (json) return { v3: { answers: 3, kind: "sizes", ...v, suggestions: jobUsage(runs, shapesOf(cfg)) } as unknown as Record<string, unknown>, exit: 0 };
   for (const l of sizesScreen(v, runs, cfg)) c.say(l);

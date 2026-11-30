@@ -1,6 +1,4 @@
-// taskbox policy show: the tailnet policy's entries for this box, from its accounts. It prints; the
-// owner applies it in the admin console. Its result is the policy itself, with the box's install ID,
-// which the controller reads with policyOfAnswer and joins into one block for every box (policyBlock).
+// taskbox policy show: the tailnet policy's entries for this box with its install ID, which the controller joins into one block; an admin applies it in the admin console.
 import { BUG } from "../bug.ts";
 import { TAILNET_LOGIN as LOGIN } from "../access.ts";
 import type { CommandSpec } from "../command.ts";
@@ -19,10 +17,9 @@ export const commands: CommandSpec[] = [
       { name: "--whole" },
     ],
     file: (c) => c.opts.whole === true,
-    // The controller reads --json, and its answer must name the real owner, never a placeholder.
+        // The controller reads --json, and its answer must name the real Tailscale login, never a placeholder.
     check: ({ opts, flags }) => (flags.json !== undefined && typeof opts.owner !== "string" ? "policy show --json needs --owner with your Tailscale login, which the controller passes." : undefined),
     did: "Printed the policy. Nothing changed.",
-    // The controller asks each box for --json, checks it, and makes the text to paste itself.
     shell: true,
     async run(c) {
       const { loadConfig, tagOf } = await import("../config.ts");
@@ -34,15 +31,13 @@ export const commands: CommandSpec[] = [
       const owner = typeof c.opts.owner === "string" ? c.opts.owner : undefined;
       const extra = Array.isArray(c.opts.admin) ? c.opts.admin : [];
       const cfg = loadConfig(c.p.app, c.p.boxSettings);
-      // The box's admins, always read here: --admin only adds names. Each role is also checked on its
-      // own, since the group's list misses an admin through a nested group.
+      // The box's admins are always read here (--admin only adds names), each role checked on its own since a nested group hides an admin from the group's list.
       const listed = await adminsOf(c.ops.sys);
       if (listed === undefined) {
         c.say(`The admin group can't be read, so no policy is printed: it could accept an admin. ${BUG}`);
         return 1;
       }
       const admins = new Set([...listed, ...extra]);
-      // The pool account only while the box pins an approver key (approvers.json).
       const { poolTrust } = await import("../core/approvers.ts");
       const { rootStateOf } = await import("../core/paths.ts");
       const named0 = poolOf(cfg.accounts, poolTrust(rootStateOf(c.p).approvers));
@@ -84,7 +79,6 @@ export const commands: CommandSpec[] = [
       }
       if (own.notYet.length) (c.opts.whole ? c.err : c.say)(`${own.notYet.join(" and ")} ${own.notYet.length === 1 ? "isn't" : "aren't"} made yet, so the policy leaves ${own.notYet.length === 1 ? "it" : "them"} out. Type this again after taskbox update.`);
       if (owner === undefined) (c.opts.whole ? c.err : c.say)("Put your Tailscale login in place of YOUR_LOGIN, or type taskbox policy show --owner <your login>.");
-      // The controller builds one block for every paired box from each box's result.
       const { readInstallId } = await import("../answers.ts");
       const installId = readInstallId(c.own.installId);
       if (!c.flags.json) return 0;

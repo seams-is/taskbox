@@ -1,6 +1,4 @@
-// Workspaces: an agent asks for one, the owner approves, and the agent works in a pool account on
-// the box (workspace/model.ts). The agent's steps are unsigned requests; the owner's approve, pause,
-// resume and end come signed from the controller. workspace clear is an admin's, at the box.
+// Workspaces: an agent asks, a person approves, the agent works in a pool account (workspace/model.ts). Approve, pause, resume and end come signed; workspace clear is an admin's at the box.
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
 import { EXIT } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
@@ -12,7 +10,6 @@ const ID = (v: string) => NAME.test(v);
 const words = (v: string) => cleanWords(v) === v.replace(/\s+/g, " ").trim() && cleanWords(v) !== undefined;
 const run = (name: "requestRun" | "listRun" | "statusRun" | "waitRun" | "progressRun" | "endRun" | "denyRun" | "connectRun") => async (c: BoxCtx) => (await import("../workspace/cmd.ts"))[name](c);
 
-// The owner's steps run only signed: at the box there is nobody to sign for.
 const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
   const line = `taskbox workspace ${verb} needs an approver key's signature: run it from the controller.`;
   c.say(line);
@@ -25,19 +22,15 @@ export const commands: CommandSpec[] = [
     summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why; --screen asks for a desktop session too. Your own Whole, signed: --size whole --why, no --as.",
     who: ["agent", "owner"],
     flags: ["json", "signed"],
-    // An agent's runs unsigned; the owner's own Whole only signed (handlers/workspace.ts ownRequest).
+        // An agent's runs unsigned; the person's own Whole only signed (handlers/workspace.ts ownRequest).
     unsigned: true,
     options: [
       { name: "--as", value: "AGENT", check: (v) => AGENT.test(v) },
       { name: "--size", value: "SIZE", check: isSize },
       { name: "--why", value: "TEXT", check: words },
-      // The claim key's public half, which the controller makes and keeps; at the box, the request makes one.
       { name: "--claim", value: "KEY", check: (v) => CLAIM.test(v) },
-      // A proof by that key over the box's claims nonce, which the controller signs.
       { name: "--proof", value: "PROOF", check: (v) => REQUEST_PROOF.test(v) },
-      // The owner's own Whole: the person account it runs in, when the box has more than one.
       { name: "--user", value: "ACCOUNT", check: (v) => PERSON.test(v) },
-      // A screen: a desktop session as its pool account, which only an approver's signed approve gives.
       { name: "--screen" },
     ],
     check: (p) =>
@@ -91,7 +84,6 @@ export const commands: CommandSpec[] = [
     who: ["agent", "owner"],
     flags: ["json"],
     args: { name: "ID", min: 1, max: 1, check: ID },
-    // --screen: the owner's own Whole, by Screen Sharing to its person account.
     options: [{ name: "--proof", value: "PROOF", check: (v) => PROOF.test(v) }, { name: "--screen" }],
     shell: true,
     run: run("connectRun"),
@@ -105,7 +97,6 @@ export const commands: CommandSpec[] = [
     options: [{ name: "--double" }],
     check: (p) => (!ID(p.args[0] ?? "") ? "the first word is the workspace's id, such as nova-3" : (parseAct(p.args.slice(1), p.opts.double === true) as { why?: string }).why),
     shell: true,
-    // The controller runs it (controller/screenshare.ts); the box has no screen to send.
     run: async (c: BoxCtx): Promise<Outcome> => {
       const line = "taskbox workspace screen runs on the controller, which reaches the box's Screen Sharing over Tailscale.";
       c.say(line);
@@ -115,8 +106,6 @@ export const commands: CommandSpec[] = [
   {
     path: ["workspace", "progress"],
     summary: "The agent's words on its work; the answer says carry on, save or stop.",
-    // From the agent account, with the claim key's proof. A pool account has no spool in v3.0.0: its
-    // agent reports from where it asked.
     who: ["agent"],
     flags: ["json"],
     args: { name: "ID TEXT", min: 2, max: 2 },
@@ -149,7 +138,6 @@ export const commands: CommandSpec[] = [
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: "ID", min: 1, max: 1, check: ID },
-    // --screen: the desktop session the request asked for. Left out, it gets none.
     options: [{ name: "--size", value: "SIZE", check: isSize }, { name: "--screen" }],
     shell: true,
     run: signedOnly("approve"),
@@ -193,8 +181,7 @@ export const commands: CommandSpec[] = [
     who: ["admin", "owner"],
     flags: ["signed", "yes", "json"],
     args: { name: "AGENT", min: 1, max: 1, check: (v) => AGENT.test(v) },
-    // The owner's comes signed through the agent shell; unsigned, an admin at the box runs it through
-    // sudo (cli.ts), and nobody else.
+        // Signed, it comes through the agent shell; unsigned, an admin runs it through sudo (cli.ts), nobody else.
     shell: true,
     typed: true,
     did: "Ran workspace clear.",

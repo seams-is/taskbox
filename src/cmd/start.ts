@@ -1,4 +1,3 @@
-// taskbox start: starts the loop, active, which cancels a stop in progress (availability.ts).
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [
