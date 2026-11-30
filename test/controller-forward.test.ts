@@ -1,5 +1,4 @@
-// The controller's way to every box command: --box cut from the line, the line the box gets for every
-// command the agent shell runs, and --json rebuilt in ASCII.
+// The controller's way to every box command: --box cut, the line each command sends, --json rebuilt.
 import { describe, expect, test } from "bun:test";
 import { writeConfig } from "../src/controller/home.ts";
 import { envelope } from "../src/envelope.ts";

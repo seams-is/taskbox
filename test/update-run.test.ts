@@ -1,5 +1,4 @@
-// The update and rollback ops over a fake env (update/run.ts): every effect is recorded, so the
-// order of the phases, the cancel points, the point of no return and what a failure does are seen.
+// The update and rollback ops over a fake env: phase order, cancel points, failures.
 import { describe, expect, test } from "bun:test";
 import type { Report } from "../src/core/child.ts";
 import type { Statement, Verdict } from "../src/release.ts";

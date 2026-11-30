@@ -203,11 +203,13 @@ describe("connect github, against a fake GitHub", () => {
     expect(b.gh.tokenAsks.every((a) => JSON.stringify(a) === JSON.stringify({ permissions: { metadata: "read" } }))).toBe(true);
   });
 
-  test("re-run on a box whose Apps pass: nothing opens and nothing changes", async () => {
-    const b = keptBox();
-    expect(await connectGithub(b.d)).toBe(0);
-    expect(b.opened).toEqual([]);
-    expect(existsSync(b.d.boxFile)).toBe(false);
+  test("re-run on a box whose Apps pass, its source in any key order: nothing opens and nothing changes", async () => {
+    for (const cfg of [undefined, withBox(CFG, { runnerApp: { appId: 7000, app: "r" }, sources: [{ type: "github-actions", appId: 7001, repos: ["example-org/app"], app: "s" }] })]) {
+      const b = keptBox(cfg);
+      expect(await connectGithub(b.d)).toBe(0);
+      expect(b.opened).toEqual([]);
+      expect(existsSync(b.d.boxFile)).toBe(false);
+    }
   });
 
   test("an App with fewer rights opens its permissions page and waits; All repositories is named and waits", async () => {
@@ -226,32 +228,25 @@ describe("connect github, against a fake GitHub", () => {
     expect(b.events).not.toContain("connect.made");
   });
 
-  test("an App with a webhook is refused: nothing is kept, and the line names it to delete", async () => {
-    const b = box();
-    b.gh.willMake("code-aaaa", "runner", PEMS[0]!, { hook: "https://hooks.example.net/x" });
-    b.codes.push("code-aaaa");
-    expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.join("\n")).toContain("example-org-taskbox-1-runners-aaaa");
-    expect(listKeys(b.keysDir)).toEqual([]);
-    expect(existsSync(b.d.pendingFile)).toBe(false);
-    expect(b.events).toEqual(["connect.refused"]);
-  });
-
-  test("a public App, or one with more rights, is refused before any key is handed over", async () => {
-    for (const x of [{ public: true }, { permissions: { organization_self_hosted_runners: "write", contents: "write", metadata: "read" } }]) {
+  test("an App with a webhook, a public one, one with more rights, or a code converted first by someone else is refused before any key is handed over", async () => {
+    const cases: [string, Record<string, unknown> | undefined][] = [
+      ["code-aaaa", { hook: "https://hooks.example.net/x" }],
+      ["code-aaaa", { public: true }],
+      ["code-aaaa", { permissions: { organization_self_hosted_runners: "write", contents: "write", metadata: "read" } }],
+      ["taken-code", undefined],
+    ];
+    for (const [code, x] of cases) {
       const b = box();
-      b.gh.willMake("code-aaaa", "runner", PEMS[0]!, x);
-      b.codes.push("code-aaaa");
+      if (x) b.gh.willMake(code, "runner", PEMS[0]!, x);
+      b.codes.push(code);
       expect(await connectGithub(b.d)).toBe(1);
       expect(listKeys(b.keysDir)).toEqual([]);
+      expect(existsSync(b.d.pendingFile)).toBe(false);
+      if (x?.hook) {
+        expect(b.said.join("\n")).toContain("example-org-taskbox-1-runners-aaaa");
+        expect(b.events).toEqual(["connect.refused"]);
+      }
     }
-  });
-
-  test("a code converted first by someone else: the box's conversion fails, and the line names the App to delete", async () => {
-    const b = box();
-    b.codes.push("taken-code");
-    expect(await connectGithub(b.d)).toBe(1);
-    expect(listKeys(b.keysDir)).toEqual([]);
   });
 
   test("not installed in time: the App stays pending, and the next connect finishes it with no new App", async () => {
@@ -449,12 +444,6 @@ describe("connect github, when things go wrong", () => {
     expect(await connectGithub(b.d)).toBe(1);
     expect(b.said.join("\n")).toContain("example-org-taskbox-1-jobs-bbbb");
     expect(listKeys(b.keysDir).map((k) => k.name)).toEqual(["runner-6500.pem"]);
-    expect(existsSync(b.d.boxFile)).toBe(false);
-  });
-
-  test("a source written in another key order is the same source: nothing changes", async () => {
-    const b = keptBox(withBox(CFG, { runnerApp: { appId: 7000, app: "r" }, sources: [{ type: "github-actions", appId: 7001, repos: ["example-org/app"], app: "s" }] }));
-    expect(await connectGithub(b.d)).toBe(0);
     expect(existsSync(b.d.boxFile)).toBe(false);
   });
 

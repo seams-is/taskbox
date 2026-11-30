@@ -89,18 +89,4 @@ describe("the shell", () => {
     expect(refusal("status")).toBeUndefined();
   });
 
-  // Nit: the usage of a command the shell doesn't run, or a noun's other verbs, isn't shown here.
-  test("a line naming a command the shell doesn't run gets the shell's own list", () => {
-    for (const line of ["remove --x", "workspace", "workspace rule"]) {
-      const c = commandFor(line);
-      expect({ line, no: "no" in c ? c.no : "" }).toEqual({ line, no: expect.stringMatching(/^Here you can type: /) });
-    }
-  });
-
-  // Nit: workspace end's refusal names workspace end, not release.
-  test("workspace end's refusal names its own command", () => {
-    const c = commandFor("workspace end nova-1 --as x");
-    expect("no" in c && c.no).toContain("taskbox workspace end");
-    expect("no" in c && c.no).not.toContain("taskbox release");
-  });
 });

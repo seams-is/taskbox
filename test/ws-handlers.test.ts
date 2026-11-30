@@ -1,7 +1,4 @@
-// Workspace steps through the real agent spool and dispatcher (core/dispatch.ts), with the real
-// ssh-keygen: the agent's unsigned steps and their claim-key proofs, the owner's signed steps and
-// the box-side approval check (replay, another workspace's nonce, a stranger's key, args other than
-// signed, a size bigger than asked, expiry), the flows' signed steps, and the owner's own Whole.
+// Workspace steps through the real agent spool, dispatcher and ssh-keygen.
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { parse } from "../src/command.ts";

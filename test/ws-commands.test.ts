@@ -1,7 +1,4 @@
-// The workspace commands through the box's own command line (cli.ts main), as the agent account,
-// with the guard's requests pass running whenever a command waits: request prints the id and the
-// agent's duties, wait's exit codes, progress's answer in result.do, the agent's own end unsigned,
-// and the owner's steps refused unsigned.
+// The workspace commands through the box's own command line, as the agent account.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

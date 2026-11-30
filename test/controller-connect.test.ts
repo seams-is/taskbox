@@ -1,7 +1,4 @@
-// connect github from the controller: the signed connect begin with each App's state hash, the box's
-// asks in its op's progress, the App made in this controller's browser, and the code given with the
-// state; what templates, the hold lease and the load test left in GitHub, removed once; and the
-// guard's side, which opens the op and starts its child.
+// connect github from the controller, the GitHub leftovers it removes, and the guard's connect begin.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";

@@ -1,5 +1,4 @@
-// More than one paired box: --box picks one, --box all reads them all, box use sets the default, and
-// every pairing check holds for each box on its own. Against the fake controller.
+// More than one paired box: --box, --box all, box use, and each pairing check per box.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

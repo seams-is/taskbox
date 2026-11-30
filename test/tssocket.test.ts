@@ -1,5 +1,4 @@
-// tailscaled's socket (src/tssocket.ts): its folder root's at 700 with one entry for the service
-// account, the socket 600 with one entry, put back by the guard, read again only when lstat moves.
+// tailscaled's socket (tssocket.ts): root's 700 folder and 600 socket with one entry each for the service account.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

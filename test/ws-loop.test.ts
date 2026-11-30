@@ -1,5 +1,4 @@
-// The loop reads root's workspaces state. What each kind of read holds, failing closed; the cached read from disk; and the watchers'
-// lines while a Whole holds the box.
+// The loop's reads of root's workspaces state, failing closed.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -72,7 +71,6 @@ describe("the cached read from disk", () => {
     const t = setup();
     expect(heldOf(t.read(), 2)).toBe(0);
     t.write(active());
-    // Within the cache's few seconds, the last read stands.
     t.tick(1_000);
     expect(heldOf(t.read(), 2)).toBe(0);
     t.tick(5_000);
@@ -93,7 +91,7 @@ describe("the cached read from disk", () => {
     writeFileSync(real, stateText({ ...done(), beat: T }), { mode: 0o644 });
     symlinkSync(real, other.file);
     expect(heldOf(other.read(), 3)).toBe(3);
-    // Not root's: the test reads as root uid 0, and the file is the test's user's.
+    // Not root's: read as root uid 0, the file is the test user's.
     const t2 = setup();
     t2.write(done());
     expect(holdReason(stateHold(t2.file, 0, () => T)())?.kind).toBe("bad");
@@ -133,9 +131,7 @@ describe("the loop's wait", () => {
     // A newer state starts VMs as before: only the watchers say taskbox update.
     expect(await whyWait(deps(workspacesNow({ kind: "newer", v: 3, why: "" }, T)))).toBeUndefined();
     expect(await whyWait(deps(workspacesNow({ kind: "missing" }, T)))).toBeUndefined();
-  });
-
-  test("a drain and a Whole together: the wait is the box's availability first", async () => {
+    // A drain and a Whole together: the box's availability first.
     expect((await whyWait(deps(workspacesNow(fresh(active()), T), true)))?.key).toBe("paused");
   });
 });

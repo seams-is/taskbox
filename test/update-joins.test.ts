@@ -1,5 +1,4 @@
-// The joins: a rollback's settings narrowed, a signer removal raised for confirm and its yes taken,
-// a revoke read from the release that carries the change, and a workspace holding an update.
+// A rollback's settings, a signer removal, a revoke from the carrying release, a workspace hold.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

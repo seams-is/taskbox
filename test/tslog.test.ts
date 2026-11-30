@@ -1,7 +1,4 @@
-// tailscaled's log, kept safe by the guard (tslog.ts): only admins read it, a sign-in link's code is
-// blanked, it stays under 4 MB, and a log every user could read goes aside. With it, the guard keeping
-// tailscaled loaded, and the install, undo and remove steps for its LaunchDaemon and log. Every
-// address here is made up.
+// tailscaled's log (tslog.ts): admins only, sign-in codes blanked, kept small, and its LaunchDaemon's steps.
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,7 +23,6 @@ const LINES = [
 const CODE = "a1B2c3D4e5F6";
 const LINK = `2026/11/20 14:05:00 To authenticate, visit:\n\n\thttps://login.tailscale.com/a/${CODE}\n`;
 
-// A box for the guard's pass: a log, and launchctl as taskbox's services answer.
 function box(log?: string) {
   const p = paths(tempRoot(), testBox());
   mkdirSync(dirname(p.tailscaledLog), { recursive: true });
@@ -79,7 +75,6 @@ describe("the guard's pass over tailscaled's log", () => {
     expect(statSync(`${b.p.tailscaledLog}.old`).mode & 0o777).toBe(0o600);
     expect([statSync(b.p.tailscaledLog).mode & 0o777, statSync(b.p.tailscaledLog).size]).toEqual([0o640, 0]);
     expect(b.sys.calls.some((c) => c.cmd === "/bin/launchctl" && c.args.join(" ") === `kickstart -k system/${TAILSCALED_LABEL}`)).toBe(true);
-    // check says when it was moved, from the aside file.
     expect(logMovedAt(b.p)).toBeGreaterThan(0);
   });
 
@@ -135,7 +130,7 @@ describe("the guard keeps tailscaled loaded", () => {
     expect(w.boots()).toBe(3);
   });
 
-  test("a loaded tailscaled is left alone, and a load that worked is said once", async () => {
+  test("a loaded tailscaled is left alone, a load that worked is said once, and with no plist on disk nothing is loaded", async () => {
     let up = true;
     const w = watched(() => up);
     for (let i = 0; i < 30; i++) {
@@ -153,16 +148,13 @@ describe("the guard keeps tailscaled loaded", () => {
     const n = w.said.length;
     await w.tick();
     expect(w.said.length).toBe(n + 1);
-  });
-
-  test("with no tailscaled plist on disk, nothing is loaded", async () => {
-    const w = watched(() => false);
-    rmSync(w.p.tailscaledPlist);
+    const none = watched(() => false);
+    rmSync(none.p.tailscaledPlist);
     for (let i = 0; i < 40; i++) {
-      await w.tick();
-      w.sys.clock += 2000;
+      await none.tick();
+      none.sys.clock += 2000;
     }
-    expect(w.boots()).toBe(0);
+    expect(none.boots()).toBe(0);
   });
 });
 
@@ -196,7 +188,6 @@ describe("tailscaled's LaunchDaemon and its log", () => {
     mkdirSync(dirname(p.tailscaleSocket), { recursive: true });
     writeFileSync(p.tailscaledPlist, daemon.replaceAll("/private/var/log/taskbox-tailscaled.log", "/dev/null"));
     if (logDir) mkdirSync(dirname(p.tailscaledLog), { recursive: true });
-    // The one-shot is written only in folders that are root's alone: here, the tester's.
     const d: OpsDeps = { sys, paths: p, uid: 0, say: () => {}, ask: async () => "yes", rootUid: process.getuid!() };
     return { sys, p, now, was, daemon, d };
   }
@@ -220,7 +211,6 @@ describe("tailscaled's LaunchDaemon and its log", () => {
   test("the reload job runs once, waits for tailscaled to go between bootout and bootstrap, then deletes its plist and boots itself out", () => {
     const s = reloadScript(TAILSCALED_LABEL, "/Library/LaunchDaemons/x.plist", "/var/run/tok", "/Library/LaunchDaemons/r.plist").split("\n");
     const end = `/bin/rm -f '/Library/LaunchDaemons/r.plist'; exec /bin/launchctl bootout system/${RELOAD_JOB}`;
-    // With no token, it loads tailscaled only if it isn't, then removes itself.
     expect(s[0]).toBe(`[ -f '/var/run/tok' ] || { /bin/launchctl print system/${TAILSCALED_LABEL} >/dev/null 2>&1 || /bin/launchctl bootstrap system '/Library/LaunchDaemons/x.plist'; ${end}; }`);
     expect(s[1]).toBe("/bin/rm -f '/var/run/tok'");
     expect(s[2]).toBe(`/bin/launchctl bootout system/${TAILSCALED_LABEL}`);

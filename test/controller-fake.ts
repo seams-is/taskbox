@@ -1,8 +1,4 @@
-// A fake controller for the controller's tests: a fake Tailscale app and a fake ssh, both answered here.
-// World's own answers are a box on v2.6.1 (N-1): its version 3 answers, built by the box's own code
-// (src/answers.ts), and a usage error for any line v2.6.1's shell doesn't take, as its hello gives
-// for v3's words. A box at an address in standIns is a v3 box, answered by the box's own shell and
-// main (controller-box.ts). Nothing real runs.
+// A fake controller: fake Tailscale and ssh; World answers as a v2.6.1 box, standIns as v3 boxes.
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

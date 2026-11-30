@@ -1,8 +1,4 @@
-// An agent workspace's screen on the box: asked for by the agent, given only by an approver's signed
-// approve with --screen, open only while the workspace is ready or saving,
-// as a desktop session of its own pool account by Screen Sharing. The model, the guard's grant and
-// revoke, the handler through the real agent spool and ssh-keygen, the acts, and the controller's
-// screen sharing client against a server in this test.
+// An agent workspace's screen: given only by a signed approve with --screen, open only while ready or saving.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createDecipheriv, createDiffieHellman, createHash } from "node:crypto";
 import { lstatSync } from "node:fs";

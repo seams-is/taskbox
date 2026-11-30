@@ -1,6 +1,4 @@
-// migrate-v3, the move from v2.6.1 (src/migrate/): the journal's order, a crash between any two
-// steps and a restart of the box at each, the rollback clock, giving up through v2.6.1's own watcher,
-// the loop's gate, v2.6.1's settings converted, and the guard pass's next move.
+// migrate-v3, the move from v2.6.1: journal order, crashes and restarts at each step, rollback, gate.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

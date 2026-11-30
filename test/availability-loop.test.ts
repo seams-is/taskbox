@@ -1,6 +1,5 @@
-// The loop under the box's availability (availability.ts controlGate): a stop ends the waiting VM,
-// lets the running job finish, starts nothing new, says every slot is empty for the state it saw,
-// and exits 0 once the guard writes stopped. A forced one stops the running job's VM.
+// The loop under the box's availability: a stop ends the waiting VM, lets the running job finish,
+// starts nothing new, and exits 0 once the guard writes stopped. A forced one stops the job's VM.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

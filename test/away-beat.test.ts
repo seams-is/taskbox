@@ -1,6 +1,5 @@
-// v2.5.0 away-ready: the loop's heartbeat. Each phase
-// carries its own deadline; a beat past it plus the grace reads Failing for every reader, after
-// Stopped, ci away and Downloading.
+// The loop's heartbeat: each phase carries its own deadline; a beat past it plus the grace reads
+// Failing for every reader, after Stopped, ci away and Downloading.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { beatFor, PHASE_LIMIT_MS, readBeat, staleBeat } from "../src/beat.ts";

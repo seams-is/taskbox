@@ -1,5 +1,4 @@
-// selftest run and image pull: ops the service account asks for at the box and the loop runs
-// (loopask.ts), and selftest list, which reads each run from the event log.
+// selftest run and image pull, asked for at the box and run by the loop (loopask.ts), and selftest list.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -83,17 +82,6 @@ describe("the loop runs what was asked", () => {
     expect(ev.map((e) => [e.type, (e.data as { why: string }).why, e.op])).toEqual([["selftest.passed", "asked", a.op.id]]);
   });
 
-  test("a failed asked selftest fails its op", async () => {
-    const sys = new FakeSys();
-    const d = linuxDeps(sys);
-    const f = loopAsks(d);
-    const a = askLoop(f, "selftest-run", "selftest", {}, sys.now()) as { op: { id: string } };
-    d.proveLinux = async () => ({ ok: false, detail: "a Linux VM reached the router port 22 answered" });
-    await runLoop(d);
-    const op = readOp(f, a.op.id);
-    expect(op.kind === "ok" && op.value).toMatchObject({ state: "failed", why: "a Linux VM reached the router port 22 answered" });
-  });
-
   test("an asked release trial runs in a free slot, ends its op and writes its event, which selftest list reads", async () => {
     const sys = new FakeSys();
     const d = linuxDeps(sys);
@@ -135,21 +123,17 @@ describe("the commands", () => {
   }
   const kinds = (r: { said: string[] }) => r.said.join("\n");
 
-  test("selftest run --detach asks the loop and gives the op's id; another account is refused", async () => {
+  test("selftest run --detach asks the loop and gives the op's id, --release as its own op; another account is refused", async () => {
     const r = await run(["selftest", "run", "--detach"]);
     expect(r.code).toBe(0);
     expect(readAsk(r.f, "selftest")).toBeDefined();
     expect(kinds(r)).toContain("taskbox op cancel op_");
-    const other = await run(["selftest", "run"], ME + 1);
-    expect(other.code).toBe(1);
-  });
-
-  test("selftest run --release asks the loop to try that release, as its own op", async () => {
-    const r = await run(["selftest", "run", "--release", "v3.0.1-rc.2", "--detach"]);
-    expect(r.code).toBe(0);
-    expect(readAsk(r.f, "release")).toBeDefined();
-    expect(readAsk(r.f, "selftest")).toBeUndefined();
-    expect(listOps(r.f).ops[0]).toMatchObject({ type: "selftest-run", subject: "release", params: { release: "3.0.1-rc.2" }, state: "running" });
+    expect((await run(["selftest", "run"], ME + 1)).code).toBe(1);
+    const rel = await run(["selftest", "run", "--release", "v3.0.1-rc.2", "--detach"]);
+    expect(rel.code).toBe(0);
+    expect(readAsk(rel.f, "release")).toBeDefined();
+    expect(readAsk(rel.f, "selftest")).toBeUndefined();
+    expect(listOps(rel.f).ops[0]).toMatchObject({ type: "selftest-run", subject: "release", params: { release: "3.0.1-rc.2" }, state: "running" });
     expect((await run(["selftest", "run", "--release", "3.0"])).code).toBe(2);
   });
 

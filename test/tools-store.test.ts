@@ -51,16 +51,12 @@ describe("the tools settings", () => {
   ])("a pin that can't be one is refused: %j", (e, why) => {
     expect(() => checkTools({ tools: { entries: [e] } })).toThrow(why);
   });
-  test("a name twice for one os is refused; the same name for each os is fine", () => {
+  test("a name twice for one os, maxGB out of 1 to 50, or an unknown key is refused", () => {
     expect(() => checkTools({ tools: { entries: [bun, { ...bun, url: "https://example.com/b.zip" }] } })).toThrow("used twice");
     expect(() => checkTools({ tools: { entries: [bun, { ...bun, os: "macos" }] } })).not.toThrow();
-  });
-  test("maxGB is at most 50, and an unknown key is refused", () => {
     expect(() => checkTools({ tools: { maxGB: 51 } })).toThrow("at most 50");
     expect(() => checkTools({ tools: { maxGB: 0 } })).toThrow("above 0");
     expect(() => checkTools({ tools: { latest: true } })).toThrow("no key latest");
-  });
-  test("urlProblem takes the pins' URLs", () => {
     expect(urlProblem(bun.url)).toBeUndefined();
     expect(urlProblem("ftp://example.com/x")).toBe("is https only");
   });
@@ -114,18 +110,13 @@ describe("fetching a pin", () => {
     expect(await fetchBlob(web({ [bun.url]: stream }), s, bun, 100)).toMatchObject({ ok: false, why: expect.stringContaining("more than the 100") });
     expect(readdirSync(s.staging)).toEqual([]);
   });
-  test("a redirect to http is refused", async () => {
-    const r = await fetchBlob(web({ [bun.url]: redirect("http://objects.example.com/bun.zip") }), store(), bun, 1e6);
-    expect(r).toMatchObject({ ok: false, why: "a redirect went to a URL that is https only" });
+  test.each([["http://objects.example.com/bun.zip", "https only"], ["https://192.168.1.20/bun.zip", "192.168.1.20"]])("a redirect to %s is refused", async (to, why) => {
+    expect(await fetchBlob(web({ [bun.url]: redirect(to) }), store(), bun, 1e6)).toMatchObject({ ok: false, why: expect.stringContaining(why) });
   });
   test("a redirect to a host on a private address is refused before it is asked", async () => {
     const w = web({ [bun.url]: redirect("https://inside.example.com/bun.zip"), "https://inside.example.com/bun.zip": () => new Response(BUN) }, { "inside.example.com": ["100.101.102.103"] });
     expect(await fetchBlob(w, store(), bun, 1e6)).toMatchObject({ ok: false, why: expect.stringContaining("100.101.102.103") });
     expect(w.asked).toEqual([bun.url]);
-  });
-  test("a redirect to an address literal on the LAN is refused", async () => {
-    const w = web({ [bun.url]: redirect("https://192.168.1.20/bun.zip") });
-    expect(await fetchBlob(w, store(), bun, 1e6)).toMatchObject({ ok: false, why: expect.stringContaining("192.168.1.20") });
   });
   test("five redirects are followed, a sixth is refused", async () => {
     const hops = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i ? `https://h${i}.example.com/x` : bun.url, redirect(`https://h${i + 1}.example.com/x`)]));

@@ -1,5 +1,4 @@
-// The flows' pieces beside the model: the guard's signed clear (workspace/signedclear.ts), and the
-// controller sending the claim key and its proofs (controller/forward.ts withClaim).
+// The guard's signed clear, and the controller sending the claim key and its proofs.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, type Stats, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";

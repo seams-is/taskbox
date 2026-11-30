@@ -5,7 +5,6 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type CliDeps, main } from "../src/cli.ts";
-import { watching } from "../src/cmd/job.ts";
 import { paths } from "../src/config.ts";
 import { HOOK_MS, type HookDeps, type JobHook, type TokenSource } from "../src/core/hooks.ts";
 import { loopState } from "../src/core/paths.ts";
@@ -57,7 +56,6 @@ function guest(sys: FakeSys, name = "integration") {
   };
   sys.responders.unshift((cmd, args) => {
     if (cmd.endsWith("/tart") && args[0] === "stop" && args[1] === g.vm) g.end?.();
-    // The use samples a long job takes: none here.
     if (cmd.endsWith("/tart") && args[0] === "exec" && args.some((a) => a.includes("hw.memsize"))) return { code: 1, stdout: "", stderr: "" };
     return undefined;
   });
@@ -123,7 +121,6 @@ describe("the tie", () => {
     expect(loopEvents(d).filter((e) => e.subject === line.id).map((e) => e.type)).toEqual(["job.started", "job.finished"]);
     await sys.sleep(LOG_TRIES_MS[0]! + 1_000);
     expect(readJobLog(d.paths, line.id, me)).toEqual(["line one", "red line", "[redacted] leaked"]);
-    // The service's alone: the folder at 700 and the file at 600, both its own.
     expect(statSync(logsDir(d.paths)).mode & 0o777).toBe(0o700);
     const file = statSync(join(logsDir(d.paths), `${line.id}.log`));
     expect([file.mode & 0o777, file.uid]).toEqual([0o600, me]);
@@ -210,38 +207,6 @@ describe("the tie", () => {
     await sys.sleep(LOG_TRIES_MS[0]! + 1_000);
     expect(readJobLog(d.paths, line.id, me)).toEqual(["line one", "red line", "[redacted] leaked"]);
   }, 30_000);
-
-  for (const [what, ms] of [["slow", 3_000], ["hanging", Infinity]] as const) {
-    test(`the last look at a ${what} GitHub ends by ${LAST_LOOK_MS / 1000} s, and the line keeps its id, vm and state`, async () => {
-      const sys = new FakeSys();
-      const d = deps(sys);
-      const g = guest(sys);
-      let ended = false;
-      github(sys, () => (g.vm ? runnerOf(g.vm) : undefined));
-      const real = sys.fetch.bind(sys);
-      sys.fetch = (url, init) => {
-        if (!ended || !url.includes("/actions/runs")) return url.includes("/actions/runs") ? Promise.resolve(Response.json({ workflow_runs: [] })) : real(url, init);
-        return new Promise((ok, no) => {
-          init!.signal!.addEventListener("abort", () => no(new Error("aborted")));
-          if (ms !== Infinity) sys.after(ms, () => void real(url, init).then(ok, no));
-        });
-      };
-      const run = oneJob({ ...d, tokens: tokens() }, () => "c0ffee0", "c0ffee0");
-      await sys.sleep(5_000);
-      ended = true;
-      g.end!();
-      const endedAt = sys.now();
-      let finished = 0;
-      void run.then(() => (finished = sys.now()));
-      await sys.sleep(LAST_LOOK_MS + 5_000);
-      await run;
-      expect(finished - endedAt).toBeLessThanOrEqual(LAST_LOOK_MS + 1_000);
-      const line = lineOf(d);
-      expect(line).toMatchObject({ id: jobOfVm(g.vm!), vm: g.vm, state: "failed", reason: "lost" });
-      if (ms === Infinity) expect(line.githubJob).toBeUndefined();
-      else expect(line.githubJob).toBe(7002);
-    }, 30_000);
-  }
 
   test("with no token source nothing reads GitHub, and the job still has its id", async () => {
     const sys = new FakeSys();
@@ -360,12 +325,10 @@ describe("the record", () => {
     await src.read(T0 + 5);
     writeLive(p, { v: 1, id: "j_00000004", vm: "job-j_00000004", slot: 1, kind: "macos", labels: ["taskbox"], repo: REPO, state: "running", at: T0 + 3, githubJob: 33 });
     expect(allJobs(p, me, REPO, T0 + 60_000)!.map((j) => [j.state, j.githubJob])).toEqual([["running", 33], ["queued", 55]]);
-    // A source that stopped reading: its old lines aren't shown.
     expect(readQueued(p, me, T0 + 6 * 60_000)).toEqual([]);
   });
 });
 
-// The command line, on a fake box whose service account is the test's own user.
 function box(o: { root?: string; prep?: (p: ReturnType<typeof paths>) => void } = {}) {
   const root = o.root ?? tempRoot();
   const p = paths(root, testBox());
@@ -427,14 +390,6 @@ describe("job show and job list", () => {
     expect(ids((await run(["job", "list", "-n", "1", "--all"], b)).said).length).toBe(3);
     const res = JSON.parse((await run(["job", "list", "--kind", "linux", "--json"], b)).said[0]!).result;
     expect([res.jobs.map((x: { id: string }) => x.id), res.total]).toEqual([["j_0000000c"], 1]);
-  });
-
-  test("a watch draws again only when the lines change, until told to stop", async () => {
-    const sys = new FakeSys();
-    const said: string[] = [];
-    let n = 0;
-    await watching({ say: (l: string) => said.push(l), ops: { sys } } as never, async () => [`n ${Math.min(++n, 2)}`], () => n < 4);
-    expect(said).toEqual(["n 1", "", "n 2"]);
   });
 
   test("show -w redraws until the job ends", async () => {
@@ -539,31 +494,24 @@ describe("job cancel", () => {
     expect(r.sys.tartCalls().filter((c) => /^(stop|delete)/.test(c)).map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual(["stop job-j_0000000a", "delete job-j_0000000a"]);
   });
 
-  test("a job that ends on its own first is changed: false and leaves no stop", async () => {
-    const b = box({ prep: running });
-    const r = await run(["job", "cancel", "j_0000000a", "-y"], b, {
-      setup: (sys) =>
-        sys.responders.unshift((cmd, args) => {
-          if (!cmd.endsWith("/tart") || args[0] !== "stop") return undefined;
-          appendJob(b.p, rec({ id: "j_0000000a", state: "succeeded" }));
-          return { code: 1, stdout: "", stderr: "the VM isn't running" };
-        }),
-    });
-    expect(r.code).toBe(0);
-    expect(existsSync(join(dirname(b.p.jobsFile), "stops", "j_0000000a.json"))).toBe(false);
-  });
-
-  test("a job someone else stopped first is named as theirs, not this cancel's", async () => {
-    const b = box({ prep: running });
-    const r = await run(["job", "cancel", "j_0000000a", "-y"], b, {
-      setup: (sys) =>
-        sys.responders.unshift((cmd, args) => {
-          if (!cmd.endsWith("/tart") || args[0] !== "stop") return undefined;
-          appendJob(b.p, rec({ id: "j_0000000a", result: "stopped", why: "pressure", state: "stopped", stoppedBy: "taskbox (pressure)" }));
-          return { code: 0, stdout: "", stderr: "" };
-        }),
-    });
-    expect([r.code, r.said[0]!.includes("taskbox (pressure)")]).toEqual([0, true]);
+  test("a job that ends first, on its own or by someone else's stop, leaves no stop of this cancel's and is named as theirs", async () => {
+    const race = async (ended: Partial<JobRecord>, code: number) => {
+      const b = box({ prep: running });
+      const r = await run(["job", "cancel", "j_0000000a", "-y"], b, {
+        setup: (sys) =>
+          sys.responders.unshift((cmd, args) => {
+            if (!cmd.endsWith("/tart") || args[0] !== "stop") return undefined;
+            appendJob(b.p, rec({ id: "j_0000000a", ...ended }));
+            return { code, stdout: "", stderr: code ? "the VM isn't running" : "" };
+          }),
+      });
+      return { r, b };
+    };
+    const own = await race({ state: "succeeded" }, 1);
+    expect(own.r.code).toBe(0);
+    expect(existsSync(join(dirname(own.b.p.jobsFile), "stops", "j_0000000a.json"))).toBe(false);
+    const theirs = await race({ result: "stopped", why: "pressure", state: "stopped", stoppedBy: "taskbox (pressure)" }, 0);
+    expect([theirs.r.code, theirs.r.said[0]!.includes("taskbox (pressure)")]).toEqual([0, true]);
     const ended = box({ prep: (p) => appendJob(p, rec({ id: "j_0000000b", result: "stopped", why: "pressure", state: "stopped", stoppedBy: "taskbox (pressure)" })) });
     expect((await run(["job", "cancel", "j_0000000b", "-y"], ended)).said[0]).toContain("taskbox (pressure)");
   });

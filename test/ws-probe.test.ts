@@ -1,5 +1,4 @@
-// The proof before Active (src/workspace/probe.ts): its logic with a fake that fails each way, and
-// the probe and listener themselves, over loopback only.
+// The proof before Active (workspace/probe.ts): its logic against a fake, and the probe itself over loopback.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { BLOCKED, failCode, INTERNET_V4, timeoutCode, INTERNET_V6, probe, probeArgs, type ProbeDeps, proveFence, realListen } from "../src/workspace/probe.ts";

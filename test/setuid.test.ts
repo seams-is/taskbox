@@ -1,5 +1,4 @@
-// The real chmod path, on a real file, with the bun this repo pins. No faked command: this is
-// the bug the box hit (bun's chmodSync dropped the setuid bit), so a fake would prove nothing.
+// The real chmod path on a real file: bun's chmodSync once dropped the setuid bit, so a fake would prove nothing.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

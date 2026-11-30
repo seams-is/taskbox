@@ -1,7 +1,4 @@
-// The approver keys on the box: the first trusted at the screen from a controller's offer, a rotation
-// signed by the old key and confirmed at the box, a second controller approved by a paired one, a
-// reset for a lost controller, and cancel before confirm. Then the controller's side: one rotation
-// for three boxes with one offline, each waiting for confirm.
+// The approver keys on the box (trust, rotation, reset, cancel) and the controller's rotation.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

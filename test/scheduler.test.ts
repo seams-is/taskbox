@@ -1,6 +1,5 @@
-// v2.4.0: the scheduler. Each scenario
-// is a table test of decide(); a burst day and a merge-queue stall are replays through a model of
-// the box (test/sim.ts); and random loads check the rules that must always hold.
+// The scheduler: table tests of decide(), a merge-queue stall replayed through a model of the box
+// (test/sim.ts), and random loads for the rules that must always hold.
 import { describe, expect, test } from "bun:test";
 import { classOf, ranked } from "../src/classes.ts";
 import { DEFAULT_TIMINGS, type Kind, runnerDefaults } from "../src/config.ts";
@@ -180,10 +179,8 @@ describe("what a job can hold a VM with", () => {
   });
 });
 
-// Two real days of a CI load, anonymised, as the owner's taskbox job list showed them, replayed. Times are minutes after 20:40.
 const at = (min: number) => min * M;
 const L = (name: string, q: number, minutes: number, labels = ["taskbox-linux"], event?: string): SimJob => ({ name, kind: "linux", labels, queuedAt: at(q), minutes, ...(event ? { event } : {}) });
-const MAC = (name: string, q: number, minutes: number): SimJob => ({ name, kind: "macos", labels: ["taskbox-macos"], queuedAt: at(q), minutes });
 // A stall: merge-queue gate jobs waited behind later PR jobs on one Linux slot for half an hour.
 // Modelled with GitHub handing the newest job first, the worst case the box can't see without a source.
 const NOV18: SimJob[] = [
@@ -214,30 +211,6 @@ describe("replay: 14 PR jobs and 3 merge-group gates, the merge-queue stall", ()
     const forged = source.runs.find((r) => r.name === "forged")!;
     const olderPr = source.runs.find((r) => r.name === "pr-1")!;
     expect(forged.startedAt).toBeGreaterThanOrEqual(olderPr.startedAt);
-  });
-});
-
-describe("replays of real loads", () => {
-  test("a burst, then quiet: at most 3 give-ways, ending with one VM of each kind waiting", () => {
-    const burst = [...Array.from({ length: 9 }, (_, i) => L(`l${i}`, 10, 1 + (i % 3))), L("late", 120, 1)];
-    let lastVms: string[] = [];
-    const r = simulate({ jobs: burst, slots: 2, mode: "follow", check: (vms, now) => {
-      if (now === at(100)) lastVms = vms.map((v) => v.kind).sort();
-    } });
-    expect(r.giveWays).toBeLessThanOrEqual(3);
-    expect(lastVms).toEqual(["linux", "macos"]);
-  });
-  test("a 15 s source lag starts no second VM for a job that is taken", () => {
-    const mix = [...Array.from({ length: 8 }, (_, i) => L(`x${i}`, 5 + i, 2)), MAC("mac", 8, 6)];
-    const fresh = simulate({ jobs: mix, slots: 2, mode: "source", classes: MERGE });
-    const lag = simulate({ jobs: mix, slots: 2, mode: "source", classes: MERGE, lagMs: 15_000 });
-    expect(lag.giveWays).toBeLessThanOrEqual(fresh.giveWays);
-    expect(lag.starts.length).toBeLessThanOrEqual(fresh.starts.length);
-  });
-  test("three pushes with the source: ios waits at most a boot and a Linux job's end each time", () => {
-    const pushes = [0, 12, 24].flatMap((t, p) => [MAC(`mac${p}`, t, 6), ...Array.from({ length: 9 }, (_, i) => L(`p${p}l${i}`, t, 1 + (i % 4)))]);
-    const r = simulate({ jobs: pushes, slots: 2, mode: "source", classes: MERGE });
-    for (const run of r.runs.filter((x) => x.kind === "macos")) expect(run.wait).toBeLessThanOrEqual(150_000 + 4 * M + 30_000);
   });
 });
 

@@ -1,6 +1,4 @@
-// key rotate runner, source and tailscale: each rotation's phases and cancel points against fakes,
-// the old key in use until the new one is proved, the code bound to the op, the Tailscale link never
-// in an event, a log or a file, and a changed tailnet logging the box out.
+// key rotate: phases and cancel points, the old key kept until the new is proved, the bound code.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { cancelConnect } from "../src/connectflow.ts";

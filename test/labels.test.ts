@@ -1,5 +1,4 @@
-// A box installed under an earlier launchd prefix moving to taskbox's labels: the update retires the
-// old guard and tailscaled, and undo restarts the root services on the code it went back to.
+// A box under an earlier launchd prefix moving to taskbox's labels, and undo restarting root services.
 import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

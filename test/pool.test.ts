@@ -55,12 +55,14 @@ describe("the install makes the pool account", () => {
     // cron and at refuse it; every line there before stays.
     expect(readFileSync(s.p.cronDeny, "utf8")).toBe(`guest\n${POOL_USER}\n`);
     expect(readFileSync(s.p.atDeny, "utf8")).toBe(`${POOL_USER}\n`);
-    // Recorded as pool, with its group.
     // In pool.json, never accounts.json, which older releases rewrite.
     const rec = poolRec(s);
     expect(rec.made[POOL_USER]).toEqual({ uid: 471, guid: "0F0F0F0F-0000-0000-0000-000000000471" });
     expect(rec.groups).toEqual({ [POOL_USER]: { gid: 471 } });
     expect(existsSync(s.p.accountsRecord)).toBe(false);
+    // No password is ever an argument but "*", and nothing goes on stdin.
+    for (const c of s.sys.calls) if (c.args[1] === "-create" && c.args.includes("Password")) expect(c.args.at(-1)).toBe("*");
+    expect(s.sys.calls.every((c) => c.stdin === undefined)).toBe(true);
   });
 
   test("in order: the group recorded before its keys, the account recorded before its keys, no password and hidden first, its ID last", async () => {
@@ -75,13 +77,6 @@ describe("the install makes the pool account", () => {
     expect(seen.filter((x) => !x.includes("(new)")).every((x) => x.endsWith("recorded"))).toBe(true);
     const user = seen.filter((x) => x.startsWith("/Users/"));
     expect([user[1], user[2], user.at(-1)]).toEqual(["/Users/taskbox-ws1 Password recorded", "/Users/taskbox-ws1 IsHidden recorded", "/Users/taskbox-ws1 UniqueID recorded"]);
-  });
-
-  test("no password is ever an argument but \"*\", and nothing goes on stdin", async () => {
-    const s = setup(box());
-    await place(s);
-    for (const c of s.sys.calls) if (c.args[1] === "-create" && c.args.includes("Password")) expect(c.args.at(-1)).toBe("*");
-    expect(s.sys.calls.every((c) => c.stdin === undefined)).toBe(true);
   });
 
   test("a re-run changes nothing", async () => {
@@ -191,17 +186,18 @@ describe("planPool: an account or group taskbox didn't make is left alone", () =
 
 describe("the deny lists", () => {
   const d = { chown: () => {}, rootUid: ME };
-  test("a line is added at the end, with a newline the file lacked", () => {
+  test("a line is added at the end, a missing file is made, and a name that only starts the same is no listing", () => {
     const s = setup(box());
-    writeFileSync(s.p.cronDeny, "guest");
+    writeFileSync(s.p.cronDeny, `guest\n${POOL_USER}0`);
     expect(denyIn(d, s.p.cronDeny, POOL_USER)).toBeUndefined();
-    expect(readFileSync(s.p.cronDeny, "utf8")).toBe(`guest\n${POOL_USER}\n`);
-  });
-  test("a missing file is made", () => {
-    const s = setup(box());
+    expect(readFileSync(s.p.cronDeny, "utf8")).toBe(`guest\n${POOL_USER}0\n${POOL_USER}\n`);
     rmSync(s.p.atDeny);
     expect(denyIn(d, s.p.atDeny, POOL_USER)).toBeUndefined();
     expect(readFileSync(s.p.atDeny, "utf8")).toBe(`${POOL_USER}\n`);
+    // Remove takes out only the user's own line, and again is no change.
+    expect(undenyIn(d, s.p.cronDeny, POOL_USER)).toBeUndefined();
+    expect(readFileSync(s.p.cronDeny, "utf8")).toBe(`guest\n${POOL_USER}0\n`);
+    expect(undenyIn(d, s.p.cronDeny, POOL_USER)).toBeUndefined();
   });
   test("a link at the file is never followed", () => {
     const s = setup(box());
@@ -219,12 +215,6 @@ describe("the deny lists", () => {
     expect(listsUser(s.p.cronDeny, "guest", ME)).toBeUndefined();
     expect(readFileSync(s.p.cronDeny, "utf8")).toBe("guest\n");
     expect(denyIn({ ...d, rootUid: ME + 1 }, s.p.atDeny, POOL_USER)).toMatch(/isn't root's plain file/);
-  });
-  test("a name that only starts the same is no listing", () => {
-    const s = setup(box());
-    writeFileSync(s.p.cronDeny, `${POOL_USER}0\n`);
-    expect(denyIn(d, s.p.cronDeny, POOL_USER)).toBeUndefined();
-    expect(readFileSync(s.p.cronDeny, "utf8")).toBe(`${POOL_USER}0\n${POOL_USER}\n`);
   });
   test("remove's rewrite: a crash between opening the new file and writing it leaves every line", () => {
     const s = setup(box());
@@ -246,27 +236,18 @@ describe("the deny lists", () => {
     const st = lstatSync(s.p.cronDeny);
     expect([st.isFile(), st.mode & 0o777, st.nlink]).toEqual([true, 0o644, 1]);
   });
-  test("remove takes out only the user's own line", () => {
-    const s = setup(box());
-    writeFileSync(s.p.cronDeny, `guest\n${POOL_USER}\n${POOL_USER}0\n`);
-    expect(undenyIn(d, s.p.cronDeny, POOL_USER)).toBeUndefined();
-    expect(readFileSync(s.p.cronDeny, "utf8")).toBe(`guest\n${POOL_USER}0\n`);
-    expect(undenyIn(d, s.p.cronDeny, POOL_USER)).toBeUndefined();
-  });
 });
 
 describe("taskbox check's Workspace account row", () => {
   // The fake chown does nothing, so the home's owner is the test's user: the pool's ID stands in for it.
   const asPool = (path: string) => Object.assign(lstatSync(path), { uid: 471 });
   const problem = (s: ReturnType<typeof setup>) => poolProblem(s.sys, readPoolRecord(s.p.poolRecord, ME), s.p, POOL_USER, POOL_USER, GATE_SHELL, true, ME, asPool);
-  test("as the install leaves it: no problem", async () => {
+  test("as the install leaves it: no problem; a cron.allow that doesn't name it is none either; a home owned by another user fails", async () => {
     const s = setup(box());
     await place(s);
     expect(await problem(s)).toBeUndefined();
-  });
-  test("a home owned by another user fails", async () => {
-    const s = setup(box());
-    await place(s);
+    writeFileSync(s.p.cronAllow, "someone\n");
+    expect(await problem(s)).toBeUndefined();
     expect(await poolProblem(s.sys, poolRec(s), s.p, POOL_USER, POOL_USER, GATE_SHELL, true, ME)).toMatch(/isn't taskbox-ws1's own folder at mode 700/);
   });
   const faults: [string, (dir: Dir, s: ReturnType<typeof setup>) => void, RegExp][] = [
@@ -300,12 +281,6 @@ describe("taskbox check's Workspace account row", () => {
       expect(await problem(s)).toMatch(line);
     });
   }
-  test("a cron.allow that doesn't name it is no problem: cron refuses it anyway", async () => {
-    const s = setup(box());
-    await place(s);
-    writeFileSync(s.p.cronAllow, "someone\n");
-    expect(await problem(s)).toBeUndefined();
-  });
 });
 
 describe("remove and the pool account", () => {
@@ -429,16 +404,6 @@ describe("the approver pin", () => {
   });
 });
 
-describe("the gate", () => {
-  test("run as an account that isn't a pool account, it prints one line and exits, opening nothing", () => {
-    const r = Bun.spawnSync([process.execPath, "--no-install", "--no-env-file", join(import.meta.dir, "../src/gate.ts"), "-c", "id"], { env: {}, cwd: "/" });
-    expect(r.exitCode).toBe(1);
-    expect(r.stdout.toString().split("\n").length).toBe(2);
-    expect(r.stderr.toString()).toBe("");
-  });
-  // The planted .bunfig.toml, .env and BUN_OPTIONS runs are in gate.test.ts, with the real gate.
-});
-
 describe("taskbox check's Approver key and Workspace account rows", () => {
   const KEY = keyOf(5);
   const OTHER = keyOf(6);
@@ -449,12 +414,11 @@ describe("taskbox check's Approver key and Workspace account rows", () => {
     else if (pin) writePin({ chown: () => {}, rootUid: ME }, s.p.approverPin, pin);
     return { sys: s.sys, cfg: { accounts: { service: "taskbox", agent: "taskbox-agent", people: [] }, ...(approverKey ? { approverKey } : {}) }, paths: s.p, uid: 501, serviceUid: 502, rootUid: ME } as unknown as CheckContext;
   };
-  test("no key: both skip", async () => {
+  test("no key: both skip; the pinned key: OK, with its fingerprint; the pool account missing fails", async () => {
     expect((await approverRow(ctx(undefined))).status).toBe("SKIP");
     expect((await poolRow(ctx(undefined))).status).toBe("SKIP");
-  });
-  test("the pinned key: OK, with its fingerprint", async () => {
     expect(await approverRow(ctx(KEY, { key: KEY, gen: 3, cleared: [] }))).toEqual({ status: "OK", detail: `${fingerprint(KEY)}, pinned at the box` });
+    expect((await poolRow(ctx(KEY))).status).toBe("FAIL");
   });
   for (const [what, pin, line] of [
     ["not pinned yet", undefined, /hasn't pinned it yet/],
@@ -468,10 +432,6 @@ describe("taskbox check's Approver key and Workspace account rows", () => {
       expect(r.detail).toMatch(line);
     });
   }
-  test("the pool account missing fails", async () => {
-    const r = await poolRow(ctx(KEY));
-    expect(r.status).toBe("FAIL");
-  });
 });
 
 // Every decision about trust in the approver key goes through approverPlan or trustedKey: a line in

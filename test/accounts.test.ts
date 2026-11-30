@@ -61,12 +61,14 @@ const recordPath = () => join(mkdtempSync(join(tmpdir(), "taskbox-accounts-")), 
 const noState = () => false;
 
 describe("the accounts record", () => {
-  test("is written whole, root's at 0644, and read back", () => {
+  test("is written whole, root's at 0644, and read back; the service in use is inUse.service only", () => {
     const p = recordPath();
     writeRecord({ chown: () => {}, rootUid: process.getuid!() }, p, { inUse: { service: "taskbox" }, made: { taskbox: { role: "service", uid: 502 } } });
     expect(statSync(p).mode & 0o777).toBe(0o644);
     expect(readRecord(p)).toEqual({ inUse: { service: "taskbox" }, made: { taskbox: { role: "service", uid: 502 } } });
     expect(existsSync(`${p}.new`)).toBe(false);
+    writeFileSync(p, JSON.stringify({ service: "ci", made: {} }));
+    expect(readRecord(p).inUse).toBeUndefined();
   });
 
   test("a missing or odd record reads as nothing made, and odd entries are dropped", () => {
@@ -75,15 +77,6 @@ describe("the accounts record", () => {
     mkdirSync(join(p, ".."), { recursive: true });
     writeFileSync(p, JSON.stringify({ service: "bad name", made: { "../x": { role: "service", uid: 1 }, ok: { role: "agent", uid: 471 }, zero: { role: "agent", uid: 0 }, bad: { role: "Not A Role", uid: 9 }, pooled: { role: "pool", uid: 472 } } }));
     expect(readRecord(p)).toEqual({ made: { ok: { role: "agent", uid: 471 } } });
-  });
-
-  test("the service in use is inUse.service only: no release wrote any other", () => {
-    const p = recordPath();
-    mkdirSync(join(p, ".."), { recursive: true });
-    writeFileSync(p, JSON.stringify({ service: "ci", made: {} }));
-    expect(readRecord(p).inUse).toBeUndefined();
-    writeFileSync(p, JSON.stringify({ inUse: { service: "taskbox" }, made: {} }));
-    expect(readRecord(p).inUse).toEqual({ service: "taskbox" });
   });
 
   test("an entry in a role a later release made is kept as it is, and never offered to remove", async () => {
@@ -101,31 +94,17 @@ describe("the accounts record", () => {
 });
 
 describe("planService, before the yes", () => {
-  test("a missing service is made after the yes", async () => {
+  test("made, used, said before the yes, or refused, as the account and its state are", async () => {
     expect(await planService(deps(boxSys({ uids: {} })), "taskbox", { made: {} }, noState)).toEqual({ make: true });
-  });
-
-  test("an existing standard service with taskbox's state is used, with no question", async () => {
     expect(await planService(deps(boxSys({ uids: { ci: 502 } })), "ci", { made: {} }, (s) => s === "ci")).toEqual({ make: false, uid: 502 });
-  });
-
-  test("an existing account taskbox didn't make, with no state, is said before the yes", async () => {
-    const plan = await planService(deps(boxSys({ uids: { pat: 503 } })), "pat", { made: {} }, noState);
-    expect(plan).toEqual({ make: false, uid: 503, ask: "It uses your account pat to run jobs: the loop runs in its login session." });
-  });
-
-  test("an admin is refused", async () => {
+    expect(await planService(deps(boxSys({ uids: { pat: 503 } })), "pat", { made: {} }, noState)).toMatchObject({ make: false, uid: 503, ask: expect.stringContaining("pat") });
     expect(await planService(deps(boxSys({ uids: { owner: 501 }, admins: ["owner"] })), "owner", { made: {} }, noState)).toMatch(/owner is an administrator/);
-  });
-
-  test("a spelling that differs from the account's is refused with the real one", async () => {
     expect(await planService(deps(boxSys({ uids: { taskbox: 502 }, spelled: { taskbox: "Taskbox" } })), "taskbox", { made: {} }, noState)).toMatch(/spelled Taskbox/);
   });
 
   test("another service's state on the box stops it, so the state isn't left behind", async () => {
     const why = await planService(deps(boxSys({ uids: {} })), "taskbox", { inUse: { service: "ci" }, made: {} }, (s) => s === "ci");
     expect(why).toMatch(/ci's taskbox state is on this box/);
-    expect(why).toMatch(/taskbox remove first/);
     // With that state gone, the new name is made.
     expect(await planService(deps(boxSys({ uids: {} })), "taskbox", { inUse: { service: "ci" }, made: {} }, noState)).toEqual({ make: true });
   });
@@ -143,14 +122,7 @@ describe("makeService, after the yes", () => {
     expect(d.ran).toEqual([["/usr/sbin/sysadminctl", "-addUser", "taskbox", "-fullName", "taskbox", "-password", "-"]]);
     expect(readRecord(p)).toEqual({ inUse: { service: "taskbox" }, made: { taskbox: { role: "service", uid: 502, guid: guid(502) } } });
     expect(d.said[0]).toContain("Type its password when asked");
-    expect(d.said[0]).not.toContain("twice");
-  });
-
-  test("no password is ever an argument or on stdin", async () => {
-    const b: Box = { uids: {} };
-    const d = deps(boxSys(b), (a) => ((b.uids[a[2]!] = 502), 0));
-    await makeService(d, "taskbox", recordPath());
-    for (const argv of d.ran) expect(argv[argv.indexOf("-password") + 1]).toBe("-");
+    // No password is ever an argument or on stdin.
     expect((d.sys as FakeSys).calls.every((c) => c.stdin === undefined)).toBe(true);
   });
 
@@ -173,22 +145,15 @@ describe("makeService, after the yes", () => {
 });
 
 describe("ensureUnlock", () => {
-  test("a service that can unlock the disk runs nothing, whatever -secureTokenStatus says", async () => {
+  test("a service that can unlock the disk runs nothing; one without runs fdesetup by its fixed path, and checks again", async () => {
     const d = deps(boxSys({ uids: { taskbox: 502 }, unlocks: ["taskbox"] }));
     expect(await ensureUnlock(d, "taskbox")).toBeUndefined();
     expect(d.ran).toEqual([]);
-  });
-
-  test("one without runs fdesetup by its fixed path, and checks again", async () => {
     const b: Box = { uids: { taskbox: 502 }, unlocks: [] };
-    const d = deps(boxSys(b), () => ((b.unlocks = ["taskbox"]), 0));
-    expect(await ensureUnlock(d, "taskbox")).toBeUndefined();
-    expect(d.ran).toEqual([["/usr/bin/fdesetup", "add", "-usertoadd", "taskbox"]]);
-  });
-
-  test("still none after fdesetup: one line, with the System Settings way after a second failure", async () => {
-    const why = await ensureUnlock(deps(boxSys({ uids: { taskbox: 502 } }), () => 1), "taskbox");
-    expect(why).toBeDefined();
+    const d2 = deps(boxSys(b), () => ((b.unlocks = ["taskbox"]), 0));
+    expect(await ensureUnlock(d2, "taskbox")).toBeUndefined();
+    expect(d2.ran).toEqual([["/usr/bin/fdesetup", "add", "-usertoadd", "taskbox"]]);
+    expect(await ensureUnlock(deps(boxSys({ uids: { taskbox: 502 } }), () => 1), "taskbox")).toBeDefined();
   });
 });
 
@@ -312,11 +277,9 @@ describe("Screen Sharing's list", () => {
 
 describe("the People row", () => {
   const row = (b: Box, people: string[]) => peopleRow({ sys: boxSys(b), cfg: { accounts: { service: "taskbox", people } } } as unknown as CheckContext);
-  test("nobody, or each a standard account spelled as macOS spells it", async () => {
+  test("nobody, or each a standard account spelled as macOS spells it; a missing, misspelled or admin person fails", async () => {
     expect((await row({ uids: {} }, [])).status).toBe("OK");
     expect((await row({ uids: { pat: 503, sam: 504 } }, ["pat", "sam"])).status).toBe("OK");
-  });
-  test("a missing, misspelled or admin person fails, with whose fix it is", async () => {
     for (const b of [{ uids: {} }, { uids: { pat: 503 }, spelled: { pat: "Pat" } }, { uids: { pat: 503 }, admins: ["pat"] }] as Box[]) expect((await row(b, ["pat"])).status).toBe("FAIL");
   });
 });

@@ -1,5 +1,4 @@
-// taskbox/v3-clock-safe: the shipped reads that could end, remove or accept something on a wall clock
-// step are on the monotonic clock or the boot's own uuid now.
+// Reads that could end, remove or accept something on a wall clock step use the monotonic clock or the boot's uuid.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";

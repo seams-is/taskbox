@@ -1,5 +1,4 @@
-// The workspace fence's pure parts (src/workspace/fence.ts): the pf rules, pfctl's read of them,
-// the lo0 order, the box's own prefixes from ifconfig, and the process steps against a fake.
+// The workspace fence's pure parts (workspace/fence.ts): pf rules, lo0 order, the box's prefixes, process steps.
 import { describe, expect, test } from "bun:test";
 import { SHARING_PORTS } from "../src/checks.ts";
 import { ANCHOR, anchorRules } from "../src/guard.ts";

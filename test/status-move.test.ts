@@ -1,6 +1,4 @@
-// The rc.1 trial: v2.6.1's update placed v3 and its rollback watcher, and the admin typed taskbox
-// status before the move's step 1 had run. v2.6.1's taskbox.json is in the kept install, which only
-// root can read, and v3 has none. status, as the admin, still shows the box and the move.
+// status as the admin before the move's step 1 ran: v3 has no taskbox.json and still shows the box.
 import { UPDATE_OR_BUG } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

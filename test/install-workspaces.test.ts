@@ -1,7 +1,4 @@
-// The install and workspaces: the yes screen names any change to the approver key on its own line,
-// with its fingerprint; a new key after one an earlier install pinned needs the old key's signed
-// statement; and after the yes the install pins the key and makes the pool account before anything
-// else is installed.
+// The install's approver key: named before the yes, a change needs the old key's signed statement, pinned before anything else.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

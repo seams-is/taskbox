@@ -1,5 +1,4 @@
-// How the controller runs ssh and the Tailscale CLI, with real processes: fake executables in a temp
-// folder stand in for both. Nothing real is reached.
+// How the controller runs ssh and the Tailscale CLI, with fake executables as real processes.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

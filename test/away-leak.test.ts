@@ -1,5 +1,5 @@
-// v2.5.0 away-ready: job VMs left behind while the loop runs
-// are deleted on idle passes; a VM a slot or the proof records, one seen once only and an image never are.
+// Job VMs left behind are deleted on idle passes; a VM a slot or the proof records, one seen once
+// only and an image never are.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { jobOfVm } from "../src/jobs.ts";

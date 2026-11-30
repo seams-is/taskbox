@@ -1,5 +1,4 @@
-// Plain taskbox commands: the re-run through sudo, the install links, the command on every user's
-// PATH, and taskbox unlock.
+// Plain commands: the sudo re-run, the install links, the command on PATH, and unlock.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

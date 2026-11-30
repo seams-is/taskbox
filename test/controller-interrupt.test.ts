@@ -1,5 +1,4 @@
-// Ctrl-C on the controller (controller/main.ts interrupted): the bare screen quits with 0; a command
-// that watches the box stops watching only, and names how to watch again and how to cancel.
+// Ctrl-C on the controller: the bare screen exits 0; a watching command stops watching only.
 import { describe, expect, test } from "bun:test";
 import { interrupted } from "../src/controller/main.ts";
 

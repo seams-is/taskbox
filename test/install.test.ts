@@ -1,6 +1,4 @@
-// The first install, from a signed release and the settings repo's taskbox.json (src/install.ts):
-// what it verifies before anything is unpacked, what it says before the yes, and what an install run
-// to the end leaves on the box. No GitHub App and no token take part.
+// The first install from a signed release: what it verifies before unpacking, and what it leaves.
 import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -112,7 +110,6 @@ describe("the release is verified before anything is unpacked", () => {
     expect(said.some((l) => l.startsWith("This installs"))).toBe(false);
   });
 
-  // test.serial: more than 50 ms of work alone (test/setup.ts).
   test.serial("a tool that does not match its pin stops before anything is installed", async () => {
     const { d, root } = box("yes", { stage: [CFG, (v) => (v.bun.sha256 = "0".repeat(64))] });
     expect(await outcome(d)).toMatch(/does not match its pin/);

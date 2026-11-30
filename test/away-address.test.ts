@@ -1,5 +1,4 @@
-// v2.5.0 away-ready: two public-address sources, asked at
-// once; every distinct address they return is blocked for every VM.
+// Two public-address sources, asked at once; every distinct address they return is blocked for every VM.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { ADDRESS_SOURCES, publicAddresses } from "../src/checks.ts";

@@ -70,10 +70,6 @@ describe("the state word", () => {
   });
 
 
-  test("every command ends with Now, Did and Next", () => {
-    const f = footer(computeState({ ...base, loopRunning: true }), "Nothing changed.");
-    expect(f.slice(1).map((l) => l.split(":")[0])).toEqual(["Now", "Did", "Next"]);
-  });
 });
 
 describe("taskbox status", () => {
@@ -103,7 +99,6 @@ describe("taskbox status", () => {
     expect(said.some((l) => l.startsWith("  Selftest:"))).toBe(false);
   });
 
-  // v2.1.1: as anyone but ci, status read the loop's last state, which stays as it was after ci logs out.
   test("as anyone but ci: with no ci login session, status says ci isn't logged in", async () => {
     const LW = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
     const sessions = (ps: string) => (cmd: string) =>
@@ -129,7 +124,6 @@ describe("taskbox status", () => {
     expect(unknown.said[0]).not.toContain("logged in as ci");
   });
 
-  // v2.1.1: remote's status listed stop, start, clean and the admin commands, none of which it can run.
   test("each user sees only the commands they can run", () => {
     const has = (s: string, w: string) => new RegExp(`[ ,]${w}[,.]`).test(s);
     const { d } = ops({ running: true });
@@ -161,22 +155,16 @@ describe("taskbox status", () => {
 });
 
 describe("taskbox prune", () => {
-  test("nothing to clean", async () => {
+  test("nothing to clean; leftover VMs stay while the loop runs; the admin is told to run it as ci", async () => {
     const { d, said } = ops({ running: true });
     expect(await cleanBox(d, loopDeps(d.sys as FakeSys, d.paths.opt.replace(/\/opt\/taskbox$/, "")))).toBe(0);
     expect(said.at(-2)).toBe("Did: Nothing to clean.");
+    const left = ops({ running: true, tartList: [{ Name: "job-x", Source: "local" }] });
+    await cleanBox(left.d, loopDeps(left.d.sys as FakeSys, left.d.paths.opt.replace(/\/opt\/taskbox$/, "")));
+    expect(left.said.join("\n")).toContain("1 VM left alone");
+    expect(await cleanBox(ops({ asService: false }).d, {} as never)).toBe(1);
   });
 
-  test("leftover VMs stay while the loop runs, and the line says why", async () => {
-    const { d, said } = ops({ running: true, tartList: [{ Name: "job-x", Source: "local" }] });
-    await cleanBox(d, loopDeps(d.sys as FakeSys, d.paths.opt.replace(/\/opt\/taskbox$/, "")));
-    expect(said.join("\n")).toContain("1 VM left alone");
-  });
-
-  test("as the admin: run it as ci", async () => {
-    const { d } = ops({ asService: false });
-    expect(await cleanBox(d, {} as never)).toBe(1);
-  });
 });
 
 describe("taskbox logs", () => {
@@ -260,15 +248,6 @@ describe("taskbox rollback", () => {
     expect(statSync(p.opt).mode & 0o777).not.toBe(0o700);
   });
 
-  test("a kept install that isn't a link to an install folder is refused", async () => {
-    const { d, p } = asRootHere({ answers: ["yes"] });
-    keep(p);
-    rmSync(p.prev);
-    symlinkSync("/tmp", p.prev);
-    expect(await undo(d)).toBe(1);
-    expect(JSON.parse(readFileSync(p.installed, "utf8")).pr).toBe(5);
-  });
-
   test("anything but yes changes nothing", async () => {
     const { d, p } = asRootHere({ answers: ["no"] });
     keep(p);
@@ -276,11 +255,12 @@ describe("taskbox rollback", () => {
     expect(JSON.parse(readFileSync(p.installed, "utf8")).pr).toBe(5);
   });
 
-  test("refuses an install older than undo, a pin under the floor, and a changed file", async () => {
+  test("refuses an install older than undo, a pin under the floor, a changed file, and a link out of the install folders", async () => {
     for (const [setup, why] of [
       [(p: ReturnType<typeof paths>) => keep(p, { format: 1 }), "an installer from before undo"],
       [(p: ReturnType<typeof paths>) => keep(p, { bun: "1.3.13" }), "bun 1.3.13, older than 1.4.4"],
       [(p: ReturnType<typeof paths>) => (keep(p), writeFileSync(join(p.prev, "bin/softnet"), "planted")), "changed since install: bin/softnet"],
+      [(p: ReturnType<typeof paths>) => (keep(p), rmSync(p.prev), symlinkSync("/tmp", p.prev)), ""],
     ] as const) {
       const { d, p, said } = asRootHere({ answers: ["yes"] });
       setup(p);

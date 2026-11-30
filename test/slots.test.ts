@@ -71,6 +71,8 @@ describe("room for one more VM", () => {
     expect(diskNeed(d.checks).needGB).toBe(60);
     expect(diskNeed({ ...d.checks, vmsRunning: 1 }).needGB).toBe(120);
     expect(diskNeed({ ...d.checks, vmsRunning: 2 }).needGB).toBe(180);
+    // A download under way counts too.
+    expect(diskNeed({ ...d.checks, vmsRunning: 1, downloadGB: 12 }).needGB).toBe(132);
   });
 
   test("memory: free memory for the VM, and with others running, every VM's size and the box's share within its whole memory", () => {
@@ -159,15 +161,11 @@ describe("the screens", () => {
     return d.paths.loopState;
   }
 
-  test("watch shows a line per slot", () => {
+  test("watch shows a line per slot, and the state names every running job", () => {
     const file = twoJobs();
     const out = screen({ pullFile: "/none", loopFile: file, now: M });
     expect(out.filter((l) => l.startsWith("VM 1:")).join()).toContain("check");
     expect(out.filter((l) => l.startsWith("VM 2:")).join()).toContain("lint");
-    expect(out.some((l) => l.startsWith("VM: "))).toBe(false);
-  });
-
-  test("the state names every running job", () => {
     const s = computeState({ now: M, loopRunning: true, loop: readLoopState(twoJobs()) });
     expect(s.word).toBe("Running");
     expect(s.detail).toContain("2 jobs");
@@ -535,11 +533,6 @@ describe("the start gate and the other slot", () => {
     expect(sys.tartCalls().some((c) => c.startsWith("clone"))).toBe(false);
   });
 
-  test("a download under way counts in the other slot's disk floor", () => {
-    const d = loopDeps(new FakeSys(), tempRoot());
-    writeFileSync(d.paths.pull, JSON.stringify({ image: "x", ref: CFG.image, state: "ready", startedAt: 1, updatedAt: 1, failures: 0 }));
-    expect(diskNeed({ ...d.checks, vmsRunning: 1, downloadGB: 12 }).needGB).toBe(132);
-  });
 });
 
 describe("a kind's time with no VM", () => {

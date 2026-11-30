@@ -174,33 +174,16 @@ describe("what watch shows when stopped", () => {
 
 describe("what status says while a drain runs", () => {
   const now = Date.parse("2026-11-20T14:00:00Z");
-  test("Running names the job and says no new job starts once it finishes", async () => {
+  test("Running names the job, Waiting says no new job starts, a download the drain stopped waits for resume; no drain, no change", async () => {
     const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now - 60_000, drainingSince: now - 120_000 } });
-    expect(s.word).toBe("Running");
-    expect(s.detail).toContain("app/test");
-    expect(s.detail).toContain("draining since ");
-
-  });
-
-  test("Waiting says no new job starts, never that it carries on by itself", async () => {
-    const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, loop: { slot: "waiting", waitingFor: "taskbox drain: running jobs finish, and no new one starts", drainingSince: now - 120_000 } });
-    expect(s.word).toBe("Waiting");
-    expect(s.detail).toContain("no new job starts");
-    expect(s.next).not.toContain("carries on by itself");
-  });
-
-  test("a download the drain stopped reads Waiting, and starts again after resume", async () => {
-    const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, pull: { state: "failed", image: "x", percent: 40, at: now, error: "a drain began" } as never, loop: { slot: "waiting", drainingSince: now - 60_000 } });
-    expect(s.word).toBe("Waiting");
-    expect(s.detail).toContain("taskbox resume");
-  });
-
-  test("no drain, no change", async () => {
-    const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now } });
-    expect(s.detail).not.toContain("draining");
+    const run = computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now - 60_000, drainingSince: now - 120_000 } });
+    expect([run.word, run.detail]).toEqual(["Running", expect.stringContaining("app/test")]);
+    expect(run.detail).toContain("draining since ");
+    const wait = computeState({ now, loopRunning: true, loop: { slot: "waiting", waitingFor: "taskbox drain: running jobs finish, and no new one starts", drainingSince: now - 120_000 } });
+    expect([wait.word, wait.detail]).toEqual(["Waiting", expect.stringContaining("no new job starts")]);
+    expect(wait.next).not.toContain("carries on by itself");
+    const pull = computeState({ now, loopRunning: true, pull: { state: "failed", image: "x", percent: 40, at: now, error: "a drain began" } as never, loop: { slot: "waiting", drainingSince: now - 60_000 } });
+    expect([pull.word, pull.detail]).toEqual(["Waiting", expect.stringContaining("taskbox resume")]);
+    expect(computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now } }).detail).not.toContain("draining");
   });
 });

@@ -1,5 +1,4 @@
-// taskbox mcp: the hand-written stdio MCP server, against the fake controller and a v3 box answered by
-// the box's own code.
+// taskbox mcp against the fake controller and a v3 box answered by the box's own code.
 import { describe, expect, test } from "bun:test";
 import { writeConfig } from "../src/controller/home.ts";
 import { fields, handle, LABEL, MAX_CALLS, serve, TOOLS, wrap } from "../src/controller/mcp.ts";

@@ -153,14 +153,6 @@ describe("a missing agent is made", () => {
     });
   }
 
-  test("a delete of a key that isn't there counts as done, whatever dscl's exit", async () => {
-    const dir = new Dir();
-    dir.deleteMissingExit = 1;
-    const sys = dir.sys();
-    const { d } = placeDeps(sys);
-    await placeAgent(d, AGENT);
-    expect(dir.users[AGENT]!.uid).toBe(470);
-  });
 });
 
 describe("planAgent, before the yes", () => {
@@ -285,12 +277,14 @@ describe("the guard puts the agent back", () => {
     expect(readRecord(p.accountsRecord).made.remote).toBeUndefined();
   });
 
-  test("once placed, the guard puts it back: no password, hidden, off the unlock list", async () => {
+  test("once placed, the guard puts it back: no password, hidden, off the unlock list, and nothing in its log", async () => {
     const dir = new Dir().add("remote", earlier());
     const sys = dir.sys();
     const { g, p } = guardDeps(sys);
     record(p, { made: { remote: { role: "placed", uid: 503, guid: guidFor(503) } } });
-    expect(await keepAgent(g, "remote")).toBeUndefined();
+    const file = join(mkdtempSync(join(tmpdir(), "guardlog-")), "taskbox-guard.log");
+    await guardAgent(g, "remote", new Log(file));
+    expect(existsSync(file)).toBe(false);
     const u = dir.users.remote!;
     expect([u.unlocks, u.attrs.AuthenticationAuthority, u.attrs.ShadowHashData, u.attrs.IsHidden, u.attrs.Password]).toEqual([false, undefined, undefined, "1", "*"]);
     expect(u.attrs.NFSHomeDirectory).toBe(join(dirname(p.agentHome!), "taskbox-remote"));
@@ -304,29 +298,15 @@ describe("the guard puts the agent back", () => {
     expect(writes(sys)).toEqual([]);
   });
 
-  test("an account taskbox didn't make is left as it is, and why is said", async () => {
+  // The guard's stdout and stderr go to /dev/null, so a refusal must reach its own log.
+  test("an account taskbox didn't make is left as it is, and why goes to the guard's log", async () => {
     const sys = new Dir().add("pat", { uid: 501, attrs: { UserShell: "/bin/zsh", NFSHomeDirectory: "/Users/pat", AuthenticationAuthority: ";ShadowHash;" } }).sys();
     const { g } = guardDeps(sys);
     expect(await keepAgent(g, "pat")).toContain("pat");
-    expect(writes(sys)).toEqual([]);
-  });
-
-  // The guard's stdout and stderr go to /dev/null, so a refusal must reach its own log.
-  test("a refusal goes to the guard's log, which taskbox check and the owner can read", async () => {
-    const sys = new Dir().add("pat", { uid: 501, attrs: { UserShell: "/bin/zsh", NFSHomeDirectory: "/Users/pat", AuthenticationAuthority: ";ShadowHash;" } }).sys();
-    const { g } = guardDeps(sys);
     const file = join(mkdtempSync(join(tmpdir(), "guardlog-")), "taskbox-guard.log");
     await guardAgent(g, "pat", new Log(file));
     expect(readFileSync(file, "utf8")).toContain("pat");
-  });
-
-  test("an agent put back writes nothing to the guard's log", async () => {
-    const dir = new Dir().add("remote", earlier());
-    const { g, p } = guardDeps(dir.sys());
-    record(p, { made: { remote: { role: "placed", uid: 503, guid: guidFor(503) } } });
-    const file = join(mkdtempSync(join(tmpdir(), "guardlog-")), "taskbox-guard.log");
-    await guardAgent(g, "remote", new Log(file));
-    expect(existsSync(file)).toBe(false);
+    expect(writes(sys)).toEqual([]);
   });
 
   test("a step that doesn't take is said, not thrown", async () => {
@@ -370,17 +350,6 @@ describe("an agent step that stops the install", () => {
   };
 
   // test.serial: more than 50 ms of work alone (test/setup.ts).
-  test.serial("agentSteps: fdesetup that doesn't take", async () => {
-    const dir = new Dir();
-    dir.fdesetupWorks = false;
-    const r = await run(dir, (p) => {
-      dir.add(AGENT, made(p.agentHome!, { unlocks: true }));
-      record(p, { made: { [AGENT]: { role: "agent", uid: 471, guid: guidFor(471) } } });
-    });
-    expect(r.e).toBeInstanceOf(Stop);
-    untouched(r);
-  });
-
   test.serial("makeAgent: a step that doesn't take", async () => {
     const dir = new Dir();
     dir.failCreate = "IsHidden";

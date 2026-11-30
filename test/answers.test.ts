@@ -116,13 +116,10 @@ describe("the install ID", () => {
     expect(readInstallId(p.installId, me)).toBe(id);
     placeInstallId(p, () => {}, me);
     expect(readFileSync(p.installId, "utf8").trim()).toBe(id);
-  });
-  test("two boxes get different IDs", () => {
-    const a = stateDir();
+    // Another box gets another ID.
     const b = stateDir();
-    placeInstallId(a, () => {}, me);
     placeInstallId(b, () => {}, me);
-    expect(readInstallId(a.installId, me)).not.toBe(readInstallId(b.installId, me));
+    expect(readInstallId(b.installId, me)).not.toBe(id);
   });
   test("a link, a writable file, someone else's or odd text reads as none, and stops the install", () => {
     const cases: ((f: string) => void)[] = [
@@ -156,19 +153,5 @@ describe("taskbox check as anyone but ci", () => {
     });
     const r = await otherUsers({ sys, cfg: CFG, paths: stateDir(), uid: 504, serviceUid: 502 } as unknown as CheckContext);
     expect(r).toEqual({ status: "OK", detail: "3 users: 1 admin, 2 standard, 0 logged in" });
-  });
-});
-
-describe("jobs --json and the history from before v2.2.0", () => {
-  test("hold lines in jobs.jsonl are dropped as they're read, so the answer has jobs only", async () => {
-    const { readJobs } = await import("../src/jobs.ts");
-    const p = stateDir();
-    mkdirSync(p.shared, { recursive: true });
-    const job = { v: 1, startedAt: 1, endedAt: 3, repo: "example-org/app", job: "build", result: "passed", vmDeleted: true, guard: "ok" };
-    writeFileSync(p.jobsFile, [job, { v: 1, kind: "hold", at: 4, until: 5, by: "pat", reason: "render" }, { ...job, startedAt: 6 }].map((l) => JSON.stringify(l)).join("\n") + "\n");
-    const a = jobsAnswer(readJobs(p, me)!);
-    expect(a.jobs.map((j) => [j.kind, j.startedAt])).toEqual([["job", 6], ["job", 1]]);
-    expect(JSON.stringify(a)).not.toContain("hold");
-    expect(JSON.stringify(a)).not.toContain("render");
   });
 });

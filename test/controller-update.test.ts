@@ -1,5 +1,4 @@
-// The controller's install and taskbox update, against a fake GitHub and a fake
-// verifyRelease. The tarballs are built here in the export's own form. Nothing real is downloaded.
+// The controller's install and update, against a fake GitHub and a fake verifyRelease.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

@@ -1,6 +1,4 @@
-// The box's update env (update/box.ts) on a temp root, with the real tar: the stage checks the
-// tree and the release keys, the install keeps the running install's tools beside the new tree, the
-// swap moves both links, and prune keeps the newest three installs.
+// The box's update env on a temp root with the real tar: stage, install, swap, prune.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

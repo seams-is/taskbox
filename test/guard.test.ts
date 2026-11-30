@@ -1,5 +1,3 @@
-// The guard and remote admin: pf keeps Screen Sharing to Tailscale, VMs reach
-// the box only for DNS, and the sharing row allows Screen Sharing only behind a live guard.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,7 +14,6 @@ const listen = (local: string) => `${HEAD}tcp46      0      0  ${local}         
 
 const BOOT = 1_799_990_000;
 
-// A pf that behaves: rules load, read back as pfctl prints them, and pf is on.
 function pf(sys: FakeSys, o: { main?: string; load?: number; shown?: string; enabled?: boolean } = {}) {
   let enabled = o.enabled ?? true;
   sys.responders.push((cmd, args) => {
@@ -34,7 +31,6 @@ function pf(sys: FakeSys, o: { main?: string; load?: number; shown?: string; ena
     if (args[0] === "-k") return { code: 0, stdout: "", stderr: "killed 1 states from 1 sources and 0 destinations\n" };
     return undefined;
   });
-  // The rest of a guard pass on a box with Tailscale not up yet: the boot time and no utun.
   sys.fallbacks.push((cmd, args) => {
     if (cmd === "/usr/sbin/sysctl" && args.join(" ") === "-n kern.boottime") return { code: 0, stdout: `{ sec = ${BOOT}, usec = 0 } Mon Jan 15 08:00:00 2027\n`, stderr: "" };
     if (cmd === "/sbin/ifconfig" && args[0]?.startsWith("utun")) return { code: 1, stdout: "", stderr: `ifconfig: interface ${args[0]} does not exist\n` };
@@ -43,13 +39,10 @@ function pf(sys: FakeSys, o: { main?: string; load?: number; shown?: string; ena
   quietBox(sys);
 }
 
-// The box's taskbox.json names pat for Screen Sharing; from v2.1.1 there is no default user.
 function ctx(root: string, netstat: string, cfg: Config = { ...CFG, accounts: { ...CFG.accounts, people: ["pat"] } }): CheckContext & { sys: FakeSys } {
   const sys = new FakeSys();
   sys.responders.push((cmd) => (cmd === "/usr/sbin/netstat" ? { code: 0, stdout: netstat, stderr: "" } : undefined));
-  // Nobody is an admin unless a test says so: dseditgroup answers 67 for a user outside the group.
   sys.responders.push((cmd) => (cmd === "/usr/sbin/dseditgroup" ? { code: 67, stdout: "", stderr: "" } : undefined));
-  // No Remote Management settings file, as on a box where nobody touched them.
   sys.responders.push((cmd) => (cmd === "/usr/bin/plutil" ? { code: 1, stdout: "", stderr: "file does not exist" } : undefined));
   quietBox(sys);
   return { sys, cfg, paths: paths(root, testBox()), uid: 0, serviceUid: undefined, rootUid: me };
@@ -121,13 +114,13 @@ describe("which Screen Sharing states stay after the rules were gone", () => {
 });
 
 describe("one guard pass", () => {
-  test("loads the rules from standard input, reads them back, and reports OK", async () => {
+  test("loads the rules from standard input, reads them back, turns pf on, and reports OK", async () => {
     const sys = new FakeSys();
-    pf(sys);
+    pf(sys, { enabled: false });
     const r = await guardOnce(sys, CFG);
-    expect(r.ok).toBe(true);
-    expect(r.tun).toBe("utun99");
+    expect(r).toMatchObject({ ok: true, tun: "utun99" });
     expect(sys.calls.find((c) => c.args.includes("-f"))?.stdin).toBe(anchorRules("utun99"));
+    expect(sys.calls.some((c) => c.cmd === PFCTL && c.args[0] === "-E")).toBe(true);
   });
 
   test("each time the rules were gone, at any uptime: Screen Sharing's states off Tailscale go, and the time is recorded", async () => {
@@ -146,7 +139,7 @@ describe("one guard pass", () => {
       });
       pf(sys);
     };
-    // The guard's first pass: the rules were never in place, so they didn't go missing, though the states still go.
+    // First pass: never in place, so not missing, though the states still go.
     const first = new FakeSys();
     gone(first);
     expect((await guardOnce(first, CFG)).missingAt).toBeUndefined();
@@ -183,7 +176,6 @@ describe("one guard pass", () => {
     expect(await guardOnce(badLoad, CFG, ok)).toMatchObject({ ok: false, missingAt: badLoad.now() });
     const restarted = at({ shown: "" });
     expect((await guardOnce(restarted, CFG, { ...ok, at: ok.at - 3600_000 })).missingAt).toBe(restarted.now());
-    // After a restart of the Mac, the first pass finds nothing: never in place this boot.
     expect((await guardOnce(at({ shown: "" }, "99999999-2222-3333-4444-555555555555"), CFG, ok)).missingAt).toBeUndefined();
   });
 
@@ -198,13 +190,6 @@ describe("one guard pass", () => {
     pf(sys);
     sys.responders.push((cmd) => (cmd === "/sbin/ifconfig" ? { code: 1, stdout: "", stderr: "does not exist" } : undefined));
     expect(await guardOnce(sys, CFG)).toMatchObject({ ok: true, tunUp: false });
-  });
-
-  test("turns pf on when it's off", async () => {
-    const sys = new FakeSys();
-    pf(sys, { enabled: false });
-    expect((await guardOnce(sys, CFG)).ok).toBe(true);
-    expect(sys.calls.some((c) => c.cmd === PFCTL && c.args[0] === "-E")).toBe(true);
   });
 
   test("fails when macOS's anchors aren't in pf's main rules, the rules don't load or read back, or pf won't turn on", async () => {
@@ -257,7 +242,6 @@ describe("Screen Sharing and the sharing row", () => {
       return v === undefined ? { code: 1, stdout: "", stderr: `No value at that key path: ${args[1]}` } : v === "ERR" ? { code: 1, stdout: "", stderr: "permission denied" } : { code: 0, stdout: v, stderr: "" };
     });
   };
-  // Each row: Screen Sharing on, behind a live guard, for pat, unless its setup says otherwise.
   const rows: [string, "OK" | "FAIL", (c: C) => void, C?][] = [
     ["for pat behind a live guard", "OK", () => {}],
     ["pat and the default admins' group", "OK", (c) => void c.sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/dscl" && args.includes("/Groups/com.apple.access_screensharing") ? { code: 0, stdout: "GroupMembership: pat\nNestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\n", stderr: "" } : undefined))],
@@ -310,7 +294,6 @@ describe("Screen Sharing and the sharing row", () => {
 });
 
 describe("the agent row", () => {
-  // A made agent: hidden, no AuthenticationAuthority, off the disk's unlock list, taskbox's shell and home.
   const agent = (o: { hidden?: string; authority?: boolean; unlocks?: boolean; admin?: boolean; shell?: string; home?: string } = {}) => {
     const d = ctx(tempRoot(), HEAD);
     mkdirSync(d.paths.agentHome!, { recursive: true });
@@ -323,7 +306,6 @@ describe("the agent row", () => {
       if (cmd !== "/usr/bin/dscl") return undefined;
       const key = args[3];
       if (key === "IsHidden") return out(`dsAttrTypeNative:IsHidden: ${o.hidden ?? "1"}\n`);
-      // A key the account doesn't have reads "No such key", with exit 0 (dscl-output.test.ts).
       if (key === "ShadowHashData") return out("No such key: ShadowHashData\n");
       if (key === "AuthenticationAuthority") return o.authority ? out("AuthenticationAuthority: ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>\n") : out("No such key: AuthenticationAuthority\n");
       if (key === "GeneratedUID") return out(`GeneratedUID: ${guid}\n`);
@@ -391,7 +373,6 @@ describe("a VM waiting for a job", () => {
     let on = false;
     sys.responders.unshift((cmd) => (cmd === "/usr/sbin/netstat" && on ? { code: 0, stdout: listen("*.5900"), stderr: "" } : undefined));
     const d = loopDeps(sys, tempRoot());
-    // The guard's record of starts is read as root's: the tester stands in for root.
     d.checks = { ...d.checks, rootUid: process.getuid!() };
     void sys.sleep(60_000).then(() => (on = true));
     expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
@@ -462,7 +443,6 @@ describe("sealing the guest", () => {
     expect(execs[0]).toBe("/usr/bin/sudo -n /bin/launchctl disable system/com.openssh.sshd");
     expect(execs[1]).toBe("/usr/bin/sudo -n /bin/launchctl bootout system/com.openssh.sshd");
     expect(execs[2]).toMatch(/^\/usr\/bin\/sudo -n \/usr\/bin\/dscl \. -passwd \/Users\/admin admin [A-Za-z0-9_-]{32}$/);
-    // Each VM gets its own password.
     const sys2 = new FakeSys();
     sys2.runVM("job-y");
     await sealGuest(loopDeps(sys2, tempRoot()), "job-y");
@@ -502,7 +482,6 @@ describe("a VM start and the guard", () => {
     expect(vmStartGuard(undefined, 100)).toEqual({ read: false, rulesWentMissing: false });
     expect(vmStartGuard({ ...r, at: 90 }, 100)).toEqual({ read: false, rulesWentMissing: false });
     expect(vmStartGuard({ ...r, at: 150 }, 100)).toEqual({ read: true, rulesWentMissing: false });
-    // A loss on record with no mono time is judged by the wall clock, once the start's mono reads.
     expect(vmStartGuard({ ...r, at: 150, missingAt: 50 }, 100, [], 1)).toEqual({ read: true, rulesWentMissing: false });
     // With the start's mono unread, any loss on record refuses.
     expect(vmStartGuard({ ...r, at: 150, missingAt: 50 }, 100)).toEqual({ read: true, rulesWentMissing: true });
@@ -513,7 +492,6 @@ describe("a VM start and the guard", () => {
     const sys = new FakeSys();
     const d = loopDeps(sys, tempRoot());
     d.checks.rootUid = me;
-    // The guard found its rules gone just after the VM started. Then the runner takes a job.
     sys.onSpawn = (p) => {
       if (p.args[0] === "run") {
         mkdirSync(dirname(d.paths.guardState), { recursive: true });
@@ -542,14 +520,12 @@ describe("the Tailscale row", () => {
     let prefs: Record<string, unknown> = { RunSSH: true, CorpDNS: false, RouteAll: false, ExitNodeID: "", ExitNodeIP: "", AdvertiseRoutes: null, RunWebClient: false, AppConnector: { Advertise: false } };
     let serve: unknown = {};
     c.sys.responders.unshift((cmd, args) => (cmd.endsWith("/tailscale") ? { code: 0, stdout: JSON.stringify(args.includes("serve") ? serve : args.includes("status") ? status : prefs), stderr: "" } : undefined));
-    // The app's own tailscaled plist is what the row compares the installed one with.
     const daemon = readFileSync(join(import.meta.dir, "../launchd/local.taskbox.tailscaled.plist"), "utf8");
     mkdirSync(join(c.paths.app, "launchd"), { recursive: true });
     writeFileSync(join(c.paths.app, "launchd/local.taskbox.tailscaled.plist"), daemon);
     mkdirSync(dirname(c.paths.tailscaledPlist), { recursive: true });
     const fails = async (fact: string) => expect(await tailscaleRow(c)).toMatchObject({ status: "FAIL", detail: expect.stringContaining(fact) });
     const passes = async () => expect((await tailscaleRow(c)).status).toBe("OK");
-    // The socket's folder missing; then the LaunchDaemon not taskbox's, or with file copying.
     await fails("taskbox-tailscale is missing");
     socketDirOk(c);
     tailnetPinned(c.paths);
@@ -566,7 +542,6 @@ describe("the Tailscale row", () => {
           : { code: 113, stdout: "Bad request.\n", stderr: "" }
         : undefined,
     );
-    // tailscaled's log: there, and readable by admins only.
     await fails("log isn't kept");
     mkdirSync(dirname(c.paths.tailscaledLog), { recursive: true });
     writeFileSync(c.paths.tailscaledLog, "", { mode: 0o644 });
@@ -574,7 +549,6 @@ describe("the Tailscale row", () => {
     await fails("every user can read");
     chmodSync(c.paths.tailscaledLog, 0o640);
     expect(await tailscaleRow(c)).toMatchObject({ status: "OK", detail: expect.stringContaining("tag:taskbox") });
-    // A box with its own tag wants that one.
     c.cfg = { ...c.cfg, tailnetTag: "tag:taskbox-studio" };
     await fails("isn't tagged tag:taskbox-studio");
     status = { BackendState: "Running", Self: { Tags: ["tag:taskbox-studio"] } };
@@ -610,7 +584,6 @@ describe("the Tailscale row", () => {
       serve = s;
       await fails("Serve or Funnel");
     }
-    // With nothing served, Tailscale prints null: nothing served, not unreadable.
     serve = null;
     await passes();
   });

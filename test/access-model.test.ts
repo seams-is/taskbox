@@ -1,6 +1,4 @@
-// The access model on a box: taskbox's own accounts, people made at the box, the agent named before,
-// free hidden IDs, the disk's unlock list read as unknown, the "Accounts" and "Tailnet policy" rows,
-// and the guard's line when the service account is gone. A fake directory stands for dscl.
+// The access model on a box, against a fake directory standing for dscl.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

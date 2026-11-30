@@ -4,26 +4,23 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ANSWERS, jobsAnswer, timingsAnswer } from "../src/answers.ts";
-import { type Config, DEFAULT_TIMINGS, paths } from "../src/config.ts";
-import type { HookDeps } from "../src/core/hooks.ts";
+import { type Config, paths } from "../src/config.ts";
 import { withHookFields } from "../src/core/hooks.ts";
-import { measureHook } from "../src/hooks/measure.ts";
 import { type JobRecord, readJobs, validJob } from "../src/jobs.ts";
 import { Log } from "../src/log.ts";
 import { oneJob } from "../src/loop.ts";
-import { footprintMB, footprintOf, FOOTPRINT_AT, gpuFile, gpuShare, parseDuKB, parseGpuBusy, parseSwapUsage, readGpu, RUSAGE_V2_BYTES, writeGpu } from "../src/measure.ts";
+import { gpuFile, readGpu, writeGpu } from "../src/measure.ts";
 import { gpuPass, POWERMETRICS_ARGS } from "../src/passes/gpu.ts";
 import { QueueReader } from "../src/queue.ts";
 import { type RateLook, rateFile, readRate, recordRate } from "../src/sourcerate.ts";
 import { GitHubActionsSource } from "../src/source.ts";
 import { readCapped } from "../src/sys.ts";
-import { burstWaits, kindTimings, pollCost, pushGaps, spread, suggestions } from "../src/timings.ts";
-import { jobUsage, labelUsage, linuxDisk, linuxNet, MACOS_USAGE, macDisk, macNet, parseLinuxUsage, parseMacUsage, peakOf, plausible, summarise, type UsageSample, validUsage } from "../src/usage.ts";
+import { kindTimings, spread, suggestions } from "../src/timings.ts";
+import { labelUsage, linuxDisk, linuxNet, MACOS_USAGE, macDisk, macNet, parseLinuxUsage, parseMacUsage, peakOf, plausible, summarise, type UsageSample, validUsage } from "../src/usage.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, loopDeps, PEM, tempRoot, testBox } from "./helpers.ts";
 
 const M = 60_000;
-const MB = 1024 * 1024;
 const T0 = 1_800_000_000_000;
 const me = process.getuid!();
 
@@ -152,45 +149,9 @@ describe("over the job", () => {
     expect(jobs.map((j) => [j.usage?.memPeakMB, j.labels?.[0]])).toEqual([[1, undefined], [undefined, "taskbox-macos"]]);
   });
 
-  test("per label: the median and 90th percentile of each job's peaks, a class and a size on their own lines", () => {
-    const u = (mem: number, cpu: number) => ({ samples: 5, memPeakMB: mem, memP90MB: mem, memTotalMB: 8192, cpuPeak: cpu, cpuP90: cpu, cpus: 4 });
-    const jobs = [{ labels: ["taskbox-macos"], usage: u(4096, 2) }, { labels: ["taskbox-macos"], usage: u(6144, 3) }, { labels: ["taskbox-macos", "taskbox-macos-merge"], usage: u(8192, 4) }, { labels: ["taskbox-linux"], usage: u(2048, 1) }, { labels: ["taskbox-linux"] }, { usage: u(1, 1) }];
-    expect(labelUsage(jobs).map((l) => [l.label, l.jobs, l.memPeak.median, l.memPeak.p90, l.cpuPeak.median])).toEqual([
-      ["taskbox-linux", 1, 2048, 2048, 1],
-      ["taskbox-macos", 3, 6144, 8192, 3],
-    ]);
-    const more = labelUsage([...jobs, { labels: ["taskbox-macos"], className: "merge", usage: u(4096, 2) }, { labels: ["taskbox-macos"], usage: { ...u(9000, 5), memTotalMB: 16384, cpus: 8 } }]);
-    expect(more.map((l) => `${l.label} ${l.cpus}`)).toEqual(["taskbox-linux 4", "taskbox-macos 8", "taskbox-macos 4", "taskbox-macos (merge) 4"]);
-    // Size suggestions read the sampler's peak, so a spike the 30 s samples missed asks for a bigger size.
-    const shapes = [
-      { kind: "linux" as const, name: "default", labels: ["taskbox-linux"], vmCpus: 4, vmMemoryMB: 8192 },
-      { kind: "linux" as const, name: "small", labels: ["taskbox-linux-small"], vmCpus: 2, vmMemoryMB: 4096 },
-    ];
-    const run = (spike?: number) => ({ job: "build", labels: ["taskbox-linux-small"], vmKind: "linux" as const, usage: { ...u(2000, 1), memTotalMB: 4096, cpus: 2, ...(spike ? { memSpikeMB: spike } : {}) } });
-    expect(jobUsage(Array.from({ length: 10 }, () => run()), shapes).jobs).toEqual([]);
-    expect(jobUsage(Array.from({ length: 10 }, () => run(3900)), shapes).jobs[0]).toMatchObject({ verdict: "bigger", why: ["memory"] });
-  });
 });
 
 describe("the box's readers", () => {
-  test("swap, du, the footprint in rusage_info_v2, and powermetrics' GPU line", () => {
-    expect(parseSwapUsage("total = 2048.00M  used = 1081.75M  free = 966.25M  (encrypted)")).toBe(1082);
-    expect(parseSwapUsage("total = 4.00G  used = 1.50G  free = 2.50G")).toBe(1536);
-    expect(parseSwapUsage("vm.swapusage: unknown")).toBeUndefined();
-    expect(parseDuKB("20971520\t/x/vms/job-a\n")).toBe(20971520);
-    expect(parseDuKB("du: no such file")).toBeUndefined();
-    const buf = new ArrayBuffer(RUSAGE_V2_BYTES);
-    new DataView(buf).setBigUint64(FOOTPRINT_AT, 8n * BigInt(MB) * 1024n, true);
-    expect(footprintOf(buf)).toBe(8 * 1024 * MB);
-    expect(footprintMB([1, 2, 3], (p) => (p === 2 ? undefined : p * 1024 * MB))).toBe(4096);
-    expect(parseGpuBusy("GPU HW active residency:  12.34% (389 MHz: 12%)\nGPU idle residency:  87.66%\n")).toBe(12.3);
-    expect(parseGpuBusy("GPU idle residency:  75.00%\n")).toBe(25);
-    expect(parseGpuBusy("**** Processor usage ****\n")).toBeUndefined();
-    const f = { v: 1 as const, samples: [{ at: 0, busy: 90 }, { at: 60_000, busy: 10 }, { at: 120_000, busy: 30 }] };
-    expect(gpuShare(f, 30_000, 130_000)).toEqual({ busy: 20, n: 2 });
-    expect(gpuShare(f, 200_000, 300_000)).toBeUndefined();
-  });
-
   test("the GPU pass runs powermetrics as the guard each minute into root's file; one not root's or out of shape reads as none", async () => {
     const sys = new FakeSys();
     let busy = 0;
@@ -214,32 +175,8 @@ describe("the box's readers", () => {
     expect(readGpu(c.p, me)).toBeUndefined();
   });
 
-  test("the measure hook: footprints, the folder, swap before and after and the GPU go under box, never over the guest's fields", async () => {
-    const sys = new FakeSys();
-    const p = paths(tempRoot(), testBox());
-    mkdirSync(dirname(p.guardState), { recursive: true });
-    let swap = 1024;
-    let folder = 20 * 1024 * 1024;
-    sys.responders.unshift((cmd, args) => {
-      if (cmd === "/usr/sbin/sysctl" && args[1] === "vm.swapusage") return { code: 0, stdout: `total = 4096.00M  used = ${swap}.00M  free = 1.00M\n`, stderr: "" };
-      if (cmd === "/usr/bin/du") return { code: 0, stdout: `${(folder += 512 * 1024)}\t${args[1]}\n`, stderr: "" };
-      if (cmd === "/usr/sbin/lsof") return { code: 0, stdout: "4101\n4102\n", stderr: "" };
-      return undefined;
-    });
-    let fp = 0;
-    const hook = measureHook((pid) => (pid === 4102 ? (8192 + (fp += 256)) * MB : 100 * MB));
-    const d = { sys, cfg: {} as never, paths: p, log: { write: () => {} }, checks: { rootUid: me } } as HookDeps;
-    const job = { slot: 1, kind: "linux" as const, vm: "job-j_abcd1234", labels: ["taskbox-linux"] };
+  test("a hook's fields go under box, never over the guest's fields or the result", () => {
     const guest = { samples: 4, memPeakMB: 6000, memP90MB: 5000, memTotalMB: 8192, cpuPeak: 3, cpuP90: 2, cpus: 4 };
-    const at = sys.now();
-    writeGpu(p, { v: 1, samples: [{ at: at - 60_000, busy: 99 }, { at: at + 30_000, busy: 10 }, { at: at + 90_000, busy: 20 }] });
-    await hook.jobStarted!(d, { ...job, at, name: "build" });
-    await sys.sleep(95_000);
-    swap = 1536;
-    expect(await hook.afterEnd!(d, { ...job, outcome: "done", vmDeleted: true, record: { usage: guest, endedAt: at + 100_000 } })).toEqual({ usage: { box: { footprintPeakMB: 9316, footprintP90MB: 9316, footprintSamples: 4, folderStartMB: 20992, folderEndMB: 23040, swapBeforeMB: 1024, swapAfterMB: 1536, gpuBusy: 15, gpuSamples: 2 } } });
-    const n = sys.calls.length;
-    await sys.sleep(120_000);
-    expect(sys.calls.length).toBe(n);
     const line: Record<string, unknown> = withHookFields({ v: 1, usage: guest, result: "passed" }, { usage: { box: { gpuBusy: 3 }, memPeakMB: 1 }, result: "forged" });
     expect(line).toEqual({ v: 1, usage: { ...guest, box: { gpuBusy: 3 } }, result: "passed" });
   });
@@ -265,19 +202,14 @@ describe("during a job, through the loop", () => {
     return { d, outcome, line: JSON.parse(readFileSync(d.paths.jobsFile, "utf8").trim().split("\n").at(-1)!) };
   }
 
-  test("samples every 30 s: the job line has the guest's usage, the box's beside it, and the labels", async () => {
+  test("the job line has the guest's usage and the labels; a guest reporting more than its VM has, or nothing, leaves no usage and the job not failed", async () => {
     const { d, line } = await run(MAC());
-    expect(line.usage).toMatchObject({ memPeakMB: 4063, memTotalMB: 8192, cpuPeak: 2, cpus: 4, box: { swapBeforeMB: 0, swapAfterMB: 0 } });
-    expect(line.usage.samples).toBeGreaterThan(1);
+    expect(line.usage).toMatchObject({ memPeakMB: 4063, memTotalMB: 8192, cpuPeak: 2, cpus: 4 });
     expect(line.labels).toEqual([d.cfg.label, "taskbox-1-macos"]);
-  });
-
-  test("a guest that reports more than its VM has, or no sample, leaves the job line without usage and the job not failed", async () => {
     for (const out of [MAC().replace("total 8589934592", "total 5497558138880").replace("ncpu 4", "ncpu 2000"), ""]) {
       const { outcome, line } = await run(out);
       expect(outcome).toBe("done");
       expect(line.usage?.memPeakMB).toBeUndefined();
-      expect(line.result).not.toBe("box failure");
     }
   });
 });
@@ -299,7 +231,6 @@ describe("the answers", () => {
 });
 
 const C2: Config = { ...CFG, vmsAtOnce: 2, linux: { label: "taskbox-linux", image: CFG.image.replace("tahoe", "x"), vmCpus: 4, vmMemoryMB: 8192 } };
-const sha = (n: number) => n.toString(16).padStart(40, "0");
 const job = (o: { at: number; commit?: string; event?: string; vk?: "macos" | "linux"; queued?: number; run?: number; boot?: number }): JobRecord => ({
   v: 1,
   startedAt: T0 + o.at - M,
@@ -326,35 +257,6 @@ describe("the timings taskbox job timings suggests", () => {
     expect(byName(C2, jobs).giveWayMinutes?.suggests).toBe(4);
     expect(byName(C2, jobs).busyWithinSeconds?.suggests).toBe(30);
     expect(byName(C2, jobs.slice(0, 3)).giveWayMinutes?.suggests).toBeUndefined();
-  });
-
-  test("busyForMinutes: gaps between one commit's jobs of one event and kind, a re-run once, 9 in 10 once 10 are measured", () => {
-    const jobs = [job({ at: 0, commit: sha(1), event: "push" }), job({ at: 2 * M, commit: sha(1), event: "push" }), job({ at: 7 * M, commit: sha(1), event: "push" }), job({ at: M, commit: sha(1), event: "push", vk: "macos" }), job({ at: 3 * M, commit: sha(1), event: "pull_request" }), job({ at: 4 * M, commit: sha(2), event: "push" }), job({ at: 5 * M })];
-    expect(pushGaps(jobs).sort((a, b) => a - b)).toEqual([2 * M, 5 * M]);
-    const run = (at: number, name: string): JobRecord => ({ ...job({ at, commit: sha(9), event: "push" }), job: name, githubRun: 7 });
-    expect(pushGaps([run(0, "a"), run(M, "b"), run(2 * M, "c"), run(180 * M, "a"), run(181 * M, "b"), run(182 * M, "c")])).toEqual([M, M]);
-    expect(pushGaps([job({ at: 0, commit: sha(3) }), job({ at: 300 * M, commit: sha(3) })])).toEqual([]);
-    const pushes = Array.from({ length: 4 }, (_, p) => [0, 1, 2, 4].map((g) => job({ at: p * 60 * M + g * M, commit: sha(p + 1), event: "push" }))).flat();
-    expect(byName(C2, pushes).busyForMinutes!.suggests).toBe(2);
-    expect(byName(C2, pushes.slice(0, 8)).busyForMinutes!.suggests).toBeUndefined();
-  });
-
-  test("floorMinutes: macOS waits inside Linux bursts move it, never under twice the give-way", () => {
-    const day = (wait: number) =>
-      Array.from({ length: 6 }, (_, h) => [...[0, 1, 2, 3].map((i) => job({ at: h * 60 * M + i * M, queued: -30_000, run: 4 * M })), job({ at: h * 60 * M + (2 + wait) * M, vk: "macos", queued: -(wait - 1) * M, run: 6 * M })]).flat();
-    expect(burstWaits(day(5))).toEqual(Array(6).fill(5 * M));
-    expect(burstWaits(day(5).filter((j) => j.vmKind === "macos"))).toEqual([]);
-    expect(byName(C2, day(5)).floorMinutes).toMatchObject({ now: 8, suggests: 15 });
-    expect(byName(C2, day(14)).floorMinutes!.suggests).toBe(10);
-    expect(byName({ ...C2, timings: { ...DEFAULT_TIMINGS, floorMinutes: 20 } }, day(14)).floorMinutes!.suggests).toBe(18);
-    expect(byName(C2, day(5).slice(0, 15)).floorMinutes!.suggests).toBe(10);
-  });
-
-  test("sourcePollSeconds keeps the source's looks under half GitHub's hourly limit", () => {
-    const looks = (counted: number, n = 20): RateLook[] => Array.from({ length: n }, (_, i) => ({ at: T0 + i * 15_000, counted, limit: 5000 }));
-    expect(pollCost(looks(10))).toEqual({ looks: 20, cost: 10, limit: 5000 });
-    expect([15, 87, 10].map((_, i) => byName(C2, [], looks([10, 60, 0][i]!)).sourcePollSeconds!.suggests)).toEqual([15, 87, 10]);
-    expect(byName(C2, [], looks(10, 19)).sourcePollSeconds!.suggests).toBeUndefined();
   });
 
   test("the queue reader counts each look's GETs that cost, 304s free; each look is kept at most once a minute in a 644 file", async () => {

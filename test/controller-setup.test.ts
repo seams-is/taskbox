@@ -1,6 +1,4 @@
-// self setup, self check --fix and agent shell, against a fake Mac: each step's exact commands, a
-// projects folder that is the agents' alone, resuming at the first step not done, and nothing run
-// without a terminal and a yes.
+// self setup, self check --fix and agent shell, against a fake Mac.
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";

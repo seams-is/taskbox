@@ -1,6 +1,5 @@
-// v2.5.0: the guard watches the loop's beats from outside it (src/loopwatch.ts), since a frozen
-// loop never runs its own check. It acts on the loop's own label only, after the stale bound, while
-// launchd says the loop runs, never on a loop ending on purpose, at most once in 15 minutes.
+// The guard watches the loop's beats from outside it, since a frozen loop never runs its own check:
+// its own label only, past the stale bound, while launchd says it runs, at most once in 15 minutes.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

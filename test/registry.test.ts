@@ -1,5 +1,4 @@
-// The command registry and the command line: every command's flags, the global flags, exit codes,
-// help, the footer, and hello's version agreement. Each line runs through main on the fake box.
+// The command registry and command line, each line run through main on the fake box.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

@@ -1,6 +1,4 @@
-// guardwatch (src/guardwatch.ts): the guard's beat, and the root LaunchDaemon that restarts the
-// guard or the key broker when its beat stands still on two runs, or a process never beats, at most
-// 3 times an hour, then stops and says so.
+// guardwatch: restarts the guard or key broker whose beat stands still, at most 3 times an hour, then says so.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

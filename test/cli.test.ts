@@ -71,19 +71,12 @@ describe("the root commands", () => {
     }
   });
 
-  test("a standard user and ci are told to switch to the admin user, and nothing runs", async () => {
-    for (const who of [CALLERS["a standard user"], CALLERS.ci]) {
+  test("a standard user, ci, and root with no admin behind it are refused, and nothing runs", async () => {
+    for (const who of [CALLERS["a standard user"], CALLERS.ci, CALLERS["root with no SUDO_USER"]]) {
       for (const cmd of rootPaths()) {
         const r = await run(typed(cmd), who);
         expect([r.code, r.errs.length, r.ttys, r.asked]).toEqual([1, 1, [], []]);
       }
-    }
-  });
-
-  test("root with no admin behind it is told to log in as the admin user", async () => {
-    for (const cmd of rootPaths()) {
-      const r = await run(typed(cmd), CALLERS["root with no SUDO_USER"]);
-      expect([r.code, r.errs.length, r.ttys, r.asked]).toEqual([1, 1, [], []]);
     }
   });
 

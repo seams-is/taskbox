@@ -1,7 +1,4 @@
-// The workspace rules with no I/O, on a fixed clock: every move between states and each refusal,
-// expiry and the approval lapse, quiet agents and saves, the queue by size, maxAtOnce from the
-// budget, a Whole never beside another, the free-account rule, held(), a restart and the box's own
-// pauses, and the settings that feed the rules.
+// The workspace rules with no I/O, on a fixed clock.
 import { describe, expect, test } from "bun:test";
 import { CFG } from "./helpers.ts";
 import { checkWorkspaces } from "../src/settings/workspaces.ts";
@@ -82,10 +79,8 @@ describe("a request", () => {
     expect(find(s, "nova-2")!.user).toBeNull();
     expect(held(s)).toEqual({ memoryMB: 0, cpus: 0, whole: false });
   });
-  test("can't speak for the owner or the box", () => {
+  test("can't speak for the owner or the box, and refuses words that aren't plain or a size it doesn't know", () => {
     for (const agent of ["owner", "taskbox", "admin", "root", "service", "rule"]) expect(request(emptyState(), { agent, size: "light", why: "x" }, RULES, T).ok).toBe(false);
-  });
-  test("refuses words that aren't plain, and a size it doesn't know", () => {
     expect(request(emptyState(), { agent: "nova", size: "light", why: "rm -rf $HOME" }, RULES, T).ok).toBe(false);
     expect(request(emptyState(), { agent: "nova", size: "huge" as "light", why: "x" }, RULES, T).ok).toBe(false);
     expect(request(emptyState(), { agent: "Nova", size: "light", why: "x" }, RULES, T).ok).toBe(false);
@@ -108,19 +103,16 @@ describe("a request", () => {
 });
 
 describe("approval", () => {
-  test("at a smaller size is said, and a bigger one is refused", () => {
+  test("at a smaller size is said; a bigger one, or with no pool account, is refused", () => {
     const s = asked(emptyState(), "nova", "heavy");
     const r = approve(s, { name: "nova-1", size: "light", by: OWNER, pool: POOL }, RULES, T);
     expect(r.ok).toBe(true);
     const w = find((r as { state: WsState }).state, "nova-1")!;
     expect([w.size, w.asked]).toEqual(["light", "heavy"]);
     expect(approve(s, { name: "nova-1", size: "whole", by: OWNER, pool: POOL }, RULES, T)).toMatchObject({ ok: false, code: "usage" });
-  });
-  test("with no pool account is refused", () => {
     expect(approve(asked(emptyState()), { name: "nova-1", size: "whole", by: OWNER, pool: [] }, RULES, T).ok).toBe(false);
   });
   test("lapses to expired when it hasn't started within approvalHours", () => {
-    // A Whole is ready in ws1, so nova-2's Whole waits.
     const s = approved(asked(readyState(), "orion"), "orion-2", "whole");
     expect(whyNotStart(s, find(s, "orion-2")!, RULES)).toContain("has the whole box");
     expect(stateOf(tick(s, RULES, T + RULES.approvalMs).state, "orion-2")).toBe("approved");
@@ -242,22 +234,18 @@ describe("time", () => {
     expect(find(p.state, "nova-1")!).toMatchObject({ state: "paused", pausedBy: "quiet", saved: false });
     expect(held(p.state).whole).toBe(false);
   });
-  test("progress keeps it ready", () => {
+  test("progress keeps it ready; a save made in time pauses saved", () => {
     let s = readyState();
     s = ok(progress(s, { name: "nova-1", agent: "nova", text: "Frame 1200 of 4000", step: { n: 1200, m: 4000 } }, T + 50 * MIN));
     expect(stateOf(tick(s, RULES, T + 100 * MIN).state)).toBe("ready");
     expect(stateOf(tick(s, RULES, T + 110 * MIN).state)).toBe("saving");
-  });
-  test("a save made in time pauses saved", () => {
     const p = ok(saved(ok(pause(readyState(), { name: "nova-1" }, RULES, T)), { name: "nova-1", agent: "nova" }, T + MIN));
     expect(find(p, "nova-1")!).toMatchObject({ state: "paused", pausedBy: "owner", saved: true, hold: null });
   });
-  test("final records go after keepDays", () => {
+  test("final records go after keepDays, and the oldest past MAX_WORKSPACES", () => {
     const d = ok(deny(asked(emptyState()), { name: "nova-1", reason: "" }, T));
     expect(tick(d, RULES, T + RULES.keepMs).state.workspaces).toHaveLength(1);
     expect(tick(d, RULES, T + RULES.keepMs + 1).state.workspaces).toHaveLength(0);
-  });
-  test("past MAX_WORKSPACES the oldest final record goes", () => {
     let s = emptyState();
     for (let i = 0; i < MAX_WORKSPACES; i++) s = ok(deny(asked(s, `a${i}`, "light"), { name: `a${i}-${i + 1}`, reason: "" }, T));
     s = asked(s, "late", "light");
@@ -275,14 +263,12 @@ describe("progress answers", () => {
     expect(doFor(undefined)).toBe("stop");
     expect(doFor(find(asked(emptyState()), "nova-1"))).toBe("continue");
   });
-  test("an agent can't report for, save or end another's", () => {
+  test("an agent can't report for, save or end another's, nor report a step past its end", () => {
     const r = readyState();
     expect(progress(r, { name: "nova-1", agent: "orion", text: "x", step: null }, T).ok).toBe(false);
     expect(saved(ok(pause(r, { name: "nova-1" }, RULES, T)), { name: "nova-1", agent: "orion" }, T).ok).toBe(false);
     expect(end(r, { name: "nova-1", by: "agent", agent: "orion" }, T).ok).toBe(false);
-  });
-  test("a step past its end is refused", () => {
-    expect(progress(readyState(), { name: "nova-1", agent: "nova", text: "x", step: { n: 5, m: 4 } }, T).ok).toBe(false);
+    expect(progress(r, { name: "nova-1", agent: "nova", text: "x", step: { n: 5, m: 4 } }, T).ok).toBe(false);
   });
 });
 

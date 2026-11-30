@@ -1,5 +1,4 @@
-// The controller's self trials, workspace connect --screen and box install, through dispatch
-// against a v3 stand-in box.
+// self trials, workspace connect --screen and box install, against a v3 stand-in box.
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

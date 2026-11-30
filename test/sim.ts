@@ -1,10 +1,7 @@
-// A model of the box for replaying a day's jobs through the scheduler (scheduler.ts) on a fake
-// clock. It stands in for the loop, the VMs and GitHub, and keeps only what the scheduler reads:
-// - each VM boots for its kind's boot time, then its runner is ready;
-// - GitHub gives a waiting job to a ready runner whose labels hold every label the job asks for, in
-//   the order the test says (oldest first, or newest first to model GitHub's own choice);
-// - a job runs its minutes, then the VM takes cleanupMs to go, and the slot is free.
-import type { Budget, ClassRule, Kind, Timings } from "../src/config.ts";
+// A model of the box for replaying jobs through the scheduler on a fake clock: VMs boot for their
+// kind's boot time, GitHub gives a waiting job to a ready runner whose labels cover it (oldest or
+// newest first), and a job runs its minutes, then its VM takes 10 s to go.
+import type { Budget, ClassRule, Kind } from "../src/config.ts";
 import { DEFAULT_TIMINGS, MACOS_MAX, runnerDefaults } from "../src/config.ts";
 import { decide, type KindHistory, type KindView, type SlotState } from "../src/scheduler.ts";
 import type { WaitingItem } from "../src/source.ts";
@@ -36,17 +33,8 @@ export interface SimOptions {
   jobs: SimJob[];
   slots: number;
   mode: "source" | "follow";
-  labels?: Record<Kind, string[]>;
   classes?: ClassRule[];
-  timings?: Partial<Timings>;
-  bootMs?: Record<Kind, number>;
-  cleanupMs?: number;
   github?: "oldest" | "newest";
-  untilMs?: number;
-  tickMs?: number;
-  // How old the source's snapshot is: a job taken in that time is still listed (the real box reads
-  // every 15 s, and GitHub lags too).
-  lagMs?: number;
   // Called every tick with the slots, for property checks.
   check?: (vms: SimVm[], now: number) => void;
   // Sizes by label: the kinds with their sizes, and the VMs' budget. Absent: no sizes, no budget.
@@ -71,23 +59,21 @@ export interface SimVm {
 export const LABELS: Record<Kind, string[]> = { macos: ["taskbox-macos", "taskbox-macos-merge"], linux: ["taskbox-linux", "taskbox-linux-merge"] };
 export const MERGE: ClassRule[] = [{ name: "merge", when: { event: ["merge_group"], label: { endsWith: "-merge" } } }];
 
-export function simulate(o: SimOptions): { runs: SimRun[]; starts: { at: number; slot: number; kind: Kind; why: string }[]; giveWays: number } {
-  const tick = o.tickMs ?? 5_000;
-  const boot = o.bootMs ?? { macos: 150_000, linux: 60_000 };
-  const cleanup = o.cleanupMs ?? 10_000;
-  const labels = o.labels ?? LABELS;
-  const timings = { ...DEFAULT_TIMINGS, ...(o.timings ?? {}) };
-  const kinds: KindView[] = o.kinds ?? (["macos", "linux"] as Kind[]).map((k) => ({ kind: k, labels: labels[k], defaults: runnerDefaults(k), cap: k === "macos" ? Math.min(MACOS_MAX, o.slots) : o.slots, open: true }));
+export function simulate(o: SimOptions): { runs: SimRun[]; giveWays: number } {
+  const tick = 5_000;
+  const boot = { macos: 150_000, linux: 60_000 };
+  const cleanup = 10_000;
+  const timings = DEFAULT_TIMINGS;
+  const kinds: KindView[] = o.kinds ?? (["macos", "linux"] as Kind[]).map((k) => ({ kind: k, labels: LABELS[k], defaults: runnerDefaults(k), cap: k === "macos" ? Math.min(MACOS_MAX, o.slots) : o.slots, open: true }));
   const sizeEnds = new Map<string, number>();
   const vms: SimVm[] = [];
   const done: SimRun[] = [];
   const waiting = new Set(o.jobs.map((j) => j.name));
   const byName = new Map(o.jobs.map((j) => [j.name, j]));
   const history: Partial<Record<Kind, KindHistory>> = { macos: { noVmSince: 0 }, linux: { noVmSince: 0 } };
-  const startsMade: { at: number; slot: number; kind: Kind; why: string }[] = [];
   let giveWays = 0;
   const vmLabels = new Map<string, string[]>();
-  const until = o.untilMs ?? 24 * 3600_000;
+  const until = 24 * 3600_000;
   for (let now = 0; now <= until; now += tick) {
     // Jobs end; VMs that ended are gone after their cleanup.
     for (const v of vms) if (v.job && now >= v.job.endAt && v.goneAt === undefined) v.goneAt = now + cleanup;
@@ -114,10 +100,7 @@ export function simulate(o: SimOptions): { runs: SimRun[]; starts: { at: number;
     o.check?.(vms, now);
     // The scheduler.
     const slotStates: SlotState[] = vms.map((v) => ({ slot: v.slot, kind: v.kind, labels: v.labels, state: v.job || v.goneAt !== undefined ? "busy" : "waiting", since: v.askedAt, ...(v.readyAt <= now ? { readySince: v.readyAt } : {}), ...(v.size ? { size: v.size, memoryMB: v.memoryMB, cpus: v.cpus } : {}), ...(v.goneAt !== undefined && !v.job ? { going: v.goneAt - cleanup } : {}) }));
-    // With a lag, the snapshot still lists jobs that started in the last lagMs.
-    const lag = o.lagMs ?? 0;
-    const listed = [...queued(), ...done.filter((r) => now - r.startedAt < lag).map((r) => byName.get(r.name)!)];
-    const items: WaitingItem[] = listed.map((j) => ({ key: j.name, labels: j.labels, queuedAt: j.queuedAt, origin: j.event ? { event: j.event, trusted: true } : { trusted: false } }));
+    const items: WaitingItem[] = queued().map((j) => ({ key: j.name, labels: j.labels, queuedAt: j.queuedAt, origin: j.event ? { event: j.event, trusted: true } : { trusted: false } }));
     const starts = (k: Kind) => done.filter((r) => r.kind === k && now - r.startedAt < 5 * 60_000).map((r) => ({ at: r.startedAt, labels: vmLabels.get(r.name) ?? [] }));
     const sizesHist = (k: Kind) => Object.fromEntries((kinds.find((x) => x.kind === k)?.sizes ?? []).map((z) => [z.name, vms.some((v) => v.kind === k && v.size === z.name) ? {} : { noVmSince: sizeEnds.get(`${k}/${z.name}`) ?? 0 }]));
     const hist = Object.fromEntries((["macos", "linux"] as Kind[]).map((k) => [k, { ...(vms.some((v) => v.kind === k) ? { fastAt: history[k]?.fastAt, gaveWayAt: history[k]?.gaveWayAt } : history[k]), jobStarts: starts(k), sizes: sizesHist(k) }]));
@@ -127,7 +110,6 @@ export function simulate(o: SimOptions): { runs: SimRun[]; starts: { at: number;
         if (vms.some((v) => v.slot === d.slot)) throw new Error(`slot ${d.slot} started twice`);
         const z = kinds.find((k) => k.kind === d.kind)?.sizes?.find((x) => x.name === d.size);
         vms.push({ slot: d.slot, kind: d.kind, labels: d.labels, askedAt: now, readyAt: now + boot[d.kind], ...(d.item ? { className: d.item.className } : {}), ...(z ? { size: z.name, memoryMB: z.memoryMB, cpus: z.cpus } : {}) });
-        startsMade.push({ at: now, slot: d.slot, kind: d.kind, why: d.why });
       } else if (d.do === "give-way") {
         const v = vms.find((x) => x.slot === d.slot)!;
         if (v.job) throw new Error(`slot ${d.slot} gave way with a job`);
@@ -137,7 +119,7 @@ export function simulate(o: SimOptions): { runs: SimRun[]; starts: { at: number;
       }
     }
   }
-  return { runs: done, starts: startsMade, giveWays };
+  return { runs: done, giveWays };
 }
 
 // A small seeded random source, so a property test that fails fails the same way again.

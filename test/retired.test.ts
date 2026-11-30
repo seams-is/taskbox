@@ -1,7 +1,4 @@
-// What a feature taskbox no longer has left on a box goes, at an install, after an update (the
-// guard's keeping pass) and at remove: network capture's daemon, its bridge jobs, its record, its
-// rings, the jobs' records and its account, and the record of Tailscale SSH logins. A clean box is
-// left as it is.
+// What a removed feature (network capture, logins display) left on a box goes, once.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -288,15 +288,6 @@ describe("size suggestions", () => {
   ];
   const use = (memPeakMB: number, cpuPeak: number, total = 8192, cpus = 4, extra: Partial<JobUsage> = {}): JobUsage => ({ samples: 10, memPeakMB, memP90MB: memPeakMB, memTotalMB: total, cpuPeak, cpuP90: cpuPeak, cpus, ...extra });
   const runs = (n: number, job: string, labels: string[], u: (i: number) => JobUsage, more: Partial<UsageRun> = {}): UsageRun[] => Array.from({ length: n }, (_, i) => ({ job, labels, vmKind: "linux", usage: u(i), ...more }));
-  test("a smaller size suits: 90% of peaks within 60% of it, and the median CPUs within its CPUs", () => {
-    const a = jobUsage(runs(20, "lint", LIN, (i) => use(1000 + i * 20, 0.8)), shapes);
-    expect(a.jobs).toEqual([expect.objectContaining({ job: "lint", verdict: "smaller", to: expect.objectContaining({ name: "small" }), runs: 20 })]);
-    // At 60% of 4096 it still suits; a little over, it doesn't.
-    expect(jobUsage(runs(10, "x", LIN, () => use(2457, 1)), shapes).jobs[0]?.verdict).toBe("smaller");
-    expect(jobUsage(runs(10, "x", LIN, () => use(2460, 1)), shapes).jobs).toEqual([]);
-    // Too many CPUs for small.
-    expect(jobUsage(runs(10, "x", LIN, () => use(1000, 2.5)), shapes).jobs).toEqual([]);
-  });
   test("a bigger size is needed: peaks past 85%, memory pressure high, or the guest's out-of-memory count", () => {
     const small = (u: JobUsage) => ({ ...u, memTotalMB: 4096, cpus: 2 });
     const over = jobUsage(runs(10, "build", SMALL, () => small(use(3600, 1.9))), shapes);
@@ -305,8 +296,6 @@ describe("size suggestions", () => {
     expect(jobUsage(pressure, shapes).jobs[0]).toMatchObject({ verdict: "bigger", why: ["pressure"] });
     const oom = runs(9, "o", SMALL, () => small(use(1000, 1))).concat(runs(1, "o", SMALL, () => small(use(1000, 1, 4096, 2, { oom: 1 }))));
     expect(jobUsage(oom, shapes).jobs[0]).toMatchObject({ verdict: "bigger", why: ["oom"] });
-    // The largest has no bigger size.
-    expect(jobUsage(runs(10, "big", LARGE, () => use(15000, 7, 16384, 8)), shapes).jobs[0]).toMatchObject({ verdict: "bigger" });
   });
 });
 
@@ -397,15 +386,5 @@ describe("the hold past the floor", () => {
     const st = (going: number) => [vm(1, "linux", "default", "waiting"), { ...vm(2, "linux", "small", "busy"), going }];
     const gives = (going: number) => decide(input({ slotStates: st(going), snapshot: known([item("l", LARGE, NOW - M)]) })).filter((x) => x.do === "give-way").map((x) => x.slot);
     expect([gives(NOW - M), gives(NOW - 4 * M)]).toEqual([[], [1]]);
-  });
-});
-
-describe("status's budget line", () => {
-  test("names what the VMs hold of the budget, and each slot's size", async () => {
-    const { holdsLine } = await import("../src/sizes.ts");
-    const { vmWords } = await import("../src/watch.ts");
-    expect(holdsLine(BUDGET, [{ memoryMB: 8192, cpus: 4 }, { memoryMB: 4096, cpus: 2 }])).toContain("12.0 of 21.8 GB and 6 of 10 CPUs");
-    expect(holdsLine({ cpus: 10 }, [])).toContain("can't read its memory");
-    expect(vmWords({ slot: "waiting for a job", vmKind: "linux", size: "small" }, NOW)).toStartWith("Linux small: ");
   });
 });

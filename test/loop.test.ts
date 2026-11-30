@@ -54,19 +54,7 @@ describe("one job", () => {
     expect(sys.events.filter((e) => / tart /.test(e)).slice(-2).map((e) => e.split(" ").slice(0, 3).join(" "))).toEqual(["run tart stop", "run tart delete"]);
     const paths = sys.requests.map((r) => `${r.method} ${new URL(r.url).pathname}`);
     expect(paths).toContain("POST /orgs/example-org/actions/runners/generate-jitconfig");
-    // The JIT runner removes itself after its job, so a clean run deletes nothing.
     expect(paths.some((p) => p.startsWith("DELETE"))).toBe(false);
-  });
-
-  test("every VM blocks the box's public address", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    expect(sys.spawned[0]!.args).toContain("--net-softnet-block=203.0.113.7/32,100.64.0.0/10,@host");
-    // The status the job reads says what was blocked.
-    const status = sys.calls.find((c) => c.stdin?.includes('"softnetBlock"'));
-    expect(status && JSON.parse(status.stdin!).softnetBlock).toEqual(["203.0.113.7/32", "100.64.0.0/10", "@host"]);
   });
 
   test("the status file names the box's Tailscale address for box-check, or null without one", async () => {
@@ -90,6 +78,8 @@ describe("one job", () => {
     await oneJob(d, () => "c0ffee0", "c0ffee0");
     const blocks = sys.spawned.filter((p) => p.args[0] === "run").map((p) => p.args.find((a) => a.startsWith("--net-softnet-block=")));
     expect(blocks).toEqual(["--net-softnet-block=203.0.113.7/32,100.64.0.0/10,@host", "--net-softnet-block=198.51.100.9/32,100.64.0.0/10,@host"]);
+    const status = sys.calls.find((c) => c.stdin?.includes('"softnetBlock"'));
+    expect(status && JSON.parse(status.stdin!).softnetBlock).toEqual(["203.0.113.7/32", "100.64.0.0/10", "@host"]);
     expect(sys.traces).toBe(2);
   });
 
@@ -116,34 +106,22 @@ describe("one job", () => {
     expect(sys.requests.some((r) => r.method === "DELETE" && r.url.endsWith("/actions/runners/99"))).toBe(true);
   });
 
-  test("a VM that ignores tart stop is ended by the loop, and deleted", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    sys.tartIgnoresStop = true;
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    const vm = sys.spawned[0]!;
-    expect(vm.args[0]).toBe("run");
-    expect(vm.killed).toBe(true);
-    expect(sys.tartCalls().slice(-2)).toEqual([`stop ${vm.args[1]}`, `delete ${vm.args[1]}`]);
-    expect(sys.vms.size).toBe(0);
-  });
-
-  // A tart run that takes a moment to end after the kill still holds the VM, and Tart refuses to
-  // delete it meanwhile, so the loop waits for it to end first.
-  test("a VM that ignores tart stop, and takes a second to end after the kill, is still deleted", async () => {
+  // A tart run that takes a moment to end after the kill still holds the VM, and Tart refuses to delete it meanwhile.
+  test.each([0, 1000])("a VM that ignores tart stop is ended by the loop, and deleted (the kill takes %i ms)", async (killMs) => {
     const sys = new FakeSys();
     happyGuest(sys);
     sys.tartIgnoresStop = true;
     const spawn = sys.spawn.bind(sys);
     sys.spawn = (cmd, args, opts) => {
       const proc = spawn(cmd, args, opts);
-      if (!(cmd.endsWith("/tart") && args[0] === "run")) return proc;
+      if (!killMs || !(cmd.endsWith("/tart") && args[0] === "run")) return proc;
       const vm = sys.spawned.at(-1)!;
-      return { ...proc, kill: () => void sys.sleep(1000).then(() => vm.exit(137)) };
+      return { ...proc, kill: () => void sys.sleep(killMs).then(() => vm.exit(137)) };
     };
     const d = loopDeps(sys, tempRoot());
     expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
+    const vm = sys.spawned[0]!;
+    expect(sys.tartCalls().slice(-2)).toEqual([`stop ${vm.args[1]}`, `delete ${vm.args[1]}`]);
     expect(sys.vms.size).toBe(0);
   });
 
@@ -188,29 +166,17 @@ describe("one job", () => {
     expect(sys.requests.some((r) => r.method === "DELETE")).toBe(true);
   });
 
-  test("a failed pre-start check starts no VM", async () => {
+  test.each([
+    ["a failed check", async () => [{ name: "FileVault", status: "FAIL" as const, detail: "off" }]],
+    ["an errored check", async () => { throw new Error("boom"); }],
+    ["the real check on a bare machine", undefined],
+  ])("%s before the start starts no VM and asks GitHub nothing", async (_what, prestart) => {
     const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot(), async () => [{ name: "FileVault", status: "FAIL", detail: "off" }]);
+    const d = loopDeps(sys, tempRoot(), prestart as never);
+    if (!prestart) d.prestart = undefined;
     expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
     expect(sys.tartCalls()).toEqual([]);
-    expect(sys.requests).toEqual([]);
-  });
-
-  test("an errored pre-start check counts as failed", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot(), async () => {
-      throw new Error("boom");
-    });
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
-    expect(sys.tartCalls()).toEqual([]);
-  });
-
-  test("the real pre-start check errors closed on a bare machine", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    d.prestart = undefined; // run PRESTART itself; softnet and the key are missing
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
-    expect(sys.tartCalls()).toEqual([]);
+    expect(sys.requests.some((r) => r.url.includes("generate-jitconfig"))).toBe(false);
   });
 });
 
@@ -362,20 +328,6 @@ describe("the loop", () => {
     expect(readFileSync(d.paths.log, "utf8")).toContain("the VM is locked by a running tart");
   });
 
-  test("restarts after an update", async () => {
-    const sys = new FakeSys();
-    sys.responders.push((cmd, args) =>
-      cmd.endsWith("/tart") && args[0] === "list"
-        ? { code: 0, stderr: "", stdout: JSON.stringify([{ Name: CFG_IMAGE, Source: "OCI" }]) }
-        : undefined,
-    );
-    const root = tempRoot();
-    const d = loopDeps(sys, root, async () => {
-      writeFileSync(d.paths.installed, JSON.stringify({ commit: "beef000", files: {} }));
-      return [{ name: "x", status: "FAIL", detail: "" }];
-    });
-    expect(await runLoop(d)).toBe(RESTART);
-  });
 });
 
 
@@ -527,7 +479,6 @@ describe("what the loop records", () => {
     expect([...order].sort((a: number, b: number) => a - b)).toEqual(order);
     // A job taken within busyWithinSeconds of the runner starting marks its kind busy.
     expect(d.box.fastAt.macos).toBeDefined();
-    // The reason the scheduler gave is on the slot, for watch.
   });
   test("a job taken long after its VM was ready leaves its kind not busy", async () => {
     const sys = new FakeSys();

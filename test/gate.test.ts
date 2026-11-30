@@ -1,6 +1,4 @@
-// The workspace gate (src/gate.ts): its decision table, its arguments, the safe read of root's
-// state, and the gate run for real, through its own first line, as a login starts it, with this
-// Mac's bun and this checkout's bunfig in place of /opt/taskbox's.
+// The workspace gate (src/gate.ts): its decisions, its safe read of root's state, and real runs through its own first line.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

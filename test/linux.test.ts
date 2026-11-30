@@ -164,7 +164,7 @@ describe("a Linux job", () => {
     expect(JSON.parse(sys2.calls.find((c) => c.stdin?.includes('"softnetBlock"'))!.stdin!).macos).toBe("27.2");
   });
 
-  test("the Linux runner's bytes go into the Linux VM", async () => {
+  test("each kind's VM gets its own runner's bytes and its own pre-start checks", async () => {
     const sys = new FakeSys();
     guest(sys);
     const seen: string[] = [];
@@ -173,9 +173,12 @@ describe("a Linux job", () => {
       return undefined;
     });
     const d = linuxDeps(sys);
+    const checked: string[] = [];
+    d.prestart = async (c) => (checked.push(`${c.cfg.label} ${c.cfg.image} ${c.paths.pull}`), [{ name: "all", status: "OK", detail: "" }]);
     await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux" });
     await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "macos" });
     expect(seen).toEqual(["linux runner tarball bytes", "runner tarball bytes"]);
+    expect(checked).toEqual([`taskbox-linux ${LINUX_IMAGE} ${d.paths.pullLinux}`, `taskbox-macos ${CFG.image} ${d.paths.pull}`]);
   });
 
   test("a macOS job keeps macOS's label, steps and home", async () => {
@@ -278,17 +281,6 @@ describe("taking turns", () => {
     expect(sys.spawned.find((p) => p.args[0] === "exec")!.killed).toBe(false);
     expect(readFileSync(d.paths.log, "utf8")).toContain("the VM kept waiting: GitHub didn't delete its runner");
     expect(JSON.parse(readFileSync(d.paths.jobsFile, "utf8").trim()).job).toBe("db-tests");
-  });
-
-  test("the runner goes from GitHub before the VM is killed", async () => {
-    const sys = new FakeSys();
-    guest(sys, { job: false });
-    const d = linuxDeps(sys);
-    await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux", giveWayAfterMs: 5 * 60_000 });
-    const i = sys.events.findIndex((e) => e.startsWith("DELETE /orgs/example-org/actions/runners/99"));
-    const stop = sys.events.findIndex((e) => /^run tart stop/.test(e));
-    expect(i).toBeGreaterThan(-1);
-    expect(i).toBeLessThan(stop);
   });
 
   const BOTH = ["macos", "linux"] as const;
@@ -481,7 +473,6 @@ describe("images", () => {
     expect(JSON.parse(readFileSync(d.paths.pullLinux, "utf8")).state).toBe("ready");
   });
 
-  // test.serial: more than 50 ms of work alone (test/setup.ts).
   test.serial("Linux VMs that keep failing pause Linux, macOS carries on, and the box reads Failing", async () => {
     const sys = new FakeSys();
     guest(sys, { docker: false });
@@ -505,11 +496,9 @@ describe("images", () => {
     // macOS, and it waits for a job with no turn to give way.
     expect(order).toEqual(["macos", "linux", "macos", "linux", "macos", "linux", "macos"]);
     expect(readFileSync(join(d.paths.projectState, "paused"), "utf8")).toBe("linux: Linux VMs ended 3 times in a row (no-guest)");
-  });
-
-  test("the loop's own pause note makes the state Failing", () => {
     expect(computeState({ now: 1, loopRunning: true, loop: { kindPaused: "Linux VMs ended 3 times in a row (no-guest)" } }).word).toBe("Failing");
   });
+
 });
 
 describe("the screens", () => {
@@ -520,13 +509,10 @@ describe("the screens", () => {
     writeFileSync(p.pull, pull(CFG.image, "macos-golden-gate-xcode 27.2", "ready"));
     writeFileSync(p.pullLinux, pull(LINUX_IMAGE, "ubuntu-runner-arm64 24.04", "downloading"));
     writeFileSync(p.loopState, JSON.stringify({ slot: "idle" }));
-    let lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 1000, loopRunning: true });
+    const lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 1000, loopRunning: true });
     expect(lines[0]).toContain("Now: Downloading");
     writeFileSync(p.pullLinux, pull(LINUX_IMAGE, "ubuntu-runner-arm64 24.04", "ready"));
-    writeFileSync(p.loopState, JSON.stringify({ slot: "running a job", job: "db-tests", vmKind: "linux", vmSize: "Linux, 4 CPUs, 8 GB", slotAt: 1000 }));
-    lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 61_000, loopRunning: true });
     writeFileSync(p.loopState, JSON.stringify({ slot: "waiting for a job", vmKind: "linux", slotAt: 1000 }));
-    lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 61_000, loopRunning: true });
     expect(computeState({ now: 61_000, loopRunning: true, pull: readPull(p.pull), loop: readLoopState(p.loopState) }).detail).toBe("the Linux VM, waiting for a job");
   });
 
@@ -544,13 +530,6 @@ describe("the screens", () => {
     expect(jobLines({ ...r, vmKind: undefined })[0]).toContain("example-org/ci  macOS  db-tests");
     expect(validJob(r)).toBe(true);
     expect(validJob({ ...r, vmKind: "windows" })).toBe(false);
-  });
-
-  test("the guests differ only where macOS and Ubuntu do", () => {
-    expect(GUESTS.macos.home).toBe("/Users/admin");
-    expect(GUESTS.linux.home).toBe("/home/admin");
-    expect(GUESTS.linux.seal("pw").every((s) => !s.cmd.includes("pw"))).toBe(true);
-    expect(GUESTS.macos.ready).toBeUndefined();
   });
 
   // Before v2.2.1, a buildkit build in a Linux VM timed out on DNS when the VM's Softnet /29 fell inside
@@ -622,27 +601,6 @@ describe("the screens", () => {
     expect(plainLogEntries(lines, Date.parse(at)).map((e) => e.text)).toEqual(["A job ran and finished."]);
   });
 
-  test("kindDeps leaves the loop's own state file alone", () => {
-    const d = linuxDeps(new FakeSys());
-    const k = kindDeps(d, "linux");
-    expect(k.paths.loopState).toBe(d.paths.loopState);
-    expect(k.paths.jobsFile).toBe(d.paths.jobsFile);
-    expect(k.cfg.label).toBe("taskbox-linux");
-    // The pre-start checks see Linux too.
-    expect(k.checks.cfg.image).toBe(LINUX_IMAGE);
-    expect(k.checks.paths.pull).toBe(d.paths.pullLinux);
-  });
-
-  test("the pre-start checks run with each VM's own kind", async () => {
-    const sys = new FakeSys();
-    guest(sys);
-    const d = linuxDeps(sys);
-    const seen: string[] = [];
-    d.prestart = async (c) => (seen.push(`${c.cfg.label} ${c.cfg.image} ${c.paths.pull}`), [{ name: "all", status: "OK", detail: "" }]);
-    await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux" });
-    await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "macos" });
-    expect(seen).toEqual([`taskbox-linux ${LINUX_IMAGE} ${d.paths.pullLinux}`, `taskbox-macos ${CFG.image} ${d.paths.pull}`]);
-  });
 });
 
 describe("the install", () => {

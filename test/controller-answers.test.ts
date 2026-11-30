@@ -1,5 +1,4 @@
-// The controller remembers each box's agreed answers version, and says so
-// when a box drops to an older one.
+// The controller remembers each box's answers version and says when a box drops to an older one.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

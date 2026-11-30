@@ -1,5 +1,4 @@
-// taskbox.json: the settings for labels, sources, classes and timings (v2.4.0), and the keys an
-// earlier release reads.
+// taskbox.json: labels, sources, classes, timings, and keys an earlier release reads.
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

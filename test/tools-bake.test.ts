@@ -221,24 +221,19 @@ describe("the VM each job clones", () => {
   const B = "b".repeat(64);
   const pin = pinKey(node);
   const vms = (...r: BaseRecord[]) => r.map((x) => ({ name: x.name, image: false }));
-  test("the image when the cache is off, or nothing is pinned for the kind", () => {
-    const a = rec(A, [pin], 1);
-    expect(cloneSourceOf({ enabled: false, kind: "linux", image: LINUX_IMAGE, current: A, pinned: new Set([pin]), bases: [a], vms: vms(a) }).source).toBe(LINUX_IMAGE);
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: undefined, pinned: new Set([pin]), bases: [a], vms: vms(a) }).source).toBe(LINUX_IMAGE);
-  });
-  test("the current generation's base, then an older one only while all its pins are still pinned", () => {
+  test("the current generation's base, an older one only while all its pins are still pinned, else the image", () => {
     const old = rec(A, [pin], 1);
     const now = rec(B, [pin, "bun@" + "d".repeat(64) + "#"], 2);
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set([pin]), bases: [now, old], vms: vms(now, old) }).source).toBe(now.name);
-    // Waiting for B's bake: A still serves, its one pin is still pinned.
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set([pin]), bases: [old], vms: vms(old) }).source).toBe(old.name);
-    // The pin is taken away: A is never served again.
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set(), bases: [old], vms: vms(old) }).source).toBe(LINUX_IMAGE);
-  });
-  test("a base of another image, or one the engine doesn't list, is no base", () => {
+    const src = (o: Partial<Parameters<typeof cloneSourceOf>[0]>) => cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set([pin]), bases: [now, old], vms: vms(now, old), ...o }).source;
+    expect(src({})).toBe(now.name);
+    expect(src({ bases: [old], vms: vms(old) })).toBe(old.name);
+    // The image when the cache is off, nothing is pinned, the pin is taken away, the base is of
+    // another image, or the engine doesn't list it.
+    expect(src({ enabled: false })).toBe(LINUX_IMAGE);
+    expect(src({ current: undefined })).toBe(LINUX_IMAGE);
+    expect(src({ pinned: new Set(), bases: [old], vms: vms(old) })).toBe(LINUX_IMAGE);
     const other = rec(A, [pin], 1, "ghcr.io/cirruslabs/ubuntu@sha256:" + "9".repeat(64));
-    const gone = rec(A, [pin], 1);
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: A, pinned: new Set([pin]), bases: [other, gone], vms: vms(other) }).source).toBe(LINUX_IMAGE);
+    expect(src({ current: A, bases: [other, old], vms: vms(other) })).toBe(LINUX_IMAGE);
   });
 });
 
@@ -373,17 +368,15 @@ describe("the pass", () => {
 
 describe("the guest's side", () => {
   const m = { v: 1 as const, os: "linux" as const, entries: [{ name: node.name, sha256: node.sha256, bytes: 3, toolcache: node.toolcache }, { name: "bun.zip", sha256: sha(BUN), bytes: 3, toolcache: { tool: "bun", version: "1.3.13", arch: "arm64", strip: 1 } }] };
-  test("the share is mounted read-only on each kind", () => {
+  test("the share is mounted read-only and SSH sealed on each kind; no value the script takes can be a shell word", () => {
     expect(bakeScript("linux", "a".repeat(64), m, DEFAULT_TOOL_CACHE, "admin")).toContain("-o ro 'taskbox-tools'");
     expect(bakeScript("macos", "a".repeat(64), { ...m, os: "macos" }, DEFAULT_TOOL_CACHE, "admin")).toContain("mount_virtiofs -r 'taskbox-tools'");
-  });
-  test("no value the script takes can be a shell word", () => {
+    expect(sealScript("linux")).toContain("systemctl mask --now ssh.socket ssh.service");
+    expect(sealScript("macos")).toContain("launchctl disable system/com.openssh.sshd");
     const bad = { ...m, entries: [{ ...m.entries[0]!, name: "x'; rm -rf /; '" }] };
     expect(() => bakeScript("linux", "a".repeat(64), bad, DEFAULT_TOOL_CACHE, "admin")).toThrow("not a value the bake takes");
     expect(() => bakeScript("linux", "a".repeat(64), m, "/opt/$(id)", "admin")).toThrow("not a value the bake takes");
     expect(() => bakeScript("linux", "not hex", m, DEFAULT_TOOL_CACHE, "admin")).toThrow("not a generation id");
-  });
-  test("the runner's .env path can't be a shell word", () => {
     expect(() => runnerEnvScript("/home/admin/$(id)")).toThrow();
   });
 });
@@ -444,10 +437,6 @@ describe("the bake's seal, its paths, and its waits", () => {
     expect(await bake(bakeDeps(e2), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false });
     expect(e2.scripts).toEqual(["seal"]);
     expect(e2.vms.size).toBe(0);
-  });
-  test("the seal turns SSH off on each kind", () => {
-    expect(sealScript("linux")).toContain("systemctl mask --now ssh.socket ssh.service");
-    expect(sealScript("macos")).toContain("launchctl disable system/com.openssh.sshd");
   });
   test("a Linux base is left with no machine-id and no saved random seed; the manifest's hash is checked in the guest", () => {
     const l = bakeScript("linux", "a".repeat(64), { v: 1, os: "linux", entries: [] }, DEFAULT_TOOL_CACHE, "admin");

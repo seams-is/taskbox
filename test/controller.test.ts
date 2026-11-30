@@ -1,5 +1,4 @@
-// taskbox on the controller, against a fake Tailscale, a fake ssh, a box on v2.6.1 and a v3 box
-// answered by the box's own code.
+// taskbox on the controller, against fake Tailscale and ssh, a v2.6.1 box and a v3 box.
 import { describe, expect, test } from "bun:test";
 import { envelope } from "../src/envelope.ts";
 import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";

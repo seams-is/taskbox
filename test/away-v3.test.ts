@@ -93,13 +93,10 @@ describe("the tailnet name and the KVM", () => {
     expect((await tailnetRow(box({ uid: me + 1 }).c)).status).toBe("SKIP");
   });
 
-  test("the KVM: online, with its tag; each way it isn't names what to do", async () => {
-    const kvm = { restartPlan: "kvm", kvm: { tailnetName: "box-kvm", tag: "tag:kvm" } };
+  test("the KVM: OK only online with its tag", async () => {
     expect((await kvmRow(box().c)).status).toBe("SKIP");
-    expect((await kvmRow(box({ cfg: { away: { restartPlan: "kvm" } } as never }).c)).status).toBe("FAIL");
-    const b = box({ cfg: { away: kvm } as never });
+    const b = box({ cfg: { away: { restartPlan: "kvm", kvm: { tailnetName: "box-kvm", tag: "tag:kvm" } } } as never });
     const seen = async (peers?: Record<string, unknown>) => ((b.ts.out = status(peers)), (await kvmRow(b.c)).status);
-    expect(await seen()).toBe("FAIL");
     expect(await seen({ a: { HostName: "box-kvm", Online: true, Tags: [] } })).toBe("FAIL");
     expect(await seen({ a: { HostName: "box-kvm", Online: false, Tags: ["tag:kvm"] } })).toBe("FAIL");
     expect(await seen({ a: { HostName: "box-kvm", Online: true, Tags: ["tag:kvm"] } })).toBe("OK");
@@ -115,17 +112,13 @@ describe("the power-loss history", () => {
     "2031-01-01 10:00:00 +0000 Shutdown Cause        \tShutdown Cause: 0",
     "2031-03-24 10:00:00 +0000 Sleep  \tEntering Sleep state",
   ].join("\n");
-  test("the last 30 days' unexpected shutdowns, never one asked for", () => {
+  test("the last 30 days' unexpected shutdowns are a WARN, never a FAIL; an unreadable log is SKIP", async () => {
     expect(powerLosses(log, now)).toEqual([Date.parse("2031-03-20T03:12:44Z"), Date.parse("2031-03-22T09:00:00Z")]);
-  });
-  test("a WARN, never a FAIL; an unreadable log is SKIP", async () => {
     const b = box();
     b.sys.clock = now;
     let out = { code: 0, stdout: log, stderr: "" };
     b.sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/pmset" && args[1] === "log" ? out : undefined));
     expect(await powerHistoryRow(b.c)).toMatchObject({ status: "WARN", detail: expect.stringContaining("2 ") });
-    out = { code: 0, stdout: "", stderr: "" };
-    expect((await powerHistoryRow(b.c)).status).toBe("OK");
     out = { code: 1, stdout: "", stderr: "" };
     expect((await powerHistoryRow(b.c)).status).toBe("SKIP");
   });

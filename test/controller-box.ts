@@ -1,6 +1,4 @@
-// A box for the controller's tests, answered by the box's own code: each line the controller sends goes
-// through the agent shell's own check (src/shell.ts commandFor), then the box's own main (src/cli.ts)
-// on a fake box, so every envelope the controller reads is one the box itself made. Nothing real runs.
+// A v3 box for the controller's tests: each line goes through the box's own shell check and main.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type CliDeps, main } from "../src/cli.ts";

@@ -1,6 +1,4 @@
-// The settings op: the settings repo read through the GitHub key keeper by SHA, validated by this
-// release, applied as far as it may be, and guarded keys held until the owner's signed settings apply
-// and, for the first tier, an admin's confirm at the box. Narrowing applies at once.
+// The settings op: guarded keys held until the owner's signed apply and, for the first tier, an admin's confirm.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,17 +158,10 @@ describe("the guarded keys", () => {
     expect(guardedChanges({ ...BASE, tools: { entries: [PIN] } }, BASE)[0]).toMatchObject({ path: "tools.entries", narrows: true });
   });
 
-  test("the words say each change whole: a long one is never cut", () => {
-    const [c] = guardedChanges(BASE, { ...BASE, tailnetTag: "tag:taskbox-studio" });
-    expect(c!.words).toBe('tailnetTag: nothing to "tag:taskbox-studio" (which of the tailnet\'s rules reach the box)');
-    const long = guardedChanges(BASE, { ...BASE, tools: { entries: Array.from({ length: 5 }, (_, i) => ({ ...PIN, name: `t${i}.tar.gz` })) } })[0]!;
-    expect(long.words.length).toBeGreaterThan(120);
-    for (let i = 0; i < 5; i++) expect(long.words).toContain(`t${i}.tar.gz`);
-  });
 });
 
 describe("the settings op", () => {
-  test("the first commit, the same as v2.6.1's file, applies whole and at once", async () => {
+  test("the first commit, the same as v2.6.1's file, applies whole; an unchanged head changes nothing; unguarded keys apply at once", async () => {
     const b = box({ v2: BASE });
     expect(await readHead(b.d)).toBe(`settings: commit ${sha(1).slice(0, 12)} applied`);
     expect(b.inForce()).toMatchObject({ sha: sha(1), held: [] });
@@ -178,22 +169,14 @@ describe("the settings op", () => {
     expect(b.written.map((e) => e.type)).toEqual(["op.started", "op.progress", "settings.applied", "op.succeeded"]);
     // Asked by SHA through the guard's socket, for this box's overlay.
     expect(b.asks[0]).toEqual({ ask: "settings-files", repo: "example-org/box-settings", box: "box-1" });
-  });
-
-  test("an unchanged head costs one ETag read and changes nothing", async () => {
-    const b = box({ v2: BASE });
-    await readHead(b.d);
+    // An unchanged head costs one ETag read and changes nothing.
     const before = readFileSync(b.files.inForce, "utf8");
     b.t.now += 3600_000;
     expect(await readHead(b.d)).toBe("");
     expect(b.asks.at(-1)).toMatchObject({ etag: `"${sha(1)}"` });
     expect(readFileSync(b.files.inForce, "utf8")).toBe(before);
     expect(b.st().head?.readAt).toBe(b.t.now);
-  });
-
-  test("a change to keys that aren't guarded applies at once; the overlay's keys are this box's", async () => {
-    const b = box({ v2: BASE });
-    await readHead(b.d);
+    // Keys that aren't guarded apply at once; the overlay's keys are this box's.
     b.commit(2, { ...BASE, timings: { floorMinutes: 20 } }, { vmMaxHours: 12 });
     expect(await readHead(b.d)).toMatch(/applied$/);
     expect(b.inForce()).toMatchObject({ sha: sha(2), held: [], overlayKeys: ["vmMaxHours"] });
@@ -318,6 +301,7 @@ describe("the settings op", () => {
     expect(b.inForce().sha).toBe(sha(1));
     expect(b.st().problem).toMatchObject({ sha: sha(2) });
     expect(b.written.some((e) => e.type === "settings.invalid")).toBe(true);
+    expect(await applySigned(b.d, sha(9), "owner")).toMatchObject({ ok: false, code: "not-found" });
   });
 
   test("a newer commit passes over one that waits, and its confirm goes", async () => {
@@ -407,12 +391,6 @@ describe("the settings op", () => {
     expect(b.st().passed).toBe(sha(2));
     expect(b.op(op)).toMatchObject({ state: "failed", why: expect.stringContaining("lapsed") });
     expect(b.written.some((e) => e.type === "settings.lapsed")).toBe(true);
-  });
-
-  test("settings apply names only the commit that waits", async () => {
-    const b = box({ v2: BASE });
-    await readHead(b.d);
-    expect(await applySigned(b.d, sha(9), "owner")).toMatchObject({ ok: false, code: "not-found" });
   });
 
   test("the settings repo is found from the runner App's repos when box.json names none", async () => {

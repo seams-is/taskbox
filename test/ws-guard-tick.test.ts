@@ -1,6 +1,4 @@
-// The workspace pass beside the guard's 2 s pf tick: never awaited, one at a time, and a failure in
-// it never stops pf upkeep. Also the guard's label (no lease), and taskbox check's Workspaces fence
-// row, which reads the agent spool workspace requests come through.
+// The workspace pass beside the guard's 2 s pf tick: never awaited, one at a time, never stops pf upkeep.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

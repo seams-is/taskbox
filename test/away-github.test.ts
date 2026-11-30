@@ -45,7 +45,9 @@ describe("a GitHub answer, classed", () => {
     expect(rateWaitMs(res(429), NOW)).toBeNull();
   });
 
-  test("a body that isn't JSON, a body read that times out, and a key that isn't one", async () => {
+  test("a body that isn't JSON, a read or fetch that times out or can't connect, and a key that isn't one", async () => {
+    expect(fetchFailed(Object.assign(new Error("t"), { name: "TimeoutError" }), "x").kind).toBe("timeout");
+    expect(fetchFailed(new TypeError("fetch failed"), "x").kind).toBe("network");
     const { bodyFailed } = await import("../src/ghfail.ts");
     expect(bodyFailed(new SyntaxError("x"), "x").kind).toBe("server");
     expect(bodyFailed(Object.assign(new Error("t"), { name: "TimeoutError" }), "x").kind).toBe("timeout");
@@ -58,10 +60,6 @@ describe("a GitHub answer, classed", () => {
     await expect(bad.token("runners")).rejects.toMatchObject({ kind: "key" });
   });
 
-  test("a fetch that times out or can't connect", () => {
-    expect(fetchFailed(Object.assign(new Error("t"), { name: "TimeoutError" }), "x").kind).toBe("timeout");
-    expect(fetchFailed(new TypeError("fetch failed"), "x").kind).toBe("network");
-  });
 });
 
 describe("the runner chain", () => {
@@ -117,18 +115,11 @@ describe("the runner chain", () => {
 describe("status reads it", () => {
   const rec = { failures: 3, since: NOW, last: "key" as const, status: 401, offsetS: null, waitUntil: null, at: NOW, threshold: 3 };
 
-  test("Failing in place of Ready, as ci and as remote alike", () => {
-    expect(computeState({ now: NOW, loop: { slot: "starting a VM", github: rec } }).word).toBe("Failing");
+  test("Failing in place of Ready; a running job outranks a rate limit's wait; Stopped, ci away and Downloading keep their words", () => {
     expect(computeState({ now: NOW, loopRunning: true, loop: { slot: "starting a VM", github: rec } }).word).toBe("Failing");
-  });
-
-  test("a running job outranks a rate limit's wait", () => {
     const rate = { failures: 0, since: null, last: "rate" as const, status: 429, offsetS: null, waitUntil: NOW + 600_000, at: NOW, threshold: 3 };
     expect(computeState({ now: NOW, loop: { slot: "running a job", job: "build", github: rate } }).word).toBe("Running");
     expect(computeState({ now: NOW, loop: { slot: "idle", github: rate } }).word).toBe("Waiting");
-  });
-
-  test("Stopped, ci away and Downloading keep their words", () => {
     expect(computeState({ now: NOW, stoppedAt: NOW, loop: { github: rec } }).word).toBe("Stopped");
     expect(computeState({ now: NOW, serviceAway: true, loop: { github: rec } }).word).toBe("Needs you");
     expect(computeState({ now: NOW, pull: { state: "pulling", image: "x", startedAt: NOW } as never, loop: { github: rec } }).word).toBe("Downloading");
@@ -165,8 +156,7 @@ describe("the away settings", () => {
     }
   });
 
-  // A later release's taskbox.json may add a key inside away: passed over with a line, never refused.
-  test("a key it doesn't know is passed over with a warning", () => {
+  test("a key it doesn't know, as from a later release, is passed over with a warning", () => {
     const said: string[] = [];
     expect(() => checkAway(cfg({ nope: 1, githubFailures: 5 }), (l) => said.push(l))).not.toThrow();
     expect(said).toHaveLength(1);

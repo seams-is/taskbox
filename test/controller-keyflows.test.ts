@@ -1,7 +1,4 @@
-// The controller's key flows end to end, from the owner's command line on the controller (main.ts
-// dispatch) to a stand-in box whose guard is the box's own code: its statement checker, its signed
-// and unsigned key handlers, its approvers, pending changes, ops and confirm. Only ssh, Touch ID,
-// the browser and GitHub are faked.
+// The controller's key flows end to end against a stand-in box whose guard is the box's own code.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

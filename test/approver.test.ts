@@ -1,5 +1,4 @@
-// The approver key: its shape, its fingerprint, and what an
-// update does with a new one. All pure: the signature check is a verifier the test gives.
+// The approver key: shape, fingerprint, and what an update does with a new one.
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";

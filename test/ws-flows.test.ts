@@ -1,6 +1,4 @@
-// The workspace flows on the pure model (workspace/flows.ts): downsize to Light and its time-out,
-// pause now, the stop at once for memory and its resume,
-// accounts bound to claim keys, and more pool accounts.
+// The workspace flows on the pure model (workspace/flows.ts).
 import { describe, expect, test } from "bun:test";
 import { downsize, downsized, flowsTick, freeze, pauseNow, thaw } from "../src/workspace/flows.ts";
 import { approve, assign, doFor, emptyState, end, find, held, onBoot, start, tick, type WsState } from "../src/workspace/model.ts";

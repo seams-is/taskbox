@@ -1,7 +1,4 @@
-// key rotate tailscale (tsrotate.ts, tsbox.ts): the job VMs drained and gone, tailscaled's socket
-// locked against the service account and tailscaled restarted, its state copied aside, all before
-// the re-auth; Tailscale SSH off until the pinned tailnet is proved; a slow or failed rotation puts
-// the old sign-in back; and the guard settles one whose op ended mid-way. Against fakes.
+// key rotate tailscale (tsrotate.ts, tsbox.ts): drained, locked and copied aside before the re-auth; SSH off until the tailnet is proved.
 import { describe, expect, test } from "bun:test";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

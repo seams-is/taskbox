@@ -1,5 +1,4 @@
-// The settings' layers: the code's defaults, the product file, then box.json for the keys of its
-// class. A key outside the class is passed over alone, and a box.json that fails is set aside.
+// The settings' layers: defaults, the product file, then box.json for its class's keys.
 import { describe, expect, test } from "bun:test";
 import { boxSettingsRow, type CheckContext } from "../src/checks.ts";
 import { awayOf, DEFAULT_AWAY, DEFAULT_TIMINGS, sourceOf, timingsOf } from "../src/config.ts";

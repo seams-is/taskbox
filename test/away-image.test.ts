@@ -19,13 +19,17 @@ function guest(sys: FakeSys) {
   };
 }
 
+function start(imageCheck: () => string | undefined, sys = new FakeSys()) {
+  const d = loopDeps(sys, tempRoot());
+  mkdirSync(d.paths.projectState, { recursive: true });
+  const box = new Slots(1);
+  return { sys, d, box, run: () => oneJob({ ...d, box, imageCheck }, () => "c0ffee0", "c0ffee0") };
+}
+
 describe("an image that went missing", () => {
   test("is marked for the pull section, and reads no Failing", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    mkdirSync(d.paths.projectState, { recursive: true });
-    const box = new Slots(1);
-    const out = await oneJob({ ...d, box, imageCheck: () => IMAGE_GONE }, () => "c0ffee0", "c0ffee0");
+    const { sys, d, box, run } = start(() => IMAGE_GONE);
+    const out = await run();
     expect(out).toBe("prestart-failed");
     expect([...box.missing]).toEqual(["macos"]);
     expect(readStateJson<Record<string, unknown>>(d.paths.loopState)?.failing).toBeUndefined();
@@ -33,11 +37,8 @@ describe("an image that went missing", () => {
   });
 
   test("a manifest that doesn't match stays Failing, and nothing is downloaded", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    mkdirSync(d.paths.projectState, { recursive: true });
-    const box = new Slots(1);
-    const out = await oneJob({ ...d, box, imageCheck: () => "the cached image's manifest doesn't match the pinned digest" }, () => "c0ffee0", "c0ffee0");
+    const { d, box, run } = start(() => "the cached image's manifest doesn't match the pinned digest");
+    const out = await run();
     expect(out).toBe("failed");
     expect(box.missing.size).toBe(0);
     expect(readStateJson<Record<string, unknown>>(d.paths.loopState)?.failing).toMatch(/doesn't match the pinned digest/);
@@ -46,12 +47,9 @@ describe("an image that went missing", () => {
   test("a clone that failed because the image is gone marks it too", async () => {
     const sys = new FakeSys();
     sys.responders.unshift((cmd, args) => (cmd.endsWith("/tart") && args[0] === "clone" ? { code: 1, stdout: "", stderr: "no such image" } : undefined));
-    const d = loopDeps(sys, tempRoot());
-    mkdirSync(d.paths.projectState, { recursive: true });
-    const box = new Slots(1);
     let checks = 0;
-    const imageCheck = () => (++checks === 1 ? undefined : IMAGE_GONE);
-    await oneJob({ ...d, box, imageCheck }, () => "c0ffee0", "c0ffee0").catch(() => "thrown");
+    const { box, run } = start(() => (++checks === 1 ? undefined : IMAGE_GONE), sys);
+    await run().catch(() => "thrown");
     expect([...box.missing]).toEqual(["macos"]);
   });
 

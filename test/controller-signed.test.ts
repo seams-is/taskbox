@@ -1,5 +1,4 @@
-// The owner's signed commands from the controller: the approval signer, and --signed sending, checked
-// by the box's own statement checker (core/statement.ts checkSigned) on a stand-in box.
+// The owner's signed commands from the controller, checked by the box's own statement checker.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -1,8 +1,4 @@
-// The guard's workspace pass (src/workspace/pass.ts) on a fake box and a fixed clock: workspaces off,
-// a restart, the disk floor, the fence's processes and pf anchor, the time rules, starts within
-// sizes and the budget, the loop's own count against pgrep's, the proof before ready, ending, the
-// hand-over of an account another agent used, and a torn state. Requests reach the state through
-// the handlers (ws-handlers.test.ts); here the state is written as root would.
+// The guard's workspace pass (workspace/pass.ts) on a fake box and a fixed clock; the state written as root would.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -30,8 +26,7 @@ const owner = keyPair();
 const WSCFG: Config = { ...CFG, accounts: { ...CFG.accounts, workspaces: { pool: "taskbox-ws", size: 2 } } };
 const BUDGET = { memoryMB: 22360, cpus: 10 };
 
-// A box with workspaces on: a key pinned, two pool accounts recorded, the agent account, and a loop
-// with nothing running.
+// Workspaces on: a key pinned, two pool accounts, the agent account, and an idle loop.
 async function wsBox(o: { pin?: boolean } = {}) {
   const root = tempRoot();
   const p = paths(root, testBox());
@@ -101,7 +96,6 @@ async function wsBox(o: { pin?: boolean } = {}) {
   return { root, p, sys, box, d, mem, proof, users, loop, state, put, evs, pass: () => workspacePass(d, mem) };
 }
 
-// A probe that passes unless told to fail.
 function fakeProof(o: { fail?: boolean } = {}) {
   const runs: string[][] = [];
   const listeners: { host: string; seen: Set<string>; closed?: boolean }[] = [];
@@ -254,16 +248,12 @@ describe("starting and ready", () => {
     expect(openFor({ ...s, beat: T }, "taskbox-ws1", BOOT1, T)).toHaveProperty("ws");
     expect(b.evs().map((e) => e.type)).toEqual(expect.arrayContaining(["workspace.starting", "workspace.ready"]));
   });
-  test("a VM pgrep sees that the loop doesn't list keeps a workspace starting", async () => {
+  test("a Light goes ready beside one CI VM that fits the budget, and waits beside two that don't, or a VM pgrep sees that the loop doesn't list", async () => {
     const b = await wsBox();
     b.put(startingLight());
     b.box.serviceVms = 1;
     await b.pass();
     expect(find(b.state(), "nova-1")!.state).toBe("starting");
-  });
-  test("a Light goes ready beside one CI VM that fits the budget, and waits beside two that don't", async () => {
-    const b = await wsBox();
-    b.put(startingLight());
     b.box.serviceVms = 2;
     b.box.loop = { slotCount: 2, slots: { "1": { slot: "running a job", vmKind: "macos", job: "app/build", slotAt: T }, "2": { slot: "waiting for a job", vmKind: "macos" } } };
     b.loop();
@@ -332,7 +322,7 @@ describe("handing an account to another agent", () => {
     mkdirSync(join(b.users, "taskbox-ws1"), { mode: 0o700 });
     writeFileSync(join(b.users, "taskbox-ws1", "render.exr"), "frames");
     await b.pass();
-    // The test's own user owns the home, not taskbox-ws1's ID, so the guard won't move it.
+    // The home is the test user's, not taskbox-ws1's, so the guard won't move it.
     expect(find(b.state(), "vega-3")).toMatchObject({ state: "failed" });
     expect(existsSync(join(b.users, "taskbox-ws1", "render.exr"))).toBe(true);
     const ops = listOps({ dir: rootStateOf(b.p).ops, owner: me }).ops;

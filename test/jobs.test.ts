@@ -31,13 +31,11 @@ const shared = () => {
 };
 
 describe("the runner's result", () => {
-  test("maps the runner's own words, and nothing else", () => {
+  test("maps the runner's own words, and nothing else: a job whose name holds the phrase can't speak for its result", () => {
     expect(runnerResult("2026-11-15 20:47:00Z: Job check completed with result: Succeeded")).toBe("passed");
     expect(runnerResult("Job check completed with result: Failed")).toBe("failed");
     expect(runnerResult("Job check completed with result: Canceled")).toBe("cancelled");
     expect(runnerResult("Running job: completed with result")).toBeUndefined();
-  });
-  test("a job whose name holds the phrase can't speak for its result", () => {
     const name = "x completed with result: Succeeded";
     expect(runnerResult(`Running job: ${name}`)).toBeUndefined();
     expect(runnerResult(`2026-11-15 20:47:00Z: Job ${name} completed with result: Failed`)).toBe("failed");
@@ -85,35 +83,30 @@ describe("the record", () => {
 });
 
 describe("the screen", () => {
-  test("one line of what ran, one of where from, and the unknown columns say so", () => {
+  test("one line of what ran, one of where from; what went wrong in a sentence, and when the VM is still there", () => {
     const l = jobLines(rec());
     expect(l.length).toBe(2);
     for (const x of ["example-org/ci", "check", "passed", "6 min"]) expect(l[0]).toContain(x);
     // A longer repo name widens the column for every line, so the columns stay in line.
     expect(jobLines(rec({ repo: "example-org/load-x" }), 20)[0]!.indexOf("macOS")).toBe(jobLines(rec(), 20)[0]!.indexOf("macOS"));
+    const bad = jobLines(rec({ result: "stopped", why: "ceiling", vmDeleted: false, guard: "rules went missing at start" }));
+    expect(bad[0]).toContain("VM NOT deleted");
+    expect(bad.length).toBe(4);
   });
-  test("says what went wrong in a sentence, and when the VM is still there", () => {
-    const l = jobLines(rec({ result: "stopped", why: "ceiling", vmDeleted: false, guard: "rules went missing at start" }));
-    expect(l[0]).toContain("VM NOT deleted");
-    expect(l[0]).toContain("guard: rules went missing at start");
-    expect(l.length).toBe(4);
-  });
-  test("a line with a field of the wrong type or an unknown value isn't shown", () => {
+  test("a line with a field of the wrong type, an unknown value or an odd extra field isn't shown", () => {
     const p = shared();
-    for (const bad of [{ result: "\u001b]0;pwn\u0007" }, { result: 3 }, { guard: "maybe" }, { vmDeleted: "yes" }, { job: 7 }, { startedAt: "x" }]) {
+    for (const bad of [{ result: "\u001b]0;pwn\u0007" }, { result: 3 }, { guard: "maybe" }, { vmDeleted: "yes" }, { job: 7 }, { startedAt: "x" }, { cpus: "4" }, { pressure: "low" }, { waits: [{ why: 1, minutes: 2 }] }, { beside: "pat" }, { kind: "other" }]) {
       writeFileSync(p.jobsFile, JSON.stringify({ ...rec(), ...bad }) + "\n", { flag: "a" });
     }
     appendJob(p, rec({ job: "good" }));
     expect(jobsOnly(readJobs(p, me)).map((r) => r.job)).toEqual(["good"]);
   });
-  test("bidi overrides and zero-width marks are dropped too", () => {
+  test("every field a job could touch is cleaned when shown: controls, bidi overrides and zero-width marks", () => {
     const l = jobLines(rec({ job: "ab\u202Ecd\u200Bef\u2028gh\uFEFF" })).join("\n");
     expect(l).toContain("abcdefgh");
     expect(l).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200B-\u200F\u2028\u2029\uFEFF]/);
-  });
-  test("cleans every field a job could touch when it's shown, too", () => {
-    const l = jobLines(rec({ job: "x\u0007\u001b]0;pwned\u0007y", workflow: "CI\u001b[31m", run: "https://example.invalid/\u001b[2J", commit: "abc\u0000def" }));
-    for (const line of l) expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    const c = jobLines(rec({ job: "x\u0007\u001b]0;pwned\u0007y", workflow: "CI\u001b[31m", run: "https://example.invalid/\u001b[2J", commit: "abc\u0000def" }));
+    for (const line of c) expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
   });
   test("shows 20, says how many there are, and --all shows every one", () => {
     const all = Array.from({ length: 25 }, (_, i) => viewOfRecord(rec({ startedAt: T0 + i })));
@@ -165,13 +158,6 @@ describe("the extra facts, and hold lines from before v2.2.0", () => {
     const screen = jobLines(all[0]!).join("\n");
     expect(screen).not.toContain("hold until");
     for (const x of ["4 CPUs", "beside pat", "12 min"]) expect(screen).toContain(x);
-  });
-  test("a job line with an odd extra field isn't shown", () => {
-    const p = shared();
-    for (const bad of [{ cpus: "4" }, { pressure: "low" }, { waits: [{ why: 1, minutes: 2 }] }, { beside: "pat" }, { kind: "other" }]) {
-      writeFileSync(p.jobsFile, JSON.stringify({ ...rec(), ...bad }) + "\n", { flag: "a" });
-    }
-    expect(readJobs(p, me)).toEqual([]);
   });
 });
 

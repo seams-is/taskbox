@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeRecord } from "../src/accounts.ts";
-import { type Action, applyControl, availabilityLine, running, type Availability, argsProblem, changeControl, type Control, type ControlRequest, controlGate, initialControl, parseControl, readControl, requestOf } from "../src/availability.ts";
+import { type Action, applyControl, running, type Availability, argsProblem, changeControl, type Control, type ControlRequest, controlGate, initialControl, parseControl, readControl, requestOf } from "../src/availability.ts";
 import { FIRST_LINE } from "../src/availabilitycmd.ts";
 import { followOp } from "../src/opcmd.ts";
 import { type CliDeps, main } from "../src/cli.ts";
@@ -178,15 +178,6 @@ describe("control.json", () => {
     put(stateIn("active"));
     chmodSync(f, 0o666);
     expect(controlGate(f, me).wait).toBeDefined();
-  });
-
-  test("status's line names the availability, who asked and why; active says nothing", () => {
-    const f = join(tempRoot(), "control.json");
-    expect(availabilityLine(f, me)).toBeUndefined();
-    writeFileSync(f, JSON.stringify(stateIn("paused", { reason: "disk swap", actor: "approver (signed, key SHA256:abc)" })), { mode: 0o644 });
-    expect(availabilityLine(f, me)).toMatch(/^paused .*SHA256:abc.*disk swap$/);
-    writeFileSync(f, JSON.stringify(initialControl()), { mode: 0o644 });
-    expect(availabilityLine(f, me)).toBeUndefined();
   });
 
   test("the loop's slots' jobs, for the drain's progress", () => {

@@ -1,5 +1,4 @@
-// The controller's side of key rotate tailscale, runner and source: what it signs, what it reads
-// back from the box, and what it opens in the browser.
+// The controller's side of key rotate: what it signs, reads back and opens in the browser.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { type BoxLink, rotateAppKey } from "../src/controller/keys.ts";

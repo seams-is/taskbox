@@ -1,5 +1,4 @@
-// A clock read that fails is
-// never a reason to end, kill or allow anything.
+// A clock read that fails is never a reason to end, kill or allow anything.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";

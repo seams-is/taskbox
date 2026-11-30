@@ -28,26 +28,7 @@ function removeDeps() {
 }
 
 describe("taskbox remove and the box's runners", () => {
-  test("it asks GitHub nothing, and says GitHub drops the runners", async () => {
-    const { d, sys, said } = removeDeps();
-    sys.fetch = async () => {
-      throw new Error("remove called GitHub");
-    };
-    expect(await remove(d, { serviceUid: 502 })).toBe(0);
-    expect(existsSync(d.paths.opt)).toBe(false);
-    expect(said.find((l) => l.startsWith("Did: "))).toContain("for GitHub to drop");
-  });
-
-  test("a pipe where ci's key was is never opened", async () => {
-    const { d, p } = removeDeps();
-    mkdirSync(join(p.key, ".."), { recursive: true });
-    Bun.spawnSync(["/usr/bin/mkfifo", p.key]);
-    // Opening a pipe with no writer waits for ever, so a read of it would time this test out.
-    expect(await remove(d, { serviceUid: 502 })).toBe(0);
-  });
-
-  // The command itself, as the owner types it through sudo: with ci's key a pipe, a read of it
-  // would wait for ever, and every call to GitHub is recorded.
+  // ci's key is a pipe, so a read of it would wait for ever.
   test("the command reads no key and makes no GitHub call before it removes", async () => {
     const { d, p, sys, said } = removeDeps();
     mkdirSync(p.app, { recursive: true });

@@ -1,5 +1,4 @@
-// The update's pure parts: which release to take, what proves one, when an auto-update begins, the
-// update settings and their window, the signer changes, and the install records and marks.
+// The update's pure parts: release choice, proof, auto-update, window, signer changes, records.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
