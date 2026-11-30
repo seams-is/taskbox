@@ -10,7 +10,7 @@ import { statementFor } from "./release-fixture.ts";
 
 const L = (version: string) => ({ version, publishedAt: 0 });
 
-function env(o: { listed?: string[]; verdict?: Verdict; signals?: (n: number) => Signals; drain?: ("draining" | "drained" | "gone")[]; installed?: string; goBack?: string; liveUntil?: string; stage?: string; marks?: Marks; kept?: { version: string; dir: string; record?: InstallRecord }[]; held?: number } = {}) {
+function env(o: { listed?: string[]; verdict?: Verdict; signals?: (n: number) => Signals; drain?: ("draining" | "drained" | "gone")[]; installed?: string; goBack?: string; liveUntil?: string; stage?: string; marks?: Marks; kept?: { version: string; dir: string; record?: InstallRecord }[]; held?: number; paused?: string; testJob?: boolean } = {}) {
   const did: string[] = [];
   const reports: Report[] = [];
   let t = 0;
@@ -51,7 +51,8 @@ function env(o: { listed?: string[]; verdict?: Verdict; signals?: (n: number) =>
     swap: async (to) => void did.push(`swap ${to}`),
     baseline: async () => ({ Guard: "OK" }),
     need: () => ["guard", "loop"],
-    testJob: () => false,
+    testJob: () => o.testJob ?? false,
+    ...(o.paused ? { paused: () => o.paused } : {}),
     signals: async () => (o.signals ?? (() => ({ beats: { guard: true, loop: true }, rows: { Guard: "OK" }, selftest: "passed" as const })))(polls++),
     watchDeadline: () => undefined,
     endWatch: async () => void did.push("end watch"),
@@ -148,6 +149,14 @@ describe("the update op", () => {
     expect(end.why).toContain("going back failed: Can't go back");
     expect(x.time()).toBeGreaterThanOrEqual(5 * 60_000);
     expect(x.did).not.toContain("resume");
+  });
+
+  test("on a paused box the proof waits for no job VM: it passes on the beats and check, says what is waived, and the box is paused again", async () => {
+    const x = env({ paused: "the box is paused", testJob: true, signals: () => ({ beats: { guard: true, loop: true }, rows: { Guard: "OK" }, selftest: "running" }) });
+    const end = await runUpdate(x.e, {}, { proveMs: 60 * 60_000 });
+    expect(end).toEqual({ state: "succeeded", why: "proved: the box is paused, so it passed on the beats and check. The selftest and the test job run once the box resumes", result: { installed: "3.0.1", from: "3.0.0", evidence: [], waived: ["the selftest", "the test job"] } });
+    expect(x.time()).toBe(0);
+    expect(x.did.slice(-2)).toEqual(["ended /opt/taskbox-3.0.1-bbbbbb installed", "resume"]);
   });
 
   test("real jobs' failures while proving are kept as evidence, and the update still succeeds", async () => {

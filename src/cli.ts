@@ -127,6 +127,16 @@ function errorOf(exit: number, lines: string[]): ErrorBody | null {
   return { code: exit === EXIT.usage ? "usage" : exit === EXIT.timeout ? "timeout" : exit === EXIT.denied ? "denied" : "failed", message: body[0] ?? lines[0] ?? "The command failed.", fix: next ? next.slice(6) : null, who: null };
 }
 
+// --version: this taskbox's release, from its install record. Needs no settings.
+function version(deps: CliDeps): number {
+  let tag: unknown;
+  try {
+    tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
+  } catch {}
+  deps.say(`taskbox ${typeof tag === "string" ? cleanLine(tag).slice(0, 30) : "(release not known)"}`);
+  return EXIT.ok;
+}
+
 export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<number> {
   const say = deps.say;
   const err = deps.err ?? ((l: string) => console.error(l));
@@ -141,6 +151,9 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     say("Type taskbox and a command with --help for its flags.");
     return EXIT.ok;
   }
+
+  // taskbox --version, alone: the same as after a command.
+  if (words.length === 1 && words[0] === "--version") return version(deps);
 
   // Each of v2.6.0's old names prints one line and exits 2. Said before anything is read, so it needs no settings.
   const old = renamed(
@@ -171,14 +184,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     return EXIT.ok;
   }
   // --version: this taskbox's release, from its install record.
-  if (parsed.version) {
-    let tag: unknown;
-    try {
-      tag = readJson<{ tag?: unknown }>(join(deps.root, "opt/taskbox/installed.json")).tag;
-    } catch {}
-    say(`taskbox ${typeof tag === "string" ? cleanLine(tag).slice(0, 30) : "(release not known)"}`);
-    return EXIT.ok;
-  }
+  if (parsed.version) return version(deps);
   // The answers version this reader takes: one number, or for hello the list it reads.
   const theirs = parsed.answers === undefined ? [4] : versionsOf(parsed.answers);
   if (!theirs || (spec.path[0] !== "hello" && theirs.length !== 1)) {

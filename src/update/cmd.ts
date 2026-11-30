@@ -97,6 +97,16 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     c.say(line);
     return { exit: EXIT.failed, error: err("denied", line, "at-the-box") };
   }
+  // The proof runs through the loop, in the service's login session: none, and the update refuses
+  // before its yes. The guard checks again when it starts the op (update/start.ts).
+  if (kind === "update") {
+    const { serviceAway, updateAwayLine } = await import("../checks.ts");
+    if (await serviceAway(c.ops.sys, c.own.service)) {
+      const line = updateAwayLine(c.own.service);
+      c.say(line);
+      return { exit: EXIT.failed, error: err("failed", line, "at-the-box") };
+    }
+  }
   // What it would do, then the typed yes.
   let installed: string;
   try {

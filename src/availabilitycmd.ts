@@ -58,6 +58,8 @@ export async function availabilityRun(c: BoxCtx, action: Action, o: { interrupt?
   if (!out.ok) return { exit: out.code === "expired" ? EXIT.denied : EXIT.failed, result: { request: r.id, ...(out.op ? { op: out.op } : {}) }, error: err(out.code ?? "failed", out.said) };
   const after = readControl(s.control, rootUid);
   const changed = after.kind === "ok" && (before.kind !== "ok" || before.value.gen !== after.value.gen);
+  // The loop runs in the service's login session: paused, it keeps beating, so an update can prove.
+  if (action === "pause" && changed) c.say(`Leave ${c.S} logged in, so the loop keeps beating and an update can prove. To use the box, switch user.`);
   const result = { request: r.id, ...(out.op ? { op: out.op } : {}), availability: after.kind === "ok" ? after.value.availability : "active" };
   if ((action === "drain" || action === "stop") && out.op && c.flags.detach === undefined) {
     const limit = typeof c.flags.timeout === "string" ? duration(c.flags.timeout)! : 0;

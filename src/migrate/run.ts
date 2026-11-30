@@ -41,7 +41,7 @@ export interface V2Loop {
   since?: number; // when the first of them started
 }
 
-export type Proof = { kind: "pass"; text: string; evidence: string[] } | { kind: "fail"; why: string; evidence: string[] };
+export type Proof = { kind: "pass"; text: string; evidence: string[]; waived?: string[] } | { kind: "fail"; why: string; evidence: string[] };
 
 // A step: a line to note for a person, or nothing. It throws when it couldn't run, and is tried again.
 export type StepRun = () => Promise<string | undefined>;
@@ -167,7 +167,7 @@ export async function runMigration(e: MigrateEnv): Promise<Ended> {
         const p = await e.prove();
         if (p.kind === "fail") return giveUp(e, `v3 failed its proof: ${p.why}`);
         await e.endWatch();
-        event(e, "takeover.proved", `v3 is proved: ${p.text}. v2.6.1's watch has ended; v2.6.1 stays kept for taskbox rollback --to 2.6.1.`, { evidence: p.evidence });
+        event(e, "takeover.proved", `v3 is proved: ${p.text}. v2.6.1's watch has ended; v2.6.1 stays kept for taskbox rollback --to 2.6.1.`, { evidence: p.evidence, ...(p.waived?.length ? { waived: p.waived } : {}) });
       } else {
         const note = await runStep(e, step);
         if (note) mark(e, (x) => addNote(x, note));

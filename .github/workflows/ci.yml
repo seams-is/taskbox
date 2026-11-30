@@ -45,6 +45,37 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test
 
+  # The basics: the everyday commands, as an admin and as root, in each state a box can be in, on a fake
+  # box (test/basics.test.ts). Their stdout, stderr and exits are kept as the taskbox-basics artifact.
+  basics:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      BUN_ZIP: bun-darwin-aarch64
+      BUN_SHA256: c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Fetch and check bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ZIP}.zip"
+          echo "$BUN_SHA256  $RUNNER_TEMP/bun.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$BUN_ZIP" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - name: The basics, with their transcript
+        shell: bash
+        run: BASICS_TRANSCRIPT="$RUNNER_TEMP/basics/taskbox-basics.md" bun test test/basics.test.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: taskbox-basics
+          path: ${{ runner.temp }}/basics/taskbox-basics.md
+          if-no-files-found: error
+
   # The suite under stress: each file's tests all at once (bun test --concurrent), ten times over. A
   # test that leans on real time, or on another test's state, fails here first. Every timer in src
   # goes through the clock (src/clock.ts), so the fake clock drives them all (test/clock.test.ts).

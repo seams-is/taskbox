@@ -467,6 +467,17 @@ export async function loginSessions(sys: Sys): Promise<{ users: string[]; known:
   return { users: Object.keys(seenBy).sort(), known, seenBy };
 }
 
+// Whether the service account has no login session, so the loop can't run. Not known counts as there.
+export async function serviceAway(sys: Sys, service: string): Promise<boolean> {
+  const s = await loginSessions(sys).catch(() => undefined);
+  return s?.known === true && !s.users.includes(service);
+}
+
+// An update proves itself through the loop's beat, and the loop runs in the service's login session.
+// With none, the proof can't pass and the box goes back, so taskbox update refuses before its yes.
+export const updateAwayLine = (s: string) =>
+  `Nobody is logged in as ${s}, so nothing was installed. The update proves itself through the loop, which runs in ${s}'s login session. Without it the proof fails and the box goes back. Log in as ${s} at the box, then type taskbox update again. To keep the box free, type taskbox pause after you log in.`;
+
 // except: the service, and the person typing the command, who knows they're logged in.
 export async function otherLogins(sys: Sys, ...except: string[]): Promise<string[]> {
   return (await loginSessions(sys)).users.filter((u) => !except.includes(u));

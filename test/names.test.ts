@@ -23,7 +23,7 @@ describe("owner lines name the configured service account", () => {
   test("the Needs you line names it, from the box's settings", () => {
     setServiceName("taskbox");
     const s = computeState({ serviceAway: true, loop: {} } as never);
-    expect(s.next).toBe("At the box: log in as taskbox. Jobs wait until then.");
+    expect(s.next).toBe("Log in as taskbox at the box. To keep the box free, type taskbox pause after.");
   });
 
   test("before the box's names are read, the role is named", () => {

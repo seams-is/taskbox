@@ -229,13 +229,31 @@ describe("taskbox update at the box", () => {
     }
   });
 
+  // The service account at its login window: the loop's session, which an update's proof needs.
+  const ciIn = (sys = new FakeSys()) => {
+    sys.responders.unshift((cmd, args) => (cmd === "/bin/ps" && args[1] === "uid=,comm=" ? { code: 0, stdout: "0 /sbin/launchd\n502 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow\n", stderr: "" } : undefined));
+    return sys;
+  };
+
   test("root's, from an admin, says what it needs: a public repo to read", async () => {
     const { root } = v3box();
     const r = await run(["update", "--check"], CALLERS["root via sudo"], { root });
     expect(r.said[0]).toBe("taskbox.json names no publicRepo, so no release can be read.");
-    const u = await run(["update", "-y"], CALLERS["root via sudo"], { root });
+    const u = await run(["update", "-y"], CALLERS["root via sudo"], { root, sys: ciIn() });
     expect(u.said[0]).toBe("taskbox.json names no publicRepo, so no release can be read. Nothing was installed.");
     expect(u.code).toBe(1);
+  });
+
+  test("with nobody logged in as the service account, update refuses before its yes, and says why and what to do", async () => {
+    const { root } = v3box({ publicRepo: "example-org/taskbox-public" });
+    const u = await run(["update"], CALLERS["root via sudo"], { root });
+    expect(u.code).toBe(1);
+    expect(u.asked).toEqual([]);
+    expect(u.said.at(-1)).toBe("Next: Log in as taskbox at the box. To keep the box free, type taskbox pause after.");
+    expect(u.said[0]).toBe("Nobody is logged in as taskbox, so nothing was installed. The update proves itself through the loop, which runs in taskbox's login session. Without it the proof fails and the box goes back. Log in as taskbox at the box, then type taskbox update again. To keep the box free, type taskbox pause after you log in.");
+    // --check only reads, so it still answers.
+    const c = await run(["update", "--check"], CALLERS["root via sudo"], { root });
+    expect(c.said[0]).not.toContain("so nothing was installed");
   });
 
   test("update --check reads the public repo and says what the box would take, on its channel", async () => {

@@ -39,6 +39,7 @@ import { timingsLine } from "./timings.ts";
 import { readJobs } from "./jobs.ts";
 import { currentSession, loadBlind, readLoad } from "./load.ts";
 import { AGENTS_FIX, computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
+import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
 import type { Sys } from "./sys.ts";
 import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
@@ -176,6 +177,9 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
   d.say(`  Installed: ${installedLine(d.paths)}`);
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
   if (avail) d.say(`  Available: ${avail}`);
+  const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
+  const waits = ctl.kind === "ok" && ctl.value.availability !== "active" ? selftestWaits(d, loop) : undefined;
+  if (waits) d.say(`  Selftest:  ${waits}`);
   for (const l of workspacesBlock(d.paths.workspaces, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   d.say(`  Download:  ${pullLine(readPull(d.paths.pull), d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)}`);
   const linux = readPull(d.paths.pullLinux);
@@ -208,6 +212,20 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
   d.say(commandsFor(d, who));
   for (const l of footer(s, "Nothing changed.")) d.say(l);
   return 0;
+}
+
+// While the box isn't active no job VM starts, so the Linux selftest for this install waits (an
+// update's proof waives it, update/prove.ts). It runs once the box resumes, before any Linux job.
+function selftestWaits(d: OpsDeps, loop: ReturnType<typeof readLoopState>): string | undefined {
+  let cfg: Config;
+  try {
+    cfg = loadConfig(d.paths.app, d.paths.boxSettings);
+  } catch {
+    return undefined;
+  }
+  if (!kindsOf(cfg).includes("linux")) return undefined;
+  const held = asService(d) || d.uid === 0 ? proofHolds(readProof(d.paths.projectState), forKind(cfg, "linux").image, installedCommit(d.paths.installed)) : loop.linuxProof?.startsWith("passed: ") === true;
+  return held ? undefined : "it hasn't run for this install. It runs once the box resumes, before any Linux job";
 }
 
 // status --json: the same state as one line, for a controller (answers.ts). Version 2 (v2.2.0) has no
