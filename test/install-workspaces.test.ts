@@ -292,7 +292,7 @@ describe("after the yes", () => {
   test.serial("the key is pinned and the pool account made, then the install goes on", async () => {
     const dir = new Dir();
     const { out, d, sys } = await run(dir);
-    expect(out).toContain("tailscaled has no download pinned yet");
+    expect(out).toContain("This release pins no tailscaled download");
     expect(readPin(d.paths.approverPin, process.getuid!())).toEqual({ state: "pinned", key: A, gen: 1, cleared: [] });
     const rec = readPoolRecord(d.paths.poolRecord, process.getuid!()) as PoolRecord;
     expect(rec.made[POOL_USER]).toBeDefined();

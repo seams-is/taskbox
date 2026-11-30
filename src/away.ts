@@ -4,6 +4,7 @@
 // screen ends "Ready to leave." or "N things to do before leaving." remote may run it, as it runs check: no row names a user, and rows that need
 // ci or root say what the loop last recorded. With --json, one line in a versioned shape, for a
 // controller. A later release reuses AWAY_ONLY and awayChecks as they are.
+import { BUG_ROW, isBug } from "./bug.ts";
 import { confirmRow, kvmRow, powerHistoryRow, restartPlanRow, sourceRow, tailnetRow } from "./awaychecks.ts";
 import { upsCheck } from "./ups.ts";
 import { type Check, type CheckContext, freeGB, otherLogins, runChecks, screenSharingOn } from "./checks.ts";
@@ -100,7 +101,7 @@ function proofNow(c: CheckContext): Waiting {
   if (asService) {
     const p = readProof(c.paths.projectState);
     if (proofHolds(p, forKind(c.cfg, "linux").image, installedCommit(c.paths.installed))) return passed;
-    if (p && !p.ok && p.image === forKind(c.cfg, "linux").image) return { row: fail("the Linux proof failed, so Linux jobs wait. Nothing to do: agents fix it"), waitsOnLoop: false };
+    if (p && !p.ok && p.image === forKind(c.cfg, "linux").image) return { row: fail(`the Linux proof failed, so Linux jobs wait. It runs again in 6 hours. ${BUG_ROW}`), waitsOnLoop: false };
     return { row: fail("the Linux proof hasn't passed for this image and install yet. Nothing to do: it runs by itself; wait for it before leaving"), waitsOnLoop: true };
   }
   const line = readLoopState(c.paths.loopState).linuxProof;
@@ -176,9 +177,9 @@ export function withGuard(rows: Check[]): Check[] {
   return rows.map((k) => (k.name === "Screen Sharing" && k.status === "FAIL" && guard?.status === "OK" ? { ...k, status: "OK", detail: "Screen Sharing is on, and the guard keeps it to Tailscale" } : k));
 }
 
-// A FAIL whose fix is "Nothing to do" or "Waits by itself" (an image downloading, agents fixing,
+// A FAIL whose fix is "Nothing to do" or "Waits by itself" (an image downloading, a bug to report,
 // GitHub's rate limit) isn't one of the owner's things to do, and the verdict lists it apart.
-export const waits = (k: Check) => k.status === "FAIL" && /Nothing to do|Waits by itself/.test(k.detail);
+export const waits = (k: Check) => k.status === "FAIL" && (/Nothing to do|Waits by itself/.test(k.detail) || isBug(k.detail));
 export function verdict(checks: Check[]): string {
   const todo = checks.filter((k) => k.status === "FAIL" && !waits(k)).length;
   const wait = checks.filter(waits).map((k) => k.name);

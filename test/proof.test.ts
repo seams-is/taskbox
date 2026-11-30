@@ -1,4 +1,5 @@
 // v2.1.0: the Linux Softnet proof, run by the loop at the box before any Linux job. Fails closed.
+import { BUG_ROW } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Config } from "../src/config.ts";
@@ -152,7 +153,7 @@ describe("the loop fails closed", () => {
     expect(sys.calls.filter((c) => c.args[0] === "clone").every((c) => c.args[1] === CFG.image)).toBe(true);
     expect(readProof(d.paths.projectState)).toMatchObject({ ok: false, image: LINUX_IMAGE, commit: "c0ffee0" });
     const state = JSON.parse(readFileSync(d.paths.loopState, "utf8"));
-    expect(linuxProofLine(state.linuxProof)).toBe("FAIL, a Linux VM under Softnet reached the router port 22 answered. Linux jobs wait. It runs again in 6 hours. Nothing to do: agents fix it");
+    expect(linuxProofLine(state.linuxProof)).toBe(`FAIL, a Linux VM under Softnet reached the router port 22 answered. Linux jobs wait. It runs again in 6 hours. ${BUG_ROW}`);
     expect(readFileSync(d.paths.log, "utf8")).toContain("FAIL: Linux proof");
   });
 

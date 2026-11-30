@@ -139,6 +139,15 @@ export function commandLinkProblem(p: Paths, rootUid = 0, need = true): string |
   return undefined;
 }
 
+// The step for a commandLinkProblem the person fixes: each starts with the path it names.
+export function commandLinkFix(why: string): string {
+  const path = why.split(" ")[0];
+  if (/can be changed/.test(why)) return `As your admin user, make ${path} root's, writable by root only (chown root:wheel, then chmod go-w).`;
+  if (/isn't a folder/.test(why)) return `taskbox puts its command in ${path}, so it must be a real folder that only root can change. As your admin user, make it one.`;
+  if (/isn't taskbox's link/.test(why)) return `If nothing on this Mac needs it, delete it as your admin user.`;
+  return "";
+}
+
 // Makes /usr/local/bin/taskbox. Call commandLinkProblem(p, rootUid, false) first.
 export function placeCommandLink(p: Paths, chown: (path: string, uid: number, gid: number) => void): void {
   const bin = dirname(p.commandLink);

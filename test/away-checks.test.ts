@@ -96,7 +96,7 @@ describe("the restart after power loss row", () => {
 
 describe("the restart plan row", () => {
   test("unset is FAIL with how to set it; kvm and accept say what they mean", async () => {
-    expect(await restartPlanRow(ctx())).toMatchObject({ status: "FAIL", detail: expect.stringMatching(/Tell the agents your plan.*taskbox update$/) });
+    expect(await restartPlanRow(ctx())).toMatchObject({ status: "FAIL", detail: expect.stringMatching(/Set away\.restartPlan in taskbox\.json in your settings repo.*taskbox update$/) });
     for (const plan of ["kvm", "accept"]) expect((await restartPlanRow(ctx({ away: { restartPlan: plan } }))).status).toBe("OK");
   });
 

@@ -9,6 +9,7 @@
 // accounts; each pinned tool fetched from its public address and checked by SHA-256; the install
 // folder; the settings in force; the plists, the guard and tailscaled. No GitHub App and no token
 // take part: box add and connect github follow, from the controller.
+import { bug, BUG } from "./bug.ts";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -41,7 +42,7 @@ import { placeNetFolders } from "./net/place.ts";
 import { AGENT_LABEL, awayOf, LAUNCHCTL_MS, type Config, GATE_SHELL, GUARD_LABEL, loadConfigFrom, previousLabels, REMOTE_SHELL, TAILNET_TAG, tagOf, TAILSCALED_LABEL, type Installed, loadVersions, type Paths, type Pin } from "./config.ts";
 import { gitTreeSha, gunzippedSize, SAFE_UNTAR, SIGNERS_IN_TREE, TARBALL_LIMIT, tarListProblem, UNPACKED_LIMIT } from "./hop.ts";
 import { clean } from "./progress.ts";
-import { commandLinkProblem, placeCommandLink, prune, relink, swapIn, withUpdateLock } from "./layout.ts";
+import { commandLinkFix, commandLinkProblem, placeCommandLink, prune, relink, swapIn, withUpdateLock } from "./layout.ts";
 import { poolOf, unknownAccountKeys, workspacesProblem } from "./access.ts";
 import { type AccountDeps, type AccountEvent, agentSteps, applyAccountsStep, applyScreenSharing, ensureUnlock, guidOf, isAgentRole, makeAgent, makeService, planAccountsStep, planAgent, planScreenSharing, planService, readRecord, recordedIds, screenSharingLines, uidOf as accountUid, writeRecord } from "./accounts.ts";
 import { eventLog } from "./core/events.ts";
@@ -155,7 +156,7 @@ function sha256(data: Uint8Array): string {
 
 // A pinned tool from its public address, checked against its SHA-256 before it is kept.
 async function fetchPinned(d: InstallDeps, name: string, pin: Pin, dir: string, headers: Record<string, string> = {}): Promise<string> {
-  if (!/^https:\/\//.test(pin.url)) throw new Stop(`${name}'s pin isn't an https address. Nothing else was installed. Nothing to do: agents fix it.`);
+  if (!/^https:\/\//.test(pin.url)) throw new Stop(`${name}'s pin isn't an https address. ${bug("Nothing else was installed.")}`);
   const res = await d.sys.fetch(pin.url, { redirect: "follow", signal: d.sys.timeout(DOWNLOAD_LIMIT_MS), headers: { "User-Agent": "taskbox", ...headers } });
   if (!res.ok) throw new Stop(`could not download ${name} (${res.status}). Nothing else was installed.`, true);
   const data = new Uint8Array(await res.arrayBuffer());
@@ -311,7 +312,7 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
   if (typeof plan === "string") throw new Stop(plan, true);
   // taskbox goes on every user's PATH through /usr/local/bin, so that folder must be root's alone.
   const linkWhy = commandLinkProblem(d.paths, root, false);
-  if (linkWhy) throw new Stop(`${linkWhy}, so taskbox can't put its command there. Nothing was installed. Nothing to do: agents fix it.`);
+  if (linkWhy) throw new Stop(`${linkWhy}, so taskbox can't put its command there. Nothing was installed. ${commandLinkFix(linkWhy)}`, true);
 
   const work = mkdtempSync(join(d.workRoot, "taskbox-"));
   chmodSync(work, 0o755); // ssh-keygen reads its folder as nobody
@@ -331,7 +332,7 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     if (st.tarball !== basename(rel.tarball)) throw new Stop(`The signed statement names ${st.tarball}, and the folder holds ${basename(rel.tarball)}. Nothing was installed.`, true);
     const src = join(work, "app");
     const why = await stageTree(d, rel.tarball, src, st, pinned);
-    if (why) throw new Stop(`${st.tag}'s tarball can't be installed: ${why}. Nothing was installed. Nothing to do: agents fix it.`);
+    if (why) throw new Stop(`${st.tag}'s tarball can't be installed: ${why}. ${bug("Nothing was installed.")}`);
 
     // 3. The settings' accounts, keys and screens, said before the yes.
     const c = validateCommit({ sha: set.sha, repo: d.settingsRepo, box: boxName(cfg), product: set.text, overlay: undefined, now: d.sys.now() });
@@ -410,9 +411,9 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     const files: Record<string, string> = {};
     const hex = (x: unknown) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
     const ts = versions.tailscale;
-    if (!ts || typeof ts.url !== "string" || !hex(ts.sha256) || !hex(ts.files?.tailscale) || !hex(ts.files?.tailscaled)) throw new Stop("tailscaled has no download pinned yet, so nothing else was installed. Nothing to do: agents fix it.");
+    if (!ts || typeof ts.url !== "string" || !hex(ts.sha256) || !hex(ts.files?.tailscale) || !hex(ts.files?.tailscaled)) throw new Stop(`This release pins no tailscaled download, so nothing else was installed. ${BUG}`);
     // The Linux runner comes with the Linux kind (v2.1.0). Settings with no Linux kind need none.
-    if (cfg.linux && !versions.runnerLinux) throw new Stop("taskbox.json has a Linux kind but versions.json pins no Linux runner, so nothing else was installed. Nothing to do: agents fix it.");
+    if (cfg.linux && !versions.runnerLinux) throw new Stop(`taskbox.json has a Linux kind, and this release pins no Linux runner, so nothing else was installed. ${BUG}`);
     const kit = kitFor(cfg.engine);
     for (const name of ["bun", ...kit.pins, "runner", ...(cfg.linux ? (["runnerLinux"] as const) : []), "tailscale"] as const) {
       const pin: Pin = name === "tailscale" ? { version: ts.version, url: ts.url, sha256: ts.sha256 } : versions[name]!;
@@ -442,8 +443,8 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     await mustRun(d, "/usr/bin/tar", ["-xzf", files.tailscale!, "-C", join(work, "tailscale"), ...SAFE_UNTAR]);
     for (const b of ["tailscale", "tailscaled"] as const) {
       const from = join(work, "tailscale", b);
-      if (!existsSync(from) || lstatSync(from).isSymbolicLink() || !lstatSync(from).isFile()) throw new Stop(`the tailscale download has no ${b}. Nothing else was installed. Nothing to do: agents fix it.`);
-      if (sha256(new Uint8Array(readFileSync(from))) !== ts.files![b]) throw new Stop(`${b} doesn't match its pin. Nothing else was installed. Nothing to do: agents fix it.`);
+      if (!existsSync(from) || lstatSync(from).isSymbolicLink() || !lstatSync(from).isFile()) throw new Stop(`the tailscale download has no ${b}. ${bug("Nothing else was installed.")}`);
+      if (sha256(new Uint8Array(readFileSync(from))) !== ts.files![b]) throw new Stop(`${b} doesn't match its pin. ${bug("Nothing else was installed.")}`);
       cpSync(from, join(next, "bin", b));
     }
     symlinkSync("../app/src/cli.ts", join(next, "bin/taskbox"));
@@ -757,7 +758,7 @@ export async function placeAgent(d: AgentDeps, user: string, target: string = ag
     chmodSync(target, 0o755);
   }
   const st = lstatSync(target);
-  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== root || (st.mode & 0o022) !== 0) throw new Stop(`${target} is there and isn't taskbox's. Nothing else was installed. Nothing to do: agents fix it.`);
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== root || (st.mode & 0o022) !== 0) throw new Stop(`${target} is there and isn't taskbox's. ${bug("Nothing else was installed.")}`);
   if (uid === undefined) return;
   const why = await agentSteps(deps, user, REMOTE_SHELL, target);
   if (why) throw new Stop(why, true);
@@ -918,11 +919,11 @@ export function placeShared(p: Paths, serviceUid: number, chown: (path: string, 
       chown(dir, uid, uid === rootUid ? 0 : 20);
       // Bun 1.4.4's chmodSync drops the sticky bit (read: 0o1733 set, 0o733 read back); chmod keeps it.
       const r = Bun.spawnSync(["/bin/chmod", mode.toString(8), dir], { env: {} });
-      if (r.exitCode !== 0 || (lstatSync(dir).mode & 0o7777) !== mode) throw new Stop(`${dir} couldn't be given its mode. Nothing was installed. Nothing to do: agents fix it.`);
+      if (r.exitCode !== 0 || (lstatSync(dir).mode & 0o7777) !== mode) throw new Stop(`${dir} couldn't be given its mode. ${bug("Nothing was installed.")}`);
       continue;
     }
     if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid || (st.mode & 0o7777) !== mode) {
-      throw new Stop(`${dir} is there and isn't taskbox's. Nothing was installed. Nothing to do: agents fix it.`);
+      throw new Stop(`${dir} is there and isn't taskbox's. ${bug("Nothing was installed.")}`);
     }
   }
 }
@@ -933,7 +934,7 @@ export function placeShared(p: Paths, serviceUid: number, chown: (path: string, 
 // changed. It is no password: every user on the box may read it.
 export function placeInstallId(p: Paths, chown: (path: string, uid: number, gid: number) => void, rootUid = 0): void {
   if (existsSync(p.installId) || isLink(p.installId)) {
-    if (!readInstallId(p.installId, rootUid)) throw new Stop(`${p.installId} is there and isn't taskbox's. Nothing was installed. Nothing to do: agents fix it.`);
+    if (!readInstallId(p.installId, rootUid)) throw new Stop(`${p.installId} is there and isn't taskbox's. ${bug("Nothing was installed.")}`);
     return;
   }
   // Written to a new name, flushed to disk, then renamed into place, so a power cut leaves either no
@@ -959,7 +960,7 @@ export function placeInstallId(p: Paths, chown: (path: string, uid: number, gid:
     }
   } catch (e) {
     rmSync(tmp, { force: true });
-    throw new Stop(`The install ID couldn't be written (${(e as NodeJS.ErrnoException).code ?? "error"}). Nothing was installed. Nothing to do: agents fix it.`);
+    throw new Stop(`The install ID couldn't be written (${(e as NodeJS.ErrnoException).code ?? "error"}). ${bug("Nothing was installed.")}`);
   }
 }
 const isLink = (path: string): boolean => {

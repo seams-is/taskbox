@@ -1,5 +1,6 @@
 // The GitHub rows once the key keeper is on the box: "Runner App", "Other runners in the org", "Old App
 // keys" and "Key use log". check's "Job source App" and "Runner group" ask through here too.
+import { BUG_IF_STAYS_ROW } from "../bug.ts";
 import { lstatSync, readFileSync } from "node:fs";
 import { type Answer, type Asker, askerFor, brokerHere } from "../broker.ts";
 import type { Check, CheckContext } from "../checks.ts";
@@ -82,7 +83,7 @@ export async function usedRow(c: CheckContext): Promise<Out> {
   try {
     if (c.sys.now() - lstatSync(f).mtimeMs <= USED_STALE_MS) return { status: "OK", detail: `the GitHub key keeper counts what it hands out (${readFileSync(f, "utf8").split("\n").filter(Boolean).length} hours kept)` };
   } catch {}
-  return { status: "WARN", detail: "the GitHub key keeper's counts haven't been written for two hours. Nothing to do: agents fix it" };
+  return { status: "WARN", detail: `the GitHub key keeper's counts haven't been written for two hours. ${BUG_IF_STAYS_ROW}` };
 }
 
 export const CONNECT_ROWS: Row[] = [

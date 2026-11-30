@@ -3,6 +3,7 @@
 // command is a file in src/cmd/ (registry.ts). This file reads the line, renames and usage, finds
 // the box's accounts and paths, gates root's commands, runs the command, and writes its footer or
 // its answers envelope.
+import { UPDATE_OR_BUG } from "./bug.ts";
 import { serviceName, setServiceName } from "./names.ts";
 import { lchownSync, lstatSync, readdirSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
@@ -215,7 +216,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   // The project this box serves, from taskbox.json: one per box.
   const names = namesFor(spec, spec.namesFrom?.(base) ?? APP, APP);
   if (typeof names === "string") {
-    say(base.json ? errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable") : `${names}, so taskbox can't run. Nothing to do: agents fix it.`);
+    say(base.json ? errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable") : `${names}, so taskbox can't run. ${UPDATE_OR_BUG}`);
     return EXIT.failed;
   }
   const own = paths(deps.root, names);
@@ -234,7 +235,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
     return EXIT.failed;
   }
-  if (shared && why) say(`The box's state can't be shown to you: ${why}. Nothing to do: agents fix it.`);
+  if (shared && why) say(`The box's state can't be shown to you: ${why}. ${UPDATE_OR_BUG}`);
   const p = shared ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
   const sys = deps.sys(uid === cu ? p.serviceHome : (deps.env.HOME ?? "/"));
   const view = reader ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;

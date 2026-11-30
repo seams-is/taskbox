@@ -1,5 +1,6 @@
 // taskbox size list: every VM size, what fits now, the mixes that fit, and suggestions from the
 // usage the box records (sizes.ts). The only place size suggestions appear.
+import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
@@ -16,7 +17,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
     cfg = loadConfig(c.p.app, c.p.boxSettings);
   } catch {
     if (json) return { v3: { answers: 3, kind: "error", error: "unreadable" }, exit: 1 };
-    c.say("taskbox.json can't be read, so the sizes can't be shown. Nothing to do: agents fix it.");
+    c.say(`taskbox.json can't be read, so the sizes can't be shown. ${UPDATE_OR_BUG}`);
     return { exit: 1 };
   }
   const mem = await readMemory(c.ops.sys);

@@ -107,9 +107,8 @@ export async function powerRestartRow(c: CheckContext): Promise<Row> {
   return ok(plan === "kvm" || plan === "filevault-off" ? "it starts up again after a power cut" : "it starts up again after a power cut, as far as the FileVault screen");
 }
 
-// The owner's restart plan. taskbox.json is the
-// owner's own settings, so setting it is a release: the agents make it, then taskbox update.
-export const PLAN_STEP = "Tell the agents your plan; they set away.restartPlan in a release. Then, as your admin user, type taskbox update";
+// The restart plan, set in taskbox.json in the settings repo, then taskbox update.
+export const PLAN_STEP = "Set away.restartPlan in taskbox.json in your settings repo, in a PR. Then, as your admin user, type taskbox update";
 export async function restartPlanRow(c: CheckContext): Promise<Row> {
   const plan = awayOf(c.cfg).restartPlan;
   if (!plan) return fail(`no restart plan is set, so a restart waits at the FileVault screen until someone is at the box. ${PLAN_STEP}`);

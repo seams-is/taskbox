@@ -179,7 +179,7 @@ export async function deployedRow(c: CheckContext, which: "watchdog" | "canary",
   try {
     values = valuesOf(c.cfg);
   } catch (e) {
-    return fail(`${(e as Error).message}, so the box's workflows can't be made. Nothing to do: agents fix it`);
+    return fail(`${(e as Error).message}, so the box's workflows can't be made. Fix that value in taskbox.json in your settings repo, in a PR there`);
   }
   const file = which === "watchdog" ? boxCheckFile(values.box) : testJobFile(values.box);
   const settings = which === "watchdog" ? boxCheckPart(values) : testJobPart(values);

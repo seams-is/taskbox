@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type CheckContext, LINK_FIX, LINK_FIX_FULL, otherUsers, PRESTART, runChecks } from "../src/checks.ts";
 import { GitHubError } from "../src/ghfail.ts";
 import { CANT_REACH, cantReach, Stop } from "../src/install.ts";
-import { AGENTS_THEN_UPDATE, computeState, headline } from "../src/state.ts";
+import { computeState, headline } from "../src/state.ts";
 import { screen } from "../src/watch.ts";
 import { paths } from "../src/config.ts";
 import { elevation, isAdmin, rootPaths, SUDO, TASKBOX } from "../src/elevate.ts";
@@ -388,9 +388,5 @@ describe("the command link on a box already on the links", () => {
     expect(row.status).toBe("FAIL");
     expect(row.detail).toEndWith("is missing. Switch to your admin user and type /opt/taskbox/bin/taskbox update.");
     expect(LINK_FIX_FULL).toBe("Switch to your admin user and type /opt/taskbox/bin/taskbox update.");
-  });
-
-  test("a second update that fails for agents tells the owner what comes after", () => {
-    expect(AGENTS_THEN_UPDATE).toBe("Agents fix the line above. Then switch to your admin user and type taskbox update again.");
   });
 });

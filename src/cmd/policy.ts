@@ -1,6 +1,7 @@
 // taskbox policy show: the tailnet policy's entries for this box, from its accounts. It prints; the
 // owner applies it in the admin console. Its result is the policy itself, with the box's install ID,
 // which the controller reads with policyOfAnswer and joins into one block for every box (policyBlock).
+import { BUG } from "../bug.ts";
 import { TAILNET_LOGIN as LOGIN } from "../access.ts";
 import type { CommandSpec } from "../command.ts";
 
@@ -37,7 +38,7 @@ export const commands: CommandSpec[] = [
       // own, since the group's list misses an admin through a nested group.
       const listed = await adminsOf(c.ops.sys);
       if (listed === undefined) {
-        c.say("The admin group can't be read, so no policy is printed: it could accept an admin. Nothing to do: agents fix it.");
+        c.say(`The admin group can't be read, so no policy is printed: it could accept an admin. ${BUG}`);
         return 1;
       }
       const admins = new Set([...listed, ...extra]);
@@ -59,7 +60,7 @@ export const commands: CommandSpec[] = [
         const a = await adminState(c.ops.sys, name);
         if (a === "admin") admins.add(name);
         if (a === "unknown") {
-          c.say(`taskbox can't tell whether ${name} is an admin, so no policy is printed. Nothing to do: agents fix it.`);
+          c.say(`taskbox can't tell whether ${name} is an admin, so no policy is printed. ${BUG}`);
           return 1;
         }
       }

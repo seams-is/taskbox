@@ -2,6 +2,7 @@
 // start is the owner's, signed from the controller, which then dispatches the test repo's runs
 // through the owner's own GitHub session (controller/load.ts). stop is the owner's from the
 // controller, or the service account's at the box.
+import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
 import { v3Answer } from "../cmdkit.ts";
 
@@ -16,7 +17,7 @@ async function withSettings(c: BoxCtx, f: (cfg: import("../config.ts").Config) =
   try {
     cfg = loadConfig(c.p.app, c.p.boxSettings);
   } catch {
-    c.say("taskbox.json can't be read. Nothing to do: agents fix it.");
+    c.say(`taskbox.json can't be read, so the load report can't be shown. ${UPDATE_OR_BUG}`);
     return 1;
   }
   return f(cfg);

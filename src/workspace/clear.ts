@@ -6,6 +6,7 @@
 //   account's processes is left. It checks again after the yes.
 // - After the yes the home goes the way the guard's hand-over goes (handover.ts): moved into root's
 //   folder at mode 700, made again empty, and deleted there by root, where nothing else can reach.
+import { BUG } from "../bug.ts";
 import { lstatSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { uidOf } from "../accounts.ts";
@@ -81,7 +82,7 @@ export async function clear(d: ClearDeps, agent: string): Promise<number> {
   try {
     const st = (d.lstat ?? lstatSync)(t.home);
     if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== t.uid) {
-      d.say(`${t.home} isn't ${t.user}'s own folder, so nothing was cleared. Nothing to do: agents fix it.`);
+      d.say(`${t.home} isn't ${t.user}'s own folder, so nothing was cleared. ${BUG}`);
       return 1;
     }
   } catch {
@@ -110,7 +111,7 @@ export async function clear(d: ClearDeps, agent: string): Promise<number> {
   }
   const why = moveAside(h, { user: t.user, uid: t.uid, gid: t.gid });
   if (why) {
-    d.say(`${why}, so nothing was cleared. Nothing to do: agents fix it.`);
+    d.say(`${why}, so nothing was cleared. ${BUG}`);
     return 1;
   }
   const left = await deleteMoved(h, t.user);

@@ -1,5 +1,6 @@
 // taskbox hello: what the controller reads first when it pairs, and where the two agree an answers
 // version. Internal: help leaves it out. No hostname, serial number, user name or path in the answer.
+import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
 async function facts(c: BoxCtx) {
@@ -30,7 +31,7 @@ export const commands: CommandSpec[] = [
       const { READS } = await import("../envelope.ts");
       const f = await facts(c);
       if (!f) {
-        c.say("The box's install record can't be read. Nothing to do: agents fix it.");
+        c.say(`The box's install record can't be read. ${UPDATE_OR_BUG}`);
         return 1;
       }
       c.say(`taskbox ${f.tag ?? "(release not known)"}, install ${f.installId ?? "(none)"}. Answers in versions ${READS.join(" and ")}.`);

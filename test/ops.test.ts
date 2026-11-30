@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { BUG } from "../src/bug.ts";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hashTree } from "../src/checks.ts";
 import { dirname, join } from "node:path";
@@ -62,7 +63,7 @@ describe("the state word", () => {
 
   test("Failing asks nothing of the owner and doesn't notify, except a Softnet halt, which nothing restarts", () => {
     const s = computeState({ ...base, loop: { failing: "the loop stopped: an error" } });
-    expect(s.next).toBe("Nothing to do: agents fix it.");
+    expect(s.next).toBe(BUG);
     expect(s.notify).toBe(false);
     const soft = computeState({ ...base, loop: { failing: "Softnet runs as root (pid 77)" } });
     expect(soft.word).toBe("Failing");

@@ -1,6 +1,7 @@
 // The controller's install, self update and self rollback. verifyRelease checks each release before
 // anything is unpacked; the owner says yes; then releases/<tag>/ is filled, bun placed by its pin, and
 // `current` moves in one step. bin/taskbox runs current/app/src/controller/main.ts.
+import { BUG, BUG_IF_STAYS } from "../bug.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -84,7 +85,7 @@ const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 class Stop extends Error {
   constructor(
     msg: string,
-    readonly next = "Nothing to do: agents look. Don't install a release by hand.",
+    readonly next = `Don't install a release by hand. ${BUG}`,
   ) {
     super(msg);
   }
@@ -93,7 +94,7 @@ class Stop extends Error {
 // bun beside the release, by its pin: the bun in use when its pin is the same, else downloaded and
 // checked against the pin's SHA-256 before it is unpacked.
 async function placeBun(d: UpdateDeps, app: string, stage: string, work: string): Promise<void> {
-  if (d.arch !== "arm64") throw new Stop("This Mac isn't Apple silicon, and taskbox pins bun for Apple silicon only.", "Nothing to do: agents add a second pin.");
+  if (d.arch !== "arm64") throw new Stop("This Mac isn't Apple silicon, and taskbox pins bun for Apple silicon only.", "Use a Mac with Apple silicon as the controller.");
   const pin = bunPin(app);
   if (!pin) throw new Stop("The release's versions.json pins no bun taskbox takes.");
   const cur = join(d.home.current, "bun");
@@ -165,7 +166,7 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     try {
       setUpController(d.home, a.first.from);
     } catch (e) {
-      return screen((e as Error).message.replace(/[^\x20-\x7e]/g, "").slice(0, 200), "Nothing to do: agents look.");
+      return screen((e as Error).message.replace(/[^\x20-\x7e]/g, "").slice(0, 200), BUG);
     }
     source = a.first.from;
     let text = "";
@@ -210,14 +211,14 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
       files[name] = g.value;
     }
     const v = await d.verify({ statement: files[STATEMENT]!, signature: files[SIGNATURE]!, tarball: files[tarballName(tag)]!, workRoot: work, installed: a.first ? null : { version: inUse! }, pinned: pin.pinned, want: tag, channel });
-    if (!v.ok) return screen(`Not installed: ${v.why.replace(/[^\x20-\x7e]/g, "").slice(0, 160)}.`, "Nothing to do: agents look. Don't install a release by hand.");
+    if (!v.ok) return screen(`Not installed: ${v.why.replace(/[^\x20-\x7e]/g, "").slice(0, 160)}.`, `Don't install a release by hand. ${BUG}`);
     // The revoke list its statement names: a release whose list can't be read isn't installed.
     const listUrl = found.value.assets[REVOKES];
     const got = listUrl ? await get(d.fetch, listUrl, REVOKES_MAX, 30_000) : undefined;
     const list = listOf(v.statement, got?.ok ? got.value : undefined);
     if (typeof list === "string") {
       if (!a.first) savePin(d.home, listProblem(pin, list));
-      return screen(`Not installed: ${list}.`, "Try again later. If it stays, agents look.");
+      return screen(`Not installed: ${list}.`, `Try again later. ${BUG_IF_STAYS}`);
     }
     pin = takeList(pin, list, v.signer, d.now()).state;
 
@@ -246,7 +247,7 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     } catch (e) {
       rmSync(stage, { recursive: true, force: true });
       if (e instanceof Stop) return screen(e.message, e.next);
-      if (e instanceof Refused) return screen(`Not installed: ${e.message}.`, "Nothing to do: agents look. Don't install a release by hand.");
+      if (e instanceof Refused) return screen(`Not installed: ${e.message}.`, `Don't install a release by hand. ${BUG}`);
       throw e;
     }
     const final = join(d.home.releases, tag);

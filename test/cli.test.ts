@@ -1,6 +1,7 @@
 // taskbox's commands by who types them, through main itself: the root gate, the copies a reader
 // reads, and the owner's words. Each row runs main on the fake box with a recording terminal and
 // a recording question, so no real command runs and no question goes unseen.
+import { BUG, ISSUES } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -109,7 +110,7 @@ describe("the copies every user reads", () => {
     // The temp root's state folder is the test's, not root's, so the copies can't be trusted.
     for (const cmd of [["status"], ["logs"], ["job", "list"]]) {
       const reader = await run(cmd, CALLERS["a standard user"]);
-      expect(reader.said[0]).toMatch(/^The box's state can't be shown to you: .*taskbox-state\/app isn't there\. Nothing to do: agents fix it\.$/);
+      expect(reader.said[0]).toMatch(/^The box's state can't be shown to you: .*taskbox-state\/app isn't there\. If an update is running, wait for it to finish/);
       const ci = await run(cmd, CALLERS.ci);
       expect(ci.said.some((l) => l.startsWith("The box's state can't be shown to you"))).toBe(false);
     }
@@ -123,7 +124,7 @@ describe("the copies every user reads", () => {
       const e = JSON.parse(r.said[0]!);
       expect(readEnvelopes(r.said[0]!).ok).toBe(true);
       expect([e.answers, e.command, e.ok, e.exit, e.error.code, e.error.message]).toEqual([4, cmd[0] === "check" ? "check" : cmd.join("."), false, 1, "failed", "The box's state can't be shown to you."]);
-      expect(r.said[0]).not.toContain("/");
+      expect(r.said[0]!.replaceAll(ISSUES, "")).not.toContain("/");
       const v3 = await run([...cmd, "--json", "--answers", "3"], CALLERS["a standard user"]);
       expect([v3.code, v3.said]).toEqual([1, [JSON.stringify(errorAnswer("state-unreadable"))]]);
     }
@@ -196,7 +197,7 @@ describe("taskbox rollback-watch", () => {
     // It reads its own install's settings: this checkout's, when they are here.
     const r = await run(["rollback-watch"], CALLERS["root with no SUDO_USER"]);
     if (!existsSync(join(import.meta.dir, "../taskbox.json"))) {
-      expect([r.code, r.said]).toEqual([1, ["taskbox.json can't be read, so the rollback watcher can't run. Nothing to do: agents fix it."]]);
+      expect([r.code, r.said]).toEqual([1, [`taskbox.json can't be read, so the rollback watcher can't run. ${BUG}`]]);
       return;
     }
     expect([r.code, r.said]).toEqual([0, []]);

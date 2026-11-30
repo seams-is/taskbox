@@ -81,7 +81,7 @@ describe("each read's own checks", () => {
     const err = `${JSON.stringify(envelope({ command: "status", box: null, at: 0, exit: 1, lines: ["x"], error: { ...errorFromV3("state-unreadable"), fix: "Run taskbox remove now." } }))}\n`;
     const s = (await ask(box(err), T, "taskbox-1", "status", "status --json", 5_000)) as { stop: string; next: string };
     expect(s.stop).toBe("taskbox-1 says: The box's state can't be shown to you. The box's own words for the fix: Run taskbox remove now.");
-    expect(s.next).toBe("Nothing to do: agents fix it on the box.");
+    expect(s.next).toBe("Follow the box's own words for the fix, above.");
   });
 
   // An answer over the cap is refused by its size before it is parsed.

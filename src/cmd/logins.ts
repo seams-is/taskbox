@@ -1,5 +1,6 @@
 // taskbox logins: every Tailscale SSH login of the last days (logins.ts). Root and admins see each
 // login; anyone else, the agent among them, sees counts per kind of account.
+import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
 async function read(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
@@ -13,7 +14,7 @@ async function read(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
     cfg = loadConfig(c.p.app);
   } catch {
     if (json) return { v3: { answers: 3, kind: "error", error: "unreadable" }, exit: 1 };
-    c.say("taskbox.json can't be read. Nothing to do: agents fix it.");
+    c.say(`taskbox.json can't be read, so the logins can't be shown. ${UPDATE_OR_BUG}`);
     return { exit: 1 };
   }
   const full = c.uid === 0 || (await isAdmin(c.ops.sys, c.deps.user()));
