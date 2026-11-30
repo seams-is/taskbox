@@ -49,8 +49,9 @@ function tgz(entries: { name: string; body?: string; type?: string; magic?: stri
   for (const e of entries) {
     const data = new TextEncoder().encode(e.body ?? "");
     const type = e.type ?? (e.name.endsWith("/") ? "5" : "0");
-    blocks.push(header(e.name, type === "0" ? data.length : 0, type, { magic: e.magic }));
-    if (type === "0") {
+    const body = type === "0" || type === "g";
+    blocks.push(header(e.name, body ? data.length : 0, type, { magic: e.magic }));
+    if (body) {
       blocks.push(data);
       if (data.length % 512) blocks.push(new Uint8Array(512 - (data.length % 512)));
     }
@@ -200,6 +201,28 @@ describe("taskbox update", () => {
       expect(existsSync(join(d.home.releases, "v2.2.0"))).toBe(false);
     }
   }, CEILING);
+
+  test("git's commit-id pax header is taken first and alone; any other pax header is refused", () => {
+    const pax = (t: string) => ({ name: "pax_global_header", type: "g", body: t });
+    const id = `52 comment=${COMMIT}\n`;
+    const files = [{ name: "taskbox/" }, { name: "taskbox/a", body: "x" }];
+    expect(readTar(tgz([pax(id), ...files])).map((e) => e.path)).toEqual(["a"]);
+    expect(readTar(tgz([pax(`76 comment=${"ab".repeat(32)}\n`), ...files])).map((e) => e.path)).toEqual(["a"]);
+    for (const t of [`25 path=taskbox/evil\n`, `${id}25 path=taskbox/evil\n`, `53 comment=${COMMIT}\n`, `52 comment=${COMMIT.toUpperCase()}\n`]) expect(() => readTar(tgz([pax(t), ...files]))).toThrow(Refused);
+    expect(() => readTar(tgz([...files, pax(id)]))).toThrow(Refused);
+    expect(() => readTar(tgz([pax(id), pax(id), ...files]))).toThrow(Refused);
+  });
+
+  test("dotfiles are taken; . and .. aren't", () => {
+    expect(readTar(tgz([{ name: "taskbox/" }, { name: "taskbox/.github/" }, { name: "taskbox/.github/ci.yml", body: "x" }, { name: "taskbox/.gitignore", body: "x" }])).map((e) => e.path)).toEqual([".github/", ".github/ci.yml", ".gitignore"].map((p) => p.replace(/\/$/, "")));
+    for (const name of ["taskbox/./x", "taskbox/../x", "taskbox/a/../x", "taskbox/-x"]) expect(() => readTar(tgz([{ name, body: "x" }]))).toThrow(Refused);
+  });
+
+  test("a real git archive of a commit reads", () => {
+    const tar = Bun.spawnSync(["git", "archive", "--format=tar", "--prefix=taskbox/", "HEAD", "package.json", ".gitignore"], { cwd: join(import.meta.dir, "..") });
+    expect(tar.exitCode).toBe(0);
+    expect(readTar(Bun.gzipSync(new Uint8Array(tar.stdout))).map((e) => e.path).sort()).toEqual([".gitignore", "package.json"]);
+  });
 
   test("bun must match its pin, on Apple silicon", async () => {
     let d = installed();

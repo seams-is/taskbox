@@ -8,7 +8,8 @@ import { join } from "node:path";
 
 export const MAX_UNPACKED = 300_000_000;
 export const MAX_ENTRIES = 20_000;
-const PART = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+// A path part: the tag's tree holds dotfiles such as .github, so a leading dot is taken; "." and ".." aren't.
+const PART = /^(?!\.\.?$)[A-Za-z0-9_.][A-Za-z0-9._-]{0,99}$/;
 
 export class Refused extends Error {}
 
@@ -22,6 +23,13 @@ const octal = (h: Uint8Array, off: number, len: number) => {
   if (!/^[0-7]{1,12}$/.test(t)) throw new Refused("a tar header has a number that isn't octal");
   return Number.parseInt(t, 8);
 };
+
+// The one record git archive writes: "52 comment=<40 hex>\n", or 76 with a 64 hex id.
+function gitPaxHeader(b: Uint8Array): boolean {
+  const t = new TextDecoder("latin1").decode(b);
+  const m = /^(\d{2}) comment=([0-9a-f]{40}|[0-9a-f]{64})\n$/.exec(t);
+  return m !== null && Number(m[1]) === t.length;
+}
 
 // The entries a tarball holds, checked, with no file written.
 export function readTar(tgz: Uint8Array): { path: string; dir: boolean; data: Uint8Array; mode: number }[] {
@@ -46,6 +54,14 @@ export function readTar(tgz: Uint8Array): { path: string; dir: boolean; data: Ui
     const type = String.fromCharCode(h[156]!);
     const name = field(h, 0, 100);
     const size = octal(h, 124, 12);
+    // git archive of a commit starts with one pax global header that holds only the commit's id.
+    // It is taken there alone, and only with that one record; it changes no entry.
+    if (type === "g" && off === 0 && name === "pax_global_header") {
+      if (size > 512 || off + 512 + size > tar.length) throw new Refused("the tarball's pax header is larger than git writes");
+      if (!gitPaxHeader(tar.subarray(off + 512, off + 512 + size))) throw new Refused("the tarball's pax header holds more than a commit id");
+      off += 512 + Math.ceil(size / 512) * 512;
+      continue;
+    }
     if (type !== "0" && type !== "5") throw new Refused(`the tarball holds ${name.replace(/[^\x20-\x7e]/g, "?").slice(0, 80)}, which isn't a plain file or folder`);
     const parts = name.replace(/\/$/, "").split("/");
     if (parts[0] !== "taskbox" || parts.some((p) => !PART.test(p))) throw new Refused(`the tarball holds a path taskbox doesn't take: ${name.replace(/[^\x20-\x7e]/g, "?").slice(0, 80)}`);
