@@ -22,7 +22,7 @@ import { join } from "node:path";
 import type { RunOptions, Runner } from "../controller/run.ts";
 import { readTar, Refused } from "../controller/unpack.ts";
 import { gitTreeSha } from "../hop.ts";
-import { describeStatement, NAMESPACE, parseStatement, signerPrints, type Statement, tagOf, verifySigned } from "../release.ts";
+import { describeStatement, NAMESPACE, parseStatement, signerPrints, STATEMENT, type Statement, tagOf, verifySigned } from "../release.ts";
 import { listOf, REVOKES, type RevokeList } from "./revokes.ts";
 import { shaOf, TRANSITION } from "./signers.ts";
 
@@ -108,7 +108,7 @@ async function keptRevokes(d: SignDeps, list: RevokeList, dir: string): Promise<
   if (typeof latest.tag_name !== "string" || !(latest.assets ?? []).some((a) => a.name === REVOKES)) return;
   const at = join(dir, "latest");
   mkdirSync(at);
-  const prev = parseStatement(new TextDecoder().decode(await download(d, latest.tag_name, "statement.json", at)));
+  const prev = parseStatement(new TextDecoder().decode(await download(d, latest.tag_name, STATEMENT, at)));
   const had = prev ? listOf(prev, await download(d, latest.tag_name, REVOKES, at)) : "its statement isn't one taskbox reads";
   if (typeof had === "string") throw new Stop(`the latest release ${clean(latest.tag_name)}: ${had}`);
   const lost = had.transitions.filter((t) => !list.transitions.includes(t));
@@ -148,7 +148,7 @@ export async function sign(d: SignDeps, version: string): Promise<number> {
     if (!d.tty) throw new Stop("taskbox sign asks you to type yes, so it runs only in your own terminal.");
     const rel = JSON.parse(await gh(d, ["release", "view", tag, "--json", "tagName,isDraft,isPrerelease,assets"])) as { tagName?: string; isDraft?: boolean; assets?: { name?: string }[] };
     if (rel.tagName !== tag || rel.isDraft !== true) throw new Stop(`${tag} isn't a draft release of ${d.repo}, so there is nothing to sign`);
-    const text = new TextDecoder().decode(await download(d, tag, "statement.json", dir));
+    const text = new TextDecoder().decode(await download(d, tag, STATEMENT, dir));
     const s = parseStatement(text);
     if (!s || s.tag !== tag) throw new Stop("the draft's statement isn't one taskbox reads, for this tag");
     const tgz = await download(d, tag, s.tarball, dir);
@@ -177,7 +177,7 @@ export async function sign(d: SignDeps, version: string): Promise<number> {
     d.out(`  Tree:    ${s.tree}, the tag's, and the tarball's files`);
     d.out(`  Revokes: ${list.transitions.length} signer change${list.transitions.length === 1 ? "" : "s"} revoked, every one the latest release lists`);
     if ((await d.ask("Type yes to sign it: ")).trim().toLowerCase() !== "yes") throw new Stop("Not signed: you didn't type yes.");
-    const file = join(dir, "statement.json");
+    const file = join(dir, STATEMENT);
     writeFileSync(file, text);
     const sig = await signFile(d, file);
     const pinned = readFileSync(join(dir, "tree", "signers", "allowed_signers"), "utf8");
@@ -204,7 +204,7 @@ export async function revokeTransition(d: SignDeps, version: string): Promise<nu
   const dir = mkdtempSync(join(d.work, "revoke-"));
   try {
     if (!d.tty) throw new Stop("taskbox sign --revoke asks you to type yes, so it runs only in your own terminal.");
-    const s = parseStatement(new TextDecoder().decode(await download(d, tag, "statement.json", dir)));
+    const s = parseStatement(new TextDecoder().decode(await download(d, tag, STATEMENT, dir)));
     if (!s) throw new Stop("its statement isn't one taskbox reads");
     const files = readTar(await download(d, tag, s.tarball, dir));
     const t = files.find((f) => f.path === TRANSITION);

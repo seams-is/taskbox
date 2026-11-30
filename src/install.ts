@@ -39,7 +39,7 @@ import { kitFor, type EngineName } from "./vm.ts";
 import { GUARDWATCH_LABEL, watchPaths } from "./guardwatch.ts";
 import { tidyRetired } from "./retired.ts";
 import { AGENT_LABEL, awayOf, LAUNCHCTL_MS, type Config, GATE_SHELL, GUARD_LABEL, loadConfigFrom, previousLabels, REMOTE_SHELL, TAILNET_TAG, tagOf, TAILSCALED_LABEL, type Installed, loadVersions, type Paths, type Pin } from "./config.ts";
-import { gitTreeSha, gunzippedSize, SAFE_UNTAR, SIGNERS_IN_TREE, TARBALL_LIMIT, tarListProblem, UNPACKED_LIMIT } from "./hop.ts";
+import { gitTreeSha, SAFE_UNTAR, SIGNERS_IN_TREE, TARBALL_LIMIT, UNPACKED_LIMIT, unpackRelease } from "./hop.ts";
 import { clean } from "./progress.ts";
 import { commandLinkFix, commandLinkProblem, placeCommandLink, prune, relink, swapIn, withUpdateLock } from "./layout.ts";
 import { poolOf, unknownAccountKeys, workspacesProblem } from "./access.ts";
@@ -51,7 +51,7 @@ import { asNobody, keyChangeVerifier, verifyFolder } from "./workspace/approval.
 import { approverLine, approverPlan, fingerprint, type Pin as KeyPin, type KeyChange, ROTATE_ASK, rotateConfirmed, type Verifier } from "./approver.ts";
 import { type PoolRecord, readPin, readPoolRecord, writePin } from "./pin.ts";
 import { EMBEDDED } from "./embedded.ts";
-import { describeStatement, signerLines, signerPrints, type Statement, verifyRelease, type VerifyDeps } from "./release.ts";
+import { describeStatement, SIGNATURE, signerLines, signerPrints, STATEMENT, type Statement, verifyRelease, type VerifyDeps } from "./release.ts";
 import { writeTrust } from "./trust.ts";
 import { SUDO } from "./elevate.ts";
 import { type InstallRecord, writeInstallRecord } from "./update/records.ts";
@@ -93,7 +93,7 @@ export interface InstallDeps {
 }
 
 // The release's files in install.sh's folder, and the settings beside them.
-export const RELEASE_FILES = { statement: "statement.json", signature: "statement.json.sig", settings: "taskbox.json", commit: "taskbox.json.commit" } as const;
+export const RELEASE_FILES = { statement: STATEMENT, signature: SIGNATURE, settings: "taskbox.json", commit: "taskbox.json.commit" } as const;
 const TARBALL_FILE = /^taskbox-v[0-9][0-9A-Za-z.-]{0,40}\.tar\.gz$/;
 const SMALL_MAX = 16_384;
 const SETTINGS_MAX = 512_000;
@@ -239,13 +239,8 @@ export function settingsIn(dir: string, repo: string): { text: string; sha: stri
 // flag off; then the tree the statement names, with no link or odd file, and the release keys of
 // this copy. Why not, or undefined.
 async function stageTree(d: InstallDeps, tarball: string, dir: string, st: Statement, pinned: string): Promise<string | undefined> {
-  if ((await gunzippedSize(tarball, UNPACKED_LIMIT).catch(() => UNPACKED_LIMIT + 1)) > UNPACKED_LIMIT) return "its files are larger than taskbox takes, or it isn't gzip";
-  const list = await d.sys.run("/usr/bin/tar", ["-tvzf", tarball], { timeoutMs: 300_000 });
-  const bad = list.code === 0 ? tarListProblem(list.stdout, UNPACKED_LIMIT) : "tar couldn't list it";
-  if (bad) return bad;
-  mkdirSync(dir, { mode: 0o755 });
-  const x = await d.sys.run("/usr/bin/tar", ["-xzf", tarball, "-C", dir, "--strip-components", "1", ...SAFE_UNTAR], { timeoutMs: 300_000 });
-  if (x.code !== 0) return "it didn't unpack";
+  const stop = await unpackRelease(d.sys, tarball, dir);
+  if (stop) return stop.step === "size" ? "its files are larger than taskbox takes, or it isn't gzip" : stop.step === "list" ? (stop.why ?? "tar couldn't list it") : "it didn't unpack";
   refuseOddEntries(dir);
   let tree: string;
   try {

@@ -11,7 +11,8 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DOWNLOAD_LIMIT_MS } from "../ghfail.ts";
-import { readCapped, SAFE_UNTAR } from "../hop.ts";
+import { SAFE_UNTAR } from "../hop.ts";
+import { readBodyCapped } from "../sys.ts";
 import type { Sys } from "../sys.ts";
 
 export const TOOL_MAX = 256 * 1024 * 1024;
@@ -33,7 +34,7 @@ async function download(d: FetchDeps, name: string, pin: Pin, file: string): Pro
   const res = await d.sys.fetch(pin.url, { redirect: "follow", signal: d.sys.timeout(DOWNLOAD_LIMIT_MS) });
   if (!res.ok) throw new Error(`${name} ${pin.version} couldn't be downloaded (${res.status})`);
   const parts: Uint8Array[] = [];
-  await readCapped(res, TOOL_MAX, (b) => parts.push(b), () => new Error(`${name} ${pin.version} is larger than taskbox takes`));
+  await readBodyCapped(res, TOOL_MAX, (b) => parts.push(b), () => new Error(`${name} ${pin.version} is larger than taskbox takes`));
   const data = Buffer.concat(parts);
   if (createHash("sha256").update(data).digest("hex") !== pin.sha256) throw new Error(`${name} ${pin.version} doesn't match its pin`);
   writeFileSync(file, data, { mode: 0o600 });

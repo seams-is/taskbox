@@ -17,6 +17,9 @@ export type FileText = { kind: "missing" } | { kind: "ok"; text: string } | { ki
 export interface ReadRules {
   owner: number; // the uid the file must belong to
   max: number; // the most bytes taken
+  oneName?: boolean; // only a file with one name: no second name made from elsewhere
+  closed?: number; // the mode bits that must be off; 0o022 (nobody else writes it) when absent
+  lossy?: boolean; // bytes that aren't UTF-8 are read as U+FFFD, not refused
 }
 
 // The file's text, or why it can't be used. A link, a FIFO, a folder, another owner, a mode others
@@ -31,13 +34,14 @@ export function readOwnedText(path: string, r: ReadRules): FileText {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) return { kind: "bad", why: "it isn't a plain file" };
+    if (r.oneName && st.nlink !== 1) return { kind: "bad", why: "it has more than one name" };
     if (st.uid !== r.owner) return { kind: "bad", why: "it isn't its writer's" };
-    if ((st.mode & 0o022) !== 0) return { kind: "bad", why: "others can write it" };
+    if ((st.mode & (r.closed ?? 0o022)) !== 0) return { kind: "bad", why: "others can write it" };
     if (st.size > r.max) return { kind: "bad", why: "it is too big" };
     const bytes = readUpTo(fd, r.max + 1);
     if (bytes.length > r.max) return { kind: "bad", why: "it is too big" };
     try {
-      return { kind: "ok", text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+      return { kind: "ok", text: new TextDecoder("utf-8", { fatal: !r.lossy }).decode(bytes) };
     } catch {
       return { kind: "bad", why: "it isn't UTF-8" };
     }

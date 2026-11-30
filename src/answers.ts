@@ -4,7 +4,6 @@
 // a box it can read from one it can't. Every field is picked by name here: nothing else the box
 // holds reaches an answer. Text is the box's or a job's, so it is printable ASCII, cut to 120
 // characters. States, results and times come from the loop, and are checked against their lists.
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import type { Check } from "./checks.ts";
 import type { Installed } from "./config.ts";
 import { type JobRecord, PHASES, validLabels, validPhases } from "./jobs.ts";
@@ -12,6 +11,7 @@ import type { Criterion, KindTimings, Spread, Suggestion } from "./timings.ts";
 import type { State } from "./state.ts";
 import { type LabelUsage, validUsage } from "./usage.ts";
 import { KINDS, OUTCOMES, RESULTS, STATUSES, WORDS } from "./schema.ts";
+import { readOwnedText } from "./core/rootfile.ts";
 
 // 2 from v2.2.0: status has jobs and slots, for more than one VM at once, and no hold, since hold
 // and share are gone. Every other field of 1 is kept with its meaning, and job is the first running
@@ -151,22 +151,7 @@ export function checkAnswer(checks: Check[], details: boolean) {
 // link, isn't root's, can be written, or holds anything else reads as no ID.
 export const INSTALL_ID = /^[0-9a-f]{32}$/;
 export function readInstallId(path: string, rootUid = 0): string | undefined {
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return undefined;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.uid !== rootUid || (st.mode & 0o222) !== 0 || st.size > 64) return undefined;
-    const buf = Buffer.alloc(st.size);
-    readSync(fd, buf, 0, st.size, 0);
-    const id = buf.toString("utf8").trim();
-    return INSTALL_ID.test(id) ? id : undefined;
-  } catch {
-    return undefined;
-  } finally {
-    closeSync(fd);
-  }
+  const f = readOwnedText(path, { owner: rootUid, max: 64, closed: 0o222, lossy: true });
+  const id = f.kind === "ok" ? f.text.trim() : undefined;
+  return id !== undefined && INSTALL_ID.test(id) ? id : undefined;
 }

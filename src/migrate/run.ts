@@ -17,6 +17,7 @@
 import type { Report } from "../core/child.ts";
 import type { Json } from "../core/statement.ts";
 import { addNote, finished, type Journal, nextStep, type Step } from "./journal.ts";
+import { hhmm } from "../clock.ts";
 
 export const MIGRATE_PHASES = ["taking-over", "reading", "waiting-v2", "migrating", "proving", "proved"];
 const PHASE: Record<Step, string> = { loop: "taking-over", read: "reading", keys: "reading", "v2-jobs": "waiting-v2", "v3-loop": "migrating", settings: "migrating", tools: "migrating", accounts: "migrating", daemons: "migrating", events: "migrating", tidy: "migrating", proof: "proving" };
@@ -65,11 +66,6 @@ export interface MigrateEnv {
 }
 
 type Ended = { state: "succeeded" | "failed"; why?: string; result?: Record<string, Json> };
-
-const hhmm = (ms: number) => {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
 
 // The deadline the clock rule gives now: paused while a v2 job runs, capped, never moved earlier.
 export function clockDeadline(w: Watch, now: number, v2Running: boolean): number {

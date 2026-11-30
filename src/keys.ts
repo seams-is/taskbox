@@ -10,7 +10,7 @@
 // can change its contents or mode; the service holds the first App's key too, so that gives the service nothing new.
 // The key is an App credential: with it, a JWT can change the App's own settings on GitHub.
 import { createPrivateKey } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fchownSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Config, servedRepos, sourceAppId } from "./config.ts";
 import { KEY_MAX, sameRights } from "./connect.ts";
@@ -18,6 +18,7 @@ import { apiCall, appJwt } from "./github.ts";
 import type { Paths } from "./config.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
+import { readOwnedText } from "./core/rootfile.ts";
 
 type KeyDeps = { sys: Sys; log: Log; paths: Paths; chown(path: string, uid: number, gid: number): void; rootUid?: number };
 
@@ -217,25 +218,13 @@ export function dropKey(dir: string, role: KeyRole, id: number): void {
 // A key file read with no link followed: a plain file with one name, owner's, nobody else's to read
 // or write, under the size cap, and a private key.
 export function readKeyFile(path: string, owner: number): string | undefined {
-  let fd: number;
+  const f = readOwnedText(path, { owner, max: MAX_KEY, oneName: true, closed: 0o077, lossy: true });
+  if (f.kind !== "ok" || f.text === "") return undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    createPrivateKey(f.text);
+    return f.text;
   } catch {
     return undefined;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || st.uid !== owner || (st.mode & 0o077) !== 0 || st.size === 0 || st.size > MAX_KEY) return undefined;
-    const buf = Buffer.alloc(MAX_KEY + 1);
-    const n = readSync(fd, buf, 0, MAX_KEY + 1, 0);
-    if (n > MAX_KEY) return undefined;
-    const pem = buf.subarray(0, n).toString("utf8");
-    createPrivateKey(pem);
-    return pem;
-  } catch {
-    return undefined;
-  } finally {
-    closeSync(fd);
   }
 }
 

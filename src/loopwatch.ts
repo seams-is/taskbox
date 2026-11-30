@@ -18,13 +18,14 @@
 //
 // It reads ci's file as root, so it reads it the safe way: no link followed, a regular file of ci's,
 // opened without blocking, at most LOOP_STATE_MAX bytes. A file out of shape is no beat: no action.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type Beat, DEFAULT_GRACE_MS } from "./beat.ts";
 import { monoNow } from "./core/boot.ts";
 import { AGENT_LABEL, type Paths, readStateJson } from "./config.ts";
 import type { Sys } from "./sys.ts";
 import { loopFrom } from "./watch.ts";
+import { readOwnedText } from "./core/rootfile.ts";
 
 export const LOOP_WATCH_EXTRA_MS = 3 * 60_000;
 export const LOOP_KICK_GAP_MS = 15 * 60_000;
@@ -75,24 +76,12 @@ export interface KickRecord {
 
 // ci's file, read by root without following a link or blocking on a FIFO.
 export function readOwnedJson(file: string, uid: number, max = LOOP_STATE_MAX): unknown {
-  let fd: number | undefined;
+  const f = readOwnedText(file, { owner: uid, max, closed: 0, lossy: true });
+  if (f.kind !== "ok") return undefined;
   try {
-    if (!lstatSync(file).isFile()) return undefined;
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.uid !== uid || st.size > max) return undefined;
-    const buf = Buffer.alloc(st.size);
-    let got = 0;
-    while (got < st.size) {
-      const n = readSync(fd, buf, got, st.size - got, got);
-      if (n <= 0) break;
-      got += n;
-    }
-    return JSON.parse(buf.subarray(0, got).toString("utf8"));
+    return JSON.parse(f.text);
   } catch {
     return undefined;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
 }
 

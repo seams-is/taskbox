@@ -3,6 +3,7 @@
 // reaches it: no agent socket, no password helper, no display, no security-key helper, no TS_
 // setting. No input, unless the caller gives it whole. Output is capped, and every run has a time limit.
 import { realClock } from "../clock.ts";
+import { readCapped } from "../sys.ts";
 
 export const ENV: Readonly<Record<string, string>> = Object.freeze({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TERM: "dumb" });
 
@@ -32,42 +33,6 @@ export const EXTRA = ["SSH_SK_PROVIDER", "HOME", "GH_TOKEN", "GH_CONFIG_DIR"] as
 
 export type Runner = (argv: string[], o: RunOptions) => Promise<RunResult>;
 
-async function readCapped(stream: ReadableStream<Uint8Array>, max: number, over: () => void, onLine?: (line: string) => void): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  const reader = stream.getReader();
-  const dec = new TextDecoder();
-  let part = "";
-  let dropping = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (onLine) {
-      const lines = (part + dec.decode(value, { stream: true })).split("\n");
-      part = lines.pop() ?? "";
-      for (const l of lines) {
-        if (!dropping) onLine(l);
-        dropping = false;
-      }
-      if (part.length > STREAM_LINE_MAX) {
-        part = "";
-        dropping = true;
-      }
-      continue;
-    }
-    if (n + value.length > max) {
-      chunks.push(value.subarray(0, Math.max(0, max - n)));
-      n = max;
-      over();
-      await reader.cancel().catch(() => {});
-      break;
-    }
-    chunks.push(value);
-    n += value.length;
-  }
-  if (onLine && part && !dropping) onLine(part);
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 export const realRun: Runner = async (argv, o) => {
   if (!argv[0]?.startsWith("/")) throw new Error("a program is run by its full path");
@@ -101,8 +66,9 @@ export const realRun: Runner = async (argv, o) => {
           kill();
         },
         o.onLine,
-      ),
-      readCapped(p.stderr, 64_000, () => {}),
+        STREAM_LINE_MAX,
+      ).then((r) => r.text),
+      readCapped(p.stderr, 64_000, () => {}).then((r) => r.text),
       p.exited,
     ]);
     const r = await Promise.race([out, hardStop]);

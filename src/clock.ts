@@ -56,3 +56,6 @@ export async function within<T>(c: Pick<Clock, "sleep">, p: Promise<T>, ms: numb
 export function waitSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
+
+// A time of day on this Mac's clock, as HH:MM.
+export const hhmm = (ms: number): string => new Date(ms).toTimeString().slice(0, 5);

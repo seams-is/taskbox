@@ -12,6 +12,7 @@ import type { Sys } from "../sys.ts";
 import { NO_ROUTE, PEER, type Target } from "../proof.ts";
 import { clean } from "../progress.ts";
 import type { Evaluator, Verdict } from "./rules.ts";
+import { hhmm } from "../clock.ts";
 
 export interface AgreeRow {
   name: string;
@@ -64,8 +65,6 @@ export function readRules(file: string): RulesRecord | undefined {
   if (!r || r.v !== 1 || !Number.isFinite(r.at) || !Number.isInteger(r.rows) || !Array.isArray(r.disagree)) return undefined;
   return r as unknown as RulesRecord;
 }
-
-const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 
 // The "Network rules" row.
 export function rulesRow(r: RulesRecord | undefined): { status: "OK" | "FAIL" | "SKIP"; detail: string } {

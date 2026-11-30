@@ -4,31 +4,24 @@
 // Neither is in accounts.json, which releases from before workspaces rewrite without what they don't
 // know. Each is read only when it is root's, a plain file, and closed to writes by group and others. Anything else reads as "bad", never as empty, so a planted or broken file can't
 // let a new key in or make an account taskbox's.
-import { chmodSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { readOwnedText } from "./core/rootfile.ts";
 import { USER_NAME } from "./access.ts";
 import { approverKeyProblem, FINGERPRINT, type Pin } from "./approver.ts";
 
 export type RootRead = { state: "missing" } | { state: "bad" } | { state: "ok"; value: Record<string, unknown> };
 
 export function readRootJson(path: string, rootUid = 0, maxBytes = 65_536): RootRead {
-  let fd: number;
+  // No link count: these files are in root's own folder, and a second name for one, made from
+  // elsewhere on the volume, gives nobody more. Reading it as bad would turn workspaces off for good.
+  const f = readOwnedText(path, { owner: rootUid, max: maxBytes, lossy: true });
+  if (f.kind !== "ok") return { state: f.kind };
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { state: "missing" } : { state: "bad" };
-  }
-  try {
-    const st = fstatSync(fd);
-    // No link count: these files are in root's own folder, and a second name for one, made from
-    // elsewhere on the volume, gives nobody more. Reading it as bad would turn workspaces off for good.
-    if (!st.isFile() || st.uid !== rootUid || (st.mode & 0o022) !== 0 || st.size > maxBytes) return { state: "bad" };
-    const v: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    const v: unknown = JSON.parse(f.text);
     return v && typeof v === "object" && !Array.isArray(v) ? { state: "ok", value: v as Record<string, unknown> } : { state: "bad" };
   } catch {
     return { state: "bad" };
-  } finally {
-    closeSync(fd);
   }
 }
 

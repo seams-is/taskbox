@@ -34,6 +34,7 @@ import { spoolProblem } from "./core/spool.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { socketDirProblem } from "./tssocket.ts";
 import { failMode } from "./workspace/store.ts";
+import { hhmm } from "./clock.ts";
 
 // WARN is taskbox check --away's only (v2.5.0): worth a look, and no reason to stay. check never gives it.
 export type Status = "OK" | "FAIL" | "SKIP" | "WARN";
@@ -859,7 +860,7 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   if ((logMode & 0o007) !== 0) return fail(`every user can read tailscaled's log, which names the tailnet user of each login. Nothing to do: within a minute the guard moves it aside for root only, makes a new one and restarts tailscaled, which drops sessions over Tailscale for a few seconds. ${BUG_IF_STAYS}`);
   // A move in the last day is said, since it means the log was open to every user for a while.
   const moved = logMovedAt(c.paths);
-  const movedNote = moved && c.sys.now() - moved < 86_400_000 ? `. The guard moved aside a log every user could read at ${new Date(moved).toTimeString().slice(0, 5)}, and restarted tailscaled` : "";
+  const movedNote = moved && c.sys.now() - moved < 86_400_000 ? `. The guard moved aside a log every user could read at ${hhmm(moved)}, and restarted tailscaled` : "";
   return ok(`signed in as ${tag}, with Tailscale SSH${movedNote}`);
 }
 

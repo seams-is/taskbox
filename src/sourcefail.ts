@@ -3,6 +3,7 @@
 // "Job source" row fails, and job.source-failing is written once; a read that sees the queue clears
 // it. The box keeps running jobs on the no-source rules. Kept in the loop's state.
 import type { Snapshot, SourceKind } from "./source.ts";
+import { hhmm } from "./clock.ts";
 
 export interface SourceCount {
   sourceReadAt?: number;
@@ -24,15 +25,14 @@ export function sourceStep(was: SourceCount, snap: Snapshot, threshold: number):
 // Status's words, once the count has reached the threshold (the loop sets sourceFailingSince then).
 export function sourceWords(c: SourceCount): string | undefined {
   if (c.sourceFailingSince === undefined) return undefined;
-  return `choosing without the job source since ${new Date(c.sourceFailingSince).toTimeString().slice(0, 5)} (${c.sourceWhy ?? "no reason given"})`;
+  return `choosing without the job source since ${hhmm(c.sourceFailingSince)} (${c.sourceWhy ?? "no reason given"})`;
 }
 
 // Who acts on a source that keeps failing, by its class.
 export function sourceNext(c: SourceCount): string {
-  const at = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
   switch (c.sourceKind) {
     case "rate":
-      return `Waits by itself: GitHub's rate limit lets it read again${c.sourceRetryAt ? ` at ${at(c.sourceRetryAt)}` : " soon"}`;
+      return `Waits by itself: GitHub's rate limit lets it read again${c.sourceRetryAt ? ` at ${hhmm(c.sourceRetryAt)}` : " soon"}`;
     case "key":
     case "gone":
     case "refused":

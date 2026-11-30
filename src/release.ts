@@ -22,6 +22,9 @@ export const PRINCIPAL = "taskbox-release";
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const STATEMENT_V = 1;
 export const STATEMENT_MAX = 16_384;
+// The release's two signed assets, beside its tarball.
+export const STATEMENT = "statement.json";
+export const SIGNATURE = "statement.json.sig";
 // A release more than this many majors ahead is never taken.
 export const MAX_MAJOR_JUMP = 1;
 

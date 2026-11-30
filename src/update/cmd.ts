@@ -22,7 +22,7 @@ import { frozenLine, isBad, keptInstalls, readMarks, statementOf } from "./recor
 import { rollbackTarget } from "./run.ts";
 import { stillProving, type UpdateKind, updateArgsProblem } from "./start.ts";
 import { moveUnderWay } from "../migrate/status.ts";
-import { hhmm } from "../controller/screens.ts";
+import { hhmm } from "../clock.ts";
 import { dirname } from "node:path";
 
 const clean = (t: string, n = 120) => t.replace(/[^\x20-\x7e]/g, " ").slice(0, n);

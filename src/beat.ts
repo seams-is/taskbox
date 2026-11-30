@@ -5,6 +5,7 @@
 // reader, after Stopped, ci away and Downloading.
 import { BUG_IF_STAYS } from "./bug.ts";
 import { serviceName } from "./names.ts";
+import { hhmm } from "./clock.ts";
 
 export interface Beat {
   at: number;
@@ -55,8 +56,6 @@ export function staleBeat(loop: { slots?: Record<string, { beat?: Beat }>; slotC
   }
   return undefined;
 }
-
-const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 
 // The loop's own restarts for a stale beat: three within RESTARTS_WINDOW_MS read Failing, since the
 // same hang keeps coming back.

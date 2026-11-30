@@ -1,6 +1,7 @@
 // GitHub's failures, classed, and the runner chain's count. Before a VM is cloned, the loop asks GitHub for a runners token, the runner group and
 // a JIT config. Today a failure there reads Ready. Here each failure is classed, the chain is counted
 // for the whole box, and after a setting's number in a row the box reads Failing, naming who acts.
+import { hhmm } from "./clock.ts";
 
 export type GitHubKind = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server";
 
@@ -140,8 +141,6 @@ export class RunnerChain {
     return { failures: this.failures, since: this.since, last: this.last, status: this.status, offsetS: this.offsetS, waitUntil: this.waitUntil, at, threshold: this.threshold };
   }
 }
-
-const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
 
 // What status says for the record: Failing at its threshold, Waiting while a rate limit lasts, or
 // nothing. Every Failing names who acts and whether it can be done from away.

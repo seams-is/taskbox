@@ -20,15 +20,32 @@ export interface RunOptions {
 }
 
 // A stream read whole, or up to max bytes: past it, over() is called once and the rest is left.
-export async function readCapped(s: ReadableStream<Uint8Array>, max: number | undefined, over: () => void): Promise<{ text: string; over: boolean }> {
-  if (max === undefined) return { text: await new Response(s).text(), over: false };
+// onLine: each line of the stream as it comes, none kept; a line longer than lineMax is dropped whole.
+export async function readCapped(s: ReadableStream<Uint8Array>, max: number | undefined, over: () => void, onLine?: (line: string) => void, lineMax = Infinity): Promise<{ text: string; over: boolean }> {
+  if (max === undefined && !onLine) return { text: await new Response(s).text(), over: false };
   const parts: Uint8Array[] = [];
   let held = 0;
   const reader = s.getReader();
+  const dec = new TextDecoder();
+  let part = "";
+  let dropping = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (held + value.length > max) {
+    if (onLine) {
+      const lines = (part + dec.decode(value, { stream: true })).split("\n");
+      part = lines.pop() ?? "";
+      for (const l of lines) {
+        if (!dropping) onLine(l);
+        dropping = false;
+      }
+      if (part.length > lineMax) {
+        part = "";
+        dropping = true;
+      }
+      continue;
+    }
+    if (max !== undefined && held + value.length > max) {
       parts.push(value.subarray(0, max - held));
       over();
       void reader.cancel().catch(() => {});
@@ -37,7 +54,25 @@ export async function readCapped(s: ReadableStream<Uint8Array>, max: number | un
     parts.push(value);
     held += value.length;
   }
+  if (onLine && part && !dropping) onLine(part);
   return { text: new TextDecoder().decode(Buffer.concat(parts)), over: false };
+}
+
+// A response's body, chunk by chunk, stopped with tooBig() once it passes limit bytes.
+export async function readBodyCapped(res: Response, limit: number, chunk: (b: Uint8Array) => void, tooBig: () => Error): Promise<void> {
+  if (!res.body) return;
+  const reader = res.body.getReader();
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    total += value.length;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    chunk(value);
+  }
 }
 
 export interface Proc {

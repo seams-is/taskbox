@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { within } from "./clock.ts";
+import { hhmm, within } from "./clock.ts";
 import { GUARD_TICK_MS, type GuardRecord, readGuard, tunAddress } from "./guard.ts";
 import { appendJob, type JobRecord, jobOfVm, newJobId, stopJob, type Phases, runnerNameFor, runnerResult, vmOfJob, type Wait } from "./jobs.ts";
 import { allOk, type Check, type CheckContext, diskNeed, freeGB, loginSessions, publicAddresses, runChecks, screenSharingOn, screenSharingSeen, sharingOff } from "./checks.ts";
@@ -159,11 +159,11 @@ export function noteGuardRestart(d: Pick<LoopDeps, "paths" | "log"> & { rootUid?
   if (!k || k.at <= (readLoop(d.paths.loopState).watchKickSeen ?? 0)) return;
   // A restart launchctl refused didn't happen: logged, never counted.
   if (!k.ok) {
-    d.log.write(`the guard tried to restart the loop at ${new Date(k.at).toTimeString().slice(0, 5)}, and launchctl refused`);
+    d.log.write(`the guard tried to restart the loop at ${hhmm(k.at)}, and launchctl refused`);
     writeLoopState(d.paths, { watchKickSeen: k.at });
     return;
   }
-  d.log.write(`the guard restarted the loop at ${new Date(k.at).toTimeString().slice(0, 5)}: slot ${k.slot} hadn't moved since ${new Date(k.beatAt).toTimeString().slice(0, 5)} (${k.phase})`);
+  d.log.write(`the guard restarted the loop at ${hhmm(k.at)}: slot ${k.slot} hadn't moved since ${hhmm(k.beatAt)} (${k.phase})`);
   countRestart(d.paths, now, { watchKickSeen: k.at });
 }
 
@@ -781,7 +781,7 @@ export async function whyWait(d: LoopDeps, up = false): Promise<{ key: string; t
 // notRun: the proof never started, so it says nothing about Softnet.
 // What a proof that couldn't run writes: nothing over a pass that still holds, else when it tries again.
 export function infraProofLine(held: boolean, detail: string, nextAt: number): { linuxProof?: string } {
-  return held ? {} : { linuxProof: `couldn't run: ${detail}. It tries again at ${new Date(nextAt).toTimeString().slice(0, 5)}` };
+  return held ? {} : { linuxProof: `couldn't run: ${detail}. It tries again at ${hhmm(nextAt)}` };
 }
 
 // After this many proofs in a row that couldn't run, the next waits an hour (v2.5.0).

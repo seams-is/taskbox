@@ -16,6 +16,7 @@ import { GitHub } from "./github.ts";
 import { Log } from "./log.ts";
 import { UPDATE_FIX } from "./state.ts";
 import { readLoop } from "./watch.ts";
+import { hhmm } from "./clock.ts";
 
 type Row = Omit<Check, "name">;
 const ok = (detail = ""): Row => ({ status: "OK", detail });
@@ -143,7 +144,7 @@ async function beatRow(c: CheckContext, what: string, label: string, file: strin
   const s = await beatNowOf(c.sys, file, owner, w.record, label, c.rootUid ?? 0);
   if (s.gaveUp) return fail(`${what} doesn't move, and guardwatch has restarted it ${RESTARTS_PER_HOUR} times this hour, so it has stopped. ${AT_BOX_UPDATE}`);
   if ("none" in s) return fail(`${what}: ${s.none}, so nothing shows it moves. Waits by itself: guardwatch restarts a process that doesn't beat within a few minutes. If this stays, ${AT_BOX_UPDATE.replace("At the box", "at the box")}`);
-  if (s.age > STALE_MS) return fail(`${what} hasn't moved since ${new Date(s.at).toTimeString().slice(0, 5)}. Waits by itself: guardwatch restarts it within a few minutes. If this stays, ${AT_BOX_UPDATE.replace("At the box", "at the box")}`);
+  if (s.age > STALE_MS) return fail(`${what} hasn't moved since ${hhmm(s.at)}. Waits by itself: guardwatch restarts it within a few minutes. If this stays, ${AT_BOX_UPDATE.replace("At the box", "at the box")}`);
   if (plistMissing && !isFile(plistMissing)) return fail(`${what} beats, but guardwatch, which restarts it when stuck, isn't installed. ${UPDATE_FIX}`);
   return ok(`${what} beat ${Math.round(s.age / 1000)} s ago`);
 }

@@ -25,7 +25,7 @@ import { hashTree } from "../checks.ts";
 import { type Config, GUARD_LABEL, type Installed, type Paths, readJson, readStateJson } from "../config.ts";
 import { SUDO } from "../elevate.ts";
 import { BROKER_LABEL, GUARDWATCH_LABEL, readBeat, watchPaths } from "../guardwatch.ts";
-import { gitTreeSha, gunzippedSize, MAX_HOLD_MS, placeRollbackWatch, publicRelease, readRollbackWatch, removeRollbackWatch, ROLLBACK_AFTER_MS, SAFE_UNTAR, TARBALL_LIMIT, tarListProblem, UNPACKED_LIMIT, writeRollbackWatch } from "../hop.ts";
+import { gitTreeSha, MAX_HOLD_MS, placeRollbackWatch, publicRelease, readRollbackWatch, removeRollbackWatch, ROLLBACK_AFTER_MS, TARBALL_LIMIT, unpackRelease, writeRollbackWatch } from "../hop.ts";
 import { BROKER_ACCOUNT } from "../keys.ts";
 import { type JobRecord, readJobs } from "../jobs.ts";
 import { linkTarget, relink, withUpdateLock } from "../layout.ts";
@@ -149,15 +149,9 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       return v;
     },
     async stage(dl, s) {
-      const listing = await d.sys.run("/usr/bin/tar", ["-tvzf", dl.tarball], { timeoutMs: 120_000 });
-      if (listing.code !== 0) return { why: "its tarball can't be listed" };
-      const why = tarListProblem(listing.stdout, UNPACKED_LIMIT);
-      if (why) return { why: `its tarball ${why}` };
-      if ((await gunzippedSize(dl.tarball, UNPACKED_LIMIT)) > UNPACKED_LIMIT) return { why: "its tarball unpacks larger than taskbox takes" };
       const dir = join(work, "app");
-      mkdirSync(dir, { mode: 0o755 });
-      const x = await d.sys.run("/usr/bin/tar", ["-xzf", dl.tarball, "-C", dir, "--strip-components", "1", ...SAFE_UNTAR], { timeoutMs: 300_000 });
-      if (x.code !== 0) return { why: "its tarball didn't unpack" };
+      const stop = await unpackRelease(d.sys, dl.tarball, dir);
+      if (stop) return { why: stop.step === "size" ? "its tarball unpacks larger than taskbox takes" : stop.step === "list" ? (stop.why ? `its tarball ${stop.why}` : "its tarball can't be listed") : "its tarball didn't unpack" };
       let tree: string;
       try {
         tree = gitTreeSha(dir);

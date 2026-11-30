@@ -20,18 +20,19 @@
 import { bootOutListed, jobLabel } from "./core/child.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, existsSync, renameSync, lstatSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, renameSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CALL_LIMIT_MS, DOWNLOAD_LIMIT_MS } from "./ghfail.ts";
 import { isTrial } from "./github.ts";
 import { AGENT_LABEL, GUARD_LABEL, LABEL_PREFIX, LAUNCHCTL_MS, type Paths, readStateJson, TAILSCALED_LABEL } from "./config.ts";
-import type { Sys } from "./sys.ts";
+import { SIGNATURE, STATEMENT, STATEMENT_MAX } from "./release.ts";
+import { readBodyCapped, type Sys } from "./sys.ts";
 
 export const SIGNERS_IN_TREE = "signers/allowed_signers";
 
 // What a release may weigh. A larger asset is refused before it is downloaded, and its download
 // stops once it passes its limit. unpacked caps the tarball's files, from its listing.
-const LIMITS = { statement: 16_384, signature: 16_384, tarball: 256 * 1024 * 1024, asset: 128 * 1024 * 1024, unpacked: 1024 * 1024 * 1024 };
+const LIMITS = { statement: STATEMENT_MAX, signature: STATEMENT_MAX, tarball: 256 * 1024 * 1024, asset: 128 * 1024 * 1024, unpacked: 1024 * 1024 * 1024 };
 export const UNPACKED_LIMIT = LIMITS.unpacked;
 
 // The git tree object ID of an unpacked release: plain files only, mode 100755 when executable, as the
@@ -58,23 +59,6 @@ export interface PublicRelease {
   // An asset of the release by name, downloaded once it is asked for, never bigger than its limit.
   asset(name: string, limit?: number): Promise<Uint8Array>;
   assetToFile(name: string, limit: number, path: string): Promise<string>;
-}
-
-// A response's body, chunk by chunk, stopped with tooBig() once it passes limit bytes.
-export async function readCapped(res: Response, limit: number, chunk: (b: Uint8Array) => void, tooBig: () => Error): Promise<void> {
-  if (!res.body) return;
-  const reader = res.body.getReader();
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    total += value.length;
-    if (total > limit) {
-      await reader.cancel().catch(() => {});
-      throw tooBig();
-    }
-    chunk(value);
-  }
 }
 
 // How many bytes a gzip file holds once unpacked, counted from the stream itself, never from a
@@ -127,6 +111,21 @@ export function tarListProblem(listing: string, limit: number): string | undefin
 // refuses both before tar runs.
 export const SAFE_UNTAR = ["--no-same-owner", "--no-same-permissions", "--no-xattrs", "--no-acls", "--no-fflags", "--no-mac-metadata"];
 
+// A release's tarball unpacked into dir, made here at 755: first its size once unpacked, counted from
+// the gzip stream, then its listing, then tar with every restoring flag off. The step that refused
+// it, with the listing's problem, or undefined.
+export type UnpackStop = { step: "size" } | { step: "list"; why?: string } | { step: "unpack" };
+export async function unpackRelease(sys: Pick<Sys, "run">, tarball: string, dir: string): Promise<UnpackStop | undefined> {
+  if ((await gunzippedSize(tarball, UNPACKED_LIMIT).catch(() => UNPACKED_LIMIT + 1)) > UNPACKED_LIMIT) return { step: "size" };
+  const list = await sys.run("/usr/bin/tar", ["-tvzf", tarball], { timeoutMs: 300_000 });
+  if (list.code !== 0) return { step: "list" };
+  const why = tarListProblem(list.stdout, UNPACKED_LIMIT);
+  if (why) return { step: "list", why };
+  mkdirSync(dir, { mode: 0o755 });
+  const x = await sys.run("/usr/bin/tar", ["-xzf", tarball, "-C", dir, "--strip-components", "1", ...SAFE_UNTAR], { timeoutMs: 300_000 });
+  return x.code !== 0 ? { step: "unpack" } : undefined;
+}
+
 // A release of the public repo by tag, read with no token. Its assets are read only from GitHub's own
 // download address for that repo and tag, so the release's JSON can't send the box elsewhere.
 export async function publicRelease(sys: Sys, repo: string, tag: string): Promise<PublicRelease> {
@@ -151,7 +150,7 @@ export async function publicRelease(sys: Sys, repo: string, tag: string): Promis
     const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
     const got = await sys.fetch(url, { redirect: "follow", signal: sys.timeout(DOWNLOAD_LIMIT_MS), headers: { "User-Agent": "taskbox" } });
     if (!got.ok) throw new HopStop(`could not download ${name} of ${tag} (${got.status}).`);
-    await readCapped(got, limit, chunk, () => new HopStop(`release ${tag}'s ${name} is larger than taskbox takes.`));
+    await readBodyCapped(got, limit, chunk, () => new HopStop(`release ${tag}'s ${name} is larger than taskbox takes.`));
   };
   const asset = async (name: string, limit = LIMITS.asset): Promise<Uint8Array> => {
     const parts: Uint8Array[] = [];
@@ -172,7 +171,7 @@ export async function publicRelease(sys: Sys, repo: string, tag: string): Promis
     }
     return h.digest("hex");
   };
-  return { statement: await asset("statement.json", LIMITS.statement), signature: await asset("statement.json.sig", LIMITS.signature), asset, assetToFile };
+  return { statement: await asset(STATEMENT, LIMITS.statement), signature: await asset(SIGNATURE, LIMITS.signature), asset, assetToFile };
 }
 
 export const TARBALL_LIMIT = LIMITS.tarball;

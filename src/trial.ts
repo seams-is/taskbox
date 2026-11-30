@@ -5,7 +5,7 @@
 // this box's settings in force (settings hold no secrets), and runs install.sh --guest-test from
 // that tree, the whole install with the steps a guest can't take skipped and named. The VM is
 // deleted after, whatever happened. No GitHub job runs it.
-import { bare, type Verdict } from "./release.ts";
+import { bare, SIGNATURE, STATEMENT, type Verdict } from "./release.ts";
 import type { NetPolicy, VmEngine } from "./vm.ts";
 
 export const TRIAL_FOLDER = "taskbox-install";
@@ -66,8 +66,8 @@ export async function tryRelease(e: TrialEnv, version: string): Promise<TrialRes
     // The release's files and the settings, each written by the guest's own cat from stdin, beside
     // one another, as taskbox box install leaves them.
     const files: [string, Uint8Array | string][] = [
-      ["statement.json", rel.statement],
-      ["statement.json.sig", rel.signature],
+      [STATEMENT, rel.statement],
+      [SIGNATURE, rel.signature],
       [s.tarball, rel.tarball],
       ["taskbox.json", e.settings.text],
       ["taskbox.json.commit", `${e.settings.sha}\n`],

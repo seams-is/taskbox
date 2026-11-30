@@ -3,8 +3,9 @@
 // verifySignature here. v2's workspace statements, in the namespace taskbox-workspace, are retired:
 // nothing on the box reads them, so their old signatures verify nowhere.
 import { skFlags as readFlags } from "../core/sshsig.ts";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { inVerifyFolder } from "../core/verifyfolder.ts";
+import { chmodSync, lstatSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { APPROVER_NAMESPACE, type Verifier } from "../approver.ts";
 import type { RunResult, Sys } from "../sys.ts";
 
@@ -62,21 +63,9 @@ export async function verifySignature(d: VerifyDeps, o: { key: string; message: 
   if (flags === undefined || (flags & 0x01) === 0) return "The signature doesn't show its signer was present.";
   const bad = tmpProblem(d.tmp);
   if (bad) return `taskbox's folder for checking signatures ${bad}.`;
-  const dir = mkdtempSync(join(d.tmp, "verify-"));
-  try {
-    chmodSync(dir, 0o755);
-    const signers = join(dir, "signers");
-    const sig = join(dir, "statement.sig");
-    writeFileSync(signers, `${PRINCIPAL} namespaces="${o.namespace}" ${o.key}\n`, { mode: 0o644, flag: "wx" });
-    writeFileSync(sig, o.signature, { mode: 0o644, flag: "wx" });
-    chmodSync(signers, 0o644);
-    chmodSync(sig, 0o644);
-    const r = await d.run(SSH_KEYGEN, ["-Y", "verify", "-f", signers, "-I", PRINCIPAL, "-n", o.namespace, "-s", sig], { stdin: o.message, timeoutMs: 20_000 });
-    if (r.code !== 0) return "The statement isn't signed by the approver key.";
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return undefined;
+  const signers = `${PRINCIPAL} namespaces="${o.namespace}" ${o.key}\n`;
+  const r = await inVerifyFolder(d.tmp, { signers, signature: o.signature, readable: true }, (f) => d.run(SSH_KEYGEN, ["-Y", "verify", "-f", f.signers, "-I", PRINCIPAL, "-n", o.namespace, "-s", f.signature], { stdin: o.message, timeoutMs: 20_000 }));
+  return r.code !== 0 ? "The statement isn't signed by the approver key." : undefined;
 }
 
 // The update's check of a new approver key (approver.ts Verifier): the old pinned key's signature

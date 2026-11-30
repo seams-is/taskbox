@@ -3,17 +3,15 @@
 // tags are checked against the release pattern, asset links against the one form GitHub uses, and
 // every download is capped and has a time limit.
 import { type Clock, realClock } from "../clock.ts";
+import { readBodyCapped } from "../sys.ts";
 import { REVOKES } from "../release/revokes.ts";
 import { REVOKE } from "../release/signers.ts";
 import type { Source } from "./home.ts";
 
 export const API = "https://api.github.com";
 import { RELEASE_TAG } from "../github.ts";
-import { type Channel, channelOf, compareVersions, onChannel } from "../release.ts";
-export { RELEASE_TAG };
-export const STATEMENT = "statement.json";
-export const SIGNATURE = "statement.json.sig";
-export const tarballName = (tag: string) => `taskbox-${tag}.tar.gz`;
+import { type Channel, channelOf, compareVersions, onChannel, SIGNATURE, STATEMENT, tarballName } from "../release.ts";
+export { RELEASE_TAG, SIGNATURE, STATEMENT, tarballName };
 
 export type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal; redirect: "follow" | "error" }) => Promise<Response>;
 
@@ -34,21 +32,14 @@ export function newer(a: string, b: string): boolean {
 
 // Reads a body up to max bytes. More than that stops the read.
 async function capped(r: Response, max: number): Promise<Uint8Array | undefined> {
-  const len = Number(r.headers.get("content-length") ?? "0");
-  if (len > max) return undefined;
-  if (!r.body) return new Uint8Array();
-  const reader = r.body.getReader();
+  if (Number(r.headers.get("content-length") ?? "0") > max) return undefined;
   const chunks: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) {
-      await reader.cancel().catch(() => {});
-      return undefined;
-    }
-    chunks.push(value);
+  const over = new Error("too big");
+  try {
+    await readBodyCapped(r, max, (b) => chunks.push(b), () => over);
+  } catch (e) {
+    if (e === over) return undefined;
+    throw e;
   }
   return new Uint8Array(Buffer.concat(chunks));
 }

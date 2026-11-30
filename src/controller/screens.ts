@@ -3,6 +3,7 @@
 // is scrubbed again here, whatever the schema already allowed.
 import type { BoxCheck, Jobs, Log, Status } from "./schema.ts";
 import { scrub } from "./scrub.ts";
+import { hhmm } from "../clock.ts";
 
 export interface Screen {
   lines: string[];
@@ -19,10 +20,6 @@ export const footer = (now: string, did: string, next: string) => ["", `Now: ${s
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n: number) => String(n).padStart(2, "0");
-export const hhmm = (ms: number) => {
-  const d = new Date(ms);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
 export const dayTime = (ms: number | null) => {
   if (ms === null) return "time not known";
   const d = new Date(ms);

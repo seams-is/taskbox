@@ -8,10 +8,9 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Clock } from "../clock.ts";
-import { readUpTo } from "../workspace/read.ts";
 import { idOf, isId, monotonic, type Rand, realRand } from "./ids.ts";
 import { isVerified, type Verified } from "./statement.ts";
-import { isObj, plain, safeParse } from "./rootfile.ts";
+import { isObj, plain, readOwnedText, safeParse } from "./rootfile.ts";
 
 export type Writer = "guard" | "loop";
 
@@ -186,21 +185,8 @@ export interface Filter {
 }
 
 function readFile(path: string, owner: number): string | undefined {
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return undefined;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.uid !== owner || (st.mode & 0o022) !== 0 || st.size > READ_FILE_MAX) return undefined;
-    return new TextDecoder().decode(readUpTo(fd, st.size));
-  } catch {
-    return undefined;
-  } finally {
-    closeSync(fd);
-  }
+  const f = readOwnedText(path, { owner, max: READ_FILE_MAX, lossy: true });
+  return f.kind === "ok" ? f.text : undefined;
 }
 
 // Parses one stored line strictly enough that a bad line is skipped and never shown as an event.
