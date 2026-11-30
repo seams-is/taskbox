@@ -34,6 +34,25 @@ function box(answer = "yes", o: { stage?: StageArgs; cfg?: unknown } = {}) {
 }
 const outcome = (d: Parameters<typeof install>[0]) => asRoot(() => install(d)).then(() => "installed", (e: Error) => e.message);
 
+describe("what is in place before launchd reads it", () => {
+  test("tailscaled's log and its socket's folder are made before the agent's plist is written or tailscaled loads", async () => {
+    const { sys, d } = box();
+    mkdirSync(dirname(d.paths.tailscaledLog), { recursive: true });
+    const seen: Record<string, boolean[]> = { agentPlist: [], tailscaled: [] };
+    const chown = d.chown;
+    d.chown = (path, uid, gid) => {
+      if (path === d.paths.agentPlist) seen.agentPlist!.push(existsSync(d.paths.tailscaledLog));
+      return chown(path, uid, gid);
+    };
+    sys.responders.unshift((cmd, args) => {
+      if (cmd === "/bin/launchctl" && args[0] === "bootstrap" && args.at(-1) === d.paths.tailscaledPlist) seen.tailscaled!.push(existsSync(d.paths.tailscaledLog) && (lstatSync(d.paths.tailscaleSocketDir).mode & 0o7777) === 0o700);
+      return undefined;
+    });
+    expect(await outcome(d)).toBe("installed");
+    expect(seen).toEqual({ agentPlist: [true], tailscaled: [true] });
+  });
+});
+
 describe("the release is verified before anything is unpacked", () => {
   test("anything but yes installs nothing", async () => {
     const { sys, d, root } = box("no");

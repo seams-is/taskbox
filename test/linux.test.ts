@@ -283,6 +283,19 @@ describe("taking turns", () => {
     expect(JSON.parse(readFileSync(d.paths.jobsFile, "utf8").trim()).job).toBe("db-tests");
   });
 
+  // The wrong order leaves GitHub free to assign a job to a runner whose VM is already gone.
+  test("the runner goes from GitHub before the VM is killed", async () => {
+    const sys = new FakeSys();
+    guest(sys, { job: false });
+    const d = linuxDeps(sys);
+    await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux", giveWayAfterMs: 5 * 60_000 });
+    const del = sys.events.findIndex((e) => e.startsWith("DELETE /orgs/example-org/actions/runners/99"));
+    const stop = sys.events.findIndex((e) => /^run tart stop/.test(e));
+    expect(del).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(-1);
+    expect(del).toBeLessThan(stop);
+  });
+
   const BOTH = ["macos", "linux"] as const;
   const turns = (cfg: Config = LCFG, ev: Partial<TurnEvents> = {}) => {
     const clock = { t: 0 };

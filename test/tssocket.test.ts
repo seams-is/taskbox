@@ -1,6 +1,6 @@
 // tailscaled's socket (tssocket.ts): root's 700 folder and 600 socket with one entry each for the service account.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { paths } from "../src/config.ts";
 import { aclEntries, keepSocket, newSocketMemory, socketDirProblem } from "../src/tssocket.ts";
@@ -114,10 +114,20 @@ describe("the guard keeps it", () => {
     const sys = new FakeSys();
     acls(sys);
     // Workspaces are off (no approver key): the pass reads the boot and the pool's pf anchor, which is empty.
-    sys.responders.push((cmd, args) => (cmd === "/usr/sbin/sysctl" && args[1] === "kern.bootsessionuuid" ? { code: 0, stdout: "11111111-2222-3333-4444-555555555555\n", stderr: "" } : cmd === "/sbin/pfctl" && args.at(-1) === "rules" ? { code: 0, stdout: "", stderr: "" } : undefined));
+    // The pass's first read is the boot: by then the folder must be right already.
+    const atPass: number[] = [];
+    sys.responders.push((cmd, args) => {
+      if (cmd === "/usr/sbin/sysctl" && args[1] === "kern.bootsessionuuid") {
+        atPass.push(existsSync(p.tailscaleSocketDir) ? lstatSync(p.tailscaleSocketDir).mode & 0o7777 : -1);
+        return { code: 0, stdout: "11111111-2222-3333-4444-555555555555\n", stderr: "" };
+      }
+      return cmd === "/sbin/pfctl" && args.at(-1) === "rules" ? { code: 0, stdout: "", stderr: "" } : undefined;
+    });
     const lines: string[] = [];
     await workspaceRunner({ sys, cfg: CFG, p, rootUid: me }, { write: (l: string) => void lines.push(l) })();
     expect(lstatSync(p.tailscaleSocketDir).mode & 0o7777).toBe(0o700);
+    expect(atPass.length).toBeGreaterThan(0);
+    expect(atPass.every((m) => m === 0o700)).toBe(true);
   });
 });
 
