@@ -1,7 +1,4 @@
-// An update or a rollback begun in the guard, the one writer of root's ops: from an admin at the box
-// (the admin spool), from the owner's signed request (handlers/update.ts), or from the guard's own
-// auto-update (passes/update.ts). Its args are checked here, before anything is written; then the op
-// is begun (one at a time, never beside a stop, a remove or a settings apply) and its child started.
+// An update or rollback begun in the guard, the one writer of root's ops, from an admin's spool, a signed request or auto-update; one op at a time, never beside a stop, remove or settings apply.
 import { bootId } from "../core/boot.ts";
 import { CHILD_BUN, runChild } from "../core/child.ts";
 import type { Answer, HandlerCtx } from "../core/dispatch.ts";
@@ -21,7 +18,6 @@ export const UPDATE_EVENTS = ["update."];
 
 const TAKES: Record<UpdateKind, readonly string[]> = { update: ["to", "repair", "force", "timeout", "auto"], rollback: ["to", "force", "timeout"] };
 
-// Why the args can't be an update's or a rollback's, or undefined. auto comes only from the guard.
 export function updateArgsProblem(kind: UpdateKind, args: Record<string, unknown>, o: { auto?: boolean } = {}): string | undefined {
   for (const k of Object.keys(args)) if (!TAKES[kind].includes(k)) return `${kind} takes ${TAKES[kind].filter((t) => t !== "auto").map((t) => `--${t}`).join(", ")} only`;
   if (args.to !== undefined && (typeof args.to !== "string" || !parseVersion(args.to))) return "--to takes a release version, such as 3.0.1";
@@ -33,13 +29,12 @@ export function updateArgsProblem(kind: UpdateKind, args: Record<string, unknown
   return undefined;
 }
 
-// While the last update's watch stands, nothing moves the links: the words that say so, or undefined.
 export function stillProving(p: Parameters<typeof rollbackWatchState>[0]): string | undefined {
   const w = rollbackWatchState(p);
   return w.kind !== "gone" && !(w.kind === "read" && w.w.proved === true) ? "The last update is still being proved, and nothing installs until it is. taskbox status follows it." : undefined;
 }
 
-// signed: a request the owner signed. A signed rollback sets no hold, so one swapped statement can't
+// signed: a request the controller signed. A signed rollback sets no hold, so one swapped statement can't
 // keep a box below a fix until the next release; an admin's rollback at the box does.
 export async function startUpdateOp(c: HandlerCtx, kind: UpdateKind, args: Record<string, unknown>, actor: string, o: { auto?: boolean; signed?: boolean } = {}): Promise<Answer> {
   const bad = updateArgsProblem(kind, args, o);
@@ -47,7 +42,6 @@ export async function startUpdateOp(c: HandlerCtx, kind: UpdateKind, args: Recor
   // A fresh box takes no update until an admin at its screen checked the release keys (trust.ts).
   const trust = kind === "update" ? trustWaiting(c.p, c.rootUid) : undefined;
   if (trust) return { ok: false, code: "busy", said: `No update yet: ${trust}.` };
-  // The last update's proof first: while a watch stands, nothing moves the links.
   // The proof needs the loop's beat, and the loop runs only in the service's login session.
   if (kind === "update") {
     const { serviceAway, updateAwayLine } = await import("../checks.ts");

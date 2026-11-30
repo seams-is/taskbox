@@ -1,8 +1,4 @@
-// taskbox update, rollback, release list and release show at the box. An admin's
-// update or rollback runs as root through sudo: it says what would happen, takes the typed yes,
-// puts the request in root's admin spool, and follows the op the guard begins, as drain does
-// (opcmd.ts followOp): Ctrl-C stops the watching only. The owner's come signed from the controller
-// (handlers/update.ts), where the touch is the yes. --check and release list only read.
+// taskbox update, rollback, release list and show at the box. An admin's update or rollback runs as root through sudo with a typed yes, then follows the op. Signed: handlers/update.ts.
 import { tmpdir } from "node:os";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +37,6 @@ async function listed(c: BoxCtx): Promise<Listed[] | string> {
 
 const rootOf = (c: BoxCtx) => c.deps.rootUid ?? 0;
 
-// update --check: what the box would take next, on its channel. Nothing is installed.
 async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
   const u = updateOf(cfg);
@@ -52,7 +47,6 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
     c.say(`${clean((e as Error).message)}.`);
     return { exit: EXIT.failed, error: err("failed", (e as Error).message) };
   }
-  // While the last update or the move to v3 is being proved, nothing installs: that is the answer.
   if (stillProving(c.own)) {
     c.say(`This box runs ${installed}. ${moveUnderWay(c.deps.root) ? "A move to v3 is under way" : "The last update is still being proved"}. Type taskbox update --check again once it has proved.`);
     return { exit: EXIT.ok, result: { installed, channel: u.channel, available: null, proving: true }, did: "Nothing installed.", next: "taskbox status follows it." };
@@ -69,8 +63,6 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
   if (frozen) c.say(`WARN ${frozen}.`);
   const next = p.kind === "take" ? p.version : null;
   c.say(p.kind === "take" ? `It would take ${p.version} next.` : `${p.why[0]!.toUpperCase()}${p.why.slice(1)}.`);
-  // As root (an admin's run at the box), the settings repo's head is read now too, beside the release
-  // line (settings/check.ts). The guard does the read; nothing is applied here.
   let settingsRead: boolean | undefined;
   if (c.uid === 0 || c.uid === rootOf(c)) {
     const { settingsFiles } = await import("../settings/inforce.ts");
@@ -96,7 +88,6 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     return { exit: EXIT.usage, error: err("usage", bad) };
   }
   if (checking && kind === "update") return check(c, args);
-  // As root through sudo, from an admin: the cli elevates an admin's run at the box.
   const admin = c.uid === 0 || c.uid === rootOf(c);
   const name = c.env.SUDO_USER;
   const { isAdmin } = await import("../elevate.ts");
@@ -105,8 +96,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     c.say(line);
     return { exit: EXIT.failed, error: err("denied", line, "at-the-box") };
   }
-  // The proof runs through the loop, in the service's login session: none, and the update refuses
-  // before its yes. The guard checks again when it starts the op (update/start.ts).
+  // The proof runs through the loop in the service's login session; without one the update refuses before its yes.
   if (kind === "update") {
     const { serviceAway, updateAwayLine } = await import("../checks.ts");
     if (await serviceAway(c.ops.sys, c.own.service)) {
@@ -115,7 +105,6 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
       return { exit: EXIT.failed, error: err("failed", line, "at-the-box") };
     }
   }
-  // What it would do, then the typed yes.
   let installed: string;
   try {
     installed = runningOf(c.own, rootOf(c)).version;
@@ -138,8 +127,6 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     args.to = p.version;
     c.say(`This updates the box from ${installed} to ${p.version}: it checks the release's signature, waits for running jobs to finish, installs it, then proves it, and goes back by itself if the proof fails. taskbox op cancel cancels it before its swap.`);
   } else {
-    // Where it would go back to, or why it can't: --dry-run stops here.
-    // During the move to v3, v2.6.1's watcher is the way back until the move has proved.
     const w = moveUnderWay(c.deps.root);
     const moving = w && `the move to v3 is under way, and a rollback can run once it has proved. If it isn't proved by ${hhmm(w.deadline)}, the rollback watcher takes the box back to v2.6.1 by itself`;
     const t = moving || stillProving(c.own) || rollbackTarget(keptBesides(c.own, rootOf(c)), installed, typeof args.to === "string" ? args.to : undefined);
@@ -172,7 +159,6 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
   }
 }
 
-// release list: the releases on the box's channel (all with --all), each marked installed, kept or bad.
 export async function releaseList(c: BoxCtx): Promise<Outcome> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
   const u = updateOf(cfg);
@@ -196,8 +182,7 @@ export async function releaseList(c: BoxCtx): Promise<Outcome> {
   return { exit: EXIT.ok, result: { channel: u.channel, releases: rows } };
 }
 
-// release show VERSION: its signed statement. A kept install's comes from its record, verified when
-// it was installed; any other is read from the public repo and its signature checked first.
+// release show VERSION: a kept install's statement comes from its record; any other is read from the public repo and its signature checked first.
 export async function releaseShow(c: BoxCtx): Promise<Outcome> {
   const version = bare(c.args[0]!);
   const k = keptInstalls(dirname(c.own.opt), rootOf(c)).find((x) => x.record.version === version);

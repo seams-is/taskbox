@@ -1,9 +1,5 @@
-// The update and rollback ops' child, started by the guard through runChild (core/child.ts): taskbox's
-// own Bun running this file, with nothing on its command line. It reads its op's record for its
-// params, runs the op (update/run.ts) over the box's env (update/box.ts), and reports each phase.
-// It runs from the install it was started from: Bun resolves the /opt/taskbox link when it loads,
-// so the swap never changes the code this process runs. After a restart past the swap, the update
-// pass starts it again (passes/update.ts), and it carries on with the proof, from the watch file.
+// The update and rollback ops' child, started by the guard through runChild (core/child.ts). It runs from
+// the install it started from: Bun resolves the /opt/taskbox link at load, so the swap never changes this code.
 import { dirname, join } from "node:path";
 import { type Report, reporterFromEnv } from "../core/child.ts";
 import { readOp } from "../core/ops.ts";
@@ -46,7 +42,6 @@ export async function runUpdateChild(c: ChildRun): Promise<number> {
       c.send({ end });
       return end.state === "succeeded" ? 0 : 1;
     }
-    // Started again past the swap: the proof goes on, from what the watch file holds.
     let resumeAt: Parameters<typeof runUpdate>[2]["resumeAt"];
     if (op.phases.indexOf(op.phase) >= op.phases.indexOf("swap")) {
       const w = readRollbackWatch(p);

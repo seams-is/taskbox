@@ -1,7 +1,5 @@
-// When a settings commit may apply (the settings op's waiting and draining phases), pure: keys
-// that change what a job VM is (kinds, sizes, images, accounts, tools) wait for the update window
-// when the box updates itself, then for a drain; every other key applies at once, between the
-// loop's ticks. With update.auto off there is no window: they apply after a drain, at once.
+// When a settings commit may apply, pure: keys that change what a job VM is (kinds, sizes, images, accounts,
+// tools) wait for the update window, then a drain; every other key applies at once. Without auto there is no window.
 import { changeControl, readControl, requestOf } from "../availability.ts";
 import type { EventLog } from "../core/events.ts";
 import type { RootState } from "../core/paths.ts";
@@ -22,9 +20,6 @@ export function settingsGate(o: { keys: string[]; u: UpdateSettings; now: number
   return o.drained ? { phase: "applying" } : { phase: "draining" };
 }
 
-// The settings op's hold on the box (settings/op.ts SettingsHold): the window from the update
-// settings in force, and a drain through control.json that the op ends with a resume. A box that was
-// already paused or drained isn't drained again, nor resumed after.
 export interface HoldCtx {
   sys: Pick<Sys, "run" | "now">;
   p: Paths;

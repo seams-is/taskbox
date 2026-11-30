@@ -1,16 +1,5 @@
-// What proves a release: taskbox's own signals only, pure.
-// - the beats: the guard's, the GitHub key keeper's and the loop's, each new since the swap, within
-//   5 minutes of it;
-// - check: every row that passed before the update passes now;
-// - the selftest passes;
-// - the test job runs to a conclusion, when one comes within proveMinutes, and never past the
-//   rollback watcher's deadline less 10 minutes. With none in time the proof passes on the selftest
-//   alone, and says so.
-// While the box is paused (or drained, or stopped), no job VM starts: the selftest and the test job
-// are waived, and the proof passes on the beats and check. It says so. The loop runs the selftest
-// once the box resumes, before any Linux job (loop.ts proofDue, served).
-// Every job is untrusted, and a job controls its own guest, so a real job's result never proves
-// or fails a release: real jobs' failures are kept as evidence for the owner, nothing more.
+// What proves a release, pure: taskbox's own signals only (beats, check, selftest, test job).
+// Every job is untrusted and controls its own guest, so a real job's result never proves or fails a release.
 export const BEATS_MS = 5 * 60_000;
 export const WATCH_ROOM_MS = 10 * 60_000;
 export const BEATS = ["guard", "keeper", "loop"] as const;
@@ -18,22 +7,22 @@ export type BeatName = (typeof BEATS)[number];
 export const BEAT_WORDS: Record<BeatName, string> = { guard: "the guard", keeper: "the GitHub key keeper", loop: "the loop" };
 
 export interface Signals {
-  beats: Partial<Record<BeatName, boolean>>; // true once a beat new since the swap was seen
-  rows?: Record<string, string>; // check's rows now, by name, to OK, WARN or FAIL; undefined while check hasn't run
+  beats: Partial<Record<BeatName, boolean>>;
+  rows?: Record<string, string>;
   selftest: "passed" | "failed" | "running" | "none";
-  testJob?: { conclusion: "success" | "failure" | "cancelled" | "other" }; // the test job's run since the swap
-  jobs?: { name: string; outcome: string }[]; // real jobs since the swap: evidence only
+  testJob?: { conclusion: "success" | "failure" | "cancelled" | "other" };
+  jobs?: { name: string; outcome: string }[];
 }
 
 export interface ProveInput {
   swappedAt: number;
   now: number;
-  need: BeatName[]; // the beats this box has: no keeper before connect github
-  before: Record<string, string>; // check's rows before the update
-  proveMs: number; // proveMinutes
-  watchDeadline?: number; // the rollback watcher's deadline, when one is placed
-  testJob: boolean; // the jobs repo has a test job
-  paused?: string; // why no job VM can start now, such as "the box is paused"; the job VM steps wait
+  need: BeatName[];
+  before: Record<string, string>;
+  proveMs: number;
+  watchDeadline?: number;
+  testJob: boolean;
+  paused?: string;
   s: Signals;
 }
 
