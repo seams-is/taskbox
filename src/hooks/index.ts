@@ -1,6 +1,4 @@
-// Every job hook, by static import (core/hooks.ts). A package with a hook adds a file here that
-// exports a PlacedHook, one import and one line in the list below, each sorted by file. The loop runs
-// them in the order each file gives (its `order`), not their place in this list.
+// Every job hook, by static import (core/hooks.ts). A package adds a file here exporting a PlacedHook and one line below, sorted. The loop runs them in each file's `order`.
 import type { JobHook, PlacedHook } from "../core/hooks.ts";
 import { identityHook } from "./identity.ts";
 import { measureHook } from "./measure.ts";

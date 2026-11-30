@@ -1,9 +1,5 @@
-// The box's own numbers for each job (measure.ts), added to the job's `usage` as `box`, apart from
-// the guest's. When the runner takes the job: the box's swap in use, the VM folder's size, and the
-// VM's processes. Then every SAMPLE_EVERY_MS until the end: their footprint and the folder's size.
-// After the end: the swap again, and the GPU's samples inside the job. The VM is gone by then, so
-// the folder's last size is the last look before it went.
-// Nothing here can hold a start or fail a job: every read is one that may fail and is left out.
+// The box's own numbers for each job, added to the job's usage as `box`, apart from the guest's: swap, VM folder size and VM processes at
+// the start, sampled every SAMPLE_EVERY_MS, then swap and GPU samples at the end. Nothing here can hold a start or fail a job: a read that fails is left out.
 import type { HookDeps, JobEnd, JobRunning, PlacedHook } from "../core/hooks.ts";
 import { folderMB, type Footprint, footprintMB, gpuShare, readGpu, rusageFootprint, swapUsedMB, vmFolder, vmPids } from "../measure.ts";
 import { type BoxUsage, MAX_SAMPLES, p90, SAMPLE_EVERY_MS } from "../usage.ts";
@@ -18,7 +14,6 @@ interface Watch {
   folderLastMB?: number;
   swapBeforeMB?: number;
 }
-
 
 export function measureHook(read: Footprint = rusageFootprint): PlacedHook {
   const watching = new Map<string, Watch>();
@@ -60,7 +55,6 @@ export function measureHook(read: Footprint = rusageFootprint): PlacedHook {
       w.stopped = true;
       w.stop();
       const rec = j.record as { usage?: unknown; endedAt?: unknown } | undefined;
-      // The guest's record is the line's `usage`; the box's numbers go beside it, only with it.
       if (!rec?.usage) return undefined;
       const box: BoxUsage = {};
       if (w.footprints.length) Object.assign(box, { footprintPeakMB: Math.max(...w.footprints), footprintP90MB: p90(w.footprints), footprintSamples: w.footprints.length });

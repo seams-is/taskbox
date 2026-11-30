@@ -1,7 +1,5 @@
-// A job's identity. The loop names each VM for its job and writes the id and VM on the job's line
-// itself; this hook keeps the live file while a runner has the job, ties it to GitHub's job and run,
-// and records who stopped it. The tie is GitHub's word: the job whose runner_name is this VM's runner.
-// A job can't change that name, so it can't claim another job's ids.
+// A job's identity: the loop names each VM and writes its id; this hook ties the job to GitHub's job and run and records who stopped it.
+// The tie is GitHub's word: the job whose runner_name is this VM's runner. A job can't change that name, so it can't claim another job's ids.
 import type { HookDeps, JobEnd, JobRunning, PlacedHook } from "../core/hooks.ts";
 import { eventLog } from "../core/events.ts";
 import { loopState } from "../core/paths.ts";
@@ -9,17 +7,12 @@ import { clean } from "../progress.ts";
 import { jobOfVm, keepJobLogs, LOG_MAX, LOGS_KEPT, readJobs, readLiveOne, readStop, removeLive, removeStop, REPO_SHAPE, runnerNameFor, stateOf, writeJobLog, writeLive } from "../jobs.ts";
 
 const API = "https://api.github.com";
-// When the tie is looked for after the runner takes its job: GitHub may take a moment to name it.
 export const TIE_TRIES_MS = [0, 20_000, 60_000, 180_000];
-// Runs read for their jobs on one look, newest first. A job whose run has more than this many newer
-// runs is left untied; its box id still works.
+// Runs are read newest first; a job with more than this many newer runs stays untied (its box id still works).
 export const TIE_RUNS = 30;
-// The last look, when a job ends untied, is cut off after this long.
 export const LAST_LOOK_MS = 10_000;
-// When GitHub's log is looked for after the end. A stopped job stays in progress on GitHub until
-// GitHub gives up on its runner, so the last tries are minutes later.
+// A stopped job stays in progress on GitHub until it gives up on the runner, so the last looks are minutes later.
 export const LOG_TRIES_MS = [5_000, 60_000, 600_000, 1_800_000];
-// GitHub's hosts for a job's log file.
 const LOG_HOST = /(^|\.)(actions\.githubusercontent\.com|blob\.core\.windows\.net)$/i;
 
 export interface Tie {
@@ -27,7 +20,7 @@ export interface Tie {
   githubRun: number;
   workflow?: string;
   event?: string;
-  commit?: string; // the run's head commit
+  commit?: string;
 }
 
 class Answer extends Error {
@@ -51,8 +44,6 @@ async function getJson<T>(d: HookDeps, path: string, token: string, signal?: Abo
   return (await res.json()) as T;
 }
 
-// The job GitHub gave this runner, from the newest TIE_RUNS runs: in progress, or of any status for
-// the last look, when the run may have ended with the job.
 export async function findByRunner(d: HookDeps, repo: string, runner: string, signal?: AbortSignal, any = false): Promise<Tie | undefined> {
   if (!d.tokens || !REPO_SHAPE.test(repo)) return undefined;
   const token = await d.tokens.actionsRead(repo);
@@ -70,8 +61,7 @@ export async function findByRunner(d: HookDeps, repo: string, runner: string, si
   return undefined;
 }
 
-// GitHub's log of one job. GitHub answers with a link to the file on its own log hosts; the link is
-// followed with no token. The newest LOG_MAX bytes are kept.
+// GitHub answers with a link to its log host; the link is followed with no token.
 export async function fetchJobLog(d: HookDeps, repo: string, githubJob: number): Promise<{ text: string } | { missing: string }> {
   if (!d.tokens || !REPO_SHAPE.test(repo) || !ghId(githubJob)) return { missing: "no token source" };
   const token = await d.tokens.actionsRead(repo);
@@ -90,7 +80,6 @@ export async function fetchJobLog(d: HookDeps, repo: string, githubJob: number):
   return { text: await newest(res, LOG_MAX) };
 }
 
-// The newest keep bytes of a body.
 async function newest(res: Response, keep: number): Promise<string> {
   if (!res.body) return "";
   const parts: Uint8Array[] = [];
@@ -115,7 +104,6 @@ function event(d: HookDeps, type: string, id: string, text: string, data?: Recor
   }
 }
 
-// A wait that the job's end cuts short: true when the time passed, false when the job ended.
 function pause(d: HookDeps, ms: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((done) => {
     if (signal.aborted) return done(false);
@@ -131,8 +119,6 @@ function pause(d: HookDeps, ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-// Each job's tie still being looked for, ended by the job's end, and the jobs GitHub refused or
-// rate-limited, which get no last look.
 const looking = new Map<string, AbortController>();
 const refused = new Set<string>();
 
@@ -152,7 +138,6 @@ async function lookForTie(d: HookDeps, j: JobRunning, id: string, repo: string, 
     } catch (e) {
       if (signal.aborted) return;
       d.log.write(`slot ${j.slot}: GitHub's job for ${id} couldn't be read: ${why(e)}`);
-      // Refused or rate-limited: no more tries for this job, so the job source keeps its share.
       if (e instanceof Answer && (e.status === 403 || e.status === 429)) return void refused.add(id);
     }
   }
@@ -196,8 +181,7 @@ export const identityHook: PlacedHook = {
     void lookForTie(d, j, id, repo, c.signal).finally(() => looking.get(id) === c && looking.delete(id));
   },
 
-  // The tie's looks end here. A job still untied gets one last look, cut off at LAST_LOOK_MS, well inside
-  // the loop's limit; the loop writes the id and VM whatever this hook does.
+  // A job still untied gets one last look, cut off at LAST_LOOK_MS inside the loop's limit.
   async afterEnd(d: HookDeps, j: JobEnd) {
     const id = jobOfVm(j.vm);
     if (!id) return undefined;
