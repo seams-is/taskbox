@@ -1,10 +1,9 @@
 // The workspace flows on top of the core model (model.ts): downsize to Light, pause now, and the
 // immediate stop for memory and its resume. Pure,
 // as model.ts is: every step takes the state and the time and returns a new one.
-import { clockOf, find, HOLDS, holdOf, move, pausedNow, put, type Result, type Rules, SIZE_WORD, type Step, type Workspace, type WsState } from "./model.ts";
+import { clockOf, find, holdOf, move, pausedNow, put, type Result, type Rules, type Step, type Workspace, type WsState } from "./model.ts";
 
 const no = (why: string, code?: "not-found" | "busy" | "usage"): Result => ({ ok: false, why, ...(code ? { code } : {}) });
-const label = (w: Pick<Workspace, "name" | "size">) => `${w.name} (${SIZE_WORD[w.size]})`;
 
 // pause --to light: a ready Heavy or Whole is asked to drop to Light work. progress answers downsize.
 export function downsize(s: WsState, o: { name: string }, r: Rules, now: number): Result {

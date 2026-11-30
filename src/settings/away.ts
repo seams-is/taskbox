@@ -1,6 +1,6 @@
-// The away settings, each with a default: how the box behaves while the owner is away.
-// publicAddress names sources taskbox knows, never URLs. restartPlan has no default: it is the
-// owner's written choice.
+// The away settings, each with a default: how the box behaves while it is left alone for days.
+// publicAddress names sources taskbox knows, never URLs. restartPlan has no default: it is a
+// written choice, made once.
 import type { Config } from "./core.ts";
 
 export const PUBLIC_ADDRESS_SOURCES = ["cloudflare-trace", "ipify"] as const;

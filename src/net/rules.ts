@@ -185,7 +185,3 @@ export function gatewayOf(vmIp: string): number | undefined {
   const a = ip4(vmIp);
   return a === undefined ? undefined : (((a & 0xfffffff8) >>> 0) + 1) >>> 0;
 }
-
-// Softnet's own pools for its /29s (lib/subnet_finder): an address in one is a vmnet bridge's.
-export const SOFTNET_POOLS: [number, number][] = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/18", "192.168.64.0/19", "192.168.96.0/22"].map((s) => cidr(s)!);
-export const inSoftnetPool = (a: number) => SOFTNET_POOLS.some(([n, l]) => inPrefix(a, n, l));
