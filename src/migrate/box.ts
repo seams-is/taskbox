@@ -264,7 +264,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
     async tidy() {
       const prefix = d.cfg.previousLabelPrefix;
       if (prefix) await locked(async () => (await retirePrevious({ sys: d.sys, paths: d.p, say: (l) => d.log(l) }, prefix), undefined))();
-      for (const what of await tidyRetired({ sys: d.sys, paths: d.p })) d.log(`removed ${what}, which taskbox no longer has`);
+      for (const what of await tidyRetired({ sys: d.sys, paths: d.p, ...(d.chown ? { chown: d.chown } : {}), ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) })) d.log(`removed ${what}, which taskbox no longer has`);
       before = await checkRows(boxDeps(d)).catch(() => ({}));
       return undefined;
     },

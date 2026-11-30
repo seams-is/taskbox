@@ -1,16 +1,19 @@
 // What a feature taskbox no longer has left on a box goes, at an install, after an update (the
 // guard's keeping pass) and at remove: network capture's daemon, its bridge jobs, its record, its
-// rings and the jobs' records, and the record of Tailscale SSH logins. A clean box is left as it is.
+// rings, the jobs' records and its account, and the record of Tailscale SSH logins. A clean box is
+// left as it is.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readRecord, writeRecord } from "../src/accounts.ts";
 import { paths } from "../src/config.ts";
 import { NETWATCH_LABEL, retiredPaths, tidyRetired } from "../src/retired.ts";
 import { FakeSys } from "./fake.ts";
+import { Dir } from "./fake-dir.ts";
 
 // A box an older release left with network capture running on one bridge.
-function oldBox() {
+function oldBox(sys = new FakeSys()) {
   const root = mkdtempSync(join(tmpdir(), "taskbox-retired-"));
   const p = paths(root, { service: "taskbox", project: "app" } as never);
   const r = retiredPaths(p);
@@ -28,7 +31,6 @@ function oldBox() {
     writeFileSync(f, "{}");
   }
   writeFileSync(`${p.loginsSeen}.new`, "{");
-  const sys = new FakeSys();
   sys.responders.push((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "bootout" ? { code: 0, stdout: "", stderr: "" } : undefined));
   // Each account empties its own folder: the fake does what find -delete would.
   sys.responders.push((cmd, args) => {
@@ -92,5 +94,32 @@ describe("what network capture and the logins display left", () => {
     writeFileSync(r.plist, "netwatch");
     await pass.next!(sys.now() + 61_000, false)!();
     expect(existsSync(r.plist)).toBe(true);
+  });
+
+  test("_taskboxnet and its group go once nothing runs as it, and leave the accounts record", async () => {
+    const dir = new Dir().user("_taskboxnet", { uid: 480, attrs: { PrimaryGroupID: "481" } }).group("_taskboxnet", 481);
+    const { p, sys } = oldBox(dir.sys());
+    const own = { chown: () => {}, rootUid: process.getuid!() };
+    writeRecord(own, p.accountsRecord, { made: { _taskboxnet: { role: "net", uid: 480 }, _taskboxgh: { role: "gh", uid: 482 } }, groups: { _taskboxnet: { gid: 481 }, _taskboxgh: { gid: 483 } } });
+    // A process still runs as it: the account waits for the next time.
+    dir.procs[480] = { left: 1, signals: [] };
+    expect(await tidyRetired({ sys, paths: p, ...own })).not.toContain("the account _taskboxnet");
+    expect(dir.users._taskboxnet).toBeDefined();
+    dir.procs[480] = { left: 0, signals: [] };
+    expect(await tidyRetired({ sys, paths: p, ...own })).toEqual(["the account _taskboxnet", "the group _taskboxnet"]);
+    expect([dir.users._taskboxnet, dir.groups._taskboxnet]).toEqual([undefined, undefined]);
+    const rec = readRecord(p.accountsRecord);
+    expect([Object.keys(rec.made), Object.keys(rec.groups ?? {})]).toEqual([["_taskboxgh"], ["_taskboxgh"]]);
+    expect(await tidyRetired({ sys, paths: p, ...own })).toEqual([]);
+  });
+
+  test("an account by that name taskbox didn't make is left alone", async () => {
+    const dir = new Dir().user("_taskboxnet", { uid: 490, attrs: {} });
+    const { p, sys } = oldBox(dir.sys());
+    const own = { chown: () => {}, rootUid: process.getuid!() };
+    writeRecord(own, p.accountsRecord, { made: { _taskboxnet: { role: "net", uid: 480 } } });
+    expect(await tidyRetired({ sys, paths: p, ...own })).not.toContain("the account _taskboxnet");
+    expect(dir.users._taskboxnet).toBeDefined();
+    expect(Object.keys(readRecord(p.accountsRecord).made)).toEqual(["_taskboxnet"]);
   });
 });

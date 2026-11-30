@@ -33,7 +33,7 @@ export const keepingPass: PlacedMaker = {
       const now = c.sys.now();
       if (!tidied) {
         tidied = true;
-        for (const what of await tidyRetired({ sys: c.sys, paths: c.p }).catch(() => [] as string[])) c.log.write(`keeping: removed ${what}, which taskbox no longer has`);
+        for (const what of await tidyRetired({ sys: c.sys, paths: c.p, rootUid: root }).catch(() => [] as string[])) c.log.write(`keeping: removed ${what}, which taskbox no longer has`);
       }
       // Lapses by wall, wall gone back, boot and monotonic clock, whichever comes first (pending.ts).
       boot ??= await bootId(c.sys);

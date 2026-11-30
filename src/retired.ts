@@ -1,11 +1,12 @@
 // What a feature taskbox no longer has left on a box, and the tidy that takes it away. Network
 // capture ran netwatch, a root LaunchDaemon, which started a capture and a parser for each VM
 // bridge. It kept bridge jobs and FIFOs in a folder under /var/run, a record beside it, rings in
-// _taskboxnet's own folder and a file per job in the service's. The logins display kept a record of
+// _taskboxnet's own folder and a file per job in the service's, and ran as the _taskboxnet account,
+// which goes too once nothing runs as it. The logins display kept a record of
 // Tailscale SSH logins, root's, in two files. Each install, the guard's keeping
 // pass after an update, the move from v2.6.1 and remove call tidyRetired. Once the box is clean it
 // does nothing. root never walks a folder another account owns: that account empties it.
-import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import { chownSync, existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NET_USER } from "./access.ts";
 import { LABEL_PREFIX } from "./settings/core.ts";
@@ -37,8 +38,10 @@ const isDir = (path: string) => {
 };
 
 export interface TidyDeps {
-  sys: Pick<Sys, "run">;
-  paths: { guardState: string; guardPlist: string; projectState: string; loginsRecord: string; loginsSeen: string; service: string };
+  sys: Sys;
+  paths: { guardState: string; guardPlist: string; projectState: string; loginsRecord: string; loginsSeen: string; service: string; accountsRecord: string };
+  chown?: (path: string, uid: number, gid: number) => void;
+  rootUid?: number;
 }
 
 // What it took away, for a log line. Nothing throws: what is left is tried again next time.
@@ -83,5 +86,41 @@ export async function tidyRetired(d: TidyDeps): Promise<string[]> {
       done.push(what);
     } catch {}
   }
+  if (!isDir(r.rings)) done.push(...(await dropNetAccount(d)));
+  return done;
+}
+
+// _taskboxnet and its group, once nothing runs as it: only the account the record names as
+// taskbox's, with the IDs it was made with, and only the group the record names. Each leaves the
+// record once it is gone. An account someone else made under that name is left alone.
+async function dropNetAccount(d: TidyDeps): Promise<string[]> {
+  const a = await import("./accounts.ts");
+  const rec = a.readRecord(d.paths.accountsRecord);
+  const m = rec.made[NET_USER];
+  const g = rec.groups?.[NET_USER];
+  if (m?.role !== "net" && !(g && !m)) return [];
+  const done: string[] = [];
+  let changed = false;
+  if (m?.role === "net") {
+    const running = await d.sys.run("/usr/bin/pgrep", ["-U", String(m.uid)], { timeoutMs: 5_000 }).catch(() => ({ code: -1 }));
+    if (running.code !== 1) return [];
+    const now = await a.lookup(d.sys, NET_USER);
+    if (now === "unknown") return [];
+    if (now !== "gone") {
+      if (!(await a.stillMade(d.sys, NET_USER, m))) return [];
+      await d.sys.run("/usr/bin/dscl", [".", "-delete", `/Users/${NET_USER}`], { timeoutMs: 10_000 }).catch(() => undefined);
+      if ((await a.lookup(d.sys, NET_USER)) !== "gone") return [];
+      done.push(`the account ${NET_USER}`);
+    }
+    delete rec.made[NET_USER];
+    changed = true;
+  }
+  if (g && !(await a.removeGroup(d.sys, { made: {}, groups: { [NET_USER]: g } }, NET_USER))) {
+    delete rec.groups![NET_USER];
+    changed = true;
+    done.push(`the group ${NET_USER}`);
+  }
+  const chown = d.chown ?? ((p: string, u: number, gid: number) => void (process.getuid?.() === 0 && chownSync(p, u, gid)));
+  if (changed) a.writeRecord({ chown, ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) }, d.paths.accountsRecord, rec);
   return done;
 }
