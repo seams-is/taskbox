@@ -10,7 +10,7 @@ import { parseAsk } from "../connectflow.ts";
 import { serveOnce } from "../listen.ts";
 import { parse } from "../command.ts";
 import { registry } from "../registry.ts";
-import { type Gh, ownerGh } from "./boxinstall.ts";
+import type { Gh } from "./boxinstall.ts";
 import { linksFor } from "./forward.ts";
 import { type Home, readSmall } from "./home.ts";
 import { type BoxLink, signedRun } from "./keys.ts";
@@ -98,7 +98,8 @@ export async function connectFromController(d: Deps & ConnectHooks, argv: readon
   const st = await box.run(["connect", "status", "--json"]);
   const org = typeof st?.result?.org === "string" ? st.result.org : undefined;
   if (!org) return (out(`${box.name} didn't say its org, so its Apps can't be made from here. Update taskbox on the box.`), EXIT.failed);
-  const gh = d.gh ?? ownerGh(d);
+  // By dynamic import: boxinstall.ts reaches the update code, which the connect never needs.
+  const gh = d.gh ?? (await import("./boxinstall.ts")).ownerGh(d);
   if (gh) {
     const jobs = typeof st?.result?.jobsFrom === "string" ? st.result.jobsFrom : undefined;
     for (const l of await retireInGitHub(gh, { box: box.name.toLowerCase(), ...(jobs ? { jobs } : {}), ...oldRepos(d.home, box.paired?.node) }).catch(() => [] as string[])) out(l);
