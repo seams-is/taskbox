@@ -528,7 +528,9 @@ describe("taskbox hold and share typed after the update", () => {
     for (const cmd of [["hold", "--for", "1h", "--reason", "x"], ["share"]]) {
       const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src/cli.ts"), ...cmd], { env: { PATH: "/usr/bin:/bin", HOME: tempRoot() } });
       expect(r.exitCode).toBe(2);
-      expect(r.stdout.toString()).toBe(`taskbox ${cmd[0]} is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, the service account types taskbox stop.\n`);
+      // An error line: stderr, and nothing on stdout.
+      expect(r.stdout.toString()).toBe("");
+      expect(r.stderr.toString()).toBe(`taskbox ${cmd[0]} is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, the service account types taskbox stop.\n`);
     }
   });
 });

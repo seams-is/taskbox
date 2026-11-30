@@ -13,7 +13,7 @@ import type { Sys } from "./sys.ts";
 export const EXIT = { ok: 0, failed: 1, usage: 2, timeout: 3, denied: 4, interrupted: 130 } as const;
 
 // The global flags. Every command takes each one it declares, and refuses the others with
-// exit 2. --help, --version, --answers and --box are taken by every command.
+// exit 2. --help, --version, --answers, --box, --quiet and --no-input are taken by every command.
 export const GLOBAL_FLAGS = {
   json: { names: ["--json"] },
   watch: { names: ["-w", "--watch"] },
@@ -29,8 +29,61 @@ export const GLOBAL_FLAGS = {
   tail: { names: ["-n", "--tail"], value: "N" },
   // The owner's signed step, from the controller through the agent account's shell (core/asker.ts).
   signed: { names: ["--signed"], value: "WORD" },
+  // No Now, Did and Next lines, and no progress lines.
+  quiet: { names: ["-q", "--quiet"] },
+  // Never ask: a command that needs a typed answer stops with exit 2.
+  noInput: { names: ["--no-input"] },
 } as const;
 export type GlobalFlag = keyof typeof GLOBAL_FLAGS;
+// The global flags every command takes, whether it declares them or not.
+export const EVERY: readonly GlobalFlag[] = ["box", "quiet", "noInput"];
+export const HELP_FLAGS: readonly string[] = ["-h", "--help"];
+export const VERSION_FLAGS: readonly string[] = ["-V", "--version", "-v"];
+
+// The one-letter flags, and whether each takes a value: -w, -f, -y, -n N, -q, and help and version.
+const SHORT: Record<string, boolean> = { h: false, V: false, v: false };
+for (const g of Object.values(GLOBAL_FLAGS)) for (const n of g.names) if (/^-[A-Za-z]$/.test(n)) SHORT[n[1]!] = "value" in g;
+
+// The line with each cluster of one-letter flags written out: -wq is -w -q, and -n5 is -n 5. A word
+// with a letter that isn't a one-letter flag stays as it is. Nothing after -- changes.
+export function expand(argv: readonly string[]): string[] {
+  const cut = argv.includes("--") ? argv.indexOf("--") : argv.length;
+  const one = (w: string): string[] | undefined => {
+    const c = w[1]!;
+    if (!(c in SHORT)) return undefined;
+    if (w.length === 2) return [w];
+    if (SHORT[c]) return [`-${c}`, w.slice(2)];
+    const rest = one(`-${w.slice(2)}`);
+    return rest && [`-${c}`, ...rest];
+  };
+  return [...argv.slice(0, cut).flatMap((w) => (/^-[A-Za-z]./.test(w) && one(w)) || [w]), ...argv.slice(cut)];
+}
+
+// How far apart two words are: the edits that turn one into the other, a swap of two letters side by side counting as one.
+export function distance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  return d[a.length]![b.length]!;
+}
+
+// The word a typo most likely meant, or undefined when none is close: two edits at most, and fewer than half its letters.
+export function closest(word: string, words: readonly string[]): string | undefined {
+  const bare = (w: string) => w.replace(/^-+/, "");
+  let best: { w: string; d: number } | undefined;
+  for (const w of new Set(words)) {
+    const d = distance(bare(word).toLowerCase(), bare(w).toLowerCase());
+    if (d <= 2 && d * 2 < Math.max(bare(w).length, 2) && (!best || d < best.d)) best = { w, d };
+  }
+  return best?.w;
+}
+
+// The second line of an error for a word taskbox doesn't know: the command it most likely meant, or where the commands are.
+export const didYouMean = (line: string | undefined, fallback = "Type taskbox help for the commands.") => (line ? `Did you mean ${line}?` : fallback);
 
 // A duration: 90s, 30m, 1h, 2d, or 0 for no limit. In ms, or undefined when it isn't one.
 export function duration(v: string): number | undefined {
@@ -157,6 +210,11 @@ export interface CliDeps {
   err?(line: string): void;
   // Whether a person can answer a typed confirmation. Tests that leave it out have one.
   terminal?(): boolean;
+  // Whether -w may clear the screen: stdout is a terminal and TERM isn't dumb. Tests that leave it
+  // out get plain snapshots.
+  redraws?(): boolean;
+  // Tests: how many times -w draws before it ends. Until Ctrl-C when left out.
+  watchRounds?: number;
   // This Mac's name, for the envelope's box.name. The real one reads the host name.
   hostname?(): string;
   // Tests: whether the guard's watch goes on. launchd's guard runs until it is stopped.
@@ -205,7 +263,7 @@ export interface BoxCtx extends Ctx {
 
 export type Parsed =
   | { ok: true; spec: CommandSpec; path: string[]; args: string[]; opts: Values; flags: Partial<Record<GlobalFlag, string | true>>; help: boolean; version: boolean; answers?: string }
-  | { ok: false; line: string; usage?: string; path?: string[] };
+  | { ok: false; line: string; usage?: string; path?: string[]; hint?: string };
 
 // The usage line help prints, and every usage error ends with.
 export function usage(s: CommandSpec): string {
@@ -213,8 +271,9 @@ export function usage(s: CommandSpec): string {
   if (s.args) parts.push(s.args.min ? s.args.name : `[${s.args.name}]`);
   for (const o of s.options ?? []) parts.push(`[${o.name}${o.value ? ` ${o.value}` : ""}]${o.repeat ? "..." : ""}`);
   for (const f of s.flags ?? []) {
+    if (f === "signed") continue; // the controller adds it
     const g = GLOBAL_FLAGS[f];
-    parts.push(`[${g.names.at(-1)}${"value" in g ? ` ${g.value}` : ""}]`);
+    parts.push(`[${g.names[0]}${"value" in g ? ` ${g.value}` : ""}]`);
   }
   return `Usage: ${parts.join(" ")}`;
 }
@@ -228,15 +287,23 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
   for (const s of specs) if (s.path.every((w, i) => argv[i] === w) && (!spec || s.path.length > spec.path.length)) spec = s;
   if (!spec) {
     const first = argv[0] ?? "";
-    const nouns = specs.filter((s) => s.path.length > 1 && s.path[0] === first && !s.internal);
-    if (nouns.length) return { ok: false, line: `taskbox ${clean(first)} takes ${[...new Set(nouns.map((s) => s.path[1]!))].join(", ")}.`, path: [first] };
-    return { ok: false, line: `No command ${clean(first)}.` };
+    const shown = specs.filter((s) => !s.internal);
+    const nouns = shown.filter((s) => s.path.length > 1 && s.path[0] === first);
+    if (nouns.length) {
+      const next = argv[1];
+      const near = next === undefined ? undefined : closest(next, nouns.map((s) => s.path[1]!));
+      return { ok: false, line: next === undefined || next.startsWith("-") ? `taskbox ${clean(first)} needs a command after it.` : `taskbox ${clean(first)} has no command ${clean(next)}.`, path: [first], hint: didYouMean(near && `taskbox ${first} ${near}`, `Type taskbox help ${clean(first)} for its commands.`) };
+    }
+    const near = closest(first, [...new Set(shown.map((s) => s.path[0]!))]);
+    // jbo list: taskbox job list, when that is a command.
+    const whole = near && argv[1] !== undefined && shown.some((s) => s.path.length === 2 && s.path[0] === near && s.path[1] === argv[1]) ? `${near} ${argv[1]}` : near;
+    return { ok: false, line: `No command ${clean(first)}.`, hint: didYouMean(whole && `taskbox ${whole}`) };
   }
   const path = spec.path;
-  const rest = argv.slice(path.length);
-  if (spec.raw) return { ok: true, spec, path, args: [...rest], opts: {}, flags: {}, help: false, version: false };
+  if (spec.raw) return { ok: true, spec, path, args: argv.slice(path.length), opts: {}, flags: {}, help: false, version: false };
+  const rest = expand(argv.slice(path.length));
   const name = `taskbox ${path.join(" ")}`;
-  const bad = (line: string): Parsed => ({ ok: false, line, usage: usage(spec), path });
+  const bad = (line: string, hint?: string): Parsed => ({ ok: false, line, usage: usage(spec), path, ...(hint ? { hint } : {}) });
   const flags: Partial<Record<GlobalFlag, string | true>> = {};
   const opts: Values = {};
   const args: string[] = [];
@@ -245,6 +312,11 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
   let answers: string | undefined;
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]!;
+    // -- ends the flags: every word after it is one of the command's own, even one that starts with -.
+    if (word === "--") {
+      args.push(...rest.slice(i + 1));
+      break;
+    }
     if (!word.startsWith("-") || word === "-") {
       args.push(word);
       continue;
@@ -259,8 +331,8 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
       i++;
       return v;
     };
-    if (flag === "--help") help = true;
-    else if (flag === "--version") version = true;
+    if (HELP_FLAGS.includes(flag)) help = true;
+    else if (VERSION_FLAGS.includes(flag)) version = true;
     else if (flag === "--answers") {
       if (answers !== undefined) return bad("--answers is given twice.");
       const v = take("a version, such as 4");
@@ -271,7 +343,7 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
       const o = (spec.options ?? []).find((x) => x.name === flag);
       if (g) {
         // --box goes with every command: on a box it must name that box, checked once settings are read.
-        if (g !== "box" && !(spec.flags ?? []).includes(g)) return bad(`${name} doesn't take ${flag}.`);
+        if (!EVERY.includes(g) && !(spec.flags ?? []).includes(g)) return bad(`${name} doesn't take ${flag}.`, `Type ${name} --help for its options.`);
         if (flags[g] !== undefined) return bad(`${flag} is given twice.`);
         const def = GLOBAL_FLAGS[g];
         if ("value" in def) {
@@ -291,13 +363,17 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
           opts[key] = o.repeat ? [...((opts[key] as string[] | undefined) ?? []), v] : v;
         } else if (inline !== undefined) return bad(`${flag} takes no value.`);
         else opts[key] = true;
-      } else return bad(`${name} doesn't take ${clean(flag)}.`);
+      } else {
+        const known = [...(spec.flags ?? []).filter((f) => f !== "signed"), ...EVERY].flatMap((f) => [...GLOBAL_FLAGS[f].names]).filter((n) => n.startsWith("--"));
+        const near = closest(flag, [...known, ...(spec.options ?? []).map((x) => x.name), "--help"]);
+        return bad(`${name} doesn't take ${clean(flag)}.`, didYouMean(near && `${name} ${near}`, `Type ${name} --help for its options.`));
+      }
     }
   }
   if (!help && !version) {
     const a = spec.args;
     const max = a?.max ?? 0;
-    if (args.length > max) return bad(max ? `${name} takes at most ${max === 1 ? `one ${a!.name}` : `${max} words`}.` : `${name} takes no word after it, and ${clean(args[0]!)} isn't a flag.`);
+    if (args.length > max) return bad(max ? `${name} takes at most ${max === 1 ? `one ${a!.name}` : `${max} words`}.` : args[0]!.startsWith("-") ? `${name} takes no word after it.` : `${name} takes no word after it, and ${clean(args[0]!)} isn't a flag.`);
     if (a && args.length < a.min) return bad(`${name} needs ${a.name}.`);
     if (a?.check) for (const v of args) if (!a.check(v)) return bad(`${name} doesn't take ${clean(v)}.`);
     const why = spec.check?.({ args, opts, flags });

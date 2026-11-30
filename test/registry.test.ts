@@ -175,26 +175,33 @@ describe("the command line", () => {
 
   test("a global flag a command doesn't take is refused with exit 2, naming the flag and the usage", async () => {
     const r = await run(["size", "list", "--follow"]);
-    expect([r.code, r.said]).toEqual([EXIT.usage, ["taskbox size list doesn't take --follow.\nUsage: taskbox size list [--json]"]]);
+    // Two lines on stderr: what is wrong, and where the command's options are. Nothing on stdout.
+    expect([r.code, r.said, r.errs]).toEqual([EXIT.usage, [], ["taskbox size list doesn't take --follow.", "Type taskbox size list --help for its options."]]);
     const j = await run(["size", "list", "--follow", "--json"]);
     expect(j.code).toBe(2);
     const e = JSON.parse(j.said[0]!);
     expect([e.answers, e.command, e.exit, e.error.code, e.error.message]).toEqual([4, "size.list", 2, "usage", "taskbox size list doesn't take --follow."]);
   });
 
-  test("a word that is no command is exit 2 with the commands", async () => {
+  test("a word that is no command is exit 2, with the command it most likely meant and no list", async () => {
     const r = await run(["frobnicate"]);
-    expect(r.code).toBe(2);
-    expect(r.said[0]).toMatch(/^No command frobnicate\.\nCommands: check, /);
+    expect([r.code, r.said, r.errs]).toEqual([2, [], ["No command frobnicate.", "Type taskbox help for the commands."]]);
+    expect((await run(["stauts"])).errs).toEqual(["No command stauts.", "Did you mean taskbox status?"]);
+    expect((await run(["jbo", "list"])).errs).toEqual(["No command jbo.", "Did you mean taskbox job list?"]);
     const noun = await run(["job"]);
-    expect([noun.code, noun.said[0]!.split("\n")[0]]).toEqual([2, "taskbox job takes list, show, logs, cancel, timings."]);
+    expect([noun.code, noun.errs]).toEqual([2, ["taskbox job needs a command after it.", "Type taskbox help job for its commands."]]);
+    expect((await run(["job", "lsit"])).errs).toEqual(["taskbox job has no command lsit.", "Did you mean taskbox job list?"]);
   });
 
   test("--help gives the command's line and usage, and taskbox --help the commands", async () => {
-    expect((await run(["job", "list", "--help"])).said).toEqual(["One line per job, newest first: 20, or -n N, or --all.", "Usage: taskbox job list [--all] [--state STATE] [--kind KIND] [--size NAME] [--class NAME] [--result RESULT] [--json] [--tail N] [--since TIME] [--watch]"]);
+    const one = (await run(["job", "list", "--help"])).said;
+    expect(one.slice(0, 3)).toEqual(["taskbox job list: One line per job, newest first: 20, or -n N, or --all.", "", "Usage: taskbox job list [--all] [--state STATE] [--kind KIND] [--size NAME] [--class NAME] [--result RESULT] [--json] [-n N] [--since TIME] [-w]"]);
+    expect(one).toContain("  -n, --tail N     The last N lines or rows.");
     const all = await run(["--help"]);
-    expect([all.code, all.said[0]]).toEqual([0, expect.stringMatching(/^Commands: .*and as your admin user: confirm, connect, /)]);
-    expect(all.said[0]).not.toContain("guard");
+    expect([all.code, all.said[0]]).toEqual([0, "taskbox: the commands at this box."]);
+    expect(all.said).toContain("At the box, as your admin user:");
+    // Internal commands (launchd's guard and the rest) aren't listed.
+    expect(all.said.join("\n")).not.toMatch(/^ {2}guard /m);
   });
 
   test("--version says this taskbox's release", async () => {
@@ -203,7 +210,7 @@ describe("the command line", () => {
 
   test("--box must name this box", async () => {
     const r = await run(["logins", "--box", "taskbox-2"]);
-    expect([r.code, r.said]).toEqual([2, ["This is taskbox-1: --box taskbox-2 names another box."]]);
+    expect([r.code, r.said, r.errs]).toEqual([2, [], ["This is taskbox-1: --box taskbox-2 names another box."]]);
     const own = await run(["logins", "--box", "taskbox-1"]);
     expect(own.code).toBe(0);
   });
@@ -211,11 +218,11 @@ describe("the command line", () => {
   test("a typed confirmation with no terminal is exit 2 before anything runs", async () => {
     const r = await run(["remove"], CALLERS["root via sudo"], { terminal: false });
     // remove needs a person at the box's terminal: no flag answers its typed name or its deletes.
-    expect([r.code, r.said]).toEqual([2, ["taskbox remove asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal."]]);
+    expect([r.code, r.errs]).toEqual([2, ["taskbox remove asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal."]]);
     expect((await run(["remove", "-y"], CALLERS["root via sudo"], { terminal: false })).code).toBe(2);
     // unlock's fdesetup asks at the terminal, so it has no --yes.
     const u = await run(["unlock"], CALLERS["root via sudo"], { terminal: false });
-    expect([u.code, u.said]).toEqual([2, ["taskbox unlock asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal."]]);
+    expect([u.code, u.errs]).toEqual([2, ["taskbox unlock asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal."]]);
     // And -y can't stand in for the terminal: unlock takes no -y at all.
     expect((await run(["unlock", "-y"], CALLERS["root via sudo"], { terminal: false })).code).toBe(2);
     const j = await run(["workspace", "clear", "nova"], CALLERS["root via sudo"], { terminal: false });
@@ -224,7 +231,7 @@ describe("the command line", () => {
 
   test("root's commands re-run through sudo with every word, for each path", async () => {
     const r = await run(["connect", "github", "--load", "off"], CALLERS.admin);
-    expect([r.code, r.said, r.ttys]).toEqual([0, ["taskbox connect github needs your admin password."], [["/usr/bin/sudo", "-p", "Password for %u: ", "--", "/opt/taskbox/bin/taskbox", "connect", "github", "--load", "off"]]]);
+    expect([r.code, r.errs, r.ttys]).toEqual([0, ["taskbox connect github needs your admin password."], [["/usr/bin/sudo", "-p", "Password for %u: ", "--", "/opt/taskbox/bin/taskbox", "connect", "github", "--load", "off"]]]);
   });
 });
 
@@ -450,7 +457,7 @@ describe("v2.6.0's old names", () => {
   test("each prints its one line and exits 2; each replacement is a command", async () => {
     for (const [argv, line, replacement] of ROWS) {
       const r = await run(argv);
-      expect({ argv, code: r.code, said: r.said }).toEqual({ argv, code: 2, said: [line] });
+      expect({ argv, code: r.code, said: r.errs }).toEqual({ argv, code: 2, said: [line] });
       expect({ replacement, ok: parseLine(replacement.split(" ")).ok }).toEqual({ replacement, ok: true });
     }
   });
@@ -463,7 +470,7 @@ describe("v2.6.0's old names", () => {
   });
 
   test("hold and share keep v2.2.0's line; stop alone keeps its name", async () => {
-    expect((await run(["hold"])).said).toEqual(["taskbox hold is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, taskbox types taskbox stop."]);
+    expect((await run(["hold"])).errs).toEqual(["taskbox hold is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, taskbox types taskbox stop."]);
     expect(renamed(["stop"])).toBeUndefined();
     expect(renamed(["load", "report"])).toBeUndefined();
   });

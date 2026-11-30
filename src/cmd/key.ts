@@ -78,7 +78,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "trust", "release"],
-    summary: "Pins the release keys in a file the owner checked, when every pinned release key is lost. At the box only.",
+    summary: "Pins the release keys in a file you checked, when every pinned release key is lost. At the box only.",
     who: ["admin"],
     flags: ["json", "yes"],
     args: { name: "FILE", min: 1, max: 1, check: (v) => /^\/[\x21-\x7e]{1,255}$/.test(v) && !v.includes("..") },

@@ -22,7 +22,7 @@ const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
 export const commands: CommandSpec[] = [
   {
     path: ["workspace", "request"],
-    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why. The owner's own Whole, signed: --size whole --why, no --as.",
+    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why. Your own Whole, signed: --size whole --why, no --as.",
     who: ["agent", "owner"],
     flags: ["json", "signed"],
     // An agent's runs unsigned; the owner's own Whole only signed (handlers/workspace.ts ownRequest).
@@ -83,7 +83,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "connect"],
-    summary: "The account a ready workspace runs as; the controller opens the shell there, or with --screen, Screen Sharing to the owner's own Whole.",
+    summary: "The account a ready workspace runs as; the controller opens the shell there, or with --screen, Screen Sharing to your own Whole.",
     who: ["agent", "owner"],
     flags: ["json"],
     args: { name: "ID", min: 1, max: 1, check: ID },

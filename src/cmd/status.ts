@@ -76,7 +76,8 @@ async function streamBox(c: C, stream: NonNullable<C["stream"]>): Promise<number
   } finally {
     interrupt.off();
   }
-  c.say("Stopped watching. taskbox status -w --json watches again.");
+  // stderr: stdout carries the envelopes only.
+  c.err("Stopped watching. taskbox status -w --json watches again.");
   return 0;
 }
 
@@ -133,8 +134,11 @@ async function watchBox(c: C): Promise<number> {
   const { watch } = await import("../watch.ts");
   const { moveLines } = await import("../migrate/status.ts");
   const { rootStateOf } = await import("../core/paths.ts");
+  const { screenDraw } = await import("../help.ts");
   const p = c.p;
   await watch({
+    draw: screenDraw(c.deps.redraws?.() ?? false, c.say),
+    ...(c.deps.watchRounds !== undefined ? { rounds: c.deps.watchRounds } : {}),
     pullFile: p.pull,
     pullLinuxFile: p.pullLinux,
     loopFile: p.loopState,

@@ -239,7 +239,9 @@ describe("box commands over ssh, from a v3 box", () => {
     const r = await runLine(d, ["status"]);
     expect(r.code).toBe(0);
     expect(box.sent).toEqual(["hello --json --answers 4,3", "status --json --answers 4"]);
-    expect(r.lines.at(-3)).toMatch(/^Now: /);
+    // A read's "Did: Nothing changed." is left out of the text.
+    expect(r.lines.at(-2)).toMatch(/^Now: /);
+    expect(r.lines).not.toContain("Did: Nothing changed.");
     expect(r.lines).toContain("Last job: none yet".padStart(" Last job: none yet".length));
   }, CEILING);
 
@@ -341,8 +343,9 @@ describe("the controller's own commands", () => {
     const { d } = paired();
     expect((await runLine(d, ["--version"])).lines).toEqual(["taskbox v2.1.0"]);
     const h = await runLine(d, ["help"]);
-    expect(h.lines[1]).toBe("On this controller:");
-    expect(h.lines.some((l) => l.startsWith("  taskbox box add"))).toBe(true);
+    expect(h.lines[0]).toBe("taskbox: the commands on this controller.");
+    expect(h.lines).toContain("On this controller:");
+    expect(h.lines.some((l) => /^ {2}box add +Pairs a box/.test(l))).toBe(true);
     expect((await runLine(d, ["box", "list", "--box", "taskbox-1"])).code).toBe(2);
   }, CEILING);
 
