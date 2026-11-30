@@ -56,6 +56,9 @@ function ago(ms: number): string {
 
 export const softnetFix = () => `As ${serviceName()}, type taskbox start to run jobs again; every VM's start checks Softnet again. Agents look at why: taskbox logs names the process`;
 
+export const serviceAwayLine = (s: string) => `nobody is logged in as ${s}, so the loop isn't running`;
+export const serviceAwayFix = (s: string) => `Log in as ${s} at the box. To keep the box free, type taskbox pause after.`;
+
 // While a drain runs (taskbox drain), Running and Waiting say it, and what comes next.
 export function computeState(i: StateInputs): State {
   const s = stateOf(i);
@@ -108,7 +111,8 @@ function baseState(i: StateInputs): State {
   if (i.unfinished) return { word: "Needs you", detail: "the update isn't finished", next: UPDATE_FIX, notify: true };
   // The loop runs in the service's login session. Anyone else reads the loop's last state from files, which
   // stays as it was when the service logged out, so a missing session comes first (v2.1.1).
-  if (i.serviceAway) return { word: "Needs you", detail: `nobody is logged in as ${i.service ?? serviceName()} at the box, so no jobs run`, next: `At the box: log in as ${i.service ?? serviceName()}. Jobs wait until then.`, notify: true };
+  // After a reboot, or a log out to keep the box free: taskbox pause keeps it free with the loop on.
+  if (i.serviceAway) return { word: "Needs you", detail: serviceAwayLine(i.service ?? serviceName()), next: serviceAwayFix(i.service ?? serviceName()), notify: true };
   // Stopped only after taskbox stop, by control.json, so it reads stopped even when the loop can't be
   // asked (root, during update and undo).
   if (i.loopRunning !== true && i.stoppedAt !== undefined) return { word: "Stopped", detail: stoppedLine(i.stoppedAt), next: "Type taskbox start.", notify: false };

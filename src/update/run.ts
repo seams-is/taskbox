@@ -91,6 +91,9 @@ export interface UpdateEnv {
   baseline(): Promise<Record<string, string>>; // check's rows before
   need(): BeatName[];
   testJob(): boolean;
+  // Why no job VM can start now (the box paused, or drained for this update), or undefined: the
+  // proof's job VM steps are waived while it says so (prove.ts).
+  paused?(): string | undefined;
   signals(o: { swappedAt: number; before: Record<string, string> }): Promise<Signals>;
   watchDeadline(): number | undefined; // on clock()'s scale
   endWatch(): Promise<void>;
@@ -172,7 +175,8 @@ async function drainPhase(e: UpdateEnv, what: string, o: { force?: boolean; time
 async function provePhase(e: UpdateEnv, o: { swappedAt: number; before: Record<string, string>; proveMs: number }): Promise<Proof> {
   for (;;) {
     const s = await e.signals({ swappedAt: o.swappedAt, before: o.before });
-    const p = judge({ swappedAt: o.swappedAt, now: e.clock(), need: e.need(), before: o.before, proveMs: o.proveMs, watchDeadline: e.watchDeadline(), testJob: e.testJob(), s });
+    const paused = e.paused?.();
+    const p = judge({ swappedAt: o.swappedAt, now: e.clock(), need: e.need(), before: o.before, proveMs: o.proveMs, watchDeadline: e.watchDeadline(), testJob: e.testJob(), ...(paused ? { paused } : {}), s });
     if (p.kind !== "wait") return p;
     say(e, p.text);
     await e.sleep(PROVE_POLL_MS);
@@ -248,8 +252,9 @@ async function afterSwap(e: UpdateEnv, o: { version: string; to: string; back: s
     e.ended(o.to, "installed");
     phase(e, "installed", proof.text);
     await e.resume();
-    event(e, "update.proved", `${o.version} is proved: ${proof.text}.`, { version: o.version, evidence: proof.evidence });
-    return { state: "succeeded", why: `proved: ${proof.text}`, result: { installed: o.version, ...(o.from ? { from: o.from } : {}), evidence: proof.evidence } };
+    const waived: Record<string, Json> = proof.waived?.length ? { waived: proof.waived } : {};
+    event(e, "update.proved", `${o.version} is proved: ${proof.text}.`, { version: o.version, evidence: proof.evidence, ...waived });
+    return { state: "succeeded", why: `proved: ${proof.text}`, result: { installed: o.version, ...(o.from ? { from: o.from } : {}), evidence: proof.evidence, ...waived } };
   }
   const why = (proof as { why: string }).why;
   event(e, "update.proof-failed", `${o.version} failed its proof: ${why}. The box goes back.`, { version: o.version, evidence: (proof as { evidence: string[] }).evidence });

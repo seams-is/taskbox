@@ -265,6 +265,15 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       const jobs = jobsNow(d);
       return jobs.some((j) => isTestJob(j) && j.endedAt > d.sys.now() - 7 * 86_400_000);
     },
+    // The box paused before the update, or drained by it: no job VM starts, so the proof waives
+    // the selftest and the test job (prove.ts). The loop runs the selftest once the box resumes.
+    paused() {
+      const c = readControl(d.state.control, root);
+      if (c.kind !== "ok" || c.value.availability === "active") return undefined;
+      if (before === "paused" || c.value.availability === "paused") return "the box is paused";
+      if (c.value.reason === actor) return "the box is drained for this update";
+      return `the box is ${c.value.availability === "draining" && c.value.stop ? "stopping" : c.value.availability}`;
+    },
     async signals(o) {
       const w = watchPaths(d.p);
       const mono = await monoNow(d.sys);

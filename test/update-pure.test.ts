@@ -84,6 +84,19 @@ describe("what proves a release", () => {
     expect(judge({ ...t, now: 60 * 60_000 })).toMatchObject({ kind: "pass", text: "no test job ran in time, so it passed on the selftest" });
     expect(judge({ ...t, now: 21 * 60_000, watchDeadline: 30 * 60_000 })).toMatchObject({ kind: "pass" });
   });
+  test("paused: no job VM starts, so the selftest and the test job are waived, and the proof says so", () => {
+    const paused = { ...base, testJob: true, paused: "the box is paused", s: { ...base.s, selftest: "running" as const } };
+    expect(judge(paused)).toEqual({ kind: "pass", text: "the box is paused, so it passed on the beats and check. The selftest and the test job run once the box resumes", evidence: [], waived: ["the selftest", "the test job"] });
+    // It never waits on a job VM while paused, and the beats and check still count.
+    expect(judge({ ...paused, s: { ...paused.s, beats: { guard: true, loop: true } } })).toMatchObject({ kind: "wait", text: "waiting for the GitHub key keeper to beat" });
+    expect(judge({ ...paused, s: { ...paused.s, rows: { Guard: "FAIL" } } })).toMatchObject({ kind: "fail" });
+    // A selftest that ran and failed, or a test job that ended badly, still fails it.
+    expect(judge({ ...paused, s: { ...paused.s, selftest: "failed" } })).toMatchObject({ kind: "fail", why: "the selftest failed" });
+    expect(judge({ ...paused, s: { ...paused.s, testJob: { conclusion: "failure" } } })).toMatchObject({ kind: "fail", why: "the test job ended failure" });
+    // What ran before the pause counts; only what didn't is waived.
+    expect(judge({ ...paused, s: { ...paused.s, selftest: "passed" } })).toMatchObject({ kind: "pass", text: "the box is paused, so it passed on the beats, check and the selftest. The test job runs once the box resumes", waived: ["the test job"] });
+    expect(judge({ ...paused, testJob: false, s: { ...paused.s, selftest: "none" } })).toEqual({ kind: "pass", text: "the beats and check passed", evidence: [] });
+  });
   test("a real job's failure is evidence only: it never fails a proof, and a job-caused vm failure doesn't either", () => {
     const p = judge({ ...base, s: { ...base.s, jobs: [{ name: "app/test", outcome: "failed" }, { name: "app/build", outcome: "vm" }, { name: "app/lint", outcome: "succeeded" }] } });
     expect(p).toMatchObject({ kind: "pass", evidence: ["app/test: failed", "app/build: vm"] });

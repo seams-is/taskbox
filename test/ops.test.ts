@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { paths } from "../src/config.ts";
 import { cleanBox, commandsFor, log, type OpsDeps, plainLog, remove, status, undo } from "../src/ops.ts";
 import { linkTarget } from "../src/layout.ts";
+import { rootStateOf } from "../src/core/paths.ts";
 import { commandList } from "../src/registry.ts";
 import { computeState, footer } from "../src/state.ts";
 import { FakeSys } from "./fake.ts";
@@ -114,6 +115,24 @@ describe("taskbox status", () => {
     expect(tail(said)).toEqual(["Now: Ready. Waiting for a job.", "Did: Nothing changed.", "Next: Nothing to do."]);
   });
 
+  test("paused on a Linux box: the selftest for this install waits, and status says it runs once the box resumes", async () => {
+    const { d, said, p } = ops({ running: true });
+    linked(p);
+    mkdirSync(p.app, { recursive: true });
+    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+    const control = rootStateOf(p).control;
+    mkdirSync(dirname(control), { recursive: true });
+    writeFileSync(control, `${JSON.stringify({ v: 1, availability: "paused", gen: 2, since: NOW - 60_000, actor: "ci" })}\n`, { mode: 0o644 });
+    d.rootUid = process.getuid!();
+    await status(d);
+    expect(said).toContain("  Selftest:  it hasn't run for this install. It runs once the box resumes, before any Linux job");
+    // Active again: no such line.
+    writeFileSync(control, `${JSON.stringify({ v: 1, availability: "active", gen: 3, since: NOW, actor: "ci" })}\n`, { mode: 0o644 });
+    said.length = 0;
+    await status(d);
+    expect(said.some((l) => l.startsWith("  Selftest:"))).toBe(false);
+  });
+
   // v2.1.1: as anyone but ci, status read the loop's last state, which stays as it was after ci logs out.
   test("as anyone but ci: with no ci login session, status says ci isn't logged in", async () => {
     const LW = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
@@ -126,8 +145,8 @@ describe("taskbox status", () => {
     linked(away.p);
     away.sys.responders.unshift(sessions(`  501 ${LW}\n`));
     await status(away.d);
-    expect(away.said[0]).toBe("app: Needs you. Nobody is logged in as taskbox at the box, so no jobs run.");
-    expect(tail(away.said)[2]).toBe("Next: At the box: log in as taskbox. Jobs wait until then.");
+    expect(away.said[0]).toBe("app: Needs you. Nobody is logged in as taskbox, so the loop isn't running.");
+    expect(tail(away.said)[2]).toBe("Next: Log in as taskbox at the box. To keep the box free, type taskbox pause after.");
     const there = ops({ asService: false });
     linked(there.p);
     there.sys.responders.unshift(sessions(`  502 ${LW}\n`));

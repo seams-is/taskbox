@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { GATE_SHELL, REMOTE_SHELL, type Config, LAUNCHCTL_MS, type Paths, readStateJson } from "../config.ts";
 import { poolOf } from "../access.ts";
 import { applyAccountsStep, placeSystem, planAccountsStep, readRecord, uidOf, writeRecord } from "../accounts.ts";
-import { launchLoop } from "../availability.ts";
+import { launchLoop, readControl } from "../availability.ts";
 import { bootId, monoNow } from "../core/boot.ts";
 import type { Report } from "../core/child.ts";
 import { eventLog } from "../core/events.ts";
@@ -341,6 +341,9 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
         const t = since.find(isTestJob);
         const all = need.every((b) => beats[b]);
         const watch = readRollbackWatch(d.p);
+        // A paused box starts no job VM: the selftest and the test job are waived (update/prove.ts).
+        const ctl = readControl(d.state.control, root);
+        const paused = ctl.kind === "ok" && ctl.value.availability !== "active" ? `the box is ${ctl.value.availability === "draining" && ctl.value.stop ? "stopping" : ctl.value.availability}` : undefined;
         const p = judge({
           swappedAt: liftedAt,
           now: d.clock(),
@@ -349,6 +352,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
           proveMs: 60 * 60_000,
           ...(watch ? { watchDeadline: watch.deadline - d.sys.now() + d.clock() } : {}),
           testJob,
+          ...(paused ? { paused } : {}),
           s: { beats, ...(all ? { rows: await checkRows(boxDeps(d)) } : {}), selftest, ...(t ? { testJob: { conclusion: t.result === "passed" ? "success" : t.result === "cancelled" ? "cancelled" : t.result === "failed" || t.result === "box failure" ? "failure" : "other" } } : {}), jobs: since.filter((j) => !isTestJob(j)).map((j) => ({ name: j.workflow ?? j.job ?? "a job", outcome: j.result === "passed" ? "succeeded" : j.result })) },
         });
         if (p.kind !== "wait") return p;

@@ -52,7 +52,7 @@ async function screenSharingRow(c: CheckContext): Promise<Row> {
 
 async function loggedInRow(c: CheckContext): Promise<Row> {
   const others = (await otherLogins(c.sys, c.paths.service).catch(() => [])).length;
-  return others ? fail(`${others} other ${others === 1 ? "user is" : "users are"} logged in, and their apps share the box's memory with the VMs. At the box: log ${others === 1 ? "them" : "each"} out`) : ok(`nobody but  is logged in`);
+  return others ? fail(`${others} other ${others === 1 ? "user is" : "users are"} logged in, and their apps share the box's memory with the VMs. At the box: log ${others === 1 ? "them" : "each"} out`) : ok(`nobody but ${c.paths.service} is logged in`);
 }
 
 // A row, and whether it waits on the loop alone: a download or a proof not run yet, which a hold

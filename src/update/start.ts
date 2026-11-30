@@ -42,6 +42,11 @@ export async function startUpdateOp(c: HandlerCtx, kind: UpdateKind, args: Recor
   const trust = kind === "update" ? trustWaiting(c.p, c.rootUid) : undefined;
   if (trust) return { ok: false, code: "busy", said: `No update yet: ${trust}.` };
   // The last update's proof first: while a watch stands, nothing moves the links.
+  // The proof needs the loop's beat, and the loop runs only in the service's login session.
+  if (kind === "update") {
+    const { serviceAway, updateAwayLine } = await import("../checks.ts");
+    if (await serviceAway(c.sys, c.p.service)) return { ok: false, code: "busy", said: updateAwayLine(c.p.service) };
+  }
   const w = rollbackWatchState(c.p);
   if (w.kind !== "gone" && !(w.kind === "read" && w.w.proved === true)) return { ok: false, code: "busy", said: "The last update is still being proved, and nothing installs until it is. taskbox status follows it." };
   const ops = { dir: c.state.ops, owner: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) };

@@ -463,6 +463,7 @@ describe("the commands at the box", () => {
       expect(p.code).toBe(0);
       expect(p.said).toContain("Paused: the box takes no new jobs, and running jobs carry on. taskbox resume undoes it.");
       expect(p.said).toContain("Did: Paused the box.");
+      expect(p.said).toContain("Leave taskbox logged in, so the loop keeps beating and an update can prove. To use the box, switch user.");
       const again = await cli(["pause", "--json"], { b: p.b });
       expect(JSON.parse(again.said.at(-1)!)).toMatchObject({ command: "pause", ok: true, changed: false, result: { availability: "paused" } });
       const r = await cli(["resume"], { b: p.b });

@@ -121,6 +121,38 @@ describe("the loop and the box's availability", () => {
     expect(readFileSync(t.d.paths.log, "utf8")).toContain("a forced stop stopped the job's VM");
   });
 
+  // taskbox pause keeps the box free with the service account logged in: the loop runs on, each
+  // slot's beat moves on (an update's proof needs it), and no VM starts, the selftest's included.
+  test.serial("a paused box's loop keeps beating, starts no VM and runs no selftest, until it stops", async () => {
+    const t = twoSlots();
+    t.put({ v: 1, availability: "paused", gen: 2, since: 1, actor: "service" });
+    const clones: number[] = [];
+    let proofs = 0;
+    t.d.proveLinux = async () => (proofs++, { ok: true, detail: "test" });
+    t.sys.responders.unshift((cmd, args) => (cmd.endsWith("/tart") && args[0] === "clone" ? (clones.push(1), undefined) : undefined));
+    const start = t.sys.now();
+    const beats: number[] = [];
+    const sleep = t.sys.sleep.bind(t.sys);
+    t.sys.sleep = async (ms) => {
+      await sleep(ms);
+      if (existsSync(t.d.paths.loopState)) {
+        const st = JSON.parse(readFileSync(t.d.paths.loopState, "utf8"));
+        const at = Math.min(...Object.values(st.slots ?? {}).map((x) => (x as { beat?: { at: number } }).beat?.at ?? 0));
+        if (at > (beats.at(-1) ?? 0)) beats.push(at);
+      }
+      // An hour paused, then a stop, so the loop exits.
+      if (t.sys.now() - start > 3600_000 && readControl(t.file, me).kind === "ok" && (readControl(t.file, me) as { value: Control }).value.availability === "paused") t.put({ v: 1, availability: "stopped", gen: 3, since: t.sys.now(), actor: "service" });
+    };
+    expect(await runLoop(t.d)).toBe(0);
+    expect(clones).toEqual([]);
+    expect(proofs).toBe(0);
+    // Both slots beat at least every minute through the hour.
+    const late = beats.filter((b) => b > start + 60_000);
+    expect(late.length).toBeGreaterThan(60);
+    expect(Math.max(...late.slice(1).map((b, i) => b - late[i]!))).toBeLessThanOrEqual(60_000);
+    expect(readFileSync(t.d.paths.log, "utf8")).toContain("no new VM: taskbox pause: no new jobs until taskbox resume");
+  });
+
   test.serial("a stopped box's loop exits 0 at its start, with no VM", async () => {
     const t = twoSlots();
     t.put({ v: 1, availability: "stopped", gen: 4, since: 1, actor: "service" });

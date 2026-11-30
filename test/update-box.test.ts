@@ -72,6 +72,20 @@ function release(root: string, pin: string, extra: Record<string, string> = {}, 
 }
 
 describe("the box's update env", () => {
+  test("paused: says why no job VM starts, from control.json, so the proof waives the selftest and the test job", () => {
+    const b = box();
+    const put = (v: Record<string, unknown>) => writeFileSync(b.s.control, `${JSON.stringify({ v: 1, gen: 3, since: 1, actor: "ci", ...v })}\n`, { mode: 0o644 });
+    expect(b.env.paused!()).toBeUndefined();
+    put({ availability: "active" });
+    expect(b.env.paused!()).toBeUndefined();
+    put({ availability: "paused", reason: "rendering" });
+    expect(b.env.paused!()).toBe("the box is paused");
+    put({ availability: "drained", reason: "update op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ" });
+    expect(b.env.paused!()).toBe("the box is drained for this update");
+    put({ availability: "stopped" });
+    expect(b.env.paused!()).toBe("the box is stopped");
+  });
+
   test("the running install reads from its link and its record, or v2's tag", () => {
     const b = box();
     expect(runningOf(b.p, me)).toMatchObject({ version: "3.0.0", dir: b.cur });
