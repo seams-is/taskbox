@@ -1,5 +1,4 @@
-// The "Network rules" row: the selftest's table of taskbox's rules beside what Softnet did
-// (net/agree.ts). Jobs run either way.
+// The "Network rules" row: the selftest's table of taskbox's rules beside what Softnet did (net/agree.ts). Jobs run either way.
 import type { Check, CheckContext } from "../checks.ts";
 import type { Row } from "../core/rows.ts";
 import { readRules, rulesFile, rulesRow } from "../net/agree.ts";

@@ -1,5 +1,4 @@
-// The GitHub rows once the key keeper is on the box: "Runner App", "Other runners in the org", "Old App
-// keys" and "Key use log". check's "Job source App" and "Runner group" ask through here too.
+// The GitHub rows once the key keeper is on the box; check's "Job source App" and "Runner group" ask through here too.
 import { BUG_IF_STAYS_ROW } from "../bug.ts";
 import { lstatSync, readFileSync } from "node:fs";
 import { type Answer, type Asker, askerFor, brokerHere } from "../broker.ts";
@@ -45,7 +44,6 @@ export async function runnerGroupRow(c: CheckContext, ask = asker(c)): Promise<O
   if (!a.ok) return failed(a, "runner");
   const g = (a as { group?: { name?: string; allowsPublic?: boolean; restricted?: boolean; workflows?: string[] } }).group ?? {};
   if (g.allowsPublic) return { status: "FAIL", detail: `runner group ${g.name} allows public repositories, and no box runs a public repo's jobs. On GitHub, turn Allow public repositories off` };
-  // checks.ts imports this file, so it is read when the row runs.
   const { runnerProblems } = await import("../checks.ts");
   const { boxLabels } = await import("../settings/kinds.ts");
   const problems = runnerProblems((a as { runners?: { id: number; name: string; labels: string[] }[] }).runners ?? [], c.cfg.runnerNamePrefix, boxLabels(c.cfg));
@@ -61,7 +59,7 @@ export async function otherRunnersRow(c: CheckContext, ask = asker(c, true)): Pr
   if (!a.ok) return failed(a, "runner");
   const r = a as { groups?: { name: string; ours: boolean; isDefault: boolean }[]; runners?: { name: string; ours: boolean }[] };
   const runners = (r.runners ?? []).filter((x) => !x.ours);
-  // The org's Default group is always there; only a group the owner made, or a runner taskbox didn't
+    // The org's Default group is always there; only a group an admin made, or a runner taskbox didn't
   // make, counts.
   const groups = (r.groups ?? []).filter((x) => !x.ours && !x.isDefault);
   if (!runners.length && !groups.length) return { status: "OK", detail: "only taskbox's runners are in the org" };
@@ -76,7 +74,6 @@ export async function oldKeysRow(c: CheckContext): Promise<Out> {
   return { status: "FAIL", detail: `the service account can still read ${left.length} old App key file${left.length === 1 ? "" : "s"} (${left[0]}): a job that escaped could use it. As your admin user, type taskbox update` };
 }
 
-// The keeper writes a line each hour; none for two hours means its counts aren't kept.
 export const USED_STALE_MS = 2 * 60 * 60_000;
 export async function usedRow(c: CheckContext): Promise<Out> {
   const f = brokerPathsOf(c.paths).used;

@@ -1,5 +1,3 @@
-// The guard's beat and the key broker's (guardwatch.ts), in check and check --away, beside the
-// Screen Sharing guard (2110) and the guard's passes (2115).
 import { brokerBeatRow, guardBeatRow } from "../awaychecks.ts";
 import type { Row } from "../core/rows.ts";
 

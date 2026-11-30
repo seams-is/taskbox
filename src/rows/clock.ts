@@ -1,6 +1,4 @@
-// The "Loop clock" row: the loop's job ceilings are on the box's monotonic clock alone (loop.ts), and
-// a tick that can't read it ends nothing. While it can't, the ceilings wait, so this row FAILs and a
-// person looks.
+// The "Loop clock" row: the loop's job ceilings use the monotonic clock alone (loop.ts), so while it can't be read the ceilings wait and this row FAILs.
 import type { Check, CheckContext } from "../checks.ts";
 import { readStateJson } from "../config.ts";
 import type { Row } from "../core/rows.ts";
@@ -12,5 +10,4 @@ export async function clockRow(c: CheckContext): Promise<Omit<Check, "name">> {
   return { status: "FAIL", detail: `the loop can't read the box's monotonic clock${since}, so a job's ceilings wait until it reads again. sysctl kern.monotonicclock_usecs shows it` };
 }
 
-// After "Op deadlines" (2116).
 export const CLOCK_ROWS: Row[] = [{ name: "Loop clock", fn: clockRow, order: 2117, in: ["check", "away"] }];
