@@ -1,10 +1,4 @@
-// The owner's signed settings requests, from the controller through the agent spool (core/dispatch.ts):
-// - settings apply COMMIT: a waiting commit's second-tier guarded keys apply, and its first-tier
-//   keys then wait for confirm at the box;
-// - settings repo ORG/REPO: names this box's settings repo when it has none. Moving a named one is an
-//   admin's, at the box;
-// - withdraw ID: drops a lasting change waiting for confirm. It narrows, so it applies at once.
-// Each names the box as its subject, and the actor is the key that signed.
+// The controller's signed settings requests through the agent spool: settings apply COMMIT, settings repo ORG/REPO, withdraw ID (narrows, so applies at once). Each names the box as subject; the actor is the key that signed.
 import type { Answer, SignedHandler } from "../core/dispatch.ts";
 import { drop, updatePending } from "../core/pending.ts";
 import type { Args } from "../core/statement.ts";
@@ -15,7 +9,6 @@ const word = (a: Args): string | undefined => (Array.isArray(a.words) && a.words
 const only = (a: Args) => Object.keys(a).every((k) => k === "words");
 const deps = async (c: SettingsCtx) => (await import("../settings/repo.ts")).settingsDepsOf(c);
 
-// The repo named and its read proved: the settings files ask, through the guard's socket.
 export async function nameRepo(c: SettingsCtx, repo: string, actor: string): Promise<Answer> {
   const d = await deps(c);
   const a = await d.ask({ ask: "settings-files", repo, box: d.box });

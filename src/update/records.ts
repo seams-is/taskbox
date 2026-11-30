@@ -1,14 +1,5 @@
-// What a box keeps of its releases: each install folder's install.json, written
-// once at its install and again when its update ends, and root's updates.json, the marks auto-update
-// goes by. install.json is outside the install's file hashes (checks.ts listFiles), so its ending can
-// be written without the folder reading as changed.
-//
-// - install.json: the version, its signed statement and signature, the tarball's SHA-256 (for
-//   update --repair), the settings commit it was installed with (a rollback runs with it), when, by
-//   whom, and how it ended.
-// - updates.json: releases marked bad (a failed proof: never auto-installed again), the version held
-//   after a rollback (auto-update takes only a release newer than the one rolled back from), and when
-//   a release check last succeeded (for the 7-day freezing warning).
+// What a box keeps of its releases: each install folder's install.json and root's updates.json.
+// install.json is outside the install's file hashes (checks.ts listFiles), so writing its ending doesn't read as a change.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Read, readOwnedJson, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
@@ -21,13 +12,13 @@ export type Ending = (typeof ENDINGS)[number];
 export interface InstallRecord {
   v: 1;
   version: string;
-  statement: string; // the signed statement's text
-  signature: string; // its armoured signature
-  sha256: string; // the tarball's
-  settingsCommit: string | null; // the settings commit in use at its install
+  statement: string;
+  signature: string;
+  sha256: string;
+  settingsCommit: string | null;
   at: number;
   by: string;
-  from: string | null; // the version it replaced
+  from: string | null;
   ended: Ending;
   why?: string;
 }
@@ -62,7 +53,7 @@ export function writeInstallRecord(dir: string, r: InstallRecord, w: Pick<WriteR
   writeOwnedText(join(dir, INSTALL_RECORD), `${JSON.stringify(r)}\n`, { mode: 0o644, owner: w.rootUid ?? 0, ...(w.chown ? { chown: w.chown } : {}) });
 }
 
-// An install folder's name: /opt/taskbox-<version>-<6 random>, and v2's /opt/taskbox-<commit>-<6>.
+// An install folder's name: /opt/taskbox-<version>-<6 random>, or -<commit>-<6> for an old-format install.
 export const V3_INSTALL = /^taskbox-((?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})(?:-rc\.[1-9]\d{0,3})?)-[A-Za-z0-9]{6}$/;
 
 export interface Kept {
@@ -70,7 +61,6 @@ export interface Kept {
   record: InstallRecord;
 }
 
-// The kept v3 installs beside /opt/taskbox, newest version first, each with a record that reads.
 export function keptInstalls(optParent: string, rootUid = 0): Kept[] {
   let names: string[] = [];
   try {
@@ -89,13 +79,12 @@ export function keptInstalls(optParent: string, rootUid = 0): Kept[] {
   return out.sort((a, b) => compareVersions(b.record.version, a.record.version) || b.record.at - a.record.at);
 }
 
-// root's updates.json.
 export interface Marks {
   v: 1;
   bad: { version: string; why: string; at: number }[];
   // After a rollback from this version, auto-update takes only a release newer than it.
   heldBelow?: string;
-  checkedAt?: number; // the last release check that read the list
+  checkedAt?: number;
   etag?: string;
 }
 export const noMarks = (): Marks => ({ v: 1, bad: [] });
@@ -122,10 +111,8 @@ export function writeMarks(path: string, m: Marks, w: Pick<WriteRules, "chown"> 
 
 export const markBad = (m: Marks, version: string, why: string, at: number): Marks => ({ ...m, bad: [...m.bad.filter((b) => b.version !== version), { version, why: why.slice(0, 240), at }].slice(-100) });
 export const isBad = (m: Marks, version: string) => m.bad.some((b) => b.version === version);
-// After a rollback from `from`: held below it, unless a hold already stands higher.
 export const holdAfterRollback = (m: Marks, from: string): Marks => ({ ...m, heldBelow: m.heldBelow && compareVersions(m.heldBelow, from) > 0 ? m.heldBelow : from });
 
-// The release check hasn't read the list for this long: status and check warn.
 export const FROZEN_MS = 7 * 86_400_000;
 export function frozenLine(m: Marks, now: number): string | undefined {
   if (m.checkedAt === undefined || now - m.checkedAt < FROZEN_MS) return undefined;

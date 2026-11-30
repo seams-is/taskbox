@@ -1,6 +1,4 @@
-// Root's workspaces.json as bytes, and the one lock every change goes through: strict known keys,
-// unknown keys kept, a newer version, a torn file, the invariants each state carries, and two
-// changes at once in one process.
+// Root's workspaces.json as bytes, and the one lock every change goes through.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

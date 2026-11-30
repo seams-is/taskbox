@@ -1,6 +1,4 @@
-// Each paired box's last agreed answers version and release, kept beside the pairing in
-// answers.json (0600). A box that drops to an older version, as after a rollback to v2.6.1, reads
-// on (N-1), and the controller says so once.
+// Each paired box's last agreed answers version, kept beside the pairing in answers.json (0600). A box that drops to an older version reads on, and the controller says so once.
 import { join } from "node:path";
 import { type Home, NODE, readSmall, writePrivateFile } from "./home.ts";
 
@@ -23,7 +21,6 @@ function read(h: Home): Seen {
   }
 }
 
-// Records what hello agreed with this box. The line to show when it is lower than last time, or undefined.
 export function rememberAnswers(h: Home, node: string, name: string, answers: number, release: string | null): string | undefined {
   if (!NODE.test(node)) return undefined;
   const seen = read(h);

@@ -1,6 +1,4 @@
-// verifySignature, every owner-key check's one way to ssh-keygen (workspace/approval.ts), with the
-// real ssh-keygen -Y verify against an approver key made in memory; and base64url with one spelling.
-// v2's workspace statements are retired: their namespace verifies nowhere.
+// verifySignature, the one way to ssh-keygen for owner-key checks, against the real ssh-keygen.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,5 +1,4 @@
-// The key rows: "Keys" (each key's age, and past keys.maxAgeDays, due to rotate), "Approver keys" (is one pinned in approvers.json?) and "Retired Apps" (Apps a rotation left on GitHub,
-// each with its delete link, for RETIRED_DAYS).
+// The key rows: "Keys" (age, due to rotate past keys.maxAgeDays), "Approver keys" and "Retired Apps" (Apps a rotation left on GitHub, with a delete link).
 import type { Check, CheckContext } from "../checks.ts";
 import { appPage } from "../connect.ts";
 import { readApprovers } from "../core/approvers.ts";
@@ -32,8 +31,6 @@ export async function retiredRow(c: CheckContext): Promise<Out> {
   return { status: "FAIL", detail: `a rotation retired ${left.map((r) => `${r.slug} (App ${r.appId})`).join(", ")}, and GitHub keeps ${left.length === 1 ? "it" : "them"} until you delete ${left.length === 1 ? "it" : "them"}: ${left.map((r) => `${appPage(c.cfg.org, r.slug)}/advanced`).join(", ")}` };
 }
 
-// Each key's age in days: the App keys' from their files (root and the keeper see them), the
-// approver keys' from when they were pinned. A key whose age can't be read is left out.
 export function keyAges(c: CheckContext): { key: string; days: number }[] {
   const now = c.sys.now();
   const days = (ms: number) => Math.max(0, Math.floor((now - ms) / 86_400_000));

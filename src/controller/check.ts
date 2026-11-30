@@ -1,5 +1,3 @@
-// taskbox self check: the controller's own rows, Tailscale first, each with its fix. Then, for each paired
-// box: its pairing, its agent account and its release. The box's own rows are taskbox check --box.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pairedNames } from "./commands.ts";
@@ -31,7 +29,6 @@ export async function controllerChecks(d: Deps, setupDeps?: SetupDeps): Promise<
   const out: Line[] = [];
   const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(ok ? {} : { fix }) });
 
-  // Tailscale first: every command that reaches a box stops on it.
   const ts = await readTailnet(tsDeps(d));
   const app = await whichApp(tsDeps(d));
   if (!ts.ok) add("Tailscale", false, "can't be read", tailnetProblem(ts, app));
@@ -48,7 +45,6 @@ export async function controllerChecks(d: Deps, setupDeps?: SetupDeps): Promise<
   add("Pairing", boxes.length > 0, boxes.length ? `${boxes.length} ${boxes.length === 1 ? "box" : "boxes"}: ${boxes.map((b) => b.name).join(", ")}` : "no box paired", "Type taskbox box add.");
   const key = signingKey(d.home, d.uid ?? -1);
   add("Approver key", "key" in key, "key" in key ? key.fingerprint : key.why, "Type taskbox box add, which makes it.");
-  // The agents user and the rest of self setup, each as its own step reads it.
   if (setupDeps)
     for (const st of STEPS) {
       const done = await st.done(setupDeps);
@@ -58,7 +54,6 @@ export async function controllerChecks(d: Deps, setupDeps?: SetupDeps): Promise<
   return { lines: out, boxes: await Promise.all(boxes.map((b) => boxLines(d, b, state))) };
 }
 
-// One box's pairing checks, each a line with its fix. The same checks as every command makes.
 async function boxLines(d: Deps, box: Paired, state: TailnetState | undefined): Promise<BoxLines> {
   const out: Line[] = [];
   const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(ok ? {} : { fix }) });

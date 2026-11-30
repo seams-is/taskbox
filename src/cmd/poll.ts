@@ -1,4 +1,3 @@
-// taskbox poll ID: the controller's notifier says it is watching (handlers/poll.ts). Internal.
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [

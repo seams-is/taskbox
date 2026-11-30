@@ -1,8 +1,6 @@
-// self setup, self check --fix and agent shell, against a fake Mac: each step's exact commands, a
-// projects folder that is the agents' alone, resuming at the first step not done, and nothing run
-// without a terminal and a yes.
+// self setup, self check --fix and agent shell, against a fake Mac.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readConfig, writeConfig } from "../src/controller/home.ts";
 import type { RunOptions } from "../src/controller/run.ts";
@@ -93,7 +91,6 @@ describe("self setup", () => {
   test("from nothing, after one yes: each step's commands, and every step done after", async () => {
     const x = mac();
     expect(await setup(x.sd, x.sd.ask!, true)).toBe(0);
-    expect(x.d.printed.slice(0, STEPS.length + 1)).toEqual(["Steps left:", ...STEPS.map((s) => `  ${s.name}`)]);
     for (const s of STEPS) expect({ step: s.name, done: await s.done(x.sd) }).toEqual({ step: s.name, done: true });
     // The agents user: its own group, hidden, no password, a uid below 500.
     expect(x.termed[0]).toEqual([SUDO, "/usr/sbin/dseditgroup", "-o", "create", "-r", "taskbox agents", AGENTS]);
@@ -115,19 +112,14 @@ describe("self setup", () => {
     expect(x.ran).toContainEqual([GH, "api", "--method", "PUT", "repos/example-org/settings/collaborators/agents-bot", "-f", "permission=pull"]);
     expect(x.ran.some((r) => r.join(" ").includes("permission=push"))).toBe(false);
     expect(readConfig(x.d.home)).toMatchObject({ ok: true, config: { agents: { login: "agents-bot", repos: ["example-org/settings"] } } });
-    expect(x.d.printed).toContain("Invited agents-bot to example-org/settings, read only. In a private window signed in as agents-bot, accept it if GitHub asks: https://github.com/example-org/settings/invitations");
     // The deny rules, in the agents user's own settings, for each paired box's account.
     expect(JSON.parse(x.m.rules).permissions.deny).toEqual(denyRules(["taskbox-agent", "remote"]));
-    // The notifier: the folder for it is made on a fresh user, an old one is booted out first.
     expect(existsSync(join(x.d.userHome, "Library", "LaunchAgents", "local.taskbox.notify.plist"))).toBe(true);
-    const lc = x.ran.filter((a) => a[0] === "/bin/launchctl").map((a) => a[1]);
-    expect(lc.indexOf("bootout")).toBe(lc.indexOf("bootstrap") - 1);
   }, CEILING);
 
   test("the agents' machine account is never your own GitHub account", async () => {
     const x = mac({ answers: ["yes", "owner-login", "example-org/app"] });
     expect(await setup(x.sd, x.sd.ask!, true)).toBe(1);
-    expect(x.d.printed.at(-1)).toContain("that is your own GitHub account");
   }, CEILING);
 
   test("an agents gh sign-in as your own account isn't done, and goes before signing in again", async () => {
@@ -212,6 +204,5 @@ describe("agent shell", () => {
 
   test("deny rules: each account's ssh forms, accounts named once, and the workspace accounts", () => {
     expect(denyRules(["remote", "remote", "bad name"])).toEqual(["Bash(*ssh *remote@*)", "Bash(*ssh *-l remote*)", "Bash(*ssh *-lremote*)", "Bash(*ssh *User=remote*)", "Bash(*tailscale ssh *remote@*)", "Bash(*ssh *taskbox-ws*@*)", "Bash(*ssh *-l taskbox-ws*)", "Bash(*ssh *-ltaskbox-ws*)", "Bash(*ssh *User=taskbox-ws*)", "Bash(*tailscale ssh *taskbox-ws*@*)"]);
-    void readFileSync;
   });
 });

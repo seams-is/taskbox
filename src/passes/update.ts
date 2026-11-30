@@ -1,7 +1,4 @@
-// The guard's update pass, by the one writer only:
-// - an update or a rollback past its swap whose child a restart ended is started again, so its proof
-//   carries on (optypes/update.ts says it resumes), before the ops pass would fail it;
-// - an auto-update begins when update/auto.ts says so, with the public repo read at most hourly.
+// The guard's update pass, one writer: restarts an update or rollback past its swap whose child a restart ended, and begins an auto-update when update/auto.ts says so, reading the public repo hourly.
 import { rmSync } from "node:fs";
 import { bootId, monoNow } from "../core/boot.ts";
 import { raiseRemoval, readRevoke, takeSignerYes } from "../update/signerwatch.ts";
@@ -47,8 +44,6 @@ export const updatePass: PlacedMaker = {
         if (op.state !== "running" || (op.type !== "update" && op.type !== "rollback")) continue;
         const child = isObj(op.child) ? (op.child as { boot?: unknown }) : undefined;
         if (!child || child.boot === boot || op.phases.indexOf(op.phase) < op.phases.indexOf("swap")) continue;
-        // The reports of the child before the restart were applied as far as they went; the new child
-        // numbers its own from 1.
         rmSync(reportsPath(ops, op.id), { force: true });
         rmSync(progressPath(ops, op.id), { force: true });
         const { child: _, ...bare } = op;
@@ -57,7 +52,6 @@ export const updatePass: PlacedMaker = {
       }
       const u = updateOf(c.cfg);
       const now = c.sys.now();
-      // An admin's yes for a removal, a revoke read hourly, the removal raised for confirm.
       const wd = { sys: c.sys, state: s, ...(c.cfg.publicRepo ? { repo: c.cfg.publicRepo } : {}), rootUid: root, moment: async () => ({ wall: c.sys.now(), mono: await monoNow(c.sys), boot }), log };
       const yes = takeSignerYes(wd);
       if (yes) events.write({ type: "update.signers", actor: "an admin", subject: "box", text: `${yes[0]!.toUpperCase()}${yes.slice(1)}.`.slice(0, 240) });
@@ -70,7 +64,6 @@ export const updatePass: PlacedMaker = {
         }
         await raiseRemoval(wd).catch((e: Error) => log(`the signer removal couldn't be raised for confirm: ${e.message.slice(0, 120)}`));
       }
-      // A signer change past its wait, or confirmed at the box, moves the pin (release/signers.ts).
       const sf = updateFiles(s).signers;
       const sr = readOwnedJson(sf, { owner: root, max: 64 * 1024 }, (v) => parseSignerState(v) ?? "out of shape");
       if (sr.kind === "ok" && sr.value.waiting?.length) {
@@ -80,7 +73,6 @@ export const updatePass: PlacedMaker = {
           for (const l of st.said) events.write({ type: "update.signers", actor: "taskbox", subject: "box", text: `The box ${l}.`.slice(0, 240) });
         }
       }
-      // A fresh box auto-updates once an admin at its screen checked the release keys (trust.ts).
       const trust = trustWaiting(c.p, root);
       if (trust) {
         if (heldSaid !== trust) log((heldSaid = trust));

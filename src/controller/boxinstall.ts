@@ -1,9 +1,6 @@
-// taskbox box install ADMIN@HOST: sets up a fresh Mac over LAN SSH, in the foreground (spec 4.8.6).
-// The controller fetches its own release and verifies it, copies it to the Mac as its admin, runs
-// install.sh there under ssh -t, so ssh, sudo, Tailscale and fdesetup ask in this terminal, then turns
-// Remote Login off and reads that back. taskbox never sees a password. Interrupted, it is run again:
-// the install is idempotent. The Mac's host key is checked by ssh itself the first time, against a
-// known-hosts file of its own, apart from the pairings'.
+// box install: sets up a fresh Mac over LAN SSH. The controller verifies its own release first; taskbox never sees a password.
+// The Mac's host key is checked by ssh itself, against a known-hosts file apart from the pairings'.
+import { BUG } from "../bug.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -16,31 +13,36 @@ import { footer } from "./screens.ts";
 import { SSH, sshPath } from "./ssh.ts";
 import { currentTag, pinFile, signersIn, type UpdateDeps } from "./update.ts";
 import { existsSync } from "node:fs";
-import { type Gh, printable } from "../hold.ts";
-import { ownerGh } from "./load.ts";
+import type { Deps } from "./reach.ts";
 
-// ADMIN@HOST: a macOS short name, and a LAN name or address.
+export type Gh = (args: string[], stdin?: string) => Promise<{ code: number; stdout: string; stderr: string }>;
+const printable = (s: string, max: number) => s.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, max);
+
+export const GH_AT = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+export function ownerGh(d: Deps): Gh | undefined {
+  const at = GH_AT.find((p) => (d.exists ?? existsSync)(p));
+  if (!at) return undefined;
+  return async (args, stdin) => {
+    const r = await d.run(["/usr/bin/env", `HOME=${d.userHome}`, at, ...args], { limitMs: 60_000, maxBytes: 4_000_000, ...(stdin !== undefined ? { stdin: new TextEncoder().encode(stdin) } : {}) });
+    return { code: r.code ?? 1, stdout: r.stdout, stderr: r.stderr };
+  };
+}
+
 export const HOST = /^([a-z_][a-z0-9_-]{0,31})@([A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*)$/;
 export const FOLDER = "taskbox-install";
 
-// The ssh options for the LAN: its own known-hosts file, where ssh asks the first time; passwords in
-// this terminal; no agent, no forwarding, no shared connection.
 export function lanOptions(knownHosts: string): string[] {
   const o = (k: string, v: string | number) => ["-o", `${k}=${v}`];
   return ["-F", "/dev/null", ...o("StrictHostKeyChecking", "ask"), ...o("UserKnownHostsFile", sshPath(knownHosts)), ...o("GlobalKnownHostsFile", "/dev/null"), ...o("IdentitiesOnly", "yes"), ...o("IdentityAgent", "none"), ...o("ForwardAgent", "no"), ...o("ForwardX11", "no"), ...o("ClearAllForwardings", "yes"), ...o("ControlMaster", "no"), ...o("ControlPath", "none"), ...o("PermitLocalCommand", "no"), ...o("ProxyCommand", "none"), ...o("ConnectTimeout", 15)];
 }
 
 export interface InstallDeps extends UpdateDeps {
-  term?(argv: string[]): Promise<number>; // a program with this terminal
-  gh?: Gh; // the owner's own gh; ownerGh's when absent
-  // What follows the install, from this controller: box add, then connect github, for the box's name.
+  term?(argv: string[]): Promise<number>;
+  gh?: Gh;
   after?(name: string, out: (l: string) => void): Promise<number>;
 }
 
-// The settings repo's taskbox.json at its default branch's head commit, through the owner's own
-// GitHub session: the Mac can't read a private repo before it has an App. The commit is read first,
-// then the file at it, so the two belong together. Checked as JSON of a sane size; the install
-// validates every key itself.
+// Read through the admin's own GitHub session: the Mac can't read a private repo before it has an App.
 export async function settingsFile(gh: Gh, repo: string): Promise<{ text: string; sha: string } | { why: string }> {
   const head = await gh(["api", "-H", "Accept: application/vnd.github.sha", `repos/${repo}/commits/HEAD`]);
   const sha = head.stdout.trim();
@@ -61,7 +63,6 @@ export async function settingsFile(gh: Gh, repo: string): Promise<{ text: string
   }
 }
 
-// The box's name on the tailnet, as the install signs it in: the settings' runnerNamePrefix.
 export function boxNameOf(text: string): string | undefined {
   try {
     const n = (JSON.parse(text) as { runnerNamePrefix?: unknown }).runnerNamePrefix;
@@ -86,7 +87,6 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
   if (!tag) return stop("This controller's taskbox has no release in use taskbox can read.", "Type taskbox self update.");
   const signers = existsSync(pinFile(d.home)) ? pinFile(d.home) : signersIn(join(d.home.current, "app"));
 
-  // The release this controller runs, fetched again and verified before anything reaches the Mac.
   out(`box install: taskbox ${tag} on ${m[2]}, as ${m[1]}. Ctrl-C stops it; run it again to finish.`);
   out("fetching: the signed release, checked against this controller's release key.");
   const found = await findRelease(d.fetch, c.config.source, tag, 15_000, c.config.channel);
@@ -101,7 +101,7 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
   mkdirSync(work, { recursive: true, mode: 0o700 });
   try {
     const v = await d.verify({ statement: files[STATEMENT]!, signature: files[SIGNATURE]!, tarball: files[tarballName(tag)]!, workRoot: work, installed: null, signers, want: tag, channel: c.config.channel });
-    if (!v.ok) return stop(`Not installed: ${v.why.replace(/[^\x20-\x7e]/g, "").slice(0, 160)}.`, "Nothing to do: agents look.");
+    if (!v.ok) return stop(`Not installed: ${v.why.replace(/[^\x20-\x7e]/g, "").slice(0, 160)}.`, BUG);
     const gh = d.gh ?? ownerGh(d);
     if (!gh) return stop("box install reads the settings repo through your own GitHub session, and gh isn't on this Mac.", "Install gh with Homebrew and sign in once: gh auth login.");
     out(`settings: taskbox.json from ${settings}, through your GitHub session.`);
@@ -113,13 +113,11 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
 
     const lan = lanOptions(join(d.home.dir, "known_hosts.lan"));
     const term = d.term;
-    // copying: ssh asks the Mac's admin password here, and its host key the first time.
     out(`copying: the release to ~/${FOLDER} on ${m[2]}. ssh asks ${m[1]}'s password here.`);
     if ((await term([SSH, ...lan, host, `/bin/rm -rf ${FOLDER} && /bin/mkdir -m 700 ${FOLDER}`])) !== 0) return stop(`ssh couldn't reach ${host}.`, "Turn Remote Login on at the Mac (System Settings, General, Sharing), then run taskbox box install again.");
     const scp = ["/usr/bin/scp", ...lan, ...Object.keys(files).map((n) => join(work, n)), `${host}:${FOLDER}/`];
     if ((await term(scp)) !== 0) return stop("The release didn't copy.", "Run taskbox box install again.");
 
-    // installing: the install's own steps, every prompt in this terminal.
     out("installing: install.sh at the Mac, as its admin. It verifies the release again with the signers inside it.");
     const t = tarballName(tag);
     const run = `cd ${FOLDER} && /bin/rm -rf taskbox && /usr/bin/tar -xzf ${t} && /bin/sh taskbox/install.sh --settings ${settings}`;
@@ -129,15 +127,13 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
       return stop(`The install at ${m[2]} stopped (exit ${code}). Remote Login stays on, so it can be run again.`, "Fix what the install said, then run taskbox box install again.");
     }
 
-    // Remote Login off, as root, then read back: a new ssh connection must fail.
     out("closing: Remote Login off at the Mac, then it restarts in a minute. It may ask the admin password once more.");
     await term([SSH, "-t", ...lan, host, "/usr/bin/sudo /bin/launchctl disable system/com.openssh.sshd && /usr/bin/sudo /bin/launchctl bootout system/com.openssh.sshd && /usr/bin/sudo /sbin/shutdown -r +1"]);
     const back = await d.run([SSH, ...lan, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "true"], { limitMs: 20_000, maxBytes: 4_000 });
     const off = back.code !== 0;
     appendEvent(d.home, d.now(), "box.installed", `box install put taskbox ${tag} on ${m[2]}.`, { host: m[2]!, tag, remoteLoginOff: off });
     out(off ? `Remote Login is off at ${m[2]}.` : `Remote Login still answers at ${m[2]}. Turn it off there: System Settings, General, Sharing.`);
-    // At the Mac's screen, after the restart: the service account's password unlocks the disk, then
-    // an admin checks the release keys there. Nothing is pinned from this controller's word alone.
+    // An admin checks the release keys at the Mac's screen. Nothing is pinned from this controller's word alone.
     out(`At ${m[2]}'s screen, once it restarts: unlock the disk with the service account's password; log in as the admin, open Terminal and type taskbox confirm; type yes to each release key it shows only if taskbox sign --fingerprint on the signing Mac shows the same.`);
     const name = boxNameOf(sf.text);
     if (!off || !name || !d.after) {
@@ -145,7 +141,6 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
       return off ? EXIT.ok : EXIT.failed;
     }
     await d.ask("Press Return once the Mac's screen says the release keys are checked: ");
-    // pairing, then the GitHub Apps: box add, then connect github, from here.
     out(`pairing: taskbox box add ${name}, then taskbox connect github --box ${name}.`);
     return await d.after(name, out);
   } finally {

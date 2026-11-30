@@ -1,4 +1,3 @@
-// taskbox op list, op show and op cancel: the box's long operations (opcmd.ts).
 import type { CommandSpec } from "../command.ts";
 
 const OP_ID = (v: string) => /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(v);

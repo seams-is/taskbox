@@ -1,8 +1,4 @@
-// Updating by itself, as the guard decides it each pass, pure: when the box's settings
-// say auto, the window is open, nothing box-wide runs, no workspace holds the box, and a release on
-// its channel is newer, not marked bad, past the hold after a rollback and published delayHours ago,
-// the guard begins an update to it. The drain waits drainMinutes, then gives up and tries again at the
-// next window: an auto-update never stops a running job. Each version is tried once a window.
+// Auto-update decision, pure: the drain waits drainMinutes then gives up until the next window; it never stops a running job.
 import type { Op } from "../core/ops.ts";
 import { BOX_EXCLUSIVE } from "../core/ops.ts";
 import { type Channel, channelOf } from "../release.ts";
@@ -15,14 +11,7 @@ import { readStateFile } from "../workspace/read.ts";
 
 export const CHECK_EVERY_MS = 3_600_000;
 
-// What holds an auto-update besides the box's own ops: a workspace ready, starting or saving. The
-// workspaces package names it; with none, nothing holds.
-export type Hold = () => string | undefined;
-
-// The box's own hold: only a Whole or a Heavy whose processes may run (starting, ready, saving or
-// ending: workspace/model.ts HOLDS) holds an update, and for HOLD_MAX_MS at most from the owner's
-// last OK of it (its approval, or its last resume). An approved one in the queue, any Light, and a
-// state that can't be read hold nothing: no workspace keeps the box off a release for long.
+// Only a Whole or Heavy workspace whose processes may run holds an update, for HOLD_MAX_MS from its last OK.
 export const HOLD_MAX_MS = 12 * 3600_000;
 const HOLD_SIZES: readonly string[] = ["whole", "heavy"];
 export interface UpdateHold {
@@ -44,10 +33,6 @@ export function holdOf(s: WsState, now: number): UpdateHold | undefined {
   }
   return undefined;
 }
-// The workspaces past their bound, for the update.held event and the row.
-export function holdsPast(s: WsState, now: number): string[] {
-  return s.workspaces.filter((w) => HOLDS.includes(w.state) && HOLD_SIZES.includes(w.size) && now >= (w.approvedAt ?? w.changedAt) + HOLD_MAX_MS).map((w) => w.name);
-}
 export function workspaceHold(path: string, rootUid: number, now: number): string | undefined {
   const r = readStateFile(path, rootUid);
   return r.kind === "ok" ? holdOf(r.state, now)?.line : undefined;
@@ -55,17 +40,16 @@ export function workspaceHold(path: string, rootUid: number, now: number): strin
 
 export interface AutoInput {
   now: number;
-  offsetMin: number; // the box's time zone, minutes east of UTC
+  offsetMin: number;
   u: UpdateSettings;
   channel: Channel;
   installed: string;
   marks: Marks;
   running: Op[];
-  hold?: string; // a workspace's line, when one holds the box
-  listed: Listed[] | undefined; // undefined: not read this pass
-  tried: Set<string>; // version@window-end, tried already
-  // What taskbox's own VM said of a trial release (trialresult.ts): one waits for it, and one that
-  // failed is marked bad. Absent, trials don't gate.
+  hold?: string;
+  listed: Listed[] | undefined;
+  tried: Set<string>;
+  // A trial release waits for the VM's result, and a failed one is marked bad. Absent, trials don't gate.
   trial?: (version: string) => TrialSays;
 }
 
@@ -81,7 +65,6 @@ export function autoStep(o: AutoInput): AutoStep {
   if (!o.listed) return { kind: "list" };
   const p = pick({ listed: o.listed, installed: o.installed, channel: o.channel, marks: o.marks, auto: { now: o.now, delayHours: o.u.delayHours } });
   if (p.kind !== "take") return { kind: "idle", why: p.why };
-  // A trial release is tried in taskbox's own VM first (selftest run --release, which the loop starts).
   const says = o.trial && channelOf(p.version) === "beta" ? o.trial(p.version) : "passed";
   if (says === "failed") return { kind: "bad", version: p.version, why: TRIAL_FAILED };
   if (says === "none") return { kind: "held", line: `update ${p.version} waits for its trial in taskbox's own VM` };

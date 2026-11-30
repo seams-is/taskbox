@@ -1,6 +1,4 @@
-// taskbox settings show, settings apply, settings repo and withdraw (settings/op.ts). show reads what
-// root's guard wrote, which every account may read. apply and withdraw are the owner's, signed from
-// the controller. settings repo is an admin's at the box, or the owner's signed while none is named.
+// taskbox settings show, apply, repo and withdraw (settings/op.ts). apply and withdraw are signed; settings repo is an admin's at the box, or signed while none is named.
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
 
 const SHA = (v: string) => /^[0-9a-f]{40}$/.test(v);
@@ -47,9 +45,8 @@ async function show(c: BoxCtx): Promise<Outcome> {
   return { exit: 0, result, did: "Read the settings.", ...(s?.waiting ? { next: s.waiting.phase === "needs-confirm" ? "taskbox confirm" : "taskbox settings apply" } : {}) };
 }
 
-// settings repo at the box, as root: the read proved through the guard's socket, then box.json.
 async function repo(c: BoxCtx): Promise<Outcome> {
-  // An admin's run comes through sudo (cli.ts); the owner's comes signed and never reaches here.
+    // An admin's run comes through sudo (cli.ts); a signed one never reaches here.
   if (c.uid !== (c.ops.rootUid ?? 0) || !c.env.SUDO_USER) {
     const line = "taskbox settings repo runs at the box as your admin user, or from the controller, signed.";
     c.say(line);

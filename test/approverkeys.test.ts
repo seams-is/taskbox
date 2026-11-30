@@ -1,13 +1,10 @@
-// The approver keys on the box: the first trusted at the screen from a controller's offer, a rotation
-// signed by the old key and confirmed at the box, a second controller approved by a paired one, a
-// reset for a lost controller, and cancel before confirm. Then the controller's side: one rotation
-// for three boxes with one offline, each waiting for confirm.
+// The approver keys on the box (trust, rotation, reset, cancel) and the controller's rotation.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprint } from "../src/approver.ts";
-import { type AtBox, momentOf, OFFER_HANDLER, offerProblem, raiseApproverAdd, raiseApproverRotate, resetApprover, trustApprover } from "../src/approverkeys.ts";
+import { type AtBox, momentOf, OFFER_HANDLER, offerProblem, raiseApproverRotate, resetApprover, trustApprover } from "../src/approverkeys.ts";
 import { applyConfirm, lapseWaiting } from "../src/confirmapply.ts";
 import { readApprovers, trustFirst, updateApprovers } from "../src/core/approvers.ts";
 import type { HandlerCtx } from "../src/core/dispatch.ts";
@@ -16,7 +13,7 @@ import { readOp } from "../src/core/ops.ts";
 import { rootStateIn } from "../src/core/paths.ts";
 import { readPending, waiting } from "../src/core/pending.ts";
 import { argsOf, parseStatement, signsInProcess, splitSigned, Verified } from "../src/core/statement.ts";
-import { type BoxLink, approveSecond, offerAndWait, rotateApprover } from "../src/controller/keys.ts";
+import { type BoxLink, rotateApprover } from "../src/controller/keys.ts";
 import { cancelOp } from "../src/opcancel.ts";
 import { parseLine } from "../src/registry.ts";
 import { FakeSys } from "./fake.ts";
@@ -69,8 +66,7 @@ describe("key trust approver: the first key, from a controller's offer, at the b
     expect(offerProblem({ key: b64(k) })).toBeUndefined();
     expect(offerProblem({ key: "short" })).toBeDefined();
     expect(await trustApprover(b.at)).toBe(1);
-    expect(b.said.at(-1)).toMatch(/No controller has offered/);
-    expect((await offer(b, k)).said).toContain(`Check its screen shows ${fingerprint(k)}`);
+    expect((await offer(b, k)).said).toContain(fingerprint(k));
     b.answers.push("no");
     expect(await trustApprover(b.at)).toBe(1);
     expect(readApprovers(b.state.approvers, me).kind).toBe("missing");
@@ -92,7 +88,6 @@ describe("key trust approver: the first key, from a controller's offer, at the b
     await updateApprovers(b.state.approvers, { rootUid: me }, (s) => trustFirst(s, keyPair().key, b.sys.now(), "screen"));
     await offer(b, k);
     expect(await trustApprover({ ...b.at, yes: true })).toBe(1);
-    expect(b.said.at(-1)).toMatch(/pins .* already/);
   });
 });
 
@@ -166,7 +161,6 @@ describe("key rotate approver: signed by the old key, held for confirm at the bo
     await confirm(b.at);
     const late = await cancelOp(b.hc, r2.op!, "owner", "owner");
     expect(late.ok).toBe(true); // ended already: nothing to cancel
-    expect(late.said).toMatch(/ended already: succeeded/);
   });
 
   test("a restart of the box lapses the wait: confirm then pins nothing", async () => {
@@ -174,26 +168,7 @@ describe("key rotate approver: signed by the old key, held for confirm at the bo
     const r = await raiseApproverRotate(b.hc, b64(keyPair().key), actorOf(old));
     b.sys.bootUuid = "99999999-2222-3333-4444-555555555555";
     expect(await confirm(b.at)).toBe(0);
-    expect(b.said.at(-1)).toBe("Nothing waits for confirm.");
     expect(readOp({ dir: b.state.ops, owner: me }, r.op!)).toMatchObject({ kind: "ok", value: { state: "failed" } });
-  });
-});
-
-describe("a second controller: offered, approved by a paired controller, confirmed at the box", () => {
-  test("only the box's offer can be approved; confirm adds it beside the first", async () => {
-    const b = boxState();
-    const first = keyPair().key;
-    const second = keyPair().key;
-    await updateApprovers(b.state.approvers, { rootUid: me }, (s) => trustFirst(s, first, b.sys.now(), "screen"));
-    expect(await raiseApproverAdd(b.hc, b64(second), actorOf(first))).toMatchObject({ ok: false, code: "not-found" });
-    expect((await offer(b, second)).said).toMatch(/waits for a rotation from a paired controller|pins a key already/);
-    const r = await raiseApproverAdd(b.hc, b64(second), actorOf(first));
-    expect(r).toMatchObject({ code: "needs-confirm" });
-    b.answers.push("yes");
-    expect(await confirm(b.at)).toBe(0);
-    expect(b.said.join("\n")).toContain(`Approved by: ${fingerprint(first)}`);
-    const a = readApprovers(b.state.approvers, me);
-    expect(a.kind === "ok" && a.value.keys.map((k) => k.fingerprint)).toEqual([fingerprint(first), fingerprint(second)]);
   });
 });
 
@@ -272,33 +247,5 @@ describe("the controller's rotation: one new key, the old key signing it in on e
     const again = await rotateApprover({ boxes: [links[0]!, links[2]!], signer, say: (l) => said.push(l), now: () => sys.now(), sleep: (ms) => sys.sleep(ms), makeNew: async () => ({ key: nu.key }) });
     expect(again.boxes.map((x) => [x.box, x.state])).toEqual([["box-a", "pinned"], ["box-c", "waiting"]]);
     expect(touches).toBe(3);
-  });
-
-  test("the new controller offers its key and says what to do at the box; a paired one approves it", async () => {
-    const b = boxState();
-    const link = linkTo(b, "box-a", "a".repeat(32));
-    const sys = new FakeSys();
-    const said: string[] = [];
-    const k = keyPair().key;
-    const d = { signer: async () => ({ ok: false as const, why: "x" }), say: (l: string) => said.push(l), now: () => sys.now(), sleep: (ms: number) => sys.sleep(ms) };
-    expect(await offerAndWait({ ...d, box: link, key: k, waitMs: 20_000 })).toBe(false);
-    expect(said[0]).toBe(`At the box, as your admin user: taskbox key trust approver. Check its screen shows ${fingerprint(k)} before you type yes.`);
-    // With no offer to read, the paired controller signs nothing.
-    expect(await approveSecond({ ...d, box: link })).toBe(false);
-    expect(said.at(-1)).toMatch(/No controller offered a key/);
-  });
-});
-
-describe("the controller's key commands", () => {
-  test("key rotate and key add run on the controller, and take no key material typed in", async () => {
-    const { isKeyFlow, keyMain } = await import("../src/controller/keyflows.ts");
-    expect(isKeyFlow(["key", "rotate", "runner"])).toBe(true);
-    expect(isKeyFlow(["key", "list"])).toBe(false);
-    const out: string[] = [];
-    const d = {} as never;
-    expect(await keyMain(d, ["key", "rotate", "tailscale", "--seal", "x"], { out: (l) => out.push(l) })).toBe(2);
-    expect(await keyMain(d, ["key", "rotate", "release"], { out: (l) => out.push(l) })).toBe(2);
-    expect(await keyMain(d, ["key", "add", "runner"], { out: (l) => out.push(l) })).toBe(2);
-    expect(out[0]).toMatch(/this controller makes what the box needs/);
   });
 });

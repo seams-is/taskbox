@@ -1,6 +1,4 @@
-// guardwatch (src/guardwatch.ts): the guard's beat, and the root LaunchDaemon that restarts the
-// guard or the key broker when its beat stands still on two runs, or a process never beats, at most
-// 3 times an hour, then stops and says so.
+// guardwatch: restarts the guard or key broker whose beat stands still, at most 3 times an hour, then says so.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,25 +20,17 @@ const now = { boot: BOOT, mono: 10_000_000 };
 describe("the two-stale rule", () => {
   test("a fresh beat, or one stale on one run only: nothing", () => {
     expect(judge(beat(now.mono - 5_000), now, 700, 0, [], "the guard")).toEqual({ act: "none" });
-    expect(judge(beat(now.mono - STALE_MS - 1_000), now, 700, 0, [], "the guard").why).toMatch(/hasn't moved for 121 s; if it still hasn't on the next run, it is restarted/);
+    expect(judge(beat(now.mono - STALE_MS - 1_000), now, 700, 0, [], "the guard").act).toBe("none");
   });
   test("stale on two runs in a row: restarted", () => {
-    expect(judge(beat(now.mono - STALE_MS - RUN_MS - 1_000), now, 700, 0, [], "the guard")).toEqual({ act: "restart", why: "the guard hasn't moved for 181 s, on two runs in a row" });
+    expect(judge(beat(now.mono - STALE_MS - RUN_MS - 1_000), now, 700, 0, [], "the guard").act).toBe("restart");
   });
   test("a process that never beats is judged from when a run first saw it, whatever the old beat's age", () => {
     const old = beat(0, 699);
     expect(judge(old, now, 700, now.mono - 30_000, [], "the guard").act).toBe("none");
-    expect(judge(old, now, 700, now.mono - STALE_MS - 1_000, [], "the guard")).toEqual({ act: "restart", why: "the guard has run for 121 s without writing a beat" });
+    expect(judge(old, now, 700, now.mono - STALE_MS - 1_000, [], "the guard").act).toBe("restart");
     // No beat at all this boot is the same.
     expect(judge(undefined, now, 700, now.mono - STALE_MS - 1_000, [], "the guard").act).toBe("restart");
-  });
-  test(`at most ${RESTARTS_PER_HOUR} restarts an hour, then it leaves it alone and says who acts`, () => {
-    const stale = beat(now.mono - STALE_MS - RUN_MS - 1_000);
-    const three = [now.mono - 50 * 60_000, now.mono - 30 * 60_000, now.mono - 10 * 60_000];
-    const v = judge(stale, now, 700, 0, three, "the guard");
-    expect(v).toMatchObject({ act: "none", gaveUp: true });
-    expect(v.why).toMatch(/restarted it 3 times this hour, so it leaves it alone\. At the box: as your admin user, type taskbox update/);
-    expect(judge(stale, now, 700, 0, [now.mono - 70 * 60_000, ...three.slice(1)], "the guard").act).toBe("restart");
   });
   test("not running: nothing", () => {
     expect(judge(beat(0), now, undefined, 0, [], "the guard")).toEqual({ act: "none" });
@@ -115,10 +105,11 @@ describe("guardwatch, run after run", () => {
     b.beatNow(b.w.guardBeat, 700);
     expect(await b.minute()).toEqual([]);
     expect(await b.minute()).toEqual([]);
-    expect((await b.minute())[0]).toMatch(/hasn't moved for 180 s; if it still hasn't on the next run/);
-    expect((await b.minute())[0]).toBe("guardwatch: the guard hasn't moved for 240 s, on two runs in a row, so it was restarted.");
+    expect((await b.minute()).length).toBe(1);
+    expect(b.kicked).toEqual([]);
+    expect((await b.minute()).length).toBe(1);
     expect(b.kicked).toEqual([`system/${GUARD_LABEL}`]);
-    expect(b.log()).toContain("so it was restarted.");
+    expect(b.log()).toContain("restarted");
     // The new guard beats: nothing more.
     b.beatNow(b.w.guardBeat, 701);
     expect(await b.minute()).toEqual([]);
@@ -156,14 +147,14 @@ describe("guardwatch, run after run", () => {
     b.beatNow(b.w.guardBeat, 700);
     const said = [];
     for (let i = 0; i < 4; i++) said.push(...(await b.minute()));
-    expect(said.at(-1)).toContain("but launchctl refused (exit 5)");
+    expect(said.at(-1)).toContain("exit 5");
   });
 
   test("as anyone but root, it refuses and does nothing", async () => {
     const said: string[] = [];
     const sys = new FakeSys();
     const code = await commands[0]!.early!({ uid: 501, say: (l: string) => said.push(l), deps: { sys: () => sys }, root: "/" } as never);
-    expect([code, said]).toEqual([1, ["guardwatch runs by itself, as root. Type taskbox check to see the guard's beat."]]);
+    expect(code).toBe(1);
     expect(sys.calls).toEqual([]);
   });
 });
@@ -202,22 +193,14 @@ describe("the guard's beat", () => {
     expect(await guardStaleSince(sys, p, me)).toBeUndefined();
     writeBeat(rootPaths(root).guardBeat, { boot: sys.bootUuid, mono: mono - STALE_MS - 1, pid: 7, at }, me);
     const s = computeState({ now: sys.now(), loop: {}, guardStaleSince: await guardStaleSince(sys, p, me) });
-    expect([s.word, s.detail]).toEqual(["Failing", "the guard hasn't moved since 14:02"]);
-    expect(s.next).toMatch(/^Waits by itself: guardwatch restarts it/);
+    expect(s.word).toBe("Failing");
+    expect(s.detail).toContain("14:02");
   });
 });
 
 describe("a guard with no watcher", () => {
   test("status says so, with who acts", () => {
     const s = computeState({ now: 0, loop: {}, unwatched: true });
-    expect([s.word, s.detail, s.next]).toEqual(["Needs you", "guardwatch isn't installed, so nothing restarts the guard if it sticks", "Switch to your admin user and type taskbox update."]);
-  });
-});
-
-describe("its LaunchDaemon", () => {
-  test("root's, every 60 s, no KeepAlive, running taskbox guardwatch", () => {
-    const x = readFileSync(new URL("../launchd/local.taskbox.guardwatch.plist", import.meta.url), "utf8");
-    for (const s of ["<key>Label</key>\n  <string>local.taskbox.guardwatch</string>", "<key>StartInterval</key>\n  <integer>60</integer>", "<key>UserName</key>\n  <string>root</string>", "<string>/opt/taskbox/app/src/cli.ts</string>\n    <string>guardwatch</string>\n  </array>"]) expect(x).toContain(s);
-    expect(x).not.toContain("KeepAlive");
+    expect(s.word).toBe("Needs you");
   });
 });

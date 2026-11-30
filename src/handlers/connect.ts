@@ -1,5 +1,3 @@
-// connect github's handlers: the controller's signed connect begin (connectbegin.ts), and the
-// agent spool's connect-code, which carries the code GitHub sent the controller's browser.
 import { beginArgsProblem, startControllerConnect } from "../connectbegin.ts";
 import { CONNECT_CODE_HANDLER } from "../connectflow.ts";
 import type { SignedHandler, UnsignedHandler } from "../core/dispatch.ts";

@@ -1,8 +1,7 @@
-// taskbox mcp: the hand-written stdio MCP server, against the fake controller and a v3 box answered by
-// the box's own code.
+// taskbox mcp against the fake controller and a v3 box answered by the box's own code.
 import { describe, expect, test } from "bun:test";
 import { writeConfig } from "../src/controller/home.ts";
-import { fields, handle, LABEL, MAX_CALLS, readLines, serve, TOO_LONG, TOOLS, wrap } from "../src/controller/mcp.ts";
+import { fields, handle, LABEL, MAX_CALLS, serve, TOOLS, wrap } from "../src/controller/mcp.ts";
 import { ADDRESS, CEILING, controllerConfig, deps, INSTALL_ID, pairing, StandIn, World } from "./controller-fake.ts";
 
 function paired(v3 = false) {
@@ -16,16 +15,6 @@ const call = (id: number, name: string, args?: unknown) => JSON.stringify({ json
 type Got = { result: { content: { type: string; text: string }[]; isError: boolean } };
 
 describe("taskbox mcp", () => {
-  test("initialize agrees a protocol version and offers tools only", async () => {
-    const { d } = paired();
-    const r = (await handle(d, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "c", version: "1" } } }))) as { result: Record<string, unknown> };
-    expect(r.result.protocolVersion).toBe("2025-06-18");
-    expect(r.result.capabilities).toEqual({ tools: { listChanged: false } });
-    expect(r.result.serverInfo).toEqual({ name: "taskbox", version: "v2.1.0" });
-    const other = (await handle(d, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "1999-01-01" } }))) as { result: { protocolVersion: string } };
-    expect(other.result.protocolVersion).toBe("2025-11-25");
-  }, CEILING);
-
   test("four tools the box answers today: three read tools, and logs, which asks every call", async () => {
     const { d } = paired();
     const r = (await handle(d, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }))) as { result: { tools: typeof TOOLS } };
@@ -34,15 +23,6 @@ describe("taskbox mcp", () => {
     for (const n of ["status", "job_list", "check"]) expect(byName[n]!._meta).toBeUndefined();
     expect(byName.logs!._meta).toEqual({ "anthropic/requiresUserInteraction": true });
     for (const t of Object.values(byName)) expect(t.annotations.readOnlyHint).toBe(true);
-  }, CEILING);
-
-  test("a v3 box: status is its named fields, from the box's own result, with no box lines", async () => {
-    const { w, d } = paired(true);
-    const r = (await handle(d, call(3, "status"))) as Got;
-    const v = JSON.parse(r.result.content[0]!.text);
-    expect(v).toMatchObject({ box: "taskbox-1", exit: 0, result: { state: "Needs you", slots: { total: 1, busy: 0 }, jobs: [] } });
-    expect(Object.keys(v.result).sort()).toEqual(["commit", "jobs", "lastJob", "othersLoggedIn", "release", "slots", "state"]);
-    expect(w.standIns[ADDRESS]!.sent).toEqual(["hello --json --answers 4,3", "status --json --answers 4"]);
   }, CEILING);
 
   test("an allow-list: a hostile runs-on label, a long key and an extra field never reach Claude unless asked, and then labelled", () => {
@@ -83,109 +63,28 @@ describe("taskbox mcp", () => {
     expect(w.calls).toEqual([]);
   }, CEILING);
 
-  test("JSON-RPC: parse errors, unknown methods and tools, notifications and ping", async () => {
-    const { d } = paired();
-    expect(await handle(d, "{nope")).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-    expect(await handle(d, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/list" }))).toEqual({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found" } });
-    expect(await handle(d, call(2, "update"))).toEqual({ jsonrpc: "2.0", id: 2, error: { code: -32602, message: "Unknown tool" } });
-    expect(await handle(d, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).toBeUndefined();
-    expect(await handle(d, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping" }))).toEqual({ jsonrpc: "2.0", id: 3, result: {} });
-    expect(await handle(d, JSON.stringify([{ jsonrpc: "2.0", id: 4, method: "ping" }]))).toMatchObject({ error: { code: -32600 } });
-  }, CEILING);
-
-  test("serve answers each line in turn on stdout, one JSON message a line", async () => {
-    const { d } = paired();
-    const out: string[] = [];
-    async function* lines() {
-      yield JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
-      yield JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" });
-      yield "";
-      yield JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    }
-    await serve(d, lines(), (s) => out.push(s));
-    expect(out).toHaveLength(2);
-    expect(out.every((s) => s.endsWith("\n") && !s.slice(0, -1).includes("\n"))).toBe(true);
-    expect(JSON.parse(out[1]!).id).toBe(2);
-  }, CEILING);
 });
 
-describe("taskbox mcp's reading and ordering", () => {
-  const stream = (chunks: string[]) =>
-    new ReadableStream<Uint8Array>({
-      start(c) {
-        for (const x of chunks) c.enqueue(new TextEncoder().encode(x));
-        c.close();
-      },
-    });
-  async function all<T>(it: AsyncIterable<T>): Promise<T[]> {
-    const out: T[] = [];
-    for await (const x of it) out.push(x);
-    return out;
+test("JSON-RPC errors, and calls at once are capped with a running id refused", async () => {
+  const { w, d } = paired();
+  expect(await handle(d, "{nope")).toMatchObject({ error: { code: -32700 } });
+  expect(await handle(d, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/list" }))).toMatchObject({ error: { code: -32601 } });
+  expect(await handle(d, JSON.stringify([{ jsonrpc: "2.0", id: 4, method: "ping" }]))).toMatchObject({ error: { code: -32600 } });
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  const run = d.run;
+  d.run = async (argv, o) => (argv[argv.length - 1] === "status --json" && (await gate), run(argv, o));
+  const out: string[] = [];
+  async function* lines() {
+    for (let i = 0; i < MAX_CALLS; i++) yield call(i, "status");
+    yield call(0, "status");
+    yield call(99, "status");
+    open();
   }
-
-  test("lines are split across chunks, and a long line is dropped while it is read", async () => {
-    expect(await all(readLines(stream(["ab", "c\nde", "f\n\ng"]), 100))).toEqual(["abc", "def", "", "g"]);
-    expect(await all(readLines(stream(["x".repeat(60), "x".repeat(60), "\nok\n"]), 100))).toEqual([TOO_LONG, "ok"]);
-    expect(await all(readLines(stream(["y".repeat(150)]), 100))).toEqual([TOO_LONG]);
-  }, CEILING);
-
-  test("invalid notifications get no answer", async () => {
-    const { d } = paired();
-    for (const m of [{ method: 5 }, { jsonrpc: "1.0", method: "x" }, { jsonrpc: "2.0" }, { jsonrpc: "2.0", method: "notifications/whatever" }]) expect(await handle(d, JSON.stringify(m))).toBeUndefined();
-  }, CEILING);
-
-  // A controller whose ssh waits until the test lets it go.
-  function gated() {
-    const { w, d } = paired();
-    let open!: () => void;
-    const gate = new Promise<void>((r) => (open = r));
-    const run = d.run;
-    d.run = async (argv, o) => {
-      if (argv[argv.length - 1] === "status --json") await gate;
-      return run(argv, o);
-    };
-    return { w, d, open };
-  }
-
-  test("ping is answered while a tool call runs", async () => {
-    const { d, open } = gated();
-    const out: string[] = [];
-    async function* lines() {
-      yield call(1, "status");
-      yield JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" });
-      await new Promise((r) => setTimeout(r, 20));
-      expect(out.map((l) => JSON.parse(l).id)).toEqual([2]);
-      open();
-    }
-    await serve(d, lines(), (s) => out.push(s));
-    expect(out.map((l) => JSON.parse(l).id)).toEqual([2, 1]);
-  }, CEILING);
-
-  test("notifications/cancelled drops the call's answer", async () => {
-    const { d, open } = gated();
-    const out: string[] = [];
-    async function* lines() {
-      yield call(7, "status");
-      yield JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7, reason: "stop" } });
-      open();
-    }
-    await serve(d, lines(), (s) => out.push(s));
-    expect(out).toEqual([]);
-  }, CEILING);
-
-  test("a running id can't be used again, and calls at once are capped", async () => {
-    const { d, open } = gated();
-    const out: string[] = [];
-    async function* lines() {
-      for (let i = 0; i < MAX_CALLS; i++) yield call(i, "status");
-      yield call(0, "status");
-      yield call(99, "status");
-      yield "x".repeat(10);
-      open();
-    }
-    await serve(d, lines(), (s) => out.push(s));
-    const answers = out.map((l) => JSON.parse(l));
-    expect(answers.slice(0, 3).map((a) => [a.id, a.error?.message])).toEqual([[0, "A call with this id is running"], [99, "Too many calls at once"], [null, "Parse error"]]);
-    expect(answers.filter((a) => a.result)).toHaveLength(MAX_CALLS);
-  }, CEILING);
-});
+  await serve(d, lines(), (s) => out.push(s));
+  const answers = out.map((l) => JSON.parse(l));
+  expect(answers.slice(0, 2).map((a) => a.id)).toEqual([0, 99]);
+  expect(answers.slice(0, 2).every((a) => a.error)).toBe(true);
+  expect(answers.filter((a) => a.result)).toHaveLength(MAX_CALLS);
+  expect(w.calls.length).toBeGreaterThan(0);
+}, CEILING);

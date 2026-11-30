@@ -1,10 +1,5 @@
-// The settings in force, from the settings repo: root's guard is their one writer, in its own folder
-// of the state, /opt/taskbox-state/settings (root's, 755). Every reader takes them from here, the
-// loop and check too, so a job that escaped to the service account can't feed root a settings file.
-// - commits/<sha>.json: a commit's files as the guard fetched and validated them;
-// - inforce.json: what is in force now, the commit's settings with any widening guarded key held at
-//   its old value (guarded.ts);
-// - state.json: the settings op's own record: the head read, the commit in use, what waits.
+// The settings in force, from the settings repo. Root's guard is their one writer, in /opt/taskbox-state/settings (root's, 755).
+// Every reader takes them from here, so a job that escaped to the service account can't feed root a settings file.
 import { lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isObj, plain, readOwnedJson, type Read, time, updateOwnedJson, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
@@ -35,22 +30,19 @@ export function settingsFiles(stateDir: string): SettingsFiles {
     state: join(dir, "state.json"),
   };
 }
-// From an install's app folder, /opt/taskbox/app, the state folder beside it, /opt/taskbox-state.
 export const settingsFilesForApp = (app: string): SettingsFiles => settingsFiles(join(dirname(dirname(app)), "taskbox-state"));
 
-// A commit as the guard validated it: the product file and the overlay's kept keys, apart, so
-// settings show can say where each key came from, and their layering.
 export interface Validated {
   v: 1;
   sha: string;
   repo: string;
-  box: string; // the overlay's name, boxes/<box>.json
+  box: string;
   product: Record<string, unknown>;
-  overlay: Record<string, unknown> | null; // the overlay's kept keys, or null when there is none
-  doc: Record<string, unknown>; // product with the overlay over it
-  unknown: string[]; // product keys this release doesn't know
-  overlayIgnored: string[]; // overlay keys outside its class
-  overlayProblem?: string; // the overlay failed, so doc is the product file alone
+  overlay: Record<string, unknown> | null;
+  doc: Record<string, unknown>;
+  unknown: string[];
+  overlayIgnored: string[];
+  overlayProblem?: string;
   readAt: number;
 }
 
@@ -58,7 +50,7 @@ export interface InForce {
   v: 1;
   sha: string;
   at: number;
-  held: string[]; // guarded paths still at their old value
+  held: string[];
   doc: Record<string, unknown>;
   overlayKeys: string[];
   overlayIgnored: string[];
@@ -71,12 +63,12 @@ export interface Waiting {
   sha: string;
   op: string;
   phase: Phase;
-  changes: Change[]; // the widening guarded changes, both tiers, as the commit makes them
-  first: boolean; // the box's first commit: confirm stands in for settings apply
-  pending?: string; // the confirm item, once raised
+  changes: Change[];
+  first: boolean;
+  pending?: string;
   shown?: string; // sha256 of the lines that confirm item shows: a yes applies only those words
-  askedAt?: number; // when confirm was first asked: it lapses 24 hours later
-  appliedBy?: string; // who signed settings apply
+  askedAt?: number;
+  appliedBy?: string;
 }
 
 export interface SettingsState {
@@ -86,13 +78,9 @@ export interface SettingsState {
   inUse?: string;
   problem?: { sha?: string; why: string; at: number };
   waiting?: Waiting;
-  // An admin's yes at the box, written by confirm, for the guard to apply on its next tick.
   confirmed?: { pending: string; sha: string; by: string; at: number; yes: boolean }[];
-  readNow?: boolean; // read the head on the next tick, not the next hour
-  passed?: string; // a commit whose guarded changes were refused or withdrawn: not taken again
-  // A commit whose keys change a job VM: it waits for the update window, then a drain, then applies
-  // (update/gate.ts). held: its guarded paths still held back.
-  // keep: the op goes on once it applies, since first-tier keys of the commit still wait for confirm.
+  readNow?: boolean;
+  passed?: string;
   deferred?: { sha: string; op: string; held: string[]; drained?: boolean; keep?: boolean };
 }
 export const noState = (): SettingsState => ({ v: 1 });

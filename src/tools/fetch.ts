@@ -1,6 +1,5 @@
-// Fetching one pinned file into the store: from the settings' URL only, https at every hop, at most
-// MAX_REDIRECTS redirects, never to an address on the box's side of the internet, streamed to
-// staging under a size cap, and renamed into blobs only once its SHA-256 is the pin's.
+// Fetches a pin: https at every hop, capped redirects, never to an address on the box's side of the
+// internet, size-capped, and renamed into blobs only once its SHA-256 is the pin's.
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fsyncSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { isIP } from "node:net";
@@ -8,30 +7,25 @@ import { join } from "node:path";
 import { MAX_REDIRECTS, type ToolEntry, urlProblem } from "./settings.ts";
 import { blobPath, type Store } from "./store.ts";
 
-// Every address a host name resolves to. The box's is the system resolver (realResolve).
 export type Resolve = (host: string) => Promise<string[]>;
 
-// One answer, as the wire gave it: no decompression, so the bytes hashed are the bytes sent.
+// No decompression, so the bytes hashed are the bytes sent.
 export interface Got {
   status: number;
   header(name: string): string | undefined;
   body: AsyncIterable<Uint8Array>;
   cancel(): void;
 }
-// One GET to url's host at address, the one the check passed, so a second lookup can't move it
-// (no DNS rebinding). The box's is realGet.
+// Connects to the address the check passed, so a second lookup can't move it (no DNS rebinding).
 export type Get = (url: string, o: { address: string; family: 4 | 6; headers: Record<string, string>; signal: AbortSignal }) => Promise<Got>;
 
 export interface FetchDeps {
   get: Get;
   resolve: Resolve;
-  // Calls f once, ms from now, unless the cancel it returns runs first (clock.ts after).
   after(ms: number, f: () => void): () => void;
 }
 
-// A download that sends nothing for this long is cut off, so a stalled server never holds a slot.
 export const STALL_MS = 60_000;
-// A whole download never runs longer than this.
 export const FETCH_CEILING_MS = 60 * 60_000;
 
 const v4 = (a: string): number[] | undefined => {
@@ -39,8 +33,8 @@ const v4 = (a: string): number[] | undefined => {
   return p.length === 4 && p.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ? p : undefined;
 };
 
-// Whether an address is on the box's own side: private, CGNAT (the tailnet's 100.64/10), loopback,
-// link-local, multicast, reserved, or IPv6's like of each. A fetch to any of them is refused.
+// Private, CGNAT (the tailnet's 100.64/10), loopback, link-local, multicast, reserved, or IPv6's
+// like of each. A fetch to any of them is refused.
 export function privateAddress(addr: string): boolean {
   const a = addr.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
   if (isIP(a) === 4) {
@@ -55,7 +49,7 @@ export function privateAddress(addr: string): boolean {
       (x === 198 && (y === 18 || y === 19))
     );
   }
-  if (isIP(a) !== 6) return true; // not an address at all: refused
+  if (isIP(a) !== 6) return true;
   // IPv4 inside IPv6: mapped, compatible and NAT64.
   const tail = /^(?:::ffff:|::|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/.exec(a);
   if (tail) return privateAddress(tail[1]!);
@@ -83,8 +77,7 @@ export function privateAddress(addr: string): boolean {
 
 export type Fetched = { ok: true; bytes: number } | { ok: false; why: string };
 
-// The address a hop connects to, or why it can't be fetched from. An address literal is checked as
-// it is; a name by every address it resolves to, and the first is the one used.
+// A name is checked by every address it resolves to, and the first is the one used.
 export async function hostAddress(host: string, resolve: Resolve): Promise<{ address: string; family: 4 | 6 } | { why: string }> {
   const h = host.replace(/^\[|\]$/g, "");
   if (isIP(h)) return privateAddress(h) ? { why: `${h} is on the box's side of the internet` } : { address: h, family: isIP(h) as 4 | 6 };
@@ -99,13 +92,7 @@ export async function hostAddress(host: string, resolve: Resolve): Promise<{ add
   if (bad) return { why: `${h.slice(0, 80)} resolves to ${bad}, on the box's side of the internet` };
   return { address: addrs[0]!, family: isIP(addrs[0]!) as 4 | 6 };
 }
-export async function hostProblem(host: string, resolve: Resolve): Promise<string | undefined> {
-  const a = await hostAddress(host, resolve);
-  return "why" in a ? a.why : undefined;
-}
 
-// One pin, into the store. maxBytes: what this file may take, from maxGB and the disk floor.
-// ceilingMs: how long this one may take, within the pass's budget for fetching.
 export async function fetchBlob(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: number, onProgress: (bytes: number) => void = () => {}, ceilingMs = FETCH_CEILING_MS): Promise<Fetched> {
   const ctl = new AbortController();
   let cut = "";
@@ -198,10 +185,8 @@ async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: numbe
   }
 }
 
-// The box's GET: node's https with its lookup answered by the checked address, so the connection
-// goes where the check said. node's client doesn't decompress: the bytes hashed are the bytes sent.
-// An abort ends the body too, so a stalled server can't hold the read. tls.ca: a test's own
-// certificate authority, trusted only by that test's GET; with none, the system's.
+// The lookup is answered by the checked address, so the connection goes where the check said. An
+// abort ends the body too, so a stalled server can't hold the read. tls.ca is trusted only by a test's GET.
 export function getWith(tls: { ca?: string } = {}): Get {
   return async (url, o) => {
     if (process.env.TASKBOX_TEST === "1" && tls.ca === undefined) throw new Error("the real network was used inside a test");
@@ -228,14 +213,12 @@ export function getWith(tls: { ca?: string } = {}): Get {
 }
 export const realGet: Get = getWith();
 
-// The system's resolver, for the box. A test that reaches it is a test that would touch the network.
 export const realResolve: Resolve = async (host) => {
   if (process.env.TASKBOX_TEST === "1") throw new Error("the real resolver was used inside a test");
   const { lookup } = await import("node:dns/promises");
   return (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
 };
 
-// Anything left in staging: a download an update or a restart cut short.
 export function clearStaging(s: Store): void {
   rmSync(s.staging, { recursive: true, force: true });
 }

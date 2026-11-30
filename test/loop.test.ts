@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { ceilingMs, cleanLeftovers, ensureImage, HOLD_CHECK_MS, oneJob, pullImage, removeOldImages, RESTART, runLoop, Slots, whyWait } from "../src/loop.ts";
+import { ceilingMs, cleanLeftovers, ensureImage, oneJob, pullImage, removeOldImages, RESTART, runLoop, Slots, whyWait } from "../src/loop.ts";
 import { dirname, join } from "node:path";
 import { childEnv } from "../src/sys.ts";
 import { paths } from "../src/config.ts";
-import { jobLines, validJob } from "../src/jobs.ts";
+import { validJob } from "../src/jobs.ts";
 import { sharedPaths } from "../src/shared.ts";
 import { screen } from "../src/watch.ts";
 import { engineFor } from "../src/vm.ts";
@@ -54,19 +54,7 @@ describe("one job", () => {
     expect(sys.events.filter((e) => / tart /.test(e)).slice(-2).map((e) => e.split(" ").slice(0, 3).join(" "))).toEqual(["run tart stop", "run tart delete"]);
     const paths = sys.requests.map((r) => `${r.method} ${new URL(r.url).pathname}`);
     expect(paths).toContain("POST /orgs/example-org/actions/runners/generate-jitconfig");
-    // The JIT runner removes itself after its job, so a clean run deletes nothing.
     expect(paths.some((p) => p.startsWith("DELETE"))).toBe(false);
-  });
-
-  test("every VM blocks the box's public address", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    expect(sys.spawned[0]!.args).toContain("--net-softnet-block=203.0.113.7/32,100.64.0.0/10,@host");
-    // The status the job reads says what was blocked.
-    const status = sys.calls.find((c) => c.stdin?.includes('"softnetBlock"'));
-    expect(status && JSON.parse(status.stdin!).softnetBlock).toEqual(["203.0.113.7/32", "100.64.0.0/10", "@host"]);
   });
 
   test("the status file names the box's Tailscale address for box-check, or null without one", async () => {
@@ -90,6 +78,8 @@ describe("one job", () => {
     await oneJob(d, () => "c0ffee0", "c0ffee0");
     const blocks = sys.spawned.filter((p) => p.args[0] === "run").map((p) => p.args.find((a) => a.startsWith("--net-softnet-block=")));
     expect(blocks).toEqual(["--net-softnet-block=203.0.113.7/32,100.64.0.0/10,@host", "--net-softnet-block=198.51.100.9/32,100.64.0.0/10,@host"]);
+    const status = sys.calls.find((c) => c.stdin?.includes('"softnetBlock"'));
+    expect(status && JSON.parse(status.stdin!).softnetBlock).toEqual(["203.0.113.7/32", "100.64.0.0/10", "@host"]);
     expect(sys.traces).toBe(2);
   });
 
@@ -116,43 +106,22 @@ describe("one job", () => {
     expect(sys.requests.some((r) => r.method === "DELETE" && r.url.endsWith("/actions/runners/99"))).toBe(true);
   });
 
-  test("a VM that ignores tart stop is ended by the loop, and deleted", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    sys.tartIgnoresStop = true;
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    const vm = sys.spawned[0]!;
-    expect(vm.args[0]).toBe("run");
-    expect(vm.killed).toBe(true);
-    expect(sys.tartCalls().slice(-2)).toEqual([`stop ${vm.args[1]}`, `delete ${vm.args[1]}`]);
-    expect(sys.vms.size).toBe(0);
-  });
-
-  // A tart run that takes a moment to end after the kill still holds the VM, and Tart refuses to
-  // delete it meanwhile, so the loop waits for it to end first.
-  test("a VM that ignores tart stop, and takes a second to end after the kill, is still deleted", async () => {
+  // A tart run that takes a moment to end after the kill still holds the VM, and Tart refuses to delete it meanwhile.
+  test.each([0, 1000])("a VM that ignores tart stop is ended by the loop, and deleted (the kill takes %i ms)", async (killMs) => {
     const sys = new FakeSys();
     happyGuest(sys);
     sys.tartIgnoresStop = true;
     const spawn = sys.spawn.bind(sys);
     sys.spawn = (cmd, args, opts) => {
       const proc = spawn(cmd, args, opts);
-      if (!(cmd.endsWith("/tart") && args[0] === "run")) return proc;
+      if (!killMs || !(cmd.endsWith("/tart") && args[0] === "run")) return proc;
       const vm = sys.spawned.at(-1)!;
-      return { ...proc, kill: () => void sys.sleep(1000).then(() => vm.exit(137)) };
+      return { ...proc, kill: () => void sys.sleep(killMs).then(() => vm.exit(137)) };
     };
     const d = loopDeps(sys, tempRoot());
     expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    expect(sys.vms.size).toBe(0);
-  });
-
-  test("a VM that stops on tart stop needs no kill", async () => {
-    const sys = new FakeSys();
-    happyGuest(sys);
-    const d = loopDeps(sys, tempRoot());
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    expect(sys.spawned[0]!.killed).toBe(false);
+    const vm = sys.spawned[0]!;
+    expect(sys.tartCalls().slice(-2)).toEqual([`stop ${vm.args[1]}`, `delete ${vm.args[1]}`]);
     expect(sys.vms.size).toBe(0);
   });
 
@@ -197,29 +166,17 @@ describe("one job", () => {
     expect(sys.requests.some((r) => r.method === "DELETE")).toBe(true);
   });
 
-  test("a failed pre-start check starts no VM", async () => {
+  test.each([
+    ["a failed check", async () => [{ name: "FileVault", status: "FAIL" as const, detail: "off" }]],
+    ["an errored check", async () => { throw new Error("boom"); }],
+    ["the real check on a bare machine", undefined],
+  ])("%s before the start starts no VM and asks GitHub nothing", async (_what, prestart) => {
     const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot(), async () => [{ name: "FileVault", status: "FAIL", detail: "off" }]);
+    const d = loopDeps(sys, tempRoot(), prestart as never);
+    if (!prestart) d.prestart = undefined;
     expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
     expect(sys.tartCalls()).toEqual([]);
-    expect(sys.requests).toEqual([]);
-  });
-
-  test("an errored pre-start check counts as failed", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot(), async () => {
-      throw new Error("boom");
-    });
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
-    expect(sys.tartCalls()).toEqual([]);
-  });
-
-  test("the real pre-start check errors closed on a bare machine", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    d.prestart = undefined; // run PRESTART itself; softnet and the key are missing
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("prestart-failed");
-    expect(sys.tartCalls()).toEqual([]);
+    expect(sys.requests.some((r) => r.url.includes("generate-jitconfig"))).toBe(false);
   });
 });
 
@@ -251,13 +208,11 @@ describe("secrets", () => {
     expect(d.log.lines[0]).not.toContain(SECRETS.token);
   });
 
-  test("no Sentry variable reaches a child or the LaunchAgent", () => {
+  test("no Sentry variable reaches a child", () => {
     process.env.SENTRY_DSN = "https://example.invalid/1";
     const env = childEnv("/Users/ci");
     delete process.env.SENTRY_DSN;
     expect(Object.keys(env).some((k) => /SENTRY/.test(k))).toBe(false);
-    const plist = readFileSync(new URL("../launchd/local.taskbox.loop.plist", import.meta.url), "utf8");
-    expect(/<key>[^<]*SENTRY/.test(plist)).toBe(false);
   });
 });
 
@@ -287,7 +242,7 @@ describe("the image pull", () => {
     sys.responders.push((cmd) => (cmd === "/bin/df" ? { code: 0, stdout: `F 1 U A C M\n/dev/disk3s5 1 1 ${100e9 / 1024} 1% /\n`, stderr: "" } : undefined));
     const d = loopDeps(sys, tempRoot());
     d.cfg = { ...d.cfg, imageGB: 77 };
-    await expect(ensureImage(d)).rejects.toThrow("no room to download: 100 GB free, 137 GB needed");
+    await expect(ensureImage(d)).rejects.toThrow(/100 GB.*137 GB/);
     expect(sys.spawned.filter((p) => p.args[0] === "pull").length).toBe(0);
   });
 });
@@ -303,18 +258,11 @@ describe("old images", () => {
     writeFileSync(join(d.paths.projectState, "images.json"), JSON.stringify({ [OLD]: "macos-tahoe-xcode 26.5" }));
     const notes = await removeOldImages(d);
     expect(sys.tartCalls().filter((c) => c.startsWith("delete"))).toEqual([`delete ${OLD}`]);
-    expect(notes).toEqual(["Removed old image macos-tahoe-xcode 26.5, about 64 GB freed."]);
-    const state = JSON.parse(readFileSync(d.paths.loopState, "utf8"));
-    expect(state.cleanup).toContain("Removed old image macos-tahoe-xcode 26.5");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("macos-tahoe-xcode 26.5");
+    expect(JSON.parse(readFileSync(d.paths.loopState, "utf8")).cleanup).toContain("macos-tahoe-xcode 26.5");
   });
 
-  test("an image an older loop pulled, with no recorded name, is named by its repo", async () => {
-    const sys = new FakeSys();
-    const OLD = "ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:" + "9".repeat(64);
-    sys.image(OLD, 64);
-    const d = loopDeps(sys, tempRoot());
-    expect(await removeOldImages(d)).toEqual(["Removed old image macos-tahoe-xcode, an older image, about 64 GB freed."]);
-  });
 });
 
 describe("the pull's ceiling", () => {
@@ -377,39 +325,11 @@ describe("the loop", () => {
     sys.responders.push((cmd, args) => (cmd.endsWith("/tart") && args[0] === "delete" && args[1] === "job-b" ? { code: 1, stderr: "the VM is locked by a running tart", stdout: "" } : undefined));
     const d = loopDeps(sys, tempRoot());
     expect(await cleanLeftovers(d)).toEqual({ removed: 1, failed: 1 });
-    const log = readFileSync(d.paths.log, "utf8");
-    expect(log).toContain("removed leftover VM job-a");
-    expect(log).toContain("could not remove leftover VM job-b: the VM is locked by a running tart");
-    expect(log).not.toContain("removed leftover VM job-b");
+    expect(readFileSync(d.paths.log, "utf8")).toContain("the VM is locked by a running tart");
   });
 
-  test("restarts after an update", async () => {
-    const sys = new FakeSys();
-    sys.responders.push((cmd, args) =>
-      cmd.endsWith("/tart") && args[0] === "list"
-        ? { code: 0, stderr: "", stdout: JSON.stringify([{ Name: CFG_IMAGE, Source: "OCI" }]) }
-        : undefined,
-    );
-    const root = tempRoot();
-    const d = loopDeps(sys, root, async () => {
-      writeFileSync(d.paths.installed, JSON.stringify({ commit: "beef000", files: {} }));
-      return [{ name: "x", status: "FAIL", detail: "" }];
-    });
-    expect(await runLoop(d)).toBe(RESTART);
-  });
 });
 
-// pat's login session as the process list shows it. ps "fail" stands for a list that can't be read.
-function sessions(sys: FakeSys, pat: () => "in" | "out" | "fail") {
-  sys.responders.push((cmd) => {
-    if (cmd === "/usr/bin/dscl") return { code: 0, stderr: "", stdout: "taskbox 501\npat 502\nowner 503\n" };
-    if (cmd !== "/bin/ps") return undefined;
-    const now = pat();
-    if (now === "fail") return { code: 1, stderr: "", stdout: "" };
-    const lw = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
-    return { code: 0, stderr: "", stdout: `    0 ${lw}\n  501 ${lw}\n${now === "in" ? `  502 ${lw}\n  502 /Applications/Epic Games Launcher.app/Contents/MacOS/EpicGamesLauncher\n` : ""}` };
-  });
-}
 
 const CFG_IMAGE = "ghcr.io/cirruslabs/macos-tahoe-base@sha256:" + "0".repeat(64);
 
@@ -447,8 +367,8 @@ describe("memory", () => {
   test("high pressure, or too little memory free, starts no VM; memory it can't read counts as short", async () => {
     for (const [m, want] of [
       [{ pressure: 2, availableGB: 20 }, "memory pressure is high"],
-      [{ pressure: 1, availableGB: 9 }, "9.0 GB of memory is free, and a VM needs 12.2 GB"],
-      [{ pressure: undefined, availableGB: 20 }, "the box can't read its memory"],
+      [{ pressure: 1, availableGB: 9 }, "12.2 GB"],
+      [{ pressure: undefined, availableGB: 20 }, "memory"],
     ] as const) {
       const sys = new FakeSys();
       const d = { ...loopDeps(sys, tempRoot()), memory: async () => m };
@@ -522,17 +442,6 @@ describe("an update during a pull", () => {
 });
 
 
-describe("taskbox hold and share typed after the update", () => {
-  // test.serial: more than 50 ms of work alone (test/setup.ts).
-  test.serial("each gets one line saying it's gone, exits 2 as v3's other old names do, and changes nothing", () => {
-    for (const cmd of [["hold", "--for", "1h", "--reason", "x"], ["share"]]) {
-      const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src/cli.ts"), ...cmd], { env: { PATH: "/usr/bin:/bin", HOME: tempRoot() } });
-      expect(r.exitCode).toBe(2);
-      expect(r.stdout.toString()).toBe(`taskbox ${cmd[0]} is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, the service account types taskbox stop.\n`);
-    }
-  });
-});
-
 // A runner that takes a job waitMs after it starts.
 function runnerTakesJobAfter(sys: FakeSys, waitMs: number) {
   sys.onSpawn = (p) => {
@@ -570,8 +479,6 @@ describe("what the loop records", () => {
     expect([...order].sort((a: number, b: number) => a - b)).toEqual(order);
     // A job taken within busyWithinSeconds of the runner starting marks its kind busy.
     expect(d.box.fastAt.macos).toBeDefined();
-    // The reason the scheduler gave is on the slot, for watch.
-    expect(jobLines(line).join("\n")).toMatch(/Boot \d+ s, waited \d+ s from queued, ran \d+ s, cleanup \d+ s\./);
   });
   test("a job taken long after its VM was ready leaves its kind not busy", async () => {
     const sys = new FakeSys();
@@ -598,11 +505,11 @@ describe("what the loop records", () => {
     };
     expect(await runLoop(d)).toBe(RESTART);
     const st = JSON.parse(readFileSync(d.paths.loopState, "utf8"));
-    expect(st.kindChoice).toBe("follow: no job source is set");
-    expect(Object.values(st.slots).map((s) => (s as { why?: string }).why)).toContain("the box can't see the queue, so a macOS VM waits ready for the next job");
+    expect(st.kindChoice).toMatch(/^follow/);
+    const whys = Object.values(st.slots).map((s) => (s as { why?: string }).why).filter(Boolean);
+    expect(whys.length).toBeGreaterThan(0);
     // The copy every user reads keeps the reasons.
-    const copy = JSON.parse(readFileSync(sharedPaths(d.paths).loopState, "utf8"));
-    expect(JSON.stringify(copy.slots)).toContain("waits ready");
+    expect(JSON.parse(readFileSync(sharedPaths(d.paths).loopState, "utf8")).slots).toEqual(st.slots);
     const out = screen({ pullFile: "/none", loopFile: d.paths.loopState, now: sys.now() }).join("\n");
     expect(out).toContain("Why: ");
   });

@@ -1,7 +1,5 @@
-// The key commands at the box: key list (anyone), and as an admin through sudo, key rotate runner,
-// source and tailscale, key trust approver and key reset approver; taskbox confirm answers a rotated
-// or second approver key (confirmapply.ts). From the controller, key rotate comes signed, and the
-// cli sends it to the guard (handlers/keys.ts).
+// The key commands at the box. key list is for anyone; every command that changes a key runs as an
+// admin through sudo. From the controller, key rotate comes signed and goes to the guard.
 import { createHash, createPublicKey } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,7 +16,7 @@ import { ROTATE, type Which, WHICH } from "./optypes/keys.ts";
 const err = (code: ErrorBody["code"], message: string): ErrorBody => ({ code, message, fix: null, who: "at-the-box" });
 const fail = (c: BoxCtx, line: string, code: ErrorBody["code"] = "failed"): Outcome => (c.say(line), { exit: code === "usage" ? EXIT.usage : EXIT.failed, error: err(code, line) });
 
-// The admin who typed it through sudo, checked against the system, or undefined.
+// SUDO_USER and SUDO_UID are checked against the system, not taken on their word.
 async function adminOf(c: BoxCtx): Promise<{ name: string; uid: number } | undefined> {
   const { uidOf } = await import("./accounts.ts");
   const { isAdmin } = await import("./elevate.ts");
@@ -34,7 +32,7 @@ async function atBoxDeps(c: BoxCtx, admin: string): Promise<AtBox> {
   return { sys: c.ops.sys, state, rootUid, chown: c.chown, events: eventLog("guard", { dir: state.events, owner: rootUid, chown: c.chown }, c.ops.sys), say: c.say, ask: c.ask, yes: c.flags.yes !== undefined, admin };
 }
 
-// Each command here that changes a key runs at the box only, as an admin.
+// Not over SSH: the box's own screen is what the admin checks.
 type Admin = { admin: { name: string; uid: number } };
 async function gate(c: BoxCtx, what: string): Promise<Admin | { out: Outcome }> {
   const { overSsh } = await import("./cmdkit.ts");
@@ -71,7 +69,6 @@ export async function keyReset(c: BoxCtx): Promise<Outcome> {
   return { exit: code, changed: code === 0, did: code === 0 ? "Cleared the approver keys." : "Nothing changed." };
 }
 
-// ---- key rotate at the box ----
 export async function keyRotate(c: BoxCtx): Promise<Outcome> {
   const which = c.args[0] as Which;
   if (!WHICH.includes(which)) return fail(c, "key rotate takes one of runner, source, approver and tailscale.", "usage");
@@ -96,7 +93,7 @@ export async function keyRotate(c: BoxCtx): Promise<Outcome> {
   const live = () => !interrupted && read()?.state === "running";
   c.say(`Rotating the ${which} key (${op.id}). The old key works until the new one is proved. taskbox op cancel ${op.id} ${which === "tailscale" ? "before reconnecting" : "before switching"} stops it.`);
   process.on("SIGINT", () => {
-    // A Tailscale rotation stops at its next look, and puts back the old sign-in, the socket and the box.
+    // A Tailscale rotation stops at its next look, so it can put back the old sign-in and the socket.
     if (which === "tailscale") {
       interrupted = true;
       return;
@@ -167,7 +164,6 @@ async function rotateAtBox(c: BoxCtx, role: AppRole, admin: { name: string; uid:
       phase: o.phase,
       event: o.event,
       open: (url) => void sys.run("/bin/launchctl", asAdmin(["/usr/bin/open", url]), { timeoutMs: 15_000 }),
-      // The new App's page and its code come through connect's listener, in the admin's own session.
       code: (r, appName, st) =>
         new Promise((resolve) => {
           const minutes = Math.max(1, Math.min(60, Math.floor((o.deadline - sys.now()) / 60_000)));
@@ -202,12 +198,11 @@ async function rotateAtBox(c: BoxCtx, role: AppRole, admin: { name: string; uid:
   return exit;
 }
 
-// key add approver, unsigned, at the box: it is the owner's, from a paired controller.
+// Only signed, from a paired controller.
 export async function keyAddHere(c: BoxCtx): Promise<Outcome> {
   return fail(c, "key add approver is signed from a paired controller: there, taskbox key add approver --box NAME. The box then shows the new key at taskbox confirm.", "denied");
 }
 
-// key code OP --state S --code C: the request in the agent spool, answered by the guard.
 export async function keyCode(c: BoxCtx): Promise<Outcome> {
   if (typeof c.opts.state !== "string" || typeof c.opts.code !== "string") return fail(c, "key code takes --state and --code.", "usage");
   return spoolAsk(c, (await import("./keyrotate.ts")).KEY_CODE, { op: c.args[0]!, state: c.opts.state, code: c.opts.code });
@@ -222,16 +217,14 @@ async function spoolAsk(c: BoxCtx, kind: string, body: Record<string, unknown>):
   return r.outcome.ok ? { exit: EXIT.ok, changed: true, result: { request: r.id } } : { exit: EXIT.failed, error: err(r.outcome.code ?? "failed", r.outcome.said) };
 }
 
-// key offer approver --key B64: the request in the agent spool, answered by the guard.
 export async function keyOffer(c: BoxCtx): Promise<Outcome> {
   if (typeof c.opts.key !== "string") return fail(c, "key offer approver takes --key, the key's base64.", "usage");
   return spoolAsk(c, (await import("./approverkeys.ts")).OFFER_KIND, { key: c.opts.key });
 }
 
-// ---- key list ----
 export type KeyRow = { key: Which; fingerprint?: string; app?: number; slug?: string; ageDays?: number; pinned?: number; rotation?: string; note?: string; offered?: string };
 
-// The fingerprint GitHub shows for an App key: SHA-256 of its public half, in base64.
+// As GitHub shows it: SHA-256 of the public half, in base64.
 export function appKeyFingerprint(pem: string): string | undefined {
   try {
     const der = createPublicKey(pem).export({ type: "spki", format: "der" });
@@ -284,7 +277,7 @@ export async function keyRows(c: Pick<BoxCtx, "p" | "deps" | "ops" | "uid">): Pr
   const { readOffer } = await import("./approverkeys.ts");
   const { fingerprint } = await import("./approver.ts");
   const offer = readOffer(state, rootUid, now);
-  // A controller's offer, for a paired controller to approve: its base64 is public, as any key's.
+  // The offer's base64 is public, as any public key's.
   if (offer) rows.push({ key: "approver", fingerprint: fingerprint(offer.key), offered: offer.key.split(" ")[1]!, note: "offered by a controller and waiting: a paired controller approves it with taskbox key add approver" });
   const tn = readTailnetPin(tailnetPinPath(state.dir), rootUid);
   rows.push({ key: "tailscale", ...(tn ? { note: `pinned to its tailnet` } : { note: "its tailnet isn't pinned: at the box, taskbox update pins it" }), ...(rotation("tailscale") ? { rotation: rotation("tailscale")! } : {}) });
@@ -307,7 +300,6 @@ export async function keyList(c: BoxCtx): Promise<Outcome> {
   const rows = await keyRows(c);
   for (const l of keyLines(rows)) c.say(l);
   const { loadConfig } = await import("./config.ts");
-  // The org, so the controller's own listener can make a rotation's new App there.
   return { exit: EXIT.ok, result: { keys: rows, org: loadConfig(c.p.app, c.p.boxSettings).org } };
 }
 

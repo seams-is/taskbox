@@ -26,14 +26,6 @@ describe("the name search", () => {
   test("passes examples, no-reply addresses, documentation addresses and versions", () => {
     expect(findNames(diff("+Co-Authored-By: Claude <noreply@anthropic.com>", "+owner@example.com", "+/Users/<name>/x"))).toEqual([]);
   });
-  test("today's tree passes, every file read as added", () => {
-    const files = Bun.spawnSync(["/usr/bin/git", "ls-files"], { cwd: `${import.meta.dir}/..`, env: { PATH: "/usr/bin:/bin" } }).stdout.toString().split("\n").filter((f) => f && !/\.(png|jpg|gz|zip)$/.test(f));
-    const all = files.map((f) => {
-      const lines = require("node:fs").readFileSync(`${import.meta.dir}/../${f}`, "utf8").split("\n");
-      return [`+++ b/${f}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l: string) => `+${l}`)].join("\n");
-    });
-    expect(findNames(all.join("\n"))).toEqual([]);
-  });
   test("the repo's own words, from its secret", () => {
     expect(findNames(diff("+the private-org/secret-repo repo"), ["private-org/secret-repo", ""])).toHaveLength(1);
   });

@@ -1,7 +1,5 @@
-// The guard's hourly look at a signer change that waits (release/signers.ts): the revoke list and a
-// revoke published on the release that carries it, verified against the pin as nobody, cancel it,
-// and a read that fails keeps the add waiting; a removal is raised
-// for confirm at the box, and an admin's yes there (confirm writes signers-yes.json) lets it apply.
+// The guard's hourly look at a waiting signer change (release/signers.ts): a revoke verified against the pin as nobody cancels it; a failed read keeps the add waiting.
+// A removal is raised for confirm at the box.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Moment, raise, updatePending } from "../core/pending.ts";
@@ -32,8 +30,7 @@ const read = (d: WatchDeps): SignerState | undefined => {
 };
 const save = (d: WatchDeps, s: SignerState) => writeOwnedText(signerFiles(d.state).state, `${JSON.stringify(s)}\n`, { mode: 0o644, owner: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) });
 
-// An admin's answer from confirm, applied by the guard: a yes lets that change's removals apply; a no
-// drops that change, and it is never taken again, so another change waiting beside it goes on.
+// An admin's answer from confirm: a yes lets that change's removals apply; a no drops it for good, and another waiting change goes on.
 export function takeSignerYes(d: WatchDeps): string | undefined {
   const f = signerFiles(d.state);
   const y = readOwnedJson(f.yes, { owner: d.rootUid, max: 1024 }, (v) => (v && typeof v === "object" && typeof (v as { sha?: unknown }).sha === "string" && ((v as { yes?: unknown }).yes === undefined || typeof (v as { yes?: unknown }).yes === "boolean") ? (v as { sha: string; yes?: boolean }) : "out of shape"));
@@ -53,7 +50,6 @@ export function takeSignerYes(d: WatchDeps): string | undefined {
   return "an admin confirmed the release signers' removal at the box";
 }
 
-// Each waiting removal raised for confirm, again each hour while it waits (each lapses after 24 hours).
 export async function raiseRemoval(d: WatchDeps): Promise<void> {
   const s = read(d);
   const list = (s ? waitingOf(s) : []).filter((p) => p.removes.length && !p.removesDone && p.confirmed === undefined);
@@ -69,10 +65,8 @@ export async function raiseRemoval(d: WatchDeps): Promise<void> {
   });
 }
 
-// Each release that carries a waiting add, read hourly: its signed statement, its revoke list (named
-// in that statement), and a revoke signed on its own if one is published, each verified against the
-// pin as nobody. Anything that can't be read fails closed: the problem is kept for status, and no
-// add applies until a later read finds no revoke (release/signers.ts settle).
+// Each release with a waiting add is read hourly and verified against the pin as nobody.
+// Anything unreadable fails closed: no add applies until a later read finds no revoke (signers.ts settle).
 export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
   const s = read(d);
   const waits = s ? waitingOf(s).filter((p) => p.version && !p.addsDone && p.confirmed === undefined) : [];
@@ -87,7 +81,6 @@ export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
   let problem: string | undefined;
   let cur = s;
   for (const p of waits) {
-    // An earlier read this pass may have dropped it.
     if (!waitingOf(cur).some((x) => x.sha === p.sha)) continue;
     const tag = tagOf(p.version!);
     const fail = (why: string) => {
@@ -113,7 +106,6 @@ export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
       fail(list);
       continue;
     }
-    // A revoke signed on its own, uploaded after the release: none is the usual case.
     let one: { text: Uint8Array; sig: Uint8Array } | undefined;
     try {
       one = { text: await rel.asset(REVOKE, 4096), sig: await rel.asset(`${REVOKE}.sig`, 16_384) };
@@ -142,7 +134,6 @@ export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
     cur = t.state;
     if (t.said) said.push(t.said);
   }
-  // takeList clears a kept problem on a good read; one that failed this pass stays.
   if (problem !== undefined) cur = listProblem(cur, problem);
   else {
     const { revokeProblem: _, ...clean } = cur;

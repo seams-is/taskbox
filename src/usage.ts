@@ -1,32 +1,18 @@
-// What a job used (v2.5.0): the guest's memory in use and its CPUs' busy share, sampled during the
-// job, so VMs can later be sized per label and more run at once. (The job line keeps the box's
-// highest memory pressure beside it, as before.)
-// Every sample goes through the VM engine (vm.ts), with a time limit; a failed sample is skipped and
-// never fails a job. The job line keeps the peak and the 90th percentile; taskbox job list shows them,
-// and taskbox job timings shows each label's median and 90th percentile across its jobs.
-//
-// v3 adds, each the guest's own word and labelled so: a peak kept each second by a small sampler in
-// the guest, so a spike between two samples is caught; the disk's reads and writes; network bytes;
-// swap in and out; and Linux's steal, kept apart from CPU busy. The box's own numbers (the VM
-// process's footprint, the VM folder, the box's swap, the GPU) are in `box`, from the measure hook
-// (hooks/measure.ts). CPU is still read over the one second each sample watches.
+// What a job used: the guest's memory in use and its CPUs' busy share, sampled during the job through the VM engine (vm.ts) with a time limit; a failed sample is skipped and never fails a job.
+// Beside them are the guest's own extras, each labelled as its word: a peak kept each second by a small sampler in the guest, disk reads and writes, network bytes, swap, and Linux's steal, kept apart from CPU busy.
+// The box's own numbers (the VM process's footprint, the VM folder, the box's swap, the GPU) are in `box`, from the measure hook (hooks/measure.ts). CPU is read over the one second each sample watches.
 
 import { bySize } from "./config.ts";
 
-// One sample, as the guest reports it.
 export interface UsageSample {
   memUsedMB: number; // in use: macOS anonymous less purgeable, wired and compressed pages; Linux MemTotal less MemAvailable
   memTotalMB: number;
-  cpuBusy: number; // CPUs busy over one second, such as 3.2 of 4
+  cpuBusy: number;
   cpus: number;
-  // The guest's own count of out-of-memory kills so far: dmesg's lines on Linux, the JetsamEvent
-  // reports on macOS. The guest's word only; it can make the box suggest a bigger size, nothing more.
+  // The guest's word only; it can make the box suggest a bigger size, nothing more.
   oom?: number;
-  // v3. The most memory in use the guest's sampler saw, each second, since the last sample.
   spikeMB?: number;
-  // Linux: CPUs the host gave other VMs over the second, kept apart from cpuBusy.
   steal?: number;
-  // Counters since the guest started, in MB. A job's share is its last sample's less its first's.
   diskReadMB?: number;
   diskWrittenMB?: number;
   netInMB?: number;
@@ -42,10 +28,7 @@ export const MAX_SAMPLES = 5_000;
 // Each probe's output is cut at OUTPUT_MAX bytes, so a guest can't fill the loop's memory.
 export const OUTPUT_MAX = 65_536;
 
-// The guest's sampler: a loop that keeps, each second, the most memory in use it has seen in
-// SPIKE_FILE. Each probe starts it when it isn't running, reads the file and empties it, so each
-// sample carries the peak since the one before. It runs as the guest's user, beside the job, so it
-// is the guest's word like the rest.
+// The guest's sampler keeps the peak memory each second in SPIKE_FILE. It runs as the guest's user, so it is the guest's word like the rest.
 export const SPIKE_FILE = "/tmp/taskbox-peak";
 const spike = (perSecond: string) => `if ! { [ -s ${SPIKE_FILE}.pid ] && kill -0 "$(cat ${SPIKE_FILE}.pid)" 2>/dev/null; }; then
 cat > ${SPIKE_FILE}.sh <<'TASKBOX_PEAK'
@@ -63,11 +46,7 @@ echo "spike $(cat ${SPIKE_FILE} 2>/dev/null)"; : > ${SPIKE_FILE}`;
 export const MAC_SPIKE = `vm_stat | awk -v p=$(pagesize) '/^Anonymous pages/{a=$3} /^Pages purgeable/{g=$3} /^Pages wired down/{w=$4} /^Pages occupied by compressor/{c=$5} END{print int((a-g+w+c)*p/1048576)}'`;
 export const LINUX_SPIKE = `awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{print int((t-a)/1024)}' /proc/meminfo`;
 
-// macOS: the memory and page size, the page counts (swap in and out among them), top's CPU line over
-// one second, the sampler's peak, the network interfaces' bytes and the disks' bytes read and written.
 export const MACOS_USAGE = ["/bin/sh", "-c", `{ echo "total $(sysctl -n hw.memsize)"; echo "ncpu $(sysctl -n hw.ncpu)"; echo "page $(pagesize)"; vm_stat; top -l 2 -n 0 -s 1 | grep "CPU usage" | tail -1; echo "oom $(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -c JetsamEvent)"; ${spike(MAC_SPIKE)}; echo "-- netstat"; netstat -ib; echo "-- ioreg"; ioreg -c IOBlockStorageDriver -r -w 0 -k Statistics | grep '"Statistics"'; } | head -c ${OUTPUT_MAX}`];
-// Linux: the two memory lines, the CPUs, /proc/stat's CPU line a second apart, swap in and out, the
-// sampler's peak, then the network's and the disks' counters.
 export const LINUX_USAGE = ["/bin/sh", "-c", `{ grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; echo "ncpu $(grep -c ^processor /proc/cpuinfo)"; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo "oom $(dmesg 2>/dev/null | grep -ci 'out of memory')"; grep -E '^(pswpin|pswpout) ' /proc/vmstat; echo "pagesz $(getconf PAGESIZE)"; ${spike(LINUX_SPIKE)}; echo "-- netdev"; cat /proc/net/dev; echo "-- diskstats"; cat /proc/diskstats; } | head -c ${OUTPUT_MAX}`];
 
 const MB = 1024 * 1024;
@@ -79,7 +58,6 @@ type Extra = Partial<Pick<UsageSample, "spikeMB" | "steal" | (typeof COUNTERS)[n
 const ok = (v: UsageSample): UsageSample | undefined => {
   if (!([v.memUsedMB, v.memTotalMB, v.cpuBusy, v.cpus].every((x) => Number.isFinite(x) && x >= 0) && v.memTotalMB > 0 && v.cpus > 0 && v.memUsedMB <= v.memTotalMB * 1.05 && v.cpuBusy <= v.cpus * 1.05)) return undefined;
   const extra: Extra = {};
-  // The guest's extras: each one out of shape is left out, never the sample.
   if (v.spikeMB !== undefined && Number.isFinite(v.spikeMB) && v.spikeMB >= 0 && v.spikeMB <= v.memTotalMB * 1.05) extra.spikeMB = Math.round(v.spikeMB);
   if (v.steal !== undefined && Number.isFinite(v.steal) && v.steal >= 0 && v.steal <= v.cpus * 1.05) extra.steal = Math.round(Math.min(v.steal, v.cpus) * 10) / 10;
   for (const k of COUNTERS) {
@@ -90,7 +68,6 @@ const ok = (v: UsageSample): UsageSample | undefined => {
 };
 const oomOf = (out: string) => num(/^oom (\d{1,7})$/m.exec(out)?.[1]);
 const spikeOf = (out: string) => num(/^spike (\d{1,9})$/m.exec(out)?.[1]);
-// The lines after "-- name", up to the next such line.
 const section = (out: string, name: string) => {
   const at = out.indexOf(`\n-- ${name}\n`);
   if (at < 0) return undefined;
@@ -100,19 +77,16 @@ const section = (out: string, name: string) => {
 };
 const sum = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) : NaN);
 
-// netstat -ib: each interface's own row (its Network is <Link#n>), en interfaces only. The Address
-// column is empty on some, so the counts are read from the end of the row.
+// The Address column is empty on some, so the counts are read from the end of the row.
 export function macNet(text: string | undefined): { inMB: number; outMB: number } | undefined {
   if (text === undefined) return undefined;
   const rows = text.split("\n").map((l) => l.trim().split(/\s+/)).filter((t) => /^en\d+\*?$/.test(t[0] ?? "") && /^<Link#\d+>$/.test(t[2] ?? "") && t.length >= 10);
   if (!rows.length) return undefined;
-  // From the end: Ibytes Opkts Oerrs Obytes Coll.
   const ins = rows.map((t) => num(t[t.length - 5]));
   const outs = rows.map((t) => num(t[t.length - 2]));
   return { inMB: sum(ins) / MB, outMB: sum(outs) / MB };
 }
 
-// ioreg's block storage drivers: each one's bytes read and written since the guest started.
 export function macDisk(text: string | undefined): { readMB: number; writtenMB: number } | undefined {
   if (text === undefined) return undefined;
   const lines = text.split("\n").filter((l) => l.includes('"Statistics"'));
@@ -121,7 +95,6 @@ export function macDisk(text: string | undefined): { readMB: number; writtenMB: 
   return { readMB: of("Read") / MB, writtenMB: of("Write") / MB };
 }
 
-// /proc/net/dev: each interface's bytes received and sent, the loopback left out.
 export function linuxNet(text: string | undefined): { inMB: number; outMB: number } | undefined {
   if (text === undefined) return undefined;
   const rows = [...text.matchAll(/^\s*([^:\s]+):\s*(\d+)(?:\s+\d+){7}\s+(\d+)/gm)].filter((m) => m[1] !== "lo");
@@ -129,8 +102,7 @@ export function linuxNet(text: string | undefined): { inMB: number; outMB: numbe
   return { inMB: sum(rows.map((m) => num(m[2]))) / MB, outMB: sum(rows.map((m) => num(m[3]))) / MB };
 }
 
-// /proc/diskstats: sectors read and written, of whole disks only, so a partition isn't counted twice
-// and loop, device-mapper and RAM disks are left out. A sector is 512 bytes here, whatever the disk's.
+// Whole disks only, so a partition isn't counted twice. A sector is 512 bytes here, whatever the disk's.
 export const WHOLE_DISK = /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+|mmcblk\d+)$/;
 export function linuxDisk(text: string | undefined): { readMB: number; writtenMB: number } | undefined {
   if (text === undefined) return undefined;
@@ -144,8 +116,6 @@ export function parseMacUsage(out: string): UsageSample | undefined {
   const cpus = num(/^ncpu (\d+)$/m.exec(out)?.[1]);
   const page = num(/^page (\d+)$/m.exec(out)?.[1]);
   const pages = (name: string) => num(new RegExp(`^${name}:\\s+(\\d+)\\.?$`, "m").exec(out)?.[1]);
-  // Activity Monitor's figure: anonymous memory less what may be purged, wired and compressed. File
-  // cache the system would give back isn't counted.
   const used = (pages("Anonymous pages") - pages("Pages purgeable") + pages("Pages wired down") + pages("Pages occupied by compressor")) * page;
   const idle = num(/CPU usage:.*?([\d.]+)% idle/.exec(out)?.[1]);
   const net = macNet(section(out, "netstat"));
@@ -159,8 +129,7 @@ export function parseLinuxUsage(out: string): UsageSample | undefined {
   // No nested quantifier: the guest writes this text, so it must not backtrack.
   const stats = [...out.matchAll(/^cpu[ \t]+(\d+(?:[ \t]+\d+)*)[ \t]*$/gm)].map((m) => m[1]!.split(/[ \t]+/).map(Number));
   if (stats.length !== 2) return undefined;
-  // user nice system idle iowait irq softirq: idle is idle and iowait. Steal, time the host gave other
-  // VMs, is left out of both, so a busy box doesn't make a job look busier. It is kept on its own.
+  // Steal is left out of idle and busy, so a busy box doesn't make a job look busier. It is kept on its own.
   const totals = stats.map((v) => v.slice(0, 7).reduce((a, b) => a + b, 0));
   const idles = stats.map((v) => v[3]! + (v[4] ?? 0));
   const steals = stats.map((v) => v[7] ?? NaN);
@@ -175,20 +144,18 @@ export function parseLinuxUsage(out: string): UsageSample | undefined {
   return ok({ memUsedMB: (kb("MemTotal") - kb("MemAvailable")) / 1024, memTotalMB: kb("MemTotal") / 1024, cpuBusy: busy, cpus, oom: oomOf(out), spikeMB: spikeOf(out), steal, swapInMB: swapped("pswpin"), swapOutMB: swapped("pswpout"), ...(net ? { netInMB: net.inMB, netOutMB: net.outMB } : {}), ...(disk ? { diskReadMB: disk.readMB, diskWrittenMB: disk.writtenMB } : {}) });
 }
 
-// The box's own numbers for one job (hooks/measure.ts), apart from the guest's.
 export interface BoxUsage {
-  footprintPeakMB?: number; // the VM's processes' phys_footprint, summed, at its highest
+  footprintPeakMB?: number;
   footprintP90MB?: number;
   footprintSamples?: number;
-  folderStartMB?: number; // the VM folder's size on disk when the job started
-  folderEndMB?: number; // and at its last look before the VM went
-  swapBeforeMB?: number; // the box's vm.swapusage used, when the job started and after it
+  folderStartMB?: number;
+  folderEndMB?: number;
+  swapBeforeMB?: number;
   swapAfterMB?: number;
-  gpuBusy?: number; // the box's GPU, busy share in percent over the job, box-wide
+  gpuBusy?: number;
   gpuSamples?: number;
 }
 
-// The job line's record: the peak and the 90th percentile of each, and how many samples back them.
 export interface JobUsage {
   samples: number;
   memPeakMB: number;
@@ -197,8 +164,7 @@ export interface JobUsage {
   cpuPeak: number;
   cpuP90: number;
   cpus: number;
-  oom?: number; // out-of-memory kills the guest counted while the job ran; absent for none
-  // v3, the guest's: its sampler's peak, steal, and what the job read, wrote, sent and swapped.
+  oom?: number;
   memSpikeMB?: number;
   stealPeak?: number;
   stealP90?: number;
@@ -216,8 +182,6 @@ export const p90 = (xs: number[]) => {
   return v[Math.min(v.length - 1, Math.ceil(0.9 * v.length) - 1)]!;
 };
 
-// A counter's rise over the job: the last sample's less the first's, when two samples have it and it
-// didn't go back (a guest that restarted).
 function rise(samples: UsageSample[], k: (typeof COUNTERS)[number]): number | undefined {
   const xs = samples.flatMap((s) => (s[k] === undefined ? [] : [s[k]!]));
   if (xs.length < 2) return undefined;
@@ -255,7 +219,6 @@ export function summarise(samples: UsageSample[]): JobUsage | undefined {
   };
 }
 
-// The most memory a job was seen to use: the 30 s samples' peak, or the guest sampler's when higher.
 export const peakOf = (u: JobUsage) => Math.max(u.memPeakMB, u.memSpikeMB ?? 0);
 
 const n = (v: unknown, max: number) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
@@ -293,12 +256,10 @@ export function validUsage(v: unknown): v is JobUsage {
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 const cpu = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1));
 
-// taskbox job list: one line for what the job used.
 export function usageLine(u: JobUsage): string {
   return `Used: memory ${gb(u.memPeakMB)} at peak, 90% of the time under ${gb(u.memP90MB)}, of ${gb(u.memTotalMB)}; CPUs ${cpu(u.cpuPeak)} at peak, 90% under ${cpu(u.cpuP90)}, of ${u.cpus}. ${u.samples} ${u.samples === 1 ? "sample" : "samples"}.`;
 }
 
-// taskbox job show: that line, then the guest's other numbers and the box's own, each labelled.
 export function usageLines(u: JobUsage): string[] {
   const out = [usageLine(u)];
   const g: string[] = [];
@@ -318,18 +279,14 @@ export function usageLines(u: JobUsage): string[] {
   return out;
 }
 
-// taskbox job timings: each label's jobs with a record, newest first, at most `last` of them: the median
-// and 90th percentile of each job's peak memory and peak CPU.
 export interface LabelUsage {
-  label: string; // the runner's first label, with the job's class when it has one
+  label: string;
   jobs: number;
   memPeak: { median: number; p90: number };
   cpuPeak: { median: number; p90: number };
   memTotalMB: number;
   cpus: number;
 }
-// Grouped by the first label, the class and the VM's size, so merge jobs and a change of size each
-// get their own line.
 export function labelUsage(jobs: { labels?: string[]; className?: string; usage?: JobUsage }[], last = 50): LabelUsage[] {
   const by = new Map<string, { label: string; us: JobUsage[] }>();
   for (const j of jobs) {
@@ -368,14 +325,8 @@ export function labelUsageLines(all: LabelUsage[]): string[] {
   return all.map((l) => `  ${l.label}: ${l.jobs} ${l.jobs === 1 ? "job" : "jobs"}. Peak memory median ${gb(l.memPeak.median)}, 90% under ${gb(l.memPeak.p90)}, of ${gb(l.memTotalMB)}. Peak CPUs median ${cpu(l.cpuPeak.median)}, 90% under ${cpu(l.cpuPeak.p90)}, of ${l.cpus}.`);
 }
 
-// Size suggestions, for taskbox size list. Each job by its name and its VM's first label, over its
-// last 20 runs with a record, once it has 10. Jobs come newest first, as labelUsage takes them.
-// - A smaller size suits when 90% of the runs' peak memory is at most 60% of it, and the median peak
-//   CPUs at most its CPUs. Peak memory is the guest sampler's peak each second when the job has one,
-//   else the 30 s samples', which miss short spikes. The guest's page cache isn't counted.
-// - A bigger size is needed when 90% of the peaks pass 85% of its own, or a run saw memory pressure
-//   high, or the guest said it ran out of memory.
-// - A size is off when most of its runs fit the next size down, or a fifth pass 85%.
+// Size suggestions for taskbox size list, over a job's last 20 runs with a record, once it has 10. Peak memory is the
+// guest sampler's when the job has one, else the 30 s samples', which miss short spikes. The guest's page cache isn't counted.
 export const SUGGEST_RUNS = 20;
 export const SUITS_SHARE = 0.6;
 export const OVER_SHARE = 0.85;
@@ -403,10 +354,10 @@ export interface JobAdvice {
   runs: number;
   memP90MB: number;
   cpuMedian: number;
-  size: string; // the size it ran in
+  size: string;
   verdict: "smaller" | "bigger";
-  to?: SizeShape; // absent: no bigger size
-  why?: string[]; // for bigger: memory, pressure, oom
+  to?: SizeShape;
+  why?: string[];
 }
 export interface SizeAdvice {
   kind: "macos" | "linux";
@@ -416,9 +367,7 @@ export interface SizeAdvice {
   fitDown: number;
   over: number;
 }
-// The size rule for one job's peak memory and CPUs, against the size it ran in: past 85% of that
-// size's memory, the next one up; else the smallest below it the job fits within 60% of, CPUs
-// included; else keep. The size suggestions and the simulator's replays both use it.
+// Past 85% of the size's memory, the next one up; else the smallest below it the job fits within 60% of, CPUs included.
 export function sizeFor(sizes: readonly SizeShape[], at: SizeShape, memMB: number, cpus: number): { verdict: "bigger" | "smaller" | "keep"; to?: SizeShape } {
   const all = ordered(sizes.filter((z) => z.kind === at.kind));
   const i = all.findIndex((z) => z.name === at.name);
@@ -432,8 +381,6 @@ export function sizeFor(sizes: readonly SizeShape[], at: SizeShape, memMB: numbe
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(0.5 * xs.length) - 1)]!;
 const ordered = (sizes: SizeShape[]) => [...sizes].sort(bySize);
 
-// The size a run had: the one its first label is, else the one with its CPUs and memory. A line from
-// before sizes, with neither, ran in the default.
 function sizeOfRun(r: UsageRun, sizes: SizeShape[]): SizeShape | undefined {
   const mine = sizes.filter((z) => z.kind === (r.vmKind ?? "macos"));
   const first = r.labels?.[0]?.toLowerCase();
@@ -442,7 +389,6 @@ function sizeOfRun(r: UsageRun, sizes: SizeShape[]): SizeShape | undefined {
 
 export function jobUsage(runs: UsageRun[], sizes: SizeShape[], last = SUGGEST_RUNS, min = SUGGEST_MIN): { jobs: JobAdvice[]; sizes: SizeAdvice[] } {
   const groups = new Map<string, { job: string; label: string; size: SizeShape; rs: UsageRun[] }>();
-  // Each size's own advice reads its newest SIZE_RUNS runs, across its jobs.
   const perSize = new Map<string, { size: SizeShape; us: JobUsage[] }>();
   for (const r of runs) {
     const label = r.labels?.[0];

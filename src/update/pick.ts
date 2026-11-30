@@ -1,21 +1,13 @@
-// Which release an update takes, from the public repo's list, pure. Everything in
-// the list is untrusted until the statement it names is verified: this only chooses which one to
-// download and check.
-// - stable sees stable releases only; beta sees every release, in semver order (rule 11);
-// - --to takes exactly that version, which must be listed, on the box's channel, and newer (or the
-//   same with --repair). It passes over bad marks and the hold after a rollback;
-// - otherwise the newest on the channel, newer than the installed one, not marked bad, and past the
-//   hold after a rollback. Auto-update also waits delayHours after a release is published.
+// Which release an update takes, pure. The list is untrusted until the statement it names is verified:
+// this only chooses which to download and check. --to passes over bad marks and the hold after a rollback.
 import { bare, channelOf, type Channel, compareVersions, onChannel, parseVersion, tagOf } from "../release.ts";
 import { isBad, type Marks } from "./records.ts";
 
 export interface Listed {
   version: string;
-  publishedAt: number; // ms since 1970
+  publishedAt: number;
 }
 
-// The list GitHub's API gives (releases?per_page=100), as far as it can be read: published releases
-// whose tag is a version and whose prerelease flag agrees with it. Anything else is passed over.
 export function listedReleases(v: unknown): Listed[] {
   if (!Array.isArray(v)) return [];
   const out: Listed[] = [];

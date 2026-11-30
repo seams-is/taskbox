@@ -1,16 +1,14 @@
-// The workspace commands at the box (src/cmd/workspace.ts holds their names and flags). Readers read
-// root's workspaces.json, which every account may read. The agent's steps are unsigned requests in
-// the agent spool (core/asker.ts), and the owner's arrive signed, through the cli's --signed hook;
-// the guard's handlers (handlers/workspace.ts) apply both. Nothing here writes root's state.
+// Nothing here writes root's state: the agent's steps are unsigned requests in the agent spool, and
+// signed ones arrive through the cli's --signed hook. The guard's handlers apply both.
 import type { BoxCtx, ErrorBody, Outcome } from "../command.ts";
 import { duration, EXIT } from "../command.ts";
+import { dirname } from "node:path";
 import { loadConfig } from "../config.ts";
 import { ask, askDeps, nonceOf } from "../core/asker.ts";
 import { onInterrupt, type Interrupt } from "../opcmd.ts";
 import { CLAIMS_SUBJECT, type ClaimAction, claimFor, nextProof, proofWord, signRequest } from "./claim.ts";
-import { boxHold } from "./flows.ts";
-import { agentOf, type Do, doFor, find, isFinal, type Workspace, type WsState } from "./model.ts";
-import { ruleLines } from "./standing.ts";
+import { agentOf, type Do, doFor, find, isFinal, screenOpen, type Workspace, type WsState } from "./model.ts";
+import { keysDir, readKey } from "./screenkey.ts";
 import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
 import { expiry, listLines, problem, stateOf, statusLines, workspaceJson } from "./show.ts";
@@ -32,7 +30,6 @@ function failed(c: BoxCtx, line: string, code: ErrorBody["code"] = "failed", who
   return { exit: code === "usage" ? EXIT.usage : code === "expired" || code === "denied" ? EXIT.denied : EXIT.failed, error: err(code, line, who) };
 }
 
-// One unsigned request to the guard through the agent spool, and its outcome said.
 async function send(c: BoxCtx, kind: string, body: Record<string, unknown>): Promise<{ ok: true; id: string; said: string } | { ok: false; out: Outcome }> {
   const d = { ...askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid), waiting: () => c.say("Waiting for the box's guard, which takes requests in turn.") };
   const r = await ask(d, kind, body);
@@ -42,7 +39,6 @@ async function send(c: BoxCtx, kind: string, body: Record<string, unknown>): Pro
   return { ok: true, id: r.id, said: r.outcome.said };
 }
 
-// The agent's duties, as request prints them.
 export function duties(name: string, progressMinutes: number): string[] {
   return [
     `Report with taskbox workspace progress ${name} "<words>" at least every ${progressMinutes} minutes.`,
@@ -52,19 +48,8 @@ export function duties(name: string, progressMinutes: number): string[] {
   ];
 }
 
-// The claim key's store when an agent asks at the box itself: its own account's home. From the
-// controller, the controller keeps the key and sends --claim and --proof.
 export const HERE = "here";
 const homeOf = (c: BoxCtx) => (typeof c.env.HOME === "string" && c.env.HOME.startsWith("/") ? c.env.HOME : undefined);
-function claimHere(c: BoxCtx, agent: string): string | undefined {
-  const home = homeOf(c);
-  if (!home) return undefined;
-  try {
-    return claimFor(home, HERE, agent).pub;
-  } catch {
-    return undefined;
-  }
-}
 function proofHere(c: BoxCtx, action: ClaimAction, id: string): string | undefined {
   if (typeof c.opts.proof === "string") return c.opts.proof;
   const home = homeOf(c);
@@ -77,9 +62,7 @@ function proofHere(c: BoxCtx, action: ClaimAction, id: string): string | undefin
   }
 }
 
-// The request's claim key and its proof over the box's claims nonce: the controller's, sent with
-// --claim and --proof, else this account's own kept at the box. With neither it is refused: every
-// workspace is bound to a key its asker holds.
+// With neither it is refused: every workspace is bound to a key its asker holds.
 async function claimAndProof(c: BoxCtx, agent: string, size: string): Promise<{ claim: string; proof: string } | { why: string }> {
   if (typeof c.opts.claim === "string" || typeof c.opts.proof === "string") {
     return typeof c.opts.claim === "string" && typeof c.opts.proof === "string" ? { claim: c.opts.claim, proof: c.opts.proof } : { why: "--claim and --proof go together." };
@@ -98,7 +81,6 @@ async function claimAndProof(c: BoxCtx, agent: string, size: string): Promise<{ 
 }
 
 export async function requestRun(c: BoxCtx): Promise<Outcome> {
-  // The owner's own Whole comes signed, through the --signed hook: unsigned there is nobody to sign.
   if (typeof c.opts.as !== "string") return failed(c, "The owner's own Whole is signed with Touch ID: run taskbox workspace request --size whole --why TEXT from the controller.", "denied");
   const agent = c.opts.as;
   const size = (c.opts.size as string | undefined) ?? "light";
@@ -107,7 +89,7 @@ export async function requestRun(c: BoxCtx): Promise<Outcome> {
   for (let i = 0; i < 2; i++) {
     const cp = await claimAndProof(c, agent, size);
     if ("why" in cp) return failed(c, cp.why, "denied");
-    r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp });
+    r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp, ...(c.opts.screen === true ? { screen: true } : {}) });
     if (r.ok || typeof c.opts.proof === "string" || (r.out as { error?: ErrorBody }).error?.code !== "stale-state") break;
   }
   if (!r) return failed(c, "The request wasn't sent.");
@@ -139,9 +121,7 @@ export async function listRun(c: BoxCtx): Promise<Outcome> {
   const s = stateOf(first.r);
   const rules = rulesFor(c);
   const list = s ? s.workspaces.filter((w) => (state ? w.state === state : true)) : [];
-  // hold and requestWaiting: what the controller's notifier mirrors to the hold lease (hold.ts BoxView).
-  const h = boxHold(s);
-  return { exit: EXIT.ok, result: { workspaces: s ? list.map((w) => workspaceJson(s, w, c.ops.sys.now(), rules)) : [], hold: h.hold ? { since: new Date(h.hold.since).toISOString(), why: h.hold.why } : null, requestWaiting: h.requestWaiting } };
+  return { exit: EXIT.ok, result: { workspaces: s ? list.map((w) => workspaceJson(s, w, c.ops.sys.now(), rules)) : [] } };
 }
 
 export async function statusRun(c: BoxCtx): Promise<Outcome> {
@@ -166,8 +146,7 @@ export async function statusRun(c: BoxCtx): Promise<Outcome> {
   return { exit: EXIT.ok, result: { workspace: workspaceJson(d.s, d.w, c.ops.sys.now(), rulesFor(c)) } };
 }
 
-// wait: one line per change of state, until the state asked for. 0 reached, 3 at --timeout, 4
-// denied or expired, 1 once it ended, was withdrawn or failed, 130 at Ctrl-C (it carries on).
+// Exits 0 reached, 3 at --timeout, 4 denied or expired, 1 ended, withdrawn or failed, 130 at Ctrl-C.
 export async function waitRun(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Promise<Outcome> {
   const id = c.args[0]!;
   const want = (c.opts.for as string | undefined) ?? "ready";
@@ -210,7 +189,6 @@ export async function waitRun(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Pro
   }
 }
 
-// The words wait prints for a state, such as "approved as light (you asked for heavy)".
 function lineFor(w: Workspace): string {
   if (w.state === "approved" && w.size !== w.asked) return `approved as ${w.size} (you asked for ${w.asked})`;
   if (w.state === "denied") return `denied (unsigned)${w.reason ? `: ${w.reason}` : ""}`;
@@ -220,8 +198,7 @@ function lineFor(w: Workspace): string {
   return w.state;
 }
 
-// progress: the agent's words, and the box's answer in result.do. Exit 0 in every case: over SSH an
-// exit code can't be trusted, so the agent reads result.do.
+// Exit 0 in every case: over SSH an exit code can't be trusted, so the agent reads result.do.
 export async function progressRun(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const text = c.args[1]!;
@@ -237,7 +214,6 @@ export async function progressRun(c: BoxCtx): Promise<Outcome> {
   return { exit: EXIT.ok, changed: r.ok, result: { do: d, id, state: w?.state ?? null } };
 }
 
-// end: the agent's own, unsigned. The owner's comes signed, through the --signed hook.
 export async function endRun(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const proof = proofHere(c, "end", id);
@@ -247,7 +223,6 @@ export async function endRun(c: BoxCtx): Promise<Outcome> {
   return { exit: EXIT.ok, changed: true, result: { id } };
 }
 
-// deny: unsigned, since a denial gives nobody anything.
 export async function denyRun(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const r = await send(c, "workspace-deny", { name: id, reason: typeof c.opts.reason === "string" ? c.opts.reason : "" });
@@ -256,38 +231,31 @@ export async function denyRun(c: BoxCtx): Promise<Outcome> {
   return { exit: EXIT.ok, changed: true, result: { id } };
 }
 
-// connect at the box: the account to reach while it is ready or saving. The controller opens the
-// shell or runs the command over Tailscale SSH as that account; the account's own gate decides.
 export async function connectRun(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const s = stateOf(read(c));
   const w = s ? find(s, id) : undefined;
   if (!w) return failed(c, `No workspace ${id} on this box.`, "not-found");
   if (w.state !== "ready" && w.state !== "saving") return failed(c, `${id} is ${w.state}: connect works while it is ready or saving.`);
-  // The owner's own Whole: Screen Sharing to its person account, which asks that account's password.
+  // A person's own Whole: Screen Sharing to their account, which asks that account's password.
   if (w.own) {
     if (c.opts.screen !== true) return failed(c, `${id} is the owner's own Whole, in ${w.user}: taskbox workspace connect ${id} --screen opens Screen Sharing to it.`, "usage");
     c.say(`${id} runs in ${w.user}, at the box's screen. From the controller, --screen opens Screen Sharing there; it asks ${w.user}'s password unless the controller's keychain holds it.`);
     return { exit: EXIT.ok, result: { id, account: w.user, state: w.state, size: w.size, screen: true } };
   }
-  if (c.opts.screen === true) return failed(c, `${id} runs in a pool account, which has no screen: taskbox workspace connect ${id} opens a shell.`, "usage");
-  // The gate opens only after a proof by the workspace's claim key.
+  if (c.opts.screen === true && !screenOpen(w)) return failed(c, w.screen === "asked" || w.screen === "granted" ? `${id} has no screen open now: it needs an approver's approve --screen, and to be ready or saving.` : `${id} has no screen: its request didn't ask for one. taskbox workspace connect ${id} opens a shell.`, "denied");
   if (!w.claim) return failed(c, `${id} isn't bound to an agent's claim key, so nobody connects to it this way.`, "denied");
   const proof = proofHere(c, "connect", id);
   if (!proof) return failed(c, `${id} is bound to its agent's claim key, and none is kept here. Connect from where the request was made.`, "denied");
-  const sent = await send(c, "workspace-connect", { name: id, agent: agentOf(id), proof });
+  const sent = await send(c, "workspace-connect", { name: id, agent: agentOf(id), proof, ...(c.opts.screen === true ? { screen: true } : {}) });
   if (!sent.ok) return sent.out;
+  if (c.opts.screen === true) {
+    const key = readKey(keysDir(dirname(c.own.workspaces)), sent.id, c.uid);
+    if (!key) return failed(c, `${id}'s screen password couldn't be read on the box. Connect again.`);
+    c.say(sent.said);
+    return { exit: EXIT.ok, result: { id, account: w.user, state: w.state, size: w.size, screen: true, password: key } };
+  }
   c.say(`${id} runs as ${w.user}. From the controller, taskbox workspace connect ${id} opens a shell there over Tailscale SSH.`);
   return { exit: EXIT.ok, result: { id, account: w.user, state: w.state } };
 }
 
-// rule list: the standing rules root's state holds.
-export async function ruleListRun(c: BoxCtx): Promise<Outcome> {
-  const r = read(c);
-  const p = problem(r);
-  if (p) return failed(c, p);
-  const s = stateOf(r);
-  const now = c.ops.sys.now();
-  for (const l of ruleLines(s, now)) c.say(l);
-  return { exit: EXIT.ok, result: { rules: (s?.rules ?? []).map((x) => ({ id: x.id, agent: x.agent, key: x.key, size: x.size, window: x.window, expires: new Date(x.expiresAt).toISOString(), signed: new Date(x.signedAt).toISOString(), by: x.by, uses: x.uses, live: x.expiresAt > now })) } };
-}

@@ -2,11 +2,14 @@ import { spyOn } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import * as fs from "node:fs";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Check } from "../src/checks.ts";
-import { assetUrl, type BoxNames, type Config, paths } from "../src/config.ts";
+import type { CommandSpec } from "../src/command.ts";
+import type { Handlers } from "../src/core/dispatch.ts";
+import { pathOf, registry } from "../src/registry.ts";
+import { type BoxNames, type Config, paths } from "../src/config.ts";
 import type { InstallDeps } from "../src/install.ts";
 import { gitTreeSha } from "../src/hop.ts";
 import { NAMESPACE as RELEASE_NAMESPACE, type VerifyDeps } from "../src/release.ts";
@@ -44,8 +47,8 @@ export const CFG: Config = {
 };
 
 // The names paths() takes, for the example's accounts. An earlier label prefix when given.
-export function testBox(previousLabelPrefix?: string): BoxNames {
-  return { project: "app", service: "taskbox", agent: "taskbox-agent", ...(previousLabelPrefix ? { previousLabelPrefix } : {}) };
+export function testBox(): BoxNames {
+  return { project: "app", service: "taskbox", agent: "taskbox-agent" };
 }
 
 export function tempRoot(): string {
@@ -99,7 +102,6 @@ const QUIET_ACCOUNTS: [string, RunResult][] = [
   ["/usr/bin/dscl . -read /Groups/com.apple.access_screensharing GroupMembership NestedGroups", out("No such key: GroupMembership\nNestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\n")],
   // No account but the agent has taskbox's shell, and taskbox's own two aren't made yet.
   ["/usr/bin/dscl . -list /Users UserShell", out("root /bin/sh\ntaskbox /bin/zsh\n")],
-  ["/usr/bin/id -u _taskboxnet", { code: 1, stdout: "", stderr: "id: _taskboxnet: no such user\n" }],
   ["/usr/bin/id -u _taskboxgh", { code: 1, stdout: "", stderr: "id: _taskboxgh: no such user\n" }],
 ];
 export function quietAccounts(sys: FakeSys): void {
@@ -122,16 +124,6 @@ export function servicesObey(sys: FakeSys): void {
     if (cmd === "/usr/bin/sudo" && args.slice(0, 4).join(" ") === "-n -u #502 --") return out("");
     return undefined;
   });
-}
-
-// A box with no Tailscale SSH logins yet: what taskbox logins reads (macOS's login records, and
-// the who and ps reads the login lines use) answers empty.
-export function quietLogins(sys: FakeSys): void {
-  sys.fallbacks.push((cmd, args) => {
-    if (cmd === "/usr/bin/last" && args.join(" ") === "--libxo json -y -s") return out('{"last-information": {"last": []}}\n');
-    return undefined;
-  });
-  quietBox(sys);
 }
 
 // A guest that takes every setup step tart exec gives a running VM.
@@ -170,7 +162,7 @@ export function loopDeps(sys: FakeSys, root: string, prestart: () => Promise<Che
 // The settings a test checks: the example's, the same in every copy of taskbox. A box's own
 // taskbox.json has its own test (install.test.ts).
 export function settingsText(): string {
-  return readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8");
+  return readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8");
 }
 
 // A folder holding those settings as taskbox.json, for loadConfig.
@@ -188,7 +180,7 @@ export { unknownCommands } from "./setup.ts";
 export function healthyBox(sys: FakeSys): Dir {
   quietAccounts(sys);
   const dir = new Dir().user("root", { uid: 0, attrs: {} }).user("taskbox", { uid: 502, attrs: { PrimaryGroupID: "20" } });
-  const made = /^(\/Users\/|\/Groups\/)?(taskbox-agent|_taskboxnet|_taskboxgh)$/;
+  const made = /^(\/Users\/|\/Groups\/)?(taskbox-agent|_taskboxgh)$/;
   const mine = (cmd: string, args: string[]) =>
     (["/usr/bin/dscl", "/usr/bin/id", "/usr/sbin/dseditgroup", "/usr/sbin/sysadminctl"].includes(cmd) && args.some((a) => made.test(a))) ||
     (cmd === "/usr/bin/dscl" && args[1] === "-list") ||
@@ -312,7 +304,7 @@ export function copyRepo(dir: string, skip: string[] = []): void {
 // each tool's pin matching a fake archive the fake web serves. The fake tar and ditto unpack each
 // archive by its bytes, so nothing real is unpacked. edit changes versions.json after the pins;
 // extra adds files to the tree; statement changes the statement before it is signed.
-export function stageRelease(sys: FakeSys, cfg: Config = CFG, edit: (v: Record<string, any>) => void = () => {}, extra: (dir: string) => void = () => {}, statement: (s: Record<string, unknown>) => void = () => {}): { tree: string } {
+export function stageRelease(sys: FakeSys, _cfg: Config = CFG, edit: (v: Record<string, any>) => void = () => {}, extra: (dir: string) => void = () => {}, statement: (s: Record<string, unknown>) => void = () => {}): { tree: string } {
   const unpack = new Map<string, (dir: string) => void>();
   const archive = (name: string, into: (dir: string) => void) => {
     const bytes = `fake archive: ${name}`;
@@ -490,3 +482,15 @@ export async function approverPinned(p: { installId: string }): Promise<void> {
   mkdirSync(dirname(p.installId), { recursive: true });
   await updateApprovers(rootStateOf(p).approvers, { rootUid: process.getuid!() }, (a) => trustFirst(a, keyPair().key, 1_800_000_000_000, "screen"));
 }
+
+// A command that lists --signed and a signed handler are named by one string, path.join("."): each
+// such command needs a handler for its action, and each signed handler such a command.
+export function contractProblem(specs: readonly CommandSpec[], h: Handlers): string | undefined {
+  const cmds = specs.filter((s) => (s.flags ?? []).includes("signed")).map((s) => s.path.join("."));
+  for (const a of cmds) if (!h.signed.some((x) => x.action === a)) return `taskbox ${a.replace(".", " ")} takes --signed, and no handler takes ${a}`;
+  for (const x of h.signed) if (!cmds.includes(x.action)) return `a handler takes ${x.action}, and no command for it takes --signed`;
+  return undefined;
+}
+
+// The commands marked root in the registry (src/cmd/), by their paths, such as "connect github".
+export const rootPaths = (): string[] => registry().filter((s) => s.root).map(pathOf);

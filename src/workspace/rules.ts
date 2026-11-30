@@ -1,9 +1,7 @@
-// The workspace rules (model.ts Rules) from the box's settings and its VM budget, and what fits.
 import { type Budget, type Config, workspacesOf } from "../config.ts";
 import { type Rules, type Size, SIZES } from "./model.ts";
 
-// How many of a size fit in the VM budget at once, rounded down, at least 1; 1 when the budget
-// isn't known. Whole is always 1.
+// At least 1, and 1 when the budget isn't known.
 export function fitsAtOnce(size: Size, memoryMB: number, budget: Budget): number {
   if (size === "whole" || budget.memoryMB === undefined || memoryMB <= 0) return 1;
   return Math.max(1, Math.floor(budget.memoryMB / memoryMB));
@@ -34,7 +32,6 @@ export function rulesOf(cfg: Config, budget: Budget): Rules {
   };
 }
 
-// Each size whose maxAtOnce is set above what fits in the budget, for the check row.
 export function overSet(cfg: Config, budget: Budget): string[] {
   const w = workspacesOf(cfg);
   const out: string[] = [];

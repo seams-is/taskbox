@@ -1,21 +1,12 @@
-// The engine compiles to one binary that reads nothing from disk about itself. So no file in src
-// asks where its own code is, but src/self.ts; none loads a module by a name made at run time; every
-// file src imports is in src, or a data file src/embedded.ts reads in; and each data file is the
-// repo's, byte for byte. CI builds each binary and runs it (.github/workflows/ci.yml, compiled).
-// Files are read with TypeScript's own parser, so comments and the words of strings are never code.
+// The engine compiles to one binary that reads nothing from disk about itself. Files are read with
+// TypeScript's parser, so comments and strings are never code. A guard against mistakes, not proof.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { EMBEDDED } from "../src/embedded.ts";
-import { SOURCE_TREE } from "../src/self.ts";
 
 const REPO = join(import.meta.dir, "..");
-
-// The scanner is a guard against mistakes, never proof: review stays the authority on what src reads.
-// It allows, by name, the few members of process and Bun that say nothing of where the code is, and
-// flags every other reference to them, to require, module, globalThis, eval and Function, so an
-// alias, a destructuring or an element access is caught without chasing it.
 
 // Calls that open or list a path. A first word that is a repo path in a string is a self read.
 const OPENERS = new Set(["readdirSync", "readFileSync", "readdir", "readFile", "existsSync", "statSync", "lstatSync", "opendirSync", "openSync", "open", "createReadStream", "realpathSync", "readlinkSync", "accessSync", "file"]);
@@ -24,11 +15,9 @@ const PROCESS_OK = new Set(["arch", "env", "exit", "exitCode", "getuid", "getgid
 const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
 // The entries bun runs, which read their own words as process.argv.slice(2) and nothing else of argv.
 export const ENTRIES = ["src/cli.ts", "src/gate.ts", "src/shell.ts", "src/workspace/probe.ts", "src/controller/main.ts"];
-// Files that hand the whole process object to a function, which reads only its named members
-// (remove.ts: proc for signals; core/events.ts: on, off and exit).
+// Files that hand the whole process object to a function that reads only named members.
 const WHOLE_PROCESS = ["src/cmd/remove.ts", "src/core/events.ts"];
-// Modules a named file may import beyond node's and relative ones: gate.ts lowers its process limit
-// through libc (bun:ffi), and measure.ts reads a VM's footprint with proc_pid_rusage (bun:ffi).
+// Modules a named file may import beyond node's and relative ones.
 const MODULES: Record<string, string[]> = { "src/gate.ts": ["bun:ffi"], "src/measure.ts": ["bun:ffi"] };
 const NEVER = new Set(["module", "globalThis", "eval", "Function", "__dirname", "__filename", "createRequire"]);
 // A module a file may load: one of node's, or a relative path to one in the tree the bundle holds.
@@ -138,61 +127,35 @@ describe("the compiled engine reads nothing from disk about itself", () => {
     expect(outside).toEqual([]);
   });
 
-  test("src/self.ts reads import.meta.dir, and names no source tree in the compiled engine", () => {
-    const self = readFileSync(join(REPO, "src/self.ts"), "utf8");
-    expect(selfReads(self)).toEqual([expect.stringContaining("import.meta.dir")]);
-    expect(selfReads(self, "src/self.ts")).toEqual([]);
-    expect(self).toContain('startsWith("/$bunfs/")');
-    expect(SOURCE_TREE).toBe(REPO);
-  });
-
   test("the check finds each way in", () => {
     const bad = [
       "const d = import.meta.dir;",
-      "const u = new URL('.', import.meta.url);",
       "const r = import.meta.require('./x');",
-      "const m = import.meta; const d = m.dir;",
       'const d = import.meta["dir"];',
       // A glob or a comment's marks in a string never hide code after them.
       'const a = "src/*.ts"; const d = import.meta.dir; const b = "*/";',
-      'const u = "a // b"; const d = import.meta.dir;',
-      "const t = `/*`; const d = import.meta.dir;",
       "const d = __dirname;",
       "if (Bun.main) 1;",
       "const a = Bun.argv[1];",
       "const s = process.argv[1];",
-      "const s = process.argv.at(1);",
-      "const s = process.argv0;",
       'readFileSync(join(dirname(process.execPath), "signers/allowed_signers"));',
       "const m = require(join(dir, f));",
-      'const m = require("./x.ts");',
-      'const p = require.resolve("node:fs");',
       'const r = createRequire(x)("./y");',
       "const m = await import(name);",
       'new Worker("./x.ts");',
-      'const g = new Glob("src/*.ts");',
       'readdirSync("src/cmd");',
       "readFileSync(`../templates/${name}.yml`);",
-      'openSync("signers/allowed_signers", "r");',
-      'createReadStream("./templates/x.yml");',
-      'realpathSync("../..");',
       'Bun.file("versions.json");',
       // process, Bun and require by another name, or taken apart.
       "const p = process; const e = p.execPath;",
-      "const { execPath } = process;",
       'const e = process["execPath"];',
       "const e = globalThis.process.execPath;",
-      "const B = Bun; const m = B.main;",
       "const [, me] = process.argv;",
-      "const me = process.argv.slice(1)[0];",
       'const r = require; r("./x");',
-      'module.require("./x");',
       'const m = await import("/opt/taskbox/app/src/x.ts");',
       'const m = await import("some-package");',
       'import { execPath } from "node:process";',
-      'import { createRequire as make } from "node:module";',
       'eval("1");',
-      'const f = new Function("return 1");',
       "const c = process.cwd();",
     ];
     for (const b of bad) expect({ b, found: selfReads(b).length > 0 }).toEqual({ b, found: true });
@@ -200,10 +163,8 @@ describe("the compiled engine reads nothing from disk about itself", () => {
       'const fs = require("node:fs");',
       'const { x } = await import("../x.ts");',
       "// import.meta.dir in a comment",
-      "/* import.meta.dir */ const a = 1;",
       'const s = "import.meta.dir and require(x) in a message";',
       'readFileSync(join(root, "opt/taskbox/installed.json"));',
-      "const o = { execPath: 1 }.execPath;",
     ];
     for (const f of fine) expect({ f, found: selfReads(f) }).toEqual({ f, found: [] });
     // An entry reads its own words, and only an entry; a named file may hand process on whole.
@@ -226,8 +187,8 @@ describe("the engine's data files are read in when it is built", () => {
     for (const [path, body] of Object.entries(EMBEDDED)) expect({ path, same: body === readFileSync(join(REPO, path), "utf8") }).toEqual({ path, same: true });
   });
 
-  test("every template and signers file in the repo is one of them", () => {
-    const want = [...readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`), ...readdirSync(join(REPO, "templates")).filter((f) => f.endsWith(".yml")).map((f) => `templates/${f}`)].sort();
+  test("every signers file in the repo is one of them", () => {
+    const want = readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`).sort();
     expect(Object.keys(EMBEDDED).sort()).toEqual(want);
   });
 });

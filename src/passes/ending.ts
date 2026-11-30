@@ -1,13 +1,5 @@
-// A loop frozen while ending on purpose. The loop's ending marker carries until, the latest it
-// should take (loop.ts markEnding); loopwatch.ts leaves an ending loop alone, so this pass is what
-// ends one that never does. Past until plus ENDING_GRACE_MS, counted on the monotonic clock from the
-// pass that first saw the marker, the guard sends the loop SIGTERM through launchd, then SIGKILL
-// after ENDING_KILL_MS if the same process still runs, and writes guard.loop-forced-end. Once per
-// marker. A marker with no until gets ENDING_CEILING_MS. By the one writer only.
-//
-// It acts on one label, AGENT_LABEL, in the service account's own launchd domain. The loop's state
-// is the service account's file: what it can make this pass do is end its own loop, which it can do
-// anyway.
+// A loop frozen while ending on purpose: past the marker's until plus ENDING_GRACE_MS (monotonic clock) the guard sends SIGTERM through launchd, then SIGKILL after ENDING_KILL_MS, and writes guard.loop-forced-end, once per marker.
+// It acts on one label in the service account's own launchd domain, so that account's state can only make this pass end its own loop.
 import { AGENT_LABEL, LAUNCHCTL_MS } from "../config.ts";
 import { monoNow } from "../core/boot.ts";
 import { eventLog } from "../core/events.ts";
@@ -30,8 +22,8 @@ export const endingPass: PlacedMaker = {
     const root = c.rootUid ?? 0;
     const events = eventLog("guard", { dir: s.events, owner: root }, c.sys);
     let ticks = 0;
-    let marker: string | undefined; // the marker seen, by its endingAt
-    let firstSeen = 0; // mono
+    let marker: string | undefined;
+    let firstSeen = 0;
     let done = false;
     const job = async () => {
       const id = await c.sys.run("/usr/bin/id", ["-u", c.p.service], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));

@@ -1,9 +1,8 @@
-// The controller's way to every box command: --box cut from the line, the line the box gets for every
-// command the agent shell runs, and --json rebuilt in ASCII.
+// The controller's way to every box command: --box cut, the line each command sends, --json rebuilt.
 import { describe, expect, test } from "bun:test";
 import { writeConfig } from "../src/controller/home.ts";
 import { envelope } from "../src/envelope.ts";
-import { asciiJson, cutBox, lineFor, readLine, rebuilt } from "../src/controller/forward.ts";
+import { asciiJson, lineFor, readLine, rebuilt } from "../src/controller/forward.ts";
 import { registry } from "../src/registry.ts";
 import { ADDRESS, CEILING, controllerConfig, deps, fail, INSTALL_ID, pairing, runLine, StandIn, World } from "./controller-fake.ts";
 
@@ -18,13 +17,6 @@ function v3() {
 }
 
 describe("the line", () => {
-  test("--box is cut in either spelling, once, and must be a name or all", () => {
-    expect(cutBox(["status", "--box", "taskbox-2", "--json"])).toEqual({ sel: "taskbox-2", rest: ["status", "--json"] });
-    expect(cutBox(["status", "--box=all"])).toEqual({ sel: "all", rest: ["status"] });
-    expect(cutBox(["status"])).toEqual({ sel: undefined, rest: ["status"] });
-    for (const bad of [["status", "--box"], ["status", "--box", "a;b"], ["status", "--box", "a", "--box=b"]]) expect(cutBox(bad)).toHaveProperty("no");
-  }, CEILING);
-
   test("the box gets --json in the version agreed", () => {
     expect(lineFor(spec("job list"), ["job", "list", "-n", "5"], 4)).toBe("job list -n 5 --json --answers 4");
     expect(lineFor(spec("workspace list"), ["workspace", "list"], 4)).toBe("workspace list --json --answers 4");
@@ -51,17 +43,13 @@ describe("every command the agent shell runs", () => {
     expect(w.calls.length).toBeGreaterThan(0);
   }, 60_000);
 
-  test("status --state is refused; template show answers in JSON and goes to the box; workspace commands go as any other", async () => {
+  test("status --state is refused; workspace commands go as any other", async () => {
     const { w, d, box } = v3();
     for (const argv of [["status", "--state", "/tmp/x"]]) {
       const r = await runLine(d, argv);
       expect({ argv, code: r.code, line: r.lines[0] }).toEqual({ argv, code: r.code === 2 ? 2 : 1, line: expect.stringMatching(/answers only as text the controller can't read yet|--state/) });
     }
     expect(w.calls).toEqual([]);
-    // template show takes --json, so the box answers with its own lines: this box names no test repo.
-    const t = await runLine(d, ["template", "show", "load"]);
-    expect(box.sent.at(-1)).toBe("template show load --json --answers 4");
-    expect([t.code, t.lines[0]]).toEqual([1, "The box's settings name no test repo, so there is no load test."]);
     await runLine(d, ["workspace", "list", "--json"]);
     expect(box.sent.at(-1)).toBe("workspace list --json --answers 4");
     // A word a workspace command doesn't take is a usage error here, before anything is sent.

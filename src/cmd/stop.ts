@@ -1,5 +1,4 @@
-// taskbox stop: drains, then stops the loop. --force stops running jobs, at once or at --timeout,
-// after a typed yes. At the box, stop --force works with the guard down (availability.ts).
+// taskbox stop: drains, then stops the loop. --force stops running jobs after a typed yes, and works with the guard down (availability.ts).
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [

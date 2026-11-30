@@ -1,16 +1,5 @@
-// The update op and the rollback op, as their child runs them, over an
-// UpdateEnv: every effect on the box is the env's, so the order, the cancel points, the point of no
-// return and what a failure does are all here, and tested with a fake env (test/update-run.test.ts).
-//
-// update: resolving, downloading, verifying, planning, draining, installing, swap (the point of no
-// return), proving, installed. Before the swap a cancel ends it and the box resumes; a failure leaves
-// the box as it was. After the swap a failed proof goes back to the install before, marks the
-// release bad and ends failed, naming the reason; the rollback watcher, code of the release before,
-// does the same if this child or the new guard can't.
-//
-// rollback: draining, swap, proving, rolled-back. Back to a kept install, which was verified when it
-// was installed, with the settings commit it was installed with, narrowed where the current state is
-// narrower (narrow.ts).
+// The update and rollback ops over an UpdateEnv: the env has every effect; order, cancel points, point of no return and failure handling are here (test/update-run.test.ts).
+// After the swap a failed proof goes back and marks the release bad; the rollback watcher does the same if this child can't.
 import type { Report } from "../core/child.ts";
 import type { Json } from "../core/statement.ts";
 import { bare, type Channel, compareVersions, describeStatement, type Statement, type Verdict } from "../release.ts";
@@ -32,41 +21,37 @@ export interface UpdateParams {
   auto?: boolean;
 }
 export interface RollbackParams {
-  signed?: boolean; // the owner's signed request: no hold is set
-  to?: string; // a kept version; else the install before
+  signed?: boolean;
+  to?: string;
   force?: boolean;
   timeout?: string;
 }
 
-// What a download gives: the statement and signature in memory, the tarball and assets on disk in
-// the env's own folder, each hashed as it came.
 export interface Downloaded {
   statement: Uint8Array;
   signature: Uint8Array;
   tarball: string;
   tarballSha256: string;
   assets: Record<string, { path: string; sha256: string }>;
-  revokes?: Uint8Array; // the release's revoke list (release/revokes.ts), when it could be read
+  revokes?: Uint8Array;
 }
 
 export interface Running {
   version: string;
   dir: string;
-  record?: InstallRecord; // absent for an install from before v3's records (the hop's)
+  record?: InstallRecord;
 }
 
 export interface Stage {
-  dir: string; // the unpacked tree, not yet an install
+  dir: string;
 }
 
 export interface UpdateEnv {
-  // A monotonic clock in ms, for every limit here: the drain's deadline and the proof's waits. A
-  // step of the wall clock never ends or holds an update.
+  // Monotonic ms, so a step of the wall clock never ends or holds an update.
   clock(): number;
   sleep(ms: number): Promise<void>;
   report(r: Report): void;
   log(line: string): void;
-  // The op's record still running: false once op cancel (the guard) ended it.
   live(): boolean;
   running(): Running;
   channel(): Channel;
@@ -75,26 +60,23 @@ export interface UpdateEnv {
   list(): Promise<Listed[]>;
   download(version: string, progress: (bytes: number) => void): Promise<Downloaded>;
   verify(d: Downloaded, o: { want: string; repair: boolean }): Promise<Verdict>;
-  // Unpacks into a stage and checks it is the statement's tree, its signers ours or a verified
-  // transition from them (release/signers.ts). Why not, or the stage.
   stage(d: Downloaded, s: Statement): Promise<Stage | { why: string }>;
-  // The settings commit in use, validated by the new release's own rules (the settings package).
   plan(stage: Stage, s: Statement): Promise<{ lines: string[]; problem?: string }>;
   drain(o: { force: boolean; deadline?: number }): Promise<string | undefined>;
   drained(): "drained" | "draining" | "gone";
-  // A workspace holding the box (auto.ts workspaceHold): its line, or undefined.
   hold(): string | undefined;
   resume(): Promise<void>;
-  install(stage: Stage, s: Statement, d: Downloaded): Promise<string>; // the install folder
+  install(stage: Stage, s: Statement, d: Downloaded): Promise<string>;
   placeWatch(o: { version: string; to: string; back: string }): Promise<void>;
   swap(to: string): Promise<void>;
-  baseline(): Promise<Record<string, string>>; // check's rows before
+  baseline(): Promise<Record<string, string>>;
   need(): BeatName[];
   testJob(): boolean;
+  paused?(): string | undefined;
   signals(o: { swappedAt: number; before: Record<string, string> }): Promise<Signals>;
-  watchDeadline(): number | undefined; // on clock()'s scale
+  watchDeadline(): number | undefined;
   endWatch(): Promise<void>;
-  goBack(o: { to: string; why: string }): Promise<string | undefined>; // undefined when it went back
+  goBack(o: { to: string; why: string }): Promise<string | undefined>;
   ended(dir: string, how: InstallRecord["ended"], why?: string): void;
   rollbackSettings(record: InstallRecord | undefined): Promise<string | undefined>;
 }
@@ -115,7 +97,6 @@ function phase(e: UpdateEnv, p: string, text?: string): void {
 const say = (e: UpdateEnv, text: string) => e.report({ progress: { text: text.replace(/[^\x20-\x7e]/g, " ").slice(0, 120) } });
 const event = (e: UpdateEnv, type: string, text: string, data?: Record<string, Json>) => e.report({ event: { type, text: text.slice(0, 240), ...(data ? { data } : {}) } });
 
-// Cancelled by op cancel: the guard ended the record. Before the swap only.
 function checkLive(e: UpdateEnv, resumeAfter: boolean): Promise<void> | void {
   if (e.live()) return;
   return (async () => {
@@ -124,11 +105,9 @@ function checkLive(e: UpdateEnv, resumeAfter: boolean): Promise<void> | void {
   })();
 }
 
-// How long a workspace's hold may keep an update or rollback waiting when no --timeout says.
 export const HELD_MS = 60 * 60_000;
 
-// A workspace holding the box: waited for before the box is paused, so CI runs on meanwhile, and
-// again while it drains. Past the deadline the op ends and the box resumes as it was.
+// A workspace holding the box is waited for before the box is paused; past the deadline the op ends and the box resumes.
 async function heldPast(e: UpdateEnv, what: string, until: number, paused: boolean): Promise<boolean> {
   const held = e.hold();
   if (!held) return false;
@@ -139,9 +118,7 @@ async function heldPast(e: UpdateEnv, what: string, until: number, paused: boole
   return fail(`${what} held by ${held} past its deadline, so nothing changed.${ws ? ` taskbox workspace end ${ws} gives the box back.` : ""}`);
 }
 
-// The drain. With --force the box stops what is left at the deadline (availability's forced drain);
-// a plain --timeout bounds only the command's watching. An auto-update gives up at its deadline
-// instead, resumes, and tries at the next window: it never stops a running job.
+// With --force the box stops what is left at the deadline; an auto-update gives up, resumes and tries next window, never stopping a running job.
 async function drainPhase(e: UpdateEnv, what: string, o: { force?: boolean; timeout?: number; giveUp?: boolean }): Promise<void> {
   const deadline = o.timeout !== undefined ? e.clock() + o.timeout : undefined;
   const until = o.timeout ? e.clock() + o.timeout : e.clock() + HELD_MS;
@@ -157,7 +134,6 @@ async function drainPhase(e: UpdateEnv, what: string, o: { force?: boolean; time
     const held = await heldPast(e, what, until, true);
     if (d === "drained" && !held) return;
     if (d === "gone") {
-      // Someone resumed the box: the drain this update began is over, so is the update.
       throw new Stop({ state: "cancelled", why: "the box was resumed during the update's drain" });
     }
     if (deadline !== undefined && o.giveUp && e.clock() >= deadline) {
@@ -168,11 +144,11 @@ async function drainPhase(e: UpdateEnv, what: string, o: { force?: boolean; time
   }
 }
 
-// Proving: until a pass or a fail. A fail goes back to `back`, then ends failed with its reason.
 async function provePhase(e: UpdateEnv, o: { swappedAt: number; before: Record<string, string>; proveMs: number }): Promise<Proof> {
   for (;;) {
     const s = await e.signals({ swappedAt: o.swappedAt, before: o.before });
-    const p = judge({ swappedAt: o.swappedAt, now: e.clock(), need: e.need(), before: o.before, proveMs: o.proveMs, watchDeadline: e.watchDeadline(), testJob: e.testJob(), s });
+    const paused = e.paused?.();
+    const p = judge({ swappedAt: o.swappedAt, now: e.clock(), need: e.need(), before: o.before, proveMs: o.proveMs, watchDeadline: e.watchDeadline(), testJob: e.testJob(), ...(paused ? { paused } : {}), s });
     if (p.kind !== "wait") return p;
     say(e, p.text);
     await e.sleep(PROVE_POLL_MS);
@@ -248,8 +224,9 @@ async function afterSwap(e: UpdateEnv, o: { version: string; to: string; back: s
     e.ended(o.to, "installed");
     phase(e, "installed", proof.text);
     await e.resume();
-    event(e, "update.proved", `${o.version} is proved: ${proof.text}.`, { version: o.version, evidence: proof.evidence });
-    return { state: "succeeded", why: `proved: ${proof.text}`, result: { installed: o.version, ...(o.from ? { from: o.from } : {}), evidence: proof.evidence } };
+    const waived: Record<string, Json> = proof.waived?.length ? { waived: proof.waived } : {};
+    event(e, "update.proved", `${o.version} is proved: ${proof.text}.`, { version: o.version, evidence: proof.evidence, ...waived });
+    return { state: "succeeded", why: `proved: ${proof.text}`, result: { installed: o.version, ...(o.from ? { from: o.from } : {}), evidence: proof.evidence, ...waived } };
   }
   const why = (proof as { why: string }).why;
   event(e, "update.proof-failed", `${o.version} failed its proof: ${why}. The box goes back.`, { version: o.version, evidence: (proof as { evidence: string[] }).evidence });
@@ -262,16 +239,25 @@ async function afterSwap(e: UpdateEnv, o: { version: string; to: string; back: s
 }
 
 export interface RollbackEnv extends UpdateEnv {
-  kept(): { version: string; dir: string; record?: InstallRecord }[]; // newest first, not the running one
+  kept(): { version: string; dir: string; record?: InstallRecord }[];
+}
+
+// The kept install a rollback goes back to: the one named, else the newest older than the running one, never one the box rolled back from.
+export function rollbackTarget<K extends { version: string; record?: { ended: string } }>(kept: K[], running: string, to?: string): K | string {
+  if (to !== undefined) return kept.find((k) => k.version === bare(to)) ?? `${bare(to)} isn't a kept install. taskbox release list shows the kept ones`;
+  const left = kept.filter((k) => k.record?.ended !== "rolled-back" && k.record?.ended !== "failed");
+  const t = left.find((k) => compareVersions(k.version, running) < 0) ?? left[0];
+  if (t) return t;
+  const from = kept.map((k) => k.version);
+  return from.length ? `the box rolled back from ${from.join(" and ")}, and no other install is kept, so there's nothing to go back to` : "no other install is kept, so there's nothing to go back to";
 }
 
 export async function runRollback(e: RollbackEnv, p: RollbackParams): Promise<Ended> {
   try {
     const cur = e.running();
-    const kept = e.kept();
-    const target = p.to !== undefined ? kept.find((k) => k.version === bare(p.to!)) : (kept.find((k) => compareVersions(k.version, cur.version) < 0) ?? kept[0]);
-    if (!target) fail(p.to !== undefined ? `${bare(p.to)} isn't a kept install. taskbox release list shows the kept ones` : "no other install is kept, so there's nothing to go back to");
-    const t = target!;
+    const target = rollbackTarget(e.kept(), cur.version, p.to);
+    if (typeof target === "string") fail(target);
+    const t = target as Exclude<typeof target, string>;
     phase(e, "draining", `pausing, then waiting for running jobs, to go back to ${t.version}`);
     const timeout = p.timeout !== undefined ? durationMs(p.timeout) : undefined;
     await drainPhase(e, `rollback to ${t.version}`, { ...(p.force ? { force: true } : {}), ...(timeout !== undefined ? { timeout } : {}) });
@@ -304,7 +290,6 @@ export async function runRollback(e: RollbackEnv, p: RollbackParams): Promise<En
   }
 }
 
-// --timeout's words: 90s, 30m, 1h; 0 for none.
 export function durationMs(v: string): number | undefined {
   const m = /^(\d{1,6})(s|m|h)$/.exec(v);
   if (v === "0") return undefined;

@@ -1,5 +1,4 @@
-// taskbox connect github and taskbox disconnect github at the box, as root through sudo, never over
-// SSH. The listener and the browser run as the admin who typed it; root never parses HTTP.
+// taskbox connect github and disconnect github at the box, as root through sudo, never over SSH. The listener and browser run as the admin; root never parses HTTP.
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
 
@@ -41,15 +40,13 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
   if (which === "disconnect") return running ? (say(`A connect (${running.id}) is running. Wait for it, or taskbox op cancel ${running.id}, then disconnect.`), 1) : flow.disconnectGithub(quiet, async (app) => c.flags.yes === true || (await c.ask(`Disconnect the job source App ${app}? Its key on this box is deleted. Type yes to go on: `)).trim().toLowerCase() === "yes");
   const boot = await bootId(sys);
   if (!boot) return (say("This boot's identity can't be read, so the connect can't be recorded. Nothing changed."), 1);
-  const load = c.opts.load === "off" ? ("off" as const) : typeof c.opts.load === "string" ? { name: c.opts.load, role: "load" as const, runnerGroup: c.opts.group as string } : undefined;
   const jobs = typeof c.opts.jobs === "string" ? c.opts.jobs : undefined;
   const { duration } = await import("../command.ts");
   const limitMs = typeof c.flags.timeout === "string" ? duration(c.flags.timeout) || undefined : undefined;
-  const opened = flow.openConnectOp({ ops, now: sys.now(), boot, actor: `admin ${adminName}`, ...(limitMs ? { limitMs } : {}), params: { from: "box", ...(jobs ? { jobs } : {}), ...(load ? { load: load === "off" ? "off" : load.name } : {}) } });
+  const opened = flow.openConnectOp({ ops, now: sys.now(), boot, actor: `admin ${adminName}`, ...(limitMs ? { limitMs } : {}), params: { from: "box", ...(jobs ? { jobs } : {}) } });
   if ("why" in opened) return (say(opened.why), 1);
   const { op, send } = opened;
   const { readOp } = await import("../core/ops.ts");
-  // The op's deadline or op cancel ends its record; the command then stops too.
   const live = () => {
     const r = readOp(ops, op.id);
     return r.kind === "ok" && r.value.state === "running";
@@ -78,7 +75,6 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
     open: (url) => void sys.run("/bin/launchctl", asAdmin(["/usr/bin/open", url]), { timeoutMs: 15_000 }),
     code: (role, appName, st) =>
       new Promise((resolve) => {
-        // No longer than the op has left, and it ends with this command, a SIGKILL too.
         const minutes = Math.max(1, Math.min(60, Math.floor((op.deadline! - sys.now()) / 60_000)));
         const setup = { role, org: cfg.org, appName, state: st, pageToken: randomBytes(32).toString("hex"), minutes, open: true, watch: process.pid };
         let done = false;
@@ -102,14 +98,13 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
             } catch {}
           },
         });
-        // SIGTERM, which sudo passes on to the listener.
         listener = { kill: () => void (proc.pid ? process.kill(proc.pid, "SIGTERM") : undefined) };
         void proc.exited?.then(() => finish({ stop: "taskbox's page for GitHub stopped before GitHub sent the App back. Type taskbox connect github to try again." }));
       }),
   };
   let exit = 1;
   try {
-    exit = await flow.connectGithub(deps, { ...(jobs ? { jobs } : {}), ...(load ? { load } : {}) });
+    exit = await flow.connectGithub(deps, jobs ? { jobs } : {});
   } finally {
     if (live()) send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: "an App couldn't be made true; the command said why" } });
   }
@@ -127,21 +122,10 @@ export const commands: CommandSpec[] = [
     flags: ["timeout", "json"],
     options: [
       { name: "--jobs", value: "REPO", check: (v) => REPO.test(v) },
-      { name: "--load", value: "REPO", check: (v) => v === "off" || REPO.test(v) },
-      { name: "--group", value: "NAME", check: (v) => /^[\x20-\x7e]{1,64}$/.test(v) },
     ],
-    check: ({ opts }) => {
-      const load = opts.load;
-      const group = opts.group !== undefined;
-      if (load === "off" && group) return "--load off takes no --group.";
-      if (typeof load === "string" && load !== "off" && !group) return "--load needs the test repo's runner group: --load ORG/REPO --group NAME.";
-      if (group && load === undefined) return "--group goes with --load ORG/REPO.";
-      return undefined;
-    },
     run: (c) => connect(c, "connect"),
   },
   {
-    // Run by connect github in the admin's session, never by hand: its setup comes on stdin.
     path: ["connect", "listen"],
     summary: "connect github's listener on 127.0.0.1, as the person at the browser.",
     who: ["admin", "owner"],
@@ -149,7 +133,6 @@ export const commands: CommandSpec[] = [
     run: async () => (await import("../listen.ts")).listenMain(),
   },
   {
-    // The controller's connect github, signed: the hash of each App's state, and the jobs repo.
     path: ["connect", "begin"],
     summary: "Starts a connect github the controller's browser runs.",
     who: ["owner"],
@@ -158,8 +141,6 @@ export const commands: CommandSpec[] = [
       { name: "--runner", value: "HASH", check: (v) => /^[0-9a-f]{64}$/.test(v) },
       { name: "--source", value: "HASH", check: (v) => /^[0-9a-f]{64}$/.test(v) },
       { name: "--jobs", value: "REPO", check: (v) => REPO.test(v) },
-      { name: "--load", value: "REPO", check: (v) => v === "off" || REPO.test(v) },
-      { name: "--group", value: "NAME", check: (v) => /^[\x20-\x7e]{1,64}$/.test(v) },
     ],
     shell: true,
     internal: true,
@@ -169,7 +150,6 @@ export const commands: CommandSpec[] = [
     },
   },
   {
-    // The code GitHub sent the controller's browser for the connect's App.
     path: ["connect", "code"],
     summary: "Gives the box the code GitHub sent the controller for a connect's App.",
     who: ["anyone"],

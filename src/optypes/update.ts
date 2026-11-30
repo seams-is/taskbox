@@ -1,8 +1,5 @@
-// update and rollback (update/run.ts): the owner signed from the controller, an admin at the box, or
-// the guard itself for an auto-update. A cancel before the swap ends the op, and its child resumes
-// the box when it sees it; past the swap only rollback goes back. After a restart an update before
-// its swap is cancelled (its download and stage are left for the next one), and one past it carries on
-// with its proof, which the update pass starts again (passes/update.ts).
+// update and rollback (update/run.ts): signed, at the box by an admin, or begun by the guard for an auto-update.
+// Cancelled before the swap the op ends and its child resumes the box; past it only rollback goes back. After a restart a pre-swap update is cancelled and a post-swap one carries on with its proof (passes/update.ts).
 import type { Op } from "../core/ops.ts";
 import { ROLLBACK_PHASES, UPDATE_PHASES } from "../update/run.ts";
 import type { OpDecl } from "./decl.ts";

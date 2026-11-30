@@ -1,11 +1,5 @@
-// The asking side of the agent spool, run as the agent account through its shell (shell.ts): a
-// request written whole to the spool, then its outcome read by id from root's outcomes folder.
-// - `--signed <statement>.<signature>` on a command that takes it sends the owner's step with the
-//   command's own action and args (statement.ts argsOf); the guard's handler applies it.
-// - `nonce SUBJECT` reads the subject's nonce from root's nonces.json (644), asking the guard to make
-//   one when it has none.
-// - `ask` sends any kind, for the controller-side commands that send an unsigned one.
-// Root decides what each request is worth: nothing here gives anyone more of the box.
+// The asking side of a spool. Root decides what each request is worth: nothing here gives anyone
+// more of the box.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "../clock.ts";
@@ -18,25 +12,23 @@ import { type Outcome, readOutcome, REQUEST_FOR_MS, spoolProblem, writeSpoolFile
 import { argsOf, parseStatement, splitSigned } from "./statement.ts";
 import { HANDLER_MS, isSignedWord, NONCE, SIGNED } from "./word.ts";
 
-// The asker waits as long as its request can wait: its 2 minutes in the spool, then a handler's
-// HANDLER_MS, and a little more. Counted in polls, so a clock step moves nothing. So "the guard may
-// be down" is said only of a request the guard never took in its whole life.
+// As long as a request can wait in the spool and in a handler. Counted in polls, so a clock step moves
+// nothing, and "the guard may be down" is said only of a request the guard never took.
 export const POLL_MS = 200;
 export const POLLS = Math.ceil((REQUEST_FOR_MS + HANDLER_MS + 10_000) / POLL_MS);
-// After this many polls the asker says once that it is waiting.
 export const SAY_WAITING = 50;
 
 export interface AskDeps {
-  spool: string; // the agent spool
-  outcomes: string; // its outcomes folder, root's at 711
-  nonces: string; // root's nonces.json
-  uid: number; // who is asking: the spool must be this user's own
+  spool: string;
+  outcomes: string;
+  nonces: string;
+  uid: number; // the spool must be this user's own
   rootUid?: number;
   clock: Pick<Clock, "now">;
   sleep(ms: number): Promise<void>;
   rand?: Rand;
   polls?: number;
-  waiting?(): void; // said once, while the request waits its turn
+  waiting?(): void;
 }
 
 export const askDeps = (root: string, uid: number, clock: Pick<Clock, "now" | "sleep">, rootUid = 0): AskDeps => {
@@ -45,11 +37,9 @@ export const askDeps = (root: string, uid: number, clock: Pick<Clock, "now" | "s
 };
 const waited = (d: AskDeps) => `${((d.polls ?? POLLS) * POLL_MS) / 1000} s`;
 
-// left: when no outcome came, whether the request is still in the spool, unread, or gone from it
-// with no answer. Only an outcome says what the guard did.
+// Only an outcome says what the guard did.
 export type Asked = { id: string; outcome: Outcome; left?: undefined } | { id: string; outcome: undefined; left: "unread" | "gone" } | { no: string };
 
-// One request: written, then waited for. no: it couldn't be written, and why.
 export async function ask(d: AskDeps, kind: string, body: Record<string, unknown>): Promise<Asked> {
   const bad = spoolProblem(d.spool, d.uid, d.rootUid ?? 0);
   if (bad) return { no: `The request goes through the box's agent account, and ${bad}.` };
@@ -74,20 +64,16 @@ const FIX: Partial<Record<string, string>> = {
   signature: "Sign with an approver key this box pins: taskbox key list shows them.",
 };
 
-// A request's outcome as the command's own answer. Its line is said once, here; the footer's Did
-// line is the command's own.
 function outcomeOf(d: AskDeps, id: string, o: Outcome | undefined, what: string, left?: "unread" | "gone"): { exit: number; result: Record<string, unknown>; changed?: boolean; error?: ErrorBody } {
   if (!o && left === "gone") return { exit: EXIT.failed, result: { request: id }, error: { code: "failed", message: `${what[0]!.toUpperCase()}${what.slice(1)} (${id}) left the spool with no answer from the guard in ${waited(d)}: the spool may have dropped it in a flood.`, fix: "taskbox events at the box says whether it applied.", who: "at-the-box" } };
   if (!o) return { exit: EXIT.failed, result: { request: id }, error: { code: "failed", message: `The box's guard hasn't read ${what} (${id}) in ${waited(d)}, so it may be down. Send it again once taskbox check at the box is clean.`, fix: "taskbox check at the box says why.", who: "at-the-box" } };
-  // The guard's whole line, beside the lines the envelope cuts to 120 characters: a sealed answer
-  // (a Tailscale sign-in link) is longer.
+  // The whole line: the envelope cuts to 120 characters, and a sealed answer (a sign-in link) is longer.
   const result = { request: id, ...(o.op ? { op: o.op } : {}), said: o.said };
   if (o.ok) return { exit: EXIT.ok, changed: true, result };
   const code = o.code ?? "failed";
   return { exit: code === "expired" ? EXIT.denied : EXIT.failed, result, error: { code, message: o.said, fix: FIX[code] ?? null, who: null } };
 }
 
-// The run for a line with --signed: the request goes to the guard, and its outcome is the answer.
 export async function sendSigned(c: Pick<BoxCtx, "spec" | "args" | "opts" | "flags" | "say">, d: AskDeps): Promise<CmdOutcome> {
   const word = c.flags.signed;
   const parts = isSignedWord(word) ? splitSigned(word) : undefined;
@@ -110,7 +96,6 @@ export async function sendSigned(c: Pick<BoxCtx, "spec" | "args" | "opts" | "fla
 
 export const signedRun = (c: BoxCtx): Promise<CmdOutcome> => sendSigned(c, askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid));
 
-// The subject's nonce: read, or made by the guard and then read.
 export type NonceRead = { ok: true; nonce: string; made: boolean } | { ok: false; code: "not-found" | "failed"; why: string };
 export async function nonceOf(d: AskDeps, subject: string): Promise<NonceRead> {
   if (!SUBJECT.test(subject)) return { ok: false, code: "not-found", why: "That isn't a subject taskbox has nonces for: box, rules or a workspace's name." };

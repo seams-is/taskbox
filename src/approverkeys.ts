@@ -1,12 +1,6 @@
-// The owner's approver keys on the box: trusted first at the box's screen,
-// rotated by a signed request the old key makes and an admin's yes at confirm, reset at the box for a
-// lost controller. approvers.json (core/approvers.ts) holds the keys; pending.json (core/pending.ts)
-// holds a rotation while it waits for confirm.
-//
-// The first key comes as an offer: the controller's box add leaves its public key in the agent spool
-// (approver-offer), the guard keeps the newest one, and `key trust approver` at the box shows its
-// fingerprint for the admin to compare with the controller's before the typed yes. Anyone with the
-// agent account can offer a key; only the admin's yes, against what the box itself shows, pins one.
+// Approver keys on the box. Anyone with the agent account can offer a key; only an admin's yes,
+// against the fingerprint the box itself shows, pins one. A rotation needs the old key's signature
+// and an admin's yes at confirm.
 import { approverKeyProblem, fingerprint, FINGERPRINT } from "./approver.ts";
 import { readApprovers, replaceKey, resetKeys, trustFirst, updateApprovers, addKey, type Change } from "./core/approvers.ts";
 import { bootId, monoNow } from "./core/boot.ts";
@@ -24,7 +18,7 @@ import { rmSync } from "node:fs";
 
 export const grouped = (fp: string) => `SHA256:${fp.replace(/^SHA256:/, "").match(/.{1,4}/g)!.join(" ")}`;
 export const KEY_TYPE = "sk-ecdsa-sha2-nistp256@openssh.com";
-// A key's base64 alone travels as a word: no space for the agent shell to split.
+// The base64 alone travels as a word: no space for the agent shell to split.
 export const KEY_B64 = /^[A-Za-z0-9+/]{100,400}={0,2}$/;
 export const keyOf = (b64: string) => `${KEY_TYPE} ${b64}`;
 export const OFFER_KIND = "approver-offer";
@@ -45,7 +39,6 @@ export async function momentOf(sys: Pick<Sys, "run" | "now">): Promise<Moment> {
   return { wall: sys.now(), mono: await monoNow(sys).catch(() => undefined), boot: await bootId(sys).catch(() => undefined) };
 }
 
-// ---- The offer ----
 export type Offer = { v: 1; key: string; at: number };
 export function offerProblem(body: Record<string, unknown>): string | undefined {
   if (Object.keys(body).join(",") !== "key" || typeof body.key !== "string" || !KEY_B64.test(body.key)) return "an approver offer is one key's base64";
@@ -69,7 +62,6 @@ export const OFFER_HANDLER: UnsignedHandler = {
   },
 };
 
-// ---- key trust approver, at the box ----
 export interface AtBox extends KeysCtx {
   say(line: string): void;
   ask(prompt: string): Promise<string>;
@@ -85,7 +77,7 @@ export async function trustApprover(d: AtBox): Promise<number> {
   if (!offer) return (d.say("No controller has offered its approver key in the last hour. On the controller: taskbox box add, then type this again."), 1);
   const fp = fingerprint(offer.key);
   d.say(`The key a controller offered this box: ${fp}`);
-  // In groups of four, as the controller's box add shows it, so the two are compared group by group.
+  // Groups of four, as the controller shows it, so the two are compared group by group.
   d.say(`  ${grouped(fp)}`);
   d.say("Pin it only if it is the fingerprint your controller shows. It then signs every signed request to this box.");
   if (!d.yes && (await d.ask("Type yes to pin it: ")).trim().toLowerCase() !== "yes") return (d.say("Not pinned. Nothing changed."), 1);
@@ -97,7 +89,6 @@ export async function trustApprover(d: AtBox): Promise<number> {
   return 0;
 }
 
-// ---- key reset approver, at the box ----
 export async function resetApprover(d: AtBox): Promise<number> {
   const a = readApprovers(d.state.approvers, d.rootUid);
   const fps = a.kind === "ok" ? a.value.keys.map((k) => k.fingerprint) : [];
@@ -123,9 +114,6 @@ export async function resetApprover(d: AtBox): Promise<number> {
   return 0;
 }
 
-// ---- key rotate approver, signed from the controller ----
-// The old key signs the new one in: the request is the box's standard signed statement, with the new
-// key's base64 as --new. It raises a lasting change, and the op waits in its waiting phase for confirm.
 export const NEW_KEY = /^[A-Za-z0-9+/]{100,400}={0,2}$/;
 export function newKeyProblem(b64: unknown): string | undefined {
   if (typeof b64 !== "string" || !NEW_KEY.test(b64)) return "key rotate approver takes --new, the new key's base64";
@@ -136,10 +124,7 @@ const signerFp = (actor: string) => /key (SHA256:[A-Za-z0-9+/]{43})\)?$/.exec(ac
 
 export const raiseApproverRotate = (c: RaiseCtx, newB64: string, actor: string) => raiseApprover(c, "rotate", newB64, actor);
 
-// ---- A second controller ----
-// Its box add offers its key (approver-offer). A paired controller reads the offer (key list) and
-// signs key add approver --new with that key's base64, which must be the box's offer now. The box
-// then shows it at confirm, beside the key that approved it, and an admin's yes pins it.
+// A paired controller signs in the key the box holds as its current offer; an admin's yes pins it.
 export const raiseApproverAdd = (c: RaiseCtx, newB64: string, actor: string) => raiseApprover(c, "add", newB64, actor);
 
 type RaiseCtx = Pick<HandlerCtx, "sys" | "state" | "rootUid" | "chown" | "events" | "now">;
@@ -166,8 +151,7 @@ async function raiseApprover(c: RaiseCtx, how: "rotate" | "add", newB64: string,
     : ["Add a second controller's approver key.", `New:         ${fp}`, `Approved by: ${from}`, "Its controller offered it to this box; a paired controller signed it in.", "Check the new fingerprint is the one the new controller shows."];
   const r = await updatePending<Raised | { busy: true }>(c.state.pending, w(c), (s) => {
     const x = raise(s, { kind: how === "rotate" ? "approver-rotate" : "approver-add", subject: how === "rotate" ? from : fp, shows, actor, op: b.op.id, payload: { from, key } }, m);
-    // Another approver key change waits already: the same one attaches, a different one is busy, so
-    // nothing waits that no op or event names.
+    // A different change already waiting is busy, so nothing waits that no op or event names.
     if (b.kind === "attach" && x.ok && !x.again) return { state: s, out: { busy: true } };
     return x.ok ? { state: x.state, out: x } : { state: s, out: x };
   });
@@ -183,7 +167,6 @@ async function raiseApprover(c: RaiseCtx, how: "rotate" | "add", newB64: string,
   return { ok: false, code: "needs-confirm", said: `The box waits for confirm: at the box, as your admin user, taskbox confirm, and check it shows ${fp}.${how === "rotate" ? ` Until then the box keeps ${from}.` : ""}`, op: opId };
 }
 
-// ---- What confirm applies ----
 export async function applyApprover(c: KeysCtx & { actor: string }, p: Pending): Promise<{ ok: boolean; said: string }> {
   const pl = isObj(p.payload) ? p.payload : {};
   const key = typeof pl.key === "string" ? pl.key : "";
@@ -218,7 +201,6 @@ export function endApproverOp(c: Pick<KeysCtx, "state" | "rootUid" | "chown" | "
   if (e) c.events.write(e);
 }
 
-// op cancel's hook: the rotation's wait for confirm goes. How many waits went.
 export async function dropApproverWait(c: Pick<HandlerCtx, "state" | "rootUid" | "chown">, op: string): Promise<number> {
   const out = await updatePending(c.state.pending, w(c), (s) => {
     const x = drop(s, (p) => p.op === op && (p.kind === "approver-rotate" || p.kind === "approver-add"));
@@ -229,10 +211,7 @@ export async function dropApproverWait(c: Pick<HandlerCtx, "state" | "rootUid" |
 
 export type { Op };
 
-// ---- key trust release FILE, at the box ----
-// Every pinned release key lost: the admin pins the key in a file the owner checked by eye (a signers
-// file, or one public key line), after the box shows each fingerprint. It replaces the whole pinned
-// set, and drops a signer change waiting, as a first install's trust does.
+// The admin sees each fingerprint at the box before the yes; the file replaces the whole pinned set.
 export async function trustRelease(d: AtBox & { file: string; signersFile: string }): Promise<number> {
   const { signersProblem, signerPrints } = await import("./release.ts");
   const { lstatSync, readFileSync: read } = await import("node:fs");

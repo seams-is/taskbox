@@ -1,14 +1,10 @@
-// taskbox connect github: the pure parts. The two Apps' manifests, their names, the page that posts a
-// manifest to GitHub, and the checks on what GitHub answers: the conversion, the webhook, and an
-// installation. connectflow.ts runs the steps, listen.ts serves the page, and keys.ts holds the keys.
+// taskbox connect github: the pure parts. connectflow.ts runs the steps, listen.ts serves the page, keys.ts holds the keys.
 import { createPrivateKey } from "node:crypto";
 
 export type AppRole = "runner" | "source";
 export const ROLES: readonly AppRole[] = ["runner", "source"];
 
 // Each App's rights, and nothing else. metadata read comes with every App.
-// runner: JIT runners and the runner group (an org right), and reading the settings repo.
-// source: the jobs repo's queue and logs. It never acts on GitHub.
 export const PERMISSIONS = {
   runner: { organization_self_hosted_runners: "write", contents: "read", metadata: "read" },
   source: { actions: "read", metadata: "read" },
@@ -30,8 +26,7 @@ export type Manifest = {
 const NAME_MAX = 34;
 const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
-// <org>-<box>-runners-<4 hex> and <org>-<box>-jobs-<4 hex>, cut to 34 characters. App names are unique
-// on all of GitHub and kept until an App is deleted, so the suffix is always there.
+// App names are unique on all of GitHub and kept until an App is deleted, so the suffix is always there.
 export function appName(org: string, box: string, role: AppRole, suffix: string): string {
   if (!/^[0-9a-f]{4}$/.test(suffix)) throw new Error("an App's suffix is 4 hex");
   const tail = `-${ROLE_WORD[role]}-${suffix}`;
@@ -56,10 +51,8 @@ export function manifestFor(role: AppRole, org: string, name: string, port: numb
 
 const html = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// The org's page that makes an App from a manifest, with the state GitHub sends back.
 export const newAppUrl = (org: string, state: string) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new?state=${encodeURIComponent(state)}`;
 
-// The one page: a form that posts the manifest to GitHub's org page, sent as soon as it loads.
 export function startPage(org: string, state: string, m: Manifest, role: AppRole): string {
   return [
     "<!doctype html>",
@@ -75,8 +68,7 @@ export function startPage(org: string, state: string, m: Manifest, role: AppRole
   ].join("\n");
 }
 
-// The headers every answer carries: nothing cached, no referrer, nothing framed, and the page may
-// only post its one form to github.com and run its one line.
+// Nothing cached, no referrer, nothing framed; the page may only post its one form to github.com.
 export function pageHeaders(): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
@@ -100,7 +92,6 @@ export const sameRights = (got: unknown, want: Record<string, string>) => {
   return Object.keys(g).length === Object.keys(want).length && Object.entries(want).every(([k, v]) => g[k] === v);
 };
 
-// A key GitHub made: a private key, under the size cap.
 export function keyProblem(pem: unknown): string | undefined {
   if (typeof pem !== "string" || pem.length === 0 || pem.length > KEY_MAX) return "GitHub's answer has no private key";
   try {
@@ -113,9 +104,7 @@ export function keyProblem(pem: unknown): string | undefined {
 
 export const rightsWords = (role: AppRole) => (role === "runner" ? "Self-hosted runners write, Contents read and Metadata read" : "Actions read and Metadata read");
 
-// Why GitHub's answer to a code isn't the App this op asked for, or the App to keep. Only the ID, slug
-// and key are kept; the client and webhook secrets are never returned from here.
-// since: when the op began. other: the other App's ID, which this one may never be.
+// Only the ID, slug and key are kept; the client and webhook secrets are never returned from here.
 export function conversionProblem(raw: unknown, o: { role: AppRole; org: string; since: number; other?: number }): Refused | Conversion {
   const a = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const slug = typeof a.slug === "string" && SLUG.test(a.slug) ? a.slug : undefined;
@@ -123,7 +112,6 @@ export function conversionProblem(raw: unknown, o: { role: AppRole; org: string;
   if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0 || !slug) return no("GitHub's answer has no App");
   if (o.other !== undefined && a.id === o.other) return no("GitHub's answer names the box's other App");
   const created = typeof a.created_at === "string" ? Date.parse(a.created_at) : Number.NaN;
-  // A minute's room for the two clocks.
   if (!Number.isFinite(created) || created < o.since - 60_000) return no("the App wasn't made by this connect");
   const owner = a.owner && typeof a.owner === "object" ? (a.owner as Record<string, unknown>) : {};
   if (typeof owner.login !== "string" || owner.login.toLowerCase() !== o.org.toLowerCase() || owner.type !== "Organization") {
@@ -160,7 +148,6 @@ export function hookProblem(status: number, body: unknown, org: string): string 
   return "the App has a webhook";
 }
 
-// One installation as GET /app/installations lists it.
 export type Installation = { id: number; account: string; accountType: string; selection: string; permissions: Record<string, unknown>; suspended: boolean };
 
 export function installationsOf(raw: unknown): Installation[] | undefined {
@@ -183,10 +170,7 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
   return out;
 }
 
-// What an installation must be: one, on the org, selected repositories, exactly these rights.
-// grew: the App reaches more than it should, so its key is never used. waiting: not installed yet,
-// or waiting for the owner's click.
-// where: the page that fixes it.
+// grew: the App reaches more than it should, so its key is never used. waiting: not installed yet, or waiting for the admin's click.
 export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure" };
 
 export function installationProblem(list: Installation[], o: { role: AppRole; org: string }): InstallFail | Installation {
@@ -207,9 +191,7 @@ export function installationProblem(list: Installation[], o: { role: AppRole; or
   return one;
 }
 
-// The repos an installation reaches, against what it must: every one of want, and nothing outside
-// want and may. may: repos it may hold beside, such as the release repo a kept v2 install reads. A
-// missing repo waits for the owner; an extra one is grown.
+// may: repos it may hold beside. A missing repo waits for the admin; an extra one is grown.
 export function reposProblem(names: unknown[], want: readonly string[], may: readonly string[] = []): InstallFail | undefined {
   if (!names.every((n): n is string => typeof n === "string")) return { why: "GitHub's list of the App's repositories had no names", grew: false };
   const lower = (s: string) => s.toLowerCase();
@@ -222,7 +204,6 @@ export function reposProblem(names: unknown[], want: readonly string[], may: rea
   return undefined;
 }
 
-// The pages the owner is sent to.
 export const appPage = (org: string, slug: string) => `https://github.com/organizations/${org}/settings/apps/${slug}`;
 export const installPage = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
 export const permissionsPage = (org: string, slug: string) => `${appPage(org, slug)}/permissions`;

@@ -1,15 +1,11 @@
-// Temporary admin SSH: one person's Tailscale login may reach one admin user on this box, in check
-// mode (each session approved in the browser), until a set time. Never the owner's own login, which
-// every device the owner signs in shares (policy.ts refuses it). It is this box's own key (the overlay), and a first-tier guarded key: it
-// opens only by the owner's settings apply and an admin's confirm at the box. taskbox policy writes
-// the rule while the window is open and drops it after; check warns while it is open, and once the
-// pasted policy has dropped it, says the access has gone. No agent identity is ever allowed: no tag,
-// no autogroup, and never an account taskbox gives a role.
+// Temporary admin SSH: one person's Tailscale login may reach one admin user on this box, in check mode, until a set time.
+// Never the admin's own login, which every device they sign in shares (policy.ts refuses it). A first-tier guarded key in the box overlay.
+// No agent identity is ever allowed: no tag, no autogroup, and never an account taskbox gives a role.
 import { type Accounts, named, poolNames, TAILNET_LOGIN } from "../access.ts";
 
 export interface AdminSsh {
-  login: string; // the person's Tailscale login
-  user: string; // their admin user on the box
+  login: string;
+  user: string;
   until: string; // ISO 8601, UTC
 }
 
@@ -17,7 +13,6 @@ export const ADMIN_SSH_MAX_MS = 30 * 86_400_000;
 const USER = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 const RESERVED = ["root", "daemon", "nobody"];
 
-// Why a value can't be the setting, or undefined. Pure: the clock is checked where a commit is taken.
 export function adminSshProblem(v: unknown, a?: Accounts): string | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return "adminSsh is { login, user, until }";
   const o = v as Record<string, unknown>;
@@ -32,7 +27,6 @@ export function adminSshProblem(v: unknown, a?: Accounts): string | undefined {
   return undefined;
 }
 
-// Why the setting can't be taken now: an expiry past, or more than 30 days off.
 export function adminSshWhenProblem(v: AdminSsh, now: number): string | undefined {
   const t = Date.parse(v.until);
   if (t <= now) return `adminSsh.until, ${v.until}, is past: a window opens only into the future`;
@@ -40,15 +34,11 @@ export function adminSshWhenProblem(v: AdminSsh, now: number): string | undefine
   return undefined;
 }
 
-// The window, if open now.
 export function openWindow(v: AdminSsh | undefined, now: number): AdminSsh | undefined {
   return v && Date.parse(v.until) > now ? v : undefined;
 }
 
-// One line for status and check.
-// Every account reads status, so it names the admin user and the end, and the login only where asked.
 export const windowLine = (v: AdminSsh, login = true) => `${login ? `${v.login} may reach` : "open to"} admin user ${v.user} by Tailscale SSH until ${v.until}`;
-// The window for status --json: the admin user and the end, never the person's login.
 export const windowJson = (v: AdminSsh | undefined, now: number) => {
   const o = openWindow(v, now);
   return o ? { user: o.user, until: o.until } : null;

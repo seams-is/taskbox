@@ -1,20 +1,11 @@
-// Spools: every request that changes the box reaches root through a folder owned by
-// the user who may ask, that root only reads and unlinks in. The rules
-// below hold for every spool:
-// - the spool's parent is root's alone, and the spool a real folder, the asker's, mode 700;
-// - one file per request, written to a temporary name and renamed (writeSpoolFile);
-// - each is opened with no link followed and without blocking on a FIFO, and read only when it is a
-//   plain file with one link, owned by the spool's user, at most 4 KB;
-// - at most 20 a pass, within a time budget; past 50 the oldest go; names that aren't plain files go;
-// - a request is unlinked before it is applied, so one that crashes root can't crash it twice;
-// - root never creates, renames into or changes anything in a spool.
-// A request carries its id, kind and time, and is good for 2 minutes either side of root's clock. Its
-// outcome is recorded by id (outcomes), which the asking command waits for (core/asker.ts).
+// Every request that changes the box reaches root through a folder the asker owns, which root only
+// reads and unlinks in: root never creates, renames into or changes anything in a spool.
+// A request is good for 2 minutes either side of root's clock.
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readdirSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { ERROR_CODES, type ErrorCode } from "../command.ts";
-import { readUpTo } from "../workspace/read.ts";
+import { readUpTo } from "./rootfile.ts";
 import { isBootId } from "./boot.ts";
 import { isId, type Rand, realRand, idOf } from "./ids.ts";
 import { isObj, plain, readOwnedJson, readOwnedText, type Read, safeParse, time, writeOwnedText, type WriteRules } from "./rootfile.ts";
@@ -26,7 +17,6 @@ export const SPOOL_MAX = 50;
 export const SCAN = 1_000;
 export const BUDGET_MS = 3_000;
 
-// What root read for one spool file: its bytes, read only when the file may be read, and fstat's word.
 export interface SpoolFile {
   bytes: Uint8Array;
   uid: number;
@@ -34,8 +24,7 @@ export interface SpoolFile {
   isFile: boolean;
 }
 
-// Why the spool can't be read, or undefined. Its folder must be root's alone, so the asker can't swap
-// the spool itself; the spool must be a real folder, the asker's, mode 700.
+// Its parent must be root's alone, so the asker can't swap the spool itself.
 export function spoolProblem(spool: string, owner: number, rootUid = 0, whose = "the agent account"): string | undefined {
   try {
     const up = lstatSync(dirname(spool));
@@ -58,10 +47,9 @@ export function spoolProblem(spool: string, owner: number, rootUid = 0, whose = 
 export interface Entry {
   name: string;
   mtimeMs: number;
-  plain: boolean; // a regular file at lstat. Only those are ever chosen or counted.
+  plain: boolean;
 }
 
-// The spool's names and times, read with lstat (no link followed), at most scan of them.
 export function listSpool(spool: string, scan = SCAN): Entry[] {
   const out: Entry[] = [];
   const dir = opendirSync(spool);
@@ -78,9 +66,8 @@ export function listSpool(spool: string, scan = SCAN): Entry[] {
   return out;
 }
 
-// One spool file, opened with no link followed and without blocking on a FIFO. Its bytes are read
-// only when it is a plain file with one link, the owner's, and at most max bytes; otherwise the stat
-// alone comes back, for the caller to refuse. Undefined when it can't be opened (a link, gone).
+// Opened with no link followed and without blocking on a FIFO. Read only when it is a plain file with
+// one link, the spool user's, and at most max bytes; otherwise the stat alone comes back, to refuse.
 export function readSpoolFile(path: string, owner: number, max = REQUEST_MAX): SpoolFile | undefined {
   let fd: number;
   try {
@@ -105,9 +92,7 @@ export interface SpoolRules {
   dir: string;
   owner: number;
   rootUid?: number;
-  // Whether a name is a request's. Plain files with other names go once older than forMs.
   isRequest(name: string): boolean;
-  // The names to read this pass, in order, at most perPass, from the plain request files.
   order(entries: readonly Entry[], perPass: number): string[];
   perPass?: number;
   max?: number;
@@ -115,31 +100,24 @@ export interface SpoolRules {
   budgetMs?: number;
   forMs?: number;
   requestMax?: number;
-  // Who the spool belongs to, for the lines: "the agent account" by default.
   whose?: string;
-  // How old an entry is for the flood's cut, lower first: its mtime by default, which the asker sets.
   age?: (e: Entry) => number;
 
-  // Kinds with a cap of their own (the connect code's 4): a flood of one kind never pushes out
-  // another, and a capped kind's files never count toward max. Within the kind, screen (a cheap check
-  // with no network, such as a state against its op's hash) removes a file that can't be one to take,
-  // oldest first, at most SCREEN_PER_PASS a pass, its verdict kept. A file not yet screened waits.
+  // A flood of one capped kind never pushes out another. A file not yet screened waits.
   kindOf?: (name: string) => string | undefined;
   caps?: Record<string, number>;
   screen?: (kind: string, name: string) => boolean;
-  // The outcomes folder, swept to its newest max after each pass, oldest first (OUTCOMES_MAX).
   outcomes?: { dir: string; max?: number };
 }
 
-// What a pass removed unread, by kind: written by its caller as one summary, never a file each.
 export type Drops = Record<string, { flood: number; expired: number; cap: number; screened: number }>;
 export const OUTCOMES_MAX = 1000;
 
 export const SCREEN_PER_PASS = 200;
 
 export interface SpoolMemory {
-  stuck: Set<string>; // names whose unlink failed: never chosen again while they are there
-  kept?: Set<string>; // names screen kept, so they aren't read again
+  stuck: Set<string>;
+  kept?: Set<string>;
 }
 export const newSpoolMemory = (): SpoolMemory => ({ stuck: new Set(), kept: new Set() });
 
@@ -147,11 +125,10 @@ export interface SpoolReport {
   did: string[];
   problems: string[];
   drops?: Drops;
-  closed?: string; // why the spool couldn't be read at all, when it couldn't
+  closed?: string;
 }
 
-// One pass over a spool. take is called for each chosen request after it is unlinked, with what was
-// read, or undefined when it couldn't be opened. A name whose unlink fails is never taken.
+// take is called after the unlink. A name whose unlink fails is never taken.
 export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Clock, "now">, report: SpoolReport, take: (name: string, f: SpoolFile | undefined) => Promise<void>): Promise<void> {
   const spool = r.dir;
   const perPass = r.perPass ?? PER_PASS;
@@ -164,8 +141,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
     return;
   }
   const all = listSpool(spool, r.scan ?? SCAN);
-  // Links, FIFOs and anything else that isn't a plain file are removed, never chosen; unlink removes
-  // a name, never what a link points to. A folder can't be removed, and is passed over.
+  // unlink removes a name, never what a link points to. A folder can't be removed, and is passed over.
   let stuck = 0;
   for (const e of all.filter((x) => !x.plain)) {
     try {
@@ -176,8 +152,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
     }
   }
   if (stuck) report.problems.push(`the spool holds ${stuck} name${stuck === 1 ? " that isn't a plain file" : "s that aren't plain files"} and can't be removed, such as a folder`);
-  // A name whose unlink failed before, such as a file with the immutable flag, never takes a slot or
-  // counts toward the cap. Names that are gone are forgotten.
+  // A name whose unlink failed (an immutable file) never takes a slot or counts toward the cap.
   const here = new Set(all.map((x) => x.name));
   for (const n of [...mem.stuck]) if (!here.has(n)) mem.stuck.delete(n);
   if (mem.stuck.size) report.problems.push(`the spool holds ${mem.stuck.size} file${mem.stuck.size === 1 ? "" : "s"} that can't be removed, passed over`);
@@ -186,9 +161,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
   const drops: Drops = {};
   const dropKind = (kind: string, why: keyof Drops[string]) => void ((drops[kind] ??= { flood: 0, expired: 0, cap: 0, screened: 0 })[why] += 1);
   const drop = (name: string, why: "flood" | "expired" | "cap") => dropKind(kindOf(name) ?? "other", why);
-  // A plain file that isn't named as a request, such as a temporary name a command left when it
-  // stopped, goes once it is older than a request may be. Root only unlinks it.
-  // A request of a kind root no longer reads goes the same way: the order never takes it.
+  // A plain file not named as a request (a temporary name left by a stopped command) goes once old.
   const readable = new Set(r.order(entries.filter((e) => r.isRequest(e.name)), Number.MAX_SAFE_INTEGER));
   const old = entries.filter((x) => !readable.has(x.name) && clock.now() - x.mtimeMs > forMs);
   for (const e of old) {
@@ -203,9 +176,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
   entries = entries.filter((x) => !old.includes(x));
   const kept = (mem.kept ??= new Set());
   for (const n of [...kept]) if (!here.has(n)) kept.delete(n);
-  // Capped kinds, apart from the rest. A file the screen hasn't seen is never cut: it waits for a
-  // later pass. A mismatch is removed, which bounds the kind's files. Only files that passed count
-  // toward the cap; past it, the newest go, one told a pass.
+  // A file the screen hasn't seen is never cut. A mismatch is removed, which bounds the kind's files.
   const apart: Entry[] = [];
   const capOf = (e: Entry) => {
     const k = kindOf(e.name);
@@ -214,7 +185,6 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
   if (r.caps) {
     let budget = SCREEN_PER_PASS;
     for (const [kind, cap] of Object.entries(r.caps)) {
-      // Oldest first, so a file waits at most as long as the files before it.
       const mine = entries.filter((e) => capOf(e) === kind).sort((a, b) => a.mtimeMs - b.mtimeMs || (a.name < b.name ? -1 : 1));
       let dropped = 0;
       for (const e of mine) {
@@ -246,7 +216,6 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
     }
     entries = entries.filter((e) => capOf(e) === undefined);
   }
-  // A flood: the oldest past max go.
   if (entries.length > max) {
     const age = r.age ?? ((e: Entry) => e.mtimeMs);
     entries.sort((a, b) => age(a) - age(b) || (a.name < b.name ? -1 : 1));
@@ -285,7 +254,6 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
   if (r.outcomes) sweepOutcomes(r.outcomes.dir, r.outcomes.max ?? OUTCOMES_MAX);
 }
 
-// The outcomes folder kept to its newest max, by mtime, oldest swept first. The removed ids.
 export function sweepOutcomes(dir: string, max: number): string[] {
   let names: string[];
   try {
@@ -312,15 +280,14 @@ export function sweepOutcomes(dir: string, max: number): string[] {
   return gone;
 }
 
-// One line for a pass's drops, for the caller's summary.
 export function dropsLine(d: Drops): string {
   return Object.entries(d)
     .map(([k, v]) => `${k}: ${[v.flood && `${v.flood} past the spool's cap`, v.cap && `${v.cap} past its kind's cap`, v.screened && `${v.screened} that couldn't be taken`, v.expired && `${v.expired} expired`].filter(Boolean).join(", ")}`)
     .join("; ");
 }
 
-// v3's request files: <rq_ULID>.<kind>.json. The kind is in the name, so root can order requests
-// without opening them; the file's own id and kind must match its name.
+// The kind is in the name, so root can order requests without opening them; the file's own id and
+// kind must match its name.
 export const REQUEST_NAME = /^(rq_[0-9A-HJKMNP-TV-Z]{26})\.([a-z][a-z-]{0,23})\.json$/;
 export const requestFileName = (id: string, kind: string) => `${id}.${kind}.json`;
 export function parseRequestName(file: string, kinds: readonly string[]): { id: string; kind: string } | undefined {
@@ -328,7 +295,6 @@ export function parseRequestName(file: string, kinds: readonly string[]): { id: 
   return m && kinds.includes(m[2]!) ? { id: m[1]!, kind: m[2]! } : undefined;
 }
 
-// The order root reads requests in: kinds by rank (lower first), then oldest first.
 export function orderBy(kinds: readonly string[], rank: (kind: string) => number = () => 0) {
   return (entries: readonly Entry[], perPass: number): string[] =>
     entries
@@ -350,8 +316,6 @@ export interface Request {
 export type RequestRead = { ok: true; request: Request } | { ok: false; why: string; expired?: true };
 const refuse = (why: string): RequestRead => ({ ok: false, why });
 
-// A request from what root read, for the id and kind its name gave, at root's time. Strict: v, id,
-// at, kind and body only; body is checked by the kind's own validator, which returns why not.
 export function readRequest(file: string, f: SpoolFile, o: { owner: number; now: number; kinds: Record<string, (body: Record<string, unknown>) => string | undefined>; forMs?: number }): RequestRead {
   const n = parseRequestName(file, Object.keys(o.kinds));
   if (!n) return refuse("the file isn't named as a request");
@@ -382,8 +346,7 @@ export function readRequest(file: string, f: SpoolFile, o: { owner: number; now:
   return { ok: true, request: v as unknown as Request };
 }
 
-// The asker's side: the request written whole to a temporary name in the spool, then renamed to its
-// own, so root never sees half a file. Run as the spool's user. The file's name, or a throw.
+// Written to a temporary name then renamed, so root never sees half a file.
 export function writeSpoolFile(dir: string, kind: string, body: Record<string, unknown>, clock: Pick<Clock, "now">, rand: Rand = realRand): { id: string; file: string } {
   const now = clock.now();
   const id = idOf("rq", now, rand);
@@ -401,17 +364,16 @@ export function writeSpoolFile(dir: string, kind: string, body: Record<string, u
   return { id, file };
 }
 
-// Each request's outcome, one file per request: <outcomes folder>/<rq id>.json, root's at 644, in a
-// folder of the spool's own, root's at 711. Nobody can list the folder, so only who knows a request's
-// id (its asker: 80 random bits) reads its outcome, and no spool's junk can push out another's.
+// The folder is root's at 711. Nobody can list it, so only who knows a request's id (its asker: 80
+// random bits) reads its outcome, and no spool's junk can push out another's.
 export interface Outcome {
   id: string;
   at: number;
-  mono?: number; // the monotonic clock when it was written
-  boot?: string; // the boot it was written in
+  mono?: number;
+  boot?: string;
   ok: boolean;
   said: string;
-  code?: ErrorCode; // why it was refused, as the envelope's error.code says it
+  code?: ErrorCode;
   op?: string;
 }
 export const OUTCOME_KEEP_MS = 60 * 60_000;
@@ -422,7 +384,7 @@ const outcomeFile = (dir: string, id: string) => {
 function outcomeProblem(o: unknown): string | undefined {
   return isObj(o) && isId("rq", o.id) && time(o.at) && typeof o.ok === "boolean" && plain(o.said, 240) && (o.op === undefined || isId("op", o.op)) && (o.code === undefined || (ERROR_CODES as readonly unknown[]).includes(o.code)) && (o.mono === undefined || Number.isSafeInteger(o.mono)) && (o.boot === undefined || isBootId(o.boot)) ? undefined : "it isn't an outcome taskbox reads";
 }
-// Records an outcome once: a request's first outcome stands. False when one was there.
+// A request's first outcome stands.
 export function recordOutcome(dir: string, o: Outcome, w: Omit<WriteRules, "mode"> = {}): boolean {
   const path = outcomeFile(dir, o.id);
   // The outcomes folder above each spool's must be root's alone too, or its spool folder could be swapped.
@@ -437,7 +399,6 @@ export function recordOutcome(dir: string, o: Outcome, w: Omit<WriteRules, "mode
     if (!st.isDirectory() || st.uid !== (w.owner ?? 0) || (st.mode & 0o7777) !== 0o711) throw new Error(`${dir} isn't root's at 711`);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    // The outcomes folder itself, root's at 755, made once.
     mkdirSync(dirname(dir), { recursive: true, mode: 0o755 });
     mkdirSync(dir, { mode: 0o711 });
     w.chown?.(dir, w.owner ?? 0, 0);
@@ -452,9 +413,8 @@ export function recordOutcome(dir: string, o: Outcome, w: Omit<WriteRules, "mode
 export function readOutcome(dir: string, id: string, rootUid = 0): Read<Outcome> {
   return readOwnedJson(outcomeFile(dir, id), { owner: rootUid, max: 4096 }, (v) => outcomeProblem(v) ?? (v as Outcome));
 }
-// An outcome goes at whichever comes first: the wall clock an hour past it, a restart of the box, or,
-// in the same boot, an hour of the monotonic clock. A clock gone back keeps it; boot and mono still
-// end it. The asker waits seconds for it. The ids removed.
+// An outcome goes after an hour of wall clock, a restart, or an hour of mono time in the same boot,
+// whichever comes first, so a clock gone back can't keep it.
 export function keepOutcomes(dir: string, at: number | { wall: number; mono?: number; boot?: string }): string[] {
   const m = typeof at === "number" ? { wall: at } as { wall: number; mono?: number; boot?: string } : at;
   const gone: string[] = [];
@@ -468,7 +428,6 @@ export function keepOutcomes(dir: string, at: number | { wall: number; mono?: nu
     try {
       const path = join(dir, n);
       const t = lstatSync(path).mtimeMs;
-      // A clock gone back removes nothing: boot and mono decide then.
       let stale = m.wall - t > OUTCOME_KEEP_MS;
       if (!stale && (m.mono !== undefined || m.boot !== undefined)) {
         const o = readOwnedJson(path, { owner: lstatSync(path).uid, max: 4096 }, (v) => outcomeProblem(v) ?? (v as Outcome));

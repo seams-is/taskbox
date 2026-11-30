@@ -1,31 +1,22 @@
-// A pool account's last agent's files, cleared before another agent's workspace opens in it. The
-// guard's pass does it for a starting workspace whose account another agent used (model.ts assign
-// sets clear), and an admin's workspace clear does the same at once.
-//
-// - The home is renamed, as root, into /Users/.taskbox-cleared, root's at mode 700, and an empty home
-//   is made at once. One rename, which follows no link, so the new agent finds an empty home, and
-//   nobody but root can reach the old files from then on: not the account itself, though it owns
-//   them, nor another pool account through a folder the old agent left open.
-// - Then root deletes them there. Nothing but root can reach that folder, so nothing can plant a link
-//   while the delete runs; find -x stays on one volume and follows no link.
-// The guard keeps an op of type workspace-clear for each, so op list shows it, and a restart carries
-// the delete on.
+// The old home is renamed as root into /Users/.taskbox-cleared (root's, 700) and made again empty: one
+// rename that follows no link, so only root reaches the old files. Root deletes them there, where
+// nothing can plant a link; find -x stays on one volume. An op carries the delete across a restart.
 import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, type Stats, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sys } from "../sys.ts";
 
-// The root-only folder the old homes are moved into, in /Users so the rename stays on one volume.
+// In /Users so the rename stays on one volume.
 export const CLEARED = ".taskbox-cleared";
-// The most one delete may take before its process group is killed; the next pass tries again.
+// Past it the process group is killed; the next pass tries again.
 export const DELETE_MS = 30 * 60_000;
 
 export interface HandoverDeps {
   sys: Sys;
-  usersDir: string; // /Users
+  usersDir: string;
   rootUid?: number;
-  chown(path: string, uid: number, gid: number): void; // root's lchown
+  chown(path: string, uid: number, gid: number): void;
   now(): number;
-  lstat?: (path: string) => Stats; // lstatSync on the box: how the account's own folders are told
+  lstat?: (path: string) => Stats;
 }
 
 export interface Account {
@@ -53,7 +44,6 @@ export function usersOk(d: HandoverDeps): boolean {
   }
 }
 
-// The root-only folder, made when missing. Undefined when it is there and isn't root's at 700.
 export function clearedDir(d: HandoverDeps): string | undefined {
   const dir = join(d.usersDir, CLEARED);
   try {
@@ -70,8 +60,7 @@ export function clearedDir(d: HandoverDeps): string | undefined {
   return isRoots(d, dir, 0o700) ? dir : undefined;
 }
 
-// ~/Library/LaunchAgents as a root-owned empty file, so the account can't put a launch agent there
-// (the bootout at pause is the main bar; this is the second). Made with the home. False when it can't.
+// Root's and empty, so the account can't put a launch agent there: a second bar after the bootout at pause.
 export function launchAgentsPlaceholder(d: HandoverDeps, a: Account, home: string): boolean {
   const look = d.lstat ?? lstatSync;
   const lib = join(home, "Library");
@@ -99,8 +88,6 @@ export function launchAgentsPlaceholder(d: HandoverDeps, a: Account, home: strin
   }
 }
 
-// The home as taskbox makes it: a real folder of the account's, mode 700, with the LaunchAgents
-// placeholder in it. False when it isn't.
 export function remakeHome(d: HandoverDeps, a: Account, home: string): boolean {
   const look = d.lstat ?? lstatSync;
   let st;
@@ -121,8 +108,7 @@ export function remakeHome(d: HandoverDeps, a: Account, home: string): boolean {
   return back.isDirectory() && back.uid === a.uid && (back.mode & 0o7777) === 0o700 && launchAgentsPlaceholder(d, a, home);
 }
 
-// The account's home moved into the root-only folder and made again, empty. The account must run
-// nothing (the caller stopped it). Undefined when done, or why not.
+// The account must run nothing: the caller stopped it.
 export function moveAside(d: HandoverDeps, a: Account): string | undefined {
   if (!usersOk(d)) return `${d.usersDir} isn't root's alone`;
   const dir = clearedDir(d);
@@ -154,7 +140,6 @@ const existsIn = (dir: string, name: string) => {
   }
 };
 
-// The folders moved aside for an account, waiting to be deleted.
 export function movedFor(d: HandoverDeps, user: string): string[] {
   const dir = join(d.usersDir, CLEARED);
   if (!isRoots(d, dir, 0o700)) return [];
@@ -168,8 +153,7 @@ export function movedFor(d: HandoverDeps, user: string): string[] {
   }
 }
 
-// Every folder moved aside for the account, deleted by root inside the root-only folder. Flags that
-// keep a file from deletion go first. The folders left, if any.
+// Flags that keep a file from deletion go first.
 export async function deleteMoved(d: HandoverDeps, user: string): Promise<string[]> {
   const left: string[] = [];
   for (const dir of movedFor(d, user)) {

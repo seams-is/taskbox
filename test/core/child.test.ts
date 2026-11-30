@@ -1,30 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { OpDecl } from "../../src/optypes/decl.ts";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { oneShotLabel, oneShotPlist, oneShotScript, parseReport, reloadThroughLaunchd, reportLine } from "../../src/core/child.ts";
-import { eventLog, readEvents } from "../../src/core/events.ts";
-import { begin, type Op, readOp } from "../../src/core/ops.ts";
 import { RELOAD_JOB } from "../../src/ops.ts";
 import { FakeSys } from "../fake.ts";
-import { CHILD_BUN } from "../../src/core/child.ts";
-const APP = "/opt/taskbox/app/src/cli.ts";
-
-const uid = process.getuid!();
-const update: OpDecl = { who: ["owner"], wayBack: "It can only finish.", type: "update", phases: ["downloading", "verifying", "installing", "proving"], pointOfNoReturn: "installing", onBoot: () => "fail" };
-
-function setup() {
-  const sys = new FakeSys();
-  const root = mkdtempSync(join(tmpdir(), "taskbox-child-"));
-  const ops = { dir: root, owner: uid };
-  const evDir = { dir: join(root, "events"), owner: uid };
-  const lines: string[] = [];
-  const d = { sys, ops, events: eventLog("guard", evDir, sys), log: (l: string) => lines.push(l), boot: "boot-1" };
-  const b = begin([], update, { subject: "box", params: { to: "3.0.1" }, actor: "approver (signed, key SHA256:abc)" }, sys.now());
-  if (b.kind !== "start") throw new Error();
-  return { sys, d, op: b.op, lines, events: () => readEvents([{ ...evDir, writer: "guard" }]).events };
-}
 
 describe("reports", () => {
   test("a report is one prefixed line the guard reads back", () => {
@@ -54,20 +34,6 @@ describe("the one-shot reload", () => {
     expect(() => oneShotScript({ ...o, target: "x; rm -rf /" })).toThrow();
     expect(oneShotPlist(RELOAD_JOB, "a < b & c")).toContain("<string>a &lt; b &amp; c</string>");
   });
-  test("is written as root's, after a one-shot left from before is booted out, and bootstrapped", async () => {
-    const sys = new FakeSys();
-    sys.responders.push((cmd) => (cmd === "/bin/launchctl" ? { code: 0, stdout: "", stderr: "" } : undefined));
-    const dir = mkdtempSync(join(tmpdir(), "taskbox-oneshot-"));
-    const owned: string[] = [];
-    const shot = { ...o, token: join(dir, "tok"), self: join(dir, "r.plist") };
-    expect(await reloadThroughLaunchd({ sys, chown: (p) => owned.push(p), timeoutMs: 1000, rootUid: process.getuid!() }, shot)).toBe(true);
-    expect(sys.calls.map((c) => c.args.join(" "))).toEqual([`bootout system/${RELOAD_JOB}`, `bootstrap system ${shot.self}`]);
-    expect(owned.length).toBe(2);
-    expect(readFileSync(shot.self, "utf8")).toBe(oneShotPlist(RELOAD_JOB, oneShotScript(shot)));
-  });
-});
-
-describe("reports", () => {
   test("a report with __proto__ anywhere isn't a report", () => {
     expect(parseReport('taskbox-report {"end":{"state":"succeeded","result":{"__proto__":{"x":1}}}}')).toBeUndefined();
     expect(parseReport('taskbox-report {"__proto__":{"phase":"x"},"progress":{"done":1}}')).toBeUndefined();
@@ -83,6 +49,9 @@ describe("children", () => {
     const shot = { job: RELOAD_JOB, target: "com.example.taskbox.guard", plist: "/x.plist", token: join(dir, "tok"), self: join(dir, "r.plist"), waitS: 20 };
     const owned: string[] = [];
     expect(await reloadThroughLaunchd({ sys, chown: (p) => owned.push(p), timeoutMs: 1000, rootUid: process.getuid!() }, shot)).toBe(true);
+    // A one-shot left from before is booted out first, or the bootstrap would fail.
+    expect(sys.calls.map((c) => c.args.join(" "))).toEqual([`bootout system/${RELOAD_JOB}`, `bootstrap system ${shot.self}`]);
+    expect(owned.length).toBe(2);
     expect(readFileSync(shot.self, "utf8")).toBe(oneShotPlist(RELOAD_JOB, oneShotScript(shot)));
     chmodSync(dir, 0o777);
     await expect(reloadThroughLaunchd({ sys, chown: () => {}, timeoutMs: 1000, rootUid: process.getuid!() }, shot)).rejects.toThrow("root's alone");

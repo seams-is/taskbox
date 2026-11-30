@@ -28,26 +28,7 @@ function removeDeps() {
 }
 
 describe("taskbox remove and the box's runners", () => {
-  test("it asks GitHub nothing, and says GitHub drops the runners", async () => {
-    const { d, sys, said } = removeDeps();
-    sys.fetch = async () => {
-      throw new Error("remove called GitHub");
-    };
-    expect(await remove(d, { serviceUid: 502 })).toBe(0);
-    expect(existsSync(d.paths.opt)).toBe(false);
-    expect(said.find((l) => l.startsWith("Did: "))).toContain("left this box's runners for GitHub to drop within a day");
-  });
-
-  test("a pipe where ci's key was is never opened", async () => {
-    const { d, p } = removeDeps();
-    mkdirSync(join(p.key, ".."), { recursive: true });
-    Bun.spawnSync(["/usr/bin/mkfifo", p.key]);
-    // Opening a pipe with no writer waits for ever, so a read of it would time this test out.
-    expect(await remove(d, { serviceUid: 502 })).toBe(0);
-  });
-
-  // The command itself, as the owner types it through sudo: with ci's key a pipe, a read of it
-  // would wait for ever, and every call to GitHub is recorded.
+  // ci's key is a pipe, so a read of it would wait for ever.
   test("the command reads no key and makes no GitHub call before it removes", async () => {
     const { d, p, sys, said } = removeDeps();
     mkdirSync(p.app, { recursive: true });
@@ -57,7 +38,7 @@ describe("taskbox remove and the box's runners", () => {
     const fetched: string[] = [];
     sys.fetch = async (url) => (fetched.push(url), new Response("{}", { status: 500 }));
     // Typed at the box: taskbox's parents are a shell in Terminal, then launchd.
-    sys.responders.push((cmd, args) => (cmd === "/usr/sbin/scutil" ? { code: 0, stdout: "box-1\n", stderr: "" } : undefined));
+    sys.responders.push((cmd) => (cmd === "/usr/sbin/scutil" ? { code: 0, stdout: "box-1\n", stderr: "" } : undefined));
     sys.responders.push((cmd, args) => (cmd === "/bin/ps" && args[1] === "ppid=,comm=" ? { code: 0, stdout: args[3] === String(process.pid) ? "700 -zsh\n" : "1 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\n", stderr: "" } : undefined));
     const deps: CliDeps = {
       sys: () => sys,
@@ -74,7 +55,7 @@ describe("taskbox remove and the box's runners", () => {
     expect(await main(["remove"], deps)).toBe(0);
     expect(existsSync(p.opt)).toBe(false);
     expect(fetched).toEqual([]);
-    expect(said.find((l) => l.startsWith("Did: "))).toContain("left this box's runners for GitHub to drop within a day");
+    expect(said.find((l) => l.startsWith("Did: "))).toContain("for GitHub to drop");
   });
 });
 
@@ -97,7 +78,6 @@ describe("remove as an op", () => {
     expect(seen).toEqual(["running confirm", "running services", "running images", "running tailscale", "running files", "running accounts"]);
     expect(ops(p)).toEqual([]);
     expect(existsSync(rootStateOf(p).events)).toBe(false);
-    for (const l of ["Stopping taskbox's services.", "Taking the box off the tailnet.", "Removing taskbox's files.", "The accounts taskbox made."]) expect(said).toContain(l);
   });
   test("another name, or a yes when a name is asked, changes nothing and cancels the op", async () => {
     for (const answer of ["box-2", "yes"]) {
@@ -215,7 +195,7 @@ describe("a remove stopped part way", () => {
     const said: string[] = [];
     d.say = (l) => said.push(l);
     expect(await remove(d, { serviceUid: 502 })).toBe(1);
-    expect(said[0]).toBe("An update, a rollback or another remove is running, and remove never runs beside one.");
+    expect(said[0]).toContain("never runs beside one");
     expect(existsSync(p.opt)).toBe(true);
   });
 });

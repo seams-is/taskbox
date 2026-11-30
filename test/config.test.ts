@@ -1,11 +1,10 @@
-// taskbox.json: the settings for labels, sources, classes and timings (v2.4.0), and the keys an
-// earlier release reads.
+// taskbox.json: labels, sources, classes, timings, and keys an earlier release reads.
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetUrl, type Config, DEFAULT_TIMINGS, labelsFor, loadConfig, releaseRepoOf, sourceOf, timingsOf } from "../src/config.ts";
-import { sourceLine } from "../src/ops.ts";
-import { CFG, settingsText, tempRoot } from "./helpers.ts";
+import { unknownKeys } from "../src/settings/classes.ts";
+import { settingsText, tempRoot } from "./helpers.ts";
 
 // The box's settings without its own job source, so each test sets the source it means.
 const base = () => {
@@ -106,10 +105,6 @@ describe("the settings", () => {
     expect(load({ publicRepo: "taskbox" })).toThrow("publicRepo is the public repo");
     expect(load({ publicRepo: "example-org/taskbox?x" })).toThrow("publicRepo is the public repo");
   });
-  test("check's source line names the classes, and says they wait when there is no source", () => {
-    expect(sourceLine({ ...CFG, classes: [{ name: "merge", when: { event: ["merge_group"] } }] })).toBe("none: the box follows the jobs its VMs take. The classes (merge) wait for a source");
-    expect(sourceLine({ ...CFG, actionsAppId: 4242, classes: [{ name: "merge", when: { event: ["merge_group"] } }] })).toBe("github-actions, App 4242, 1 repo. Classes: merge, then jobs");
-  });
 });
 
 describe("taskbox.json from v2.3.0 on", () => {
@@ -120,5 +115,29 @@ describe("taskbox.json from v2.3.0 on", () => {
     const labels = labelsFor(load({})(), "macos");
     expect(labels[0]).toBe(c.label);
     if (c.mergeLabel) expect(labels).toContain(c.mergeLabel);
+  });
+});
+
+describe("settings of features gone in v3.0.0-rc.2", () => {
+  test("an older taskbox.json that still has them loads, with no error and no warning, and they are passed over", () => {
+    const c = base();
+    const said: string[] = [];
+    const cfg = load(
+      {
+        // Network capture's setting.
+        network: { diagnostics: "on", keepDays: 7 },
+        // The hourly box check's and the hold lease's away settings, beside one that stays.
+        away: { githubFailures: 4, watchdogIntervalMinutes: 60, canaryIntervalMinutes: 60, waitingAlarmMinutes: 40, holdLeaseHours: 12, holdAlarmHours: 24, requestAlertMinutes: 60 },
+        // The load test's repo, beside the jobs repo.
+        sources: [{ type: "github-actions", appId: 4242, repos: [c.jobsFrom, { name: "example-org/load", role: "load", runnerGroup: "taskbox-load" }] }],
+      },
+      undefined,
+      (l) => said.push(l),
+    )();
+    expect(said).toEqual([]);
+    expect(cfg.away).toEqual({ githubFailures: 4 });
+    expect(sourceOf(cfg)).toEqual({ type: "github-actions", appId: 4242, repos: [c.jobsFrom] });
+    // A settings repo commit that names network lists it as no unknown key.
+    expect(unknownKeys({ network: {}, someNewKey: 1 })).toEqual(["someNewKey"]);
   });
 });

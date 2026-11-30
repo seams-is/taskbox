@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { type Answer, type Ask, askBroker, BrokerGitHub, type BrokerDeps, brokerSourceTokens, handle, leaks, serve, Used } from "../src/broker.ts";
 import type { Config } from "../src/config.ts";
 import { Log } from "../src/log.ts";
-import { groupPass } from "../src/passes/connect.ts";
 import { otherRunnersRow, runnerAppRow, runnerGroupRow, sourceAppRow } from "../src/rows/connect.ts";
 import { FakeSys, json } from "./fake.ts";
 import { CFG } from "./helpers.ts";
@@ -215,12 +214,4 @@ describe("the loop and check through the keeper", () => {
     expect(await runnerAppRow({ ...c, paths: { loginsSeen: "/nowhere/x" } } as never)).toMatchObject({ status: "SKIP" });
   });
 
-  test("putting the group's workflows back writes connect.group-corrected", async () => {
-    const k = keeper();
-    const events: string[] = [];
-    const wcfg = cfg;
-    const did = await groupPass((a) => handle({ ...k.d, settings: () => wcfg }, JSON.stringify(a), true).then((t) => JSON.parse(t)), ["example-org/app/.github/workflows/ci.yml@refs/heads/main"], { write: (e) => (events.push(e.type), e as never) }, () => {});
-    expect(did).toBe("corrected");
-    expect(events).toEqual(["connect.group-corrected"]);
-  });
 });

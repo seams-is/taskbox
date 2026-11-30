@@ -1,6 +1,4 @@
-// The box's update env (update/box.ts) on a temp root, with the real tar: the stage checks the
-// tree and the release keys, the install keeps the running install's tools beside the new tree, the
-// swap moves both links, and prune keeps the newest three installs.
+// The box's update env on a temp root with the real tar: stage, install, swap, prune.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +7,7 @@ import { paths } from "../src/config.ts";
 import { gitTreeSha } from "../src/hop.ts";
 import { prune } from "../src/layout.ts";
 import { statementText } from "../src/release.ts";
-import { EMPTY_REVOKES, REVOKES, revokeListText } from "../src/release/revokes.ts";
+import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import type { SignerState } from "../src/release/signers.ts";
 import { boxEnv, readSigners, runningOf, updateFiles } from "../src/update/box.ts";
 import { readInstallRecord, writeInstallRecord } from "../src/update/records.ts";
@@ -55,7 +53,7 @@ function box() {
 }
 
 // A release tree for 3.0.1 under one top folder, pinning `pin`, its tarball by the real tar.
-function release(root: string, pin: string, extra: Record<string, string> = {}, list: string | null = EMPTY_REVOKES) {
+function release(root: string, pin: string, extra: Record<string, string> = {}, list: string | null = revokeListText([])) {
   const dir = join(root, "rel");
   const top = join(dir, "taskbox");
   mkdirSync(join(top, "src"), { recursive: true });
@@ -66,12 +64,26 @@ function release(root: string, pin: string, extra: Record<string, string> = {}, 
   for (const [k, v] of Object.entries(extra)) writeFileSync(join(top, k), v);
   const tgz = join(dir, "taskbox-v3.0.1.tar.gz");
   Bun.spawnSync(["/usr/bin/tar", "-czf", tgz, "-C", dir, "taskbox"], { env: { PATH: "/usr/bin:/bin" } });
-  const st = statementFor("3.0.1", { tree: gitTreeSha(top), sha256: sha(readFileSync(tgz)), assets: { [REVOKES]: sha(EMPTY_REVOKES) } });
+  const st = statementFor("3.0.1", { tree: gitTreeSha(top), sha256: sha(readFileSync(tgz)), assets: { [REVOKES]: sha(revokeListText([])) } });
   const d: Downloaded = { statement: new TextEncoder().encode(statementText(st)), signature: new TextEncoder().encode("sig"), tarball: tgz, tarballSha256: st.sha256, assets: {}, ...(list === null ? {} : { revokes: new TextEncoder().encode(list) }) };
   return { st, d };
 }
 
 describe("the box's update env", () => {
+  test("paused: says why no job VM starts, from control.json, so the proof waives the selftest and the test job", () => {
+    const b = box();
+    const put = (v: Record<string, unknown>) => writeFileSync(b.s.control, `${JSON.stringify({ v: 1, gen: 3, since: 1, actor: "ci", ...v })}\n`, { mode: 0o644 });
+    expect(b.env.paused!()).toBeUndefined();
+    put({ availability: "active" });
+    expect(b.env.paused!()).toBeUndefined();
+    put({ availability: "paused", reason: "rendering" });
+    expect(b.env.paused!()).toBe("the box is paused");
+    put({ availability: "drained", reason: "update op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ" });
+    expect(b.env.paused!()).toBe("the box is drained for this update");
+    put({ availability: "stopped" });
+    expect(b.env.paused!()).toBe("the box is stopped");
+  });
+
   test("the running install reads from its link and its record, or v2's tag", () => {
     const b = box();
     expect(runningOf(b.p, me)).toMatchObject({ version: "3.0.0", dir: b.cur });

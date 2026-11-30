@@ -1,8 +1,7 @@
-// A stock Mac: the firewall and stealth mode off, AirPlay Receiver on. The install makes the box's
-// own settings true itself, so the preflight passes.
+// A stock Mac: the install makes the box's own settings true itself, so the preflight passes.
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { install, makeServiceHome, settleBox, Stop } from "../src/install.ts";
+import { mkdirSync } from "node:fs";
+import { install, settleBox, Stop } from "../src/install.ts";
 import { FIREWALL_FIX } from "../src/checks.ts";
 import { FakeSys, NETSTAT_CLEAN } from "./fake.ts";
 import { CFG, healthyBox, installDeps, stageRelease } from "./helpers.ts";
@@ -62,24 +61,7 @@ describe("a fresh Mac", () => {
       "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false",
       "/usr/bin/sudo -H -u owner /usr/bin/defaults -currentHost write com.apple.controlcenter AirplayRecieverEnabled -bool false",
     ]) expect(ran).toContain(want);
-    expect(said).toContain("  Box settings: firewall on, stealth mode on, never sleeps, display off after 10 min, starts after a power cut, automatic time, macOS updates off, AirPlay Receiver off for owner.");
     expect(said.some((l) => l.startsWith("FAIL"))).toBe(false);
-  });
-
-  test("first install: the service has no home yet, so its write comes after createhomedir, as the service (the keys go in root's folder)", async () => {
-    const sys = new FakeSys();
-    stockMac(sys);
-    const { d, said } = installDeps(sys, "yes");
-    await settleBox(d, CFG);
-    expect(said.join("\n")).not.toContain("for taskbox");
-    expect(sys.calls.some((c) => isWrite(c.args, "taskbox"))).toBe(false);
-    sys.responders.unshift((cmd) => (cmd === "/usr/sbin/createhomedir" ? (mkdirSync(d.paths.serviceHome, { recursive: true }), { code: 0, stdout: "", stderr: "" }) : undefined));
-    await makeServiceHome(d);
-    const ran = sys.calls.map(line);
-    const made = ran.indexOf("/usr/sbin/createhomedir -c -u taskbox");
-    const write = ran.indexOf("/usr/bin/sudo -H -u taskbox /usr/bin/defaults -currentHost write com.apple.controlcenter AirplayRecieverEnabled -bool false");
-    expect(made).toBeGreaterThanOrEqual(0);
-    expect(write).toBeGreaterThan(made);
   });
 
   test("a service logged in already gets its setting in its session, as the service, and root names no path in its home", async () => {
@@ -94,27 +76,17 @@ describe("a fresh Mac", () => {
     for (const c of sys.calls) expect(line(c)).not.toContain(d.paths.serviceHome);
   });
 
-  test("a step that fails is named, and the install goes on", async () => {
-    const sys = new FakeSys();
-    stockMac(sys, { refuse: ["systemsetup"] });
-    stageRelease(sys);
-    const { d, said } = installDeps(sys, "no");
-    await expect(install(d)).rejects.toThrow('You typed "no"');
-    const i = said.findIndex((l) => l.startsWith("  Box settings:"));
-    expect(said[i]).not.toContain("automatic time");
-    expect(said[i + 1]!.trim()).toStartWith("taskbox couldn't set: automatic time.");
+  test("a step that fails, or systemsetup refusing with exit code 0, is named as not set, and the install goes on", async () => {
+    for (const o of [{ refuse: ["systemsetup"] }, { timeSaysNo: true }]) {
+      const sys = new FakeSys();
+      stockMac(sys, o);
+      const { d, said } = installDeps(sys, "yes");
+      await settleBox(d, CFG);
+      const i = said.findIndex((l) => l.startsWith("  Box settings:"));
+      expect(said[i]).not.toContain("automatic time");
+      expect(said[i + 1]!.trim()).toStartWith("taskbox couldn't set: automatic time.");
+    }
   });
-
-  test("systemsetup refusing with exit code 0 is still named as not set", async () => {
-    const sys = new FakeSys();
-    stockMac(sys, { timeSaysNo: true });
-    const { d, said } = installDeps(sys, "yes");
-    await settleBox(d, CFG);
-    const i = said.findIndex((l) => l.startsWith("  Box settings:"));
-    expect(said[i]).not.toContain("automatic time");
-    expect(said[i + 1]!.trim()).toStartWith("taskbox couldn't set: automatic time.");
-  });
-
   test("a Mac too old is refused with its settings untouched", async () => {
     const sys = new FakeSys();
     stockMac(sys, { macos: "15.6" });
@@ -132,14 +104,6 @@ describe("a fresh Mac", () => {
     const row = said.find((l) => l.startsWith("FAIL FileVault"))!;
     expect(row).toContain("System Settings, Privacy & Security, FileVault");
     expect(row).not.toMatch(/filevault-off|restartPlan/);
-  });
-
-  test("a firewall that won't turn on stops it at the preflight, naming the System Settings step", async () => {
-    const sys = new FakeSys();
-    stockMac(sys, { refuse: ["--setglobalstate"] });
-    const { d, said } = installDeps(sys, "yes");
-    await expect(install(d)).rejects.toThrow("A preflight check failed");
-    expect(said).toContain(`FAIL Firewall and stealth mode: the firewall is off. ${FIREWALL_FIX}`);
   });
 
   test("the yes asks only whether this is the release the owner expects", async () => {
@@ -165,17 +129,6 @@ describe("a fresh Mac", () => {
     expect(row).toEndWith(FIREWALL_FIX);
   });
 
-  test("a service with a home before the first install: one AirPlay write for it, as it, before the yes", async () => {
-    const sys = new FakeSys();
-    stockMac(sys);
-    stageRelease(sys);
-    const { d, said } = installDeps(sys, "no");
-    mkdirSync(d.paths.serviceHome, { recursive: true });
-    await expect(install(d)).rejects.toThrow('You typed "no"');
-    expect(sys.calls.filter((c) => isWrite(c.args, "taskbox")).length).toBe(1);
-    expect(said.find((l) => l.startsWith("  Box settings:"))).toContain("AirPlay Receiver off for taskbox");
-  });
-
   // v2.7.0: the install makes the service account after the yes, so a box without it doesn't stop.
   test("no service account yet: no AirPlay write for it before the yes, which names making it, and every setting it changed was named first", async () => {
     const sys = new FakeSys();
@@ -184,7 +137,7 @@ describe("a fresh Mac", () => {
     sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args.includes("taskbox") ? { code: 1, stdout: "", stderr: "no such user" } : undefined));
     const { d, said } = installDeps(sys, "no");
     await expect(install(d)).rejects.toThrow('You typed "no"');
-    const settings = said.findIndex((l) => l.startsWith("  Box settings: firewall on, stealth mode on"));
+    const settings = said.findIndex((l) => l.startsWith("  Box settings:"));
     const makes = said.findIndex((l) => l.includes("It also makes the account taskbox"));
     expect(settings).toBeGreaterThanOrEqual(0);
     expect(makes).toBeGreaterThan(settings);

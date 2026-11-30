@@ -1,7 +1,4 @@
-// The box's own numbers for a job's VM, kept apart from the guest's (usage.ts): the VM's processes'
-// phys_footprint from proc_pid_rusage, the VM folder's size on disk, the box's swap in use, and the
-// GPU's busy share, which only root can read (passes/gpu.ts). Each read here has a time limit, and a
-// read that fails is left out, never a job's failure.
+// The box's own numbers for a job's VM, kept apart from the guest's (usage.ts). The GPU's busy share only root can read (passes/gpu.ts). A read that fails is left out, never a job's failure.
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { dirname, join } from "node:path";
 import type { Paths } from "./config.ts";
@@ -25,10 +22,8 @@ export async function swapUsedMB(sys: Pick<Sys, "run">): Promise<number | undefi
   return r.code === 0 ? parseSwapUsage(r.stdout) : undefined;
 }
 
-// The VM's folder and its disk, where Tart keeps a VM it cloned.
 export const vmFolder = (p: Pick<Paths, "tartHome">, vm: string) => join(p.tartHome, "vms", vm);
 
-// du -sk: the folder's size on disk in KB. A sparse disk counts what it holds.
 export function parseDuKB(out: string): number | undefined {
   const v = Number(/^(\d+)\s/.exec(out)?.[1]);
   return Number.isSafeInteger(v) && v >= 0 ? v : undefined;
@@ -40,8 +35,6 @@ export async function folderMB(sys: Pick<Sys, "run">, dir: string): Promise<numb
   return kb === undefined ? undefined : Math.round(kb / 1024);
 }
 
-// The processes that hold the VM's disk open: Tart's run and the Virtualization framework's VM
-// process, whose footprint holds the guest's memory. lsof -t prints one pid a line.
 export async function vmPids(sys: Pick<Sys, "run">, dir: string): Promise<number[]> {
   const r = await sys.run("/usr/sbin/lsof", ["-t", "--", join(dir, "disk.img")], { timeoutMs: LIMIT_MS }).catch(() => quiet);
   if (r.code !== 0) return [];
@@ -57,13 +50,11 @@ export function footprintOf(buf: ArrayBuffer): number {
   return Number(new DataView(buf).getBigUint64(FOOTPRINT_AT, true));
 }
 
-// One process's phys_footprint in bytes, or undefined when it can't be read (gone, or not ours).
 export type Footprint = (pid: number) => number | undefined;
 
 let rusage: ((pid: number, flavor: number, buf: ReturnType<typeof ptr>) => number) | undefined;
 export const rusageFootprint: Footprint = (pid) => {
   try {
-    // Loaded on first use: libSystem's proc_pid_rusage, as gate.ts loads getrlimit.
     rusage ??= dlopen("/usr/lib/libSystem.B.dylib", { proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 } }).symbols.proc_pid_rusage as unknown as typeof rusage;
     const buf = new BigUint64Array(RUSAGE_V2_BYTES / 8);
     if (rusage!(pid, RUSAGE_INFO_V2, ptr(buf)) !== 0) return undefined;
@@ -73,8 +64,7 @@ export const rusageFootprint: Footprint = (pid) => {
   }
 };
 
-// A process's executable, from the kernel (proc_pidpath), which its own arguments can't change; or
-// undefined when it can't be read.
+// From the kernel (proc_pidpath), which the process's own arguments can't change.
 const PATH_MAX = 4096;
 let pidpath: ((pid: number, buf: ReturnType<typeof ptr>, size: number) => number) | undefined;
 export const procPidPath = (pid: number): string | undefined => {
@@ -88,7 +78,6 @@ export const procPidPath = (pid: number): string | undefined => {
   }
 };
 
-// The VM's footprint in MB: the sum over its processes, or undefined when none could be read.
 export function footprintMB(pids: number[], read: Footprint): number | undefined {
   const each = pids.map(read).filter((x): x is number => x !== undefined && Number.isFinite(x) && x >= 0);
   return each.length ? Math.round(each.reduce((a, b) => a + b, 0) / MB) : undefined;
@@ -103,7 +92,6 @@ export function parseGpuBusy(out: string): number | undefined {
   return Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 10) / 10 : undefined;
 }
 
-// The guard's GPU samples: root's file beside its state, anyone may read it. A day of them, one a minute.
 export const GPU_KEPT = 1440;
 export interface GpuSample {
   at: number;
@@ -112,7 +100,7 @@ export interface GpuSample {
 export interface GpuFile {
   v: 1;
   samples: GpuSample[];
-  why?: string; // why there are none, such as a Mac whose powermetrics has no GPU sampler
+  why?: string;
 }
 export const gpuFile = (p: Pick<Paths, "guardState">) => join(dirname(p.guardState), "taskbox-gpu.json");
 
@@ -133,7 +121,6 @@ export function writeGpu(p: Pick<Paths, "guardState">, f: GpuFile, owner = 0): v
   writeOwnedText(gpuFile(p), JSON.stringify({ v: 1, samples: f.samples.slice(-GPU_KEPT), ...(f.why ? { why: f.why } : {}) }), { mode: 0o644, owner });
 }
 
-// The GPU's mean busy share over a job, from the samples inside it.
 export function gpuShare(f: GpuFile | undefined, from: number, to: number): { busy: number; n: number } | undefined {
   const inside = (f?.samples ?? []).filter((s) => s.at >= from && s.at <= to);
   if (!inside.length) return undefined;

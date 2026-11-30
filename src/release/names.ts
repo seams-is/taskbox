@@ -1,6 +1,5 @@
-// The PR check's name search over a unified diff's added lines: an email that isn't a no-reply one or
-// an example's, a tailnet name that isn't an example's, and any of the extra words the repo's secret
-// names: people's names, home folders and private repos. Each hit, by file and line.
+// The PR check's search of a diff's added lines for real emails, tailnet names, and the extra words
+// the repo's secret names (people's names, home folders, private repos).
 export interface Hit {
   file: string;
   line: number;

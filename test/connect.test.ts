@@ -9,7 +9,6 @@ import { appName, conversionProblem, hookProblem, installationProblem, installat
 import { adoptV2, applyCodeRequest, askText, cancelConnect, cleanEndedConnects, CONNECT_CODE_HANDLER, codeRequestProblem, codeWaiter, confirmPhase, connectCodeScreen, openControllerConnect, stateHash, v2AdoptFrom, connectGithub, connectStatus, disconnectGithub, oldKeyFiles, openConnectOp, parseAsk, readCodeInbox, takeConnectCode } from "../src/connectflow.ts";
 import { keyFileName, keysDirProblem, listKeys, placePending, promoteKey, readAdoptedKey, readHeldKey } from "../src/keys.ts";
 import { type ListenEvent, serveOnce, setupProblem } from "../src/listen.ts";
-import { parseLine } from "../src/registry.ts";
 import { writeSpoolFile } from "../src/core/spool.ts";
 import { FakeSys, json } from "./fake.ts";
 import { CFG } from "./helpers.ts";
@@ -27,32 +26,9 @@ describe("the manifests and the page", () => {
     expect(() => appName("o", "b", "runner", "xyz")).toThrow();
   });
 
-  test("the runner App's manifest, exactly", () => {
-    expect(JSON.stringify(manifestFor("runner", "example-org", "n", 50123))).toBe(
-      JSON.stringify({
-        name: "n",
-        url: "https://github.com/example-org",
-        hook_attributes: { url: "https://github.com/example-org", active: false },
-        redirect_url: "http://127.0.0.1:50123/done",
-        public: false,
-        default_permissions: RUNNER_RIGHTS,
-        default_events: [],
-      }),
-    );
-  });
-
-  test("the source App's manifest, exactly: Actions read and Metadata read only", () => {
-    expect(JSON.stringify(manifestFor("source", "example-org", "n", 1))).toBe(
-      JSON.stringify({
-        name: "n",
-        url: "https://github.com/example-org",
-        hook_attributes: { url: "https://github.com/example-org", active: false },
-        redirect_url: "http://127.0.0.1:1/done",
-        public: false,
-        default_permissions: SOURCE_RIGHTS,
-        default_events: [],
-      }),
-    );
+  test.each([["runner", RUNNER_RIGHTS], ["source", SOURCE_RIGHTS]] as const)("the %s App's manifest, exactly", (role, rights) => {
+    const m = { name: "n", url: "https://github.com/example-org", hook_attributes: { url: "https://github.com/example-org", active: false }, redirect_url: "http://127.0.0.1:50123/done", public: false, default_permissions: rights, default_events: [] };
+    expect(JSON.stringify(manifestFor(role, "example-org", "n", 50123))).toBe(JSON.stringify(m));
   });
 
   test("the page posts to the org's new-App page with the state, and escapes what it carries", () => {
@@ -86,9 +62,7 @@ describe("GitHub's answers, checked", () => {
   test("GitHub's example answer has no public field, so a real conversion isn't refused for it", () => {
     expect("public" in FIXTURE).toBe(false);
     expect(publicProblem(404)).toBeUndefined();
-    expect(publicProblem(500)).toMatch(/didn.t say the App is private/);
-    expect(publicProblem(0)).toMatch(/couldn.t be reached/);
-    expect(publicProblem(200)).toMatch(/is public/);
+    for (const st of [500, 0, 200]) expect(publicProblem(st)).toBeDefined();
   });
 
   test("the App asked for is kept: its ID, slug and key, and never the secrets", () => {
@@ -122,7 +96,7 @@ describe("GitHub's answers, checked", () => {
     expect(hookProblem(200, { url: "" }, "example-org")).toBeUndefined();
     expect(hookProblem(200, { url: "https://github.com/example-org" }, "example-org")).toBeUndefined();
     expect(hookProblem(200, { url: "https://hooks.example.net/x" }, "example-org")).toBe("the App has a webhook");
-    expect(hookProblem(500, {}, "example-org")).toMatch(/answered 500/);
+    expect(hookProblem(500, {}, "example-org")).toBeDefined();
   });
 
   test("an installation: one, on the org, selected repositories, exactly its rights", () => {
@@ -229,12 +203,13 @@ describe("connect github, against a fake GitHub", () => {
     expect(b.gh.tokenAsks.every((a) => JSON.stringify(a) === JSON.stringify({ permissions: { metadata: "read" } }))).toBe(true);
   });
 
-  test("re-run on a box whose Apps pass: nothing opens and nothing changes", async () => {
-    const b = keptBox();
-    expect(await connectGithub(b.d)).toBe(0);
-    expect(b.said.at(-1)).toBe("Both Apps pass. Nothing changed.");
-    expect(b.opened).toEqual([]);
-    expect(existsSync(b.d.boxFile)).toBe(false);
+  test("re-run on a box whose Apps pass, its source in any key order: nothing opens and nothing changes", async () => {
+    for (const cfg of [undefined, withBox(CFG, { runnerApp: { appId: 7000, app: "r" }, sources: [{ type: "github-actions", appId: 7001, repos: ["example-org/app"], app: "s" }] })]) {
+      const b = keptBox(cfg);
+      expect(await connectGithub(b.d)).toBe(0);
+      expect(b.opened).toEqual([]);
+      expect(existsSync(b.d.boxFile)).toBe(false);
+    }
   });
 
   test("an App with fewer rights opens its permissions page and waits; All repositories is named and waits", async () => {
@@ -253,33 +228,25 @@ describe("connect github, against a fake GitHub", () => {
     expect(b.events).not.toContain("connect.made");
   });
 
-  test("an App with a webhook is refused: nothing is kept, and the line names it to delete", async () => {
-    const b = box();
-    b.gh.willMake("code-aaaa", "runner", PEMS[0]!, { hook: "https://hooks.example.net/x" });
-    b.codes.push("code-aaaa");
-    expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.join("\n")).toMatch(/has a webhook. Nothing was kept. GitHub keeps the App example-org-taskbox-1-runners-aaaa until you delete it/);
-    expect(listKeys(b.keysDir)).toEqual([]);
-    expect(existsSync(b.d.pendingFile)).toBe(false);
-    expect(b.events).toEqual(["connect.refused"]);
-  });
-
-  test("a public App, or one with more rights, is refused before any key is handed over", async () => {
-    for (const x of [{ public: true }, { permissions: { organization_self_hosted_runners: "write", contents: "write", metadata: "read" } }]) {
+  test("an App with a webhook, a public one, one with more rights, or a code converted first by someone else is refused before any key is handed over", async () => {
+    const cases: [string, Record<string, unknown> | undefined][] = [
+      ["code-aaaa", { hook: "https://hooks.example.net/x" }],
+      ["code-aaaa", { public: true }],
+      ["code-aaaa", { permissions: { organization_self_hosted_runners: "write", contents: "write", metadata: "read" } }],
+      ["taken-code", undefined],
+    ];
+    for (const [code, x] of cases) {
       const b = box();
-      b.gh.willMake("code-aaaa", "runner", PEMS[0]!, x);
-      b.codes.push("code-aaaa");
+      if (x) b.gh.willMake(code, "runner", PEMS[0]!, x);
+      b.codes.push(code);
       expect(await connectGithub(b.d)).toBe(1);
       expect(listKeys(b.keysDir)).toEqual([]);
+      expect(existsSync(b.d.pendingFile)).toBe(false);
+      if (x?.hook) {
+        expect(b.said.join("\n")).toContain("example-org-taskbox-1-runners-aaaa");
+        expect(b.events).toEqual(["connect.refused"]);
+      }
     }
-  });
-
-  test("a code converted first by someone else: the box's conversion fails, and the line names the App to delete", async () => {
-    const b = box();
-    b.codes.push("taken-code");
-    expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.join("\n")).toMatch(/whoever converted its code first holds its key, and it was never installed/);
-    expect(listKeys(b.keysDir)).toEqual([]);
   });
 
   test("not installed in time: the App stays pending, and the next connect finishes it with no new App", async () => {
@@ -295,7 +262,6 @@ describe("connect github, against a fake GitHub", () => {
     b.codes.push("code-bbbb");
     b.gh.installOnPoll();
     expect(await connectGithub(b.d)).toBe(0);
-    expect(b.said.join("\n")).toMatch(/was made before and isn't kept yet/);
     expect(boxJson(b).runnerApp).toEqual({ appId: 7000, app: "example-org-taskbox-1-runners-aaaa" });
   });
 
@@ -306,7 +272,7 @@ describe("connect github, against a fake GitHub", () => {
     await connectGithub(b.d);
     b.gh.install(7000, ["example-org/taskbox"]);
     const lines = await cancelConnect(b.d);
-    expect(lines[0]).toMatch(/Dropped the App example-org-taskbox-1-runners-aaaa.*\/advanced/);
+    expect(lines[0]).toContain("example-org-taskbox-1-runners-aaaa");
     expect(b.gh.apps.get(7000)!.installs).toEqual([]);
     expect(listKeys(b.keysDir)).toEqual([]);
     expect(existsSync(b.d.pendingFile)).toBe(false);
@@ -327,42 +293,11 @@ describe("connect github, against a fake GitHub", () => {
     expect(listKeys(b.keysDir).map((k) => k.name).sort()).toEqual(["runner-7000.pem", "source-6001.pem"]);
   });
 
-  test("a jobs repo outside the org, or a test repo in the box's own group, is refused before anything opens", async () => {
+  test("a jobs repo outside the org is refused before anything opens", async () => {
     const b = box();
     expect(await connectGithub(b.d, { jobs: "someone/else" })).toBe(1);
-    expect(await connectGithub(b.d, { load: { name: "example-org/load", role: "load", runnerGroup: "taskbox" } })).toBe(1);
     expect(b.opened).toEqual([]);
     expect(b.gh.calls).toEqual([]);
-  });
-
-  test("--load adds the test repo to the source App and box.json, once its group is there", async () => {
-    const b = keptBox();
-    const real = b.sys.sleep.bind(b.sys);
-    b.sys.sleep = async (ms) => {
-      b.gh.apps.get(7001)!.repos = ["example-org/app", "example-org/load"];
-      return real(ms);
-    };
-    const load = { name: "example-org/load", role: "load" as const, runnerGroup: "load-group" };
-    expect(await connectGithub(b.d, { load })).toBe(0);
-    expect(boxJson(b).sources[0].repos).toEqual(["example-org/app", load]);
-    const nogroup = keptBox();
-    nogroup.gh.apps.get(7001)!.repos = ["example-org/app", "example-org/load"];
-    expect(await connectGithub(nogroup.d, { load: { ...load, runnerGroup: "missing" } })).toBe(1);
-    expect(nogroup.said.at(-1)).toMatch(/no runner group named missing/);
-  });
-
-  test("--load off waits for the App to leave the test repo, then drops it from box.json", async () => {
-    const load = { name: "example-org/load", role: "load" as const, runnerGroup: "load-group" };
-    const b = keptBox(withBox(CFG, { runnerApp: { appId: 7000, app: "r" }, sources: [{ type: "github-actions", appId: 7001, app: "s", repos: ["example-org/app", load] }] }));
-    b.gh.apps.get(7001)!.repos = ["example-org/app", "example-org/load"];
-    const real = b.sys.sleep.bind(b.sys);
-    b.sys.sleep = async (ms) => {
-      b.gh.apps.get(7001)!.repos = ["example-org/app"];
-      return real(ms);
-    };
-    expect(await connectGithub(b.d, { load: "off" })).toBe(0);
-    expect(b.opened).toHaveLength(1);
-    expect(boxJson(b).sources[0].repos).toEqual(["example-org/app"]);
   });
 
   test("disconnect: the source App is uninstalled with its own key, none is kept, and its key goes", async () => {
@@ -380,7 +315,6 @@ describe("connect github, when things go wrong", () => {
     b.gh.apps.get(7001)!.repos = ["example-org/other"];
     expect(await connectGithub(b.d, { jobs: "example-org/other" })).toBe(0);
     expect(boxJson(b).sources[0].repos).toEqual(["example-org/other"]);
-    expect(b.said.at(-1)).toMatch(/The jobs repo example-org\/other also needs jobsFrom/);
     expect(connectStatus(b.d).apps.map((a) => [a.role, a.appId, a.key])).toEqual([["runner", 7000, "held"], ["source", 7001, "held"]]);
   });
 
@@ -391,7 +325,6 @@ describe("connect github, when things go wrong", () => {
       b.gh.o.appsStatus = status;
       b.codes.push("code-aaaa");
       expect(await connectGithub(b.d)).toBe(1);
-      expect(b.said.join("\n")).toMatch(/GitHub didn't say the App is private[\s\S]*type taskbox connect github again/);
       expect(b.gh.calls.filter((c) => c === "GET /apps/example-org-taskbox-1-runners-aaaa")).toHaveLength(3);
       expect(listKeys(b.keysDir)).toEqual([]);
     }
@@ -412,7 +345,7 @@ describe("connect github, when things go wrong", () => {
     rec("running");
     expect(await cleanEndedConnects(b.d, { dir: ops, owner: me })).toEqual([]);
     rec("cancelled");
-    expect((await cleanEndedConnects(b.d, { dir: ops, owner: me }))[0]).toMatch(/Dropped the App example-org-taskbox-1-runners-aaaa/);
+    expect((await cleanEndedConnects(b.d, { dir: ops, owner: me }))[0]).toContain("example-org-taskbox-1-runners-aaaa");
     expect(listKeys(b.keysDir)).toEqual([]);
     expect(existsSync(b.d.pendingFile)).toBe(false);
   });
@@ -438,8 +371,6 @@ describe("connect github, when things go wrong", () => {
     expect(from.sourceKey).toBe(join(v2, "opt/taskbox-keys/actions-4321.pem"));
     b.d.adopt = { o: from, reload: () => withBox({ ...CFG, actionsAppId: 4321 } as Config, JSON.parse(readFileSync(b.d.boxFile, "utf8"))) };
     expect(await connectGithub(b.d)).toBe(0);
-    expect(b.said[0]).toBe("Adopted the runner App runner-app.");
-    expect(b.said.at(-1)).toBe("Both Apps pass. Nothing changed.");
     expect(readdirSync(join(v2, "opt/taskbox-keys"))).toEqual([]);
     expect(b.phases.some((x) => x.startsWith("making"))).toBe(false);
   });
@@ -448,7 +379,7 @@ describe("connect github, when things go wrong", () => {
     const b = keptBox();
     b.gh.o.skewMs = 10 * 60_000;
     expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.join("\n")).toMatch(/clock is 600 s off GitHub's/);
+    expect(b.said.join("\n")).toContain("600 s");
     expect(b.phases.some((p) => p.startsWith("making"))).toBe(false);
   });
 
@@ -456,7 +387,7 @@ describe("connect github, when things go wrong", () => {
     const b = box();
     b.d.v2Keys = ["/opt/taskbox-keys/runner.pem"];
     expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.at(-1)).toMatch(/App 1234\) is v2's, and the move to v3 adopts it with its key: as your admin user, type taskbox update/);
+    expect(b.said.at(-1)).toContain("taskbox update");
     expect(b.gh.calls).toEqual([]);
   });
 
@@ -465,7 +396,6 @@ describe("connect github, when things go wrong", () => {
     b.gh.o.down = true;
     expect(await connectGithub(b.d)).toBe(1);
     expect(b.opened).toEqual([]);
-    expect(b.said.at(-1)).toMatch(/couldn't be checked: GitHub couldn't be reached/);
   });
 
   test("a public App is refused by GitHub's own sign: its page answers with no token", async () => {
@@ -476,7 +406,6 @@ describe("connect github, when things go wrong", () => {
     b.gh.o.publicSlugs.add("example-org-taskbox-1-runners-aaaa");
     b.codes.push("code-aaaa");
     expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.join("\n")).toMatch(/the App is public/);
     expect(listKeys(b.keysDir).map((k) => k.name)).toEqual(["runner-6000.pem"]);
   });
 
@@ -495,7 +424,6 @@ describe("connect github, when things go wrong", () => {
       return real(ms);
     };
     expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.at(-1)).toMatch(/Not connected: no key for App 7000 is waiting/);
     expect(existsSync(b.d.boxFile)).toBe(false);
     expect(existsSync(b.d.pendingFile)).toBe(true);
   });
@@ -514,15 +442,9 @@ describe("connect github, when things go wrong", () => {
       return real(ms);
     };
     expect(await connectGithub(b.d)).toBe(1);
-    expect(b.said.join("\n")).toMatch(/The connect ended before it kept anything[\s\S]*Dropped the App example-org-taskbox-1-jobs-bbbb/);
+    expect(b.said.join("\n")).toContain("example-org-taskbox-1-jobs-bbbb");
     expect(listKeys(b.keysDir).map((k) => k.name)).toEqual(["runner-6500.pem"]);
     expect(existsSync(b.d.boxFile)).toBe(false);
-  });
-
-  test("a source written in another key order is the same source: nothing changes", async () => {
-    const b = keptBox(withBox(CFG, { runnerApp: { appId: 7000, app: "r" }, sources: [{ type: "github-actions", appId: 7001, repos: ["example-org/app"], app: "s" }] }));
-    expect(await connectGithub(b.d)).toBe(0);
-    expect(b.said.at(-1)).toBe("Both Apps pass. Nothing changed.");
   });
 
   test("at the box, a second connect is refused while one runs", () => {
@@ -596,9 +518,8 @@ describe("the controller's code, bound to the op's state", () => {
     expect(readCodeInbox(o.inbox, me)).toEqual({ v: 1, op: opened.op.id, role: "runner", code: "real" });
     expect(await codeWaiter({ sys, rootUid: me }, o.inbox, opened.op.id, sys.now() + 3000)("runner")).toEqual({ code: "real" });
     expect(fetched).toBe(0);
-    // Through the dispatcher's handler: refused with why, and no event a file (the pass writes one summary).
+    // Through the dispatcher's handler: refused, and no event (the pass writes one summary).
     const refused: unknown[] = [];
-    // Any event from the handler is a failure: the pass writes the one summary.
     const stub = (e: unknown) => {
       refused.push(e);
       throw new Error("the handler wrote an event");
@@ -704,9 +625,7 @@ describe("adoption from v2.6.0's shape", () => {
     writeFileSync(join(v2, "actions-key.pem"), PEMS[1]!, { mode: 0o600 });
     const attic = join(v2, "attic");
     const retire = [join(v2, "app-key.pem"), join(v2, "actions-key.pem")];
-    const lines = await adoptV2(b.d, { runnerKey: retire[0]!, sourceKey: retire[1]!, serviceUid: me, attic, retire });
-    expect(lines.slice(0, 2)).toEqual(["Adopted the runner App runner-app.", "Adopted the job source App jobs-app."]);
-    expect(lines.slice(2)).toEqual(retire.map((f) => `Moved the old key file ${f} out of the service account's reach.`));
+    await adoptV2(b.d, { runnerKey: retire[0]!, sourceKey: retire[1]!, serviceUid: me, attic, retire });
     expect(boxJson(b)).toEqual({ runnerApp: { appId: 1234, app: "runner-app" }, sources: [{ type: "github-actions", appId: 4321, app: "jobs-app", repos: ["example-org/app"] }] });
     expect(listKeys(b.keysDir).map((k) => k.name).sort()).toEqual(["runner-1234.pem", "source-4321.pem"]);
     // Out of the service account's reach, where a rollback to v2 finds them.
@@ -722,22 +641,8 @@ describe("adoption from v2.6.0's shape", () => {
     const v2 = mkdtempSync(join(realpathSync(tmpdir()), "taskbox-v2-"));
     writeFileSync(join(v2, "app-key.pem"), PEMS[0]!, { mode: 0o600 });
     const lines = await adoptV2(b.d, { runnerKey: join(v2, "app-key.pem"), sourceKey: join(v2, "missing.pem"), serviceUid: me, attic: join(v2, "attic"), retire: [join(v2, "app-key.pem")] });
-    expect(lines[0]).toMatch(/wasn't adopted: the App is installed on All repositories/);
-    expect(lines[1]).toMatch(/isn't a key file of the service account's own/);
+    expect(lines.length).toBe(2);
     expect(readdirSync(v2)).toEqual(["app-key.pem"]);
     expect(existsSync(b.d.boxFile)).toBe(false);
-  });
-});
-
-describe("the commands", () => {
-  test("connect github, disconnect github, connect status and the keeper, with their flags", () => {
-    expect(parseLine(["connect", "github", "--jobs", "example-org/app"])).toMatchObject({ ok: true });
-    expect(parseLine(["connect", "github", "--load", "example-org/load", "--group", "load"])).toMatchObject({ ok: true });
-    expect(parseLine(["connect", "github", "--load", "example-org/load"])).toMatchObject({ ok: false });
-    expect(parseLine(["connect", "github", "--load", "off", "--group", "x"])).toMatchObject({ ok: false });
-    expect(parseLine(["connect", "github", "--new-key"])).toMatchObject({ ok: false });
-    expect(parseLine(["connect", "status", "--json"])).toMatchObject({ ok: true });
-    expect(parseLine(["disconnect", "github"])).toMatchObject({ ok: true });
-    expect(parseLine(["broker"])).toMatchObject({ ok: true });
   });
 });

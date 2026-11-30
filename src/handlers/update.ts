@@ -1,6 +1,5 @@
-// The owner's signed update and rollback, from the controller through the agent spool. The
-// signature names the version, so the update's yes is the owner's touch. A rollback to a v2
-// install is an admin's at the box only, never a signed request.
+// The controller's signed update and rollback through the agent spool. The signature names the version, so the update's yes is
+// the person's touch. A rollback to an old-format install is an admin's at the box only.
 import type { Answer, HandlerCtx, SignedHandler } from "../core/dispatch.ts";
 import { parseVersion } from "../release.ts";
 import { startUpdateOp, type UpdateKind, updateArgsProblem } from "../update/start.ts";

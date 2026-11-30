@@ -1,10 +1,13 @@
-// What taskbox status shows of the move to v3, from the journal and v2.6.1's watch file, both root's
-// at 0644, so anyone reads them: the step, the rollback clock's one line, and what waits on a person.
-// Once proved, one line for a day, then nothing.
-import { readRollbackWatch } from "../hop.ts";
-import type { Paths } from "../config.ts";
+// What taskbox status shows of the move, from the journal and the old watch file, both root's at 0644 so anyone reads them.
+import { lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { readRollbackWatch, type RollbackWatch } from "../hop.ts";
+import { type BoxNames, PROJECT_NAME, type Paths, paths } from "../config.ts";
+import { rootStateOf } from "../core/paths.ts";
+import { linkTarget } from "../layout.ts";
 import { finished, nextStep, readJournal, type Step } from "./journal.ts";
 import { clockLine } from "./run.ts";
+import { V2_SERVICE } from "./v2settings.ts";
 
 const WORDS: Record<Step, string> = {
   loop: "checking the loop runs",
@@ -15,7 +18,7 @@ const WORDS: Record<Step, string> = {
   settings: "reading the settings repo",
   tools: "checking the tools",
   accounts: "making taskbox's accounts",
-  daemons: "starting guardwatch and network capture",
+  daemons: "starting guardwatch",
   events: "starting the event log",
   tidy: "removing old services",
   proof: "proving v3",
@@ -24,7 +27,10 @@ const WORDS: Record<Step, string> = {
 export function moveLines(stateDir: string, p: Pick<Paths, "guardPlist" | "tailscaleState">, now: number, rootUid = 0): string[] {
   const r = readJournal(stateDir, rootUid);
   if (r.kind === "bad") return [`Move:      the move to v3's journal can't be read (${r.why})`];
-  if (r.kind === "missing") return [];
+  if (r.kind === "missing") {
+    const w = readRollbackWatch(p);
+    return w && !w.proved ? [`Move:      to ${w.tag}: v3's guard starts the move`, `           ${clockLine(w, undefined)}`] : [];
+  }
   const j = r.value;
   if (finished(j)) return now - j.done.proof! < 86_400_000 ? [`Move:      proved: ${j.tag}`] : [];
   if (j.failed) return [`Move:      stopped: ${j.failed.slice(0, 160)}. v2.6.1's rollback watcher takes the box back.`];
@@ -34,4 +40,36 @@ export function moveLines(stateDir: string, p: Pick<Paths, "guardPlist" | "tails
   if (w && !w.proved) out.push(`           ${clockLine(w, step === "v2-jobs" ? { running: true, jobs: j.v2Jobs?.seen ?? 0, ...(j.v2Jobs?.since !== undefined ? { since: j.v2Jobs.since } : {}) } : undefined)}`);
   for (const n of j.notes ?? []) out.push(`           ${n}`);
   return out;
+}
+
+const boxPaths = (root: string) => paths(root, { project: "taskbox", service: V2_SERVICE });
+
+// Until the move's step 1 has run, taskbox.json is the old release's, in the kept install, which only root can read.
+export function moveUnderWay(root: string): RollbackWatch | undefined {
+  const p = boxPaths(root);
+  const w = readRollbackWatch(p);
+  return w && !w.proved && linkTarget(p.opt) === w.to ? w : undefined;
+}
+
+// For a reader who can't read the old file: the old service account and project, from root's state folder, where only root and the service account can make one.
+export function movingNames(root: string): BoxNames | undefined {
+  if (!moveUnderWay(root)) return undefined;
+  try {
+    const owner = lstatSync(join(root, "Users", V2_SERVICE)).uid;
+    const state = join(root, "opt/taskbox-state");
+    const ours = readdirSync(state).filter((n) => {
+      if (!PROJECT_NAME.test(n)) return false;
+      const st = lstatSync(join(state, n));
+      return !st.isSymbolicLink() && st.isDirectory() && st.uid === owner;
+    });
+    const projects = ours.filter((n) => !(n.endsWith("-requests") && ours.includes(n.slice(0, -9))));
+    return projects.length === 1 ? { project: projects[0]!, service: V2_SERVICE } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function moveOnlyLines(root: string, now: number, rootUid = 0): string[] {
+  const p = boxPaths(root);
+  return moveLines(rootStateOf(p).dir, p, now, rootUid);
 }

@@ -1,26 +1,5 @@
-// The guard's workspace pass. The guard is root's KeepAlive LaunchDaemon (guard.ts). Its pf read runs
-// every 2 s; this pass runs beside it, one at a time, and the tick never waits for it. Requests reach
-// the state through the agent spool's handlers (handlers/workspace.ts), beside this pass; both change
-// the state only through write.ts's lock, and every step re-checks the state it is given.
-//
-// Each pass, in this order:
-// 1. the boot stamp, the pool accounts, whether workspaces are on (box.ts), and the state. A state
-//    that is torn but root's at 644 is moved aside, and the pass starts from an empty one;
-// 2. a state the guard can't use, no boot stamp, or workspaces off: every pool account is stopped
-//    and the fence is kept. With no boot stamp or with workspaces off, what holds room or waits is
-//    paused by the box;
-// 3. a new boot: every pool process stops first, then model.onBoot() pauses what held room;
-// 4. below the free-disk floor: the pool's processes are killed first, then the pause;
-// 5. the fence: the pf anchor, and every pool account whose workspace isn't open stopped: its
-//    launchd domains booted out, kill -9 -1 as the account, pkill rounds after, then its crontab.
-//    VMs of any pool account are killed at any time;
-// 6. the time rules (expiry, quiet, saves), accounts for approved workspaces, and starts within the
-//    sizes and the VM budget;
-// 7. ending workspaces whose account runs nothing are ended;
-// 8. a starting workspace whose account another agent used has its home moved aside and cleared;
-// 9. a starting workspace goes ready once its room is free by the loop's own count and pgrep's, its
-//    account runs nothing, the disk is above its floor, and the fence is proved with a control;
-// 10. the fence note, the notes for status and the heartbeat, written.
+// Runs beside the pf tick, which never waits for it. It and the request handlers change the state only
+// through write.ts's lock, and every step re-checks the state it is given.
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -30,6 +9,7 @@ import type { EventLog } from "../core/events.ts";
 import { begin, end as endOp, listOps, type Op, toPhase, writeOp } from "../core/ops.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { heldSlotsEmpty } from "../held.ts";
+import { keepScreens } from "./screenkey.ts";
 import { readOwnedJson } from "../loopwatch.ts";
 import { readLogicalCpus, readMemory } from "../memory.ts";
 import { opType } from "../optypes/index.ts";
@@ -44,7 +24,6 @@ import { assign, boxPause, cleared, emptyState, ended, failed, held, NOTE_MAX, o
 import { flowsTick } from "./flows.ts";
 import { type ProbeDeps, proveFence, realListen } from "./probe.ts";
 import { clearAsked } from "./signedclear.ts";
-import { expireRules } from "./standing.ts";
 import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
 import { failMode, type StateRead } from "./store.ts";
@@ -53,12 +32,9 @@ import { change, current, moveBadState } from "./write.ts";
 export { readStateFile };
 export { writeStateFile, writeWithNotes, moveBadState } from "./write.ts";
 
-// The state's heartbeat is written at least this often, and on every change.
 export const BEAT_MS = 60_000;
-// A proof that failed is tried again after this long, not on every tick.
 export const PROOF_RETRY_MS = 60_000;
-// Reads that fail this many passes in a row count as a fence that doesn't hold, and two failed disk
-// reads in a row as a full disk: one hiccup never kills a workspace. A fence known to be wrong kills at once.
+// One hiccup never kills a workspace. A fence known to be wrong kills at once.
 export const FENCE_TRIES = 3;
 export const DISK_TRIES = 2;
 export const BOOT_TRIES = 2;
@@ -68,36 +44,30 @@ export interface WsDeps {
   cfg: Config;
   p: Paths;
   rootUid?: number;
-  // Gives root's new files to root and wheel. Absent in tests, where the files are the tester's.
   chown?: (path: string, uid: number, gid: number) => void;
-  probe?: ProbeDeps; // the proof's listeners and runs; the real ones on the box
-  freeBytes?: () => number | undefined; // free space for the pool's files; statfs on the box
-  budget?: () => Promise<Budget>; // the VM budget; the box's memory and CPUs on the box
-  events?: EventLog; // root's event log
-  usersDir?: string; // /Users on the box
+  probe?: ProbeDeps;
+  freeBytes?: () => number | undefined;
+  budget?: () => Promise<Budget>;
+  events?: EventLog;
+  usersDir?: string;
 }
 
-// What a pass keeps for the next one.
 export interface WsMemory {
-  cleared: Set<number>; // pool user IDs whose launchd domains and crontab were cleared since they closed
-  proofTriedAt: Map<string, number>; // by pool account
-  fenceUnsure: number; // passes in a row whose fence reads failed
-  diskUnread: number; // passes in a row whose free-space read failed
-  bootUnread: number; // passes in a row whose boot stamp read failed
-  lastBoot: string | undefined; // the boot stamp the last good read gave
-  deleting: Map<string, Promise<void>>; // pool accounts whose old files are being deleted, by name
+  cleared: Set<number>;
+  proofTriedAt: Map<string, number>;
+  fenceUnsure: number;
+  diskUnread: number;
+  bootUnread: number;
+  lastBoot: string | undefined;
+  deleting: Map<string, Promise<void>>;
 }
 export const newWsMemory = (): WsMemory => ({ cleared: new Set(), proofTriedAt: new Map(), fenceUnsure: 0, diskUnread: 0, bootUnread: 0, lastBoot: undefined, deleting: new Map() });
 
-// What a pass did, and what is wrong, for the guard's log.
 export interface PassReport {
   did: string[];
   problems: string[];
 }
 
-// The agent account's user ID: the one root's accounts.json records for accounts.agent, as made or
-// as a v2 agent taskbox took (placed), and only while the account has that ID now. The agent spool's
-// pass (passes/requests.ts) reads it this way.
 export async function agentUid(d: Pick<WsDeps, "sys" | "cfg" | "p" | "rootUid">): Promise<number | undefined> {
   const name = d.cfg.accounts.agent;
   if (name === undefined) return undefined;
@@ -112,8 +82,6 @@ export async function agentUid(d: Pick<WsDeps, "sys" | "cfg" | "p" | "rootUid">)
   return (await uidOf(d.sys, name).catch(() => undefined)) === m.uid ? m.uid : undefined;
 }
 
-// Free space for unprivileged writes on the volume of the box's state and the pool's home, by
-// statfs, with no process to start. Undefined when it can't be read.
 function statfsFree(path: string): number | undefined {
   try {
     const st = statfsSync(path);
@@ -124,13 +92,9 @@ function statfsFree(path: string): number | undefined {
   }
 }
 
-// What a fence read found. known: the answer is sure, either way. A read that failed isn't known,
-// and is tried again on the next pass (FENCE_TRIES).
 export type FenceRead = { ok: boolean; known: boolean; why: string };
 
-// The fence's pf anchor: the rules for these user IDs, loaded with pf's optimizer off only when the
-// read-back differs, then read back again. pf must be on, and the anchor must come before the Screen
-// Sharing anchor. An interfaces read that fails changes nothing in pf.
+// The anchor must come before the Screen Sharing anchor. An interfaces read that fails changes nothing in pf.
 export async function keepAnchor(sys: Sys, uids: readonly number[], on: boolean): Promise<FenceRead> {
   const sure = (ok: boolean, why: string): FenceRead => ({ ok, known: true, why });
   const unsure = (why: string): FenceRead => ({ ok: false, known: false, why });
@@ -167,10 +131,8 @@ export async function keepAnchor(sys: Sys, uids: readonly number[], on: boolean)
   return sure(true, `pf fences ${uids.length === 1 ? "the pool account" : `${uids.length} pool accounts`} from the LAN, the tailnet and the box's service ports, read back as loaded`);
 }
 
-// A pool account closed. When anything of it runs: its launchd domains booted out first, so
-// nothing restarts it, then kill -9 -1 as the account, then STOP and KILL rounds as a backstop. Its
-// crontab goes last. The domains and crontab are also cleared once after it closes. Its VMs are
-// killed either way. Whether none of its processes is left.
+// Its launchd domains go first, so nothing restarts it, then kill -9 -1 as the account, then STOP and
+// KILL rounds as a backstop.
 async function closeAccount(d: WsDeps, mem: WsMemory, a: PoolAccount, r: PassReport): Promise<boolean> {
   const found = (await d.sys.run(PGREP, ["-U", String(a.uid)], { timeoutMs: 5_000 }).catch(() => ({ code: 2 }))).code !== 1;
   const clear = found || !mem.cleared.has(a.uid);
@@ -190,14 +152,11 @@ async function closeAccount(d: WsDeps, mem: WsMemory, a: PoolAccount, r: PassRep
   return !left;
 }
 
-// The VMs the loop lists, each with its kind and size, from its state file read as root.
 function loopVMs(loop: ReturnType<typeof loopFrom>): { kind: string; size?: string }[] {
   const slots: SlotView[] = loop.slots ? Object.values(loop.slots) : [loop];
   return slots.filter((x) => x.vmKind === "macos" || x.vmKind === "linux").map((x) => ({ kind: x.vmKind!, ...((x.size ?? x.vmSize) ? { size: x.size ?? x.vmSize } : {}) }));
 }
 
-// The jobs running in the loop's slots, for the reason a starting workspace waits, each with its
-// ceiling left: jobTimeoutMinutes from when its slot began the job.
 function jobsText(d: WsDeps, loop: ReturnType<typeof loopFrom>, now: number): string | undefined {
   const jobs = runningJobs(loop)
     .slice(0, 6)
@@ -211,11 +170,7 @@ function jobsText(d: WsDeps, loop: ReturnType<typeof loopFrom>, now: number): st
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 
-// Why a starting workspace's room isn't free yet, or undefined when it is. The loop's own word
-// (its state file: which slots have a VM, of which size) and pgrep's count of the service account's
-// VM processes must agree: a VM the loop doesn't list keeps every workspace starting. A Whole waits
-// for every VM to stop and every held slot to say it is empty; a Light or Heavy for CI's VMs to fit
-// in the budget beside every hold. With the budget unknown, it waits as a Whole does.
+// The loop's state file and pgrep's VM count must agree: a VM the loop doesn't list keeps every workspace starting.
 export async function roomWhy(d: WsDeps, s: WsState, w: Workspace, budget: Budget, now: number): Promise<string | undefined> {
   const service = await uidOf(d.sys, d.p.service).catch(() => undefined);
   if (service === undefined) return "the service account's user ID can't be read";
@@ -239,7 +194,6 @@ export async function roomWhy(d: WsDeps, s: WsState, w: Workspace, budget: Budge
   return undefined;
 }
 
-// The loop's own word on its held slots, with only the fields heldSlotsEmpty reads.
 function loopSlots(raw: unknown): { slots?: Record<string, { heldEmpty?: unknown }>; slotCount?: number } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const v = raw as Record<string, unknown>;
@@ -253,8 +207,7 @@ function loopSlots(raw: unknown): { slots?: Record<string, { heldEmpty?: unknown
 export function realProbe(d: WsDeps): ProbeDeps {
   return {
     listen: realListen,
-    // taskbox's own bun and probe, as the user, with env -i HOME=/var/empty, from /, with no .env
-    // and taskbox's own bunfig: nothing in the account's home runs.
+    // env -i HOME=/var/empty, from /, with taskbox's own bunfig: nothing in the account's home runs.
     // The token goes on stdin, so another account can't read it from ps and send it first.
     runAs: async (user, args) =>
       (await d.sys.run("/usr/bin/sudo", ["-n", "-u", user, "--", "/usr/bin/env", "-i", "HOME=/var/empty", "PATH=/usr/bin:/bin", d.p.bun, "--no-install", "--no-env-file", "--cwd=/", `--config=${join(d.p.app, "bunfig.run.toml")}`, join(d.p.app, "src/workspace/probe.ts"), ...args.slice(0, 3), "-"], { timeoutMs: 15_000, stdin: `${args[3] ?? ""}\n` }).catch(() => ({ code: 1 }))).code,
@@ -270,18 +223,12 @@ async function budgetNow(d: WsDeps): Promise<Budget> {
 
 const handoverDeps = (d: WsDeps, now: number): HandoverDeps => ({ sys: d.sys, usersDir: d.usersDir ?? "/Users", rootUid: d.rootUid ?? 0, chown: d.chown ?? (() => {}), now: () => now });
 
-// One workspace pass. It never throws for what it finds: each problem goes in the report.
-// A state started again after a torn one: each pool account marked as used by nobody taskbox knows
-// (an agent's name can't be taskbox), so the free-account rule clears its files first; ids from a
-// count no earlier state reached, minutes since 2020.
 export const RESET_AGENT = "taskbox";
 export function afterReset(s: WsState, pool: readonly string[], now: number): WsState {
   const accounts = Object.fromEntries(pool.slice(0, 8).map((u) => [u, { agent: RESET_AGENT, usedAt: 1 }]));
   return { ...s, accounts: { ...accounts, ...s.accounts }, nameSeq: Math.max(s.nameSeq, Math.floor((now - Date.UTC(2020, 0, 1)) / 60_000)) };
 }
 
-// What the owner's own Whole is doing, or undefined when nothing: a Screen Sharing session
-// connected, or the person account's processes using a CPU's tenth or more.
 export const OWN_BUSY_CPU = 10;
 export async function ownActivity(sys: WsDeps["sys"], user: string): Promise<string | undefined> {
   const n = await sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
@@ -305,7 +252,6 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
       } catch {}
     }
   };
-  // One step under the lock, its events told. False when the state can't be used.
   const apply = async (fn: (s: WsState) => { state: WsState; steps: Step[] }): Promise<WsState | undefined> => {
     let steps: Step[] = [];
     const c = await change(wd, p.workspaces, (s) => {
@@ -335,8 +281,6 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   if (read0) mem.lastBoot = read0;
   const boot = read0 ?? (mem.bootUnread < BOOT_TRIES ? mem.lastBoot : undefined);
   let read: StateRead = current(p.workspaces, root);
-  // 1. A torn write of the guard's own is moved aside, and the pass starts from an empty state. A
-  // state that parses but doesn't check holds, with a check row, and is kept.
   if (read.kind === "bad" && read.torn) {
     const to = moveBadState(p.workspaces, now, root);
     if (to) {
@@ -353,17 +297,20 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   }
   const fm = failMode(read);
 
-  // 2. Nothing may be open: every pool account stopped and the fence kept. With no boot stamp or with
-  // workspaces off, what was open or waiting is paused by the box, so an old approval never comes
-  // back by itself. A state the guard can't read is never written over.
+  // With no boot stamp or workspaces off, what was open or waiting is paused, so an old approval never comes back by itself.
+  const screens = async (st: WsState | undefined) => {
+    const k = await keepScreens(sys, st, pool.list.map((a) => a.name));
+    r.did.push(...k.did);
+    r.problems.push(...k.failed);
+  };
   if (!boot || fm.stopPool || !on.on) {
     await closeAll();
+    await screens(undefined);
     const f = await keepAnchor(sys, uids, on.on);
     if (!f.ok) r.problems.push(f.why);
     if (!boot) r.problems.push("the boot stamp can't be read, so every workspace stays closed");
     if (fm.check) r.problems.push(fm.check);
     if (!on.on && boot) r.problems.push(on.why);
-    // The heartbeat still goes on, so the loop knows the guard judged the state: nothing is open.
     if (read.kind === "ok")
       await apply((s) => {
         const b = boxPause(s, boot ? "off" : "noboot", now);
@@ -372,15 +319,13 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
     return r;
   }
 
-  // 3. A new boot: every pool process stops before anything else. Until this pass writes, the state
-  // is stale and its workspaces carry the last boot's stamp, so the gate stays shut.
+  // A new boot: every pool process stops first. Until this pass writes, the gate stays shut.
   const s0 = read.kind === "ok" ? read.state : emptyState();
   if (s0.boot !== boot) {
     await closeAll();
     await apply((s) => onBoot(s, boot, now));
   }
 
-  // 4. The disk floor: processes go first. A free-space read that fails twice in a row counts as low.
   const free = (d.freeBytes ?? (() => statfsFree(dirname(p.workspaces))))();
   mem.diskUnread = free === undefined ? mem.diskUnread + 1 : 0;
   const low = free === undefined ? mem.diskUnread >= DISK_TRIES : free / 1e9 < cfg.minFreeDiskGB;
@@ -390,7 +335,6 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
     r.problems.push("free disk is below the box's floor, so no workspace opens");
   }
 
-  // 5. The fence, from the state as it is now.
   const snap = (): WsState => {
     const c = current(p.workspaces, root);
     return c.kind === "ok" ? c.state : emptyState();
@@ -398,16 +342,13 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   const emptyNow = new Map<string, boolean>();
   const f = await keepAnchor(sys, uids, on.on);
   mem.fenceUnsure = f.ok || f.known ? 0 : mem.fenceUnsure + 1;
-  // An open workspace keeps its processes while the fence holds, or while its reads have failed for
-  // fewer than FENCE_TRIES passes. A fence known to be wrong stops them at once.
   const holds = f.ok || (!f.known && mem.fenceUnsure < FENCE_TRIES);
   if (!f.ok) r.problems.push(f.why);
   {
     const s = snap();
     for (const a of pool.list) {
       const open = s.workspaces.some((w) => w.user === a.name && OPEN.includes(w.state));
-      // Stopped at once for memory (flows.ts freeze): its processes stay stopped, for resume to
-      // continue them; the caps pass keeps them stopped. Its VMs still go.
+      // Stopped for memory: its processes stay stopped for resume to continue. Its VMs still go.
       const frozen = holds && s.workspaces.some((w) => w.user === a.name && w.state === "paused" && w.frozen);
       if (frozen) {
         emptyNow.set(a.name, false);
@@ -418,9 +359,9 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
         await killVMs(sys, a.uid);
       }
     }
+    await screens(holds ? s : undefined);
   }
 
-  // 6. The time rules, accounts and starts. The budget is read only when something may start.
   const pre = snap();
   const needsBudget = pre.workspaces.some((w) => w.state === "approved" || w.state === "starting");
   const budget = needsBudget ? await budgetNow(d).catch(() => ({}) as Budget) : {};
@@ -429,24 +370,20 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   const untrusted = trustWaiting(p, root);
   await apply((s) => {
     const f = flowsTick(s, rules, now);
-    const e = expireRules(f.state, now);
-    const t0 = tick(e.state, rules, now);
-    const t = { state: t0.state, steps: [...f.steps, ...e.steps, ...t0.steps] };
+    const t0 = tick(f.state, rules, now);
+    const t = { state: t0.state, steps: [...f.steps, ...t0.steps] };
     const a = assign(t.state, on.pool, now);
     const st = low || untrusted ? { state: a.state, steps: [] } : start(a.state, rules, now);
     return { state: st.state, steps: [...t.steps, ...a.steps, ...st.steps] };
   });
 
-  // 7. Ending, once its account runs nothing.
   for (const w of snap().workspaces.filter((x) => x.state === "ending")) {
     if (!w.user || emptyNow.get(w.user) === true || !pool.list.some((a) => a.name === w.user)) await apply((s) => ended(s, w.name, now));
   }
 
-  // 8. Accounts handed to another agent: the old files moved aside, then deleted, as an op.
   await clearHanded(d, mem, pool.list, emptyNow, apply, r, now);
   await clearAsked({ h: handoverDeps(d, now), poolRecord: p.poolRecord, pool: pool.list, emptyNow, state: snap(), apply, problems: r.problems });
 
-  // 9. Starting to ready.
   const notes: WsNotes = { waiting: [] };
   const note = (name: string, why: string) => notes.waiting.push({ name, why: why.replace(/[^\x20-\x7e]/g, "").slice(0, NOTE_MAX) || "start" });
   for (const w of snap().workspaces.filter((x) => x.state === "starting")) {
@@ -462,13 +399,11 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   }
   for (const w of snap().workspaces.filter((x) => x.state === "approved")) note(w.name, untrusted ?? whyNotStart(snap(), w, rules) ?? "starting on the next pass");
 
-  // The owner's own Whole in use counts as its word: Screen Sharing connected, or its account busy.
   for (const w of snap().workspaces.filter((x) => x.own && x.user && OPEN.includes(x.state))) {
     const text = await ownActivity(sys, w.user!);
     if (text) await apply((s) => ({ state: seen(s, w.name, text, now), steps: [] }));
   }
 
-  // 10. The fence note, the notes, the heartbeat, and the write.
   await apply((s) => {
     const next: WsState = { ...s, fence: { ok: f.ok, why: f.why.slice(0, 240) }, notes };
     const changed = JSON.stringify({ ...next, beat: null }) !== JSON.stringify({ ...s, beat: null });
@@ -478,10 +413,7 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   return r;
 }
 
-// Why a starting workspace isn't ready yet, or undefined once it may be: its account clear and
-// empty, the disk above its floor, its room free, the fence holding and proved for its account.
 async function readyWhy(d: WsDeps, mem: WsMemory, s: WsState, w: Workspace, o: { boot: string; low: boolean; fence: FenceRead; emptyNow: Map<string, boolean>; budget: Budget; pool: readonly PoolAccount[]; now: number }): Promise<string | undefined> {
-  // The owner's own Whole: no pool account and no fence, only the disk and its room.
   if (w.own) {
     if (!w.user || !d.cfg.accounts.people.includes(w.user)) return `${w.user ?? "its account"} isn't one of the box's people`;
     if (o.low) return "free disk above the box's floor";
@@ -510,9 +442,7 @@ async function readyWhy(d: WsDeps, mem: WsMemory, s: WsState, w: Workspace, o: {
   return proof.ok ? undefined : `the fence for ${w.user} isn't proved: ${proof.why}`;
 }
 
-// Starting workspaces whose account another agent used: the home moved into root's folder and made
-// again, empty, then the workspace may go on, and the old files are deleted beside the passes. Each
-// is an op of type workspace-clear, so op list shows it, and one a restart left is carried on.
+// The old files are deleted beside the passes, as an op a restart carries on.
 async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[], emptyNow: Map<string, boolean>, apply: (fn: (s: WsState) => { state: WsState; steps: Step[] }) => Promise<WsState | undefined>, r: PassReport, now: number): Promise<void> {
   const root = d.rootUid ?? 0;
   const ops = { dir: rootStateOf(d.p).ops, owner: root, ...(d.chown ? { chown: d.chown } : {}) };
@@ -524,7 +454,6 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
   try {
     running = listOps(ops).ops.filter((o) => o.state === "running" && o.type === "workspace-clear");
   } catch {}
-  // Every starting account's home keeps its LaunchAgents placeholder, a home made at install too.
   for (const w of s.state.workspaces.filter((x) => x.state === "starting" && !x.clear && x.user)) {
     const a = pool.find((x) => x.name === w.user);
     const gid = rec !== "bad" ? rec.groups[w.user!]?.gid : undefined;
@@ -562,7 +491,6 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
     await apply((st) => ({ state: cleared(st, w.name), steps: [{ name: w.name, type: "cleared", text: `${a.name}'s last agent's files moved where only root reads them; ${w.name} may start` }] }));
     running.push(op);
   }
-  // Every running clear, this pass's and any a restart left, deleted beside the passes, once each.
   for (const op of running) {
     const user = op.subject;
     if (mem.deleting.has(user)) continue;
@@ -581,9 +509,7 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
   }
 }
 
-// A guard under the wrong label (guard.ts labelProblem): the fence only, with no write. Every pool
-// account whose workspace isn't open, by the state on disk, is stopped; with a state that can't be
-// read, every one. The anchor is kept, as the other guard keeps it, with the same rules.
+// The fence only, with no write. With a state that can't be read, every pool account is stopped.
 export async function fencePass(d: WsDeps, mem: WsMemory): Promise<PassReport> {
   const r: PassReport = { did: [], problems: [] };
   const pool = await poolAccounts(d);
@@ -596,5 +522,8 @@ export async function fencePass(d: WsDeps, mem: WsMemory): Promise<PassReport> {
     if (open) await killVMs(d.sys, a.uid);
     else await closeAccount(d, mem, a, r);
   }
+  const k = await keepScreens(d.sys, on.on && f.ok && read.kind === "ok" ? read.state : undefined, pool.list.map((a) => a.name));
+  r.did.push(...k.did);
+  r.problems.push(...k.failed);
   return r;
 }

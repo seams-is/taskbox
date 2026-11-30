@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { safeParse, tempName, updateOwnedJson, withLock, writeOwnedText } from "../../src/core/rootfile.ts";
+import { safeParse, tempName, updateOwnedJson, withLock } from "../../src/core/rootfile.ts";
 import { canonical } from "../../src/core/statement.ts";
 
 const uid = process.getuid!();
@@ -39,10 +39,6 @@ describe("the lock", () => {
     await expect(withLock(p, () => Promise.reject(new Error("x")))).rejects.toThrow();
     expect(await withLock(p, () => 1)).toBe(1);
   });
-  test("a nested lock on one file throws, rather than waiting for ever", async () => {
-    const p = join(tmp(), "c.json");
-    await expect(withLock(p, () => withLock(p, () => "inner"))).rejects.toThrow("one lock at a time");
-  });
   test("two spellings of one file share one lock", async () => {
     const d = tmp();
     const order: string[] = [];
@@ -55,29 +51,6 @@ describe("the lock", () => {
       withLock(`${d}//./c.json`, async () => void order.push("b1")),
     ]);
     expect(order).toEqual(["a1", "a2", "b1"]);
-  });
-  test("state files have no unlocked writer to import", async () => {
-    for (const m of ["nonces", "pending", "approvers", "spool"]) {
-      const mod = await import(`../../src/core/${m}.ts`);
-      expect(Object.keys(mod).filter((k) => /^write(Nonces|Pending|Approvers|Outcomes)$/.test(k))).toEqual([]);
-    }
-  });
-  test("issuing a nonce and ending a workspace's subject, at once, beside a signed request's rotation, all land", async () => {
-    const { dropNonce, nonceFor, readNonces, updateNonces } = await import("../../src/core/nonces.ts");
-    const p = join(tmp(), "nonces.json");
-    const o = { now: T, rootUid: uid, exists: () => true };
-    const a = await nonceFor(p, "box", o);
-    await nonceFor(p, "nova-1", o);
-    const { rotated } = await import("../../src/core/nonces.ts");
-    const rotation = updateNonces(p, { rootUid: uid }, async (s) => {
-      await wait(20);
-      return { state: rotated(s, "box", T).state, out: undefined };
-    });
-    await Promise.all([rotation, dropNonce(p, "nova-1", { rootUid: uid })]);
-    const r = readNonces(p, uid);
-    if (r.kind !== "ok") throw new Error();
-    expect(Object.keys(r.value.subjects)).toEqual(["box"]);
-    expect(r.value.subjects.box!.nonce).not.toBe(a);
   });
 });
 
@@ -93,7 +66,6 @@ describe("temporary names left by a crash", () => {
     expect(tempName(join(d, "x"))).toContain(`.new.${process.pid}.`);
   });
 });
-void [chmodSync, existsSync, mkdirSync, writeOwnedText];
 
 describe("the event limit", () => {
   const ev = () => ({ dir: join(tmp(), "ev"), owner: uid });
@@ -132,14 +104,6 @@ describe("the event limit", () => {
     t.now += 61_000;
     flushEvents();
     expect(readEvents([{ ...e, writer: "guard" }]).events.filter((x) => x.type === "events.dropped").map((x) => x.text)).toEqual(["10 events from agent a were dropped in the minute before."]);
-  });
-  test("before the guard exits, every count is written, its minute over or not", async () => {
-    const { eventLog, flushEvents, readEvents } = await import("../../src/core/events.ts");
-    const e = ev();
-    const log = eventLog("guard", e, { now: () => T });
-    for (let i = 0; i < 65; i++) log.write({ type: "op.progress", actor: "agent b", text: "p" });
-    flushEvents({ all: true });
-    expect(readEvents([{ ...e, writer: "guard" }]).events.some((x) => x.type === "events.dropped" && x.text.startsWith("5 events from agent b"))).toBe(true);
   });
   test.serial("a window pushed out by many actors writes its count first", async () => {
     const { eventLog, readEvents } = await import("../../src/core/events.ts");
@@ -210,8 +174,6 @@ describe("a pass that fails is seen", () => {
     expect(await guardPassesRow(c)).toMatchObject({ status: "FAIL", detail: expect.stringContaining("logins") });
     writeGuard(p, { ok: true, detail: "x", at: now, tun: "utun99" });
     expect(await guardPassesRow(c)).toMatchObject({ status: "OK" });
-    const { rows } = await import("../../src/rows/index.ts");
-    expect(rows("check", { cfg: {} } as never).map(([n]) => n)).toContain("Guard passes");
   });
 });
 

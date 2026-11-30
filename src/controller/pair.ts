@@ -1,5 +1,4 @@
-// taskbox box add: Tailscale proves which box it is (the StableNodeID and tag in its signed map); the
-// controller stores the node, install ID, host key and agent account. Pairing grants nothing: it lets
+// box add: Tailscale proves which box it is (StableNodeID and tag in its signed map). Pairing grants nothing: it lets
 // the controller notice a swapped or reinstalled box, so a changed key or install ID needs a person.
 import { createHash } from "node:crypto";
 import { renameSync, rmSync } from "node:fs";
@@ -12,15 +11,11 @@ import { AGENT_DEFAULT } from "./ssh.ts";
 import { boxes, type Peer } from "./tailscale.ts";
 
 export interface AddAsk {
-  name?: string; // the box picked by name, with no list
-  agent?: string; // the box's agent account; taskbox-agent when left out
-  yes?: boolean; // -y: no typed yes
-  jobsRepo?: string; // --jobs-repo: where the notifier keeps this box's hold lease
-  loadRepo?: string; // --load-repo: the load test's repo, the only one load start writes to
+  name?: string;
+  agent?: string;
+  yes?: boolean;
 }
 
-// What box add does after pairing, as box commands the controller runs. Each is in the registry already,
-// or is left out until a later release adds it.
 export interface AfterPairing {
   phase: "connecting" | "checking";
   argv: string[];
@@ -30,18 +25,14 @@ export const AFTER: AfterPairing[] = [
   { phase: "checking", argv: ["check", "--away"] },
 ];
 
-// The list the owner picks from. Two boxes of one name are told apart by their StableNodeID. A box
-// already paired says so.
 export function choices(list: Peer[], paired: Set<string> = new Set()): string[] {
   const count = new Map<string, number>();
   for (const p of list) count.set(p.name, (count.get(p.name) ?? 0) + 1);
   return list.map((p, i) => `${i + 1}. ${p.name}${count.get(p.name)! > 1 ? ` (${p.node})` : ""}, ${p.online ? "online" : "offline"}${paired.has(p.node) ? ", paired" : ""}`);
 }
 
-// A host key's fingerprint, as ssh-keygen -l shows it.
 export const keyPrint = (b64: string) => `SHA256:${createHash("sha256").update(Buffer.from(b64, "base64")).digest("base64").replace(/=+$/, "")}`;
 
-// box add's first two phases. It returns the box paired, or the screen that stopped it.
 export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fresh: boolean } | Screen> {
   const c = configOrStop(d);
   if (isStop(c)) return stopScreen(d, c, null);
@@ -78,7 +69,6 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   if (!peer.online) return none(`${peer.name} is offline in Tailscale.`, "Check the box is on and connected to Tailscale, then type taskbox box add.");
   if (!peer.address) return none(`Tailscale lists no address for ${peer.name}.`, "Check the box is connected to Tailscale, then type taskbox box add.");
   if (peer.hostKeys.length !== 1) return none(`Tailscale lists ${peer.hostKeys.length ? "more than one" : "no"} ed25519 host key for ${peer.name}.`, "Check Tailscale SSH is on at the box, then type taskbox box add.");
-  // Two paired boxes can't share a name, so --box always means one.
   const clash = c.config.boxes.find((b) => b.node !== peer!.node && b.name.toLowerCase() === peer!.name.toLowerCase());
   if (clash) return none(`Another paired box, ${clash.node}, is named ${peer.name} too.`, "Rename one of them in the Tailscale admin console, then type taskbox box add.");
   const before = c.config.boxes.find((b) => b.node === peer!.node);
@@ -86,7 +76,6 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   if (c.config.boxes.some((b) => b.node !== peer!.node && b.node.toLowerCase() === peer!.name.toLowerCase())) return none(`${peer.name} is named after another paired box's Tailscale ID.`, "Rename it in the Tailscale admin console, then type taskbox box add.");
 
   d.out(`pairing: ${peer.name} (${peer.node}) as ${agent}.`);
-  // The one connection that takes the key from the map, in a file of its own until it's paired.
   const own = knownHostsFor(d.home, peer.node);
   const trial = `${own}.pairing`;
   writeKnownHosts(trial, peer.node, peer.hostKeys[0]!);
@@ -95,8 +84,7 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
     if (isStop(h)) return none(h.stop, h.next);
     const bad = helloStop(peer.name, h, null);
     if (bad) return none(bad.stop, bad.next);
-    // Re-run on a box paired the same way: nothing to pair, and the later phases run again.
-    if (before && before.hostKey === peer.hostKeys[0] && before.installId === h.installId && before.agent === agent && (a.jobsRepo === undefined || a.jobsRepo === before.jobsRepo) && (a.loadRepo === undefined || a.loadRepo === before.loadRepo)) {
+    if (before && before.hostKey === peer.hostKeys[0] && before.installId === h.installId && before.agent === agent) {
       d.out(`${peer.name} is paired already, as ${agent}.`);
       return { box: before, fresh: false };
     }
@@ -113,10 +101,7 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
       const yes = (await d.ask(`${before ? "Pair this controller with" : "Add"} ${peer.name} (${peer.node})${before ? " again" : ""}, as ${agent}? Type yes: `)).trim().toLowerCase();
       if (yes !== "yes") return none("Not paired: you didn't type yes.", "Nothing to do.");
     }
-    const jobsRepo = a.jobsRepo ?? before?.jobsRepo;
-    const loadRepo = a.loadRepo ?? before?.loadRepo;
-    const entry: Paired = { name: peer.name, node: peer.node, installId: h.installId!, hostKey: peer.hostKeys[0]!, agent, pairedAt: d.now(), ...(jobsRepo ? { jobsRepo } : {}), ...(loadRepo ? { loadRepo } : {}) };
-    // The config is read again here: another box add or box remove may have changed it during the prompts.
+    const entry: Paired = { name: peer.name, node: peer.node, installId: h.installId!, hostKey: peer.hostKeys[0]!, agent, pairedAt: d.now() };
     const now = readConfig(d.home);
     if (!now.ok) return none("taskbox's config changed during pairing and can't be read.", "Type taskbox self check.");
     const config: Config = { ...now.config, boxes: [...now.config.boxes.filter((b) => b.node !== peer!.node), entry] };
@@ -133,8 +118,7 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   }
 }
 
-// taskbox box remove NAME: forgets one box, its entry and its known-hosts file. Nothing changes on
-// the box. It drops a pinned key, so it needs a person at a terminal who types the box's name: no -y,
+// box remove drops a pinned key, so it needs a person at a terminal who types the box's name: no -y,
 // so a remove then an add can't pin a changed box unattended.
 export async function boxRemove(d: Deps, sel: string): Promise<Screen> {
   const c = configOrStop(d);
@@ -153,7 +137,6 @@ export async function boxRemove(d: Deps, sel: string): Promise<Screen> {
   return { lines: [header(names, d.version), `Forgot ${box.name} (${box.node}). Nothing changed on the box.`, ...footer(names.length ? `Paired with ${names.join(", ")}.` : "Not paired.", `Forgot ${box.name}.`, names.length ? "Nothing to do." : "Type taskbox box add.")], code: 0 };
 }
 
-// taskbox box use NAME: the box a command goes to when it names none.
 export function boxUse(d: Deps, sel: string): Screen {
   const c = configOrStop(d);
   if (isStop(c)) return stopScreen(d, c, null);

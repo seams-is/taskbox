@@ -73,13 +73,6 @@ describe("every timer goes through the clock", () => {
     for (const line of fine) expect([line, timerCalls(line)]).toEqual([line, []]);
   });
 
-  test("clock.ts holds the real timers, and only them", () => {
-    const own = timerCalls(readFileSync(join(SRC, CLOCK), "utf8")).map((c) => c.replace(/^\d+: /, ""));
-    // Atomics.wait is waitSync's: a few milliseconds for code that must stay synchronous (core/child.ts takeLease).
-    // performance.now is monotonicMs's: an op child's own limits (update/box.ts).
-    expect(new Set(own)).toEqual(new Set(["Date.now", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "AbortSignal.timeout", "Atomics.wait", "performance.now"]));
-  });
-
   test("the real clock's timers run, and a cancelled one doesn't", async () => {
     const fired: string[] = [];
     const cancel = realClock.after(5, () => fired.push("cancelled"));

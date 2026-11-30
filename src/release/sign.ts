@@ -1,26 +1,13 @@
-// taskbox sign, on the controller that holds a release key: it signs a draft release the release
-// workflow made, then publishes it, through the owner's own GitHub session (gh). In order:
-// 1. the draft and its tag are read with gh; the draft must be a draft of that tag;
-// 2. its statement and tarball are downloaded, and each asset the statement names, and hashed;
-// 3. the statement must read strictly, name this tag, and hash the tarball and assets; the tag's
-//    commit must be the statement's, its tree the statement's, and the tarball's files that tree;
-//    GitHub must say the commit is on main and is the merge of the PR the statement names, and that
-//    the release workflow made the draft from a push of this tag at this commit;
-// 4. what is signed is shown, and the owner types yes;
-// 5. ssh-keygen -Y sign -n taskbox-release with the release key (Touch ID), over the exact bytes shown;
-// 6. the signature is verified against the signers file the tag carries, presence flag included;
-// 7. the tag is read again, so a tag moved while the owner read is refused; then statement.json.sig
-//    is uploaded, and the draft published: a prerelease for a beta version, so
-//    GitHub's latest is always the newest stable.
-// --fingerprint prints the pinned keys' fingerprints. --revoke signs a revoke of the signer
-// transition a release carries, and uploads it to that release.
+// Signs a draft over the exact bytes shown, only once the tag's commit and tree are the statement's, the
+// tarball's files are that tree, and GitHub says the commit is the merge of the named PR on main and the
+// release workflow made the draft from this tag. Runs from the root-owned install, with its own gh and OpenSSH.
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Runner } from "../controller/run.ts";
+import type { RunOptions, Runner } from "../controller/run.ts";
 import { readTar, Refused } from "../controller/unpack.ts";
 import { gitTreeSha } from "../hop.ts";
-import { describeStatement, NAMESPACE, parseStatement, signerPrints, type Statement, tagOf, verifySigned } from "../release.ts";
+import { describeStatement, NAMESPACE, parseStatement, signerPrints, STATEMENT, type Statement, tagOf, verifySigned } from "../release.ts";
 import { listOf, REVOKES, type RevokeList } from "./revokes.ts";
 import { shaOf, TRANSITION } from "./signers.ts";
 
@@ -28,13 +15,22 @@ export const GH = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
 const KEYGEN = "/usr/bin/ssh-keygen";
 
+export interface KeySigner {
+  argv: string[];
+  key: string;
+  touch: string;
+}
+export const enclaveSigner = (key: string): KeySigner => ({ argv: ["/usr/bin/env", `SSH_SK_PROVIDER=${SK_PROVIDER}`, KEYGEN], key, touch: "Touch ID asks next, for the release key." });
+// The install's copy of OpenSSH: macOS's ssh-keygen takes no USB security key.
+export const fidoSigner = (o: { keygen: string; helper: string; lib: string }, key: string): KeySigner => ({ argv: ["/usr/bin/env", `DYLD_LIBRARY_PATH=${o.lib}`, `SSH_SK_HELPER=${o.helper}`, o.keygen], key, touch: "The security key asks for its PIN next, then a touch. Touch it once: a second request isn't taskbox's, so pull the key out." });
+
 export interface SignDeps {
   run: Runner;
-  gh: string; // the owner's gh
-  home: string; // the person's home folder, where gh keeps its sign-in
-  key: string; // the release key's handle file (ssh-keygen -K)
-  repo: string; // owner/name of the public repo
-  work: string; // a folder of the controller's own
+  gh: string;
+  ghEnv?: RunOptions["env"];
+  signer: KeySigner;
+  repo: string;
+  work: string;
   ask(prompt: string): Promise<string>;
   out(line: string): void;
   tty: boolean;
@@ -45,17 +41,16 @@ class Stop extends Error {}
 const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 160);
 
 async function gh(d: SignDeps, args: string[], o: { maxBytes?: number; limitMs?: number } = {}): Promise<string> {
-  const r = await d.run([d.gh, ...args, "--repo", d.repo], { env: { HOME: d.home }, limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000 });
+  const r = await d.run([d.gh, ...args, "--repo", d.repo], { limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000, ...(d.ghEnv ? { env: d.ghEnv } : {}) });
   if (r.code !== 0) throw new Stop(`gh ${args[0]} ${args[1] ?? ""} failed: ${clean(r.stderr) || `exit ${r.code}`}`);
   return r.stdout;
 }
 async function api(d: SignDeps, path: string): Promise<Record<string, unknown>> {
-  const r = await d.run([d.gh, "api", path], { env: { HOME: d.home }, limitMs: 60_000, maxBytes: 4_000_000 });
+  const r = await d.run([d.gh, "api", path], { limitMs: 60_000, maxBytes: 4_000_000, ...(d.ghEnv ? { env: d.ghEnv } : {}) });
   if (r.code !== 0) throw new Stop(`GitHub's ${path.split("/").slice(-2).join("/")} couldn't be read: ${clean(r.stderr)}`);
   return JSON.parse(r.stdout) as Record<string, unknown>;
 }
 
-// The commit a tag names, through any annotated tags.
 async function tagCommit(d: SignDeps, tag: string): Promise<string> {
   let o = (await api(d, `repos/${d.repo}/git/ref/tags/${tag}`)).object as { type: string; sha: string };
   for (let i = 0; o.type === "tag" && i < 3; i++) o = (await api(d, `repos/${d.repo}/git/tags/${o.sha}`)).object as { type: string; sha: string };
@@ -63,9 +58,7 @@ async function tagCommit(d: SignDeps, tag: string): Promise<string> {
   return o.sha;
 }
 
-// What GitHub says of the statement's PR and commit, or why it can't be signed: the PR merged into
-// main, with this commit as its merge; the commit on main; and the release workflow's run, from a push
-// of this tag at this commit, that made the draft. The title and author shown come from here.
+// The title and author shown come from GitHub here, not from the statement.
 export const MAIN = "main";
 export const WORKFLOW = ".github/workflows/release.yml";
 async function provenance(d: SignDeps, s: Statement): Promise<{ title: string; author: string }> {
@@ -82,26 +75,24 @@ async function provenance(d: SignDeps, s: Statement): Promise<{ title: string; a
   return { title: clean(typeof pr.title === "string" ? pr.title : ""), author: clean(typeof author === "string" ? author : "") };
 }
 
-// The draft's revoke list must hold every revoke the latest published release's list holds, so no
-// revoke is dropped between releases. A latest release from before revoke lists has none to keep.
+// The draft's list must hold every revoke the latest release's holds, so none is dropped between releases.
 async function keptRevokes(d: SignDeps, list: RevokeList, dir: string): Promise<void> {
-  const r = await d.run([d.gh, "api", `repos/${d.repo}/releases/latest`], { env: { HOME: d.home }, limitMs: 60_000, maxBytes: 4_000_000 });
+  const r = await d.run([d.gh, "api", `repos/${d.repo}/releases/latest`], { limitMs: 60_000, maxBytes: 4_000_000, ...(d.ghEnv ? { env: d.ghEnv } : {}) });
   if (r.code !== 0) {
-    if (/HTTP 404/.test(r.stderr)) return; // no release published yet
+    if (/HTTP 404/.test(r.stderr)) return; // none published yet
     throw new Stop(`the latest release couldn't be read: ${clean(r.stderr)}`);
   }
   const latest = JSON.parse(r.stdout) as { tag_name?: unknown; assets?: { name?: unknown }[] };
   if (typeof latest.tag_name !== "string" || !(latest.assets ?? []).some((a) => a.name === REVOKES)) return;
   const at = join(dir, "latest");
   mkdirSync(at);
-  const prev = parseStatement(new TextDecoder().decode(await download(d, latest.tag_name, "statement.json", at)));
+  const prev = parseStatement(new TextDecoder().decode(await download(d, latest.tag_name, STATEMENT, at)));
   const had = prev ? listOf(prev, await download(d, latest.tag_name, REVOKES, at)) : "its statement isn't one taskbox reads";
   if (typeof had === "string") throw new Stop(`the latest release ${clean(latest.tag_name)}: ${had}`);
   const lost = had.transitions.filter((t) => !list.transitions.includes(t));
   if (lost.length) throw new Stop(`the draft's revoke list drops ${lost.length} revoke${lost.length === 1 ? "" : "s"} the latest release holds`);
 }
 
-// The tarball's files under its one top folder, written to a folder, and their git tree ID.
 function treeOf(tgz: Uint8Array, dir: string): string {
   for (const e of readTar(tgz)) {
     const p = join(dir, e.path);
@@ -119,9 +110,10 @@ async function download(d: SignDeps, tag: string, name: string, dir: string): Pr
   return new Uint8Array(readFileSync(join(dir, name)));
 }
 
-async function signFile(d: SignDeps, file: string): Promise<Uint8Array> {
+export async function signFile(d: { run: Runner; signer: KeySigner; out(line: string): void }, file: string): Promise<Uint8Array> {
   rmSync(`${file}.sig`, { force: true });
-  const r = await d.run(["/usr/bin/env", `SSH_SK_PROVIDER=${SK_PROVIDER}`, KEYGEN, "-Y", "sign", "-n", NAMESPACE, "-f", d.key, file], { limitMs: 120_000, maxBytes: 64_000 });
+  d.out(d.signer.touch);
+  const r = await d.run([...d.signer.argv, "-Y", "sign", "-n", NAMESPACE, "-f", d.signer.key, file], { limitMs: 120_000, maxBytes: 64_000 });
   if (r.code !== 0) throw new Stop(`ssh-keygen didn't sign: ${clean(r.stderr) || `exit ${r.code}`}`);
   return new Uint8Array(readFileSync(`${file}.sig`));
 }
@@ -133,7 +125,7 @@ export async function sign(d: SignDeps, version: string): Promise<number> {
     if (!d.tty) throw new Stop("taskbox sign asks you to type yes, so it runs only in your own terminal.");
     const rel = JSON.parse(await gh(d, ["release", "view", tag, "--json", "tagName,isDraft,isPrerelease,assets"])) as { tagName?: string; isDraft?: boolean; assets?: { name?: string }[] };
     if (rel.tagName !== tag || rel.isDraft !== true) throw new Stop(`${tag} isn't a draft release of ${d.repo}, so there is nothing to sign`);
-    const text = new TextDecoder().decode(await download(d, tag, "statement.json", dir));
+    const text = new TextDecoder().decode(await download(d, tag, STATEMENT, dir));
     const s = parseStatement(text);
     if (!s || s.tag !== tag) throw new Stop("the draft's statement isn't one taskbox reads, for this tag");
     const tgz = await download(d, tag, s.tarball, dir);
@@ -162,13 +154,13 @@ export async function sign(d: SignDeps, version: string): Promise<number> {
     d.out(`  Tree:    ${s.tree}, the tag's, and the tarball's files`);
     d.out(`  Revokes: ${list.transitions.length} signer change${list.transitions.length === 1 ? "" : "s"} revoked, every one the latest release lists`);
     if ((await d.ask("Type yes to sign it: ")).trim().toLowerCase() !== "yes") throw new Stop("Not signed: you didn't type yes.");
-    const file = join(dir, "statement.json");
+    const file = join(dir, STATEMENT);
     writeFileSync(file, text);
     const sig = await signFile(d, file);
     const pinned = readFileSync(join(dir, "tree", "signers", "allowed_signers"), "utf8");
     const v = await verifySigned({ run: (cmd, args, o) => d.run([cmd, ...args], { limitMs: o?.timeoutMs ?? 20_000, maxBytes: 64_000, ...(o?.stdin !== undefined ? { stdin: typeof o.stdin === "string" ? new TextEncoder().encode(o.stdin) : o.stdin } : {}) }).then((r) => ({ code: r.code ?? -1, stdout: r.stdout, stderr: r.stderr })) }, { message: new TextEncoder().encode(text), signature: sig, pinned, workRoot: dir });
     if (!v.ok) throw new Stop(`the signature doesn't verify against the keys ${tag} pins: ${v.why}`);
-    // A tag moved while the owner read is refused before anything is uploaded.
+    // A tag moved while they read is refused before anything is uploaded.
     if ((await tagCommit(d, tag)) !== s.commit) throw new Stop(`the tag ${tag} moved while you read`);
     await gh(d, ["release", "upload", tag, file, `${file}.sig`, "--clobber"]);
     await gh(d, ["release", "edit", tag, "--draft=false", `--prerelease=${s.channel === "beta"}`, `--latest=${s.channel === "stable"}`]);
@@ -183,13 +175,12 @@ export async function sign(d: SignDeps, version: string): Promise<number> {
   }
 }
 
-// A revoke of the signer transition the release carries, signed and uploaded to that release.
 export async function revokeTransition(d: SignDeps, version: string): Promise<number> {
   const tag = tagOf(version);
   const dir = mkdtempSync(join(d.work, "revoke-"));
   try {
     if (!d.tty) throw new Stop("taskbox sign --revoke asks you to type yes, so it runs only in your own terminal.");
-    const s = parseStatement(new TextDecoder().decode(await download(d, tag, "statement.json", dir)));
+    const s = parseStatement(new TextDecoder().decode(await download(d, tag, STATEMENT, dir)));
     if (!s) throw new Stop("its statement isn't one taskbox reads");
     const files = readTar(await download(d, tag, s.tarball, dir));
     const t = files.find((f) => f.path === TRANSITION);

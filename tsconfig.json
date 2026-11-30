@@ -7,8 +7,11 @@
     "noEmit": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["src", "test", "release"]
+  "include": ["src", "test", "release"],
+  "exclude": ["test/fixtures"]
 }

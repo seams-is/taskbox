@@ -29,56 +29,24 @@ export interface Head {
   short: string;
   pr: number;
   title: string;
-  mergedAt: string; // ISO
-  tag?: string; // the release this commit is, such as v2.0.0
+  mergedAt: string;
+  tag?: string;
 }
 
-// A release is a version tag on a commit on main, published on GitHub with notes. From v2.6.1 a
-// trial's tag, vX.Y.Z-rc.N, is one too.
 // No leading zeros, as semver has it (rule 2), so two tags never name one version.
 export const RELEASE_TAG = /^v(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})(?:-rc\.([1-9]\d{0,3}))?$/;
-export interface Release {
-  tag: string;
-  name: string;
-}
 
-// Whether a release tag names a trial (a prerelease).
 export function isTrial(tag: string): boolean {
   return RELEASE_TAG.exec(tag)?.[4] !== undefined;
 }
 
-// -1, 0 or 1, comparing two release tags as semver orders them: by the three numbers, then a trial
-// before its release (semver's rule 11), so v3.0.0-rc.1 < v3.0.0-rc.2 < v3.0.0.
-export function compareTags(a: string, b: string): number {
-  const x = RELEASE_TAG.exec(a);
-  const y = RELEASE_TAG.exec(b);
-  if (!x || !y) throw new Error("not a release tag");
-  for (let i = 1; i <= 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) < Number(y[i]) ? -1 : 1;
-  const rx = x[4] === undefined ? Infinity : Number(x[4]);
-  const ry = y[4] === undefined ? Infinity : Number(y[4]);
-  return rx === ry ? 0 : rx < ry ? -1 : 1;
-}
-
-// The newest published release, by version. Trials and GitHub's pre-releases count only when the
-// release is asked for by name: an update with no tag never takes one.
-export function newestRelease(list: { tag_name?: unknown; name?: unknown; draft?: unknown; prerelease?: unknown }[], named = false): Release | undefined {
-  const ok = list
-    .filter((r) => typeof r.tag_name === "string" && RELEASE_TAG.test(r.tag_name) && r.draft === false && (named || (r.prerelease === false && !isTrial(r.tag_name))))
-    .map((r) => ({ tag: r.tag_name as string, name: typeof r.name === "string" ? r.name : "" }));
-  ok.sort((a, b) => compareTags(b.tag, a.tag));
-  return ok[0] ? { tag: ok[0].tag, name: ok[0].name } : undefined;
-}
-
-// Whether an error is GitHub saying the release repo isn't there, for a token's request (422: the
-// App's installation has no repo of that name) or the repo's list of releases (404). Between a box
-// taking v2.6.1 and its v2 release repo taking the releaseRepo name, both meet it.
+// 422 (the App's installation has no repo of that name) for a token's request, 404 for the repo's list of releases.
 export function repoMissing(e: unknown, step: "token" | "releases"): boolean {
   return e instanceof GitHubError && e.status === (step === "token" ? 422 : 404);
 }
 
 export type Scope = "contents" | "runners";
 
-// A runner in a runner group, as GitHub lists it.
 export type GroupRunner = { id: number; name: string; labels: string[] };
 
 export class GitHub {
@@ -89,8 +57,7 @@ export class GitHub {
     private log: Log,
   ) {}
 
-  // Every call has a 30 s limit (v2.5.0). A call that times out or can't reach GitHub throws a
-  // classed GitHubError (ghfail.ts).
+  // Every call has a 30 s limit. A call that times out or can't reach GitHub throws a classed GitHubError (ghfail.ts).
   private async call(method: string, path: string, auth: string, body?: unknown): Promise<Response> {
     const what = `${method} ${path.split("?")[0]}`;
     try {
@@ -123,7 +90,6 @@ export class GitHub {
     }
   }
 
-  // The App's JWT. A key that can't be read as one is the key's failure (v2.5.0).
   private jwt(): string {
     let jwt: string;
     try {
@@ -135,8 +101,6 @@ export class GitHub {
     return jwt;
   }
 
-  // v2.5.0, for check: the App's key, its installation and the box's clock, by one read-only call
-  // with the App's JWT. Throws a classed GitHubError; returns the clock's offset from GitHub's Date.
   async appCheck(): Promise<{ offsetS: number | null }> {
     const jwt = this.jwt();
     const res = await this.call("GET", `/orgs/${this.cfg.org}/installation`, jwt);
@@ -144,13 +108,11 @@ export class GitHub {
     return { offsetS: clockOffsetS(res, this.sys.now()) };
   }
 
-  // An installation token with one permission. Contents tokens are limited to
-  // the taskbox repo.
-  // The repo releases, tags and tarballs are read from (v2.6.1: releaseRepo when set).
   get repo(): string {
     return releaseRepoOf(this.cfg);
   }
 
+  // An installation token with one permission. Contents tokens are limited to the taskbox repo.
   async token(scope: Scope): Promise<string> {
     const jwt = this.jwt();
     const inst = await this.json<{ id: number }>("GET", `/orgs/${this.cfg.org}/installation`, jwt);
@@ -182,8 +144,6 @@ export class GitHub {
     return o.sha;
   }
 
-  // group and repo: the runner group a VM registers in, and the one repo it must list. The box's own
-  // group lists jobsFrom; from v2.6.0 a test repo's group lists only the test repo.
   async runnerGroupId(token: string, group = this.cfg.runnerGroup, repo = this.cfg.jobsFrom): Promise<number> {
     const r = await this.json<{ runner_groups: { id: number; name: string; visibility: string; allows_public_repositories: boolean }[] }>(
       "GET",
@@ -195,7 +155,6 @@ export class GitHub {
     if (g.visibility !== "selected" || g.allows_public_repositories) {
       throw new Error(`runner group ${group} must be limited to selected private repositories`);
     }
-    // Only the one repo sends jobs to the group's runners.
     const repos = await this.json<{ repositories: { full_name: string }[] }>(
       "GET",
       `/orgs/${this.cfg.org}/actions/runner-groups/${g.id}/repositories?per_page=100`,
@@ -208,8 +167,6 @@ export class GitHub {
     return g.id;
   }
 
-  // Every runner in the box's group, with its labels.
-  // Up to five pages, so a runner past the first hundred is seen too.
   async groupRunners(token: string, groupId: number): Promise<GroupRunner[]> {
     const all: GroupRunner[] = [];
     for (let page = 1; page <= 5; page++) {
@@ -221,7 +178,6 @@ export class GitHub {
     return all;
   }
 
-  // labels: the one kind's label the VM serves (v2.1.0), so GitHub sends it only that kind's jobs.
   async jitConfig(token: string, groupId: number, name: string, labels: string[] = [this.cfg.label]): Promise<{ encoded: string; runnerId: number }> {
     const r = await this.json<{ encoded_jit_config: string; runner: { id: number } }>(
       "POST",
@@ -252,12 +208,6 @@ export function parseHead(c: {
   return { sha: c.sha, short: c.sha.slice(0, 7), pr: Number(m[2]), title: m[1]!, mergedAt: c.commit.committer.date };
 }
 
-// "12 November 2026", in UTC, the form main's step 3 message uses too.
-export function mergeDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-}
-
-// ---- v3: calls as an App, for connect github and the GitHub key keeper (broker.ts) ----
 // One call to the API with a limit, no redirect followed, and the version header. Throws only when
 // GitHub can't be reached; every answer, a refusal too, is returned.
 export async function apiCall(sys: Pick<Sys, "fetch" | "timeout">, method: string, path: string, auth?: string, body?: unknown): Promise<Response> {
@@ -276,7 +226,6 @@ export async function apiCall(sys: Pick<Sys, "fetch" | "timeout">, method: strin
   });
 }
 
-// An answer's JSON, or undefined when it has none.
 export const bodyOf = async (r: Response): Promise<unknown> => r.json().catch(() => undefined);
 
 // The rights an installation token may ask for, by App role: never more than the App has.
@@ -301,7 +250,6 @@ export class AppClient {
     return apiCall(this.sys, method, path, this.jwt(), body);
   }
 
-  // A token for one installation, with the rights asked and no more, on the repos asked.
   async token(installation: number, ask: TokenAsk): Promise<{ token: string; expiresAt?: string } | { status: number }> {
     const r = await this.call("POST", `/app/installations/${installation}/access_tokens`, ask);
     if (!r.ok) return { status: r.status };
@@ -311,7 +259,6 @@ export class AppClient {
     return { token: b.token, ...(typeof b.expires_at === "string" ? { expiresAt: b.expires_at } : {}) };
   }
 
-  // The App's installations, up to a hundred.
   installations(): Promise<Response> {
     return this.call("GET", "/app/installations?per_page=100");
   }
@@ -321,10 +268,8 @@ export class AppClient {
   }
 }
 
-// A call with an installation token.
 export const tokenCall = (sys: Pick<Sys, "fetch" | "timeout">, token: string, method: string, path: string, body?: unknown) => apiCall(sys, method, path, token, body);
 
-// The repos an installation token reaches, up to a hundred, by full name.
 // Up to five pages, so an App that grew past a hundred repos is seen whole.
 export async function tokenRepos(sys: Pick<Sys, "fetch" | "timeout">, token: string): Promise<string[] | { status: number }> {
   const all: string[] = [];
@@ -341,7 +286,6 @@ export async function tokenRepos(sys: Pick<Sys, "fetch" | "timeout">, token: str
 // A token is done with: revoked, whatever happens.
 export const revokeToken = (sys: Pick<Sys, "fetch" | "timeout">, token: string) => tokenCall(sys, token, "DELETE", "/installation/token").then(() => undefined, () => undefined);
 
-// A runner group as GitHub lists it, with only what taskbox reads.
 export type RunnerGroup = { id: number; name: string; visibility: string; allowsPublic: boolean; restricted: boolean; workflows: string[]; isDefault: boolean };
 
 export function runnerGroupsOf(raw: unknown): RunnerGroup[] {
@@ -363,7 +307,6 @@ export function runnerGroupsOf(raw: unknown): RunnerGroup[] {
   });
 }
 
-// A runner in the org, as GitHub lists it.
 export type OrgRunner = { id: number; name: string; groupId?: number };
 
 export function orgRunnersOf(raw: unknown): OrgRunner[] {

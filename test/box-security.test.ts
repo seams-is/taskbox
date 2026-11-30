@@ -1,5 +1,4 @@
-// The box side of v3.0.0's last security review: each finding's fix, proved here where no other
-// file's harness fits it.
+// Fixes from v3.0.0's last security review that no other file's harness fits.
 import { describe, expect, test } from "bun:test";
 import { showAll } from "../src/cmd/confirm.ts";
 

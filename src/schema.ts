@@ -1,14 +1,9 @@
-// The one schema module for the box's answers, shared by the box and the controller.
-// Version 4 is the envelope (src/envelope.ts); version 3 is v2.x's one line per answer. A reader
-// takes its own version and the one before. It fails closed: no envelope, one that doesn't parse, an
-// answers version it doesn't take, another install's answer, or a stream with no final line is
-// `unreachable`, never a pass.
+// The one schema module for the box's answers. A reader takes its own version and the one before, and fails closed: anything else is `unreachable`, never a pass.
 import { ERROR_CODES, WHO } from "./command.ts";
 import { ANSWERS_V4, type Envelope, LINE_MAX, LINES_MAX, READS } from "./envelope.ts";
 
 export const ANSWER_MAX_BYTES = 1_000_000;
 
-// A shape check: undefined when v fits, else where it doesn't.
 export type Shape = (v: unknown) => string | undefined;
 
 export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -33,7 +28,6 @@ export const matches =
   (re: RegExp): Shape =>
   (v) =>
     typeof v === "string" && re.test(v) ? undefined : "text of the wrong form";
-// The box sends printable ASCII only, at most 120 characters.
 export const text = (max = LINE_MAX): Shape => matches(new RegExp(`^[\\x20-\\x7e]{0,${max}}$`));
 export const time = nullable(int(1, 8_640_000_000_000_000));
 export const anObject: Shape = (v) => (isObj(v) ? undefined : "not an object");
@@ -48,8 +42,7 @@ export const list =
     }
     return undefined;
   };
-// An object with these fields; those marked optional may be missing. Strict (version 3) refuses a
-// field it doesn't know. Loose (version 4) ignores one, so a box can add a field within a version.
+// Loose (version 4) ignores a field it doesn't know, so a box can add a field within a version. Strict (version 3) refuses one.
 export const obj =
   (fields: Record<string, Shape>, optional: string[] = [], loose = false): Shape =>
   (v) => {
@@ -66,7 +59,6 @@ export const obj =
     return undefined;
   };
 
-// The word lists the box's answers use. The box and the controller are one program, so they are one list.
 export const OUTCOMES = ["done", "ceiling", "update", "no-guest", "failed", "softnet-root", "held-back", "prestart-failed", "pressure", "guard-closed", "halted"] as const;
 export const KINDS = ["macos", "linux"] as const;
 export const WORDS = ["Stopped", "Downloading", "Ready", "Running", "Waiting", "Updating", "Needs you", "Failing"] as const;
@@ -78,7 +70,6 @@ const RELEASE_V3 = /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const RELEASE = /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.\d{1,4})?$/;
 const INSTALL_ID = /^[0-9a-f]{32}$/;
 
-// Each answer's own fields: the v3 line's, less answers and kind. In v4 they are the envelope's result.
 function bodies(loose: boolean) {
   const o = (f: Record<string, Shape>, opt: string[] = []) => obj(f, opt, loose);
   return {
@@ -93,7 +84,6 @@ function bodies(loose: boolean) {
       jobs: list(o({ name: nullable(text()), kind: nullable(oneOf(KINDS)), since: time }), 9),
       slots: o({ total: int(1, 9), busy: int(0, 9) }),
     }),
-    // From v2.4.0 and v2.5.0 a job also has its phases, kind, slot, class, labels and usage.
     jobs: o({
       jobs: list(
         o(
@@ -110,7 +100,6 @@ function bodies(loose: boolean) {
 export type Kind = "hello" | "status" | "jobs" | "log" | "check";
 export const V4_COMMAND: Record<Kind, string> = { hello: "hello", status: "status", jobs: "job.list", log: "logs", check: "check" };
 
-// Version 3's shapes, whole lines: strict, as v2.x's controller read them.
 const strict = bodies(false);
 const head = { answers: int(3, 3) };
 const withHead = (kind: string, body: Shape): Shape => (v) => {
@@ -126,7 +115,6 @@ export const V3_SHAPES: Record<Kind | "error", Shape> = {
   check: withHead("check", strict.check),
   error: withHead("error", obj({ error: oneOf(V3_ERRORS) })),
 };
-// Version 4's results: loose. hello's result also says the versions agreed.
 const loose = bodies(true);
 export const V4_RESULTS: Record<Kind, Shape> = {
   ...loose,
@@ -155,9 +143,6 @@ export const ENVELOPE: Shape = obj(
 
 export type EnvelopeRead = { ok: true; envelopes: Envelope[] } | { ok: false; code: "unreachable"; detail: string };
 
-// The box's stdout, read as envelopes. One envelope, or for a stream one per line with final true on
-// the last alone. Every failure is unreachable.
-// partial: part of a stream, read as its lines come, so its last line needn't be final.
 export function readEnvelopes(stdout: string, expect: { command?: string; installId?: string | null; stream?: boolean; partial?: boolean } = {}): EnvelopeRead {
   const no = (detail: string): EnvelopeRead => ({ ok: false, code: "unreachable", detail });
   const lines = stdout.split("\n").filter((l) => l.trim() !== "");
@@ -188,26 +173,20 @@ export function readEnvelopes(stdout: string, expect: { command?: string; instal
   return { ok: true, envelopes: out };
 }
 
-// One answer for the controller's reads, in version 4 or 3, as the version 3 shape the controller's screens
-// take. A v4 error comes back as the box's error.
 export type Read<T> =
   | { ok: true; answer: T; version: number }
   | { ok: false; why: "unreachable"; detail: string }
   | { ok: false; why: "version"; theirs: number }
   | { ok: false; why: "box-error"; error: { code: string; message: string; fix: string | null } };
 
-// want: the version hello agreed. After it agreed 4, a version 3 answer is refused.
 export function readAnswerOf<T>(kind: Kind, stdout: string, installId?: string | null, want?: number): Read<T> {
   const lines = stdout.split("\n").filter((l) => l.trim() !== "");
-  // The size first, so nothing over the cap is parsed.
   if (lines.some((l) => Buffer.byteLength(l) > ANSWER_MAX_BYTES)) return { ok: false, why: "unreachable", detail: "an answer too long" };
   let v: unknown;
   try {
     v = lines.length === 1 ? JSON.parse(lines[0]!) : undefined;
   } catch {}
-  // A version this taskbox doesn't read: told apart, so the line can say which side to update.
   if (isObj(v) && Number.isSafeInteger(v.answers) && !(READS as readonly unknown[]).includes(v.answers)) return { ok: false, why: "version", theirs: v.answers as number };
-  // N-1: a box still on version 3 (v2.6.1 after a rollback) answers its v2.x line.
   if (isObj(v) && v.answers === 3) {
     if (want === 4) return { ok: false, why: "unreachable", detail: "a version 3 answer after hello agreed 4" };
     if (v.kind === "error") {

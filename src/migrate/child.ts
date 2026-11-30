@@ -1,7 +1,4 @@
-// migrate-v3's child, started by the guard through runChild (core/child.ts): taskbox's own Bun
-// running this file, with nothing on its command line. It reads its op's record, runs the move
-// (migrate/run.ts) over the box's env (migrate/box.ts), and reports each phase. After a crash or a
-// restart of the box, the migrate pass starts it again, and it resumes from the journal.
+// The move's child, started by the guard through runChild (core/child.ts); it resumes from the journal after a restart.
 import { dirname, join } from "node:path";
 import { type Report, reporterFromEnv } from "../core/child.ts";
 import { readOp } from "../core/ops.ts";
@@ -50,6 +47,8 @@ export async function runMigrateChild(c: MigrateChildRun): Promise<number> {
 }
 
 if (import.meta.main) {
-  const r = reporterFromEnv();
-  process.exit(await runMigrateChild({ sys: realSys("/var/root"), root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l) }));
+  void (async () => {
+    const r = reporterFromEnv();
+    process.exit(await runMigrateChild({ sys: realSys("/var/root"), root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l) }));
+  })();
 }

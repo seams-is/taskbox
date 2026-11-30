@@ -5,12 +5,12 @@ import { verdictWords } from "../src/net/words.ts";
 import { childEnv } from "../src/sys.ts";
 import { softnetRules, TartEngine } from "../src/tart.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, tempRoot, testBox } from "./helpers.ts";
+import { tempRoot, testBox } from "./helpers.ts";
 import { paths } from "../src/config.ts";
 
 const PUB = "203.0.113.7";
 const VM = "10.20.30.42"; // Softnet's /29 10.20.30.40: the gateway is .41
-const net = netFor(CFG, [PUB]);
+const net = netFor([PUB]);
 const engine = () => new TartEngine(new FakeSys(), paths(tempRoot(), testBox()));
 
 describe("the rules evaluator", () => {

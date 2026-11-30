@@ -1,6 +1,4 @@
-// taskbox nonce SUBJECT: the subject's current nonce, which a controller reads before the owner signs
-// a step for it (core/statement.ts). Internal: help leaves it out. It runs as the agent account; when
-// the subject has no nonce yet, the guard makes one (core/asker.ts nonceOf).
+// taskbox nonce SUBJECT: the subject's current nonce, read by a controller before a person signs a step (core/statement.ts). Internal; runs as the agent account.
 import type { CommandSpec } from "../command.ts";
 import { SUBJECT } from "../core/nonces.ts";
 

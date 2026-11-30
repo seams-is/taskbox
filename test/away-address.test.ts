@@ -1,11 +1,10 @@
-// v2.5.0 away-ready: two public-address sources, asked at
-// once; every distinct address they return is blocked for every VM.
+// Two public-address sources, asked at once; every distinct address they return is blocked for every VM.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { ADDRESS_SOURCES, publicAddresses } from "../src/checks.ts";
 import { netFor, oneJob, TAILNET_RANGE } from "../src/loop.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, loopDeps, tempRoot } from "./helpers.ts";
+import { loopDeps, tempRoot } from "./helpers.ts";
 
 const twoSources = ["cloudflare-trace", "ipify"] as const;
 
@@ -65,8 +64,8 @@ describe("the public address", () => {
 
 describe("every address is blocked", () => {
   test("netFor blocks each, with the tailnet", () => {
-    expect(netFor(CFG, ["203.0.113.7", "198.51.100.9"]).block).toEqual(["203.0.113.7/32", "198.51.100.9/32", TAILNET_RANGE]);
-    expect(netFor(CFG, "203.0.113.7").block).toEqual(["203.0.113.7/32", TAILNET_RANGE]);
+    expect(netFor(["203.0.113.7", "198.51.100.9"]).block).toEqual(["203.0.113.7/32", "198.51.100.9/32", TAILNET_RANGE]);
+    expect(netFor("203.0.113.7").block).toEqual(["203.0.113.7/32", TAILNET_RANGE]);
   });
 
   test("a job VM's Softnet rules block both addresses the sources gave", async () => {

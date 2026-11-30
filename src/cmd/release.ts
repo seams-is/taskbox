@@ -1,5 +1,3 @@
-// taskbox release list and release show: the signed releases on the box's channel, and one's
-// statement (update/cmd.ts). Both only read.
 import type { CommandSpec } from "../command.ts";
 import { VERSION_WORD } from "./update.ts";
 

@@ -1,20 +1,17 @@
-// The one reader of an armoured SSH signature (PROTOCOL.sshsig) made by a security key
-// (PROTOCOL.u2f, sk-ecdsa-sha2-nistp256@openssh.com), the only kind taskbox takes. It decodes; it
-// decides nothing. ssh-keygen -Y verify is what checks a signature, and callers read the flags,
-// namespace and key from here.
+// Decodes a security key's SSH signature (PROTOCOL.sshsig, PROTOCOL.u2f); it decides nothing.
+// ssh-keygen -Y verify is what checks a signature.
 export const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 
 export interface Sshsig {
-  blob: Buffer; // the signing key's public blob, as a key line's second field decodes
+  blob: Buffer; // as a key line's second field decodes
   namespace: string;
   reserved: Buffer;
   alg: string; // sha256 or sha512 over the message
-  ecdsa: Buffer; // the ECDSA signature's blob: r and s as mpints (rs)
+  ecdsa: Buffer; // r and s as mpints
   flags: number; // 1: the user was present; 4: verified
   counter: Buffer; // 4 bytes
 }
 
-// SSH wire strings read in turn; a read past the end throws.
 function reader(b: Buffer) {
   let off = 0;
   const take = (n: number) => {
@@ -24,7 +21,6 @@ function reader(b: Buffer) {
   return { take, str: () => take(take(4).readUInt32BE(0)), done: () => off === b.length };
 }
 
-// The ECDSA signature's r and s, each 32 bytes, or undefined when they aren't two P-256 mpints.
 export function rsOf(ecdsa: Buffer): { r: Buffer; s: Buffer } | undefined {
   try {
     const rs = reader(ecdsa);
@@ -43,7 +39,6 @@ export function rsOf(ecdsa: Buffer): { r: Buffer; s: Buffer } | undefined {
   }
 }
 
-// The signature's parts, or undefined when it isn't a security key's SSHSIG with nothing left over.
 export function parseSshsig(armoured: string | Uint8Array): Sshsig | undefined {
   const text = typeof armoured === "string" ? armoured : new TextDecoder().decode(armoured);
   const m = /^-----BEGIN SSH SIGNATURE-----\n([A-Za-z0-9+/=\n]+)-----END SSH SIGNATURE-----\n?$/.exec(text);
@@ -68,9 +63,7 @@ export function parseSshsig(armoured: string | Uint8Array): Sshsig | undefined {
   }
 }
 
-// The flags a security key's signature carries, or undefined when it isn't one. ssh-keygen -Y verify
-// accepts a signature whatever its flags, so taskbox reads them here. namespace: the one the signature
-// must name, when the caller needs one.
+// ssh-keygen -Y verify accepts a signature whatever its flags, so taskbox reads them here.
 export function skFlags(armoured: string | Uint8Array, namespace?: string): number | undefined {
   const p = parseSshsig(armoured);
   return p && (namespace === undefined || p.namespace === namespace) ? p.flags : undefined;

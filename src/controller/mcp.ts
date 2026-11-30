@@ -1,6 +1,5 @@
-// taskbox mcp: the stdio MCP server for Claude, hand-written, opening no port. Each tool runs its box
-// command through forward.ts and returns an allow-list of named fields of known types. Text from a box
-// (job names, row details, log lines) comes only when asked, quoted and labelled as untrusted.
+// The stdio MCP server, opening no port. Each tool returns an allow-list of named fields of known types;
+// text from a box comes only when asked, quoted and labelled as untrusted.
 import { randomBytes } from "node:crypto";
 import { cleanLine } from "../envelope.ts";
 import { KINDS, OUTCOMES, RESULTS, STATUSES, WORDS } from "../schema.ts";
@@ -25,7 +24,6 @@ interface Tool {
   annotations: typeof read;
   _meta?: typeof ASK;
 }
-// Free-text fields a call may ask for by name, per tool.
 const TEXT: Record<string, readonly string[]> = { status: ["job", "name"], job_list: ["name"], check: ["name", "detail"] };
 const include = (tool: string) => ({ type: "array", items: { type: "string", enum: [...TEXT[tool]!] }, maxItems: 4, description: "Free-text fields to add, each quoted and labelled as untrusted text from the box." });
 const TABLE: { tool: Tool; kind?: Kind; argv: (a: Args) => string[] }[] = [
@@ -49,24 +47,20 @@ export function wrap(lines: string[], nonce = randomBytes(12).toString("hex")): 
   return `${LABEL} It is the lines between the two lines that read ${fence}.\n${fence}\n${body.join("\n")}\n${fence}`;
 }
 
-// The field types a tool may return.
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const time = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : null);
 const oneOf = (list: readonly string[]) => (v: unknown) => (typeof v === "string" && list.includes(v) ? v : null);
 const match = (re: RegExp) => (v: unknown) => (typeof v === "string" && re.test(v) ? v : null);
 const release = match(/^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.\d{1,4})?$/);
 const commit = match(/^[0-9a-f]{7,40}$/);
-// A check row's name only when it is one of the rows this release has; any other comes as text, if asked.
 let known: Set<string> | undefined;
 const rowName = (v: unknown) => {
   known ??= new Set(allRows().map((r) => r.name));
   return typeof v === "string" && known.has(v) ? v : null;
 };
 
-// Text a call asked for: quoted, cut and labelled.
 export const untrusted = (v: unknown, where: string) => (typeof v === "string" ? { untrusted: `untrusted text from ${where}`, text: JSON.stringify(cleanLine(v).slice(0, 120)) } : null);
 
-// One box's answer, as the allow-list for its kind. Anything else in it is dropped.
 export function fields(kind: Kind, answer: Record<string, unknown>, ask: ReadonlySet<string>, where: string): Record<string, unknown> {
   const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 200).filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
   const text = (k: string, v: unknown) => (ask.has(k) ? { [k]: untrusted(v, where) } : {});
@@ -125,7 +119,6 @@ export async function callTool(d: Deps, name: string, a: Args) {
 type Message = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
 const validId = (id: unknown) => typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
 
-// One message in, at most one answer out. Notifications get no answer.
 export async function handle(d: Deps, raw: string): Promise<object | undefined> {
   let m: Message;
   try {
@@ -133,7 +126,6 @@ export async function handle(d: Deps, raw: string): Promise<object | undefined> 
   } catch {
     return { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } };
   }
-  // A message with no id is a notification, valid or not, and gets no answer.
   if (typeof m === "object" && m !== null && !Array.isArray(m) && !Object.hasOwn(m, "id")) return undefined;
   if (typeof m !== "object" || m === null || Array.isArray(m) || m.jsonrpc !== "2.0" || typeof m.method !== "string") {
     return { jsonrpc: "2.0", id: validId((m as Message)?.id) ? (m as Message).id : null, error: { code: -32600, message: "Invalid Request" } };
@@ -172,8 +164,7 @@ export const MAX_LINE = 1_000_000;
 export const TOO_LONG = Symbol("too long");
 export const MAX_CALLS = 8;
 
-// stdin as lines, each cut off at MAX_LINE bytes while it is read: a longer line is dropped up to its
-// newline, and TOO_LONG stands in its place, so it never sits whole in memory.
+// Lines are cut at MAX_LINE bytes while read, so a long line never sits whole in memory.
 export async function* readLines(stream: ReadableStream<Uint8Array>, max = MAX_LINE): AsyncGenerator<string | typeof TOO_LONG> {
   const reader = stream.getReader();
   let parts: Uint8Array[] = [];
@@ -210,9 +201,6 @@ export async function* readLines(stream: ReadableStream<Uint8Array>, max = MAX_L
   else if (size) yield decoder.decode(Buffer.concat(parts));
 }
 
-// Answers each message on stdout, one JSON message a line, until stdin ends. A tool call runs
-// alongside later messages, so ping is answered while it runs, and notifications/cancelled drops its
-// answer. At most MAX_CALLS run at once.
 export async function serve(d: Deps, lines: AsyncIterable<string | typeof TOO_LONG>, write: (s: string) => void): Promise<void> {
   const send = (r: object) => write(`${JSON.stringify(r)}\n`);
   const running = new Map<string | number, { cancelled: boolean }>();

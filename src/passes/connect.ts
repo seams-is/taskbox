@@ -1,5 +1,4 @@
-// The guard's pass over connect and the GitHub key keeper: ended connects cleaned up, and the
-// keeper's counts into root's event log as key.used, each hour once. By the one writer only.
+// The guard's pass over connect and the key keeper: ended connects cleaned up, keeper counts into root's event log as key.used each hour once.
 import { existsSync, readFileSync } from "node:fs";
 import { uidOf } from "../accounts.ts";
 import { cleanEndedConnects } from "../connectflow.ts";
@@ -7,7 +6,6 @@ import { GUARD_FULL_MS } from "../guard.ts";
 import { BROKER_ACCOUNT } from "../keys.ts";
 import { Log } from "../log.ts";
 import { join } from "node:path";
-import type { Asker } from "../broker.ts";
 import { eventLog, type EventLog } from "../core/events.ts";
 import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
@@ -16,8 +14,6 @@ import { brokerPathsOf } from "../keys.ts";
 
 const HOUR = /^\d{4}-\d{2}-\d{2}T\d{2}$/;
 
-// The keeper's hours after the last one written, as events. The last hour written is kept in root's
-// state, so a restart writes none twice. The hours written.
 export function usedToEvents(o: { usedFile: string; mark: string; rootUid?: number; chown?: (p: string, u: number, g: number) => void }, events: Pick<EventLog, "write">): string[] {
   let text = "";
   try {
@@ -46,21 +42,6 @@ export function usedToEvents(o: { usedFile: string; mark: string; rootUid?: numb
   return done;
 }
 
-// The runner group's allowed workflows put back to the settings' list, through the guard's socket. The
-// settings op calls it once the settings carry the list.
-export async function groupPass(ask: Asker, workflows: string[], events: Pick<EventLog, "write">, log: (l: string) => void): Promise<string> {
-  const a = await ask({ ask: "group-workflows", workflows });
-  if (!a.ok) return (log(`the runner group's workflows couldn't be checked: ${a.why}`), "unchecked");
-  const did = String((a as { did?: unknown }).did);
-  if (did === "corrected") {
-    const before = (a as { before?: { workflows?: string[] } }).before?.workflows?.length ?? 0;
-    events.write({ type: "connect.group-corrected", actor: "taskbox", subject: "box", text: `The runner group's allowed workflows were put back to the settings' ${workflows.length} (GitHub had ${before}).` });
-  }
-  return did;
-}
-
-// Each full pass: a connect op that was cancelled or passed its deadline has its pending App dropped,
-// and the keeper's hours not yet in root's log are written there.
 export const connectPass: PlacedMaker = {
   name: "key-keeper",
   order: 1000,

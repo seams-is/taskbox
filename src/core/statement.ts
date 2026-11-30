@@ -1,18 +1,7 @@
-// Signed requests: one mechanism for every owner-signed request.
-//
-// The statement is one line of JSON, fields in one order, args with their keys sorted, so the controller
-// and the box make the same bytes:
+// A signed statement is one line of canonical JSON, so the controller and the box make the same bytes.
+// It travels as one --signed word and works once, on one box, for one action with its arguments, within 5 minutes:
 //   {"v":1,"ns":"taskbox-control","box":<installId>,"action":"drain","args":{...},"subject":"box","nonce":"...","at":"2026-11-23T14:02:00Z"}
-// It travels as <statement>.<signature>, each base64url, as the agent shell's --signed word, so the
-// shell's word filter is never loosened. The box takes it only when:
-// - the text is exactly the one statementText makes from it, so nothing rides along unseen;
-// - it names this box, a time within 5 minutes of the box's clock, the subject's current nonce
-//   (nonces.ts), and the action, args and subject of the command it came with;
-// - its signature is one of the pinned approver keys' (approvers.ts), in namespace taskbox-control,
-//   checked by ssh-keygen -Y verify as nobody, with the user-presence flag set.
-// So a signature works once, on one box, for one action with its arguments, within 5 minutes.
-// The presence flag is set by software on the signing Mac: it is checked, and never taken as
-// proof of a touch. Lasting changes wait for confirm at the box (pending.ts).
+// The presence flag is set by software on the signing Mac, so it is never taken as proof of a touch.
 import { createPublicKey, createHash, verify as ecVerify } from "node:crypto";
 import { fingerprint } from "../approver.ts";
 import { parseSshsig, rsOf, SK } from "./sshsig.ts";
@@ -25,7 +14,6 @@ export const SIGNED_FOR_MS = 5 * 60_000;
 export const STATEMENT_MAX = 2048;
 export const SIGNATURE_MAX = 2000;
 export const ARGS_MAX = 1024;
-// A command path joined by dots: one to three words, such as drain, job.cancel or workspace.rule.add.
 export const ACTION = /^[a-z][a-z0-9-]{0,31}(\.[a-z][a-z0-9-]{0,31}){0,2}$/;
 const BOX = /^[0-9a-f]{32}$/;
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/;
@@ -45,8 +33,7 @@ export interface Statement {
   at: string;
 }
 
-// A JSON value with every object's keys sorted, at most depth deep, or undefined when it holds
-// something JSON can't say the one way (a non-finite number, a function, too deep).
+// Undefined when it holds something JSON can't say one way (a non-finite number, a function, too deep).
 export function canonical(v: unknown, depth = 4): Json | undefined {
   if (v === null || typeof v === "string" || typeof v === "boolean") return v;
   if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
@@ -76,21 +63,19 @@ export function canonical(v: unknown, depth = 4): Json | undefined {
   return undefined;
 }
 
-// The bytes the owner signs.
 export function statementText(s: Statement): string {
   const args = canonical(s.args);
   if (!isObj(args)) throw new Error("a statement's args are an object of JSON values");
   return JSON.stringify({ v: 1, ns: CONTROL_NS, box: s.box, action: s.action, args, subject: s.subject, nonce: s.nonce, at: s.at });
 }
 
-// The statement the controller builds for a command, at its own clock, for the nonce the box gave.
 export function statementFor(o: { box: string; action: string; args: Args; subject: string; nonce: string; now: number }): Statement {
   const s: Statement = { v: 1, ns: CONTROL_NS, box: o.box, action: o.action, args: canonical(o.args) as Args, subject: o.subject, nonce: o.nonce, at: `${new Date(o.now).toISOString().slice(0, 19)}Z` };
   if (parseStatement(statementText(s)) === undefined) throw new Error("that statement isn't one the box reads");
   return s;
 }
 
-// Strict: these fields in this order, each in its shape, and the text exactly statementText's.
+// The text must be exactly statementText's, so nothing rides along unseen.
 export function parseStatement(text: string): Statement | undefined {
   if (text.length > STATEMENT_MAX || /[^\x20-\x7e]/.test(text)) return undefined;
   let v: unknown;
@@ -115,7 +100,7 @@ export function parseStatement(text: string): Statement | undefined {
   }
 }
 
-// The --signed word: <statement>.<signature>, each base64url with one spelling.
+// <statement>.<signature>, each base64url with one spelling.
 export const signedWord = (s: Statement, signature: string) => `${toB64url(statementText(s))}.${toB64url(signature)}`;
 export function splitSigned(word: string): { statement: string; signature: string } | undefined {
   const parts = word.split(".");
@@ -125,10 +110,8 @@ export function splitSigned(word: string): { statement: string; signature: strin
   return statement !== undefined && signature !== undefined ? { statement, signature } : undefined;
 }
 
-// Who a request is known to come from, as the verifier found it: a pinned key whose signature checked,
-// or a principal the box knows by other means (a spool's owner by uid). Only code makes one; JSON
-// can't, since parsing never makes an instance of a class. The event log caps refusals by it.
-// Only the two factories make one; isVerified checks that, so an object built on its prototype isn't one.
+// A pinned key whose signature checked, or a principal the box knows by other means (a spool's user
+// by uid). JSON can't make one, and isVerified refuses an object built on its prototype.
 const made = new WeakSet<object>();
 export const isVerified = (v: unknown): v is Verified => typeof v === "object" && v !== null && made.has(v);
 export class Verified {
@@ -149,7 +132,6 @@ export class Verified {
   }
 }
 
-// signer: set once the word's signature checked, for a refusal that came after that check.
 export type Refusal = { ok: false; code: "signature" | "denied" | "expired" | "stale-state"; why: string; signer?: Verified };
 export type Checked = { ok: true; statement: Statement; signer: string } | Refusal;
 const refuse = (code: Refusal["code"], why: string): Refusal => ({ ok: false, code, why });
@@ -160,10 +142,8 @@ export interface Want {
   subject: string;
 }
 
-// Checks a signed word against the box, the clock, the nonce, the command and the pinned keys.
-// keys: approvers.ts pinnedKeys, never a key from settings or the request. nonce: the subject's
-// current nonce (nonces.ts currentNonce). This is the pure check: callers use signed.ts consumeSigned,
-// which rotates the nonce under its lock before the request applies.
+// keys: the pinned keys, never a key from settings or the request. The pure check: callers use
+// consumeSigned, which rotates the nonce under its lock before the request applies.
 export const VERIFY_PER_MINUTE = 60;
 let budget = { from: 0, n: 0 };
 export async function checkSigned(d: VerifyDeps, o: { word: string; keys: readonly string[]; installId: string; now: number; nonce: (subject: string) => string | undefined; want: Want }): Promise<Checked> {
@@ -177,18 +157,15 @@ export async function checkSigned(d: VerifyDeps, o: { word: string; keys: readon
   if (s.action !== o.want.action || s.subject !== o.want.subject) return refuse("denied", `The statement signs ${s.action} for ${s.subject}, which isn't this command.`);
   const want = canonical(o.want.args);
   if (want === undefined || JSON.stringify(want) !== JSON.stringify(s.args)) return refuse("denied", "The statement's arguments aren't this command's.");
-  // The signature first, then the nonce: a word refused for its nonce is still known to be the
-  // owner's, so its refusal is told apart from junk (events.ts refused). Past VERIFY_PER_MINUTE
-  // checks in this process's minute, a word whose nonce is stale is refused unchecked, as junk, so a
-  // flood can't make the box run ssh-keygen without end. A word with the current nonce is always checked.
+  // The signature first, so a stale but signed word is told apart from junk. Past VERIFY_PER_MINUTE a
+  // stale word is refused unchecked, so a flood can't make the box run ssh-keygen without end.
   const stale = o.nonce(s.subject) !== s.nonce;
   if (o.now - budget.from >= 60_000 || o.now < budget.from) budget = { from: o.now, n: 0 };
   if (stale && budget.n >= VERIFY_PER_MINUTE) return refuse("stale-state", "The statement's nonce isn't the box's current one: another signed request applied first.");
   budget.n++;
   let signer: string | undefined;
-  // Only the pinned key the signature itself names is tried: one ssh-keygen run, never one per key.
-  // Only the pinned key the signature itself names is tried, and only once the signature checks in
-  // process: a forged one costs no ssh-keygen run. ssh-keygen as nobody stays the authority.
+  // Only the key the signature names is tried, and only once it checks in process: a forged one costs
+  // no ssh-keygen run. ssh-keygen as nobody stays the authority.
   for (const key of o.keys.filter((k) => k.split(" ")[1] === signatureKey(parts.signature) && signsInProcess(k, parts.statement, parts.signature))) {
     const why = await verifySignature(d, { key, message: parts.statement, signature: parts.signature, namespace: CONTROL_NS }).catch(() => "failed");
     if (why === undefined) {
@@ -202,14 +179,12 @@ export async function checkSigned(d: VerifyDeps, o: { word: string; keys: readon
   return { ok: true, statement: s, signer };
 }
 
-// The public key an armoured SSH signature names, as base64 of its blob, the same as a key line's
-// second field; undefined when it isn't one taskbox reads. Only a hint for which pinned key to try.
+// Base64 of the key blob, as a key line's second field. Only a hint for which pinned key to try.
 export const signatureKey = (armoured: string): string | undefined => parseSshsig(armoured)?.blob.toString("base64");
 
-// The args a command line signs: its own flags by name, the global flags that change what it does,
-// and its words. The box and the controller build them the same way from the box's own parse, so
-// the statement and the command agree. Flags that change only how the answer is shown or where it
-// goes aren't signed. No command that takes --signed has a flag named --words (registry.ts).
+// The box and the controller build these the same way from the box's own parse, so the statement and
+// the command agree. Flags that change only how the answer is shown aren't signed. No command that
+// takes --signed has a flag named --words.
 const UNSIGNED_FLAGS = new Set(["json", "box", "signed", "watch", "follow", "detach", "yes"]);
 export function argsOf(p: { args: readonly string[]; opts: Record<string, string | true | string[]>; flags: Partial<Record<string, string | true>> }): Args {
   const out: Args = {};
@@ -219,10 +194,8 @@ export function argsOf(p: { args: readonly string[]; opts: Record<string, string
   return canonical(out) as Args;
 }
 
-// A cheap first check of a security key's SSH signature, in process: the signature's key is this
-// pinned key, its namespace the one asked (taskbox-control by default), its presence flag set, and
-// its P-256 signature over the message holds (PROTOCOL.sshsig, PROTOCOL.u2f). It only ever refuses
-// early. What it passes, ssh-keygen -Y verify as nobody checks again, and that is what the box acts on.
+// A cheap in-process check (PROTOCOL.sshsig, PROTOCOL.u2f) that only ever refuses early. What it
+// passes, ssh-keygen -Y verify as nobody checks again, and that is what the box acts on.
 export function signsInProcess(key: string, message: string | Uint8Array, armoured: string, namespace: string = CONTROL_NS): boolean {
   const p = parseSshsig(armoured);
   if (!p || p.blob.toString("base64") !== key.split(" ")[1] || p.namespace !== namespace || (p.flags & 0x01) === 0) return false;

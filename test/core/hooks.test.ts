@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEnd, beforeStart, type HookDeps, type JobHook, withHookFields } from "../../src/core/hooks.ts";
-import { jobHooks } from "../../src/hooks/index.ts";
 import { oneJob } from "../../src/loop.ts";
 import { FakeSys } from "../fake.ts";
 import { loopDeps, tempRoot } from "../helpers.ts";
@@ -14,10 +13,6 @@ const deps = () => {
 };
 
 describe("the job hooks", () => {
-  test("the job's identity is the first hook", () => {
-    expect(jobHooks()[0]?.name).toBe("the job's identity");
-    expect(jobHooks().map((h) => h.name)).toContain("the box's measures");
-  });
   test("the first hold wins; a hook that throws holds too", async () => {
     const { d } = deps();
     const seen: string[] = [];

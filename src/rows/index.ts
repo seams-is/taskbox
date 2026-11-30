@@ -1,14 +1,8 @@
-// Every check row, from every package that has rows (core/rows.ts). A package with rows adds a file
-// here that exports its Row[], one import and one line in allRows, each sorted by file. The list is built on first use, since the modules
-// that hold rows import each other.
-//
-// Places, by number: away's own rows from 100, the pre-start rows from 1000, the rest of check from
-// 2000, rows only `taskbox check` shows from 8000, the install's preflight from 1000 in its own place.
+// Every check row, from every package with rows (core/rows.ts). A package adds a file here exporting its Row[] and one line in allRows, sorted. The list is built on first use because the row modules import each other.
+// Places, by number: away from 100, pre-start from 1000, the rest of check from 2000, check-only from 8000, install preflight from 1000 in its own place.
 import { AWAY_ONLY } from "../away.ts";
 import { CHECK_EXTRA, INSTALL_PREFLIGHT, PRESTART } from "../checks.ts";
-import { loadRepoOf } from "../config.ts";
 import { type Place, type Row, type RowFn, numbered, rowsFor, rowsProblem } from "../core/rows.ts";
-import { TEST_REPO_ROW, testRepoRow } from "../loadcmd.ts";
 import { PF_ROWS } from "../pfstarts.ts";
 import { SECOND_KEY_ROW, secondKeyRow } from "../queue.ts";
 import { ACCOUNT_ROWS } from "./accounts.ts";
@@ -31,7 +25,6 @@ function v2Rows(): Row[] {
     ...numbered(PRESTART, 1000, ["prestart", "check", "away"]),
     ...numbered(CHECK_EXTRA, 2000, ["check", "away"]),
     { name: SECOND_KEY_ROW, fn: secondKeyRow as RowFn, order: 8000, in: ["check"] },
-    { name: TEST_REPO_ROW, fn: testRepoRow as RowFn, order: 8010, in: ["check"], when: (c) => !!loadRepoOf(c.cfg) },
     ...numbered(INSTALL_PREFLIGHT, 1000, ["preflight"]),
   ];
 }
@@ -39,7 +32,6 @@ function v2Rows(): Row[] {
 let built: Row[] | undefined;
 export function allRows(): Row[] {
   if (built) return built;
-  // One line each, sorted by file: a row's place is its own order, not its place here.
   const rows = [
     ...v2Rows(),
     ...PF_ROWS,

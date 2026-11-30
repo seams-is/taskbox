@@ -1,6 +1,4 @@
-// The service account, every full pass: when accounts.service has no account, the loop can't run
-// or write its own state, so the guard says so in root's event log, once until the account is back.
-// The "Service account" row fails meanwhile. By the one writer only.
+// With no account for accounts.service the loop can't run or write state: the guard says so in root's event log, once until it is back.
 import { eventLog } from "../core/events.ts";
 import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";

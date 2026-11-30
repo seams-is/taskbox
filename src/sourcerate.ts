@@ -1,8 +1,5 @@
-// What each look at the job source cost against GitHub's rate limit, kept for job timings'
-// sourcePollSeconds (timings.ts): the GETs that counted and the hourly limit GitHub named. The
-// service's file beside the job lines, anyone may read it. Written at most once a minute, so the
-// looks of the last minute before a restart are lost: the suggestion reads a 90th percentile over
-// up to 500 looks, which a minute's worth doesn't move.
+// What each look at the job source cost against GitHub's rate limit, for job timings' sourcePollSeconds (timings.ts). Written at most once a minute,
+// so the looks of the last minute before a restart are lost: the suggestion reads a 90th percentile over up to 500 looks, which a minute's worth doesn't move.
 import { join } from "node:path";
 import type { Paths } from "./config.ts";
 import { readOwnedText, writeOwnedText } from "./core/rootfile.ts";
@@ -11,8 +8,8 @@ import type { JobSource, Snapshot } from "./source.ts";
 
 export interface RateLook {
   at: number;
-  counted: number; // GETs that counted against the limit
-  limit: number; // the token's hourly allowance
+  counted: number;
+  limit: number;
 }
 export const RATE_KEPT = 500;
 const WRITE_EVERY_MS = 60_000;
@@ -30,7 +27,6 @@ export function readRate(p: Pick<Paths, "jobsFile">, owner: number): RateLook[] 
   }
 }
 
-// The source, with each look the reader made recorded. A reader with no looks yet adds nothing.
 export function recordRate(src: JobSource, reader: { lastLook?: { counted: number; limit?: number } } | undefined, p: Pick<Paths, "jobsFile">, owner = process.getuid?.() ?? 0): JobSource {
   if (!reader) return src;
   let seen = reader.lastLook;
@@ -53,5 +49,5 @@ export function recordRate(src: JobSource, reader: { lastLook?: { counted: numbe
     }
     return snap;
   };
-  return { id: src.id, read, ...(src.reads ? { reads: () => src.reads!() } : {}), ...(src.loadProblem ? { loadProblem: () => src.loadProblem!() } : {}) };
+  return { id: src.id, read };
 }

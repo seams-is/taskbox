@@ -1,8 +1,4 @@
-// The controller's side of the key flows: rotating each box key, and trusting a second controller.
-// Everything signed goes through one Signer, a statement's bytes in and its signature out under
-// taskbox-control (signer.ts on the controller-2 branch; its type is repeated here until it lands).
-// A box is reached through one BoxLink: its name, its install ID, and a run of its own command line
-// with --json, as forward.ts sends one over SSH as the agent account.
+// The controller's side of the key flows. Everything signed goes through one Signer, under taskbox-control.
 import { createHash, randomBytes } from "node:crypto";
 import { fingerprint } from "../approver.ts";
 import { argsOf, signedWord, statementFor, statementText } from "../core/statement.ts";
@@ -16,8 +12,8 @@ export type Answer = { exit: number; result?: Record<string, unknown> | null; er
 export interface BoxLink {
   name: string;
   installId: string;
-  paired?: import("./home.ts").Paired; // the pairing it reaches, for a signer chosen per box
-  run(words: string[]): Promise<Answer | undefined>; // undefined: the box can't be reached
+  paired?: import("./home.ts").Paired;
+  run(words: string[]): Promise<Answer | undefined>;
 }
 export interface Deps {
   signer: Signer;
@@ -26,13 +22,11 @@ export interface Deps {
   sleep(ms: number): Promise<void>;
 }
 
-// The box's own args for the words, as its parse makes them: the words after the path, and the options.
 function argsFor(words: string[], opts: Record<string, string>) {
   return argsOf({ args: words, opts, flags: {} });
 }
 
-// One signed command on one box: its nonce, the statement, one signature, the run. A nonce that
-// moved on while signing is signed again once, never twice.
+// A nonce that moved on while signing is signed again once, never twice.
 export async function signedRun(d: Deps, box: BoxLink, path: string[], words: string[], opts: Record<string, string>): Promise<Answer | { why: string }> {
   for (let tries = 0; tries < 2; tries++) {
     const n = await box.run(["nonce", "box", "--json"]);
@@ -54,10 +48,7 @@ export async function signedRun(d: Deps, box: BoxLink, path: string[], words: st
   return { why: `${box.name}'s nonce moved on twice. Try again in a minute.` };
 }
 
-// ---- key rotate approver ----
-// making: a new Secure Enclave key, kept beside the old one until every box pins it. signing: the
-// old key signs the rotation for each box. waiting: each box holds it for confirm at its screen. A
-// box that is offline, or refuses, keeps the old key, and is named.
+// making: a new Secure Enclave key beside the old one until every box pins it. A box that is offline or refuses keeps the old key, and is named.
 export type BoxState = { box: string; state: "waiting" | "pinned" | "offline" | "refused"; why?: string; op?: string };
 export async function rotateApprover(d: Deps & { boxes: BoxLink[]; makeNew(): Promise<{ key: string } | { why: string }> }): Promise<{ key?: string; boxes: BoxState[] }> {
   d.say("Making the new approver key: Touch ID asks.");
@@ -68,7 +59,6 @@ export async function rotateApprover(d: Deps & { boxes: BoxLink[]; makeNew(): Pr
   d.say(`The new key is ${fp}. The old key signs it in on each box: Touch ID asks for each.`);
   const out: BoxState[] = [];
   for (const box of d.boxes) {
-    // A box that pins the new key already (confirmed since the last run) is signed nothing.
     const p = await pins(box);
     if (!p) {
       out.push({ box: box.name, state: "offline", why: `${box.name} can't be reached` });
@@ -88,10 +78,7 @@ export async function rotateApprover(d: Deps & { boxes: BoxLink[]; makeNew(): Pr
   return { key: b64, boxes: out };
 }
 
-// ---- A second controller ----
-// box add's trusting phase on a new controller: it offers its key. A box with no key shows the
-// fingerprint at key trust approver; a box that pins one waits for a paired controller to approve
-// it (approveSecond), then for confirm at its screen. Either way this waits until the box pins it.
+// A box with no key shows the fingerprint at key trust approver; a box that pins one waits for a paired controller to approve, then for confirm at its screen.
 export async function offerAndWait(d: Deps & { box: BoxLink; key: string; waitMs?: number }): Promise<boolean> {
   const b64 = d.key.split(" ")[1] ?? d.key;
   const fp = fingerprint(keyOf(b64));
@@ -105,7 +92,6 @@ export async function offerAndWait(d: Deps & { box: BoxLink; key: string; waitMs
     : `At the box, as your admin user: taskbox key trust approver. Check its screen shows ${fp} before you type yes.`);
   const limit = d.waitMs ?? 30 * 60_000;
   const until = d.now() + limit;
-  // Counted as well as timed, so a clock that stands still never holds it.
   for (let polls = 0; d.now() < until && polls * 5_000 < limit; polls++) {
     await d.sleep(5_000);
     const p = await pins(d.box);
@@ -125,8 +111,6 @@ async function pins(box: BoxLink): Promise<{ pinned: string[]; offered?: { b64: 
   return { pinned, ...(off ? { offered: { b64: off.offered as string, fp: fingerprint(keyOf(off.offered as string)) } } : {}) };
 }
 
-// On a paired controller: the box's offer, signed in by this controller's key, for confirm there.
-// The offer's fingerprint is said before Touch ID, to check against the new controller's screen.
 export async function approveSecond(d: Deps & { box: BoxLink }): Promise<boolean> {
   const p = await pins(d.box);
   if (!p) return (d.say(`${d.box.name}'s keys can't be read.`), false);
@@ -139,10 +123,7 @@ export async function approveSecond(d: Deps & { box: BoxLink }): Promise<boolean
   return true;
 }
 
-// ---- key rotate tailscale ----
 // The box seals its sign-in link to a key made here for this request; only this process opens it.
-// The box answers at once with the op, then drains and signs in again; the sealed link comes back
-// through op show once it has one.
 export async function rotateTailscale(d: Deps & { box: BoxLink; open(url: string): void; waitMs?: number }): Promise<Answer | { why: string }> {
   const k = sealPair();
   const a = await signedRun(d, d.box, ["key", "rotate"], ["tailscale"], { seal: k.pub });
@@ -168,9 +149,6 @@ export async function rotateTailscale(d: Deps & { box: BoxLink; open(url: string
   return { why: `no sign-in link came within 20 minutes. The rotation carries on: taskbox op show ${op} -w --box ${d.box.name}` };
 }
 
-// ---- key rotate runner and source ----
-// The controller makes the state, signs its hash, reads the op's "make" ask, makes the App in its
-// own browser (make: the listener that returns GitHub's code), and gives the box the code.
 export async function rotateAppKey(d: Deps & { box: BoxLink; role: "runner" | "source"; make(role: "runner" | "source", name: string, state: string): Promise<string | undefined>; open(url: string): void; waitMs?: number }): Promise<boolean> {
   const state = randomBytes(32).toString("hex");
   const hash = createHash("sha256").update(state).digest("hex");

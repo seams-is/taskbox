@@ -1,7 +1,4 @@
-// The owner's signed pause, drain, resume, stop and start, from the controller through the agent
-// spool (core/dispatch.ts). Each checks its args before the signature, names the box as its subject,
-// and applies through the same changeControl as the service spool (availability.ts). The actor is
-// the key that signed, never anything in the request.
+// The controller's signed pause, drain, resume, stop and start through the agent spool (core/dispatch.ts). Each checks its args before the signature and names the box as subject; the actor is the key that signed.
 import { uidOf } from "../accounts.ts";
 import { ACTIONS, type Action, argsProblem, changeControl, launchLoop, requestOf } from "../availability.ts";
 import type { Answer, HandlerCtx, SignedHandler } from "../core/dispatch.ts";

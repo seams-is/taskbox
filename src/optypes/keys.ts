@@ -1,10 +1,5 @@
-// The key rotations: one op type per box key, each with its own phases and its own point of
-// no return. The owner (from the controller, signed) or an admin at the box starts each.
-// - runner and source: a new App by manifest. Cancelled before switching, the new App is dropped
-//   as connect's cancel drops one (connectflow.ts cancelPending), and the old App stays in use.
-// - tailscale: a re-auth. Cancelled before reconnecting, the op ends and the old sign-in is put back
-//   (tsrotate.ts, or the guard's settling in tsbox.ts).
-// - approver: a lasting change waiting for confirm. Cancelled before confirm, the wait is dropped.
+// The key rotations: one op type per box key, started by the controller (signed) or an admin at the box.
+// Cancel before the switch: runner and source drop the new App (connectflow.ts cancelPending); tailscale puts the old sign-in back; approver drops its wait.
 import type { OpDecl } from "./decl.ts";
 
 export const ROTATE = { runner: "key-rotate-runner", source: "key-rotate-source", approver: "key-rotate-approver", tailscale: "key-rotate-tailscale" } as const;
@@ -52,12 +47,10 @@ export const optypes: OpDecl[] = [
     type: ROTATE.approver,
     phases: APPROVER_PHASES,
     pointOfNoReturn: "pinning",
-    // A pending change doesn't outlive a restart (core/pending.ts), so neither does its op.
     onBoot: () => "fail",
     who: ["owner"],
     wayBack: "The new key is pinned already: taskbox key list shows it.",
-    // The wait goes first, under pending.json's lock, so a confirm at the same moment either took it
-    // (and the op is pinning, past its point of no return) or finds it gone.
+    // The wait goes first, under pending.json's lock, so a confirm at the same moment either took it (op past its point of no return) or finds it gone.
     async cancel(c, op, actor) {
       const { dropApproverWait } = await import("../approverkeys.ts");
       const n = await dropApproverWait(c, op.id).catch(() => 0);

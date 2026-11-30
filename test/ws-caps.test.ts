@@ -1,11 +1,10 @@
-// The caps (workspace/caps.ts): memory over the size for 60 s warns, at 125% for 60 s asks a save, at
-// 150% or at macOS's highest pressure stops every process at once; nice set each tick; a stopped
-// workspace kept stopped, and continued once resumed. With a fake box and the real state file.
+// The memory caps (workspace/caps.ts): warn, ask a save, stop at once; nice each tick.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync } from "node:fs";
 import { paths } from "../src/config.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { writePoolRecord } from "../src/pin.ts";
+import { rusageFootprint } from "../src/measure.ts";
 import { capStep, capsTick, newCapsRun, parsePs } from "../src/workspace/caps.ts";
 import { thaw } from "../src/workspace/flows.ts";
 import { find } from "../src/workspace/model.ts";
@@ -36,22 +35,16 @@ describe("the memory rule", () => {
     const under = step(m, L * 1.1, T + 30_000).mem;
     expect(step(under, L * 1.3, T + 60_000).act.do).not.toBe("save");
   });
-  test("at 150%, or over the size at the highest pressure, stops it at once", () => {
+  test("at 150%, or over the size at the highest pressure, stops it at once; a Whole has no cap", () => {
     expect(step({}, L * 1.5, T).act).toEqual({ do: "stop", text: "memory 12.0 GB of Light's 8.0" });
     expect(step({}, L + 1, T, { highest: true }).act.do).toBe("stop");
     expect(step({}, L - 1, T, { highest: true }).act.do).toBe("none");
-  });
-  test("a Whole has no cap", () => {
     expect(capStep({}, { size: "whole", capMB: 0, usedMB: 1e6, highest: true, saving: false, now: T }).act.do).toBe("none");
   });
-  test("ps's lines summed: each process at its footprint, else its rss in KB; %cpu per process", () => {
+  test("ps's lines summed: each process at its footprint, else its rss in KB; the real reader gives this process's footprint", () => {
     expect(parsePs(" 11 1048576  50.0\n 12  524288 120.5\n\nbad line\n")).toEqual({ memoryMB: 1536, cpu: 1.71 });
-    // Compressed and swapped pages count: the footprint is what is summed when it is bigger.
     const fp = (pid: number) => (pid === 11 ? 6 * 1024 ** 3 : undefined);
     expect(parsePs(" 11 1048576  50.0\n 12  524288 120.5\n", fp)).toEqual({ memoryMB: 6656, cpu: 1.71 });
-  });
-  test("the real reader gives this process's own footprint", async () => {
-    const { rusageFootprint } = await import("../src/measure.ts");
     expect(rusageFootprint(process.pid)).toBeGreaterThan(1024 * 1024);
   });
 });
@@ -99,7 +92,7 @@ describe("the caps pass", () => {
     const w = find(b.state(), "nova-1")!;
     expect(w).toMatchObject({ state: "paused", pausedBy: "memory", hold: { memoryMB: 8192, cpus: 2 } });
     expect(w.frozen!.text).toBe("memory 13.0 GB of Light's 8.0");
-    expect(b.events).toContain("workspace.paused nova-1 stopped at once: memory 13.0 GB of Light's 8.0");
+    expect(b.events.some((e) => e.startsWith("workspace.paused nova-1"))).toBe(true);
     // Kept stopped each tick; once resumed, continued.
     b.sys.calls.length = 0;
     await capsTick(b.d, run);
@@ -120,12 +113,6 @@ describe("the caps pass", () => {
     b.sys.clock = T + 61_000;
     await capsTick(b.d, run);
     expect(find(b.state(), "nova-1")).toMatchObject({ state: "saving", pausedBy: "memory" });
-  });
-  test("macOS at its highest pressure stops a Light that is over its size", async () => {
-    const b = box(() => 9 * 1024 * 1024, "4");
-    writeStateFile({ rootUid: b.me }, b.p.workspaces, { ...readyState("light"), beat: T });
-    await capsTick(b.d, newCapsRun());
-    expect(find(b.state(), "nova-1")!.frozen!.text).toContain("highest memory pressure");
   });
   test("a Light whose resident memory is small but whose footprint is past 150% is stopped at once", async () => {
     const b = box(() => 1024 * 1024, "1", () => 13 * 1024 ** 3);

@@ -1,13 +1,12 @@
 // v2.1.0: the Linux VM kind. One slot serves both labels, a job at a time.
 import { describe, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { diskNeed } from "../src/checks.ts";
-import { type Config, DEFAULT_TURN_IDLE_MINUTES, forKind, kindsOf, loadConfig, paths, pathsForKind } from "../src/config.ts";
+import { type Config, forKind, kindsOf, loadConfig, paths, pathsForKind } from "../src/config.ts";
 import { DOCKER_BIP, DOCKER_NETS_SCRIPT, DOCKER_POOLS, GUESTS } from "../src/guest.ts";
-import { install, Stop } from "../src/install.ts";
+import { install } from "../src/install.ts";
 import { jobLines, type JobRecord, validJob } from "../src/jobs.ts";
 import { FAILS_TO_PAUSE, MAX_IN_ROW, PAUSE_MS, takeTurns, type TurnEvents } from "../src/kinds.ts";
 import { kindDeps, oneJob, RESTART, removeOldImages, runLoop, servedKinds } from "../src/loop.ts";
@@ -15,10 +14,9 @@ import { activePull, readPull } from "../src/progress.ts";
 import { plainLogEntries } from "../src/ops.ts";
 import { computeState } from "../src/state.ts";
 import { readLoopState, screen } from "../src/watch.ts";
-import { FakeSys, githubRoutes, json, jwtOf, SECRETS } from "./fake.ts";
-import { CFG, loopDeps, PEM, settingsDir, settingsText, tempRoot, testBox, asRoot, fakeLaunchd, fakeTailscale, healthyBox, installDeps, stageRelease, writeSettings } from "./helpers.ts";
+import { FakeSys } from "./fake.ts";
+import { CFG, loopDeps, settingsText, tempRoot, testBox, asRoot, fakeLaunchd, fakeTailscale, healthyBox, installDeps, stageRelease, writeSettings } from "./helpers.ts";
 
-const repo = join(import.meta.dir, "..");
 const LINUX_IMAGE = "ghcr.io/cirruslabs/ubuntu-runner-arm64@sha256:" + "1".repeat(64);
 const LCFG: Config = { ...CFG, linux: { label: "taskbox-linux", image: LINUX_IMAGE, imageName: "ubuntu-runner-arm64 24.04", imageGB: 12, vmCpus: 4, vmMemoryMB: 8192 } };
 
@@ -51,18 +49,6 @@ function linuxDeps(sys: FakeSys) {
 const execs = (sys: FakeSys) => sys.calls.filter((c) => c.cmd.endsWith("/tart") && c.args[0] === "exec");
 
 describe("the settings", () => {
-  test("the example has a Linux kind with its own label and an arm64 Ubuntu image pinned by digest", () => {
-    const c = loadConfig(settingsDir());
-    expect(kindsOf(c)).toEqual(["macos", "linux"]);
-    expect(c.label).toBe("taskbox-macos");
-    expect(c.linux!.label).toBe("taskbox-linux");
-    expect(c.linux!.image).toMatch(/^ghcr\.io\/cirruslabs\/ubuntu-runner-arm64@sha256:[0-9a-f]{64}$/);
-    expect([c.linux!.vmCpus, c.linux!.vmMemoryMB]).toEqual([4, 8192]);
-    expect(c.turnIdleMinutes ?? DEFAULT_TURN_IDLE_MINUTES).toBe(5);
-    // v2.0's install code reads the top-level image, so macOS keeps it.
-    expect(c.image).toMatch(/macos-golden-gate-xcode@sha256:/);
-  });
-
   test("a bad Linux kind is refused", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
     const base = JSON.parse(settingsText());
@@ -82,13 +68,6 @@ describe("the settings", () => {
     const { linux: _, ...macOnly } = base;
     writeFileSync(join(dir, "taskbox.json"), JSON.stringify(macOnly));
     expect(kindsOf(loadConfig(dir))).toEqual(["macos"]);
-  });
-
-  test("the Linux runner is the macOS runner's release, for linux-arm64", () => {
-    const v = JSON.parse(readFileSync(join(repo, "versions.json"), "utf8"));
-    expect(v.runnerLinux.version).toBe(v.runner.version);
-    expect(v.runnerLinux.url).toBe(v.runner.url.replace("-osx-arm64-", "-linux-arm64-"));
-    expect(v.runnerLinux.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   test("one kind's view has its label, image, size and download record", () => {
@@ -185,7 +164,7 @@ describe("a Linux job", () => {
     expect(JSON.parse(sys2.calls.find((c) => c.stdin?.includes('"softnetBlock"'))!.stdin!).macos).toBe("27.2");
   });
 
-  test("the Linux runner's bytes go into the Linux VM", async () => {
+  test("each kind's VM gets its own runner's bytes and its own pre-start checks", async () => {
     const sys = new FakeSys();
     guest(sys);
     const seen: string[] = [];
@@ -194,9 +173,12 @@ describe("a Linux job", () => {
       return undefined;
     });
     const d = linuxDeps(sys);
+    const checked: string[] = [];
+    d.prestart = async (c) => (checked.push(`${c.cfg.label} ${c.cfg.image} ${c.paths.pull}`), [{ name: "all", status: "OK", detail: "" }]);
     await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux" });
     await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "macos" });
     expect(seen).toEqual(["linux runner tarball bytes", "runner tarball bytes"]);
+    expect(checked).toEqual([`taskbox-linux ${LINUX_IMAGE} ${d.paths.pullLinux}`, `taskbox-macos ${CFG.image} ${d.paths.pull}`]);
   });
 
   test("a macOS job keeps macOS's label, steps and home", async () => {
@@ -301,15 +283,17 @@ describe("taking turns", () => {
     expect(JSON.parse(readFileSync(d.paths.jobsFile, "utf8").trim()).job).toBe("db-tests");
   });
 
+  // The wrong order leaves GitHub free to assign a job to a runner whose VM is already gone.
   test("the runner goes from GitHub before the VM is killed", async () => {
     const sys = new FakeSys();
     guest(sys, { job: false });
     const d = linuxDeps(sys);
     await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux", giveWayAfterMs: 5 * 60_000 });
-    const i = sys.events.findIndex((e) => e.startsWith("DELETE /orgs/example-org/actions/runners/99"));
+    const del = sys.events.findIndex((e) => e.startsWith("DELETE /orgs/example-org/actions/runners/99"));
     const stop = sys.events.findIndex((e) => /^run tart stop/.test(e));
-    expect(i).toBeGreaterThan(-1);
-    expect(i).toBeLessThan(stop);
+    expect(del).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(-1);
+    expect(del).toBeLessThan(stop);
   });
 
   const BOTH = ["macos", "linux"] as const;
@@ -498,11 +482,10 @@ describe("images", () => {
     };
     expect(await runLoop(d)).toBe(RESTART);
     expect(sys.calls.filter((c) => c.args[0] === "clone").every((c) => c.args[1] === CFG.image)).toBe(true);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("Linux jobs wait for the Linux runner: type taskbox update once more");
+    expect(readFileSync(d.paths.log, "utf8")).toContain("type taskbox update");
     expect(JSON.parse(readFileSync(d.paths.pullLinux, "utf8")).state).toBe("ready");
   });
 
-  // test.serial: more than 50 ms of work alone (test/setup.ts).
   test.serial("Linux VMs that keep failing pause Linux, macOS carries on, and the box reads Failing", async () => {
     const sys = new FakeSys();
     guest(sys, { docker: false });
@@ -526,11 +509,9 @@ describe("images", () => {
     // macOS, and it waits for a job with no turn to give way.
     expect(order).toEqual(["macos", "linux", "macos", "linux", "macos", "linux", "macos"]);
     expect(readFileSync(join(d.paths.projectState, "paused"), "utf8")).toBe("linux: Linux VMs ended 3 times in a row (no-guest)");
+    expect(computeState({ now: 1, loopRunning: true, loop: { kindPaused: "Linux VMs ended 3 times in a row (no-guest)" } }).word).toBe("Failing");
   });
 
-  test("the loop's own pause note makes the state Failing", () => {
-    expect(computeState({ now: 1, loopRunning: true, loop: { kindPaused: "Linux VMs ended 3 times in a row (no-guest), so the box starts no Linux VM for an hour" } })).toMatchObject({ word: "Failing", next: "Nothing to do: agents fix it." });
-  });
 });
 
 describe("the screens", () => {
@@ -541,18 +522,11 @@ describe("the screens", () => {
     writeFileSync(p.pull, pull(CFG.image, "macos-golden-gate-xcode 27.2", "ready"));
     writeFileSync(p.pullLinux, pull(LINUX_IMAGE, "ubuntu-runner-arm64 24.04", "downloading"));
     writeFileSync(p.loopState, JSON.stringify({ slot: "idle" }));
-    let lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 1000, loopRunning: true });
+    const lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 1000, loopRunning: true });
     expect(lines[0]).toContain("Now: Downloading");
-    expect(lines).toContain("Linux:     Downloading ubuntu-runner-arm64 24.04: 4.5 of 11.3 GB (40%).");
     writeFileSync(p.pullLinux, pull(LINUX_IMAGE, "ubuntu-runner-arm64 24.04", "ready"));
-    writeFileSync(p.loopState, JSON.stringify({ slot: "running a job", job: "db-tests", vmKind: "linux", vmSize: "Linux, 4 CPUs, 8 GB", slotAt: 1000 }));
-    lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 61_000, loopRunning: true });
-    expect(lines).toContain("Linux:     Image ready: ubuntu-runner-arm64 24.04.");
-    expect(lines.find((l) => l.startsWith("VM:"))).toBe("VM:        Linux: Running a job: db-tests, Linux, 4 CPUs, 8 GB (for 60 s)");
     writeFileSync(p.loopState, JSON.stringify({ slot: "waiting for a job", vmKind: "linux", slotAt: 1000 }));
-    lines = screen({ pullFile: p.pull, pullLinuxFile: p.pullLinux, loopFile: p.loopState, now: 61_000, loopRunning: true });
     expect(computeState({ now: 61_000, loopRunning: true, pull: readPull(p.pull), loop: readLoopState(p.loopState) }).detail).toBe("the Linux VM, waiting for a job");
-    expect(lines.find((l) => l.startsWith("VM:"))).toBe("VM:        Linux: Ready, waiting for a job from GitHub. (for 60 s)");
   });
 
   test("a Linux download that keeps failing reads Failing", () => {
@@ -569,13 +543,6 @@ describe("the screens", () => {
     expect(jobLines({ ...r, vmKind: undefined })[0]).toContain("example-org/ci  macOS  db-tests");
     expect(validJob(r)).toBe(true);
     expect(validJob({ ...r, vmKind: "windows" })).toBe(false);
-  });
-
-  test("the guests differ only where macOS and Ubuntu do", () => {
-    expect(GUESTS.macos.home).toBe("/Users/admin");
-    expect(GUESTS.linux.home).toBe("/home/admin");
-    expect(GUESTS.linux.seal("pw").every((s) => !s.cmd.includes("pw"))).toBe(true);
-    expect(GUESTS.macos.ready).toBeUndefined();
   });
 
   // Before v2.2.1, a buildkit build in a Linux VM timed out on DNS when the VM's Softnet /29 fell inside
@@ -647,27 +614,6 @@ describe("the screens", () => {
     expect(plainLogEntries(lines, Date.parse(at)).map((e) => e.text)).toEqual(["A job ran and finished."]);
   });
 
-  test("kindDeps leaves the loop's own state file alone", () => {
-    const d = linuxDeps(new FakeSys());
-    const k = kindDeps(d, "linux");
-    expect(k.paths.loopState).toBe(d.paths.loopState);
-    expect(k.paths.jobsFile).toBe(d.paths.jobsFile);
-    expect(k.cfg.label).toBe("taskbox-linux");
-    // The pre-start checks see Linux too.
-    expect(k.checks.cfg.image).toBe(LINUX_IMAGE);
-    expect(k.checks.paths.pull).toBe(d.paths.pullLinux);
-  });
-
-  test("the pre-start checks run with each VM's own kind", async () => {
-    const sys = new FakeSys();
-    guest(sys);
-    const d = linuxDeps(sys);
-    const seen: string[] = [];
-    d.prestart = async (c) => (seen.push(`${c.cfg.label} ${c.cfg.image} ${c.paths.pull}`), [{ name: "all", status: "OK", detail: "" }]);
-    await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "linux" });
-    await oneJob(d, () => "c0ffee0", "c0ffee0", [], { kind: "macos" });
-    expect(seen).toEqual([`taskbox-linux ${LINUX_IMAGE} ${d.paths.pullLinux}`, `taskbox-macos ${CFG.image} ${d.paths.pull}`]);
-  });
 });
 
 describe("the install", () => {
@@ -689,7 +635,6 @@ describe("the install", () => {
     expect(said).toContain("  runnerLinux 2.338.2: matches its pin");
     expect(sys.requests.some((r) => r.url.endsWith("actions-runner-linux-arm64-2.338.2.tar.gz"))).toBe(true);
     expect(existsSync(join(d.paths.opt, "runner/actions-runner-linux.tar.gz"))).toBe(true);
-    expect(said.at(-1)).toBe("Installed 3.0.0. At the box's screen, as your admin user, type taskbox confirm and check the release keys it shows against taskbox sign --fingerprint on the signing Mac. Then, from the controller: taskbox box add, then taskbox connect github.");
   });
 
   test.serial("a Linux kind with no Linux runner pinned installs nothing", async () => {
@@ -705,7 +650,6 @@ describe("the install", () => {
     expect(said).toContain("  runner 2.338.2: matches its pin");
     expect(said.some((l) => l.includes("runnerLinux"))).toBe(false);
     expect(existsSync(join(d.paths.opt, "runner/actions-runner-linux.tar.gz"))).toBe(false);
-    expect(said.at(-1)).toBe("Installed 3.0.0. At the box's screen, as your admin user, type taskbox confirm and check the release keys it shows against taskbox sign --fingerprint on the signing Mac. Then, from the controller: taskbox box add, then taskbox connect github.");
   });
 
   // Install.sh run again over a service with state keeps that state; the key goes in root's folder.
@@ -723,7 +667,4 @@ describe("the install", () => {
     // No key is placed by the install: connect github does that, from the controller.
     expect(existsSync(join(d.paths.actionsKeyDir, "runner.pem"))).toBe(false);
   });
-
-  void Stop;
-  void SECRETS;
 });

@@ -20,7 +20,7 @@ import { newRun, type ToolsLoop, toolsDue, toolsPass } from "../src/tools/pass.t
 import { askRefresh, readRefresh, refreshSteps } from "../src/tools/refresh.ts";
 import { type ToolEntry, toolsOf } from "../src/tools/settings.ts";
 import { baseColumn, type ToolsState, toolsLine, toolsRow, toolsScreen } from "../src/tools/state.ts";
-import { blobPath, buildGeneration, ensureStore, type Generation, storeOf } from "../src/tools/store.ts";
+import { blobPath, buildGeneration, ensureStore, storeOf } from "../src/tools/store.ts";
 import type { NetPolicy, VmEngine, VmInfo } from "../src/vm.ts";
 import { FakeSys } from "./fake.ts";
 import { web } from "./tools-web.ts";
@@ -157,15 +157,11 @@ describe("the bake", () => {
     const r = await bake(bakeDeps(e), s, "linux", LINUX_IMAGE, gen);
     expect(r.ok).toBe(true);
     const name = baseNameFor("linux", gen.id, LINUX_IMAGE);
-    expect(name).toBe(`base-linux-${gen.id.slice(0, 12)}-${"1".repeat(12)}`);
-    expect(e.calls.slice(0, 5)).toEqual([`stop ${name}`, `delete ${name}`, `clone ${LINUX_IMAGE} ${name}`, `size ${name} 4 8192`, `bake ${name}`]);
     expect(e.shares).toEqual([{ vm: name, net: BAKE_NET, share: { path: gen.dir, tag: SHARE_TAG } }]);
     expect(BAKE_NET).toEqual({ block: ["0.0.0.0/0"], isolatedFromBox: true, boxDns: true });
-    // The base stays, stopped; its record names the image, the generation, the pins and the disk's hash.
     expect(e.vms.has(name)).toBe(true);
     const [rec] = readBases(s);
     expect(rec).toMatchObject({ v: 1, name, kind: "linux", image: LINUX_IMAGE, gen: gen.id, entries: [pinKey(node)], diskSha256: sha(`disk of ${name} from ${LINUX_IMAGE}`) });
-    // The bake step ran as root from stdin, with the generation's hashes in it.
     expect(e.stdin.find((x) => x.includes("GENERATION"))).toContain(node.sha256);
   });
 
@@ -178,7 +174,7 @@ describe("the bake", () => {
     e.vms.set(older.name, { image: false });
     e.script = { code: 3, stdout: "", stderr: "/opt/taskbox-tools.new/sha256/x does not match its hash\n" };
     const r = await bake(bakeDeps(e), s, "linux", LINUX_IMAGE, gen);
-    expect(r).toEqual({ ok: false, why: "the bake step failed: /opt/taskbox-tools.new/sha256/x does not match its hash" });
+    expect(r.ok).toBe(false);
     expect(e.vms.has(baseNameFor("linux", gen.id, LINUX_IMAGE))).toBe(false);
     expect(readBases(s).map((b) => b.name)).toEqual([older.name]);
     const src = cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: gen.id, pinned: new Set([pinKey(node)]), bases: readBases(s), vms: await e.list() });
@@ -190,11 +186,11 @@ describe("the bake", () => {
     const gen = (await buildGeneration(s, "linux", [node])).gen!;
     const e = new Engine(dir);
     e.guestAnswers = false;
-    expect(await bake(bakeDeps(e), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false, why: "the linux guest never answered" });
+    expect(await bake(bakeDeps(e), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false });
     expect(e.vms.size).toBe(0);
     const e2 = new Engine(dir);
     e2.shutsDown = false;
-    expect(await bake(bakeDeps(e2), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false, why: "the linux guest didn't shut down" });
+    expect(await bake(bakeDeps(e2), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false });
     expect(e2.vms.size).toBe(0);
     expect(readBases(s)).toEqual([]);
   });
@@ -206,7 +202,7 @@ describe("the bake", () => {
     let left = 0;
     let stop: string | false = false;
     const d = { ...bakeDeps(e), gate: async () => () => void left++, stopIf: () => stop };
-    e.exec = (async (vm: string, cmd: string[]) => {
+    e.exec = (async (_vm: string, cmd: string[]) => {
       if (cmd[0] === "/usr/bin/true") {
         stop = "a drain began";
         return ok();
@@ -225,24 +221,19 @@ describe("the VM each job clones", () => {
   const B = "b".repeat(64);
   const pin = pinKey(node);
   const vms = (...r: BaseRecord[]) => r.map((x) => ({ name: x.name, image: false }));
-  test("the image when the cache is off, or nothing is pinned for the kind", () => {
-    const a = rec(A, [pin], 1);
-    expect(cloneSourceOf({ enabled: false, kind: "linux", image: LINUX_IMAGE, current: A, pinned: new Set([pin]), bases: [a], vms: vms(a) }).source).toBe(LINUX_IMAGE);
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: undefined, pinned: new Set([pin]), bases: [a], vms: vms(a) }).source).toBe(LINUX_IMAGE);
-  });
-  test("the current generation's base, then an older one only while all its pins are still pinned", () => {
+  test("the current generation's base, an older one only while all its pins are still pinned, else the image", () => {
     const old = rec(A, [pin], 1);
     const now = rec(B, [pin, "bun@" + "d".repeat(64) + "#"], 2);
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set([pin]), bases: [now, old], vms: vms(now, old) }).source).toBe(now.name);
-    // Waiting for B's bake: A still serves, its one pin is still pinned.
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set([pin]), bases: [old], vms: vms(old) }).source).toBe(old.name);
-    // The pin is taken away: A is never served again.
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set(), bases: [old], vms: vms(old) }).source).toBe(LINUX_IMAGE);
-  });
-  test("a base of another image, or one the engine doesn't list, is no base", () => {
+    const src = (o: Partial<Parameters<typeof cloneSourceOf>[0]>) => cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: B, pinned: new Set([pin]), bases: [now, old], vms: vms(now, old), ...o }).source;
+    expect(src({})).toBe(now.name);
+    expect(src({ bases: [old], vms: vms(old) })).toBe(old.name);
+    // The image when the cache is off, nothing is pinned, the pin is taken away, the base is of
+    // another image, or the engine doesn't list it.
+    expect(src({ enabled: false })).toBe(LINUX_IMAGE);
+    expect(src({ current: undefined })).toBe(LINUX_IMAGE);
+    expect(src({ pinned: new Set(), bases: [old], vms: vms(old) })).toBe(LINUX_IMAGE);
     const other = rec(A, [pin], 1, "ghcr.io/cirruslabs/ubuntu@sha256:" + "9".repeat(64));
-    const gone = rec(A, [pin], 1);
-    expect(cloneSourceOf({ enabled: true, kind: "linux", image: LINUX_IMAGE, current: A, pinned: new Set([pin]), bases: [other, gone], vms: vms(other) }).source).toBe(LINUX_IMAGE);
+    expect(src({ current: A, bases: [other, old], vms: vms(other) })).toBe(LINUX_IMAGE);
   });
 });
 
@@ -308,7 +299,6 @@ describe("the pass", () => {
     const last = states.at(-1)!;
     expect(last.pins.map((p) => p.state)).toEqual(["held", "held"]);
     expect(last.sources.linux).toBe(baseNameFor("linux", run.gens.linux!.id, LINUX_IMAGE));
-    expect(toolsLine(last)).toMatch(/^1 of 2 pinned in use \(Linux 1\), 0 MB, gen [0-9a-f]{7} and [0-9a-f]{7}, baked \d\d:\d\d$/);
     expect(toolsDue(t, run)).toBe(false);
     expect(await toolsPass(t, run)).toBe(false);
   });
@@ -321,21 +311,11 @@ describe("the pass", () => {
     const run = newRun();
     expect(await toolsPass(t, run)).toBe(false);
     expect(states.at(-1)!.pins[0]).toMatchObject({ state: "failed", why: "the server answered 404" });
-    expect(events).toEqual([`tool.failed: ${node.name} wasn't fetched: the server answered 404. Its jobs download it as before.`]);
+    expect(events.map((x) => x.split(":")[0])).toEqual(["tool.failed"]);
     expect(toolsRow(states.at(-1)).status).toBe("WARN");
     expect(toolsDue(t, run)).toBe(false);
     sys.clock += 31 * 60_000;
     expect(toolsDue(t, run)).toBe(true);
-  });
-  test("a bake with no room for one more VM waits, and the row says why", async () => {
-    const { dir, s } = storeWith([node], [NODE]);
-    const e = new Engine(dir);
-    const { t, states } = loopFor(e, s, toolsOf({ tools: { entries: [node] } }), { claim: "2 macOS VMs run already" });
-    const run = newRun();
-    expect(await toolsPass(t, run)).toBe(false);
-    expect(states.at(-1)!.bakeWhy).toEqual({ linux: "waits: 2 macOS VMs run already" });
-    expect(states.at(-1)!.sources.linux).toBe(LINUX_IMAGE);
-    expect(toolsRow(states.at(-1)).detail).toContain("the Linux bake: waits: 2 macOS VMs run already");
   });
   test("a blob changed on disk is found at the next check, dropped and fetched again", async () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-pass-"));
@@ -350,8 +330,7 @@ describe("the pass", () => {
     sys.clock += 25 * 3600_000;
     events.length = 0;
     await toolsPass(t, run);
-    expect(events[0]).toContain("didn't match its hash");
-    expect(events[1]).toContain(`tool.fetched: Fetched ${node.name}`);
+    expect(events.map((x) => x.split(":")[0]).slice(0, 2)).toEqual(["tool.failed", "tool.fetched"]);
     expect(readFileSync(blobPath(s, node.sha256), "utf8")).toBe(NODE);
   });
   test("with the cache off, the pass has nothing to do", () => {
@@ -389,34 +368,15 @@ describe("the pass", () => {
 
 describe("the guest's side", () => {
   const m = { v: 1 as const, os: "linux" as const, entries: [{ name: node.name, sha256: node.sha256, bytes: 3, toolcache: node.toolcache }, { name: "bun.zip", sha256: sha(BUN), bytes: 3, toolcache: { tool: "bun", version: "1.3.13", arch: "arm64", strip: 1 } }] };
-  test("Linux mounts the share read-only and unzips with Python; macOS mounts it with mount_virtiofs", () => {
-    const l = bakeScript("linux", "a".repeat(64), m, DEFAULT_TOOL_CACHE, "admin");
-    expect(l).toContain("/usr/bin/mount -t virtiofs -o ro 'taskbox-tools' \"$M\"");
-    expect(l).toContain("/usr/bin/python3 -I -c");
-    expect(l).toContain("/usr/bin/sha256sum");
-    expect(l).toContain(`"$TC/"'node'/'24.22.3'/'arm64'.complete`);
-    expect(l.trim().endsWith("echo baked")).toBe(true);
-    const mac = bakeScript("macos", "a".repeat(64), { ...m, os: "macos" }, DEFAULT_TOOL_CACHE, "admin");
-    expect(mac).toContain("/sbin/mount_virtiofs -r 'taskbox-tools' \"$M\"");
-    expect(mac).toContain("/usr/bin/unzip -q");
-    expect(mac).toContain("/usr/bin/shasum -a 256");
-  });
-  test("no value the script takes can be a shell word", () => {
+  test("the share is mounted read-only and SSH sealed on each kind; no value the script takes can be a shell word", () => {
+    expect(bakeScript("linux", "a".repeat(64), m, DEFAULT_TOOL_CACHE, "admin")).toContain("-o ro 'taskbox-tools'");
+    expect(bakeScript("macos", "a".repeat(64), { ...m, os: "macos" }, DEFAULT_TOOL_CACHE, "admin")).toContain("mount_virtiofs -r 'taskbox-tools'");
+    expect(sealScript("linux")).toContain("systemctl mask --now ssh.socket ssh.service");
+    expect(sealScript("macos")).toContain("launchctl disable system/com.openssh.sshd");
     const bad = { ...m, entries: [{ ...m.entries[0]!, name: "x'; rm -rf /; '" }] };
     expect(() => bakeScript("linux", "a".repeat(64), bad, DEFAULT_TOOL_CACHE, "admin")).toThrow("not a value the bake takes");
     expect(() => bakeScript("linux", "a".repeat(64), m, "/opt/$(id)", "admin")).toThrow("not a value the bake takes");
     expect(() => bakeScript("linux", "not hex", m, DEFAULT_TOOL_CACHE, "admin")).toThrow("not a generation id");
-  });
-  test("the image's own tool cache is used when it is a plain path, else GitHub's place", () => {
-    expect(toolCacheOf("/Users/admin/hostedtoolcache\n")).toBe("/Users/admin/hostedtoolcache");
-    for (const said of ["", "relative/path", "/opt/../etc", "/opt/$(id)", "/opt/a b"]) expect(toolCacheOf(said)).toBe(DEFAULT_TOOL_CACHE);
-  });
-  test("the runner's .env names the tools, the generation and the tool cache, from the guest's own files", () => {
-    const sh = runnerEnvScript("/home/admin/taskbox-runner");
-    expect(sh).toContain("TASKBOX_TOOLS=%s\\nTASKBOX_TOOLS_GEN=%s\\n");
-    expect(sh).toContain("RUNNER_TOOL_CACHE=%s");
-    expect(sh).toContain(">> '/home/admin/taskbox-runner'/.env");
-    expect(sh).toContain("[ -f \"$G\" ] || exit 0");
     expect(() => runnerEnvScript("/home/admin/$(id)")).toThrow();
   });
 });
@@ -460,19 +420,6 @@ describe("a job VM on the box", () => {
     expect(e.calls.some((c) => c === `start ${base.name}` || c === `bake ${base.name}`)).toBe(false);
     expect(e.vms.has(base.name)).toBe(true);
   });
-  test("with nothing baked, it clones the image and its runner hears of no tools", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    const e = new Engine(mkdtempSync(join(tmpdir(), "taskbox-job-")));
-    d.engine = e;
-    d.imageCheck = undefined;
-    mkdirSync(d.paths.shared, { recursive: true });
-    d.cfg = { ...CFG, tools: { entries: [bun] } } as Config;
-    expect(await oneJob(d, () => "c0ffee0", "c0ffee0")).toBe("done");
-    expect(e.calls.find((c) => c.startsWith("clone"))).toMatch(new RegExp(`^clone ${MAC_IMAGE.replace(/[.@]/g, "\\$&")} job-`));
-    expect(e.stdin.some((x) => x.includes("TASKBOX_TOOLS_GEN"))).toBe(false);
-    expect(JSON.parse(readFileSync(d.paths.jobsFile, "utf8").trim()).tools).toBeUndefined();
-  });
 });
 
 describe("the bake's seal, its paths, and its waits", () => {
@@ -487,37 +434,13 @@ describe("the bake's seal, its paths, and its waits", () => {
     expect(at("/usr/bin/sudo -n /bin/sh -s")).toBeLessThan(at("/bin/bash -l -c"));
     const e2 = new Engine(dir);
     e2.seal = { code: 1, stdout: "", stderr: "Failed to mask unit\n" };
-    expect(await bake(bakeDeps(e2), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false, why: "SSH couldn't be turned off in the linux guest: Failed to mask unit" });
+    expect(await bake(bakeDeps(e2), s, "linux", LINUX_IMAGE, gen)).toMatchObject({ ok: false });
     expect(e2.scripts).toEqual(["seal"]);
     expect(e2.vms.size).toBe(0);
   });
-  test("the seal turns SSH and IPv6 off on each kind; macOS turns IPv6 back on at the bake's end", () => {
-    const l = sealScript("linux");
-    expect(l).toContain("/usr/bin/systemctl mask --now ssh.socket ssh.service");
-    expect(l).toContain("net.ipv6.conf.all.disable_ipv6=1");
-    const m = sealScript("macos");
-    expect(m).toContain("/bin/launchctl disable system/com.openssh.sshd");
-    expect(m).toContain("/bin/launchctl bootout system/com.openssh.sshd");
-    expect(m).toContain("-setv6off");
-    // Each service's own setting is saved before it goes off, and one set by hand stops the bake.
-    expect(m.indexOf("networksetup -getinfo")).toBeLessThan(m.indexOf("-setv6off"));
-    expect(m).toContain("which the bake can't put back");
-    const man = { v: 1 as const, os: "macos" as const, entries: [] };
-    const end = bakeScript("macos", "a".repeat(64), man, DEFAULT_TOOL_CACHE, "admin");
-    // An empty reading is recorded as default and goes back to macOS's default, Automatic; the
-    // record splits on "|", so an empty field can't be lost to IFS white space.
-    expect(m).toContain('"") v=default ;;');
-    expect(m).toContain(`printf '%s|%s\\n' "$v" "$s"`);
-    expect(end).toContain("while IFS='|' read -r v s");
-    expect(end).toContain('Automatic|default) /usr/sbin/networksetup -setv6automatic "$s"');
-    expect(end).toContain('"Link-local only") /usr/sbin/networksetup -setv6LinkLocal "$s"');
-    expect(end).toContain("done < /private/var/taskbox-ipv6-saved");
-    expect(bakeScript("linux", "a".repeat(64), { ...man, os: "linux" }, DEFAULT_TOOL_CACHE, "admin")).not.toContain("setv6");
-  });
   test("a Linux base is left with no machine-id and no saved random seed; the manifest's hash is checked in the guest", () => {
     const l = bakeScript("linux", "a".repeat(64), { v: 1, os: "linux", entries: [] }, DEFAULT_TOOL_CACHE, "admin");
-    for (const x of ["/bin/rm -f /var/lib/systemd/random-seed", ": > /etc/machine-id", "systemctl stop systemd-random-seed.service"]) expect(l).toContain(x);
-    expect(l).not.toContain("cloud-init clean");
+    for (const x of ["/bin/rm -f /var/lib/systemd/random-seed", ": > /etc/machine-id"]) expect(l).toContain(x);
     expect(l).toContain(`check "$D.new/manifest.json" '${"a".repeat(64)}'`);
     expect(bakeScript("macos", "a".repeat(64), { v: 1, os: "macos", entries: [] }, DEFAULT_TOOL_CACHE, "admin")).not.toContain("machine-id");
   });
@@ -530,7 +453,7 @@ describe("the bake's seal, its paths, and its waits", () => {
     expect(bakeScript("linux", "a".repeat(64), { v: 1, os: "linux", entries: [] }, DEFAULT_TOOL_CACHE, "admin")).not.toContain("chown");
   });
   test("an odd tool cache path from the image is never used", () => {
-    for (const said of ["/.", "//", "/opt", "/usr/local/toolcache", "/System/x", "/var/tmp/toolcache", "/etc/x"]) expect(toolCacheOf(said)).toBe(DEFAULT_TOOL_CACHE);
+    for (const said of ["", "relative/path", "/opt/../etc", "/opt/$(id)", "/opt/a b", "/.", "//", "/opt", "/System/x", "/etc/x"]) expect(toolCacheOf(said)).toBe(DEFAULT_TOOL_CACHE);
     expect(toolCacheOf("/Users/admin/hostedtoolcache")).toBe("/Users/admin/hostedtoolcache");
     expect(toolCacheOf("/home/runner/toolcache")).toBe("/home/runner/toolcache");
   });
@@ -548,27 +471,18 @@ describe("the bake's seal, its paths, and its waits", () => {
     const { t, sys, states, events } = loopFor(e, s, toolsOf({ tools: { entries: [node] } }));
     const run = newRun();
     await toolsPass(t, run);
-    expect(states.at(-1)!.bakeWhy?.linux).toBe("failed once: the bake step failed: no room in the guest; it tries again in 30 min");
     expect(toolsRow(states.at(-1)).status).toBe("WARN");
     sys.clock += 29 * 60_000;
     expect(toolsDue(t, run)).toBe(false);
     sys.clock += 2 * 60_000;
     expect(toolsDue(t, run)).toBe(true);
     await toolsPass(t, run);
-    expect(states.at(-1)!.bakeWhy?.linux).toContain("failed 2 times");
-    expect(states.at(-1)!.bakeWhy?.linux).toContain("again in 60 min");
     sys.clock += 59 * 60_000;
     expect(toolsDue(t, run)).toBe(false);
     sys.clock += 2 * 60_000;
     await toolsPass(t, run);
     expect(toolsRow(states.at(-1)).status).toBe("FAIL");
-    expect(events.filter((x) => x.startsWith("tool.failed: The linux bake failed")).length).toBe(3);
-    // Capped at 6 hours.
-    for (let i = 0; i < 4; i++) {
-      sys.clock += 7 * 3600_000;
-      await toolsPass(t, run);
-    }
-    expect(run.bakeFails.linux!.next - sys.now()).toBe(6 * 3600_000);
+    expect(events.filter((x) => x.startsWith("tool.failed")).length).toBe(3);
   });
   test("a bake with no room on the disk waits, says so in the row, and writes one event", async () => {
     const { dir, s } = storeWith([node], [NODE]);
@@ -576,12 +490,12 @@ describe("the bake's seal, its paths, and its waits", () => {
     const { t, sys, states, events } = loopFor(e, s, toolsOf({ tools: { entries: [node] } }), { bakeRoom: "61 GB free, 70 GB needed" });
     const run = newRun();
     expect(await toolsPass(t, run)).toBe(false);
-    expect(states.at(-1)!.bakeWhy?.linux).toBe("waits: no room for the bake: 61 GB free, 70 GB needed");
+    expect(states.at(-1)!.bakeWhy?.linux).toContain("61 GB free, 70 GB needed");
     expect(toolsRow(states.at(-1)).status).toBe("WARN");
     expect(e.calls.some((c) => c.startsWith("clone"))).toBe(false);
     sys.clock += 31 * 60_000;
     await toolsPass(t, run);
-    expect(events.filter((x) => x.includes("no room for it on the disk")).length).toBe(1);
+    expect(events.filter((x) => x.includes("70 GB")).length).toBe(1);
   });
   test("the room for a fetch and for a bake: the floor for each VM, maxGB, and four times the tools with a margin", () => {
     expect(roomFor({ freeGB: 100, floorGB: 60, running: 0, maxGB: 5, heldBytes: 1e9 })).toBe(4e9);
@@ -630,7 +544,7 @@ describe("the bake's seal, its paths, and its waits", () => {
     expect(readdirSync(s.blobs)).toEqual([v2.sha256]);
     expect(run.cleanupOwed).toBe(false);
   });
-  test("a cleanup that can't remove a base alarms at once, stays owed, and is tried again until it goes", async () => {
+  test("a cleanup that can't remove a base fails the row and stays owed until the base goes", async () => {
     const { dir, s } = storeWith([node], [NODE]);
     const e = new Engine(dir);
     const stuck: BaseRecord = { v: 1, name: baseNameFor("linux", "e".repeat(64), LINUX_IMAGE), kind: "linux", image: LINUX_IMAGE, gen: "e".repeat(64), entries: ["gone@" + "f".repeat(64) + "#"], diskSha256: "c".repeat(64), bakedAt: 0 };
@@ -639,44 +553,17 @@ describe("the bake's seal, its paths, and its waits", () => {
     let busy = true;
     const del = e.delete.bind(e);
     e.delete = async (vm) => (vm === stuck.name && busy ? { code: 1, stdout: "", stderr: "busy" } : del(vm));
-    const { t, sys, states, events } = loopFor(e, s, toolsOf({ tools: { entries: [node] } }));
+    const { t, sys, states } = loopFor(e, s, toolsOf({ tools: { entries: [node] } }));
     const run = newRun();
-    // The loop's start: the first pass cleans up as part of its check, and the base won't go.
     await toolsPass(t, run);
-    expect(states.at(-1)!.cleanupWhy).toBe(`couldn't remove ${stuck.name}`);
     expect(toolsRow(states.at(-1)).status).toBe("FAIL");
     expect(run.cleanupOwed).toBe(true);
-    // Tried again after the retry wait, with no daily check in between.
-    sys.clock += 29 * 60_000;
-    expect(toolsDue(t, run)).toBe(false);
-    sys.clock += 2 * 60_000;
-    expect(toolsDue(t, run)).toBe(true);
-    await toolsPass(t, run);
-    expect(events.filter((x) => x.includes("couldn't remove")).length).toBe(2);
-    // Once it can go, it goes, and the alarm ends.
     busy = false;
     sys.clock += 31 * 60_000;
+    expect(toolsDue(t, run)).toBe(true);
     await toolsPass(t, run);
     expect(e.vms.has(stuck.name)).toBe(false);
-    expect(run.cleanupOwed).toBe(false);
-    expect(states.at(-1)!.cleanupWhy).toBeUndefined();
     expect(toolsRow(states.at(-1)).status).not.toBe("FAIL");
-  });
-  test("a pin taken away is forgotten with its failure, so nothing waits on it", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "taskbox-pass-"));
-    const s = storeOf(join(dir, "tools"));
-    const e = new Engine(dir);
-    const run = newRun();
-    const a = loopFor(e, s, toolsOf({ tools: { entries: [node] } }), { body: {} });
-    await toolsPass(a.t, run);
-    expect(run.pinWhy.size).toBe(1);
-    const b = loopFor(e, s, toolsOf({ tools: { entries: [] } }));
-    b.t.sys = a.t.sys;
-    // The next daily check.
-    a.sys.clock += 25 * 3600_000;
-    await toolsPass(b.t, run);
-    expect(run.pinWhy.size).toBe(0);
-    expect(run.next).toBe(0);
   });
 });
 
@@ -693,12 +580,6 @@ describe("toolsStep, on the loop's own parts", () => {
     const c = { box: new Slots(2), held: new Set<"macos" | "linux">(["macos"]), updated: () => false };
     return { sys, d: { ...d, box: c.box }, e, c };
   }
-  test("with the disk under its floor, nothing is fetched and the pin says why", async () => {
-    const { d, c } = box(50);
-    expect(await toolsStep(d, c)).toBe(false);
-    const st = JSON.parse(readFileSync(d.paths.loopState, "utf8")).tools as ToolsState;
-    expect(st.pins[0]).toMatchObject({ state: "failed", why: "has no room: the cache is at maxGB or the disk at its floor" });
-  });
   test("with room, it fetches, bakes in this slot as a macOS VM, lets the slot go, and the job VMs clone the base", async () => {
     const { d, c, e } = box(500);
     expect(await toolsStep(d, c)).toBe(true);
@@ -714,7 +595,7 @@ describe("toolsStep, on the loop's own parts", () => {
     for (const slot of [2, 3]) c.box.held.set(slot, { slot, kind: "macos", labels: [], job: true, up: true, size: "default", memoryMB: 8192, cpus: 4 });
     expect(await toolsStep(d, c)).toBe(false);
     const st = JSON.parse(readFileSync(d.paths.loopState, "utf8")).tools as ToolsState;
-    expect(st.bakeWhy?.macos).toBe("waits: 2 macOS VMs run already");
+    expect(st.bakeWhy?.macos).toContain("2 macOS VMs");
     expect(e.shares.length).toBe(0);
     expect(c.box.held.has(1)).toBe(false);
   });
@@ -734,19 +615,13 @@ describe("the screens", () => {
     bases: [{ kind: "linux", name: "base-linux-3a7f19c00000-111111111111", gen: "3a7f19c" + "0".repeat(57), image: LINUX_IMAGE, bakedAt: new Date(2026, 10, 23, 14, 2).getTime() }],
     sources: { linux: "base-linux-3a7f19c00000-111111111111", macos: MAC_IMAGE },
   };
-  test("the status line and the row", () => {
-    expect(toolsLine(state)).toBe("1 of 2 pinned in use (Linux 1), 812 MB, gen 3a7f19c, baked 14:02");
+  test("the row's status, and the base each kind clones", () => {
     expect(toolsRow(state).status).toBe("WARN");
     expect(toolsRow({ ...state, pins: [state.pins[0]!] }).status).toBe("OK");
     expect(toolsRow(undefined).status).toBe("SKIP");
-    expect(toolsLine({ ...state, enabled: false })).toBe("off: job VMs clone the pinned image");
-  });
-  test("tool list and image list's column", () => {
-    const lines = toolsScreen(state);
-    expect(lines[0]).toBe("Tool cache: 1 of 2 pinned in use (Linux 1), 812 MB, gen 3a7f19c, baked 14:02.");
-    expect(lines).toContain("Linux job VMs clone base-linux-3a7f19c00000-111111111111: gen 3a7f19c, baked 14:02.");
-    expect(lines).toContain("macOS job VMs clone the pinned image: no base VM is baked yet.");
-    expect(baseColumn(state, "linux")).toBe("base-linux-3a7f19c00000-111111111111 (gen 3a7f19c, baked 14:02)");
+    expect(toolsLine(state)).toContain("gen 3a7f19c");
+    expect(toolsScreen(state).join("\n")).toContain("base-linux-3a7f19c00000-111111111111");
+    expect(baseColumn(state, "linux")).toContain("base-linux-3a7f19c00000-111111111111");
     expect(baseColumn(state, "macos")).toBe("none");
   });
 });

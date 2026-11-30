@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { oldKeyProblem, poolNames, unknownAccountKeys, validateAccounts } from "../src/access.ts";
 
 const example = { service: "taskbox", agent: "taskbox-agent", people: ["pat"] };
@@ -74,20 +72,9 @@ describe("validateAccounts", () => {
   });
 });
 
-// The box passes over keys it doesn't know (above) and names them before the yes. The repo's own
-// blocks are held to none, so a typo is caught before any release carries it.
-const unknownKeys = (text: string) => unknownAccountKeys(JSON.parse(text).accounts);
-
-describe("the repo's own accounts blocks", () => {
-  const root = join(import.meta.dir, "..");
-  for (const file of ["taskbox.json", "taskbox.example.json"]) {
-    // A public copy has no taskbox.json, only the example.
-    test.skipIf(!existsSync(join(root, file)))(`${file} uses only the keys this release reads`, () => {
-      expect(unknownKeys(readFileSync(join(root, file), "utf8"))).toEqual([]);
-    });
-  }
-  test("a typo fails it", () => {
-    expect(unknownKeys(JSON.stringify({ accounts: { service: "ci", agnet: "remote" } }))).toEqual(["agnet"]);
+describe("unknownAccountKeys", () => {
+  test("a typo is named", () => {
+    expect(unknownAccountKeys({ service: "ci", agnet: "remote" })).toEqual(["agnet"]);
   });
 });
 

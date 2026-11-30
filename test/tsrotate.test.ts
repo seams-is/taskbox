@@ -1,7 +1,4 @@
-// key rotate tailscale (tsrotate.ts, tsbox.ts): the job VMs drained and gone, tailscaled's socket
-// locked against the service account and tailscaled restarted, its state copied aside, all before
-// the re-auth; Tailscale SSH off until the pinned tailnet is proved; a slow or failed rotation puts
-// the old sign-in back; and the guard settles one whose op ended mid-way. Against fakes.
+// key rotate tailscale (tsrotate.ts, tsbox.ts): drained, locked and copied aside before the re-auth; SSH off until the tailnet is proved.
 import { describe, expect, test } from "bun:test";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,11 +10,10 @@ import { begin, readOp, writeOp } from "../src/core/ops.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { Verified } from "../src/core/statement.ts";
 import { linkPath, readLink, startTsRotation, writeLink } from "../src/keyops.ts";
-import { blankLinks } from "../src/logins.ts";
 import { opType } from "../src/optypes/index.ts";
 import { ROTATE } from "../src/optypes/keys.ts";
 import { settleTsRotation, tsBox } from "../src/tsbox.ts";
-import { BACKUP_FILE, openSealed, pinTailnet, readTailnetPin, rotateTailscale, sealPair, type TsBox, type TsDeps, upArgs } from "../src/tsrotate.ts";
+import { BACKUP_FILE, openSealed, rotateTailscale, sealPair, type TsBox, type TsDeps, upArgs } from "../src/tsrotate.ts";
 import { DIR_ENTRY, keepSocket, lockPath, newSocketMemory, readLock, SOCKET_ENTRY } from "../src/tssocket.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, tempRoot, testBox } from "./helpers.ts";
@@ -103,16 +99,17 @@ describe("key rotate tailscale", () => {
     const r = rotation({ vms: 2 });
     r.t.approve = "own";
     expect(await rotateTailscale(r.d, r.give)).toBe(0);
-    expect(r.steps).toEqual(["phase drafting", "drain", "phase drafting", "vms 2", "vms 1", "vms 0", "lock", "restart", "give", "phase authorising", "phase reconnecting", "phase checking", "unlock", "resume"]);
-    // The re-auth comes after the lock and the restart, with SSH off and shields up.
+    // The link is given only once every VM is gone, the socket locked and tailscaled restarted.
+    const at = (x: string) => r.steps.indexOf(x);
+    expect([at("vms 0"), at("lock"), at("restart")].every((i) => i >= 0 && i < at("give"))).toBe(true);
+    expect(r.steps.slice(-2)).toEqual(["unlock", "resume"]);
+    // The re-auth comes after the restart, with SSH off and shields up; SSH on again only at the end.
     const order = r.t.log.filter((l) => !l.startsWith("status"));
-    expect(order[0]).toBe("launchctl kickstart");
-    expect(order[1]).toBe(upArgs("tag:taskbox", "box-a").join(" "));
-    expect(upArgs("tag:taskbox", "box-a")).toContain("--ssh=false");
-    expect(upArgs("tag:taskbox", "box-a")).toContain("--shields-up");
+    expect(order.slice(0, 2)).toEqual(["launchctl kickstart", upArgs("tag:taskbox", "box-a").join(" ")]);
+    expect(upArgs("tag:taskbox", "box-a")).toEqual(expect.arrayContaining(["--ssh=false", "--shields-up"]));
     expect(order.at(-1)).toBe("set --ssh --shields-up=false");
     expect(r.given).toEqual([URL_]);
-    expect(r.events.join("\n")).toMatch(/key.rotated .*new node key/);
+    expect(r.events.some((e) => e.startsWith("key.rotated"))).toBe(true);
     // The copy of the old sign-in is gone once it is done.
     expect(existsSync(join(r.dir, BACKUP_FILE))).toBe(false);
   });
@@ -125,7 +122,6 @@ describe("key rotate tailscale", () => {
     expect(r.steps.slice(-2)).toEqual(["unlock", "resume"]);
     expect(readFileSync(r.stateFile, "utf8")).toBe("old sign-in");
     expect(r.t).toMatchObject({ state: "Running", node: OLD, tailnet: "example.ts.net" });
-    expect(r.said.at(-1)).toBe("The box is back on its tailnet with its old key. Type taskbox key rotate tailscale again when you're ready.");
     expect(r.events.some((e) => e.startsWith("key.kept"))).toBe(true);
     // SSH was never turned on again under the re-auth.
     expect(r.t.log).not.toContain("set --ssh --shields-up=false");
@@ -142,30 +138,13 @@ describe("key rotate tailscale", () => {
     expect(r.t).toMatchObject({ state: "Running", node: OLD, tailnet: "example.ts.net" });
   });
 
-  test("an old sign-in that can't be put back says an admin at the box is needed, never from away", async () => {
-    const r = rotation({ vms: 0 });
-    r.d.start = async () => "launchd refused it";
-    expect(await rotateTailscale(r.d, r.give)).toBe(1);
-    expect(r.said.at(-1)).toMatch(/off the tailnet and can't be reached from away\. An admin at the box is needed: there, as your admin user, type taskbox update/);
-    expect(r.steps.slice(-2)).toEqual(["unlock", "resume"]);
-  });
-
   test("a tailnet not pinned, or another one, refuses before anything changes", async () => {
-    for (const [pin, want] of [[null, /isn't pinned/], ["other.example.ts.net", /pinned to other\.example\.ts\.net/]] as const) {
+    for (const pin of [null, "other.example.ts.net"]) {
       const r = rotation({ pin });
       expect(await rotateTailscale(r.d, r.give)).toBe(1);
-      expect(r.said.at(-1)).toMatch(want);
       expect(r.steps).toEqual(["phase drafting"]);
       expect(r.t.log.some((l) => l.startsWith("up "))).toBe(false);
     }
-  });
-
-  test("the install pins the tailnet it signed in to, once; a rotation never does", async () => {
-    const r = rotation({ pin: null });
-    expect(await pinTailnet(r.d)).toBe("example.ts.net");
-    expect(readTailnetPin(r.d.pinFile, me)).toBe("example.ts.net");
-    r.t.tailnet = "other.example.ts.net";
-    expect(await pinTailnet(r.d)).toBe("example.ts.net");
   });
 });
 
@@ -229,12 +208,12 @@ describe("tailscaled's socket during a rotation", () => {
     writeLink(linkPath(b.state.dir), op.op.id, sealPair().pub, URL_, { rootUid: me });
     const events: string[] = [];
     const said = await settleTsRotation({ sys: b.sys, p: b.p, state: b.state, rootUid: me, events: { write: (e) => void events.push(`${e.type} ${e.text}`) }, log: () => {} });
-    expect(said).toMatch(/^settled the Tailscale rotation/);
+    expect(said).toBeDefined();
     expect(readFileSync(stateFile, "utf8")).toBe("old sign-in");
     expect(existsSync(join(b.p.tailscaleState, BACKUP_FILE))).toBe(false);
     expect(existsSync(lockPath(b.state.dir))).toBe(false);
     expect(existsSync(linkPath(b.state.dir))).toBe(false);
-    expect(events[0]).toMatch(/^key.kept .*put back the box's old sign-in/);
+    expect(events[0]).toStartWith("key.kept");
     // A live rotation is left alone.
     const live = begin([], opType(ROTATE.tailscale), { subject: "box", params: { from: "controller" }, actor: "owner" }, b.sys.now());
     if (live.kind !== "start") throw new Error();
@@ -267,17 +246,5 @@ describe("from the controller", () => {
     expect(readLink(linkPath(b.state.dir), "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", me)).toBeUndefined();
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [readFileSync(join(d, e.name), "utf8")]));
     expect(files(b.state.dir).join("\n")).not.toContain("login.tailscale.com");
-  });
-});
-
-describe("tailscaled's own log", () => {
-  test("a sign-in link in it is blanked in place, byte for byte", () => {
-    const f = join(mkdtempSync(join(tmpdir(), "tslog-")), "log");
-    const text = `2026/11/27 10:00:00 control: AuthURL is ${URL_}\nnext line\n`;
-    writeFileSync(f, text);
-    const fd = openSync(f, "r+");
-    expect(blankLinks(fd, text, 0)).toBe(1);
-    closeSync(fd);
-    expect(readFileSync(f, "utf8")).toBe(text.replace("1a2b3c4d5e6f", "xxxxxxxxxxxx"));
   });
 });

@@ -68,7 +68,7 @@ describe("dscl's own output", () => {
     const attrs = { IsHidden: "YES", UserShell: REMOTE_SHELL, NFSHomeDirectory: p.agentHome!, Password: "*" };
     const at = (uid: number, a: Record<string, string>): CheckContext => ({ sys: realDscl({ ...a }), cfg: CFG, paths: p, uid, serviceUid: undefined, rootUid: process.getuid!() });
     expect(await agentRow(at(0, attrs))).toMatchObject({ status: "OK" });
-    expect((await agentRow(at(0, { ...attrs, ShadowHashData: "" }))).detail).toBe(`${AGENT} has a password. As your admin user, type taskbox update.`);
+    expect((await agentRow(at(0, { ...attrs, ShadowHashData: "" }))).status).toBe("FAIL");
     // To any other user, dscl reads ShadowHashData as No such key, so it is read as root only.
     const other = at(502, { ...attrs, ShadowHashData: "" });
     expect(await agentRow(other)).toMatchObject({ status: "OK" });

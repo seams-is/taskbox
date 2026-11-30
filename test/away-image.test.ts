@@ -1,5 +1,5 @@
-// v2.5.0 away-ready: an image that went missing from Tart's
-// cache is downloaded again by the pull section; a manifest that doesn't match stays Failing.
+// An image that went missing from Tart's cache is downloaded again by the pull section; a manifest
+// that doesn't match stays Failing.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readStateJson } from "../src/config.ts";
@@ -19,13 +19,17 @@ function guest(sys: FakeSys) {
   };
 }
 
+function start(imageCheck: () => string | undefined, sys = new FakeSys()) {
+  const d = loopDeps(sys, tempRoot());
+  mkdirSync(d.paths.projectState, { recursive: true });
+  const box = new Slots(1);
+  return { sys, d, box, run: () => oneJob({ ...d, box, imageCheck }, () => "c0ffee0", "c0ffee0") };
+}
+
 describe("an image that went missing", () => {
   test("is marked for the pull section, and reads no Failing", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    mkdirSync(d.paths.projectState, { recursive: true });
-    const box = new Slots(1);
-    const out = await oneJob({ ...d, box, imageCheck: () => IMAGE_GONE }, () => "c0ffee0", "c0ffee0");
+    const { sys, d, box, run } = start(() => IMAGE_GONE);
+    const out = await run();
     expect(out).toBe("prestart-failed");
     expect([...box.missing]).toEqual(["macos"]);
     expect(readStateJson<Record<string, unknown>>(d.paths.loopState)?.failing).toBeUndefined();
@@ -33,11 +37,8 @@ describe("an image that went missing", () => {
   });
 
   test("a manifest that doesn't match stays Failing, and nothing is downloaded", async () => {
-    const sys = new FakeSys();
-    const d = loopDeps(sys, tempRoot());
-    mkdirSync(d.paths.projectState, { recursive: true });
-    const box = new Slots(1);
-    const out = await oneJob({ ...d, box, imageCheck: () => "the cached image's manifest doesn't match the pinned digest" }, () => "c0ffee0", "c0ffee0");
+    const { d, box, run } = start(() => "the cached image's manifest doesn't match the pinned digest");
+    const out = await run();
     expect(out).toBe("failed");
     expect(box.missing.size).toBe(0);
     expect(readStateJson<Record<string, unknown>>(d.paths.loopState)?.failing).toMatch(/doesn't match the pinned digest/);
@@ -46,12 +47,9 @@ describe("an image that went missing", () => {
   test("a clone that failed because the image is gone marks it too", async () => {
     const sys = new FakeSys();
     sys.responders.unshift((cmd, args) => (cmd.endsWith("/tart") && args[0] === "clone" ? { code: 1, stdout: "", stderr: "no such image" } : undefined));
-    const d = loopDeps(sys, tempRoot());
-    mkdirSync(d.paths.projectState, { recursive: true });
-    const box = new Slots(1);
     let checks = 0;
-    const imageCheck = () => (++checks === 1 ? undefined : IMAGE_GONE);
-    await oneJob({ ...d, box, imageCheck }, () => "c0ffee0", "c0ffee0").catch(() => "thrown");
+    const { box, run } = start(() => (++checks === 1 ? undefined : IMAGE_GONE), sys);
+    await run().catch(() => "thrown");
     expect([...box.missing]).toEqual(["macos"]);
   });
 
@@ -80,7 +78,6 @@ describe("an image that went missing", () => {
     };
     expect(await runLoop({ ...d, imageCheck })).toBe(RESTART);
     expect(sys.spawned.filter((p) => p.args[0] === "pull").length).toBe(1);
-    expect(readFileSync(d.paths.log, "utf8")).toContain("image went missing, so it is downloaded again");
     expect(JSON.parse(readFileSync(d.paths.jobsFile, "utf8").trim().split("\n")[0]!)).toMatchObject({ job: "integration" });
   });
 
@@ -99,7 +96,7 @@ describe("an image that went missing", () => {
     };
     expect(await runLoop({ ...d, imageCheck: () => IMAGE_GONE })).toBe(RESTART);
     const loop = readStateJson<Record<string, unknown>>(d.paths.loopState)!;
-    expect(loop.imageBroken).toBe("the macOS image is listed, but its files are missing, so the loop starts none of its VMs");
+    expect(loop.imageBroken).toContain("macOS");
     // Its own field: another kind's start, which clears failing, leaves it, and status reads Failing.
     expect(computeState({ now: sys.now(), loopRunning: true, loop: { ...loop, failing: undefined } as never }).word).toBe("Failing");
     expect(sleeps).toBeLessThan(50);

@@ -1,27 +1,25 @@
-// The owner's commands at the box. Each one ends with three lines: Now (the state), Did (what
-// changed) and Next (one step). They read the files the loop writes; only clean, undo and remove
-// change anything.
+// The admin's commands at the box. They read the files the loop writes; only clean, undo and remove change anything.
+import { BUG, BUG_ROW } from "./bug.ts";
 import { workspacesBlock } from "./workspace/show.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lchownSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ANCHOR, PFCTL } from "./guard.ts";
-import { BOOTOUT_WAIT_S, dropReloadJob, keepInert, labelsBack, RELOAD_JOB, reloadPlistPath, setSetuid } from "./install.ts";
+import { BOOTOUT_WAIT_S, dropReloadJob, keepInert, RELOAD_JOB, reloadPlistPath, setSetuid } from "./install.ts";
 export { RELOAD_JOB, reloadPlistPath };
 import { INSTALL_NAME, linkTarget, prune, relink, updateUnfinished, withUpdateLock } from "./layout.ts";
 import { allOk, type Check, type CheckContext, serviceUnlocksDisk, loginSessions, otherLogins, runChecks, screenSharingOn, treeProblem } from "./checks.ts";
 import { GUARDWATCH_LABEL, guardStaleSince, watchPaths } from "./guardwatch.ts";
-import { removeNetwatch, stopBridges } from "./net/netwatch.ts";
 import { moveLines } from "./migrate/status.ts";
-import { NETWATCH_LABEL } from "./net/paths.ts";
+import { tidyRetired } from "./retired.ts";
 import { sourceWords } from "./sourcefail.ts";
-import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, previousLabels, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
+import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
 import { checkAnswer, logAnswer, statusAnswer } from "./answers.ts";
 import { cleanLeftovers, engineOf, isJobVm, type LoopDeps, removeOldImages } from "./loop.ts";
 import { kitFor } from "./vm.ts";
 import { rows } from "./rows/index.ts";
 import { bootId, isBootId, monoNow } from "./core/boot.ts";
-import { endOpJobs, oneShotPlist, oneShotScript, pidAlive, reloadThroughLaunchd, stopChildren } from "./core/child.ts";
+import { endOpJobs, pidAlive, reloadThroughLaunchd, stopChildren } from "./core/child.ts";
 import { begin, end, listOps, type Op, type OpFolder, opEvent, toPhase, writeOp } from "./core/ops.ts";
 import { opType } from "./optypes/index.ts";
 import { eventLog } from "./core/events.ts";
@@ -31,19 +29,19 @@ import { readBoxFile } from "./boxsettings.ts";
 import { type PoolRecord, readPoolRecord, writePoolRecord } from "./pin.ts";
 import { adminState } from "./elevate.ts";
 import { activePull, clean as noControl, pullLine, readPull } from "./progress.ts";
-import { type Config, forKind, KIND_WORD, kindsOf, loadConfig, loadRepoOf, MACOS_MAX, sourceOf, vmsAtMostOf } from "./config.ts";
+import { type Config, forKind, KIND_WORD, kindsOf, loadConfig, MACOS_MAX, sourceOf, vmsAtMostOf } from "./config.ts";
 import { LAST_CLASS } from "./classes.ts";
 import { pfFiles, pfLine } from "./pfstarts.ts";
 import { readRate } from "./sourcerate.ts";
 import { timingsLine } from "./timings.ts";
 import { readJobs } from "./jobs.ts";
-import { currentSession, loadBlind, readLoad } from "./load.ts";
-import { AGENTS_FIX, computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
+import { computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
+import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
 import type { Sys } from "./sys.ts";
 import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
 import { commandList, firstWords, registry, shellCommands } from "./registry.ts";
-import { placeTailscaledLog } from "./logins.ts";
+import { placeTailscaledLog } from "./tslog.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
 
 export interface OpsDeps {
@@ -53,12 +51,12 @@ export interface OpsDeps {
   serviceUid?: number;
   say(line: string): void;
   ask(prompt: string): Promise<string>;
-  rootUid?: number; // who must own /opt and the installs: root; tests use their own user
+  rootUid?: number;
 }
 
 const asService = (d: OpsDeps) => d.uid === d.serviceUid;
 
-// The state now. As anyone but the service account, the loop can't be asked, so the state comes from the files only.
+// As anyone but the service account, the loop can't be asked, so the state comes from the files only.
 export async function stateNow(d: OpsDeps): Promise<State> {
   try {
     return await stateFrom(d);
@@ -67,12 +65,10 @@ export async function stateNow(d: OpsDeps): Promise<State> {
   }
 }
 
-// Who is typing the command: under sudo, the admin who typed it.
 export function typist(): string {
   return process.env.SUDO_USER || process.env.USER || "";
 }
 
-// How the box picks the next kind of VM, for status and check (v2.1.0). undefined with one kind.
 export function choiceLine(loop: { kindChoice?: string }, kinds: number): string | undefined {
   if (kinds < 2) return undefined;
   const c = loop.kindChoice;
@@ -83,19 +79,16 @@ export function choiceLine(loop: { kindChoice?: string }, kinds: number): string
   return "not read yet: the loop says once it starts a VM";
 }
 
-// The Linux Softnet proof, for check. Linux jobs wait until it has passed. The box's pass is 217
-// characters with one LAN address; 500 leaves room for several.
+// A pass is 217 characters with one LAN address; 500 leaves room for several.
 const PROOF_LINE_MAX = 500;
 export function linuxProofLine(p: string | undefined): string {
   if (!p) return "not run yet. Linux jobs wait for it. The loop runs it once the Linux image and runner are in place";
   if (p.startsWith("passed: ")) return `OK, ${noControl(p.slice(8)).slice(0, PROOF_LINE_MAX)}`;
-  if (p.startsWith("FAIL: ")) return `FAIL, ${noControl(p.slice(6)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait. It runs again in 6 hours. Nothing to do: agents fix it`;
-  // v2.5.0: a proof that couldn't run says nothing about Softnet, and tries again soon.
+  if (p.startsWith("FAIL: ")) return `FAIL, ${noControl(p.slice(6)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait. It runs again in 6 hours. ${BUG_ROW}`;
   if (p.startsWith("couldn't run: ")) return `didn't finish, ${noControl(p.slice(14)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait for it. Nothing to do: it tries again by itself`;
   return `${noControl(p).slice(0, PROOF_LINE_MAX)}. Linux jobs wait for it`;
 }
 
-// The step that ends taking turns, when the second App is what's missing.
 function loopChoiceFix(c: string | undefined): string {
   if (!c?.startsWith("turns: ") && !c?.startsWith("each: ") && !c?.startsWith("follow: ")) return "";
   if (/job source is none/.test(c)) return "";
@@ -103,17 +96,14 @@ function loopChoiceFix(c: string | undefined): string {
   return ". It reads the queue again before every VM";
 }
 
-// check's line for the job source and its classes (v2.4.0).
 export function sourceLine(cfg: Config): string {
   const s = sourceOf(cfg);
   const classes = (cfg.classes ?? []).map((r) => r.name);
   const cl = classes.length ? `. Classes: ${[...classes, LAST_CLASS].join(", then ")}` : "";
   if (s.type === "none") return `none: the box follows the jobs its VMs take${classes.length ? `. The classes (${classes.join(", ")}) wait for a source` : ""}`;
-  const load = loadRepoOf(cfg);
-  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${load ? `, a test repo for the load test in runner group ${load.runnerGroup}` : ""}${cl}`;
+  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${cl}`;
 }
 
-// check's line for the slots (v2.2.0): how many VMs at once, and what each start checks.
 export function slotsLine(cfg: Config): string {
   const n = vmsAtMostOf(cfg);
   if (n <= 1) return `one VM at a time. Before it starts: memory for it, and ${cfg.minFreeDiskGB} GB free disk`;
@@ -121,14 +111,11 @@ export function slotsLine(cfg: Config): string {
   return `${n} VMs at once, macOS at most ${Math.min(MACOS_MAX, n)} (Apple's licence). Before each start: memory for one more VM, and ${cfg.minFreeDiskGB} GB free disk for it and for each VM running, so ${cfg.minFreeDiskGB * n} GB with ${n}${merge.length ? `. Merge jobs first: ${merge.join(", ")}` : ""}`;
 }
 
-// Who typed the command, for the list of commands they can run. Without it the list is the service account's.
 export interface Reader {
-  remote: boolean; // the remote user, through its own shell
+  remote: boolean;
   admin: boolean;
 }
 
-// Only the commands this user can run, from the registry (src/cmd/): the service account sees every
-// command, the agent only its shell's, anyone else the readers, and an admin user also root's.
 export function commandsFor(d: OpsDeps, who?: Reader): string {
   if (!who || asService(d)) return commandList();
   if (who.remote) return `Commands: ${firstWords(shellCommands()).join(", ")}.`;
@@ -138,16 +125,14 @@ export function commandsFor(d: OpsDeps, who?: Reader): string {
 }
 
 async function stateFrom(d: OpsDeps): Promise<State> {
-  // A drain in control.json shows in the state's words (state.ts), with when it began.
   const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
   const loop = { ...readLoopState(d.paths.loopState), drainingSince: ctl.kind === "ok" && ctl.value.availability === "draining" ? ctl.value.since : undefined };
-  // As anyone but the service account, whether it has a login session at all. Not known counts as there.
   const sessions = asService(d) ? undefined : await loginSessions(d.sys).catch(() => undefined);
   return computeState({
     service: d.paths.service,
     serviceAway: sessions?.known === true && !sessions.users.includes(d.paths.service),
     now: d.sys.now(),
-    loopRunning: asService(d) ? await loopRunning(d.sys, d.uid, d.paths.loopLabels) : undefined,
+    loopRunning: asService(d) ? await loopRunning(d.sys, d.uid) : undefined,
     stoppedAt: readStopped(d.paths, d.rootUid ?? 0)?.at,
     pull: activePull(readPull(d.paths.pull), readPull(d.paths.pullLinux)),
     loop,
@@ -166,42 +151,32 @@ function installedLine(p: Paths): string {
   return i.pr ? `${tag}#${i.pr} ${noControl(i.title ?? "")} (${i.commit.slice(0, 7)})` : i.commit.slice(0, 7);
 }
 
-// logins: the line for a Tailscale SSH login in the last hour to any account but the agent account
-// (logins.ts, recentLine), or undefined for none.
-export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: readonly string[] = []): Promise<number> {
+export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] = []): Promise<number> {
   const s = await stateNow(d);
   const loop = readLoopState(d.paths.loopState);
-  const running = asService(d) ? await loopRunning(d.sys, d.uid, d.paths.loopLabels) : undefined;
+  const running = asService(d) ? await loopRunning(d.sys, d.uid) : undefined;
   d.say(`${d.paths.project}: ${headline(s)}`);
   d.say(`  Installed: ${installedLine(d.paths)}`);
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
   if (avail) d.say(`  Available: ${avail}`);
+  const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
+  const waits = ctl.kind === "ok" && ctl.value.availability !== "active" ? selftestWaits(d, loop) : undefined;
+  if (waits) d.say(`  Selftest:  ${waits}`);
   for (const l of workspacesBlock(d.paths.workspaces, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   d.say(`  Download:  ${pullLine(readPull(d.paths.pull), d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)}`);
   const linux = readPull(d.paths.pullLinux);
   if (linux) d.say(`  Linux:     ${pullLine(linux, d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)}`);
   const choosing = choiceLine(loop, existsSync(d.paths.runnerTarballLinux) ? 2 : 1);
   if (choosing) d.say(`  Choosing:  ${choosing}`);
-  // VM starts with Screen Sharing on (pfstarts.ts): closed or open, the count, and the command. Left
-  // out on a box that is open, has counted nothing, and has Screen Sharing off.
   try {
     const pf = pfLine(d.paths, d.rootUid ?? 0, loadConfig(d.paths.app, d.paths.boxSettings), await screenSharingOn(d.sys));
     if (pf.shown) d.say(`  VM starts: ${pf.line}`);
   } catch {}
-  // v2.6.0: the load test's session, while one is on.
-  const lf = readLoad(d.paths, !asService(d), d.rootUid ?? 0);
-  const ls = currentSession(lf, d.sys.now());
-  const lastLoad = lf.sessions.at(-1);
-  const blind = ls ? loadBlind(lf, d.sys.now()) : undefined;
-  if (ls) d.say(`  Load:      session ${ls.n}${ls.pattern ? ` (${ls.pattern})` : ""}, on until ${new Date(ls.until).toISOString().slice(11, 16)} UTC, ${ls.only ? "the test repo alone" : "beside the real repo"}${blind ? `. Test jobs wait: ${blind}` : ""}`);
-  // A session the box ended itself, in the last day: why, since the owner may not have seen it.
-  else if (lastLoad?.why && d.sys.now() - (lastLoad.endedAt ?? lastLoad.until) < 24 * 3600_000) d.say(`  Load:      the box ended session ${lastLoad.n}: ${lastLoad.why}`);
   const shown = slotsShown(loop);
   if (shown.length) {
     for (const [k, v] of shown) d.say(`  ${`VM ${k}:`.padEnd(11)}${v.vmKind && v.slot && v.slot !== "idle" ? `a ${KIND_WORD[v.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(v.slot)}${v.slot === "running a job" && v.job ? `: ${noControl(v.job).slice(0, 120)}` : ""}` : noControl(v.slot ?? "idle")}`);
   } else if (loop.vmKind && loop.slot && loop.slot !== "idle") d.say(`  VM:        a ${KIND_WORD[loop.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(loop.slot)}`);
   d.say(`  Last job:  ${loop.lastJob ? `${noControl(loop.lastJob)}${loop.lastJobResult ? `, ${noControl(loop.lastJobResult)}` : ""}` : "none yet"}`);
-  if (logins) d.say(`  Logins:    ${logins}`);
   for (const l of moveLines(rootStateOf(d.paths).dir, d.paths, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   for (const l of extra) d.say(`  ${l}`);
   d.say("");
@@ -210,8 +185,18 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
   return 0;
 }
 
-// status --json: the same state as one line, for a controller (answers.ts). Version 2 (v2.2.0) has no
-// hold: there are no holds.
+function selftestWaits(d: OpsDeps, loop: ReturnType<typeof readLoopState>): string | undefined {
+  let cfg: Config;
+  try {
+    cfg = loadConfig(d.paths.app, d.paths.boxSettings);
+  } catch {
+    return undefined;
+  }
+  if (!kindsOf(cfg).includes("linux")) return undefined;
+  const held = asService(d) || d.uid === 0 ? proofHolds(readProof(d.paths.projectState), forKind(cfg, "linux").image, installedCommit(d.paths.installed)) : loop.linuxProof?.startsWith("passed: ") === true;
+  return held ? undefined : "it hasn't run for this install. It runs once the box resumes, before any Linux job";
+}
+
 export async function statusJson(d: OpsDeps, me: string): Promise<number> {
   const s = await stateNow(d);
   const loop = readStateJson<Record<string, unknown>>(d.paths.loopState) ?? {};
@@ -221,7 +206,6 @@ export async function statusJson(d: OpsDeps, me: string): Promise<number> {
   const view = readLoopState(d.paths.loopState);
   const jobs = runningJobs(view).map((j) => ({ name: j.job, kind: j.vmKind, since: j.slotAt }));
   const slots = { total: view.slotCount ?? 1, busy: view.slots ? Object.values(view.slots).filter((v) => ["starting a VM", "waiting for a job", "running a job", "proving Linux"].includes(v.slot ?? "")).length : 0 };
-  // Temporary admin SSH while its window is open (settings/adminssh.ts), or null.
   let adminSsh: { user: string; until: string } | null = null;
   try {
     const { loadConfig } = await import("./config.ts");
@@ -232,9 +216,7 @@ export async function statusJson(d: OpsDeps, me: string): Promise<number> {
   return 0;
 }
 
-// Every check with its fix, then what the box runs.
 export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false): Promise<number> {
-  // Every row check shows, from every package (rows/index.ts).
   const checks: Check[] = await runChecks(rows("check", c), c);
   if (json) {
     d.say(JSON.stringify(checkAnswer(checks, asService(d) || d.uid === 0)));
@@ -244,7 +226,6 @@ export async function check(c: CheckContext, d: OpsDeps, versions: Versions, jso
   if (!asService(d)) d.say(`(Some checks need ${d.paths.service}: run taskbox check as ${d.paths.service} for all of them.)`);
   d.say("");
   d.say(`Installed:  ${installedLine(d.paths)}`);
-  // Each kind of VM the box serves: its job label, image and size (v2.1.0).
   for (const k of kindsOf(c.cfg)) {
     const kc = forKind(c.cfg, k);
     const runner = k === "linux" && !existsSync(d.paths.runnerTarballLinux) ? ". Its runner isn't installed yet: as your admin user, type taskbox update once more" : "";
@@ -270,9 +251,6 @@ export async function check(c: CheckContext, d: OpsDeps, versions: Versions, jso
   return failed.length ? 1 : 0;
 }
 
-// Leftover VMs and images that aren't the pin. The loop does this too after
-// each new image; this is for freeing space now.
-// What is to go is shown first, and goes after a typed yes; --dry-run shows it and stops.
 export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean; yes?: boolean } = {}): Promise<number> {
   if (!asService(d)) {
     d.say(`Run taskbox prune as ${d.paths.service}: the images and VMs are ${d.paths.service}'s.`);
@@ -281,11 +259,8 @@ export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean
   const df = async () => Number((await d.sys.run("/bin/df", ["-Pk", "/System/Volumes/Data"])).stdout.trim().split("\n").pop()?.split(/\s+/)[3]) * 1024;
   const before = await df();
   const leftovers = (await engineOf(d).list().catch(() => [])).filter(isJobVm).length;
-  // Running is the test here: a loop that is exiting or waiting for its restart has no VM in use,
-  // and a restarting loop names its new VMs afresh.
-  const running = await loopRunning(d.sys, d.uid, d.paths.loopLabels);
-  // A leftover VM is only left over when no job could be using it.
-  // While the loop downloads, its download is left alone.
+  // A loop that is exiting or waiting for its restart has no VM in use.
+  const running = await loopRunning(d.sys, d.uid);
   const downloading = running && [d.paths.pull, d.paths.pullLinux].some((f) => readPull(f)?.state === "downloading");
   const plan = [...(downloading ? [] : await removeOldImages(loop, true)), ...(leftovers && !running ? [`${leftovers} leftover VM${leftovers > 1 ? "s" : ""}.`] : [])];
   if (plan.length && (o.dryRun || !o.yes)) {
@@ -312,7 +287,6 @@ export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean
   return 0;
 }
 
-// The lines from since on, in plain sentences. Only the loop's own lines: no job output reaches the log.
 export function plainLogEntries(lines: string[], since: number): { at: number; text: string }[] {
   const out: { at: number; text: string }[] = [];
   for (const raw of lines) {
@@ -322,7 +296,6 @@ export function plainLogEntries(lines: string[], since: number): { at: number; t
     if (!Number.isFinite(t) || t < since) continue;
     const msg = noControl(m[2]!);
     const job = /^job (\S+) (\S+)$/.exec(msg);
-    // A VM that gave way to the other kind ran nothing: one every few minutes would bury the day.
     if (job?.[2] === "gave-way") continue;
     let s = msg;
     if (job) s = { done: "A job ran and finished.", ceiling: "A job ran past its time limit and was stopped.", update: "A new taskbox install was picked up between jobs.", "no-guest": "A VM didn't start, so it was deleted and tried again.", failed: "A job couldn't start, so its VM was deleted.", "softnet-root": "Softnet ran as root, so the loop stopped." }[job[2]!] ?? `A job ended: ${job[2]}.`;
@@ -337,8 +310,7 @@ export function plainLogEntries(lines: string[], since: number): { at: number; t
   return out;
 }
 
-// log --json: only the kinds of line below, each as taskbox's own fixed sentence. A line the loop
-// wrote with a user's name, an error's text or a path in it never reaches a controller.
+// Only fixed sentences, so a line with a user's name, an error's text or a path never reaches a controller.
 const JOB_SENTENCES: Record<string, string> = { done: "A job ran and finished.", ceiling: "A job ran past its time limit and was stopped.", update: "A new taskbox install was picked up between jobs.", "no-guest": "A VM didn't start, so it was deleted and tried again.", failed: "A job couldn't start, so its VM was deleted.", "softnet-root": "Softnet ran as root, so the loop stopped." };
 const FIXED: [RegExp, string][] = [
   [/^pulling /, "Started downloading the image."],
@@ -363,19 +335,16 @@ export function jsonLogEntries(lines: string[], since: number): { at: number; te
 }
 
 const plainLines = (es: { at: number; text: string }[]) => es.map((e) => `${new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}  ${e.text}`);
-// The last day before now, in plain sentences.
 export const plainLog = (lines: string[], now: number): string[] => plainLines(plainLogEntries(lines, now - 24 * 3600_000));
 
-// What taskbox logs reads: which daemon, the times, how many lines, the words, and -f's watch.
 export interface LogRead {
-  from?: string; // loop (the default) or guard; the rest keep no file
+  from?: string;
   since?: number;
   until?: number;
   tail?: number;
   grep?: string;
   follow?: { stopped(): boolean; stream?(lines: string[], result: Record<string, unknown>): void };
 }
-export const LOG_FROM = ["loop", "guard", "capture", "keys", "install"] as const;
 
 export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<number> {
   const file = !o.from || o.from === "loop" ? d.paths.log : o.from === "guard" ? d.paths.guardLog : undefined;
@@ -385,7 +354,6 @@ export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<nu
   }
   const now = d.sys.now();
   const since = o.since ?? now - 24 * 3600_000;
-  // The log before its last move, then the log, so the last day reads whole across a move.
   const read = (from: number) => {
     const lines = `${readStateTail(`${file}.1`)}\n${readStateTail(file)}`.split("\n");
     const keep = (e: { at: number; text: string }) => e.at >= from && (o.until === undefined || e.at <= o.until) && (!o.grep || e.text.toLowerCase().includes(o.grep.toLowerCase()));
@@ -400,7 +368,6 @@ export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<nu
   }
   if (!first.plain.length) d.say(o.since === undefined && !o.grep ? "No log yet for the last day." : "No log lines match.");
   for (const l of plainLines(first.plain)) d.say(l);
-  // -f: each new line as it comes, until Ctrl-C.
   if (o.follow) {
     let last = Math.max(since - 1, ...first.plain.map((e) => e.at));
     while (!o.follow.stopped()) {
@@ -420,10 +387,8 @@ export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<nu
   return 0;
 }
 
-// Back to the previous install, which every install keeps behind the /opt/taskbox.prev link.
-// Why the kept install can't be gone back to, or undefined. /opt and the kept folder must be
-// root's alone, its files exactly as recorded, made by an install that has undo, and with no pin
-// older than the current install's floor (a pin retired for a flaw never comes back).
+// /opt and the kept folder must be root's alone and its files as recorded. A pin older than the
+// floor was retired for a flaw and never comes back.
 export function undoProblem(p: Paths, rootUid = 0, floorFrom = p.app): string | undefined {
   const optDir = dirname(p.opt);
   const o = lstatSync(optDir);
@@ -439,8 +404,6 @@ export function undoProblem(p: Paths, rootUid = 0, floorFrom = p.app): string | 
   if ((rec.format ?? 1) < 2) return "the kept install was made by an installer from before undo, so it may lack undo and read state from the old place";
   const tree = treeProblem(prev, rec.files ?? {}, rootUid);
   if (tree) return `the kept install has ${tree}`;
-  // A release with no versions.json (a v3 tree may have its own layout) sets no floor; one that can't be
-  // read still refuses.
   const floorFile = join(floorFrom, "versions.json");
   const floor = (existsSync(floorFile) ? (readJson<Record<string, unknown>>(floorFile)["$undoFloor"] ?? {}) : {}) as Record<string, string>;
   const kept = readJson<Record<string, { version?: string }>>(join(prev, "app", "versions.json"));
@@ -460,12 +423,8 @@ function olderThan(a: string, b: string): boolean {
   return false;
 }
 
-// The label a root service runs under now: taskbox's own, or an earlier install's.
-async function loadedLabel(d: OpsDeps, now: string, then?: string): Promise<string | undefined> {
-  for (const label of [now, ...(then ? [then] : [])]) {
-    if ((await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0) return label;
-  }
-  return undefined;
+async function loadedLabel(d: OpsDeps, label: string): Promise<string | undefined> {
+  return (await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0 ? label : undefined;
 }
 
 const fileHash = (path: string) => {
@@ -476,17 +435,10 @@ const fileHash = (path: string) => {
   }
 };
 
-// After undo moves the link: the guard restarts on the code now in place, and tailscaled when the two
-// installs' tailscaled differ. A restart of tailscaled drops sessions over Tailscale for a few seconds.
-// When the install now in place has another tailscaled plist (one names tailscaled's log, the one
-// before sends its output nowhere), that plist is written and tailscaled loaded again from it, so the
-// Tailscale row of taskbox check reads it as taskbox's. A plist that names the log gets the log first.
-// The bootout and the bootstrap run in a one-shot LaunchDaemon of launchd's own (reloadPlist), never
-// in this process: an undo typed over Tailscale SSH ends with the bootout, and must not leave
-// tailscaled unloaded. launchctl submit can't do it: on macOS 27.2 it exits 134 and the job never runs
-// (tried in a Tart test Mac).
+// The bootout and bootstrap run in a one-shot LaunchDaemon, never in this process: an undo over Tailscale SSH
+// ends with the bootout and must not leave tailscaled unloaded. launchctl submit exits 134 on macOS 27.2 and
+// the job never runs.
 export async function restartServices(d: OpsDeps, now: string, was: string, chown: (path: string, uid: number, gid: number) => void = lchownSync): Promise<string | undefined> {
-  const old = d.paths.previousLabelPrefix ? previousLabels(d.paths.previousLabelPrefix) : undefined;
   const missed: string[] = [];
   const said: string[] = [];
   const restart = async (label: string | undefined, what: string) => {
@@ -494,10 +446,8 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
     const r = await d.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${label}`], { timeoutMs: LAUNCHCTL_MS });
     if (r.code !== 0) missed.push(what);
   };
-  await restart(await loadedLabel(d, GUARD_LABEL, old?.guard), "the guard");
-  const label = await loadedLabel(d, TAILSCALED_LABEL, old?.tailscaled);
-  // Loaded again from the kept install's plist, such as one whose --socket is still the old name, so
-  // the kept code reaches tailscaled where it looks.
+  await restart(await loadedLabel(d, GUARD_LABEL), "the guard");
+  const label = await loadedLabel(d, TAILSCALED_LABEL);
   let movedSocket = false;
   const want = readText(join(now, "app/launchd", `${TAILSCALED_LABEL}.plist`));
   if (label === TAILSCALED_LABEL && want !== undefined && want !== readText(d.paths.tailscaledPlist)) {
@@ -510,7 +460,6 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
     }
     try {
       writeFileSync(d.paths.tailscaledPlist, want, { mode: 0o644 });
-      // One left from an undo before is booted out and replaced (core/child.ts).
       const loaded = await reloadThroughLaunchd(
         { sys: d.sys, chown, timeoutMs: LAUNCHCTL_MS, rootUid: d.rootUid ?? 0 },
         { job: RELOAD_JOB, target: TAILSCALED_LABEL, plist: d.paths.tailscaledPlist, token: reloadToken(d.paths), self: reloadPlistPath(d.paths), waitS: BOOTOUT_WAIT_S },
@@ -529,21 +478,10 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
   return said.length ? said.join(" ") : undefined;
 }
 
-// The one-shot LaunchDaemon that loads tailscaled again for undo: RunAtLoad, no KeepAlive, root's,
-// in /Library/LaunchDaemons. Its script runs its steps only while the token undo wrote is there, and
-// removes the token first. A load with no token, such as at the next boot, only loads tailscaled if it
-// isn't, then removes itself. Between the bootout and the
-// bootstrap it waits for tailscaled to go, as gone() does, since launchd refuses a bootstrap while the
-// job is still listed. It ends by deleting its own plist and booting itself out. remove and the next
-// install delete one left behind.
+// Its steps run only while undo's token is there, so a load at the next boot only loads tailscaled if it isn't.
+// launchd refuses a bootstrap while the job is still listed, so it waits for tailscaled to go.
 export function reloadToken(p: Pick<Paths, "tailscaleSocket">): string {
   return join(dirname(p.tailscaleSocket), "taskbox-tailscaled-reload");
-}
-export function reloadScript(label: string, plist: string, token: string, self: string): string {
-  return oneShotScript({ job: RELOAD_JOB, target: label, plist, token, self, waitS: BOOTOUT_WAIT_S });
-}
-export function reloadPlist(script: string): string {
-  return oneShotPlist(RELOAD_JOB, script);
 }
 
 function readText(path: string): string | undefined {
@@ -554,9 +492,7 @@ function readText(path: string): string | undefined {
   }
 }
 
-// o.yes: asked already, as the rollback watcher has (hop.ts). o.keep: the launchd daemons to leave.
-// o.locked: the caller holds the update lock. o.floorFrom: the app folder whose $undoFloor applies,
-// for the watcher, which goes back to the install it left whatever a newer release says.
+// The watcher goes back to the install it left, whatever a newer release says.
 export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; locked?: boolean; floorFrom?: string; selfOp?: string } = {}): Promise<number> {
   if (!o.locked) {
     return withUpdateLock(
@@ -583,20 +519,19 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
   }
   if (problem) {
     d.say(`Can't go back: ${problem}.`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", "Nothing to do: agents fix it.")) d.say(l);
+    for (const l of footer(await stateNow(d), "Nothing changed.", "The box keeps running the install it runs now. To install another release, type taskbox update as your admin user.")) d.say(l);
     return 1;
   }
   const prev = readJson<Installed>(join(before, "installed.json"));
-  const current = linkTarget(d.paths.opt)!; // undoProblem checked it
+  const current = linkTarget(d.paths.opt)!;
   d.say(`This goes back to #${prev.pr} ${noControl(prev.title)} (${prev.commit.slice(0, 7)}), from ${installedLine(d.paths)}.`);
-  // A release from before box.json reads the job source from its own taskbox.json only.
   const boxSource = readBoxFile(d.paths.boxSettings, d.rootUid ?? 0).settings?.sources;
   if (boxSource && !existsSync(join(before, "app/src/boxsettings.ts"))) d.say("  That release doesn't read this box's own settings, so its job source is the one in its own taskbox.json. The box's own comes back with the next update.");
   if (!o.yes && (await d.ask("Type yes to go back: ")).trim().toLowerCase() !== "yes") {
     for (const l of footer(await stateNow(d), "Nothing changed.", NOTHING)) d.say(l);
     return 1;
   }
-  // The kept Softnet gets its setuid bit back first, checked, so a failure changes nothing.
+  // Checked first, so a failure changes nothing.
   try {
     const run = async (cmd: string, args: string[]) => {
       const r = await d.sys.run(cmd, args);
@@ -607,7 +542,7 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     if (opened.code !== 0) throw new Error(`chmod failed on ${before}: ${opened.stderr.trim().slice(0, 80)}`);
   } catch (e) {
     d.say(`Can't go back: ${noControl((e as Error).message).slice(0, 200)}`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", "Nothing to do: agents fix it.")) d.say(l);
+    for (const l of footer(await stateNow(d), "Nothing changed.", BUG)) d.say(l);
     return 1;
   }
   // Every op job first: its child runs this release's code, which the swap takes away (core/child.ts).
@@ -617,37 +552,24 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     if (ended.cancelled.length) d.say(`  Stopped ${ended.cancelled.length} operation${ended.cancelled.length === 1 ? "" : "s"} that ${ended.cancelled.length === 1 ? "was" : "were"} running.`);
     for (const m of ended.missed) d.say(`  ${noControl(m).slice(0, 160)}`);
   }
-  // One rename moves /opt/taskbox to the kept install. Then the kept link moves to the newer one,
-  // so undo can be undone. Stopping between the two leaves both links on the same install, which
-  // runs.
+  // Stopping between the two renames leaves both links on the same install, which runs.
   try {
     relink(d.paths.opt, basename(before));
   } catch (e) {
     await keepInert(d.sys, before).catch(() => {});
     d.say(`Can't go back: ${noControl((e as Error).message).slice(0, 200)}`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", AGENTS_FIX)) d.say(l);
+    for (const l of footer(await stateNow(d), "Nothing changed.", BUG)) d.say(l);
     return 1;
   }
-  // Undo has happened by here: what follows is reported, never thrown.
   let did = `Back to #${prev.pr} ${noControl(prev.title)}. The loop moves to it once the current job or download ends.`;
-  // v2.6.1: daemons of a later release, which this install doesn't know,
-  // are booted out and their plists removed, so they don't run against an install that can't answer them.
+  // A later release's daemons go, so they don't run against an install that can't answer them.
   const notEnded: string[] = [];
-  // The install gone back to keeps the daemons it ships itself (guardwatch, from v3 on).
   const ships = laterDaemons(readStateJson<Installed>(d.paths.installed)?.tag);
   const gone = await bootOutUnknown(d.sys, d.paths, o.keep ?? [...KNOWN_DAEMONS, ...ships], d.serviceUid, notEnded, o.selfOp).catch(() => [] as string[]);
   for (const m of notEnded) d.say(`  An op job couldn't be ended: ${noControl(m).slice(0, 120)}.`);
   if (gone.length) did += ` Stopped ${gone.join(", ")}, which this install doesn't run.`;
-  // netwatch gone: so are the captures it started, which launchd would keep running.
-  if (gone.includes(NETWATCH_LABEL)) await stopBridges(d.sys, d.paths).catch(() => {});
-  // Back across the label move: the kept code knows only the old labels (install.ts, labelsBack).
-  const back = d.paths.previousLabelPrefix ? await labelsBack({ ...d, sys: d.sys }, d.paths.previousLabelPrefix).catch((e: Error) => `The services' names weren't put back: ${noControl(e.message).slice(0, 80)}. Type taskbox update.`) : undefined;
-  if (back) did += ` ${back}`;
-  // Otherwise the root services keep their names but still run the code they started with, until a
-  // restart: the guard is restarted under its current name, and tailscaled too when its binary differs.
-  else {
-    // v2.6.1: a later release may have written its own guard and loop plists. The kept install's go
-    // back first: the guard's is loaded again, and the loop's applies at its next load.
+  // Root services run the code they started with until a restart.
+  {
     const put = await restorePlists(d, before);
     if (put) did += ` ${put}`;
     const r = await restartServices(d, before, current);
@@ -674,17 +596,14 @@ function lstatExists(p: string): boolean {
   }
 }
 
-// Runs a command as the service account, from root. Returns why it failed, or undefined.
 async function runAsService(sys: Sys, serviceUid: number | undefined, cmd: string[]): Promise<string | undefined> {
   if (serviceUid === undefined) return "there is no service account";
   const r = await sys.run("/usr/bin/sudo", ["-n", "-u", `#${serviceUid}`, "--", ...cmd]);
   return r.code === 0 ? undefined : noControl(r.stderr).trim().slice(0, 80) || `exit ${r.code}`;
 }
 
-// Uninstall: everything taskbox put on the box, then the two steps only a browser can do.
-// Whether this process came in over SSH: an ancestor is sshd or a tailscaled (Tailscale SSH). The
-// environment can't tell once sudo has cleared it, so the process tree is read, at most 40 levels.
-// A tree that can't be read counts as over SSH, so remove fails closed.
+// sudo clears the environment, so the process tree is read. A tree that can't be read counts as over SSH,
+// so remove fails closed.
 export async function cameOverSsh(sys: Sys, pid: number = process.pid): Promise<boolean> {
   let at = pid;
   for (let i = 0; i < 40 && at > 1; i++) {
@@ -698,10 +617,8 @@ export async function cameOverSsh(sys: Sys, pid: number = process.pid): Promise<
   return false;
 }
 
-// Why this process isn't an admin at the box's own screen, or undefined when it is. Over SSH, mosh
-// or Tailscale SSH by the environment or an ancestor; then its terminal must be a local one: the
-// console or a Terminal window, as `who` lists it with no remote host (tmux, screen and remote
-// sessions aren't), and the one logged in at the screen must be the admin who ran sudo.
+// Its terminal must be local (the console or a Terminal window `who` lists with no remote host; tmux and
+// screen aren't), and the one logged in at the screen must be the admin who ran sudo.
 export async function atBoxScreen(sys: Sys, env: Record<string, string | undefined>, pid: number = process.pid): Promise<string | undefined> {
   if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return "it came over SSH";
   if (await cameOverSsh(sys, pid)) return "it came over SSH, mosh or Tailscale SSH";
@@ -716,24 +633,14 @@ export async function atBoxScreen(sys: Sys, env: Record<string, string | undefin
   return undefined;
 }
 
-// taskbox's tailscaled (v2.2.2): before v2.2.2 remove left it running, with its LaunchDaemon, state
-// and socket. The box signs out of the tailnet, so its machine goes from the tailnet's list, then the
-// service stops, then its files go. Each call has a ceiling; together under a minute.
 async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Promise<{ stuck: boolean }> {
   const p = d.paths;
-  // Under either name: a box whose services haven't moved to taskbox's own labels yet runs it under
-  // the earlier install's (previousLabelPrefix).
-  const oldLabel = p.previousLabelPrefix ? previousLabels(p.previousLabelPrefix).tailscaled : undefined;
-  const labels = [TAILSCALED_LABEL, ...(oldLabel ? [oldLabel] : [])];
-  const plists = [p.tailscaledPlist, ...(oldLabel ? [join(dirname(p.tailscaledPlist), `${oldLabel}.plist`)] : [])];
-  if (!plists.some(lstatExists) && !lstatExists(p.tailscaleState) && !lstatExists(p.tailscaleSocketDir) && !lstatExists(p.oldTailscaleSocket)) return { stuck: false };
+  if (!lstatExists(p.tailscaledPlist) && !lstatExists(p.tailscaleState) && !lstatExists(p.tailscaleSocketDir) && !lstatExists(p.oldTailscaleSocket)) return { stuck: false };
   const isLoaded = async (label: string) => (await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: 5_000 }).catch(() => ({ code: -1 }))).code === 0;
-  const loaded = async () => (await Promise.all(labels.map(isLoaded))).some(Boolean);
+  const loaded = () => isLoaded(TAILSCALED_LABEL);
   const ts = (args: string[], timeoutMs: number) => d.sys.run(p.tailscale, [`--socket=${p.tailscaleSocket}`, ...args], { timeoutMs }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   d.say("Signing the box out of your tailnet and stopping taskbox's Tailscale. This takes up to a minute.");
-  // The machine's name, so a sign-out that fails can say which machine to remove by hand.
   let name = "";
-  // Signed in only when Tailscale says Running. A box that never signed in has nothing to sign out of.
   let state = "";
   const running = await loaded();
   if (running && existsSync(p.tailscale)) {
@@ -745,13 +652,10 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   }
   const never = state === "NeedsLogin" || state === "NoState";
   const out = running && existsSync(p.tailscale) && !never ? await ts(["logout"], 20_000) : { code: -1 };
-  // Said only for a box that was on the tailnet. A sign-out from a state short of Running, such as
-  // waiting for approval, has nothing to report; a box never signed in has nothing to sign out of.
   if (out.code === 0) {
     if (state === "Running") done.push("signed the box out of your tailnet");
   } else if (!never) missed.push(`signing out of your tailnet: remove ${name ? `${name} ` : "this box "}in Tailscale's admin console, under Machines`);
-  for (const label of labels) await d.sys.run("/bin/launchctl", ["bootout", `system/${label}`], { timeoutMs: 10_000 }).catch(() => undefined);
-  // bootout answers at once, but tailscaled takes a few seconds to exit.
+  await d.sys.run("/bin/launchctl", ["bootout", `system/${TAILSCALED_LABEL}`], { timeoutMs: 10_000 }).catch(() => undefined);
   let gone = false;
   for (let i = 0; i < TAILSCALED_STOP_TRIES; i++) {
     if (!(await loaded())) {
@@ -767,7 +671,6 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   done.push("stopped taskbox's Tailscale");
   for (const [path, what] of [
     [p.tailscaledPlist, "Tailscale's LaunchDaemon"],
-    ...(oldLabel ? ([[plists[1]!, "Tailscale's LaunchDaemon under its old name"]] as const) : []),
     [p.tailscaleState, "Tailscale's state"],
     [p.tailscaleSocketDir, "Tailscale's socket"],
     [p.oldTailscaleSocket, "Tailscale's socket under its old name"],
@@ -784,21 +687,14 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   return { stuck: false };
 }
 
-// How long remove waits for tailscaled to exit, in 1 s tries.
 export const TAILSCALED_STOP_TRIES = 20;
 
-// remove as an op, in phases, recorded in root's ops folder like every op. It can't be cancelled once
-// past confirm: from services on, a half-removed box only goes forward. It never detaches: it boots
-// out every op's job, which would end its own.
-const REMOVE_OP = () => opType("remove"); // src/optypes/remove.ts
+// Never detached: it boots out every op's job. Past confirm, a half-removed box only goes forward.
+const REMOVE_OP = () => opType("remove");
 const REMOVE_PHASE: Record<string, string> = { services: "Stopping taskbox's services.", images: "The downloaded images.", tailscale: "Taking the box off the tailnet.", files: "Removing taskbox's files.", accounts: "The accounts taskbox made." };
 
-// What remove needs to end its own op when it is stopped: the signals it hears, and a way to exit.
-// Tests pass their own; the command passes the process.
 export type Stoppable = { on(sig: "SIGINT" | "SIGTERM", f: () => void): void; off(sig: "SIGINT" | "SIGTERM", f: () => void): void; exit(code: number): void; pid: number };
 
-// A remove left running by a process that is gone, or by an earlier boot: it stopped part way, so it
-// ends as failed and a new remove starts.
 async function staleRemoves(f: OpFolder, sys: Sys, alive: (pid: number) => boolean): Promise<void> {
   const boot = await bootId(sys).catch(() => undefined);
   for (const op of listOps(f).ops) {
@@ -814,7 +710,6 @@ async function staleRemoves(f: OpFolder, sys: Sys, alive: (pid: number) => boole
 
 type RemoveOpts = { serviceUid?: number; overSsh?: boolean; people?: readonly string[]; chown?: (path: string, uid: number, gid: number) => void; keepImages?: boolean; boxName?: string; proc?: Stoppable; alive?: (pid: number) => boolean };
 
-// Under the update lock, so an update, a rollback or another remove never runs beside it.
 export async function remove(d: OpsDeps, o: RemoveOpts): Promise<number> {
   if (o.overSsh) return removeLocked(d, o);
   return withUpdateLock(
@@ -829,13 +724,11 @@ export async function remove(d: OpsDeps, o: RemoveOpts): Promise<number> {
 }
 
 async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
-  // Removing taskbox's Tailscale ends a session that came in over it, and remove with it, half done
-  // and with no way back in.
+  // Removing taskbox's Tailscale ends a session that came in over it, with remove half done and no way back in.
   if (o.overSsh) {
     for (const l of ["taskbox remove runs at the box only: it takes the box off your tailnet, which would end this session halfway.", "", "Now: unchanged.", "Did: Nothing changed.", "Next: At the box, log in as your admin user and type taskbox remove."]) d.say(l);
     return 1;
   }
-  // The op record, before anything changes: another box-wide op running refuses it.
   const opsDir: OpFolder = { dir: rootStateOf(d.paths).ops, owner: d.rootUid ?? 0, ...(o.chown ? { chown: o.chown } : {}) };
   const events = eventLog("guard", { dir: rootStateOf(d.paths).events, owner: d.rootUid ?? 0 }, d.sys);
   const proc = o.proc;
@@ -845,7 +738,6 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     for (const l of [begun.kind === "busy" ? begun.why : `A remove (${begun.op.id}) is running already. taskbox op show ${begun.op.id} -w follows it.`, "", "Now: unchanged.", "Did: Nothing changed.", "Next: Wait for it to end, then type taskbox remove again."]) d.say(l);
     return 1;
   }
-  // Its process and boot, so a later remove can tell one that stopped part way.
   let op: Op = { ...begun.op, pid: proc?.pid ?? process.pid, ...((await bootId(d.sys).catch(() => undefined)) ? { boot: await bootId(d.sys) } : {}) };
   try {
     mkdirSync(opsDir.dir, { recursive: true, mode: 0o755 });
@@ -863,8 +755,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     save(toPhase(op, name));
     d.say(REMOVE_PHASE[name] ?? name);
   };
-  // Stopped by Ctrl-C, a signal or a throw: the op ends, so a later remove never waits on it. Before
-  // anything changed it ends cancelled; after, failed, and a new remove carries on from what is left.
+  // Before anything changed it ends cancelled; after, failed, and a new remove carries on from what is left.
   const stopEnd = (why: string) => {
     if (op.state === "running") save(end(op, op.phase === "confirm" ? "cancelled" : "failed", d.sys.now(), { why }));
   };
@@ -876,8 +767,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   proc?.on("SIGTERM", onSig);
   try {
   d.say(`This removes taskbox from this box: the loop, the guard that keeps Screen Sharing to Tailscale, taskbox's Tailscale, /opt/taskbox and its kept copy, the App key, and each project's state. Jobs stop running here. The box leaves your tailnet, so Tailscale SSH and Screen Sharing over Tailscale stop: run this at the box. A Tailscale app of your own is untouched. Turn Screen Sharing off first, and log ${d.paths.service} out, so remove can offer to delete the accounts taskbox made.`);
-  // The box's own name, typed by a person at the box's terminal: a remove meant for another box stops
-  // here, and no flag stands in for it. Every account and home deleted below asks its own yes too.
+  // No flag stands in for the box's own name typed at its terminal.
   const word = o.boxName ?? "yes";
   {
     const typed = (await d.ask(o.boxName ? `Type this box's name, ${o.boxName}, to remove it: ` : "Type yes to remove it: ")).trim();
@@ -891,37 +781,28 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   phase("services");
   const done: string[] = [];
   const missed: string[] = [];
-  // An App taskbox connect made and didn't finish, read before its record goes: GitHub keeps it, so
-  // the owner hears where it is.
   const pending = readStateJson<{ slug?: unknown }>(join(dirname(d.paths.boxSettings), "connect-pending.json"));
   const unfinished = typeof pending?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(pending.slug) ? ` taskbox connect github made the App ${pending.slug} and didn't finish: delete it on GitHub, org Settings, Developer settings, GitHub Apps, ${pending.slug}, Advanced.` : "";
-  // An earlier install's names too, on a box whose loop hasn't moved to the new one yet.
-  const old = d.paths.previousLabelPrefix ? previousLabels(d.paths.previousLabelPrefix) : undefined;
   if (o.serviceUid !== undefined) {
-    for (const label of d.paths.loopLabels) await d.sys.run("/bin/launchctl", ["bootout", `gui/${o.serviceUid}/${label}`], { timeoutMs: LAUNCHCTL_MS });
+    await d.sys.run("/bin/launchctl", ["bootout", `gui/${o.serviceUid}/${AGENT_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
     done.push("stopped the loop");
   }
-  // Each runner is a JIT runner the loop deletes after its job. With the loop stopped, any left is
-  // offline and takes no job. Remove never reads ci's key as root, nor touches another box's runners.
+  // Remove never reads ci's key as root. With the loop stopped, any JIT runner left is offline and takes no job.
   done.push("left this box's runners for GitHub to drop within a day");
-  // guardwatch first, so it never restarts the guard on its way out; then the guard, and its pf
-  // rules. With them gone, Screen Sharing reaches every network again.
+  // guardwatch first, so it never restarts the guard. With the pf rules gone, Screen Sharing reaches every network again.
   const watchPlist = watchPaths(d.paths).plist;
   if (existsSync(watchPlist)) {
     await d.sys.run("/bin/launchctl", ["bootout", `system/${GUARDWATCH_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
     rmSync(watchPlist, { force: true });
     done.push("removed guardwatch, which restarted a stuck guard");
   }
-  // Network capture: netwatch, then each bridge's capture and parser it started.
-  if (await removeNetwatch(d.sys, d.paths).catch(() => false)) done.push("removed network capture");
-  for (const label of [GUARD_LABEL, ...(old ? [old.guard] : [])]) await d.sys.run("/bin/launchctl", ["bootout", `system/${label}`], { timeoutMs: LAUNCHCTL_MS });
-  // Every running op's job, booted out by its label, which ends its child and what that started:
-  // launchd owns them, so no pid is signalled. A job that can't be booted out is said.
+  for (const what of await tidyRetired(d).catch(() => [] as string[])) done.push(`removed ${what}`);
+  await d.sys.run("/bin/launchctl", ["bootout", `system/${GUARD_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
+  // launchd owns them, so no pid is signalled.
   const notStopped: string[] = [];
   const stopped = await stopChildren({ sys: d.sys, ops: { dir: rootStateOf(d.paths).ops, owner: d.rootUid ?? 0 }, events: eventLog("guard", { dir: rootStateOf(d.paths).events, owner: d.rootUid ?? 0 }, d.sys), log: (l) => notStopped.push(l) }, "taskbox is being removed").catch(() => []);
   if (stopped.length) done.push(`stopped ${stopped.length} operation${stopped.length === 1 ? "" : "s"} that ${stopped.length === 1 ? "was" : "were"} running`);
   if (notStopped.length) missed.push(`${notStopped.length} operation${notStopped.length === 1 ? "'s job" : "s' jobs"}, which launchd couldn't end`);
-  // A reload LaunchDaemon an undo left, so it can't load tailscaled again after remove.
   if (await dropReloadJob(d.sys, d.paths)) done.push("removed undo's LaunchDaemon that loads tailscaled again");
   const flushed = await d.sys.run(PFCTL, ["-a", ANCHOR, "-F", "rules"]);
   if (flushed.code === 0) done.push("removed the guard's pf rules");
@@ -937,14 +818,12 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
       else done.push(`deleted the images, about ${(kb / 1024 / 1024).toFixed(0)} GB`);
     } else done.push("kept the images");
   }
-  // Tailscale before /opt/taskbox, whose tailscale command signs the box out. Over SSH, remove has
-  // already refused, so nothing here ends this session.
+  // Before /opt/taskbox, whose tailscale command signs the box out.
   phase("tailscale");
   const ts = await removeTailscale(d, done, missed);
   phase("files");
   const optDir = dirname(d.paths.opt);
   const installs = existsSync(optDir) ? readdirSync(optDir).filter((n) => INSTALL_NAME.test(n)).map((n) => join(optDir, n)) : [];
-  // The command link only when it's taskbox's: a link to /opt/taskbox/bin/taskbox.
   const ours = (() => {
     try {
       return lstatSync(d.paths.commandLink).isSymbolicLink() && readlinkSync(d.paths.commandLink) === join(d.paths.bin, "taskbox");
@@ -952,7 +831,6 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
       return false;
     }
   })();
-  // With Tailscale stuck, the install stays, so taskbox remove can run again after a restart.
   const keepInstall = ts.stuck;
   for (const [path, what] of [
     ...(ours && !keepInstall ? [[d.paths.commandLink, "the taskbox command"] as const] : []),
@@ -960,15 +838,8 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     [d.paths.pathsD, "the PATH entry"],
     [d.paths.agentPlist, "the loop's LaunchAgent"],
     [d.paths.guardPlist, "the guard's LaunchDaemon"],
-    ...(old
-      ? ([
-          [join(dirname(d.paths.agentPlist), `${old.loop}.plist`), "the loop's LaunchAgent under its old name"],
-          [join(dirname(d.paths.guardPlist), `${old.guard}.plist`), "the guard's LaunchDaemon under its old name"],
-        ] as const)
-      : []),
     [d.paths.guardState, "the guard's record"],
-    // tailscaled's log and what the guard kept from it (logins.ts). The log stays while tailscaled
-    // runs, since it writes there.
+    // The log stays while tailscaled runs, since it writes there.
     ...(keepInstall
       ? []
       : ([
@@ -977,21 +848,11 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
           [`${d.paths.tailscaledLog}.0.new`, "tailscaled's older log, half written"],
           [`${d.paths.tailscaledLog}.old`, "the log moved aside"],
         ] as const)),
-    [d.paths.loginsRecord, "the record of Tailscale SSH logins"],
-    [`${d.paths.loginsRecord}.new`, "the record of Tailscale SSH logins, half written"],
-    [d.paths.loginsSeen, "the counts of Tailscale SSH logins every user reads"],
-    [`${d.paths.loginsSeen}.new`, "the counts of Tailscale SSH logins, half written"],
     [reloadToken(d.paths), "undo's token to load tailscaled again"],
-    // A box installed again after a remove is a new box to a controller, so its ID goes too.
     [d.paths.installId, "the install ID"],
-    // The approver key the box trusted: a box installed again pins its key again, at its screen.
     [d.paths.approverPin, "the pinned approver key"],
-    // The guard's record of VM starts with Screen Sharing on, its mark, marker, lock and witness: a box
-    // installed again starts afresh (pfstarts.ts).
     ...pfFiles(d.paths).map((f) => [f, "the guard's record of VM starts"] as const),
-    // Both Apps' keys and root's folder for them. The Apps themselves stay on GitHub.
     [d.paths.actionsKeyDir, "the Apps' keys"],
-    // The box's own settings, and an App connect made and didn't finish.
     [d.paths.boxSettings, "the box's own settings"],
     [join(dirname(d.paths.boxSettings), "connect-pending.json"), "the job source App connect hadn't finished"],
   ] as const) {
@@ -1004,9 +865,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
       missed.push(`${what} (${noControl((e as Error).message).slice(0, 80)})`);
     }
   }
-  // The job history: the service empties its own folder as itself, since it can't remove it from root's parent.
-  // Then root removes the empty folder, if it's still a folder and not a link, and the requests
-  // folder, which rmSync removes without following a link. Then the parent root made.
+  // The service can't remove its folder from root's parent, so it empties it as itself. rmSync never follows a link.
   if (lstatExists(d.paths.shared)) {
     const r = await runAsService(d.sys, o.serviceUid, ["/usr/bin/find", d.paths.shared, "-mindepth", "1", "-delete"]);
     try {
@@ -1025,12 +884,9 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     if (r) missed.push(`the App key and the projects' state (${r})`);
     else done.push("removed the App key and the projects' state");
   }
-  // The accounts taskbox made, last: after the loop is booted out and the service's state is gone.
   phase("accounts");
   const accounts = await removeAccounts(d, o, done, missed);
   save(end(op, missed.length ? "failed" : "succeeded", d.sys.now(), { result: { done: done.length, missed: missed.length }, ...(missed.length ? { why: `${missed.length} thing${missed.length === 1 ? "" : "s"} weren't removed` } : {}) }));
-  // Root's folder for taskbox's shared state, once nothing taskbox keeps is left in it: its op
-  // records and event log go with it, this remove's among them, since nothing reads them after.
   try {
     if (!accounts.kept) for (const dir of [rootStateOf(d.paths).ops, rootStateOf(d.paths).events]) if (lstatExists(dir)) rmSync(dir, { recursive: true, force: true });
     if (lstatExists(dirname(d.paths.shared)) && !accounts.kept) rmdirSync(dirname(d.paths.shared));
@@ -1044,7 +900,6 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   // GitHub won't delete an App's only key, so the cut-off is uninstalling the App.
   if (ts.stuck) d.say("taskbox's Tailscale didn't stop, so the taskbox command was kept to finish the job: restart the Mac, then type taskbox remove again.");
   const byHand = accounts.byHand.length ? ` In System Settings, Users & Groups, delete ${accounts.byHand.join(" and ")} if you no longer need ${accounts.byHand.length === 1 ? "it" : "them"}.` : "";
-  // A record kept for an account still there: once that account is gone, the folder is the owner's to delete.
   const state = dirname(d.paths.shared);
   const folder = !accounts.kept ? "" : accounts.keptNames.length ? ` Once you delete ${accounts.keptNames.join(" and ")}, delete the folder ${state} too, in Finder (Go, Go to Folder), with your admin password.` : ` Once Screen Sharing's list is as you want it, delete the folder ${state}, in Finder (Go, Go to Folder), with your admin password.`;
   d.say(`Next: Turn Screen Sharing off in System Settings, General, Sharing, since nothing keeps it to Tailscale now.${byHand}${folder} Then, if no other box uses the App, uninstall it on GitHub: org Settings, Third-party Access, GitHub Apps, the box's App, Configure, Uninstall. GitHub also keeps the job source App, if the box had one, until you delete it: org Settings, Developer settings, GitHub Apps.${unfinished}`);
@@ -1058,21 +913,17 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   }
 }
 
-// The accounts step of remove. An account taskbox made (accounts.json, with a matching ID) is offered
-// for deletion, one question each. One it didn't make is never deleted: the agent's shell is set back
-// so no Tailscale SSH login reaches a taskbox that is gone, and the owner is told what is left.
+// One taskbox didn't make is never deleted. The agent's shell is set back, so no Tailscale SSH login reaches a taskbox that is gone.
 async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown?: (path: string, uid: number, gid: number) => void }, done: string[], missed: string[]): Promise<{ kept: boolean; keptNames: string[]; byHand: string[] }> {
   const rec = readRecord(d.paths.accountsRecord);
   const w = { chown: o.chown ?? (() => {}), rootUid: d.rootUid ?? 0 };
-  // Written after each change, so a remove stopped part way leaves a record that is true.
   const save = () => {
     try {
       writeRecord(w, d.paths.accountsRecord, rec);
     } catch {}
   };
-  // Names whose account is gone are dropped: only on "no such user", never on a lookup that failed.
+  // Only on "no such user", never on a lookup that failed.
   for (const name of Object.keys(rec.made)) if ((await lookup(d.sys, name)) === "gone") delete rec.made[name];
-  // Screen Sharing's list: only those taskbox added come off it. Anyone else stays.
   const ss = await undoScreenSharing(d.sys, rec);
   if (ss.removed.length) done.push(`took ${ss.removed.join(" and ")} off Screen Sharing's list`);
   for (const n of ss.failed) missed.push(`${n} on Screen Sharing's list`);
@@ -1081,7 +932,6 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
   const byHand: string[] = [];
   const logged = await loginSessions(d.sys).catch(() => ({ users: [] as string[], known: false }));
   for (const { name, role } of offer) {
-    // A logged-in account can't be deleted cleanly: its session holds its home.
     if (!logged.known || logged.users.includes(name)) {
       missed.push(`the account ${name} (${logged.known ? "it is logged in" : "taskbox can't tell whether it is logged in"}: log it out, then delete it in System Settings, Users & Groups)`);
       continue;
@@ -1107,10 +957,7 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
     } else missed.push(`the account ${name} (${homeless ? "dscl" : "sysadminctl"} exit ${r.code})`);
   }
   for (const l of left) missed.push(`the account ${l}, left as it is`);
-  // Each made account's own group, once its account is gone: only one the record names, with its ID.
-  // sysadminctl takes a group of the user's own name with the user; what it left goes here.
   for (const [group, g] of Object.entries(rec.groups ?? {})) {
-    // A later release's account keeps its group too.
     if (rec.made[group] || rec.unknown?.[group]) continue;
     const why = await removeGroup(d.sys, { made: {}, groups: { [group]: g } }, group);
     if (why) missed.push(`the group ${why}, left as it is`);
@@ -1119,23 +966,18 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
       save();
     }
   }
-  // The workspace account and its group, from their own record.
   const pool = await removePool(d, o, logged, done, missed);
-  // The agent account taskbox placed but didn't make, as boxes from before v2.7.0 have. Its shell is
-  // set back only while it is a standard account with taskbox's shell, and nobody's person account.
+  // Set back only while it is a standard account with taskbox's shell, and nobody's person account.
   const agent = d.paths.agent;
-  // Gone only on "no such user": a lookup that failed keeps the agent's home.
   const agentNow = agent === undefined ? "gone" : await lookup(d.sys, agent);
   if (agentNow === "unknown") missed.push(`${agent}'s home (taskbox can't tell whether ${agent} is there), left as it is`);
   let agentGone = agentNow === "gone";
-  // One taskbox placed (role placed) is never deleted: only its shell and home go back.
   if (agent !== undefined && typeof agentNow === "number" && rec.made[agent]?.role !== "agent") {
     const shell = /UserShell:\s*(\S+)/.exec((await d.sys.run("/usr/bin/dscl", [".", "-read", `/Users/${agent}`, "UserShell"], { timeoutMs: 5_000 })).stdout)?.[1];
     const person = (o.people ?? []).some((p) => p.toLowerCase() === agent.toLowerCase());
     if (shell === REMOTE_SHELL && !person && (await adminState(d.sys, agent)) === "standard") {
       const r = await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${agent}`, "UserShell", "/usr/bin/false"], { timeoutMs: 10_000 });
       if (r.code === 0) {
-        // Its home goes back to /Users/<agent>, where macOS made it, since taskbox's folder goes below.
         const h = await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${agent}`, "NFSHomeDirectory", `/Users/${agent}`], { timeoutMs: 10_000 });
         done.push(`set ${agent}'s shell back to none${h.code === 0 ? `, and its home back to /Users/${agent}` : ""}`);
         if (rec.made[agent]?.role === "placed") delete rec.made[agent];
@@ -1145,7 +987,6 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
     } else if (shell === REMOTE_SHELL) missed.push(`${agent}'s shell, still taskbox's: it isn't a standard account taskbox placed`);
     byHand.push(agent);
   }
-  // Its empty home, once no account taskbox placed still points at it.
   if (agentGone && d.paths.agentHome && lstatExists(d.paths.agentHome)) {
     try {
       rmSync(d.paths.agentHome, { recursive: true, force: true });
@@ -1154,9 +995,7 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
       missed.push(`the agent's home (${noControl((e as Error).message).slice(0, 80)})`);
     }
   }
-  // The service, when taskbox didn't make it: its account stays, the owner's to delete.
   if (!rec.made[d.paths.service] && !offer.some((x) => x.name === d.paths.service)) byHand.unshift(d.paths.service);
-  // The record stays while any account it names is still there, so a later remove still finds it.
   const kept = Object.keys(rec.made).length > 0 || Object.keys(rec.groups ?? {}).length > 0 || pool.kept.length > 0 || ss.failed.length > 0;
   try {
     if (kept) writeRecord(w, d.paths.accountsRecord, { made: rec.made, ...(rec.groups && Object.keys(rec.groups).length ? { groups: rec.groups } : {}), ...(ss.failed.length ? { screenSharing: { added: ss.failed } } : {}), ...(rec.unknown ? { unknown: rec.unknown } : {}) });
@@ -1167,11 +1006,8 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
   return { kept, keptNames: [...Object.keys(rec.made), ...pool.kept], byHand };
 }
 
-// remove's part for the workspace account (pool.json, pin.ts). Offered only when the record names
-// it: with its ID and GeneratedUID still the ones taskbox made, a standard user, nobody's person
-// account and logged out; or a record macOS has that never got its ID, from an install that stopped
-// half way. Its processes stop first, then it goes, then its lines in cron.deny and at.deny, then
-// its group. The record stays while either is left. What was kept, by name.
+// Offered only while its ID and GeneratedUID are taskbox's, a standard user, nobody's person account and logged out,
+// or for a record macOS has that never got its ID.
 async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (path: string, uid: number, gid: number) => void }, logged: { users: string[]; known: boolean }, done: string[], missed: string[]): Promise<{ kept: string[] }> {
   const w = { chown: o.chown ?? (() => {}), rootUid: d.rootUid ?? 0 };
   const read = readPoolRecord(d.paths.poolRecord, w.rootUid);
@@ -1180,7 +1016,6 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
     return { kept: [d.paths.poolRecord] };
   }
   const rec: PoolRecord = { made: { ...read.made }, groups: { ...read.groups } };
-  // With the settings unreadable, taskbox can't tell who is a person, so it deletes no account.
   if (!o.people) {
     for (const name of Object.keys(rec.made)) missed.push(`the account ${name} (taskbox.json can't be read, so no account is deleted)`);
     return { kept: [...Object.keys(rec.made), ...Object.keys(rec.groups).map((g) => `the group ${g}`)] };
@@ -1189,13 +1024,12 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
     const now = await lookup(d.sys, name);
     const uid = typeof now === "number" ? now : undefined;
     const person = (o.people ?? []).some((p) => p.toLowerCase() === name.toLowerCase());
-    // A lookup that failed keeps the account, its record and its group: never a delete on missing evidence.
+    // Never a delete on missing evidence.
     if (now === "unknown") {
       missed.push(`the account ${name} (taskbox can't tell whether it is there), left as it is`);
       continue;
     }
     if (uid === undefined) {
-      // Dropped only when dscl says there is no such record: a read that failed keeps the entry and its group.
       const state = await halfMadeState(d.sys, name);
       if (state === "none") {
         delete rec.made[name];
@@ -1249,7 +1083,6 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
       if (why) missed.push(`${name}'s line in ${f} (${why})`);
     }
   }
-  // Each account's own group, once the account taskbox made in it is gone.
   for (const group of Object.keys(rec.groups)) {
     if (rec.made[group]) continue;
     const why = await removeGroup(d.sys, rec, group);
@@ -1269,8 +1102,6 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
   return { kept };
 }
 
-// taskbox unlock: lets the service account unlock the disk after a restart, so the FileVault screen takes one password.
-// fdesetup asks for the passwords itself, at the terminal.
 export async function unlock(d: OpsDeps, c: CheckContext, tty: (argv: string[]) => number): Promise<number> {
   const now = await serviceUnlocksDisk(c);
   if (now.status !== "FAIL") {
@@ -1295,8 +1126,6 @@ export async function unlock(d: OpsDeps, c: CheckContext, tty: (argv: string[]) 
 
 export const unlockAsks = (service: string) => `macOS asks for an admin's name and password, then for ${service}'s password.`;
 
-// The kept install's own guard and loop plists, where the files in place differ from them (v2.6.1).
-// Returns a line when the guard couldn't be loaded again, else undefined.
 async function restorePlists(d: OpsDeps, kept: string): Promise<string | undefined> {
   const agent = readText(join(kept, "app/launchd", `${AGENT_LABEL}.plist`));
   if (agent !== undefined && agent !== readText(d.paths.agentPlist)) writeFileSync(d.paths.agentPlist, agent, { mode: 0o644 });
@@ -1312,25 +1141,15 @@ async function restorePlists(d: OpsDeps, kept: string): Promise<string | undefin
   return boot.code === 0 ? undefined : `The guard didn't start again (${noControl(boot.stderr).trim().slice(0, 80) || `launchctl exit ${boot.code}`}). Keep Screen Sharing off, and type taskbox check.`;
 }
 
-// The rollback watcher (hop.ts), run by launchd every minute from the install the hop left. With no
-// watch, or one v3's guard marked proved, it removes itself. Past its deadline (which v3's guard may
-// move, at most MAX_HOLD_MS after it was placed), it takes the box back with undo, if the box still
-// runs the release it watches. A go-back that fails keeps the watcher: it records why, which taskbox
-// check shows, and tries again later. Every line goes to the guard's log.
-// Whether the watch's deadline has passed. A watch v3 placed carries the monotonic clock and the boot
-// it was placed at, and is judged by the time it has used on that clock (watchUsed), so no wall clock
-// step rolls an update back early or holds it longer. With no count (a watch v2.6.1 placed, or a boot
-// or mono the box can't read now), the wall clock decides, capped at MAX_HOLD_MS from the placing,
-// so the watch always ends.
+// It takes the box back with undo past its deadline, which is at most MAX_HOLD_MS after placing. Time used is on
+// the monotonic clock, so no wall clock step rolls an update back early or holds it longer. With no count, the wall
+// clock decides, capped at MAX_HOLD_MS, so the watch always ends.
 export function decideWatch(w: RollbackWatch, at: { wall: number }, used: number | undefined): boolean {
   if (used === undefined) return at.wall >= Math.min(w.deadline, w.placedAt + MAX_HOLD_MS);
   return used >= Math.min(w.deadline - w.placedAt, MAX_HOLD_MS);
 }
 
-// The watcher's own count of the time a v3 watch has used, in one file only the watcher writes,
-// beside the watch file: { boot, anchor, used }, written each run. In the same boot it adds mono since
-// the anchor; after a restart it goes on from what was used. A count that doesn't read, or is out of
-// range, starts again from the placing. Undefined when the boot or mono can't be read.
+// { boot, anchor, used }. A count that doesn't read, or is out of range, starts again from the placing.
 export const watchClockFile = (p: Paths) => `${rollbackWatchPaths(p).file}.clock`;
 export function watchUsed(d: { paths: Paths }, w: RollbackWatch, at: { mono: number | undefined; boot: string | undefined }): number | undefined {
   if (w.placedMono === undefined || w.boot === undefined || at.mono === undefined || at.boot === undefined) return undefined;
@@ -1345,8 +1164,7 @@ export function watchUsed(d: { paths: Paths }, w: RollbackWatch, at: { mono: num
 
 export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Promise<number> {
   const state = rollbackWatchState(d.paths);
-  // A file it can't read never ends the watch: a line each hour (marked by a file of its own), and
-  // taskbox check's row. Only a proof it read, a good go-back, or no file at all ends it.
+  // A file it can't read never ends the watch. Only a proof it read, a good go-back, or no file at all ends it.
   if (state.kind === "unreadable") {
     const mark = `${rollbackWatchPaths(d.paths).file}.unreadable`;
     let last = 0;
@@ -1372,8 +1190,7 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
     d.paths,
     () => d.sys.now(),
     (h) => {
-      // Another update or undo: the next minute tries again. One held for over 30 minutes is the
-      // owner's: a line in the guard's log each hour, and taskbox check's row.
+      // Another update or undo: the next minute tries again.
       if (h.since === undefined || now - h.since < BLOCKED_AFTER_MS) return "busy" as const;
       const blocked = `process ${h.pid} has held the update lock since ${new Date(h.since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
       const fresh = readRollbackWatch(d.paths) ?? w;
@@ -1384,7 +1201,6 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
       return "busy" as const;
     },
     async () => {
-      // Read again under the lock: v3's guard may have proved it, or moved the deadline, meanwhile.
       const at = readRollbackWatch(d.paths);
       const clocks = { wall: d.sys.now(), mono: await monoNow(d.sys), boot: await bootId(d.sys) };
       if (!at || at.proved === true) return "done" as const;
@@ -1398,7 +1214,7 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
       const code = await undo({ ...d, say: (l) => said.push(l), ask: async () => "no" }, { yes: true, locked: true, floorFrom: join(at.back, "app") });
       for (const l of said) log(`rollback watcher: ${noControl(l).slice(0, 300)}`);
       if (code === 0) return "done" as const;
-      // What v3's guard wrote while undo ran is kept: a proof ends the watch, a later deadline stands.
+      // What the guard wrote while undo ran is kept: a proof ends the watch, a later deadline stands.
       const fresh = readRollbackWatch(d.paths) ?? at;
       if (fresh.proved === true) {
         log(`rollback watcher: ${tag} was proved while going back failed, so nothing was moved`);
@@ -1418,5 +1234,4 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
   return 0;
 }
 
-// How long another process may hold the update lock before the watcher calls it the owner's.
 const BLOCKED_AFTER_MS = 30 * 60_000;

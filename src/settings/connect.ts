@@ -1,10 +1,8 @@
-// The runner App this box keeps in box.json (connect github writes it), and what reads it: the App's
-// ID and slug. Absent: the product file's appId, as before v3.
 import type { Config } from "./core.ts";
 
 export interface RunnerAppSettings {
   appId: number;
-  app: string; // its slug
+  app: string;
 }
 
 export function checkRunnerApp(c: Config): void {
@@ -21,6 +19,4 @@ export function checkRunnerApp(c: Config): void {
 
 export const runnerAppId = (cfg: Pick<Config, "appId" | "runnerApp">): number => cfg.runnerApp?.appId ?? cfg.appId;
 
-// The repo the runner App reads settings from. Until the settings repo is a setting of its own, the
-// product's repo in the org, as v2 reads it.
 export const settingsRepoOf = (cfg: Pick<Config, "org" | "repo"> & { settingsRepo?: unknown }): string => (typeof cfg.settingsRepo === "string" && cfg.settingsRepo.includes("/") ? cfg.settingsRepo : `${cfg.org}/${cfg.repo}`);

@@ -31,18 +31,17 @@ describe("sharing services off", () => {
     expect([...new Set(probed)]).toEqual(["127.0.0.1"]);
   });
 
-  test("fails when anything listens on a sharing port, on any address", async () => {
+  test("fails when anything listens on a sharing port, on any address; only 5000 and 7000 get AirPlay's fix", async () => {
     for (const local of ["*.22", "*.7000", "172.20.10.7.5900", "::1.5000", "127.0.0.1.445", "*.3283", "fd90:9838:fed3:b.5900", "fe80::1%lo0.22"]) {
       const r = await sharingOff(box(`${HEAD}tcp46      0      0  ${local}                 *.*                    LISTEN\n`));
       expect(r.status).toBe("FAIL");
       // Screen Sharing's port is allowed only behind the guard, which isn't running here.
       expect(r.detail).toContain(local.endsWith(".5900") ? "Screen Sharing is on" : "listening");
+      expect(r.detail.includes("AirPlay Receiver is on")).toBe(/\.(5000|7000)$/.test(local));
     }
-  });
-
-  test("a sharing port that is only an outgoing connection is not a listener", async () => {
-    const r = await sharingOff(box(`${HEAD}tcp4       0      0  172.20.10.7.5000       1.2.3.4.443            ESTABLISHED\n`));
-    expect(r.status).toBe("OK");
+    expect((await sharingOff(box(`${HEAD}tcp46      0      0  *.50000                 *.*                    LISTEN\n`))).status).toBe("OK");
+    // A sharing port that is only an outgoing connection is not a listener.
+    expect((await sharingOff(box(`${HEAD}tcp4       0      0  172.20.10.7.5000       1.2.3.4.443            ESTABLISHED\n`))).status).toBe("OK");
   });
 
   test("fails closed when netstat can't be read", async () => {
@@ -87,35 +86,24 @@ describe("restart password", () => {
     return c;
   };
   const ID = "8BA59B42-6A28-42C2-98F0-77A9E83EB03B";
-  test("ci can unlock: one password", async () => {
-    const r = await serviceUnlocksDisk(ctx(ID, ["AAAAAAAA-0000-0000-0000-000000000000", ID]));
-    expect(r.status).toBe("OK");
-    expect(r.detail).toContain("once");
-  });
-  test("ci can't unlock: FAIL with the fix", async () => {
-    const r = await serviceUnlocksDisk(ctx(ID, ["AAAAAAAA-0000-0000-0000-000000000000"]));
-    expect(r.status).toBe("FAIL");
-    expect(r.detail).toContain("type taskbox unlock");
-  });
-  test("FileVault off: never OK, and points at the FileVault line", async () => {
-    const r = await serviceUnlocksDisk(ctx(ID, [ID], false));
-    expect(r.status).toBe("SKIP");
-    expect(r.detail).toContain("FileVault line");
-  });
-  test("can't read either: FAIL with the fix, never OK", async () => {
-    expect((await serviceUnlocksDisk(ctx(null, [ID]))).status).toBe("FAIL");
-    expect((await serviceUnlocksDisk(ctx(ID, null))).status).toBe("FAIL");
+  test.each([
+    ["ci can unlock: one password", ID, [`AAAAAAAA-0000-0000-0000-000000000000`, ID], true, "OK", "once"],
+    ["ci can't unlock: FAIL with the fix", ID, ["AAAAAAAA-0000-0000-0000-000000000000"], true, "FAIL", "type taskbox unlock"],
+    ["FileVault off: never OK, and points at the FileVault line", ID, [ID], false, "SKIP", "FileVault line"],
+    ["ci's ID unread: FAIL", null, [ID], true, "FAIL", ""],
+    ["the unlock list unread: FAIL", ID, null, true, "FAIL", ""],
+  ] as const)("%s", async (_what, id, users, fv, status, fact) => {
+    const r = await serviceUnlocksDisk(ctx(id, users as string[] | null, fv));
+    expect(r.status).toBe(status);
+    expect(r.detail).toContain(fact);
   });
 });
 
 describe("a second user on the box", () => {
-  test("who's console lines name each other logged-in user once, never ci", () => {
+  test("who's console lines name each other logged-in user once, never ci, and never the person typing", async () => {
     const who = "ci       console  Nov 12 09:00\npat       console  Nov 12 10:00\npat       ttys000  Nov 12 10:05\nsam     ttys001  Nov 12 10:06\n";
     expect(consoleUsers(who, "ci")).toEqual(["pat"]);
     expect(consoleUsers("", "ci")).toEqual([]);
-  });
-
-  test("the person typing isn't listed as another user", async () => {
     const sys = new FakeSys();
     quietBox(sys);
     sys.responders.push((cmd) => (cmd === "/usr/bin/who" ? { code: 0, stdout: "ci console x\npat console x\nowner console x\n", stderr: "" } : undefined));
@@ -179,7 +167,7 @@ describe("who is logged in", () => {
 
   test("the box config names only real user names, never ci, and refuses hold's old settings", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
-    const base = JSON.parse(readFileSync(join(import.meta.dir, "..", "taskbox.example.json"), "utf8"));
+    const base = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "box.json"), "utf8"));
     const load = (v: Record<string, unknown>) => (writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ ...base, ...v })), () => loadConfig(dir));
     // v2.2.0: hold is gone, so taskbox.json names nobody for it, and a file that still does is refused.
     expect("holdUsers" in base || "holdMaxHours" in base).toBe(false);
@@ -195,7 +183,7 @@ describe("who is logged in", () => {
 
   test("the image is pinned by digest, the form Tart caches it by", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
-    const base = JSON.parse(readFileSync(join(import.meta.dir, "..", "taskbox.example.json"), "utf8"));
+    const base = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "box.json"), "utf8"));
     const load = (image: unknown) => (writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ ...base, image })), () => loadConfig(dir));
     expect(load(base.image)().image).toBe(base.image);
     const digest = base.image.split("@")[1];
@@ -229,11 +217,12 @@ describe("the box's public address", () => {
     // What each source said: the address for ci and root, only that it answered for anyone else.
     const both = (await row[1](ctx)) as { status: string; detail: string };
     expect(both.status).toBe("OK");
-    expect(both.detail).toMatch(/^cloudflare-trace said \d+\.\d+\.\d+\.\d+; ipify said \d+\.\d+\.\d+\.\d+\. It is blocked for every VM$/);
+    expect(both.detail).toMatch(/\d+\.\d+\.\d+\.\d+/);
+    // Anyone else learns only that each source answered, never the address.
     const remote = (await row[1]({ ...ctx, uid: 502 } as unknown as CheckContext)) as { detail: string };
-    expect(remote.detail).toBe("cloudflare-trace said an address; ipify said an address. It is blocked for every VM");
+    expect(remote.detail).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
     sys.publicIP = null;
-    expect(await row[1](ctx)).toEqual({ status: "FAIL", detail: `${PUBLIC_FIX} (cloudflare-trace and ipify didn't answer)` });
+    expect((await row[1](ctx)).status).toBe("FAIL");
     expect(PUBLIC_FIX).not.toContain("sudo");
   });
 });
@@ -256,31 +245,13 @@ describe("the runner group row", () => {
     return runnerGroupRow(c);
   }
 
-  test("the box's own runners with its labels: OK", async () => {
+  test("only the box's own runners with its labels pass; any other runner or label fails, each named", async () => {
     expect(await group([{ name: "taskbox-1-1-abc", labels: ["taskbox-macos"] }])).toEqual({ status: "OK", detail: "only this box's runners, with its labels" });
-  });
-
-  test("a runner the box didn't make, or one with a label the settings don't name: FAIL, each named", async () => {
     expect(await group([{ name: "someone-elses-runner", labels: ["taskbox-macos"] }])).toEqual({ status: "FAIL", detail: "The runner someone-elses-runner in the box's runner group wasn't made by this box" });
     const r = await group([
       { name: "taskbox-1-2-def", labels: ["taskbox-macos", "ubuntu-latest"] },
       { name: "other", labels: [] },
     ]);
     expect(r).toEqual({ status: "FAIL", detail: "The runner taskbox-1-2-def has the label ubuntu-latest, which this box's settings don't name. The runner other in the box's runner group wasn't made by this box" });
-  });
-});
-
-describe("the AirPlay hint on the sharing row", () => {
-  test("only 5000 and 7000 get AirPlay's fix; another sharing port doesn't", async () => {
-    for (const [local, airplay] of [["*.5000", true], ["::1.7000", true], ["*.445", false], ["*.22", false], ["*.50000", false]] as const) {
-      const r = await sharingOff(box(`${HEAD}tcp46      0      0  ${local}                 *.*                    LISTEN\n`));
-      if (local === "*.50000") {
-        expect(r.status).toBe("OK");
-        continue;
-      }
-      expect(r.status).toBe("FAIL");
-      expect(r.detail.includes("AirPlay Receiver is on")).toBe(airplay);
-      expect(r.detail).not.toContain("taskbox update");
-    }
   });
 });

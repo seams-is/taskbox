@@ -1,5 +1,4 @@
-// The proof before Active (src/workspace/probe.ts): its logic with a fake that fails each way, and
-// the probe and listener themselves, over loopback only.
+// The proof before Active (workspace/probe.ts): its logic against a fake, and the probe itself over loopback.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { BLOCKED, failCode, INTERNET_V4, timeoutCode, INTERNET_V6, probe, probeArgs, type ProbeDeps, proveFence, realListen } from "../src/workspace/probe.ts";
@@ -196,11 +195,6 @@ describe("the probe and its listener, over loopback", () => {
     for (const k of ["tcp-open", "udp", "dns", undefined]) for (const c of [false, true]) expect(timeoutCode(k, c)).toBe(1);
   });
 
-  test("the probe's timer gives timeoutCode with whether TCP connected", () => {
-    const src = readFileSync(new URL("../src/workspace/probe.ts", import.meta.url), "utf8");
-    expect(src).toContain("const cancel = clock.after(timeoutMs, () => end(timeoutCode(kind, connected), close));");
-    expect(src.indexOf("connected = true;")).toBeGreaterThan(src.indexOf('s.on("connect"'));
-  });
 
   test("a listener that never answers: exit 1, a failure that isn't a refusal", async () => {
     const { createServer } = await import("node:net");

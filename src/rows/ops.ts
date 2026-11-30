@@ -1,6 +1,4 @@
-// The "Op deadlines" row: an op past its deadline that can't be cancelled, or is past its point of
-// no return, is never ended by the deadline (core/child.ts). It FAILs here until it ends, so a person
-// looks at it.
+// The "Op deadlines" row: an op past its deadline that can't be cancelled, or is past its point of no return, is never ended by the deadline (core/child.ts), so it FAILs here until it ends.
 import type { Check, CheckContext } from "../checks.ts";
 import { listOps, type OpFolder } from "../core/ops.ts";
 import { rootStateOf } from "../core/paths.ts";
@@ -15,5 +13,4 @@ export async function overrunRow(c: CheckContext, ops?: Pick<OpFolder, "dir" | "
   return { status: "FAIL", detail: `${late.slice(0, 3).map((o) => `the ${o.type} ${o.id}`).join(", ")} is past its deadline and can't be ended now. taskbox op show follows it; it ends by itself or at a restart` };
 }
 
-// After "Guard passes" (2125).
-export const OP_ROWS: Row[] = [{ name: "Op deadlines", fn: overrunRow, order: 2126, in: ["check", "away"] }];
+export const OP_ROWS: Row[] = [{ name: "Op deadlines", fn: overrunRow, order: 2116, in: ["check", "away"] }];

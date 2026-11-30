@@ -1,35 +1,19 @@
-// key rotate tailscale: the box signs in to Tailscale again, with the flags and tag the install
-// signs in with, and so gets a new node key. The sign-in link is a bearer secret until approved:
-// whoever opens it first, signed in to their own Tailscale, takes the box into their tailnet. So:
-// - drafting: the job VMs are drained and stopped; tailscaled's socket is locked against the
-//   service account (tssocket.ts lockSocket), and tailscaled restarted so no connection made before
-//   the lock stays open; tailscaled's state is copied aside, root's alone; then `tailscale up
-//   --force-reauth` with Tailscale SSH off and shields up, and the link read from status as root.
-//   It never goes in an event, a log, an op record or a plain file. At the box it is said on the
-//   admin's own terminal; from the controller it goes back sealed to a key the controller made for
-//   this request (seal below).
-// - authorising: the owner approves it in a browser; the box waits for Tailscale to run again,
-//   checking the tailnet at every poll.
-// - reconnecting: the box waits to be online, still checking the tailnet.
-// - checking: the box's tailnet must be the one pinned at install (tailnet.json). Only then is
-//   Tailscale SSH turned on again.
-// Anything short of that puts the old sign-in back: tailscaled stopped, its state copied back,
-// started again, so a rotation that fails or is slow leaves the box on its own tailnet with its old
-// key. On another tailnet the box logs out of it first. The socket is unlocked and the box resumed
-// in every case.
+// The sign-in link is a bearer secret until approved: whoever opens it first takes the box into their
+// tailnet. So it never goes in an event, a log, an op record or a plain file, and anything short of
+// the pinned tailnet puts the old sign-in back. On another tailnet the box logs out of it first.
 import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, type KeyObject } from "node:crypto";
 import { chmodSync, copyFileSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isObj, readOwnedJson, writeOwnedText, type WriteRules } from "./core/rootfile.ts";
 import type { Sys } from "./sys.ts";
 
-// Tailscale's ways for the box to take or offer routes, which taskbox keeps off (v2.1.1).
+// Tailscale's ways for the box to take or offer routes, which taskbox keeps off.
 export const TAILSCALE_OFF = ["--accept-routes=false", "--exit-node=", "--advertise-routes=", "--advertise-exit-node=false", "--advertise-connector=false"];
 
 export const LOGIN = /^https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9]{6,40}$/;
 export const WAIT_MS = 10 * 60_000;
 export const POLL_MS = 5_000;
-// Ten minutes each to drain, to approve and to come online, and a rollback's few: within its lock.
+// Ten minutes each to drain, to approve and to come online, and a rollback's few.
 export const TS_ROTATE_MS = 45 * 60_000;
 const TAILNET = /^[A-Za-z0-9][A-Za-z0-9.@_-]{0,252}$/;
 export type TsPhase = "drafting" | "authorising" | "reconnecting" | "checking";
@@ -40,7 +24,7 @@ export interface TsDeps {
   socket: string;
   tag: string;
   hostname: string;
-  pinFile: string; // root's tailnet.json
+  pinFile: string;
   rootUid?: number;
   chown?: WriteRules["chown"];
   say(line: string): void;
@@ -49,33 +33,31 @@ export interface TsDeps {
   live?(): boolean;
 }
 
-// What the rotation needs of the box beyond tailscale itself. Each is root's, and the tests' fakes.
 export interface TsBox {
-  // The job VMs: drained, with what is left stopped; then gone; and the box resumed after.
   drain(): Promise<string | undefined>;
   vmsGone(): Promise<boolean>;
   resume(): Promise<void>;
-  // tailscaled's socket closed to every account but root, and opened again (tssocket.ts).
+  // tailscaled's socket closed to every account but root.
   lock(): Promise<string | undefined>;
   unlock(): Promise<void>;
-  // tailscaled: restarted, so no connection from before the lock is left; stopped and started.
+  // Restarted, so no connection from before the lock is left.
   restart(): Promise<string | undefined>;
   stop(): Promise<string | undefined>;
   start(): Promise<string | undefined>;
-  stateFile: string; // tailscaled's state, in its root-only state folder
+  stateFile: string;
 }
 export const STATE_FILE = "tailscaled.state";
 export const BACKUP_FILE = "tailscaled.state.before-rotation";
 export const DRAIN_MS = 10 * 60_000;
 
 export const tailnetPinPath = (stateDir: string) => join(stateDir, "tailnet.json");
-// The re-auth: Tailscale SSH off and shields up until the tailnet is proved the pinned one, so a box
-// that joined someone else's tailnet takes no connection there.
+// Tailscale SSH off and shields up until the tailnet is proved the pinned one, so a box that joined
+// someone else's tailnet takes no connection there.
 export const upArgs = (tag: string, hostname: string) => ["up", "--force-reauth", "--ssh=false", "--shields-up", "--accept-dns=false", ...TAILSCALE_OFF, `--advertise-tags=${tag}`, `--hostname=${hostname}`, "--timeout=5s"];
 export const SSH_ON = ["set", "--ssh", "--shields-up=false"];
 
 type Status = { state: string; url?: string; tailnet?: string; node?: string; online: boolean };
-// tailscaled's status, cut to what the rotation reads. The whole answer never leaves this function.
+// The whole answer never leaves this function.
 export async function tsStatus(d: Pick<TsDeps, "sys" | "tailscale" | "socket">): Promise<Status | undefined> {
   const r = await d.sys.run(d.tailscale, [`--socket=${d.socket}`, "status", "--json"], { timeoutMs: 15_000 }).catch(() => undefined);
   if (!r || r.code !== 0) return undefined;
@@ -98,13 +80,11 @@ export async function tsStatus(d: Pick<TsDeps, "sys" | "tailscale" | "socket">):
 }
 
 export function readTailnetPin(path: string, rootUid = 0): string | undefined {
-  // The parser's string is a why, so the name comes back inside an object.
   const r = readOwnedJson(path, { owner: rootUid, max: 1024 }, (v) => (isObj(v) && v.v === 1 && typeof v.tailnet === "string" && TAILNET.test(v.tailnet) ? { tailnet: v.tailnet } : "not a tailnet pin"));
   return r.kind === "ok" ? r.value.tailnet : undefined;
 }
 
-// The tailnet the box is on, pinned when none is: at install's Tailscale step, the one place it is
-// pinned. A rotation never pins one.
+// Called only at install's Tailscale step. A rotation never pins a tailnet.
 export async function pinTailnet(d: Pick<TsDeps, "sys" | "tailscale" | "socket" | "pinFile" | "rootUid" | "chown">): Promise<string | undefined> {
   const have = readTailnetPin(d.pinFile, d.rootUid);
   if (have) return have;
@@ -116,8 +96,6 @@ export async function pinTailnet(d: Pick<TsDeps, "sys" | "tailscale" | "socket" 
 
 const AT_BOX = "An admin at the box is needed: there, as your admin user, type taskbox update, which signs the box in to Tailscale again.";
 
-// The whole rotation. give: hands the link to the one person who approves it. 0 when the box is back
-// on its own tailnet with a new sign-in; 1 otherwise, with the old sign-in put back when it can be.
 export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => Promise<void> | void): Promise<number> {
   const ended = () => d.live !== undefined && !d.live();
   d.phase("drafting");
@@ -142,7 +120,6 @@ export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => 
       if (d.sys.now() >= stop) return (d.say("Not rotated: the job VMs didn't stop within 10 minutes. Nothing changed."), 1);
       await d.sys.sleep(POLL_MS);
     }
-    // The socket closed to the service account, and every connection made before cut.
     const lw = await d.lock();
     if (lw) return (d.say(`Not rotated: tailscaled's socket couldn't be locked (${lw}). Nothing changed.`), 1);
     locked = true;
@@ -200,7 +177,6 @@ export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => 
   }
 }
 
-// Running, online and on the pinned tailnet within ms.
 async function back(d: TsDeps, pin: string, ms: number): Promise<boolean> {
   for (const stop = d.sys.now() + ms; ; ) {
     const s = await tsStatus(d);
@@ -210,7 +186,7 @@ async function back(d: TsDeps, pin: string, ms: number): Promise<boolean> {
   }
 }
 
-// On another tailnet: logged out of it at once, before anything there reaches the box.
+// Logged out at once, before anything on that tailnet reaches the box.
 async function elsewhere(d: TsDeps): Promise<number> {
   await d.sys.run(d.tailscale, [`--socket=${d.socket}`, "logout"], { timeoutMs: 20_000 }).catch(() => undefined);
   d.event("key.refused", "The box joined another tailnet after its re-auth, so it logged out of Tailscale.", { key: "tailscale" });
@@ -218,8 +194,6 @@ async function elsewhere(d: TsDeps): Promise<number> {
   return 1;
 }
 
-// The sign-in from before the re-auth, put back: tailscaled stopped, its state copied back from the
-// copy taken before, and started again.
 async function rollBack(d: TsDeps & TsBox, pin: string): Promise<void> {
   const copy = join(d.stateFile, "..", BACKUP_FILE);
   let have = false;
@@ -243,10 +217,8 @@ async function rollBack(d: TsDeps & TsBox, pin: string): Promise<void> {
   d.say(`The box's old sign-in couldn't be put back, so it is off the tailnet and can't be reached from away. ${AT_BOX}`);
 }
 
-// ---- The sealed link ----
-// The controller makes an X25519 pair for this request and signs its public half into the request
-// (--seal). The box seals the link to it: X25519, HKDF-SHA256 over the op's id, then AES-256-GCM.
-// Only the controller's private half opens it.
+// The controller signs a per-request X25519 public key into the request. X25519, HKDF-SHA256 over
+// the op's id, then AES-256-GCM: only the controller's private half opens it.
 export const SEAL_KEY = /^[A-Za-z0-9_-]{43}$/;
 const INFO = Buffer.from("taskbox tailscale sign-in");
 const pubOf = (b64url: string): KeyObject => createPublicKey({ key: { kty: "OKP", crv: "X25519", x: b64url }, format: "jwk" });
@@ -262,7 +234,6 @@ export function seal(to: string, salt: string, text: string, rand: (n: number) =
   return Buffer.concat([ephX, iv, c.getAuthTag(), ct]).toString("base64url");
 }
 
-// The controller's side.
 export function sealPair(): { pub: string; priv: KeyObject } {
   const k = generateKeyPairSync("x25519");
   return { pub: (k.publicKey.export({ format: "jwk" }) as { x: string }).x, priv: k.privateKey };

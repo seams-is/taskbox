@@ -1,9 +1,5 @@
-// tailscaled's liveness, each minute (counted in ticks): `tailscale status --json` through the
-// socket, with a 5 s limit. Only what a restart can fix restarts it: no answer from the socket, or a
-// backend stuck starting, PROBE_FAILURES times in a row, at most once in PROBE_GAP_MS on the
-// monotonic clock across guard restarts (root's record), never during a Tailscale re-auth, and only
-// while tailscaled is loaded. A needed login, a stopped backend or a control server that doesn't see
-// the box is reported once, as guard.tailscaled-unwell, and left alone. By the one writer only.
+// tailscaled's liveness each minute (tailscale status --json, 5 s limit). Only what a restart can fix restarts it: PROBE_FAILURES in a row, at most once in PROBE_GAP_MS on the monotonic clock, never during a re-auth.
+// Anything else is reported once as guard.tailscaled-unwell.
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { LAUNCHCTL_MS, TAILSCALED_LABEL } from "../config.ts";
@@ -19,7 +15,6 @@ export const PROBE_FAILURES = 3;
 export const PROBE_GAP_MS = 15 * 60_000;
 export const PROBE_TIMEOUT_MS = 5_000;
 
-// What one probe found: fine, stuck (a restart may fix it), or unwell (a restart can't).
 export type Probe = { is: "fine" } | { is: "stuck" | "unwell"; why: string };
 export function probeOf(code: number, stdout: string): Probe {
   if (code !== 0) return { is: "stuck", why: `tailscale status exited ${code}` };
@@ -36,7 +31,6 @@ export function probeOf(code: number, stdout: string): Probe {
   return { is: "fine" };
 }
 
-// A key rotation that re-authenticates Tailscale, running now (key rotate tailscale).
 export function reauthRunning(ops: { type: string; state: string; subject: string; params: Record<string, unknown> }[]): boolean {
   return ops.some((o) => o.state === "running" && o.type === "key-rotate-tailscale");
 }
@@ -75,7 +69,6 @@ export const probePass: PlacedMaker = {
       if (stuck < PROBE_FAILURES) return;
       const boot = await bootId(c.sys);
       const mono = await monoNow(c.sys);
-      // With no monotonic clock the 15 minutes can't be kept, so nothing is restarted.
       if (!boot || mono === undefined) return;
       const last = readOwnedJson(record, { owner: root, max: 256 }, (v) => (isObj(v) && isBootId(v.boot) && Number.isSafeInteger(v.mono) ? { boot: v.boot, mono: v.mono as number } : "out of shape"));
       if (last.kind === "ok" && last.value.boot === boot && mono - last.value.mono >= 0 && mono - last.value.mono < PROBE_GAP_MS) return;
@@ -94,7 +87,6 @@ export const probePass: PlacedMaker = {
       at: "after",
       next() {
         ticks += 1;
-        // guard.ts imports this registry, so its constants are read when the pass runs.
         if (ticks < GUARD_FULL_MS / GUARD_TICK_MS) return undefined;
         ticks = 0;
         return job;

@@ -1,17 +1,11 @@
-// taskbox confirm: what waits for an admin's yes at the box's own screen, each as the box itself
-// sees it, with a typed yes for each. Refused over SSH, mosh, tmux and any terminal that isn't the
-// screen's. --refuse ID says no to one. Two kinds wait: the guard's closure of VM starts while
-// Screen Sharing is on (pfstarts.ts), and the lasting changes in root's pending.json (core/pending.ts),
-// whose answer goes to the guard through root's admin spool for it to apply (confirmapply.ts). A
-// settings change's answer the guard leaves in the settings state, and its settings pass, the one
-// writer of what is in force, applies it within a tick (settings/op.ts takeConfirmed).
+// taskbox confirm: what waits for an admin's yes at the box's own screen, each with a typed yes. Refused over SSH, mosh, tmux and any terminal that isn't the screen's.
+// Answers go to the guard through root's admin spool.
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
 
 const PENDING_ID = /^pc_[0-9A-HJKMNP-TV-Z]{26}$/;
 const PAGE = 20;
 
-// Every line of a change, a page at a time: the yes comes only after the last line, so nothing that
-// applies goes unshown.
+// Every line of a change a page at a time: the yes comes after the last line, so nothing applies unshown.
 export async function showAll(c: BoxCtx, lines: readonly string[], paged: boolean): Promise<void> {
   for (let i = 0; i < lines.length; i += PAGE) {
     for (const l of lines.slice(i, i + PAGE)) c.say(`  ${l}`);
@@ -20,8 +14,6 @@ export async function showAll(c: BoxCtx, lines: readonly string[], paged: boolea
   }
 }
 
-// The closure of VM starts while Screen Sharing is on: shown, and on a yes put on trial. undefined
-// when the box isn't closed or --refuse names something else.
 async function closure(c: BoxCtx, refuse: string | undefined): Promise<{ exit: number; done: boolean } | undefined> {
   const { appendAdmin, eventLog } = await import("../core/events.ts");
   const { idOf } = await import("../core/ids.ts");
@@ -33,7 +25,6 @@ async function closure(c: BoxCtx, refuse: string | undefined): Promise<{ exit: n
   if (!shows || (refuse !== undefined && refuse !== CONFIRM_ID)) return undefined;
   const events = eventLog("guard", { dir: rootStateOf(c.p).events, owner: root }, c.ops.sys);
   if (refuse !== undefined) {
-    // Which admin first, in root's private record under the event's id; then the event, which says "an admin".
     const id = idOf("ev", c.ops.sys.now());
     appendAdmin(rootStateOf(c.p).admins, { id, name: by });
     events.write({ id, type: "confirm.declined", actor: "an admin", subject: CONFIRM_ID, text: "An admin declined to put the box on trial, so it stays closed to VM starts while Screen Sharing is on." });
@@ -56,8 +47,7 @@ async function closure(c: BoxCtx, refuse: string | undefined): Promise<{ exit: n
   }
 }
 
-// The first install's release keys (trust.ts): each fingerprint shown, a typed yes for each. Until
-// all are yes, the box takes no update and starts no workspace. undefined when none wait.
+// The first install's release keys (trust.ts), a typed yes for each: until all are yes the box takes no update and starts no workspace.
 export const TRUST_ID = "release-keys";
 export async function firstTrust(c: BoxCtx, refuse: string | undefined): Promise<{ exit: number; done: boolean } | undefined> {
   const { readTrust, writeTrust } = await import("../trust.ts");
@@ -103,7 +93,6 @@ async function confirm(c: BoxCtx): Promise<Outcome> {
   const ft = await firstTrust(c, refuse);
   if (ft && (refuse !== undefined || ft.exit !== 0)) return ft.exit;
   const pf0 = await closure(c, refuse);
-  // The two box gates read as one for what follows: either shown makes "nothing waits" untrue.
   const pf = pf0 ?? (ft ? { exit: ft.exit, done: ft.done } : undefined);
   if (pf && refuse !== undefined) return pf.exit;
   const pend = readPending(rootStateOf(c.own).pending, root);
@@ -140,7 +129,6 @@ async function confirm(c: BoxCtx): Promise<Outcome> {
     done++;
     if (yes && item.kind === "settings") settings = true;
   }
-  // The guard's settings pass takes a yes on its tick: wait a little for it, so the line says it applied.
   if (settings) {
     const files = settingsFiles(rootStateOf(c.own).dir);
     for (let i = 0; i < 20; i++) {

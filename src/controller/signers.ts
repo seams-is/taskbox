@@ -1,9 +1,5 @@
-// The release keys this controller pins, kept and moved the way a box keeps its own
-// (release/signers.ts): signers.json in the controller's folder holds the pin, a change that waits,
-// and every transition revoked. A release that pins other keys must carry a transition the pinned
-// keys signed. A key add waits 7 days, then for a read of the revoke list (release/revokes.ts) after
-// them; a removal waits for the owner's typed yes at this controller. A revoke list or a carrying
-// release that can't be read fails closed: nothing installs from it, and no key is added.
+// The release keys this controller pins, kept as a box keeps its own (release/signers.ts). A release that pins other keys must carry a transition the pinned keys signed.
+// A key add waits 7 days, then for a read of the revoke list; a removal waits for a typed yes. A list or release that can't be read fails closed.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseStatement, signersProblem, tagOf } from "../release.ts";
@@ -14,11 +10,10 @@ import type { Runner } from "./run.ts";
 import { type Home, readSmall, type Source, writePrivateFile } from "./home.ts";
 import { type Fetch, findRelease, get, MAX, SIGNATURE, STATEMENT } from "./releases.ts";
 
-// Bytes signed in the release namespace by a key of `pinned` (release.ts verifySigned, bound).
 export type SignedCheck = (o: { message: Uint8Array; signature: Uint8Array; pinned: string; workRoot: string }) => Promise<{ ok: true; signer?: string } | { ok: false; why: string }>;
 
 export const stateFile = (h: Home) => join(h.dir, "signers.json");
-export const pinFile = (h: Home) => join(h.dir, "allowed_signers"); // the first install's copy, before signers.json
+export const pinFile = (h: Home) => join(h.dir, "allowed_signers");
 
 // The pin, or why there is none. With no copy of its own, the controller refuses: a release's own
 // signers file is never taken in its place.
@@ -43,9 +38,8 @@ export function savePin(h: Home, s: SignerState): void {
   writePrivateFile(pinFile(h), s.pinned);
 }
 
-// Each release that carries a waiting add, read as a box reads it hourly: its signed statement, the
-// revoke list that statement names, and a revoke signed on its own if one is published. A read that
-// fails keeps its problem, so no add applies until a later read finds no revoke.
+// A waiting add's carrying release is read as a box reads it hourly: its statement, the revoke list it names, and any revoke signed alone.
+// A read that fails keeps its problem, so no add applies until a later read finds no revoke.
 export async function readCarrying(d: { fetch: Fetch; signed: SignedCheck }, source: Source, s: SignerState, work: string, now: number): Promise<{ state: SignerState; said?: string }> {
   const waits = waitingOf(s).filter((p) => p.version && !p.addsDone && p.confirmed === undefined);
   if (!waits.length) return { state: s };
@@ -101,15 +95,13 @@ async function readOne(d: { fetch: Fetch; signed: SignedCheck }, source: Source,
   return takeList(s, list, sv.signer, now, p.sha);
 }
 
-// This controller's two clocks, as a box reads its own (core/boot.ts): an add's 7 days are counted on
-// the monotonic clock too, so a step of the wall clock can't end them.
+// An add's 7 days are counted on the monotonic clock too, so a step of the wall clock can't end them.
 export async function clockNow(d: { now(): number; run: Runner }): Promise<Clock> {
   const sys = { run: (cmd: string, args: string[], o?: { timeoutMs?: number }) => d.run([cmd, ...args], { limitMs: o?.timeoutMs ?? 5_000, maxBytes: 4096 }).then((r) => ({ code: r.code ?? 1, stdout: r.stdout, stderr: r.stderr })) };
   const [mono, boot] = [await monoNow(sys), await bootId(sys)];
   return { wall: d.now(), ...(mono !== undefined ? { mono } : {}), ...(boot !== undefined ? { boot } : {}) };
 }
 
-// The pin after the reads: an add past its wait, a confirmed removal. Lines for the screen.
 export function settled(s: SignerState, at: Clock): { state: SignerState; said: string[] } {
   return settle(s, at);
 }

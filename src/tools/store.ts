@@ -1,14 +1,6 @@
-// The tool cache's store, the service account's own: each pinned file once by its hash, and each
-// generation of the pins as hard links to them with a manifest. Nothing here is unpacked or run on
-// the box: the bake does that inside a VM (bake.ts).
-//
-//   <root>/blobs/sha256/<hex>          0444, renamed in only once its hash matched
-//   <root>/staging/                    downloads in progress
-//   <root>/gen/<id>/<os>/sha256/<hex>  hard links to the blobs
-//   <root>/gen/<id>/<os>/by-name/<name>
-//   <root>/gen/<id>/<os>/manifest.json <id> is the manifest's SHA-256; folders 0555
-//   <root>/bases/<vm>.json             each base VM's record (base.ts)
-//   <root>/refresh.json                a tool refresh asked for (refresh.ts)
+// The tool cache's store: each blob 0444, renamed in only once its hash matched; each generation
+// sealed 0555, hard links to blobs, its id the manifest's SHA-256. Nothing here is unpacked or run
+// on the box: the bake does that inside a VM.
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, createReadStream, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +20,6 @@ export const storeOf = (root: string): Store => ({ root, blobs: join(root, "blob
 const HEX = /^[0-9a-f]{64}$/;
 export const MANIFEST_MAX = 256 * 1024;
 
-// A folder of the store: made 0700 when missing, refused when it is a link or not a folder.
 function folder(path: string): void {
   try {
     const st = lstatSync(path);
@@ -52,7 +43,6 @@ export const blobPath = (s: Store, hex: string): string => {
   return join(s.blobs, hex);
 };
 
-// A file's SHA-256 and size, read without following a link. undefined for anything but a regular file.
 export async function hashFile(path: string): Promise<{ hex: string; bytes: number; ino: number } | undefined> {
   let fd: number;
   try {
@@ -71,7 +61,6 @@ export async function hashFile(path: string): Promise<{ hex: string; bytes: numb
   return { hex: h.digest("hex"), bytes: st.size, ino: st.ino };
 }
 
-// Why a stored blob isn't the file its name says, or undefined.
 export async function blobProblem(s: Store, hex: string): Promise<string | undefined> {
   const p = blobPath(s, hex);
   let st;
@@ -86,7 +75,6 @@ export async function blobProblem(s: Store, hex: string): Promise<string | undef
   return got.hex === hex ? undefined : "its hash doesn't match";
 }
 
-// Every blob that isn't what its name says goes, so it is fetched again. Returns their names.
 export async function dropBadBlobs(s: Store): Promise<string[]> {
   const gone: string[] = [];
   for (const name of readdirSync(s.blobs)) {
@@ -110,7 +98,7 @@ export interface Manifest {
   entries: ManifestEntry[];
 }
 
-// The manifest's one spelling: keys in a fixed order, entries by name, so the same pins give the same id.
+// One spelling, so the same pins give the same id.
 export function manifestText(m: Manifest): string {
   const entries = [...m.entries]
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -123,11 +111,10 @@ export const shortGen = (id: string): string => id.slice(0, 7);
 export interface Generation {
   id: string;
   os: ToolOs;
-  dir: string; // gen/<id>/<os>: what the bake shares into its one boot
+  dir: string;
   manifest: Manifest;
 }
 
-// Each folder 0555 and each file 0444 below dir, so nothing in a generation is changed in place.
 function seal(dir: string): void {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -138,7 +125,7 @@ function seal(dir: string): void {
   chmodSync(dir, 0o555);
 }
 
-// A tree removed, its sealed folders opened first. Links are removed, never followed.
+// Links are removed, never followed.
 export function removeTree(path: string): void {
   let st;
   try {
@@ -171,9 +158,6 @@ function readSmall(path: string, max: number): string | undefined {
   }
 }
 
-// Why a generation's folder isn't exactly what its manifest says, or undefined: no link and nothing
-// but regular files and folders, the manifest's own hash as its id, every file's hash, and each
-// name a hard link to its hash's file.
 export async function generationProblem(s: Store, id: string, os: ToolOs): Promise<string | undefined> {
   if (!HEX.test(id)) return "its id isn't a SHA-256";
   const top = join(s.gen, id);
@@ -219,8 +203,7 @@ export async function generationProblem(s: Store, id: string, os: ToolOs): Promi
   return undefined;
 }
 
-// One os's generation from the pins whose blobs are in the store. Pins with no blob are left out and
-// named in missing: their jobs download them as before. undefined when no pin of this os is held.
+// Pins with no blob are left out: their jobs download them.
 export async function buildGeneration(s: Store, os: ToolOs, entries: ToolEntry[]): Promise<{ gen?: Generation; missing: string[] }> {
   const held: ManifestEntry[] = [];
   const missing: string[] = [];
@@ -283,7 +266,6 @@ export async function buildGeneration(s: Store, os: ToolOs, entries: ToolEntry[]
   return { gen, missing };
 }
 
-// The generations in the store, by id. Half-made ones (.new-*) are listed apart, for cleanup.
 export function listGenerations(s: Store): { ids: string[]; leftovers: string[] } {
   const ids: string[] = [];
   const leftovers: string[] = [];
@@ -291,8 +273,7 @@ export function listGenerations(s: Store): { ids: string[]; leftovers: string[] 
   return { ids, leftovers };
 }
 
-// What the store takes on disk: each file in blobs and in every generation once by inode, so a
-// generation that still holds a blob no pin names is counted.
+// Counted once by inode, so a generation that still holds a blob no pin names is counted.
 export function storeBytes(s: Store): number {
   const seen = new Set<number>();
   let n = 0;

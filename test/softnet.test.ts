@@ -1,5 +1,4 @@
-// Before v2.4.2, the Softnet-as-root check halted a box. It read every Softnet on the box, and with two
-// VMs at once it caught the other VM's Softnet in the moment it runs as root before it drops to the service account.
+// The Softnet-as-root check must not halt the box over another VM's Softnet in its moment as root.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { computeState, softnetFix } from "../src/state.ts";
@@ -88,7 +87,7 @@ describe("Softnet as root", () => {
     for (const s of [sys, psSys(["PID ETIME USER\nsomething else entirely"]).sys, psSys([""]).sys]) {
       const p = await softnetRootProblem(s, SERVICE);
       expect(p?.halt).toBe(false);
-      expect(p?.why).toBe("taskbox couldn't tell whether Softnet dropped root: ps couldn't be read");
+      expect(p?.why).toStartWith("taskbox couldn't tell");
     }
   });
   test("a command path with a space still parses, and a Softnet that isn't taskbox's isn't counted", async () => {

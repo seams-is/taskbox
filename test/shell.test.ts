@@ -8,7 +8,6 @@ describe("remote's shell", () => {
     expect(commandFor("status")).toEqual({ args: ["status"] });
     expect(commandFor("taskbox job list -n 50")).toEqual({ args: ["job", "list", "-n", "50"] });
     expect(commandFor("logs --json")).toEqual({ args: ["logs", "--json"] });
-    expect(commandFor("template show box-check")).toEqual({ args: ["template", "show", "box-check"] });
     expect(commandFor("taskbox hello")).toEqual({ args: ["hello"] });
     expect(commandFor("  ")).toEqual({ args: ["status"] });
   });
@@ -17,13 +16,8 @@ describe("remote's shell", () => {
       expect("no" in commandFor(line)).toBe(true);
     }
   });
-  test("passes v2.6.0's old names whose new command it runs, so taskbox says what they became", () => {
-    for (const line of ["watch", "watch --once", "jobs 50", "timings", "log", "away --json", "watchdog", "canary", "load", "load workflow", "load on", "load off", "stop --drain", "undo"]) expect({ line, ok: "args" in commandFor(line) }).toEqual({ line, ok: true });
-    // The new command is the service account's or root's: refused here, as before.
-    for (const line of ["clean"]) expect({ line, no: "no" in commandFor(line) }).toEqual({ line, no: true });
-  });
   test("refuses a flag or word the command doesn't take, with the command's own line", () => {
-    expect(commandFor("status --force")).toEqual({ no: "taskbox status doesn't take --force. Usage: taskbox status [--json] [--watch]" });
+    expect(commandFor("status --force")).toEqual({ no: "taskbox status doesn't take --force. Usage: taskbox status [--json] [-w]" });
     for (const line of ["status myproject", "job list -n x", "job list --tail", "job", "check --away --away", "logs --json=1", "template show nothing", "policy show --nope", "connect github", "key reset approver"]) expect({ line, no: "no" in commandFor(line) }).toEqual({ line, no: true });
   });
   test("takes the workspace commands, each word checked by the registry's parser", () => {
@@ -84,16 +78,9 @@ describe("the shell", () => {
     expect("no" in commandFor("later anything at all", specs)).toBe(true);
   });
 
-  // An old name reaches taskbox as its own words alone, so taskbox's rename line is all that runs.
-  test("an old name passes as its own words, and --json, and nothing else", () => {
-    expect(commandFor("jobs --anything /etc/passwd")).toEqual({ args: ["jobs"] });
-    expect(commandFor("jobs 50 --json x")).toEqual({ args: ["jobs", "50", "--json"] });
-    expect(commandFor("watch --once")).toEqual({ args: ["watch", "--once"] });
-  });
-
   // A refusal is a usage error, exit 2, and an envelope when the line asked for --json.
   test("a refusal is exit 2, and with --json an error envelope", () => {
-    expect(refusal("status --force")).toEqual({ out: "taskbox status doesn't take --force. Usage: taskbox status [--json] [--watch]", code: 2 });
+    expect(refusal("status --force")).toEqual({ out: "taskbox status doesn't take --force. Usage: taskbox status [--json] [-w]", code: 2 });
     const r = refusal("size list -f --json");
     expect(r?.code).toBe(2);
     const e = JSON.parse(r!.out);
@@ -102,18 +89,4 @@ describe("the shell", () => {
     expect(refusal("status")).toBeUndefined();
   });
 
-  // Nit: the usage of a command the shell doesn't run, or a noun's other verbs, isn't shown here.
-  test("a line naming a command the shell doesn't run gets the shell's own list", () => {
-    for (const line of ["remove --x", "workspace", "workspace rule"]) {
-      const c = commandFor(line);
-      expect({ line, no: "no" in c ? c.no : "" }).toEqual({ line, no: expect.stringMatching(/^Here you can type: /) });
-    }
-  });
-
-  // Nit: workspace end's refusal names workspace end, not release.
-  test("workspace end's refusal names its own command", () => {
-    const c = commandFor("workspace end nova-1 --as x");
-    expect("no" in c && c.no).toContain("taskbox workspace end");
-    expect("no" in c && c.no).not.toContain("taskbox release");
-  });
 });

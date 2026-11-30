@@ -1,26 +1,6 @@
-// Screen Sharing and VM starts. A VM start is when vmnet could reload pf. A box is in one of three
-// states, kept by the guard, which owns the pf read:
-// - trial: VMs start with Screen Sharing on, and each clean start with it on counts toward
-//   PF_STARTS_NEEDED. A loss at a start closes the box. A box is here after v2's closure is cleared,
-//   and after an admin's `taskbox confirm`.
-// - closed: no VM starts while Screen Sharing is on. It leaves only by `taskbox confirm` at the box's
-//   screen, which moves it to trial with the count at none.
-// - proven: PF_STARTS_NEEDED clean starts reached, and the restriction is lifted. A loss closes it.
-// How the guard reads each start:
-// - The loop records each VM start in its own file (startsFile): when, the VM's name, Screen Sharing
-//   as it started (true, false, or null when unread), and its own sighting of a loss.
-// - The guard keeps every loss time it reads, and the job VMs it sees running itself, by name. It
-//   judges each start once it has read pf PF_READ_AFTER_MS past it. A loss in that window, or the
-//   loop's sighting, closes the box (guard.pf-lost-at-start). A start counts only when the guard saw
-//   that VM running within the window and Screen Sharing was read on: an entry it can't corroborate
-//   never counts. The service writes the file, so all it can do is close its own box.
-// - The record is root's, in root's lasting state, with a mark beside it and a witness of its
-//   sequence number in /var/db. Anything but the three agreeing reads closed, writes
-//   guard.pf-record-broken, and is rewritten closed. The box is fresh, and the record may be made
-//   open, only when all three are missing, root's install record says this is the box's first v3
-//   install, and no witness exists. That first record clears v2's closure (the loop's guardClosed)
-//   once and marks it; v2 setting it again later, after a rollback, closes the box.
-// Two VMs starting within 10 s of each other share any loss: it fails toward closed.
+// A VM start is when vmnet could reload pf. The guard keeps the box in trial, closed or proven: a
+// loss at a start closes it, only `taskbox confirm` at the screen reopens it, and PF_STARTS_NEEDED
+// clean starts prove it. Two VMs starting within 10 s share any loss: it fails toward closed.
 import { closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -49,12 +29,13 @@ type RootPaths = Pick<Paths, "installId" | "guardState" | "installed">;
 type LoopPaths = Pick<Paths, "loopState">;
 export type PfMode = "trial" | "closed" | "proven";
 
-// The loop's record of its VM starts, newest last.
+// The service writes this file, so all it can do is close its own box: an entry the guard can't
+// corroborate never counts.
 export interface VmStart {
   at: number;
   vm: string;
-  sharing: boolean | null; // Screen Sharing as the VM started; null: it couldn't be read
-  lost?: true; // the loop saw the rules go missing at this start
+  sharing: boolean | null;
+  lost?: true; // the loop's own sighting of a loss
 }
 export const startsFile = (p: LoopPaths) => join(dirname(p.loopState), "vm-starts.json");
 const validStart = (s: unknown): s is VmStart => {
@@ -78,16 +59,15 @@ export function recordStart(p: LoopPaths, s: VmStart, owner = process.getuid?.()
   writeOwnedText(startsFile(p), JSON.stringify([...readStarts(p, owner), s].slice(-STARTS_KEPT)), { mode: 0o644, owner });
 }
 
-// The guard's record, its mark and its witness.
 export interface PfRecord {
   v: 1;
   seq: number;
   mode: PfMode;
-  clean: number; // clean starts counted in this trial
-  judged: number; // the newest start judged
-  losses: number[]; // the loss times the guard read, newest last
-  seen: { vm: string; at: number }[]; // job VMs the guard saw running, when it first saw each
-  v2Seen: boolean; // the guard has taken the loop's v2 guardClosed into account
+  clean: number;
+  judged: number;
+  losses: number[];
+  seen: { vm: string; at: number }[];
+  v2Seen: boolean;
   lostAt?: number;
   confirmedAt?: number;
   provenAt?: number;
@@ -117,12 +97,9 @@ function markOf(v: unknown): PfMark | undefined {
 }
 const witnessOf = (v: unknown) => (v && typeof v === "object" && (v as { v?: unknown }).v === 1 && int((v as { seq?: unknown }).seq, 1) ? (v as { seq: number }).seq : undefined);
 
-// The marker the guard writes when it first sets up the record (and clears v2's closure): root's, in
-// root's lasting state, never pruned. With it, a missing or damaged record is always closed.
+// Never pruned. With it, a missing or damaged record is always closed.
 export const beganFile = (p: Pick<Paths, "installId">) => join(rootStateOf(p).dir, "pf-starts-began.json");
 const v3Install = (v: unknown) => !!v && typeof v === "object" && ((v as { release?: unknown }).release !== undefined || (v as { v3Since?: unknown }).v3Since !== undefined);
-// Whether root's install records, across every install the box keeps, show no v3 install before the
-// one running: none of the others is v3's, and this one's v3Since, when it has one, is its own time.
 export function firstV3Install(p: Pick<Paths, "installed">, rootUid: number): boolean {
   const cur = readJsonOwned(p.installed, rootUid, 1_000_000) as { installedAt?: unknown; v3Since?: unknown } | string;
   if (typeof cur !== "object" || !cur || typeof cur.installedAt !== "string") return false;
@@ -145,9 +122,8 @@ export function firstV3Install(p: Pick<Paths, "installed">, rootUid: number): bo
   return true;
 }
 
-// The record as the guard left it: fresh only when the record, its mark, its witness and the marker
-// are all missing and root's install records show no earlier v3 install;
-// broken (and so closed) for anything that doesn't agree.
+// Fresh only when the record, mark, witness and marker are all missing and no earlier install of
+// this kind exists. Anything that doesn't agree is broken, and so closed.
 export type PfState = { kind: "fresh" } | { kind: "ok"; rec: PfRecord; mark: PfMark } | { kind: "broken"; why: string; rec?: PfRecord; mark?: PfMark; witness?: number };
 export function pfState(p: RootPaths, rootUid: number): PfState {
   const rv = readJsonOwned(recordFile(p), rootUid, 64 * 1024);
@@ -168,11 +144,11 @@ export function pfState(p: RootPaths, rootUid: number): PfState {
   return { kind: "ok", rec, mark };
 }
 
-// repairMarker: an admin's yes at the box (confirm) also rewrites a damaged marker. The guard's own
-// passes write it only when it is missing, so a damaged one keeps the box closed until then.
+// Only an admin's confirm rewrites a damaged marker. The guard's passes write it only when missing,
+// so a damaged one keeps the box closed until then.
 function writeAll(p: RootPaths, rec: PfRecord, mark: PfMark, owner: number, repairMarker = false): void {
   mkdirSync(dirname(witnessFile(p)), { recursive: true });
-  // The marker, written once and never again; kept across updates and rollbacks.
+  // Written once; kept across updates and rollbacks.
   const began = readJsonOwned(beganFile(p), owner, 1024);
   if (began === "missing" || (repairMarker && (began === "bad" || !began || typeof began !== "object" || (began as { v?: unknown }).v !== 1))) {
     rmSync(beganFile(p), { force: true });
@@ -183,9 +159,8 @@ function writeAll(p: RootPaths, rec: PfRecord, mark: PfMark, owner: number, repa
   writeOwnedText(witnessFile(p), JSON.stringify({ v: 1, seq: rec.seq }), { mode: 0o644, owner });
 }
 
-// The guard's pass and confirm are two root processes: both take this lock file around a change.
-// A stale one (its process gone, or LOCK_STALE_MS old) is taken over by one process only: the taker
-// first makes the take file with O_EXCL, then checks the lock is still the same stale one.
+// The guard's pass and confirm are two root processes. A stale lock is taken over by one process
+// only: the taker makes the take file with O_EXCL, then checks the lock is still the same stale one.
 export const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
 export interface Held {
@@ -200,8 +175,7 @@ const heldOf = (path: string): Held | undefined => {
     return undefined;
   }
 };
-// The whole file is written under a name of its own, then linked into place, which fails when the
-// name is taken: nobody ever reads a lock half written.
+// Linked into place, which fails when the name is taken: nobody ever reads a lock half written.
 function createExcl(path: string, text: string): boolean {
   const tmp = `${path}.${randomBytes(8).toString("hex")}.new`;
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -221,8 +195,6 @@ function createExcl(path: string, text: string): boolean {
     rmSync(tmp, { force: true });
   }
 }
-// One try at the lock: "held" when it is ours now, else "wait". A stale lock is removed only by the
-// one process that makes the take file, and only while it is still the same stale lock.
 export function tryLock(path: string, mine: Held, now: number): "held" | "wait" {
   const lock = `${path}.lock`;
   const take = `${path}.take`;
@@ -256,7 +228,6 @@ export function releaseLock(path: string, mine: Held): void {
   try {
     renameSync(lock, gone);
     if (heldOf(gone)?.token === mine.token) rmSync(gone, { force: true });
-    // Not ours after all (taken over between the read and the rename): put it back.
     else renameSync(gone, lock);
   } catch {}
 }
@@ -283,10 +254,8 @@ function alive(pid: number): boolean {
   }
 }
 
-// A loss within a start's own window, from every loss the guard kept, or the loop's own sighting.
 export const lossAt = (s: VmStart, losses: readonly number[], g: GuardRecord | undefined) => s.lost === true || g?.missingUnread === true || losses.some((t) => t >= s.at && t <= s.at + PF_READ_AFTER_MS);
 export const withLoss = (losses: readonly number[], g: GuardRecord | undefined) => (g?.missingAt !== undefined && !losses.includes(g.missingAt) ? [...losses, g.missingAt].sort((a, b) => a - b).slice(-LOSSES_KEPT) : [...losses]);
-// The guard saw this start's VM running itself, from a few seconds before it to the window's end.
 export const corroborated = (s: VmStart, seen: readonly { vm: string; at: number }[]) => seen.some((x) => x.vm === s.vm && x.at >= s.at - 5_000 && x.at <= s.at + PF_READ_AFTER_MS);
 
 export interface Judged {
@@ -294,7 +263,6 @@ export interface Judged {
   lost: { start: VmStart; after: number; was: PfMode }[];
   proven: boolean;
 }
-// The starts the guard can judge now, each once, oldest first, and the record after them.
 export function judge(r: PfRecord, starts: readonly VmStart[], g: GuardRecord | undefined): Judged {
   let next: PfRecord = { ...r, losses: withLoss(r.losses, g) };
   const lost: Judged["lost"] = [];
@@ -317,11 +285,8 @@ export function judge(r: PfRecord, starts: readonly VmStart[], g: GuardRecord | 
   return { next, lost, proven };
 }
 
-// The job VMs running as the service account, by name: each process ps lists with the service's
-// uid whose executable, as the kernel has it, is the pinned Tart. Its arguments name the VM; a
-// process can set its own arguments, but not its executable or its uid.
-// Only `tart run <vm>` counts: argv[1] is run and argv[2] the VM's name exactly (Tart's path has no
-// spaces), and the VM's folder is in Tart's home. `tart exec <vm> ... run job-...` doesn't match.
+// A process can set its own arguments, but not its executable (as the kernel has it) or its uid.
+// Only `tart run <vm>` counts (Tart's path has no spaces); `tart exec <vm> ... run job-...` doesn't match.
 export function runningVms(ps: string, serviceUid: number, tart: string, exeOf: (pid: number) => string | undefined, vmThere: (vm: string) => boolean = () => true): string[] {
   const out = new Set<string>();
   for (const l of ps.split("\n")) {
@@ -340,19 +305,16 @@ export const withSeen = (seen: readonly { vm: string; at: number }[], vms: reado
 export interface PfEvents {
   write(e: { type: string; actor: string; text: string; data?: Record<string, unknown>; id?: string }): { id: string } | void;
 }
-// An event, and for one an admin asked for, the admin's name: it goes in root's private record of
-// admins beside the event, which says only "an admin" (events.ts appendAdmin).
+// The admin's name goes in root's private record of admins; the event says only "an admin".
 type Ev = Parameters<PfEvents["write"]>[0] & { admin?: string };
 type Change = { rec: PfRecord; mark: PfMark; events: Ev[] } | undefined;
 
-// One change to the record under the lock. The events go first: one that can't be written leaves the
-// record as it was.
+// The events go first: one that can't be written leaves the record as it was.
 export async function changeRecord(d: { sys: Pick<Sys, "now" | "sleep">; paths: RootPaths; rootUid: number; events: PfEvents; repairMarker?: boolean }, change: (st: PfState, now: number) => Change): Promise<boolean> {
   return withFileLock(recordFile(d.paths), d.sys, () => {
     const c = change(pfState(d.paths, d.rootUid), d.sys.now());
     if (!c) return false;
     for (const { admin, ...e } of c.events) {
-      // The admin's entry first, under the event's id made now; then the event that names it.
       if (admin === undefined) d.events.write(e);
       else {
         const id = idOf("ev", d.sys.now());
@@ -369,7 +331,6 @@ const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("
 const WAY_ON_CLOSED = `At the box's screen, an admin types ${CONFIRM}; then ${PF_STARTS_NEEDED} clean starts with Screen Sharing on lift it`;
 const nextSeq = (st: PfState) => (st.kind === "ok" ? Math.max(st.rec.seq, st.mark.seq) : st.kind === "broken" ? Math.max(st.rec?.seq ?? 0, st.mark?.seq ?? 0, st.witness ?? 0) : 0) + 1;
 
-// What the guard's pass does with the state, the starts, its reads and the loop's v2 flag.
 export function passChange(st: PfState, starts: readonly VmStart[], g: GuardRecord | undefined, vms: readonly string[], v2Flag: boolean, now: number): Change {
   const newest = Math.max(0, ...starts.map((s) => s.at));
   const events: Ev[] = [];
@@ -400,7 +361,7 @@ export function passChange(st: PfState, starts: readonly VmStart[], g: GuardReco
   return { rec: { ...j.next, seq }, mark: { ...st.mark, seq }, events };
 }
 
-// The guard's pass, on every tick, so every loss and running VM it reads is kept. By the one writer.
+// Every tick, so every loss and running VM it reads is kept.
 const realTart = (path: string) => {
   try {
     return realpathSync(path);
@@ -408,7 +369,6 @@ const realTart = (path: string) => {
     return undefined;
   }
 };
-// exeOf: a process's executable as the kernel has it (measure.ts procPidPath), a fake in tests.
 export const pfStartsPassWith = (exeOf: (pid: number) => string | undefined): PlacedMaker => ({
   name: "pf-starts",
   order: 1200,
@@ -441,8 +401,7 @@ export const pfStartsPassWith = (exeOf: (pid: number) => string | undefined): Pl
 });
 export const pfStartsPass = pfStartsPassWith(procPidPath);
 
-// Whether the box is closed to VM starts while Screen Sharing is on, at the loop: anything but a good
-// record in trial or proven is closed, and so is a loss in the window of a start not judged yet.
+// A loss in the window of a start not judged yet closes it too.
 export function closedNow(p: RootPaths & LoopPaths, rootUid: number, serviceUid: number, cfg: Pick<Config, "vmnetPfProven">, guard: GuardRecord | undefined): boolean {
   if (cfg.vmnetPfProven === true) return false;
   const st = pfState(p, rootUid);
@@ -456,7 +415,6 @@ export function v2Seen(p: RootPaths, rootUid: number): boolean {
   return st.kind === "ok" && st.rec.v2Seen;
 }
 
-// What confirm shows for a closed box, or undefined when it isn't closed.
 export function closureShows(p: RootPaths, rootUid: number): string[] | undefined {
   const st = pfState(p, rootUid);
   if (st.kind === "fresh" || (st.kind === "ok" && st.rec.mode !== "closed")) return undefined;
@@ -467,7 +425,6 @@ export function closureShows(p: RootPaths, rootUid: number): string[] | undefine
   ];
 }
 
-// confirm's yes: closed to trial, the count at none, judged kept, the event first.
 export async function reopen(d: { sys: Pick<Sys, "now" | "sleep">; paths: RootPaths & LoopPaths; rootUid: number; serviceUid?: number; by: string; events: PfEvents }): Promise<boolean> {
   const newest = Math.max(0, ...(d.serviceUid === undefined ? [] : readStarts(d.paths, d.serviceUid)).map((s) => s.at));
   return changeRecord({ ...d, repairMarker: true }, (st, now) => {
@@ -480,8 +437,6 @@ export async function reopen(d: { sys: Pick<Sys, "now" | "sleep">; paths: RootPa
   });
 }
 
-// One line for status and check: the state, the count and the way on. shown false: status leaves it
-// out (trial, nothing counted, Screen Sharing off).
 export function pfLine(p: RootPaths & LoopPaths, rootUid: number, cfg: Pick<Config, "vmnetPfProven">, sharing: boolean): { line: string; closed: boolean; shown: boolean } {
   if (cfg.vmnetPfProven === true) return { line: "vmnetPfProven is set, so VMs start with Screen Sharing on whatever the guard's rules did at a start. It is a guarded key: only a signed settings apply and confirm at the box set it, and a commit without it takes it away", closed: false, shown: true };
   const st = pfState(p, rootUid);
@@ -493,11 +448,10 @@ export function pfLine(p: RootPaths & LoopPaths, rootUid: number, cfg: Pick<Conf
   return { line: `trial: VMs start with Screen Sharing on, and ${r.clean} of ${PF_STARTS_NEEDED} clean starts are counted; at ${PF_STARTS_NEEDED} the restriction lifts. A loss at a start closes the box`, closed: false, shown: sharing || r.clean > 0 };
 }
 
-// Closed with Screen Sharing on stops starts: FAIL. Closed with it off stops nothing: OK, saying so.
 export async function pfStartsRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const sharing = await screenSharingOn(c.sys);
   const l = pfLine(c.paths, c.rootUid ?? 0, c.cfg, sharing);
-  // The closure lifted by a setting, not by the box's own proof: it warns for as long as it is set.
+  // Lifted by a setting, not by the box's own proof: it warns for as long as it is set.
   if (c.cfg.vmnetPfProven === true) return { status: "WARN", detail: l.line };
   if (!l.closed) return { status: "OK", detail: l.line };
   return sharing ? { status: "FAIL", detail: l.line } : { status: "OK", detail: `Screen Sharing is off, so VMs start. ${l.line}` };
@@ -505,5 +459,4 @@ export async function pfStartsRow(c: CheckContext): Promise<Omit<Check, "name">>
 
 export const PF_ROWS: Row[] = [{ name: "Screen Sharing and VM starts", fn: pfStartsRow, order: 8040, in: ["check"] }];
 
-// Every file of the record, for remove: a box installed again starts afresh.
 export const pfFiles = (p: Pick<Paths, "installId" | "guardState">) => [recordFile(p), markFile(p), beganFile(p), `${recordFile(p)}.lock`, `${recordFile(p)}.take`, witnessFile(p)];

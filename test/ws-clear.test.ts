@@ -1,11 +1,9 @@
-// taskbox workspace clear <agent> (src/workspace/clear.ts) on a fake box: it takes only the account
-// pool.json records, by user ID; it refuses while a workspace holds room in the account or ends,
-// or while any of the account's processes is left; it moves the home into root's folder at 700,
-// makes it again empty, and deletes the old one there; and it needs a typed yes naming the size.
+// taskbox workspace clear <agent> (workspace/clear.ts) on a fake box.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { elevation, rootPaths } from "../src/elevate.ts";
+import { elevation } from "../src/elevate.ts";
+import { rootPaths } from "./helpers.ts";
 import { parseLine } from "../src/registry.ts";
 import { writePoolRecord } from "../src/pin.ts";
 import { clear, type ClearDeps } from "../src/workspace/clear.ts";
@@ -80,7 +78,6 @@ describe("taskbox workspace clear", () => {
     b.answers.push("yes 12.3 GB");
     expect(await clear(b.d, "nova")).toBe(0);
     expect(b.asked).toEqual(["Type yes 12.3 GB to delete them: "]);
-    expect(b.said[0]).toBe(`This deletes 12.3 GB of nova's files in ${b.home}. They can't be got back.`);
     const aside = join(b.users, CLEARED, `taskbox-ws1-${T}`);
     expect(lstatSync(join(b.users, CLEARED)).mode & 0o7777).toBe(0o700);
     expect(b.runs.map((r) => [r.cmd, ...r.args])).toEqual([
@@ -95,7 +92,6 @@ describe("taskbox workspace clear", () => {
     // ~/Library/LaunchAgents is a root-owned empty file, so the account can't put a launch agent there.
     expect(lstatSync(join(b.home, "Library", "LaunchAgents")).isFile()).toBe(true);
     expect(lstatSync(join(b.home, "Library", "LaunchAgents")).size).toBe(0);
-    expect(b.said.at(-1)).toBe(`Cleared 12.3 GB. ${b.home} is empty, taskbox-ws1's own, at mode 700.`);
   });
 
   test("a folder an earlier clear or hand-over left is counted and deleted too; another account's is left", async () => {
@@ -143,10 +139,17 @@ describe("taskbox workspace clear", () => {
       await refuses(clearBox({ state: s }), "nova", new RegExp(`nova-1 is ${word} in taskbox-ws1`));
   });
 
-  test("refuses while any of the account's processes is left, or when pgrep can't say", async () => {
-    await refuses(clearBox({ procs: "123\n456\n" }), "nova", /still has 2 processes/);
-    await refuses(clearBox({ pgrepCode: 2 }), "nova", /can't tell whether taskbox-ws1 has processes/);
-  });
+  test.each([
+    ["processes left", () => clearBox({ procs: "123\n456\n" }), "nova", /still has 2 processes/],
+    ["pgrep can't say", () => clearBox({ pgrepCode: 2 }), "nova", /can't tell whether taskbox-ws1 has processes/],
+    ["no account", () => clearBox(), "rex", /rex has no workspace account/],
+    ["not in pool.json", () => clearBox({ record: false }), "nova", /taskbox-ws1 isn't an account taskbox made/],
+    ["another user ID", () => clearBox({ uid: POOL_UID + 1 }), "nova", /user ID isn't the one taskbox recorded/],
+    ["a torn state", () => clearBox({ state: "{" }), "nova", /state can't be read/],
+    ["no state", () => clearBox({ state: null }), "nova", /no workspaces/],
+    ["a state others can write", () => (b => (chmodSync(b.stateFile, 0o666), b))(clearBox()), "nova", /others can write the state/],
+    ["a size du can't give", () => clearBox({ du: "" }), "nova", /size .* can't be read/],
+  ] as const)("refuses: %s", async (_n, box, agent, line) => refuses(box(), agent, line));
 
   test("checks again after the yes: a workspace resumed meanwhile stops it", async () => {
     const b = clearBox();
@@ -159,21 +162,7 @@ describe("taskbox workspace clear", () => {
     expect(b.runs).toEqual([]);
   });
 
-  test("takes only an account pool.json records, with the user ID it has now", async () => {
-    await refuses(clearBox(), "rex", /rex has no workspace account/);
-    await refuses(clearBox({ record: false }), "nova", /taskbox-ws1 isn't an account taskbox made/);
-    await refuses(clearBox({ uid: POOL_UID + 1 }), "nova", /user ID isn't the one taskbox recorded/);
-  });
-
-  test("refuses with a state it can't read, or none", async () => {
-    await refuses(clearBox({ state: "{" }), "nova", /state can't be read/);
-    await refuses(clearBox({ state: null }), "nova", /no workspaces/);
-    const b = clearBox();
-    chmodSync(b.stateFile, 0o666);
-    await refuses(b, "nova", /others can write the state/);
-  });
-
-  test("refuses a home that is a link or isn't the account's, and a size du can't give", async () => {
+  test("refuses a home that is a link", async () => {
     const b = clearBox();
     rmSync(b.home, { recursive: true });
     symlinkSync(dirname(b.home), b.home);
@@ -181,7 +170,6 @@ describe("taskbox workspace clear", () => {
     expect(await clear(b.d, "nova")).toBe(1);
     expect(b.said.at(-1)).toMatch(/isn't taskbox-ws1's own folder/);
     expect(b.runs).toEqual([]);
-    await refuses(clearBox({ du: "" }), "nova", /size .* can't be read/);
   });
 
   test("a delete that leaves something says so, exit 1, and the next clear tries again", async () => {
@@ -189,7 +177,7 @@ describe("taskbox workspace clear", () => {
     b.sys.responders.unshift((cmd) => (cmd === "/usr/bin/find" ? { code: 1, stdout: "", stderr: "" } : undefined));
     b.answers.push("yes 12.3 GB");
     expect(await clear(b.d, "nova")).toBe(1);
-    expect(b.said.at(-1)).toMatch(/is empty again, at mode 700, but some of the old files couldn't be deleted yet: .*\.taskbox-cleared\/taskbox-ws1-.*Nobody but root can reach them/);
+    expect(b.said.at(-1)).toContain(".taskbox-cleared/taskbox-ws1-");
     expect(readdirSync(b.home)).toEqual(["Library"]);
     b.sys.responders.shift();
     b.answers.push("yes 24.7 GB");

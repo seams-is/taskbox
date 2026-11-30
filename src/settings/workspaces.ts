@@ -1,5 +1,3 @@
-// The workspaces settings, each with a default: how long a request and an approval wait, how often
-// an agent reports, how long a save may take, how long ended records stay, and the three sizes.
 // Light and Heavy hold their CPUs and memory out of the VM budget; Whole holds all of it.
 import type { Config } from "./core.ts";
 
@@ -7,20 +5,20 @@ export interface LightSize {
   cpus: number;
   memoryGB: number;
   nice: number;
-  maxAtOnce?: number; // unset: what fits, the VM budget divided by its memory
+  maxAtOnce?: number;
 }
 export interface WholeSize {
   maxAtOnce: number;
   nice: number;
 }
 export interface WorkspaceSettings {
-  requestHours: number; // a request nobody approves expires after this
-  maxRequests: number; // at most this many wait for the owner
-  progressMinutes: number; // the agent reports at least this often
+  requestHours: number;
+  maxRequests: number;
+  progressMinutes: number;
   quietWindows: number; // this many missed reports in a row, and the guard asks it to save
-  saveMinutes: number; // a save asked for and not made in this long is paused anyway
-  approvalHours: number; // an approval that hasn't started in this long expires
-  keepDays: number; // ended, denied, expired and withdrawn records stay this long
+  saveMinutes: number;
+  approvalHours: number;
+  keepDays: number;
   sizes: { light: LightSize; heavy: LightSize; whole: WholeSize };
 }
 
@@ -52,7 +50,6 @@ const BOUNDS: Record<Exclude<keyof WorkspaceSettings, "sizes">, [number, number]
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const whole = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 
-// The settings in force: each key set, else its default. A size's keys each fall back on their own.
 export function workspacesOf(cfg: Config | undefined): WorkspaceSettings {
   const w = ((cfg?.base ?? cfg)?.workspaces ?? {}) as Partial<Omit<WorkspaceSettings, "sizes">> & { sizes?: Partial<Record<"light" | "heavy" | "whole", object>> };
   const s: Partial<Record<"light" | "heavy" | "whole", object>> = w.sizes ?? {};

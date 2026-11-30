@@ -1,7 +1,6 @@
-// Every box command on the controller: parsed by the box's own registry, sent over ssh as the
-// pairing's agent account with --json in the version hello agreed, and read by the shared schema.
-// Text prints the envelope's lines; --json prints a rebuilt envelope in ASCII.
-import { type CommandSpec, EXIT, type Parsed, parse, usage } from "../command.ts";
+// Every box command on the controller: sent over ssh as the pairing's agent account with --json, read by the shared schema.
+import { SAME_RELEASE_BUG } from "../bug.ts";
+import { type CommandSpec, EXIT, type Parsed, parse } from "../command.ts";
 import { POLL_MS, POLLS } from "../core/asker.ts";
 import { cleanLine, type Envelope, envelope, resultOf } from "../envelope.ts";
 import { registry } from "../registry.ts";
@@ -9,7 +8,8 @@ import { argsOf, signedWord, type Statement, statementFor, statementText } from 
 import { NONCE } from "../core/nonces.ts";
 import { handlersFrom } from "../core/dispatch.ts";
 import { handlerFiles } from "../handlers/index.ts";
-import { renamed } from "../renames.ts";
+import { commandHelp, emit, hintOf } from "../help.ts";
+import { expand } from "../command.ts";
 import { commandFor } from "../shell.ts";
 import { readEnvelopes } from "../schema.ts";
 import { type BoxPolicy, policyBlock, policyEntries, policyOfAnswer, policyText } from "../policy.ts";
@@ -21,8 +21,8 @@ import { boxChecksBody, footer, header, jobsBody, logBody, nextFor, nowLine, sta
 import { keySigner } from "./signer.ts";
 import { boxCall, remoteLine, sendable } from "./ssh.ts";
 import { dirname } from "node:path";
-import { CLAIM_ACTIONS, CLAIMS_SUBJECT, claimFor, claimKept, fingerprint, nextProof, proofWord, signRequest } from "../workspace/claim.ts";
-import { controllerStatus as statusFile, save } from "./statusline.ts";
+import { CLAIM_ACTIONS, CLAIMS_SUBJECT, claimFor, nextProof, proofWord, signRequest } from "../workspace/claim.ts";
+import { controllerStatus as statusFile, save } from "./saved.ts";
 
 export const ANSWER_MS = 90_000;
 // A signed line waits as long as the box's asker waits for the guard (core/asker.ts POLLS), and more.
@@ -59,7 +59,6 @@ const lower = (name: string) => name.toLowerCase().replace(/[^a-z0-9-]/g, "").sl
 // character from a box reaches the terminal or a reader.
 export const asciiJson = (v: unknown) => JSON.stringify(v).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-// A value from a box's result, kept to plain JSON: keys in a strict shape, bounded depth and sizes.
 function plain(v: unknown, depth = 0): unknown {
   if (v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) return v;
   if (typeof v === "string") return v.slice(0, 4096);
@@ -77,7 +76,6 @@ function plain(v: unknown, depth = 0): unknown {
   return undefined;
 }
 
-// The envelope again, with only the fields the schema knows.
 export function rebuilt(e: Envelope): string {
   return asciiJson({
     answers: e.answers,
@@ -102,31 +100,27 @@ function ownEnvelope(d: Deps, command: string, box: Paired | null, exit: number,
 }
 const refusal = (d: Deps, json: boolean, command: string, exit: number, lines: string[], error: ErrorFields): Shown => ({ lines, json: json ? [ownEnvelope(d, command, null, exit, lines, error)] : [], exit });
 
-// signed: the owner's command, which the controller signs with the approver key before it is sent.
-// stream: -w on a command the box streams: its JSON Lines are read as they come, not drawn again.
 export type Asked = { spec: CommandSpec; parsed: Extract<Parsed, { ok: true }>; sel?: string; words: string[]; json: boolean; watch: boolean; signed: boolean; stream: boolean } | { shown: Shown };
 export type Ask = Exclude<Asked, { shown: Shown }>;
 
-// The line the box gets, in the version hello agreed. The agent's own verbs go as typed.
 export const lineFor = (spec: CommandSpec, words: string[], version: number): string => remoteLine(spec.raw ? words : [...words, "--json", "--answers", String(version)]);
 
 export function readLine(d: Deps, argv: readonly string[], specs: readonly CommandSpec[] = registry()): Asked {
-  const json = argv.includes("--json");
-  const cut = cutBox(argv);
+  const expanded = expand(argv);
+  const end = expanded.indexOf("--");
+  const json = (end < 0 ? expanded : expanded.slice(0, end)).includes("--json");
+  const cut = cutBox(expanded);
   if ("no" in cut) return { shown: refusal(d, json, "error", EXIT.usage, [cut.no], { code: "usage", message: cut.no, fix: null, who: null }) };
-  const old = renamed(cut.rest);
-  if (old) return { shown: refusal(d, json, "error", EXIT.usage, [old.line], { code: "renamed", message: old.line, fix: `taskbox ${old.replacement}`, who: null, replacement: old.replacement }) };
   const p = parse(specs, cut.rest);
   if (!p.ok) {
-    const lines = [p.line, p.usage ?? "Type taskbox help for the commands."];
+    const lines = [p.line, hintOf(p)];
     return { shown: refusal(d, json, p.path ? p.path.join(".") : "error", EXIT.usage, lines, { code: "usage", message: p.line, fix: p.usage ?? null, who: null }) };
   }
   const spec = p.spec;
   const name = `taskbox ${spec.path.join(" ")}`;
-  if (p.help) return { shown: { lines: [spec.summary, usage(spec), "On the controller it takes --box NAME too."], json: [], exit: EXIT.ok } };
-  // The controller draws a watched view again itself, so -w never reaches the box, and --json is added
-  // in the version agreed. The agent's own verbs go word for word.
-  const words = spec.raw ? cut.rest : cut.rest.filter((w) => w !== "--json" && w !== "-w" && w !== "--watch");
+  if (p.help) return { shown: { lines: commandHelp(spec, "controller"), json: [], exit: EXIT.ok } };
+  const stop = cut.rest.indexOf("--");
+  const words = spec.raw ? cut.rest : cut.rest.filter((w, i) => (stop >= 0 && i > stop) || (w !== "--json" && w !== "-w" && w !== "--watch"));
   const atBox = (line: string): Asked => ({ shown: refusal(d, json, spec.path.join("."), EXIT.failed, [line], { code: "refused-over-ssh", message: line, fix: null, who: "at-the-box" }) });
   if (!spec.shell || (spec.internal && spec.path[0] !== "hello")) return atBox(`${name} runs at the box: the box's agent account doesn't run it.`);
   if (cut.sel === "all" && !reads(spec)) {
@@ -143,14 +137,11 @@ export function readLine(d: Deps, argv: readonly string[], specs: readonly Comma
   } catch {}
   if (line === undefined || !sendable(line)) {
     if (!spec.raw) return atBox(`${name} answers only as text the controller can't read yet. Type it at the box.`);
-    // The agent's verbs: the box's own parser says what is wrong with the words.
     const why = line === undefined ? "Those words have characters the box's shell doesn't take." : (commandFor(line) as { no?: string }).no ?? "The box's shell doesn't take those words.";
     return { shown: refusal(d, json, spec.path.join("."), EXIT.usage, [cleanLine(why)], { code: "usage", message: cleanLine(why), fix: null, who: null }) };
   }
-  // workspace request is the agent's, unsigned, unless it is the owner's own Whole: no --as.
   const ownRequest = spec.path.join(" ") === "workspace request";
   const signed = !spec.raw && (spec.flags ?? []).includes("signed") && spec.who.includes("owner") && p.flags.signed === undefined && (!ownRequest || p.opts.as === undefined);
-  // The box streams logs -f and op show -w. status -w the controller draws again itself, so every box answers it.
   const stream = !spec.raw && spec.streams === true && (p.flags.follow === true || (p.flags.watch === true && spec.path[0] !== "status"));
   if (stream && cut.sel === "all") {
     const l = `${name} ${p.flags.follow ? "-f" : "-w"} follows one box. Name it with --box.`;
@@ -161,8 +152,6 @@ export function readLine(d: Deps, argv: readonly string[], specs: readonly Comma
 
 export type One = { box: Paired; stop?: Stop; envelopes?: Envelope[]; raw?: string[]; exit: number };
 
-// v2.6.1 (N-1) answers only its five reads, as version 3 answers. The controller draws their lines
-// and wraps each in an envelope of its own making, so the rest reads one shape.
 async function oldBox(d: Deps, c: Connected, a: Ask): Promise<One> {
   const L = linesFor(3);
   const on = { installId: c.box.installId, version: 3 };
@@ -189,11 +178,8 @@ async function oldBox(d: Deps, c: Connected, a: Ask): Promise<One> {
   return back({ stop: `${c.box.name} runs ${c.hello.release ?? "an older taskbox"}, which has no taskbox ${a.spec.path.join(" ")}${a.parsed.opts.away ? " --away" : ""}.`, next: "Nothing to do: the box updates itself within a day." });
 }
 
-// The agent's claim key for a box lives here, on the controller, in the agents user's home: a
-// request sends its public half and a proof by it over the box's claims nonce, and progress, end and
-// connect a proof by it for that step (workspace/claim.ts). The box binds the workspace and its files
-// to the key, so another agent can't end it or claim its files. Anything that goes wrong here stops
-// the command: nothing goes to the box unbound.
+// The agent's claim key lives on the controller. The box binds the workspace and its files to it, so another agent can't end it
+// or claim its files. Anything that goes wrong here stops the command.
 const claimHome = (d: Pick<Deps, "home">) => dirname(dirname(dirname(d.home.dir)));
 export async function withClaim(d: Pick<Deps, "home">, box: string, a: Pick<Ask, "spec" | "parsed" | "words">, now: number, nonce: () => Promise<string | Stop>): Promise<string[] | Stop> {
   const verb = a.spec.path.join(" ");
@@ -220,24 +206,6 @@ export async function withClaim(d: Pick<Deps, "home">, box: string, a: Pick<Ask,
   return a.words;
 }
 
-// rule add with no --key names the agent's claim key kept on this controller, so the key is in the
-// signed statement and on the Touch ID sheet, and the fingerprint is printed to compare at confirm.
-export function withRuleKey(d: Pick<Deps, "home" | "out">, box: string, a: Ask): Ask {
-  if (a.spec.path.join(" ") !== "workspace rule add" || a.parsed.opts.key !== undefined || typeof a.parsed.opts.agent !== "string") return a;
-  const k = (() => {
-    try {
-      return claimKept(claimHome(d), lower(box), a.parsed.opts.agent as string);
-    } catch {
-      return undefined;
-    }
-  })();
-  if (!k) return a;
-  const fp = fingerprint(k.pub);
-  d.out(`The rule names ${a.parsed.opts.agent}'s claim key ${fp}, kept on this controller. confirm at the box shows the same fingerprint; say no there if it differs.`);
-  return { ...a, words: [...a.words, "--key", fp], parsed: { ...a.parsed, opts: { ...a.parsed.opts, key: fp } } };
-}
-
-// An envelope from a line, or the stop that says why not.
 async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): Promise<Envelope[] | (Stop & { timedOut?: boolean })> {
   let r: Awaited<ReturnType<typeof boxCall>>;
   try {
@@ -247,14 +215,12 @@ async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): P
   }
   if (!r.ok) return { ...sshStop(c.box.name, r.why, limitMs), ...(r.why === "timeout" ? { timedOut: true } : {}) };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
-  return e.ok ? e.envelopes : { stop: `${c.box.name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." };
+  return e.ok ? e.envelopes : { stop: `${c.box.name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG };
 }
 
-// The owner's command, signed: the box's nonce for the handler's subject, the statement the box's own
-// statement.ts makes, the approval signer, then the line with --signed. A nonce that moved on while
-// the owner touched is fetched and signed again, once (spec 3.5).
+// A nonce that moved on while the person touched is fetched and signed again, once (spec 3.5).
 async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
-  const a = withRuleKey(d, c.box.name, asked);
+  const a = asked;
   const back = (s: Stop, exit: number = EXIT.failed): One => ({ box: c.box, stop: s, exit });
   const action = a.spec.path.join(".");
   const args = argsOf(a.parsed);
@@ -275,9 +241,7 @@ async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
       return back({ stop: "That command's words can't go in a statement the box reads.", next: "Nothing was signed." });
     }
     const sig = await signer(new TextEncoder().encode(statementText(st)));
-    // A declined Touch ID is the owner's no: exit 4, as a denial.
     if (!sig.ok) return back({ stop: sig.why, next: "Nothing was sent." }, sig.reason === "declined" ? EXIT.denied : EXIT.failed);
-    // The box's agent shell waits for the guard as long as a request can wait, so the call does too.
     // Once sent, a signature is never offered again for it: a call cut short says what to look at.
     const e = await call(d, c, lineFor(a.spec, [...a.words, "--signed", signedWord(st, sig.signature)], v), SIGNED_MS);
     if (isStop(e)) {
@@ -288,8 +252,7 @@ async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
       d.out("Another signed request reached the box first, so its nonce moved on. Signing once more.");
       continue;
     }
-    // An op it started is followed here, unless --detach asked otherwise: the drain or stop carries on
-    // at the box whatever this controller does.
+    // An op it started is followed unless --detach: the drain or stop carries on at the box either way.
     const op = e.at(-1)?.result?.op;
     if (typeof op === "string" && /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(op) && !a.parsed.flags.detach && (a.spec.flags ?? []).includes("detach")) return follow(d, c, a, op, e);
     return { box: c.box, envelopes: e, exit: e.at(-1)!.exit };
@@ -297,11 +260,7 @@ async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
   return back({ stop: "The box's nonce moved on twice.", next: "Try again in a moment." });
 }
 
-// An op's progress, read every few seconds with op show, each new line said once, until it ends or
-// the command's --timeout runs out (exit 3; the op carries on).
-// A stream from the box: each envelope line read as it comes by the shared schema and handed to each,
-// until the one marked final. No time limit: the box ends it, at its --timeout or the op's end, and
-// Ctrl-C here stops the watching only.
+// No time limit: the box ends it. Ctrl-C stops the watching only.
 async function streamCall(d: Deps, c: Connected, line: string, each: (e: Envelope) => void): Promise<{ exit: number } | Stop> {
   let last: Envelope | undefined;
   let bad: string | undefined;
@@ -323,7 +282,6 @@ async function streamCall(d: Deps, c: Connected, line: string, each: (e: Envelop
   return { exit: last.exit };
 }
 
-// How a stream shows: each envelope rebuilt with --json, else each line the first time it is seen.
 function shower(d: Deps, json: boolean) {
   const shown = new Set<string>();
   return (e: Envelope) => {
@@ -332,8 +290,6 @@ function shower(d: Deps, json: boolean) {
   };
 }
 
-// An op a signed drain or stop started, followed by the box's own op show -w as a stream, with the
-// command's --timeout (exit 3 when it runs out; the op carries on).
 async function follow(d: Deps, c: Connected, a: Ask, op: string, started: Envelope[]): Promise<One> {
   const show = shower(d, a.json);
   show(started.at(-1)!);
@@ -359,7 +315,6 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
     return typeof v === "string" && NONCE.test(v) ? v : { stop: `${name} gave no nonce for the claim key's proof.`, next: "Type taskbox check at the box." };
   };
   let r: Awaited<ReturnType<typeof boxCall>> | undefined;
-  // A request whose nonce moved on (another request applied first) is signed again, once.
   for (let i = 0; i < 2; i++) {
     const words = await withClaim(d, name, a, d.now(), nonce);
     if (isStop(words)) return { box: c.box, stop: words, exit: EXIT.failed };
@@ -372,11 +327,9 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
   }
   if (!r) return { box: c.box, stop: { stop: `${name} wasn't asked.`, next: "Try again." }, exit: EXIT.failed };
   if (!r.ok) return { box: c.box, stop: sshStop(name, r.why, ANSWER_MS), exit: EXIT.failed };
-  // The agent's own verbs answer in their own shape: their lines, cleaned, and the box's exit.
   if (a.spec.raw) return { box: c.box, raw: r.stdout.split("\n").filter((l) => l !== "").slice(0, 1000).map(cleanLine), exit: r.code };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
-  if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." }, exit: EXIT.failed };
-  // The owner's own Whole: Screen Sharing over Tailscale, to the account the box names.
+  if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG }, exit: EXIT.failed };
   const last = e.envelopes.at(-1)!;
   const r0 = last.result as Record<string, unknown> | undefined;
   if (a.spec.path.join(" ") === "workspace connect" && a.parsed.opts.screen === true && last.exit === 0 && r0?.screen === true && typeof r0.user === "string" && /^[a-z_][a-z0-9_.-]{0,31}$/.test(r0.user) && /^[0-9a-f.:]{3,45}$/i.test(c.target.address)) {
@@ -411,7 +364,6 @@ export function show(d: Deps, a: Ask, list: One[]): Shown {
   return { lines: many ? lines.slice(0, -1) : lines, json, exit };
 }
 
-// What each status read said, for the status line.
 function keep(d: Deps, list: One[]): void {
   const each: BoxStatus[] = list.map((o) => {
     const e = o.envelopes?.at(-1);
@@ -422,14 +374,11 @@ function keep(d: Deps, list: One[]): void {
   if (r.ok) save(d.home, statusFile(each), r.config.boxes.map((b) => b.node));
 }
 
-// Every box chosen, at once, each with its own checks and time limit; or the stop before any box.
-// done: a stop that a later round can't change (no config, no box by that name).
 export async function answers(d: Deps, a: Ask): Promise<One[] | (Stop & { done?: boolean })> {
   const cfg = configOrStop(d);
   if (isStop(cfg)) return { ...cfg, done: true };
   const chosen = chooseBoxes(cfg.config, a.sel, false);
   if (isStop(chosen)) return { ...chosen, done: true };
-  // This Mac's own Tailscale first: no ssh is tried while it is off.
   const ts = await tailnetOrStop(d);
   if (isStop(ts)) return ts;
   const list = await Promise.all(
@@ -442,10 +391,7 @@ export async function answers(d: Deps, a: Ask): Promise<One[] | (Stop & { done?:
   return list;
 }
 
-// taskbox policy show on the controller: never a box's own lines. Each box's --json result is read
-// through policyOfAnswer, with the install ID this controller paired and the owner's login typed
-// here, so a box's rules reach only its own tag, from people, never root. The text to paste is
-// made here from those results: policyBlock for several boxes, the entries or --whole for one.
+// policy show takes each box's rules only for its own tag, from people, never root. A box's own lines are never shown.
 export function policyShown(d: Deps, a: Ask, list: One[], owner: string): Shown {
   const good: BoxPolicy[] = [];
   const bad: string[] = [];
@@ -483,22 +429,23 @@ async function round(d: Deps, a: Ask): Promise<Shown & { done?: boolean }> {
 
 export interface ForwardIo {
   out: (line: string) => void;
+  err?: (line: string) => void;
   draw: (lines: string[]) => void;
   rounds?: number;
 }
 
 export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): Promise<number> {
   const a = readLine(d, argv);
+  const err = io.err ?? io.out;
   if ("shown" in a) {
-    for (const l of a.shown.json.length ? a.shown.json : a.shown.lines) io.out(l);
+    for (const l of a.shown.json.length ? a.shown.json : a.shown.lines) (a.shown.json.length || a.shown.exit === EXIT.ok ? io.out : err)(l);
     return a.shown.exit;
   }
-  // --force on a signed command cuts the graceful path short: the owner types yes here first, since
-  // the box takes the signature as the answer. -y answers it, as at the box.
+  // --force cuts the graceful path short and the box takes the signature as the answer, so the person types yes here first. -y answers it.
   if (a.signed && a.parsed.flags.force && !a.parsed.flags.yes && (a.spec.flags ?? []).includes("yes")) {
     if (!d.tty) {
       const l = `taskbox ${a.spec.path.join(" ")} --force asks for a typed yes, and there is no terminal here. Add --yes to answer it.`;
-      io.out(l);
+      err(l);
       return EXIT.usage;
     }
     if ((await d.ask(`taskbox ${a.spec.path.join(" ")} --force ends running jobs. Type yes to go on: `)).trim() !== "yes") {
@@ -512,7 +459,6 @@ export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): 
       if (i > 0) await d.sleep(WATCH_MS);
       const s = await round(d, a);
       last = s.exit;
-      // Nothing to watch: say why once, and stop.
       if (s.done) {
         for (const l of s.lines) io.out(l);
         return s.exit;
@@ -522,12 +468,11 @@ export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): 
     return last;
   }
   const s = await round(d, a);
-  for (const l of a.json ? s.json : s.lines) io.out(l);
+  if (a.json) for (const l of s.json) io.out(l);
+  else emit(s.lines, s.exit, io.out, err);
   return s.exit;
 }
 
-// The paired boxes a key flow runs on, each as a BoxLink (keys.ts): its own command line, sent with
-// --json in the version hello agreed, and its last envelope back. undefined when it can't be reached.
 export async function linksFor(d: Deps, sel: string | undefined, all: boolean): Promise<import("./keys.ts").BoxLink[] | Stop> {
   const cfg = configOrStop(d);
   if (isStop(cfg)) return cfg;

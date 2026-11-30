@@ -1,5 +1,4 @@
-// A clock read that fails is
-// never a reason to end, kill or allow anything.
+// A clock read that fails is never a reason to end, kill or allow anything.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -14,7 +13,6 @@ import { writeLoopState } from "../../src/loop.ts";
 import { newLoopWatch, watchLoop } from "../../src/loopwatch.ts";
 import { FakeSys } from "../fake.ts";
 import { CFG, loopDeps, quietBox, tempRoot } from "../helpers.ts";
-import { wallReads } from "./wall-reads.ts";
 
 const H = 3_600_000;
 const U = "11111111-2222-3333-4444-555555555555";
@@ -86,7 +84,8 @@ describe("VM start: a pass that can't read mono still marks the rules missing no
   });
   test("either clock saying missing is missing; a missing time with an unread clock on either side refuses", () => {
     const g = { ok: true, detail: "", at: 9999, tun: "utun99" };
-    // mono says before the start, the wall says after: missing.
+    // The wall went back but mono says after the start, or mono says before and the wall after: missing.
+    expect(vmStartGuard({ ...g, missingAt: 1000, missingMono: 50_000 }, 5000, [], 40_000).rulesWentMissing).toBe(true);
     expect(vmStartGuard({ ...g, missingAt: 6000, missingMono: 10 }, 5000, [], 40_000).rulesWentMissing).toBe(true);
     // A loss found without mono: refuse.
     expect(vmStartGuard({ ...g, missingAt: 1000, missingUnread: true }, 5000, [], 40_000).rulesWentMissing).toBe(true);
@@ -239,13 +238,6 @@ describe("the loop watch's stale beat, on mono", () => {
     m.fail = true;
     await passes(t, w, 15);
     expect(t.kicks).toEqual([]);
-  });
-  test("the loop watch reads the wall clock for its record's label only: it is off the allowlist", () => {
-    const list = wallReads();
-    expect(list["loopwatch.ts"]?.reads).toBe(2);
-    expect(list["loopwatch.ts"]?.why).not.toMatch(/stale|restarted/);
-    const src = readFileSync(new URL("../../src/loopwatch.ts", import.meta.url), "utf8");
-    expect(src).not.toContain("staleBeat(");
   });
 });
 

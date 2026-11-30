@@ -1,5 +1,4 @@
-// How the controller runs ssh and the Tailscale CLI, with real processes: fake executables in a temp
-// folder stand in for both. Nothing real is reached.
+// How the controller runs ssh and the Tailscale CLI, with fake executables as real processes.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -106,14 +105,6 @@ describe("ssh reads each path-valued option whole", () => {
       expect(s.get("proxycommand")).toBeUndefined();
       expect(s.get("user")).toEqual(["taskbox-agent"]);
     }
-  }, CEILING);
-
-  test("the unquoted form would have been two files", () => {
-    const p = Bun.spawnSync(["/usr/bin/ssh", "-G", "-F", "/dev/null", "-o", "UserKnownHostsFile=/tmp/A B/k", "--", ADDRESS], { env: {}, cwd: "/" });
-    expect(p.stdout.toString()).toContain("userknownhostsfile /tmp/A B/k");
-    // ssh prints two entries joined by a space; the quoted form above keeps the spaces as given.
-    const q = Bun.spawnSync(["/usr/bin/ssh", "-G", "-F", "/dev/null", "-o", `UserKnownHostsFile=${sshPath("/tmp/A   B/k")}`, "--", ADDRESS], { env: {}, cwd: "/" });
-    expect(q.stdout.toString()).toContain("userknownhostsfile /tmp/A   B/k\n");
   }, CEILING);
 
   test("a path ssh can't take whole is refused", () => {

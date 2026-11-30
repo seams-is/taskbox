@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } fro
 import { basename, dirname, join } from "node:path";
 import { readBoxFile } from "./boxsettings.ts";
 import { type AppRole, appName, appPage, conversionProblem, deleteLine, hookProblem, type InstallFail, installationProblem, installationsOf, installPage, PERMISSIONS, permissionsPage, publicProblem, reposProblem, ROLE_NAME, SLUG } from "./connect.ts";
-import type { Config, LoadRepo, Paths, SourceSettings } from "./config.ts";
+import type { Config, Paths, SourceSettings } from "./config.ts";
 import { jobLabel, leasePath, progressPath, type Report, reporter, reportsPath } from "./core/child.ts";
 import { begin, listOps, type Op, type OpFolder, readOp, writeOp } from "./core/ops.ts";
 import { opType } from "./optypes/index.ts";
@@ -15,7 +15,7 @@ import type { UnsignedHandler } from "./core/dispatch.ts";
 import { readRequest, readSpoolFile } from "./core/spool.ts";
 import type { Json } from "./core/statement.ts";
 import { CLOCK_LIMIT_S, clockOffsetS } from "./ghfail.ts";
-import { AppClient, apiCall, bodyOf, revokeToken, runnerGroupsOf, tokenCall, tokenRepos } from "./github.ts";
+import { AppClient, apiCall, bodyOf, revokeToken, tokenRepos } from "./github.ts";
 import { dropKey, keyFileName, listKeys, placePending, promoteKey, readAdoptedKey, readHeldKey } from "./keys.ts";
 import type { Log } from "./log.ts";
 import { runnerAppId, settingsRepoOf } from "./settings/connect.ts";
@@ -28,10 +28,8 @@ export const CONNECT_MS = 60 * 60_000;
 export const PHASES = ["making-runner", "installing-runner", "making-source", "installing-source", "keeping"] as const;
 export type Phase = (typeof PHASES)[number];
 
-// The op's declaration is src/optypes/connect.ts's.
 export const CONNECT_OP = { type: "connect" } as const;
 
-// What the browser should do, in the op's progress text, for the controller to read back.
 export type BrowserAsk = { make: AppRole; name: string } | { open: string };
 const MAKE = /^make (runner|source) ([a-z0-9][a-z0-9-]{0,33})$/;
 const OPEN = /^open (https:\/\/github\.com\/[A-Za-z0-9/_.-]{1,100})$/;
@@ -44,41 +42,34 @@ export function parseAsk(text: unknown): BrowserAsk | undefined {
   return o ? { open: o[1]! } : undefined;
 }
 
-// A code, or why there is none.
 export type CodeGot = { code: string } | { stop: string };
 
 export interface FlowDeps {
   sys: Pick<Sys, "fetch" | "timeout" | "now" | "sleep">;
   log: Pick<Log, "secret" | "write">;
   cfg: Config;
-  box: string; // this box's name, for the Apps' names
+  box: string;
   boxFile: string;
   pendingFile: string; // root's, 600
   keys: { dir: string; ownerUid: number; ownerGid: number };
   chown?: (path: string, uid: number, gid: number) => void;
   rootUid?: number;
-  since: number; // when the op began
+  since: number;
   say(line: string): void;
   phase(p: Phase, ask?: BrowserAsk): void;
   event(type: string, text: string, data?: Record<string, string | number | boolean>): void;
   code(role: AppRole, name: string, state: string): Promise<CodeGot>;
   open(url: string): void;
-  // Whether the op is still running. Its deadline or op cancel ends it, and the flow then stops.
   live?(): boolean;
-  // v2's key files still on the box (oldKeyFiles): with them, the product file's App is v2's own.
+  // With the old install's key files still on the box, the product file's App is the old install's own.
   v2Keys?: readonly string[];
-  // v2's Apps, adopted before anything else when box.json doesn't name the runner App yet; then the
-  // settings are read again.
   adopt?: { o: AdoptFrom; reload(): Config };
-  // This op's ID: a pending App is recorded under it, so only its own op's end drops it.
   op?: string;
-  // Once the keeping phase is reported, waits for the op's record to show it: past that point a
-  // cancel is refused, so nothing is kept for an op recorded as cancelled.
+  // Waits for the op's record to show the keeping phase: past it a cancel is refused.
   confirmKeeping?(): Promise<void>;
   rand?: (n: number) => Buffer;
 }
 
-// The op ended under the flow: its deadline, or op cancel.
 export class Ended extends Error {}
 const check = (d: Pick<FlowDeps, "live">) => {
   if (d.live && !d.live()) throw new Ended("the connect op ended");
@@ -108,8 +99,7 @@ export function writePendingFile(d: Pick<FlowDeps, "pendingFile" | "rootUid" | "
   writeOwnedText(d.pendingFile, `${JSON.stringify(f)}\n`, { mode: 0o600, owner: owner(d), ...(d.chown ? { chown: d.chown } : {}) });
 }
 
-// box.json with some keys set, the rest as it was, by one rename. A box.json taskbox set aside is
-// written anew, and the line says so.
+// A box.json taskbox set aside is written anew, and the line says so.
 export function writeBoxKeys(d: Pick<FlowDeps, "boxFile" | "rootUid" | "chown"> & { say?: (l: string) => void }, set: Record<string, unknown>): void {
   const b = readBoxFile(d.boxFile, owner(d));
   if (b.problem) d.say?.(`box.json was set aside (${b.problem}), so it is written anew with only what connect keeps.`);
@@ -119,31 +109,25 @@ export function writeBoxKeys(d: Pick<FlowDeps, "boxFile" | "rootUid" | "chown"> 
   writeOwnedText(d.boxFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o644, owner: owner(d), ...(d.chown ? { chown: d.chown } : {}) });
 }
 
-// The App each role keeps today. inBox: box.json names it, so it is v3's; else it is v2's, from the
-// product file, which the move to v3 adopts.
 export function keptApp(cfg: Config, role: AppRole): { appId: number; slug?: string; inBox: boolean } | undefined {
   if (role === "runner") return { appId: runnerAppId(cfg), ...(cfg.runnerApp ? { slug: cfg.runnerApp.app } : {}), inBox: !!cfg.runnerApp };
   const s = sourceOf(cfg);
   return s.type === "github-actions" ? { appId: s.appId, ...(s.app ? { slug: s.app } : {}), inBox: !!cfg.boxKeys?.includes("sources") } : undefined;
 }
 
-export type Wants = { jobs: string; load?: LoadRepo };
-export function wantsOf(cfg: Config, o: { jobs?: string; load?: LoadRepo | "off" } = {}): Wants {
-  const s = sourceOf(cfg);
-  const kept = s.type === "github-actions" ? s.repos.find((r): r is LoadRepo => typeof r === "object") : undefined;
-  const load = o.load === "off" ? undefined : (o.load ?? kept);
-  return { jobs: o.jobs ?? servedRepos(cfg)[0]!.name, ...(load ? { load } : {}) };
+export type Wants = { jobs: string };
+export function wantsOf(cfg: Config, o: { jobs?: string } = {}): Wants {
+  return { jobs: o.jobs ?? servedRepos(cfg)[0]!.name };
 }
-// The runner App: the settings repo, and the v2 release repo while a v2 install may read it.
 export const repoWants = (d: Pick<FlowDeps, "cfg">, role: AppRole, w: Wants): { want: string[]; may: string[] } =>
-  role === "runner" ? { want: [settingsRepoOf(d.cfg)], may: d.cfg.releaseRepo ? [`${d.cfg.org}/${d.cfg.releaseRepo}`] : [] } : { want: [w.jobs, ...(w.load ? [w.load.name] : [])], may: [] };
+  role === "runner" ? { want: [settingsRepoOf(d.cfg)], may: d.cfg.releaseRepo ? [`${d.cfg.org}/${d.cfg.releaseRepo}`] : [] } : { want: [w.jobs], may: [] };
 
 // key: GitHub refuses the key. clock: it refuses because the box's clock is off. fewer: the App lacks
 // a right its manifest has.
 export type Proof = { ok: true; slug: string; installation: number } | (InstallFail & { ok: false; key?: true; clock?: true; fewer?: true });
 export const fixable = (p: Proof) => !p.ok && (p.grew || p.waiting === true || p.fewer === true);
 
-// The clock guard from v2: a clock far off gets a 401 for every key, a good one too.
+// A clock far off gets a 401 for every key, a good one too.
 function refused(r: Response, now: number): Proof {
   const off = clockOffsetS(r, now);
   if (off !== null && Math.abs(off) > CLOCK_LIMIT_S) return { ok: false, why: `the box's clock is ${off} s off GitHub's, so GitHub refuses every key. Set the clock right (System Settings, General, Date & Time), then type taskbox connect github again`, grew: false, clock: true };
@@ -199,7 +183,6 @@ async function slugOf(app: AppClient): Promise<string | undefined> {
   return typeof s === "string" && SLUG.test(s) ? s : undefined;
 }
 
-// Waits while the owner can fix it on GitHub; each new reason is said once. A refused key ends it.
 export async function waitTrue(d: FlowDeps, role: AppRole, app: AppClient, w: Wants, first: Proof): Promise<Proof> {
   const until = d.sys.now() + WAIT_MS;
   let said = "";
@@ -224,8 +207,6 @@ export function fixPage(d: FlowDeps, slug: string, p: Proof): string {
 
 const repoLine = (d: FlowDeps, role: AppRole, w: Wants) => repoWants(d, role, w).want.join(" and ");
 
-// Making one App: the manifest, the code, the conversion and its checks, then the pending record and
-// the key handed over. A code GitHub doesn't take is passed over when another may come.
 export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefined, replacing?: number): Promise<{ id: number; slug: string; pem: string } | undefined> {
   const phase = role === "runner" ? "making-runner" : "making-source";
   const name = appName(d.cfg.org, d.box, role, rand(d, 2).toString("hex"));
@@ -238,7 +219,6 @@ export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefi
   check(d);
   if ("stop" in got) return void d.say(got.stop);
   d.log.secret(got.code);
-  // One conversion per App per op.
   const res = await apiCall(d.sys, "POST", `/app-manifests/${encodeURIComponent(got.code)}/conversions`).catch(() => undefined);
   if (!res?.ok) {
     // A code taken first by someone else converts once, and the box's conversion then fails.
@@ -259,7 +239,6 @@ export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefi
   const hook = await app.call("GET", "/app/hook/config").catch(() => undefined);
   const hookWhy = hook ? hookProblem(hook.status, await bodyOf(hook), d.cfg.org) : "GitHub couldn't be reached for the App's webhook";
   if (hookWhy) return refuse(hookWhy, conv.slug);
-  // Only a definite private answer passes; GitHub is asked again a few times first.
   let pubWhy: string | undefined = "GitHub couldn't be asked whether the App is private";
   for (let i = 0; i < 3 && pubWhy; i++) {
     if (i) await d.sys.sleep(2000);
@@ -285,8 +264,7 @@ export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefi
 
 type Ready = { role: AppRole; id: number; slug: string; installation: number; pending: boolean; replacing?: number };
 
-// One App made true: a pending one finished, a kept one proved and sent to what it lacks, or a new one
-// made. undefined, with a line said, when it can't be.
+// undefined, with a line said, when the App can't be made true.
 async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Promise<Ready | undefined> {
   const installing = role === "runner" ? "installing-runner" : "installing-source";
   const pend = readPendingFile(d).apps[role];
@@ -312,7 +290,6 @@ async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Pr
   let replacing: number | undefined;
   if (!target && kept) {
     const pem = heldKey(d, role, kept.appId);
-    // v2's App, not adopted yet: v2.6.1 still uses it, so no App is made beside it.
     if (!pem && !kept.inBox && d.v2Keys?.length) return void d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) is v2's, and the move to v3 adopts it with its key: as your admin user, type taskbox update. connect github makes no App beside it.`);
     if (pem) {
       const app = clientFor(d, kept.appId, pem);
@@ -361,7 +338,6 @@ async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Pr
   return { role, id: target.id, slug: done.slug, installation: done.installation, pending: target.pending, ...(target.replacing !== undefined ? { replacing: target.replacing } : {}) };
 }
 
-// Uninstalls an App with its own key. Whether every installation went.
 export async function uninstallAll(app: AppClient): Promise<boolean> {
   const r = await app.installations().catch(() => undefined);
   if (!r?.ok) return false;
@@ -373,12 +349,11 @@ export async function uninstallAll(app: AppClient): Promise<boolean> {
   return all;
 }
 
-export const sourceSettings = (id: number, slug: string, w: Wants): SourceSettings => ({ type: "github-actions", appId: id, app: slug, repos: [w.jobs, ...(w.load ? [w.load] : [])] });
+export const sourceSettings = (id: number, slug: string, w: Wants): SourceSettings => ({ type: "github-actions", appId: id, app: slug, repos: [w.jobs] });
 const sameSource = (a: SourceSettings, b: SourceSettings) =>
-  a.type === "github-actions" && b.type === "github-actions" && a.appId === b.appId && a.app === b.app && JSON.stringify(a.repos.map((r) => (typeof r === "string" ? r : [r.name, r.runnerGroup]))) === JSON.stringify(b.repos.map((r) => (typeof r === "string" ? r : [r.name, r.runnerGroup])));
+  a.type === "github-actions" && b.type === "github-actions" && a.appId === b.appId && a.app === b.app && JSON.stringify(a.repos) === JSON.stringify(b.repos);
 
-// Keeping, once both are proved: pending keys renamed, box.json written, then each replaced App's key
-// goes. A replaced App's key was refused, so it can't uninstall itself: the line gives its delete link.
+// A replaced App's key was refused, so it can't uninstall itself: the line gives its delete link.
 async function keep(d: FlowDeps, ready: Ready[], w: Wants): Promise<boolean> {
   check(d);
   d.phase("keeping");
@@ -400,10 +375,8 @@ async function keep(d: FlowDeps, ready: Ready[], w: Wants): Promise<boolean> {
   return true;
 }
 
-export type ConnectOpts = { jobs?: string; load?: LoadRepo | "off" };
+export type ConnectOpts = { jobs?: string };
 
-// taskbox connect github: 0 when both pass, 1 when one couldn't be made true (a line says why). An op
-// that ends under it (its deadline, op cancel) drops what it left pending, as op cancel does.
 export async function connectGithub(d: FlowDeps, o: ConnectOpts = {}): Promise<number> {
   try {
     if (d.adopt && !d.cfg.runnerApp && d.adopt.o.retire.length) {
@@ -423,73 +396,22 @@ async function connectOnce(d: FlowDeps, o: ConnectOpts): Promise<number> {
   const w = wantsOf(d.cfg, o);
   const jobsOwner = w.jobs.split("/")[0]!;
   if (jobsOwner.toLowerCase() !== d.cfg.org.toLowerCase()) return (d.say(`The jobs repo, ${w.jobs}, is in ${jobsOwner}, and this box's org is ${d.cfg.org}. The job source App installs only in its own org. Nothing changed.`), 1);
-  if (w.load && w.load.runnerGroup === d.cfg.runnerGroup) return (d.say(`The test repo's runner group must be its own, never ${d.cfg.runnerGroup}. Nothing changed.`), 1);
-  if (o.load === "off") return loadOff(d, w);
   const runner = await trueApp(d, "runner", w, keptApp(d.cfg, "source")?.appId);
   if (!runner) return 1;
   const source = await trueApp(d, "source", w, runner.id);
   if (!source) return 1;
   const ready = [runner, source];
-  if (w.load) {
-    const why = await loadGroupProblem(d, runner, w.load);
-    if (why) return (d.say(`Not connected: ${why}. Nothing changed.`), 1);
-  }
   const kept = sourceOf(d.cfg);
   const changed = ready.some((r) => r.pending) || d.cfg.runnerApp?.appId !== runner.id || !d.cfg.boxKeys?.includes("sources") || !sameSource(kept, sourceSettings(source.id, source.slug, w));
   if (!changed) return (d.say("Both Apps pass. Nothing changed."), 0);
   if (!(await keep(d, ready, w))) return 1;
   d.say(`Connected: ${ready.map((r) => `${ROLE_NAME[r.role]} ${r.slug}`).join(" and ")}. The loop takes them once no job runs. taskbox check shows them.`);
-  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR), and its templates (taskbox template apply).`);
-  return 0;
-}
-
-async function loadGroupProblem(d: FlowDeps, runner: Ready, load: LoadRepo): Promise<string | undefined> {
-  const pem = heldKey(d, "runner", runner.id, runner.pending);
-  if (!pem) return "the runner App's key isn't with the GitHub key keeper";
-  const t = await clientFor(d, runner.id, pem).token(runner.installation, { permissions: { organization_self_hosted_runners: "write" } }).catch(() => ({ status: 0 }));
-  if ("status" in t) return `GitHub answered ${t.status || "nothing"} for the runner App's token`;
-  try {
-    const r = await tokenCall(d.sys, t.token, "GET", `/orgs/${d.cfg.org}/actions/runner-groups?per_page=100`);
-    if (!r.ok) return `GitHub answered ${r.status} for the runner groups`;
-    return runnerGroupsOf(await bodyOf(r)).some((x) => x.name === load.runnerGroup) ? undefined : `there is no runner group named ${load.runnerGroup}`;
-  } finally {
-    await revokeToken(d.sys, t.token);
-  }
-}
-
-// --load off: the owner takes the App off the test repo first, then box.json drops it.
-async function loadOff(d: FlowDeps, w: Wants): Promise<number> {
-  const kept = keptApp(d.cfg, "source");
-  const pem = kept ? heldKey(d, "source", kept.appId) : undefined;
-  if (!kept || !pem) return (d.say("This box has no job source App yet. Type taskbox connect github first."), 1);
-  const app = clientFor(d, kept.appId, pem);
-  const only = { want: [w.jobs], may: [] };
-  let done = await proveApp(d, "source", app, only);
-  if (!done.ok && fixable(done)) {
-    const slug = kept.slug ?? (await slugOf(app)) ?? `app-${kept.appId}`;
-    const page = `${appPage(d.cfg.org, slug)}/installations`;
-    d.phase("installing-source", { open: page });
-    d.open(page);
-    d.say(`Take the App ${slug} off the test repo: on its Configure page, under Only select repositories, remove it. Waiting up to 10 minutes.`);
-    const until = d.sys.now() + WAIT_MS;
-    while (!done.ok && fixable(done) && d.sys.now() < until) {
-      await d.sys.sleep(POLL_MS);
-      check(d);
-      done = await proveApp(d, "source", app, only);
-    }
-  }
-  if (!done.ok) return (d.say(`Nothing changed: ${done.why}.`), 1);
-  d.phase("keeping");
-  writeBoxKeys(d, { sources: [sourceSettings(kept.appId, done.slug, w)] });
-  d.event("connect.kept", `The test repo is out of the job source App ${done.slug}.`, { role: "source", slug: done.slug, app: kept.appId });
-  d.say("The test repo is out of this box's settings. The loop takes it once no job runs.");
+  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR).`);
   return 0;
 }
 
 type NoCode = Omit<FlowDeps, "code" | "phase" | "since" | "box" | "open">;
 
-// taskbox disconnect github: the source App uninstalled with its own key, none kept, its key gone.
-// yes: the typed yes, asked once there is an App to disconnect.
 export async function disconnectGithub(d: NoCode, yes: (app: string) => Promise<boolean> = async () => true): Promise<number> {
   const kept = keptApp(d.cfg, "source");
   if (!kept) return (d.say("This box has no job source App. Nothing changed."), 0);
@@ -507,9 +429,7 @@ export async function disconnectGithub(d: NoCode, yes: (app: string) => Promise<
   return 0;
 }
 
-// op cancel's hook, and the flow's own at its deadline: a pending App is uninstalled with its own key,
-// its key and record go, and the line gives its delete link. A failed uninstall is said.
-// op: only that op's pending Apps; undefined drops every one.
+// A pending App is uninstalled with its own key, its key and record go, and the line gives its delete link. A failed uninstall is said.
 export async function cancelConnect(d: Pick<FlowDeps, "sys" | "log" | "cfg" | "keys" | "pendingFile" | "rootUid" | "chown">, op?: string): Promise<string[]> {
   const f = readPendingFile(d);
   const lines: string[] = [];
@@ -526,8 +446,6 @@ export async function cancelConnect(d: Pick<FlowDeps, "sys" | "log" | "cfg" | "k
   return lines;
 }
 
-// op cancel's cleanup, from the guard's handler context (src/optypes/connect.ts): the op's own pending
-// Apps, with the keeper's keys.
 export async function cancelPending(c: Pick<import("./core/dispatch.ts").HandlerCtx, "sys" | "cfg" | "p" | "state" | "rootUid" | "chown">, op: string): Promise<string[]> {
   const { uidOf } = await import("./accounts.ts");
   const { BROKER_ACCOUNT, brokerPathsOf } = await import("./keys.ts");
@@ -537,12 +455,9 @@ export async function cancelPending(c: Pick<import("./core/dispatch.ts").Handler
   return cancelConnect({ sys: c.sys, log: new Log(), cfg: c.cfg, keys: { dir: brokerPathsOf(c.p).keys, ownerUid: uid, ownerGid: 0 }, pendingFile: join(c.state.dir, "connect-pending.json"), rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) }, op);
 }
 
-// ---- The controller's code, through the agent spool ----
-// Unsigned, so anyone with the agent account can send one. The controller makes one 64-hex state per
-// App and signs only their SHA-256 hashes into its connect github; the box keeps the hashes on the op
-// and never holds or hands out a state. A code is taken only with a state whose hash matches,
-// compared in constant time; any other is refused here, with no GitHub call. The first code that
-// matches is the one conversion that App gets in this op.
+// Unsigned, so anyone with the agent account can send one. The box keeps only SHA-256 hashes of the controller's
+// states, never a state. A code is taken only with a state whose hash matches, compared in constant time;
+// any other is refused with no GitHub call.
 export const CODE_KIND = "connect-code";
 const OP_ID = /^op_[0-9A-HJKMNP-TV-Z]{26}$/;
 const CODE_RE = /^[A-Za-z0-9_-]{1,100}$/;
@@ -554,7 +469,6 @@ export function codeRequestProblem(body: Record<string, unknown>): string | unde
   return typeof body.code === "string" && CODE_RE.test(body.code) ? undefined : "a connect code is one code";
 }
 
-// The hashes the signed request carries, as the op keeps them in its params.
 export type StateHashes = { runner: string; source: string };
 export const stateHash = (state: string) => createHash("sha256").update(state).digest("hex");
 export function stateHashesProblem(v: unknown): string | undefined {
@@ -586,7 +500,6 @@ export function readCodeInbox(path: string, rootUid = 0): CodeInbox | undefined 
   return r.kind === "ok" ? r.value : undefined;
 }
 
-// The child's side: this op's code for this App, once.
 export function codeWaiter(d: Pick<FlowDeps, "sys" | "rootUid" | "live">, path: string, op: string, untilMs: number) {
   return async (role: AppRole): Promise<CodeGot> => {
     for (;;) {
@@ -598,10 +511,7 @@ export function codeWaiter(d: Pick<FlowDeps, "sys" | "rootUid" | "live">, path: 
   };
 }
 
-// ---- The move from v2.6.0 ----
-// Each v2 key is read once, proved and handed to the keeper; box.json names the Apps. Then the old
-// files move to root's attic, so the service account can no longer read them; a rollback to v2 puts
-// them back from there.
+// The old files move to root's attic once the keeper has every key, so the service account can no longer read them.
 export type AdoptFrom = { runnerKey: string; sourceKey?: string; serviceUid: number; attic: string; retire: readonly string[] };
 export async function adoptV2(d: NoCode, o: AdoptFrom): Promise<string[]> {
   const lines: string[] = [];
@@ -627,7 +537,6 @@ export async function adoptV2(d: NoCode, o: AdoptFrom): Promise<string[]> {
   const sslug = s.type === "github-actions" && o.sourceKey ? await take("source", s.appId, o.sourceKey) : undefined;
   if (s.type === "github-actions" && sslug) set.sources = [sourceSettings(s.appId, sslug, w)];
   if (Object.keys(set).length) writeBoxKeys(d, set);
-  // Only once every App is with the keeper: the loop then reads no old file.
   if (rslug && (s.type !== "github-actions" || sslug)) {
     mkdirSync(o.attic, { recursive: true, mode: 0o700 });
     const st = lstatSync(o.attic);
@@ -643,7 +552,6 @@ export async function adoptV2(d: NoCode, o: AdoptFrom): Promise<string[]> {
   return lines;
 }
 
-// The old key files the service account can read, for the move and the "Old App keys" row.
 export function oldKeyFiles(p: Pick<Paths, "key" | "oldKey" | "actionsKeyDir">): string[] {
   let names: string[] = [];
   try {
@@ -658,7 +566,6 @@ export function oldKeyFiles(p: Pick<Paths, "key" | "oldKey" | "actionsKeyDir">):
   });
 }
 
-// ---- taskbox connect status ----
 export type AppStatus = { role: AppRole; appId?: number; slug?: string; key: "held" | "missing" | "pending" | "unseen"; keyAgeDays?: number; pending?: { appId: number; slug: string } };
 export function connectStatus(d: Pick<FlowDeps, "cfg" | "keys" | "pendingFile" | "rootUid"> & { sys: Pick<Sys, "now"> }): { apps: AppStatus[]; unfinished: boolean } {
   const f = readPendingFile(d);
@@ -684,11 +591,7 @@ export function connectStatus(d: Pick<FlowDeps, "cfg" | "keys" | "pendingFile" |
   return { apps, unfinished: !!(f.apps.runner || f.apps.source) };
 }
 
-// ---- The op ----
-// At the box the admin's command runs the flow and writes the op's first record; from then on it holds
-// the lease and sends reports, and the guard's follow is the record's only writer. from: "box" or
-// "controller", which says where the code comes from.
-// limitMs: --timeout, at most CONNECT_MS, the manifest code's life on GitHub.
+// from: where the code comes from. limitMs: --timeout, at most CONNECT_MS, the manifest code's life on GitHub.
 export function openConnectOp(o: { ops: OpFolder; now: number; boot: string; actor: string; limitMs?: number; params: Record<string, Json> }): { op: Op; send: (r: Report) => void } | { why: string } {
   const limitMs = Math.min(o.limitMs ?? CONNECT_MS, CONNECT_MS);
   const b = begin(listOps(o.ops).ops, opType(CONNECT_OP.type), { subject: "box", params: o.params, actor: o.actor, deadline: o.now + limitMs }, o.now);
@@ -699,11 +602,8 @@ export function openConnectOp(o: { ops: OpFolder; now: number; boot: string; act
   return { op, send: (x) => r.send(x) };
 }
 
-// Whether a connect op is running: disconnect waits for it.
 export const connectRunning = (ops: Pick<OpFolder, "dir" | "owner">) => listOps(ops).ops.find((x) => x.type === CONNECT_OP.type && x.state === "running");
 
-// The guard's side, for the shared request dispatcher: one connect-code request applied to the inbox
-// (root's, 600). The outcome's why, or undefined when the code was kept.
 export function applyCodeRequest(o: { inbox: string; ops: Pick<OpFolder, "dir" | "owner">; rootUid?: number; chown?: (p: string, u: number, g: number) => void }, body: Record<string, unknown>): string | undefined {
   const why = codeRequestProblem(body);
   if (why) return why;
@@ -713,9 +613,6 @@ export function applyCodeRequest(o: { inbox: string; ops: Pick<OpFolder, "dir" |
   return undefined;
 }
 
-// The agent spool's connect-code handler, in the shape of the shared dispatcher's unsigned handlers
-// (core/dispatch.ts on its branch): its handlers list adds this one line once it lands.
-// The requests pass writes one summary of refused codes a pass; the handler writes none.
 export const CONNECT_CODE_HANDLER: UnsignedHandler = {
   kind: CODE_KIND,
   check: codeRequestProblem,
@@ -725,9 +622,7 @@ export const CONNECT_CODE_HANDLER: UnsignedHandler = {
   },
 };
 
-// The spool's screen for connect-code files, made once a pass: the running controller connects and
-// their state hashes are read once, then each file costs one small read and a hash. A file that
-// can't be one the open connect takes is dropped before the cut.
+// Dropped before the cut: a file that can't be one the open connect takes.
 export function connectCodeScreen(o: { ops: Pick<OpFolder, "dir" | "owner">; spool: string; agent: number; now: number }): (name: string) => boolean {
   let open: Pick<Op, "id" | "type" | "state" | "phase" | "params">[] | undefined;
   return (name) => {
@@ -741,9 +636,6 @@ export function connectCodeScreen(o: { ops: Pick<OpFolder, "dir" | "owner">; spo
   };
 }
 
-// A controller's connect, opened by the guard for its signed connect github: the op's record, with
-// the state hashes its statement carried. The guard then starts the child (connectchild.ts) through
-// runChild. Nothing secret comes back.
 export function openControllerConnect(o: { ops: OpFolder; now: number; actor: string; params: Record<string, Json>; stateHashes: unknown }): { op: Op } | { why: string } {
   const why = stateHashesProblem(o.stateHashes);
   if (why) return { why };
@@ -754,8 +646,6 @@ export function openControllerConnect(o: { ops: OpFolder; now: number; actor: st
   return { op: b.op };
 }
 
-// Waits for the op's record to show the keeping phase, at most a minute: the guard applies reports
-// each tick. An op that ended stops the flow.
 export async function confirmPhase(d: { sys: Pick<Sys, "sleep" | "now">; read(): Op | undefined }, phase: Phase): Promise<void> {
   const until = d.sys.now() + 60_000;
   for (;;) {
@@ -767,9 +657,7 @@ export async function confirmPhase(d: { sys: Pick<Sys, "sleep" | "now">; read():
   }
 }
 
-// The guard's cleanup: a pending App whose op was cancelled or passed its deadline is dropped, as op
-// cancel does, whichever process ran the op. A connect that failed on its own keeps its App for the
-// next connect to finish.
+// A connect that failed on its own keeps its App for the next connect to finish.
 export async function cleanEndedConnects(d: Pick<FlowDeps, "sys" | "log" | "cfg" | "keys" | "pendingFile" | "rootUid" | "chown">, ops: Pick<OpFolder, "dir" | "owner">): Promise<string[]> {
   const f = readPendingFile(d);
   const lines: string[] = [];
@@ -781,8 +669,6 @@ export async function cleanEndedConnects(d: Pick<FlowDeps, "sys" | "log" | "cfg"
   return lines;
 }
 
-// Where v2 put its keys, for the move: the runner key in root's folder (v2.8.0) or the service's
-// home, the source key under its App's ID, and every old file to move once both are kept.
 export function v2AdoptFrom(p: Paths, cfg: Config, serviceUid: number): AdoptFrom {
   const s = sourceOf(cfg);
   return {

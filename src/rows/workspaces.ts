@@ -1,5 +1,4 @@
-// The "Workspaces" row: whether workspaces are on, the state readable, the sizes against the VM
-// budget, and what holds room now. A Whole holding CI is expected, never a failure.
+// The "Workspaces" row: whether workspaces are on, sizes against the VM budget, and what holds room. A Whole holding CI is expected, never a failure.
 import { budgetOf } from "../config.ts";
 import type { Check, CheckContext } from "../checks.ts";
 import type { Row } from "../core/rows.ts";

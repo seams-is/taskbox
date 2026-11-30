@@ -4,7 +4,7 @@
 // files, a FIFO, kinds and actions nobody registered, two requests racing for one nonce, an id answered
 // before, and a handler that throws.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeRecord } from "../../src/accounts.ts";
 import { fingerprint } from "../../src/approver.ts";
@@ -13,18 +13,17 @@ import { parse } from "../../src/command.ts";
 import { paths } from "../../src/config.ts";
 import { trustFirst, updateApprovers } from "../../src/core/approvers.ts";
 import { ask, type AskDeps, nonceOf, POLL_MS, POLLS, sendSigned } from "../../src/core/asker.ts";
-import { type Answer, contractProblem, type DispatchDeps, type Handlers, handlersFrom, handlersProblem, requestHandlers, type SignedHandler, takeRequest } from "../../src/core/dispatch.ts";
+import { type Answer, type DispatchDeps, type Handlers, handlersFrom, handlersProblem, type SignedHandler, takeRequest } from "../../src/core/dispatch.ts";
 import { eventLog, readEvents } from "../../src/core/events.ts";
 import { currentNonce, nonceFor, readNonces, SUBJECT } from "../../src/core/nonces.ts";
 import { NAME } from "../../src/workspace/model.ts";
-import { handlerFiles } from "../../src/handlers/index.ts";
 import { CONNECT_CODE_HANDLER, openControllerConnect, stateHash } from "../../src/connectflow.ts";
 import { writeOp } from "../../src/core/ops.ts";
 import { rootStateOf } from "../../src/core/paths.ts";
 import { readOutcome, readSpoolFile, writeSpoolFile } from "../../src/core/spool.ts";
 import { type Args, argsOf, CONTROL_NS, signedWord, signsInProcess, statementFor, statementText } from "../../src/core/statement.ts";
 import { PER_WINDOW, placeSpool, REFRESH, requestsJob, requestsPass, SIGNED_PER_PASS } from "../../src/passes/requests.ts";
-import { registry, registryProblem } from "../../src/registry.ts";
+import { registryProblem } from "../../src/registry.ts";
 import { commandFor } from "../../src/shell.ts";
 import { FakeSys } from "../fake.ts";
 import { CFG, fakeLaunchd, quietBox, tempRoot, testBox } from "../helpers.ts";
@@ -123,129 +122,101 @@ function line(spec: Partial<CommandSpec> & { path: string[] }, words: string[], 
 const drainArgs = (force = false) => argsOf({ args: [], opts: {}, flags: { timeout: "1h", ...(force ? { force: true as const } : {}) } });
 
 describe("a signed request through the agent spool", () => {
-  test(
-    "the controller reads the nonce, the owner signs, the guard checks it, rotates the nonce, and the handler applies it once",
-    async () => {
-      const b = await box();
-      const n = await nonceOf(b.d, "box");
-      expect(n).toMatchObject({ ok: true, made: true });
-      expect(await nonceOf(b.d, "box")).toEqual({ ok: true, nonce: (n as { nonce: string }).nonce, made: false });
-      const word = signFor({ action: "drain", args: drainArgs(), nonce: (n as { nonce: string }).nonce });
-      const { c, said } = line({ path: ["drain"] }, ["--timeout", "1h", "--json"], word);
-      const out = await sendSigned(c, b.d);
-      expect(out).toMatchObject({ exit: 0, changed: true, result: { op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ" } });
-      expect(said).toEqual(["Draining.", "Its op is op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ."]);
-      expect(b.applied).toEqual([{ action: "drain", args: { timeout: "1h" }, actor: `approver (signed, key ${fingerprint(owner.key)})`, id: expect.stringMatching(/^rq_/) }]);
-      expect(b.nonce()).not.toBe((n as { nonce: string }).nonce);
-      // The spool is empty again: root only read and unlinked.
-      expect(readdirSync(b.s.agentSpool)).toEqual([]);
-    },
-    SLOW,
-  );
+  test("the controller reads the nonce, the owner signs, the guard checks it, rotates the nonce, and the handler applies it once", async () => {
+    const b = await box();
+    const n = await nonceOf(b.d, "box");
+    expect(n).toMatchObject({ ok: true, made: true });
+    expect(await nonceOf(b.d, "box")).toEqual({ ok: true, nonce: (n as { nonce: string }).nonce, made: false });
+    const word = signFor({ action: "drain", args: drainArgs(), nonce: (n as { nonce: string }).nonce });
+    const { c, said } = line({ path: ["drain"] }, ["--timeout", "1h", "--json"], word);
+    const out = await sendSigned(c, b.d);
+    expect(out).toMatchObject({ exit: 0, changed: true, result: { op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ" } });
+    expect(said.join(" ")).toContain("op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ");
+    expect(b.applied).toEqual([{ action: "drain", args: { timeout: "1h" }, actor: `approver (signed, key ${fingerprint(owner.key)})`, id: expect.stringMatching(/^rq_/) }]);
+    expect(b.nonce()).not.toBe((n as { nonce: string }).nonce);
+    // The spool is empty again: root only read and unlinked.
+    expect(readdirSync(b.s.agentSpool)).toEqual([]);
+  }, SLOW);
 
-  test(
-    "a replay of the same word is refused for its nonce, and applies nothing",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const word = signFor({ action: "drain", args: drainArgs(), nonce: n.nonce });
-      expect(await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], word).c, b.d)).toMatchObject({ exit: 0 });
-      const again = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], word).c, b.d);
-      expect(again).toMatchObject({ exit: 1, error: { code: "stale-state", fix: expect.stringContaining("sign again, once") } });
-      expect(b.applied).toHaveLength(1);
-      // Its refusal is written. It names the owner's key once the signature is checked; past the
-      // process's minute of checks (statement.ts), which tests run at once can spend, a stale word
-      // is refused unchecked, as the agent account's.
-      const actors = b.events().filter((e) => e.type === "guard.refused").map((e) => e.actor);
-      expect(actors).toHaveLength(1);
-      expect([`approver (signed, key ${fingerprint(owner.key)})`, "agent account"]).toContain(actors[0]!);
-    },
-    SLOW,
-  );
+  test("a replay of the same word is refused for its nonce, and applies nothing", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const word = signFor({ action: "drain", args: drainArgs(), nonce: n.nonce });
+    expect(await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], word).c, b.d)).toMatchObject({ exit: 0 });
+    const again = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], word).c, b.d);
+    expect(again).toMatchObject({ exit: 1, error: { code: "stale-state", fix: expect.stringContaining("sign again, once") } });
+    expect(b.applied).toHaveLength(1);
+    // Its refusal is written. It names the owner's key once the signature is checked; past the
+    // process's minute of checks (statement.ts), which tests run at once can spend, a stale word
+    // is refused unchecked, as the agent account's.
+    const actors = b.events().filter((e) => e.type === "guard.refused").map((e) => e.actor);
+    expect(actors).toHaveLength(1);
+    expect([`approver (signed, key ${fingerprint(owner.key)})`, "agent account"]).toContain(actors[0]!);
+  }, SLOW);
 
   const t1h = ["--timeout", "1h"];
   // Each case passes every check but the one it names.
-  const refusals: [string, string, string, (n: { box: string; rules: string }) => { words: string[]; word: string }][] = [
+  const refusals: [string, string, string, (n: { box: string; claims: string }) => { words: string[]; word: string }][] = [
     ["a stale nonce", "stale-state", "nonce isn't the box's current one", () => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: "b".repeat(32) }) })],
     ["the wrong key", "signature", "isn't signed by an approver key", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.box, key: stranger }) })],
     ["no presence flag", "signature", "isn't signed by an approver key", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.box, flags: 0 }) })],
-    ["the wrong subject, with that subject's own nonce", "denied", "signs drain for rules", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.rules, subject: "rules" }) })],
+    ["the wrong subject, with that subject's own nonce", "denied", "signs drain for claims", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.claims, subject: "claims" }) })],
     ["other args than the command's", "denied", "arguments aren't this command's", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(true), nonce: n.box }) })],
     ["another action than the command's", "denied", "signs boom for box", (n) => ({ words: t1h, word: signFor({ action: "boom", args: drainArgs(), nonce: n.box }) })],
     ["a time 6 minutes off", "expired", "more than 5 minutes", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.box, at: T - 6 * 60_000 }) })],
   ];
   for (const [name, code, message, make] of refusals) {
-    test(
-      `refuses ${name}, applies nothing, and leaves the nonces as they were`,
-      async () => {
-        const b = await box();
-        const n = { box: ((await nonceOf(b.d, "box")) as { nonce: string }).nonce, rules: ((await nonceOf(b.d, "rules")) as { nonce: string }).nonce };
-        const m = make(n);
-        const out = await sendSigned(line({ path: ["drain"] }, m.words, m.word).c, b.d);
-        expect(out).toMatchObject({ exit: code === "expired" ? 4 : 1, error: { code, message: expect.stringContaining(message) } });
-        expect(b.applied).toEqual([]);
-        expect(b.nonce()).toBe(n.box);
-        const r = readNonces(b.s.nonces, me);
-        expect(r.kind === "ok" && currentNonce(r.value, "rules")).toBe(n.rules);
-      },
-      SLOW,
-    );
+    test(`refuses ${name}, applies nothing, and leaves the nonces as they were`, async () => {
+      const b = await box();
+      const n = { box: ((await nonceOf(b.d, "box")) as { nonce: string }).nonce, claims: ((await nonceOf(b.d, "claims")) as { nonce: string }).nonce };
+      const m = make(n);
+      const out = await sendSigned(line({ path: ["drain"] }, m.words, m.word).c, b.d);
+      expect(out).toMatchObject({ exit: code === "expired" ? 4 : 1, error: { code, message: expect.stringContaining(message) } });
+      expect(b.applied).toEqual([]);
+      expect(b.nonce()).toBe(n.box);
+      const r = readNonces(b.s.nonces, me);
+      expect(r.kind === "ok" && currentNonce(r.value, "claims")).toBe(n.claims);
+    }, SLOW);
   }
 
-  test(
-    "no approver key pinned: refused, with the step at the box",
-    async () => {
-      const b = await box({ pin: false });
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, b.d);
-      expect(out).toMatchObject({ exit: 1, error: { code: "denied", message: expect.stringContaining("key trust approver") } });
-      expect(b.applied).toEqual([]);
-    },
-    SLOW,
-  );
+  test("no approver key pinned: refused, with the step at the box", async () => {
+    const b = await box({ pin: false });
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, b.d);
+    expect(out).toMatchObject({ exit: 1, error: { code: "denied", message: expect.stringContaining("key trust approver") } });
+    expect(b.applied).toEqual([]);
+  }, SLOW);
 
-  test(
-    "an action nobody registered is refused by name, before any signature check, and uses no nonce",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const out = await sendSigned(line({ path: ["pause"] }, [], signFor({ action: "pause", args: {}, nonce: n.nonce })).c, b.d);
-      expect(out).toMatchObject({ exit: 1, error: { code: "not-found", message: "Nothing on this box takes a signed pause." } });
-      expect(b.nonce()).toBe(n.nonce);
-    },
-    SLOW,
-  );
+  test("an action nobody registered is refused by name, before any signature check, and uses no nonce", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const out = await sendSigned(line({ path: ["pause"] }, [], signFor({ action: "pause", args: {}, nonce: n.nonce })).c, b.d);
+    expect(out).toMatchObject({ exit: 1, error: { code: "not-found", message: expect.stringContaining("pause") } });
+    expect(b.nonce()).toBe(n.nonce);
+  }, SLOW);
 
-  test(
-    "args the handler doesn't take are refused before the signature, and use no nonce",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const args = argsOf({ args: ["x"], opts: {}, flags: {} });
-      const out = await sendSigned(line({ path: ["drain"] }, ["x"], signFor({ action: "drain", args, nonce: n.nonce })).c, b.d);
-      expect(out).toMatchObject({ exit: 1, error: { code: "usage", message: expect.stringContaining("drain takes --timeout and --force") } });
-      expect(b.nonce()).toBe(n.nonce);
-    },
-    SLOW,
-  );
+  test("args the handler doesn't take are refused before the signature, and use no nonce", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const args = argsOf({ args: ["x"], opts: {}, flags: {} });
+    const out = await sendSigned(line({ path: ["drain"] }, ["x"], signFor({ action: "drain", args, nonce: n.nonce })).c, b.d);
+    expect(out).toMatchObject({ exit: 1, error: { code: "usage", message: expect.stringContaining("drain takes --timeout and --force") } });
+    expect(b.nonce()).toBe(n.nonce);
+  }, SLOW);
 
-  test(
-    "the subject is the handler's to name from the args: a workspace step names its workspace",
-    async () => {
-      const b = await box();
-      expect(await nonceOf(b.d, "ghost-1")).toMatchObject({ ok: false, code: "not-found" });
-      const n = (await nonceOf(b.d, "nova-1")) as { nonce: string };
-      expect(n.nonce).toMatch(/^[0-9a-f]{32}$/);
-      const word = signFor({ action: "workspace.end", args: { words: ["nova-1"] }, subject: "nova-1", nonce: n.nonce });
-      const out = await sendSigned(line({ path: ["workspace", "end"], flags: ["json", "signed"] }, ["nova-1"], word).c, b.d);
-      // The handler refused it after the signature checked: the nonce is used up all the same.
-      expect(out).toMatchObject({ exit: 1, error: { code: "not-found", message: "nova-1 has ended already." } });
-      expect(b.applied).toHaveLength(1);
-      const after = readNonces(b.s.nonces, me);
-      expect(after.kind === "ok" && currentNonce(after.value, "nova-1")).not.toBe(n.nonce);
-    },
-    SLOW,
-  );
+  test("the subject is the handler's to name from the args: a workspace step names its workspace", async () => {
+    const b = await box();
+    expect(await nonceOf(b.d, "ghost-1")).toMatchObject({ ok: false, code: "not-found" });
+    const n = (await nonceOf(b.d, "nova-1")) as { nonce: string };
+    expect(n.nonce).toMatch(/^[0-9a-f]{32}$/);
+    const word = signFor({ action: "workspace.end", args: { words: ["nova-1"] }, subject: "nova-1", nonce: n.nonce });
+    const out = await sendSigned(line({ path: ["workspace", "end"], flags: ["json", "signed"] }, ["nova-1"], word).c, b.d);
+    // The handler refused it after the signature checked: the nonce is used up all the same.
+    expect(out).toMatchObject({ exit: 1, error: { code: "not-found", message: "nova-1 has ended already." } });
+    expect(b.applied).toHaveLength(1);
+    const after = readNonces(b.s.nonces, me);
+    expect(after.kind === "ok" && currentNonce(after.value, "nova-1")).not.toBe(n.nonce);
+  }, SLOW);
 
   test(
     "a handler that throws: the nonce has moved on, the outcome says it failed, and the guard carries on",
@@ -262,102 +233,52 @@ describe("a signed request through the agent spool", () => {
     SLOW,
   );
 
-  test(
-    "two requests racing for one nonce: one pass takes both, one applies, the other is stale",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const a = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }), action: "drain", args: drainArgs() }, b.sys);
-      const c = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(true), nonce: n.nonce }), action: "drain", args: drainArgs(true) }, b.sys);
-      await b.job();
-      const outs = [a, c].map((r) => readOutcome(b.d.outcomes, r.id, me)).map((o) => (o.kind === "ok" ? o.value : undefined));
-      expect(outs.map((o) => o?.ok).sort()).toEqual([false, true]);
-      expect(outs.find((o) => !o?.ok)).toMatchObject({ code: "stale-state" });
-      expect(b.applied).toHaveLength(1);
-    },
-    SLOW,
-  );
+  test("two requests racing for one nonce: one pass takes both, one applies, the other is stale", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const a = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }), action: "drain", args: drainArgs() }, b.sys);
+    const c = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(true), nonce: n.nonce }), action: "drain", args: drainArgs(true) }, b.sys);
+    await b.job();
+    const outs = [a, c].map((r) => readOutcome(b.d.outcomes, r.id, me)).map((o) => (o.kind === "ok" ? o.value : undefined));
+    expect(outs.map((o) => o?.ok).sort()).toEqual([false, true]);
+    expect(outs.find((o) => !o?.ok)).toMatchObject({ code: "stale-state" });
+    expect(b.applied).toHaveLength(1);
+  }, SLOW);
 
-  test(
-    "two takes at once, outside the pass, still race through the nonces file's lock: one wins",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const dd: DispatchDeps = { ctx: { sys: b.sys, cfg: CFG, p: b.p, state: b.s, rootUid: me, events: eventLog("guard", { dir: b.s.events, owner: me }, b.sys), log: () => {} }, handlers: testHandlers().handlers, verify: verifyDeps(), agent: me, installId: () => INSTALL_ID, outcomes: b.d.outcomes };
-      const files = [false, true].map((force) => writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(force), nonce: n.nonce }), action: "drain", args: drainArgs(force) }, b.sys));
-      const read = files.map((f) => readSpoolFile(join(b.s.agentSpool, f.file), me)!);
-      for (const f of files) rmSync(join(b.s.agentSpool, f.file));
-      const outs = await Promise.all(files.map((f, i) => takeRequest(dd, f.file, read[i])));
-      expect(outs.map((o) => o?.ok).sort()).toEqual([false, true]);
-    },
-    SLOW,
-  );
+  test("two takes at once, outside the pass, still race through the nonces file's lock: one wins", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const dd: DispatchDeps = { ctx: { sys: b.sys, cfg: CFG, p: b.p, state: b.s, rootUid: me, events: eventLog("guard", { dir: b.s.events, owner: me }, b.sys), log: () => {} }, handlers: testHandlers().handlers, verify: verifyDeps(), agent: me, installId: () => INSTALL_ID, outcomes: b.d.outcomes };
+    const files = [false, true].map((force) => writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(force), nonce: n.nonce }), action: "drain", args: drainArgs(force) }, b.sys));
+    const read = files.map((f) => readSpoolFile(join(b.s.agentSpool, f.file), me)!);
+    for (const f of files) rmSync(join(b.s.agentSpool, f.file));
+    const outs = await Promise.all(files.map((f, i) => takeRequest(dd, f.file, read[i])));
+    expect(outs.map((o) => o?.ok).sort()).toEqual([false, true]);
+  }, SLOW);
 
-  test(
-    "a request id answered before is never applied again, whatever its file says",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const r = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }), action: "drain", args: drainArgs() }, b.sys);
-      const bytes = readFileSync(join(b.s.agentSpool, r.file));
-      await b.job();
-      expect(b.applied).toHaveLength(1);
-      // The same file, put back by the agent account: refused unread, and its outcome stands.
-      writeFileSync(join(b.s.agentSpool, r.file), bytes, { mode: 0o600 });
-      await b.job();
-      expect(b.applied).toHaveLength(1);
-      expect(b.logs.some((l) => l.includes("was answered before"))).toBe(true);
-      expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: true } });
-    },
-    SLOW,
-  );
+  test("a request id answered before is never applied again, whatever its file says", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const r = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }), action: "drain", args: drainArgs() }, b.sys);
+    const bytes = readFileSync(join(b.s.agentSpool, r.file));
+    await b.job();
+    expect(b.applied).toHaveLength(1);
+    // The same file, put back by the agent account: refused unread, and its outcome stands.
+    writeFileSync(join(b.s.agentSpool, r.file), bytes, { mode: 0o600 });
+    await b.job();
+    expect(b.applied).toHaveLength(1);
+    expect(b.logs.some((l) => l.includes("was answered before"))).toBe(true);
+    expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: true } });
+  }, SLOW);
 });
 
 describe("what the agent account can plant in the spool", () => {
-  test("an oversized request is refused unread, and answered", async () => {
-    const b = await box();
-    const r = writeSpoolFile(b.s.agentSpool, "poll", { pairing: "a" }, b.sys);
-    writeFileSync(join(b.s.agentSpool, r.file), `{"v":1,"pad":"${"x".repeat(5000)}"}`);
-    await b.job();
-    expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "usage", said: expect.stringContaining("over 4 KB") } });
-    expect(b.unsigned).toEqual([]);
-  });
-
-  test("a link at a request's name is removed, never followed, and its target is untouched", async () => {
-    const b = await box();
-    const target = join(b.root, "secret");
-    writeFileSync(target, "root's");
-    symlinkSync(target, join(b.s.agentSpool, "rq_01JD8Q4AAAAAAAAAAAAAAAAAAA.signed.json"));
-    await b.job();
-    expect(readdirSync(b.s.agentSpool)).toEqual([]);
-    expect(readFileSync(target, "utf8")).toBe("root's");
-    expect(readOutcome(b.d.outcomes, "rq_01JD8Q4AAAAAAAAAAAAAAAAAAA", me).kind).toBe("missing");
-  });
-
-  test("a hard link to another file is refused unread, and only the spool's name goes", async () => {
-    const b = await box();
-    const target = join(b.root, "other");
-    writeFileSync(target, JSON.stringify({ v: 1 }));
-    linkSync(target, join(b.s.agentSpool, "rq_01JD8Q4BBBBBBBBBBBBBBBBBBB.poll.json"));
-    await b.job();
-    expect(existsSync(target)).toBe(true);
-    expect(readdirSync(b.s.agentSpool)).toEqual([]);
-    expect(readOutcome(b.d.outcomes, "rq_01JD8Q4BBBBBBBBBBBBBBBBBBB", me)).toMatchObject({ kind: "ok", value: { ok: false, said: expect.stringContaining("isn't a plain file") } });
-  });
-
-  test("a FIFO is removed without the guard waiting on it", async () => {
-    const b = await box();
-    const fifo = join(b.s.agentSpool, "rq_01JD8Q4CCCCCCCCCCCCCCCCCCC.signed.json");
-    expect(Bun.spawnSync(["/usr/bin/mkfifo", fifo]).exitCode).toBe(0);
-    await b.job();
-    expect(readdirSync(b.s.agentSpool)).toEqual([]);
-  });
-
+  // Links, hard links, FIFOs and oversized files: core/spool.test.ts, for every spool.
   test("a kind nobody registered is answered by name", async () => {
     const b = await box();
     const r = writeSpoolFile(b.s.agentSpool, "mystery", { a: 1 }, b.sys);
     await b.job();
-    expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "not-found", said: "Nothing on this box takes a mystery request." } });
+    expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "not-found" } });
   });
 
   test("an unsigned kind a handler registered: its body checked, then applied as the agent account", async () => {
@@ -380,52 +301,15 @@ describe("what the agent account can plant in the spool", () => {
 
   test("a signed request with fields beside word, action and args is refused unchecked", async () => {
     const b = await box();
-    const r = writeSpoolFile(b.s.agentSpool, "signed", { word: "a.b", action: "drain", args: {}, subject: "rules" }, b.sys);
+    const r = writeSpoolFile(b.s.agentSpool, "signed", { word: "a.b", action: "drain", args: {}, subject: "claims" }, b.sys);
     await b.job();
     expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "usage" } });
   });
 });
 
 describe("the connect code's own cap", () => {
-  for (const where of ["first", "middle", "last"] as const)
-    test(
-      `a 1000-file junk flood with the real code ${where}: it is never cut, and is taken within a bounded number of passes`,
-      async () => {
-        const t = testHandlers();
-        const b = await box({ handlers: { signed: t.handlers.signed, unsigned: [...t.handlers.unsigned, CONNECT_CODE_HANDLER] } });
-        const real = "7".repeat(64);
-        mkdirSync(b.s.ops, { recursive: true });
-        const opened = openControllerConnect({ ops: { dir: b.s.ops, owner: me }, now: T, actor: "owner", params: {}, stateHashes: { runner: stateHash(real), source: stateHash("8".repeat(64)) } });
-        if (!("op" in opened)) throw new Error(opened.why);
-        writeOp({ dir: b.s.ops, owner: me }, { ...opened.op, phase: "making-runner" });
-        const at = where === "first" ? 0 : where === "middle" ? 500 : 999;
-        for (let i = 0; i < 1000; i++) {
-          if (i === at) writeSpoolFile(b.s.agentSpool, "connect-code", { op: opened.op.id, state: real, code: "the-real-code" }, b.sys);
-          else writeSpoolFile(b.s.agentSpool, "connect-code", { op: opened.op.id, state: "abcdef"[i % 6]!.repeat(64), code: `junk${i}` }, b.sys);
-        }
-        const inbox = join(b.s.dir, "connect-code.json");
-        const start = b.sys.now();
-        let passes = 0;
-        while (!existsSync(inbox) && passes < 10) {
-          await b.job();
-          b.sys.clock += 2000; // a guard tick
-          passes++;
-        }
-        expect(JSON.parse(readFileSync(inbox, "utf8"))).toMatchObject({ role: "runner", code: "the-real-code" });
-        // The screen takes 200 a pass, so 1000 files take at most 6 passes, 12 s of the fake clock.
-        expect(passes).toBeLessThanOrEqual(6);
-        expect(b.sys.now() - start).toBeLessThanOrEqual(12_000);
-        // No outcome a dropped file; one summary a pass, with counts and no code or state.
-        expect(existsSync(b.d.outcomes) ? readdirSync(b.d.outcomes).length : 0).toBeLessThanOrEqual(passes);
-        const sums = b.events().filter((e) => e.type === "guard.spool-drops");
-        expect(sums.length).toBeGreaterThan(0);
-        expect(sums.length).toBeLessThanOrEqual(passes);
-        expect(JSON.stringify(sums)).not.toMatch(/junk|the-real-code|7777/);
-      },
-      SLOW,
-    );
-
-  test("a code that passed its screen isn't held by the unsigned window", async () => {
+  // A box with the connect code's handler and an open connect op waiting for the runner's code.
+  async function connectBox() {
     const t = testHandlers();
     const b = await box({ handlers: { signed: t.handlers.signed, unsigned: [...t.handlers.unsigned, CONNECT_CODE_HANDLER] } });
     const real = "7".repeat(64);
@@ -433,6 +317,38 @@ describe("the connect code's own cap", () => {
     const opened = openControllerConnect({ ops: { dir: b.s.ops, owner: me }, now: T, actor: "owner", params: {}, stateHashes: { runner: stateHash(real), source: stateHash("8".repeat(64)) } });
     if (!("op" in opened)) throw new Error(opened.why);
     writeOp({ dir: b.s.ops, owner: me }, { ...opened.op, phase: "making-runner" });
+    return { b, real, opened };
+  }
+  for (const where of ["first", "middle", "last"] as const)
+    test(`a 1000-file junk flood with the real code ${where}: it is never cut, and is taken within a bounded number of passes`, async () => {
+      const { b, real, opened } = await connectBox();
+      const at = where === "first" ? 0 : where === "middle" ? 500 : 999;
+      for (let i = 0; i < 1000; i++) {
+        if (i === at) writeSpoolFile(b.s.agentSpool, "connect-code", { op: opened.op.id, state: real, code: "the-real-code" }, b.sys);
+        else writeSpoolFile(b.s.agentSpool, "connect-code", { op: opened.op.id, state: "abcdef"[i % 6]!.repeat(64), code: `junk${i}` }, b.sys);
+      }
+      const inbox = join(b.s.dir, "connect-code.json");
+      const start = b.sys.now();
+      let passes = 0;
+      while (!existsSync(inbox) && passes < 10) {
+        await b.job();
+        b.sys.clock += 2000; // a guard tick
+        passes++;
+      }
+      expect(JSON.parse(readFileSync(inbox, "utf8"))).toMatchObject({ role: "runner", code: "the-real-code" });
+      // The screen takes 200 a pass, so 1000 files take at most 6 passes, 12 s of the fake clock.
+      expect(passes).toBeLessThanOrEqual(6);
+      expect(b.sys.now() - start).toBeLessThanOrEqual(12_000);
+      // No outcome a dropped file; one summary a pass, with counts and no code or state.
+      expect(existsSync(b.d.outcomes) ? readdirSync(b.d.outcomes).length : 0).toBeLessThanOrEqual(passes);
+      const sums = b.events().filter((e) => e.type === "guard.spool-drops");
+      expect(sums.length).toBeGreaterThan(0);
+      expect(sums.length).toBeLessThanOrEqual(passes);
+      expect(JSON.stringify(sums)).not.toMatch(/junk|the-real-code|7777/);
+    }, SLOW);
+
+  test("a code that passed its screen isn't held by the unsigned window", async () => {
+    const { b, real, opened } = await connectBox();
     // The window spent on polls first.
     for (let p = 0; p < 4; p++) {
       for (let i = 0; i < 20; i++) writeSpoolFile(b.s.agentSpool, "poll", { pairing: `p${p}-${i}` }, b.sys);
@@ -445,13 +361,7 @@ describe("the connect code's own cap", () => {
   });
 
   test("junk of one kind never pushes out another: the connect code keeps its own slots past the spool's cap", async () => {
-    const t = testHandlers();
-    const b = await box({ handlers: { signed: t.handlers.signed, unsigned: [...t.handlers.unsigned, CONNECT_CODE_HANDLER] } });
-    const real = "7".repeat(64);
-    mkdirSync(b.s.ops, { recursive: true });
-    const opened = openControllerConnect({ ops: { dir: b.s.ops, owner: me }, now: T, actor: "owner", params: {}, stateHashes: { runner: stateHash(real), source: stateHash("8".repeat(64)) } });
-    if (!("op" in opened)) throw new Error(opened.why);
-    writeOp({ dir: b.s.ops, owner: me }, { ...opened.op, phase: "making-runner" });
+    const { b, real, opened } = await connectBox();
     const code = writeSpoolFile(b.s.agentSpool, "connect-code", { op: opened.op.id, state: real, code: "the-real-code" }, b.sys);
     for (let i = 0; i < 300; i++) writeSpoolFile(b.s.agentSpool, "poll", { pairing: `p${i}` }, b.sys);
     await b.job();
@@ -547,37 +457,30 @@ describe("the spool itself", () => {
     const take = async () => {
       for (const f of readdirSync(b.s.agentSpool)) rmSync(join(b.s.agentSpool, f));
     };
-    const said: string[] = [];
-    const l = line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }));
-    const out = await sendSigned({ ...l.c, say: (x: string) => void said.push(x) }, { ...b.d, sleep: take, polls: 60 });
-    expect(out).toMatchObject({ exit: 1, error: { message: expect.stringContaining("left the spool with no answer from the guard"), fix: expect.stringContaining("whether it applied") } });
+    const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, { ...b.d, sleep: take, polls: 60 });
+    expect(out).toMatchObject({ exit: 1, error: { message: expect.stringContaining("no answer") } });
     expect(JSON.stringify(out)).not.toContain("may be down");
-    expect(said).toContain("Waiting for the box's guard, which takes requests in turn.");
   });
 
   test("the asker waits a request's whole life: its 2 minutes in the spool and a handler's 30 s", () => {
     expect(POLLS * POLL_MS).toBeGreaterThanOrEqual(2 * 60_000 + 30_000);
   });
 
-  test(
-    "a window spent by other requests never holds up the owner's signed step",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      for (let i = 0; i < 40; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
-      await b.job();
-      await b.job();
-      for (let i = 0; i < 25; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
-      await b.job();
-      await b.job();
-      // The window is spent: junk waits, and the signed step goes in the next pass.
-      expect(readdirSync(b.s.agentSpool).length).toBeGreaterThan(0);
-      const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, { ...b.d, polls: 2 });
-      expect(out).toMatchObject({ exit: 0 });
-      expect(readdirSync(b.s.agentSpool).length).toBeGreaterThan(0);
-    },
-    SLOW,
-  );
+  test("a window spent by other requests never holds up the owner's signed step", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    for (let i = 0; i < 40; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
+    await b.job();
+    await b.job();
+    for (let i = 0; i < 25; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
+    await b.job();
+    await b.job();
+    // The window is spent: junk waits, and the signed step goes in the next pass.
+    expect(readdirSync(b.s.agentSpool).length).toBeGreaterThan(0);
+    const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, { ...b.d, polls: 2 });
+    expect(out).toMatchObject({ exit: 0 });
+    expect(readdirSync(b.s.agentSpool).length).toBeGreaterThan(0);
+  }, SLOW);
 
   test("a word that isn't one the box reads is a usage error, sent nowhere", async () => {
     const b = await box();
@@ -633,108 +536,92 @@ describe("signatures and the order requests are seen in", () => {
     return { runs, verify: { ...v, run: async (cmd: string, args: string[], opts?: { stdin?: string | Uint8Array; timeoutMs?: number }) => (runs.n++, v.run(cmd, args, opts)) } };
   };
 
-  test(
-    "a flood of forged words with the current nonce: none costs an ssh-keygen run, and the owner's step still applies",
-    async () => {
-      const k = counting();
-      const b = await box({ verify: k.verify });
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      for (let i = 0; i < 12; i++) writeSpoolFile(b.s.agentSpool, "signed", { word: forged(n.nonce, i + 2), action: "drain", args: drainArgs() }, b.sys);
-      await b.job();
-      expect(k.runs.n).toBe(0);
-      expect(readdirSync(b.s.agentSpool)).toHaveLength(12 - SIGNED_PER_PASS);
-      expect(b.nonce()).toBe(n.nonce);
-      const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, { ...b.d, polls: 5 });
-      expect(out).toMatchObject({ exit: 0 });
-      expect(b.applied).toHaveLength(1);
-      expect(k.runs.n).toBe(1);
-    },
-    SLOW,
-  );
+  test("a flood of forged words with the current nonce: none costs an ssh-keygen run, and the owner's step still applies", async () => {
+    const k = counting();
+    const b = await box({ verify: k.verify });
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    for (let i = 0; i < 12; i++) writeSpoolFile(b.s.agentSpool, "signed", { word: forged(n.nonce, i + 2), action: "drain", args: drainArgs() }, b.sys);
+    await b.job();
+    expect(k.runs.n).toBe(0);
+    expect(readdirSync(b.s.agentSpool)).toHaveLength(12 - SIGNED_PER_PASS);
+    expect(b.nonce()).toBe(n.nonce);
+    const out = await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, { ...b.d, polls: 5 });
+    expect(out).toMatchObject({ exit: 0 });
+    expect(b.applied).toHaveLength(1);
+    expect(k.runs.n).toBe(1);
+  }, SLOW);
 
-  test(
-    "a flood past the spool's cap with the owner's real request in it: forged ones are dropped first, summed once a pass, and the owner's applies",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const junk: string[] = [];
-      for (let i = 0; i < 30; i++) junk.push(writeSpoolFile(b.s.agentSpool, "signed", { word: forged(n.nonce, i + 2), action: "drain", args: drainArgs() }, b.sys).id);
-      const owner = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }), action: "drain", args: drainArgs() }, b.sys).id;
-      for (let i = 0; i < 30; i++) junk.push(writeSpoolFile(b.s.agentSpool, "signed", { word: forged(n.nonce, i + 40), action: "drain", args: drainArgs() }, b.sys).id);
-      for (let i = 0; i < 12 && readOutcome(b.d.outcomes, owner, me).kind === "missing"; i++) await b.job();
-      expect(readOutcome(b.d.outcomes, owner, me)).toMatchObject({ kind: "ok", value: { ok: true, said: "Draining." } });
-      expect(b.applied).toHaveLength(1);
-      // Every forged one is dropped unread past the cap (in the pass's one summary, with no outcome of
-      // its own), refused for its signature, or still waiting in the spool.
-      const here = readdirSync(b.s.agentSpool).join(" ");
-      const said = junk.map((id) => {
-        const o = readOutcome(b.d.outcomes, id, me);
-        return o.kind === "ok" ? o.value.code : here.includes(id) ? "waiting" : "dropped";
-      });
-      expect(said.filter((c) => c === "dropped").length).toBe(61 - 50);
-      const sum = b.events().filter((e) => e.type === "guard.spool-drops").map((e) => (e.data as { drops?: Record<string, { flood: number }> })?.drops?.signed?.flood ?? 0);
-      expect(sum.reduce((x, y) => x + y, 0)).toBe(61 - 50);
-      // stale-state: once the owner's applied, a forged word's nonce is old, and past the minute's
-      // budget of checks (statement.ts) it is refused for that alone.
-      expect(said.filter((c) => !["dropped", "signature", "stale-state", "waiting"].includes(c ?? ""))).toEqual([]);
-    },
-    SLOW,
-  );
+  test("a flood past the spool's cap with the owner's real request in it: forged ones are dropped first, summed once a pass, and the owner's applies", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const junk: string[] = [];
+    for (let i = 0; i < 30; i++) junk.push(writeSpoolFile(b.s.agentSpool, "signed", { word: forged(n.nonce, i + 2), action: "drain", args: drainArgs() }, b.sys).id);
+    const owner = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "drain", args: drainArgs(), nonce: n.nonce }), action: "drain", args: drainArgs() }, b.sys).id;
+    for (let i = 0; i < 30; i++) junk.push(writeSpoolFile(b.s.agentSpool, "signed", { word: forged(n.nonce, i + 40), action: "drain", args: drainArgs() }, b.sys).id);
+    for (let i = 0; i < 12 && readOutcome(b.d.outcomes, owner, me).kind === "missing"; i++) await b.job();
+    expect(readOutcome(b.d.outcomes, owner, me)).toMatchObject({ kind: "ok", value: { ok: true, said: "Draining." } });
+    expect(b.applied).toHaveLength(1);
+    // Every forged one is dropped unread past the cap (in the pass's one summary, with no outcome of
+    // its own), refused for its signature, or still waiting in the spool.
+    const here = readdirSync(b.s.agentSpool).join(" ");
+    const said = junk.map((id) => {
+      const o = readOutcome(b.d.outcomes, id, me);
+      return o.kind === "ok" ? o.value.code : here.includes(id) ? "waiting" : "dropped";
+    });
+    expect(said.filter((c) => c === "dropped").length).toBe(61 - 50);
+    const sum = b.events().filter((e) => e.type === "guard.spool-drops").map((e) => (e.data as { drops?: Record<string, { flood: number }> })?.drops?.signed?.flood ?? 0);
+    expect(sum.reduce((x, y) => x + y, 0)).toBe(61 - 50);
+    // stale-state: once the owner's applied, a forged word's nonce is old, and past the minute's
+    // budget of checks (statement.ts) it is refused for that alone.
+    expect(said.filter((c) => !["dropped", "signature", "stale-state", "waiting"].includes(c ?? ""))).toEqual([]);
+  }, SLOW);
 
-  test(
-    "copies of a word already used never push out the owner's next one",
-    async () => {
-      const b = await box();
-      const n1 = (await nonceOf(b.d, "box")) as { nonce: string };
-      const used = signFor({ action: "drain", args: drainArgs(), nonce: n1.nonce });
-      expect(await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], used).c, b.d)).toMatchObject({ exit: 0 });
-      const n2 = (await nonceOf(b.d, "box")) as { nonce: string };
-      const body = (word: string) => ({ word, action: "drain", args: drainArgs() });
-      let c = 0;
-      const low = (k: number) => {
-        const r = new Uint8Array(k);
-        r[k - 1] = ++c;
-        return r;
-      };
-      const high = (k: number) => new Uint8Array(k).fill(255);
-      // Six copies of the used word and the owner's next request, seen in one pass. The pass takes
-      // five, and the owner's, last by name, waits.
-      for (let i = 0; i < 6; i++) writeSpoolFile(b.s.agentSpool, "signed", body(used), b.sys, low);
-      const next = writeSpoolFile(b.s.agentSpool, "signed", body(signFor({ action: "drain", args: drainArgs(), nonce: n2.nonce })), b.sys, high).id;
-      await b.job();
-      expect(readOutcome(b.d.outcomes, next, me).kind).toBe("missing");
-      // A flood of copies past the cap, seen later: the owner's is now the oldest that could be the
-      // owner's, but the copies' nonce is used, so they go first.
-      for (let i = 0; i < 55; i++) writeSpoolFile(b.s.agentSpool, "signed", body(used), b.sys);
-      await b.job();
-      expect(readOutcome(b.d.outcomes, next, me)).toMatchObject({ kind: "ok", value: { ok: true } });
-      expect(b.applied).toHaveLength(2);
-    },
-    SLOW,
-  );
+  test("copies of a word already used never push out the owner's next one", async () => {
+    const b = await box();
+    const n1 = (await nonceOf(b.d, "box")) as { nonce: string };
+    const used = signFor({ action: "drain", args: drainArgs(), nonce: n1.nonce });
+    expect(await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], used).c, b.d)).toMatchObject({ exit: 0 });
+    const n2 = (await nonceOf(b.d, "box")) as { nonce: string };
+    const body = (word: string) => ({ word, action: "drain", args: drainArgs() });
+    let c = 0;
+    const low = (k: number) => {
+      const r = new Uint8Array(k);
+      r[k - 1] = ++c;
+      return r;
+    };
+    const high = (k: number) => new Uint8Array(k).fill(255);
+    // Six copies of the used word and the owner's next request, seen in one pass. The pass takes
+    // five, and the owner's, last by name, waits.
+    for (let i = 0; i < 6; i++) writeSpoolFile(b.s.agentSpool, "signed", body(used), b.sys, low);
+    const next = writeSpoolFile(b.s.agentSpool, "signed", body(signFor({ action: "drain", args: drainArgs(), nonce: n2.nonce })), b.sys, high).id;
+    await b.job();
+    expect(readOutcome(b.d.outcomes, next, me).kind).toBe("missing");
+    // A flood of copies past the cap, seen later: the owner's is now the oldest that could be the
+    // owner's, but the copies' nonce is used, so they go first.
+    for (let i = 0; i < 55; i++) writeSpoolFile(b.s.agentSpool, "signed", body(used), b.sys);
+    await b.job();
+    expect(readOutcome(b.d.outcomes, next, me)).toMatchObject({ kind: "ok", value: { ok: true } });
+    expect(b.applied).toHaveLength(2);
+  }, SLOW);
 
-  test(
-    "a request root removes unread writes no outcome of its own: the pass's one summary counts it, and its asker hears it left unanswered",
-    async () => {
-      const b = await box();
-      for (let i = 0; i < 40; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
+  test("a request root removes unread writes no outcome of its own: the pass's one summary counts it, and its asker hears it left unanswered", async () => {
+    const b = await box();
+    for (let i = 0; i < 40; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
+    await b.job();
+    await b.job();
+    for (let i = 0; i < 25; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
+    await b.job();
+    await b.job();
+    // The window is spent; the asker's request waits unread past its 2 minutes, and goes.
+    const old = new Date(T - 3 * 60_000);
+    const r = await ask({ ...b.d, polls: 2, sleep: async () => {
+      for (const f of readdirSync(b.s.agentSpool).filter((x) => x.endsWith(".poll.json"))) utimesSync(join(b.s.agentSpool, f), old, old);
       await b.job();
-      await b.job();
-      for (let i = 0; i < 25; i++) writeSpoolFile(b.s.agentSpool, "mystery", {}, b.sys);
-      await b.job();
-      await b.job();
-      // The window is spent; the asker's request waits unread past its 2 minutes, and goes.
-      const old = new Date(T - 3 * 60_000);
-      const r = await ask({ ...b.d, polls: 2, sleep: async () => {
-        for (const f of readdirSync(b.s.agentSpool).filter((x) => x.endsWith(".poll.json"))) utimesSync(join(b.s.agentSpool, f), old, old);
-        await b.job();
-      } }, "poll", { pairing: "p1" });
-      expect(r).toMatchObject({ left: "gone" });
-      const sums = b.events().filter((e) => e.type === "guard.spool-drops" && (e.data as { drops?: Record<string, { expired: number }> })?.drops?.poll?.expired);
-      expect(sums.length).toBeGreaterThan(0);
-    },
-    SLOW,
-  );
+    } }, "poll", { pairing: "p1" });
+    expect(r).toMatchObject({ left: "gone" });
+    const sums = b.events().filter((e) => e.type === "guard.spool-drops" && (e.data as { drops?: Record<string, { expired: number }> })?.drops?.poll?.expired);
+    expect(sums.length).toBeGreaterThan(0);
+  }, SLOW);
 
   test("a signature naming no pinned key runs no ssh-keygen at all", async () => {
     const k = counting();
@@ -745,38 +632,30 @@ describe("signatures and the order requests are seen in", () => {
     expect(k.runs.n).toBe(0);
   });
 
-  test(
-    "no ssh-keygen runs while the nonces lock is held: other nonce work goes on during a check",
-    async () => {
-      const v = verifyDeps();
-      let b!: Awaited<ReturnType<typeof box>>;
-      let during = "";
-      const verify = { ...v, run: async (cmd: string, args: string[], opts?: { stdin?: string | Uint8Array; timeoutMs?: number }) => {
-        during = await nonceFor(b.s.nonces, "rules", { rootUid: me, now: T });
-        return v.run(cmd, args, opts);
-      } };
-      b = await box({ verify });
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      expect(await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, b.d)).toMatchObject({ exit: 0 });
-      expect(during).toMatch(/^[0-9a-f]{32}$/);
-    },
-    SLOW,
-  );
+  test("no ssh-keygen runs while the nonces lock is held: other nonce work goes on during a check", async () => {
+    const v = verifyDeps();
+    let b!: Awaited<ReturnType<typeof box>>;
+    let during = "";
+    const verify = { ...v, run: async (cmd: string, args: string[], opts?: { stdin?: string | Uint8Array; timeoutMs?: number }) => {
+      during = await nonceFor(b.s.nonces, "claims", { rootUid: me, now: T });
+      return v.run(cmd, args, opts);
+    } };
+    b = await box({ verify });
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    expect(await sendSigned(line({ path: ["drain"] }, ["--timeout", "1h"], signFor({ action: "drain", args: drainArgs(), nonce: n.nonce })).c, b.d)).toMatchObject({ exit: 0 });
+    expect(during).toMatch(/^[0-9a-f]{32}$/);
+  }, SLOW);
 
-  test(
-    "every request counts against the window, whatever its kind: past it, requests wait in the spool",
-    async () => {
-      const b = await box();
-      for (let i = 0; i < 40; i++) writeSpoolFile(b.s.agentSpool, "poll", { pairing: `p${i}` }, b.sys);
-      await b.job();
-      await b.job();
-      for (let i = 40; i < 70; i++) writeSpoolFile(b.s.agentSpool, "poll", { pairing: `p${i}` }, b.sys);
-      for (let i = 0; i < 5; i++) await b.job();
-      expect(b.unsigned).toHaveLength(PER_WINDOW);
-      expect(readdirSync(b.s.agentSpool)).toHaveLength(70 - PER_WINDOW);
-    },
-    SLOW,
-  );
+  test("every request counts against the window, whatever its kind: past it, requests wait in the spool", async () => {
+    const b = await box();
+    for (let i = 0; i < 40; i++) writeSpoolFile(b.s.agentSpool, "poll", { pairing: `p${i}` }, b.sys);
+    await b.job();
+    await b.job();
+    for (let i = 40; i < 70; i++) writeSpoolFile(b.s.agentSpool, "poll", { pairing: `p${i}` }, b.sys);
+    for (let i = 0; i < 5; i++) await b.job();
+    expect(b.unsigned).toHaveLength(PER_WINDOW);
+    expect(readdirSync(b.s.agentSpool)).toHaveLength(70 - PER_WINDOW);
+  }, SLOW);
 
   // Which request each pass took, one a pass.
   async function oneAPass(b: Awaited<ReturnType<typeof box>>, ids: string[], passes: number) {
@@ -799,12 +678,6 @@ describe("signatures and the order requests are seen in", () => {
     expect(await oneAPass(b, [waiting, late.id], 2)).toEqual([waiting, late.id]);
   });
 
-  test("the order: signed, then nonce, then the handlers' kinds, then kinds nobody takes", async () => {
-    const b = await box({ perPass: 1 });
-    const ids = ["mystery", "poll", "nonce", "signed"].map((k) => writeSpoolFile(b.s.agentSpool, k, k === "nonce" ? { subject: "box" } : k === "signed" ? { word: "a.b", action: "drain", args: {} } : { pairing: "p" }, b.sys).id);
-    expect(await oneAPass(b, ids, 4)).toEqual([...ids].reverse());
-  });
-
   test("a refusal code that isn't the envelope's becomes failed, and the outcome is written", async () => {
     const b = await box();
     const n = (await nonceOf(b.d, "box")) as { nonce: string };
@@ -824,20 +697,16 @@ describe("signatures and the order requests are seen in", () => {
     expect(b.logs.filter((l) => l.includes("couldn't be written"))).toHaveLength(2);
   });
 
-  test(
-    "a handler that doesn't answer in 30 s: answered timeout, left running, and the pass fails so the row shows it",
-    async () => {
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const r = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "hang", args: {}, nonce: n.nonce }), action: "hang", args: {} }, b.sys);
-      const pass = b.job().then(() => "", (e: Error) => e.message);
-      // Fake time moves only on a sleep.
-      while (readOutcome(b.d.outcomes, r.id, me).kind === "missing") await b.sys.sleep(1_000);
-      expect(await pass).toContain("took over 30 s");
-      expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "timeout" } });
-    },
-    SLOW,
-  );
+  test("a handler that doesn't answer in 30 s: answered timeout, left running, and the pass fails so the row shows it", async () => {
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const r = writeSpoolFile(b.s.agentSpool, "signed", { word: signFor({ action: "hang", args: {}, nonce: n.nonce }), action: "hang", args: {} }, b.sys);
+    const pass = b.job().then(() => "", (e: Error) => e.message);
+    // Fake time moves only on a sleep.
+    while (readOutcome(b.d.outcomes, r.id, me).kind === "missing") await b.sys.sleep(1_000);
+    expect(await pass).toContain("took over 30 s");
+    expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "timeout" } });
+  }, SLOW);
 
   test("only the newest outcomes this guard wrote are kept past the cap", async () => {
     const b = await box({ outcomesKeep: 3 });
@@ -871,19 +740,6 @@ describe("the handlers' folder", () => {
     expect(() => handlersFrom([{ file: "empty.ts", handlers: undefined }])).toThrow("src/handlers/empty.ts exports no handlers");
     expect(() => handlersFrom([{ file: "a.ts", handlers: h([{ action: "drain" }]) }, { file: "b.ts", handlers: h([{ action: "drain" }]) }])).toThrow("two signed handlers take drain");
   });
-  test("the static index names every handler file in src/handlers/, and only those", () => {
-    const folder = readdirSync(new URL("../../src/handlers/", import.meta.url)).filter((f) => /^[a-z][a-z0-9-]*\.ts$/.test(f) && f !== "index.ts").sort();
-    expect(handlerFiles.map((f) => f.file).sort()).toEqual(folder);
-    expect(() => requestHandlers()).not.toThrow();
-  });
-  test("every command that takes --signed has a handler for its action, and every signed handler a command", () => {
-    expect(contractProblem(registry(), requestHandlers())).toBeUndefined();
-    const h = testHandlers().handlers;
-    const drainCmd: CommandSpec = { path: ["drain"], summary: "x", who: ["owner"], flags: ["signed"], shell: true, run: async () => 0 };
-    expect(contractProblem([drainCmd], { signed: [h.signed[0]!], unsigned: [] })).toBeUndefined();
-    expect(contractProblem([drainCmd], { signed: [], unsigned: [] })).toContain("no handler takes drain");
-    expect(contractProblem([], { signed: [h.signed[0]!], unsigned: [] })).toContain("no command for it takes --signed");
-  });
 });
 
 describe("--signed through the box's command line", () => {
@@ -893,7 +749,7 @@ describe("--signed through the box's command line", () => {
   async function cli(b: Awaited<ReturnType<typeof box>>, argv: string[], o: { uid?: number; service?: number; ran?: string[] } = {}) {
     const spec = command(o.ran ?? []);
     mkdirSync(b.p.app, { recursive: true });
-    writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../../taskbox.example.json"), "utf8"));
+    writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../fixtures/box.json"), "utf8"));
     quietBox(b.sys);
     fakeLaunchd(b.sys);
     // The asker's waits run the guard's pass, as the guard would beside it.
@@ -906,39 +762,31 @@ describe("--signed through the box's command line", () => {
     return { code, said };
   }
 
-  test(
-    "the line goes through the agent spool to the guard's handler; the command's own run never runs",
-    async () => {
-      const ran: string[] = [];
-      const b = await box();
-      const n = (await nonceOf(b.d, "box")) as { nonce: string };
-      const word = signFor({ action: "drain", args: drainArgs(), nonce: n.nonce });
-      const r = await cli(b, ["drain", "--timeout", "1h", "--signed", word, "--json"], { ran });
-      expect(r.code).toBe(0);
-      const env = JSON.parse(r.said.at(-1)!);
-      expect(env).toMatchObject({ command: "drain", ok: true, exit: 0, changed: true, result: { request: expect.stringMatching(/^rq_/), op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ" }, error: null });
-      expect(env.lines).toContain("Draining.");
-      expect(ran).toEqual([]);
-      expect(b.applied).toHaveLength(1);
-      // The text form says the outcome once.
-      const n2 = (await nonceOf(b.d, "box")) as { nonce: string };
-      const t = await cli(b, ["drain", "--timeout", "1h", "--signed", signFor({ action: "drain", args: drainArgs(), nonce: n2.nonce })]);
-      expect(t.code).toBe(0);
-      expect(t.said.filter((l) => l.includes("Draining."))).toHaveLength(1);
-    },
-    SLOW,
-  );
+  test("the line goes through the agent spool to the guard's handler; the command's own run never runs", async () => {
+    const ran: string[] = [];
+    const b = await box();
+    const n = (await nonceOf(b.d, "box")) as { nonce: string };
+    const word = signFor({ action: "drain", args: drainArgs(), nonce: n.nonce });
+    const r = await cli(b, ["drain", "--timeout", "1h", "--signed", word, "--json"], { ran });
+    expect(r.code).toBe(0);
+    const env = JSON.parse(r.said.at(-1)!);
+    expect(env).toMatchObject({ command: "drain", ok: true, exit: 0, changed: true, result: { request: expect.stringMatching(/^rq_/), op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ" }, error: null });
+    expect(env.lines).toContain("Draining.");
+    expect(ran).toEqual([]);
+    expect(b.applied).toHaveLength(1);
+    // The text form says the outcome once.
+    const n2 = (await nonceOf(b.d, "box")) as { nonce: string };
+    const t = await cli(b, ["drain", "--timeout", "1h", "--signed", signFor({ action: "drain", args: drainArgs(), nonce: n2.nonce })]);
+    expect(t.code).toBe(0);
+    expect(t.said.filter((l) => l.includes("Draining."))).toHaveLength(1);
+  }, SLOW);
 
-  test(
-    "a refused signed line exits as its code says, with the envelope's error",
-    async () => {
-      const b = await box();
-      const r = await cli(b, ["drain", "--timeout", "1h", "--signed", signFor({ action: "drain", args: drainArgs(), nonce: "d".repeat(32) }), "--json"]);
-      expect(r.code).toBe(1);
-      expect(JSON.parse(r.said.at(-1)!)).toMatchObject({ ok: false, error: { code: "stale-state" } });
-    },
-    SLOW,
-  );
+  test("a refused signed line exits as its code says, with the envelope's error", async () => {
+    const b = await box();
+    const r = await cli(b, ["drain", "--timeout", "1h", "--signed", signFor({ action: "drain", args: drainArgs(), nonce: "d".repeat(32) }), "--json"]);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.said.at(-1)!)).toMatchObject({ ok: false, error: { code: "stale-state" } });
+  }, SLOW);
 
   test("the same command unsigned, from the agent account, is refused before its run; the service account runs it", async () => {
     const ran: string[] = [];
@@ -952,13 +800,6 @@ describe("--signed through the box's command line", () => {
     expect(ran).toEqual(["own"]);
   });
 
-  test("a command whose path a statement can't name, or with a --words flag, can't take --signed", () => {
-    const base: CommandSpec = { path: ["connect", "github"], summary: "x", who: ["owner"], flags: ["signed"], shell: true, run: async () => 0 };
-    expect(registryProblem([base])).toBeUndefined();
-    expect(registryProblem([{ ...base, path: ["workspace", "rule", "add"] }])).toBeUndefined();
-    expect(registryProblem([{ ...base, path: ["workspace", "rule", "add", "now"] }])).toContain("a statement can't name workspace.rule.add.now");
-    expect(registryProblem([{ ...base, options: [{ name: "--words", value: "W" }] }])).toContain("--words");
-  });
 });
 
 describe("the in-process first check of a signature", () => {

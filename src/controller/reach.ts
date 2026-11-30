@@ -1,8 +1,6 @@
-// Reaching a paired box. Before any command, the controller checks, in its
-// own Tailscale: this controller reads Running; the paired StableNodeID is listed, tagged tag:taskbox,
-// not shared in, and Online; and the map's ed25519 host key is the one stored at pairing. Then it
-// runs hello with the stored key only and checks role box, the answers' version and the install
-// ID. A mismatch stops the command and names the cause; only a person re-pairing at a terminal changes it.
+// Before any command the controller checks, in its own Tailscale: Running; the paired StableNodeID listed, tagged tag:taskbox, not shared in, Online; the map's host key is the one stored at pairing.
+// Then hello runs with the stored key only and checks role box, version and install ID. A mismatch stops the command; only a person re-pairing at a terminal changes it.
+import { BUG, SAME_RELEASE_BUG } from "../bug.ts";
 import { type Config, type ConfigRead, findBox, type Home, knownHostsFor, type Paired, readConfig, writeKnownHosts } from "./home.ts";
 import type { Runner } from "./run.ts";
 import type { Signer } from "./signer.ts";
@@ -18,17 +16,16 @@ export interface Deps {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   ask: (prompt: string) => Promise<string>;
-  tty: boolean; // stdin is a terminal: the yes prompts take an answer from nothing else
+  tty: boolean;
   out: (line: string) => void;
-  userHome: string; // for Claude's own files, read by check
-  tailscaleApp?: string; // tests: a fake app folder
-  sshPath?: string; // tests: a fake ssh
+  userHome: string;
+  tailscaleApp?: string;
+  sshPath?: string;
   exists?: (path: string) => boolean;
-  uid?: number; // this user's uid: only its own approver key signs
-  signerFor?: (box: Paired, say: (line: string) => void) => Signer; // tests and the v4.0.0 app: another approval signer
+  uid?: number;
+  signerFor?: (box: Paired, say: (line: string) => void) => Signer;
 }
 
-// Why a command stopped: one line, and the next step.
 export interface Stop {
   stop: string;
   next: string;
@@ -45,7 +42,6 @@ export function configOrStop(d: Deps): { config: Config } | Stop {
   return { stop: `taskbox's config couldn't be read (${d.home.config}).`, next: "Install taskbox for a controller again. Its pairings are lost, so type taskbox box add after." };
 }
 
-// The one line said, before any ssh, when this controller's own Tailscale isn't connected.
 export const TAILSCALE_OFF = "Tailscale is off on this Mac: open Tailscale and connect, then try again.";
 
 export async function tailnetOrStop(d: Deps): Promise<{ state: TailnetState; app?: AppKind } | Stop> {
@@ -55,7 +51,6 @@ export async function tailnetOrStop(d: Deps): Promise<{ state: TailnetState; app
   return { state: r.state };
 }
 
-// The peer the pairing names, checked against the map. Each failure names its cause.
 export function peerOrStop(box: Paired, s: TailnetState): { peer: Peer; address: string } | Stop {
   const peer = s.peers.find((p) => p.node === box.node);
   const repair = "This may be another machine: check the box yourself before pairing it again.";
@@ -79,7 +74,7 @@ export function sshStop(name: string, why: SshFailure, limitMs: number): Stop {
     case "timeout":
       return { stop: `${name} didn't answer within ${Math.round(limitMs / 1000)} s.`, next: "Try again. If it keeps happening, look at the box's screen." };
     case "too-big":
-      return { stop: `${name} sent more than taskbox reads, so the command stopped.`, next: "Nothing to do: agents look at the box." };
+      return { stop: `${name} sent more than taskbox reads, so the command stopped.`, next: BUG };
     default:
       return { stop: `ssh to ${name} failed.`, next: "Type taskbox check." };
   }
@@ -90,8 +85,6 @@ const versionStop = (name: string, theirs: number): Stop =>
     ? { stop: `${name} answers in version ${theirs}, and this controller reads versions ${READS.join(" and ")}.`, next: "Update taskbox on this controller." }
     : { stop: `${name} answers in version ${theirs}, and this controller reads versions ${READS.join(" and ")}.`, next: "Update taskbox on the box: at the box, as your admin user, type taskbox update." };
 
-// The controller's own Next line for each of the box's error codes: the box's own fix is shown as its
-// words, never as the controller's next step.
 const NEXT_FOR: Record<string, string> = {
   usage: "Update taskbox on this controller, or on the box.",
   renamed: "Update taskbox on this controller.",
@@ -101,7 +94,6 @@ const NEXT_FOR: Record<string, string> = {
   expired: "Try again.",
 };
 
-// The words the controller sends for each read, in the box's answers version: v3's, or v2.6.1's (N-1).
 export interface Lines {
   hello: string;
   status: string;
@@ -125,26 +117,23 @@ async function read<K extends Kind>(d: Deps, t: Target, name: string, kind: K, l
   if (a.why === "version") return versionStop(name, a.theirs);
   if (a.why === "box-error") {
     if (a.error.code === "usage" && kind === "hello") return { usage: true };
-    return { stop: `${name} says: ${a.error.message}${a.error.fix ? ` The box's own words for the fix: ${a.error.fix}` : ""}`, next: NEXT_FOR[a.error.code] ?? "Nothing to do: agents fix it on the box." };
+    return { stop: `${name} says: ${a.error.message}${a.error.fix ? ` The box's own words for the fix: ${a.error.fix}` : ""}`, next: NEXT_FOR[a.error.code] ?? (a.error.fix ? "Follow the box's own words for the fix, above." : BUG) };
   }
-  return { stop: `${name}'s answer to ${kind} doesn't match what taskbox reads (${a.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." };
+  return { stop: `${name}'s answer to ${kind} doesn't match what taskbox reads (${a.detail}), so the command stopped.`, next: SAME_RELEASE_BUG };
 }
 
-// One of the box's answers, read against the schema. Anything that doesn't match stops the command.
-// installId and version: the pairing's install and the version hello agreed, checked on every read.
+// Anything that doesn't match the schema stops the command.
 export async function ask<K extends Kind>(d: Deps, t: Target, name: string, kind: K, line: string, limitMs: number, o: { installId?: string | null; version?: number } = {}): Promise<Answer<K> | Stop> {
   const a = await read(d, t, name, kind, line, limitMs, o);
   return "usage" in a ? { stop: `${name} didn't take ${kind}.`, next: NEXT_FOR.usage! } : a;
 }
 
-// hello, in v3's words first; a box on v2.6.1 refuses any word after hello, so then its own bare hello.
 export async function helloOf(d: Deps, t: Target, name: string): Promise<Hello | Stop> {
   const h = await read(d, t, name, "hello", linesFor(4).hello, 20_000, {});
   if (!("usage" in h)) return h;
   return ask(d, t, name, "hello", linesFor(3).hello, 20_000);
 }
 
-// hello's answer against the pairing: role box (the schema), and the same install ID.
 export function helloStop(name: string, h: Hello, installId: string | null): Stop | undefined {
   if (h.installId === null) return { stop: `${name} has no install ID, so it can't be paired.`, next: "Update taskbox on the box to v2.0.0 or later: at the box, as your admin user, type taskbox update." };
   if (installId !== null && h.installId !== installId) return { stop: `${name}'s install ID isn't the one paired: the box was reinstalled.`, next: "This may be another machine: check the box yourself before pairing it again." };
@@ -158,8 +147,6 @@ export interface Connected {
   state: TailnetState;
 }
 
-// The boxes a command runs on. A name or Tailscale ID picks one, and all picks every one. With
-// none: every box when the command covers them all, else the box use default, else the one box.
 export function chooseBoxes(c: Config, sel: string | undefined, all: boolean): Paired[] | Stop {
   const names = c.boxes.map((b) => b.name).join(", ");
   if (!c.boxes.length) return { stop: "No box is paired with this controller.", next: "Type taskbox box add." };
@@ -176,9 +163,6 @@ export function chooseBoxes(c: Config, sel: string | undefined, all: boolean): P
   return { stop: `More than one box is paired: ${names}.`, next: `Add --box and a name, such as --box ${c.boxes[0]!.name}, or type taskbox box use ${c.boxes[0]!.name}.` };
 }
 
-// Every pairing check for one box, against this controller's Tailscale: the peer by its StableNodeID,
-// its tag, not shared in, online, the host key as paired; then hello over that key alone, with
-// role box, the answers' version and the install ID as paired.
 export async function connectBox(d: Deps, box: Paired, state: TailnetState): Promise<Connected | Stop> {
   const p = peerOrStop(box, state);
   if (isStop(p)) return p;
@@ -190,7 +174,6 @@ export async function connectBox(d: Deps, box: Paired, state: TailnetState): Pro
   if (isStop(h)) return h;
   const bad = helloStop(box.name, h, box.installId);
   if (bad) return bad;
-  // A box that drops to an older answers version is said once (a rollback, or a box to look at).
   const dropped = rememberAnswers(d.home, box.node, box.name, h.answers, h.release);
   if (dropped) d.out(dropped);
   return { box, target, hello: h, state };

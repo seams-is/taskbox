@@ -1,4 +1,3 @@
-// taskbox prune: leftover VMs and images that aren't the pin (v2's clean), after a typed yes.
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [

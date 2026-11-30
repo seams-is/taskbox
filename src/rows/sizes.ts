@@ -1,5 +1,3 @@
-// The "Sizes" row: each kind's sizes and the VMs' budget, and a FAIL for a size that can never fit
-// (sizes.ts).
 import type { Check, CheckContext } from "../checks.ts";
 import type { Row } from "../core/rows.ts";
 import { readLogicalCpus, readMemory } from "../memory.ts";

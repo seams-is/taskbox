@@ -1,5 +1,4 @@
-// The update and rollback ops over a fake env (update/run.ts): every effect is recorded, so the
-// order of the phases, the cancel points, the point of no return and what a failure does are seen.
+// The update and rollback ops over a fake env: phase order, cancel points, failures.
 import { describe, expect, test } from "bun:test";
 import type { Report } from "../src/core/child.ts";
 import type { Statement, Verdict } from "../src/release.ts";
@@ -10,7 +9,7 @@ import { statementFor } from "./release-fixture.ts";
 
 const L = (version: string) => ({ version, publishedAt: 0 });
 
-function env(o: { listed?: string[]; verdict?: Verdict; signals?: (n: number) => Signals; drain?: ("draining" | "drained" | "gone")[]; installed?: string; goBack?: string; liveUntil?: string; stage?: string; marks?: Marks; kept?: { version: string; dir: string; record?: InstallRecord }[]; held?: number } = {}) {
+function env(o: { listed?: string[]; verdict?: Verdict; signals?: (n: number) => Signals; drain?: ("draining" | "drained" | "gone")[]; installed?: string; goBack?: string; liveUntil?: string; stage?: string; marks?: Marks; kept?: { version: string; dir: string; record?: InstallRecord }[]; held?: number; paused?: string; testJob?: boolean } = {}) {
   const did: string[] = [];
   const reports: Report[] = [];
   let t = 0;
@@ -51,7 +50,8 @@ function env(o: { listed?: string[]; verdict?: Verdict; signals?: (n: number) =>
     swap: async (to) => void did.push(`swap ${to}`),
     baseline: async () => ({ Guard: "OK" }),
     need: () => ["guard", "loop"],
-    testJob: () => false,
+    testJob: () => o.testJob ?? false,
+    ...(o.paused ? { paused: () => o.paused } : {}),
     signals: async () => (o.signals ?? (() => ({ beats: { guard: true, loop: true }, rows: { Guard: "OK" }, selftest: "passed" as const })))(polls++),
     watchDeadline: () => undefined,
     endWatch: async () => void did.push("end watch"),
@@ -150,6 +150,14 @@ describe("the update op", () => {
     expect(x.did).not.toContain("resume");
   });
 
+  test("on a paused box the proof waits for no job VM: it passes on the beats and check, says what is waived, and the box is paused again", async () => {
+    const x = env({ paused: "the box is paused", testJob: true, signals: () => ({ beats: { guard: true, loop: true }, rows: { Guard: "OK" }, selftest: "running" }) });
+    const end = await runUpdate(x.e, {}, { proveMs: 60 * 60_000 });
+    expect(end).toEqual({ state: "succeeded", why: "proved: the box is paused, so it passed on the beats and check. The selftest and the test job run once the box resumes", result: { installed: "3.0.1", from: "3.0.0", evidence: [], waived: ["the selftest", "the test job"] } });
+    expect(x.time()).toBe(0);
+    expect(x.did.slice(-2)).toEqual(["ended /opt/taskbox-3.0.1-bbbbbb installed", "resume"]);
+  });
+
   test("real jobs' failures while proving are kept as evidence, and the update still succeeds", async () => {
     const x = env({ signals: () => ({ beats: { guard: true, loop: true }, rows: { Guard: "OK" }, selftest: "passed", jobs: [{ name: "app/test", outcome: "failed" }] }) });
     expect(await runUpdate(x.e, {}, { proveMs: 0 })).toMatchObject({ state: "succeeded", result: { evidence: ["app/test: failed"] } });
@@ -196,6 +204,15 @@ describe("the rollback op", () => {
     x = env({ installed: "3.0.1", kept: [] });
     expect(await runRollback(x.e, { to: "2.9.0" })).toEqual({ state: "failed", why: "2.9.0 isn't a kept install. taskbox release list shows the kept ones" });
     expect(x.did).toEqual([]);
+  });
+
+  test("never back to a release the box rolled back from: an older kept one, or nothing", async () => {
+    const from = (version: string, ended: "rolled-back" | "failed") => ({ version, dir: `/opt/taskbox-${version}-aaaaaa`, record: { version, ended } as InstallRecord });
+    let x = env({ installed: "3.0.0", kept: [from("3.0.1", "rolled-back"), from("3.0.2", "failed")] });
+    expect(await runRollback(x.e, {})).toEqual({ state: "failed", why: "the box rolled back from 3.0.1 and 3.0.2, and no other install is kept, so there's nothing to go back to" });
+    expect(x.did).toEqual([]);
+    x = env({ installed: "3.0.0", kept: [from("3.0.1", "rolled-back"), { version: "2.6.1", dir: "/b" }] });
+    expect(await runRollback(x.e, {})).toMatchObject({ state: "succeeded", result: { installed: "2.6.1" } });
   });
 
   test("a going back that fails resumes the box on what it ran", async () => {

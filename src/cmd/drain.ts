@@ -1,5 +1,4 @@
-// taskbox drain: takes no new jobs, then watches running jobs finish (availability.ts). With
-// --force and --timeout, it stops what is left when the timeout runs out.
+// taskbox drain: takes no new jobs, then watches running jobs finish (availability.ts); --force --timeout stops what is left at the timeout.
 import type { CommandSpec } from "../command.ts";
 import { REASON } from "./resume.ts";
 

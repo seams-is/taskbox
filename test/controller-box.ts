@@ -1,6 +1,4 @@
-// A box for the controller's tests, answered by the box's own code: each line the controller sends goes
-// through the agent shell's own check (src/shell.ts commandFor), then the box's own main (src/cli.ts)
-// on a fake box, so every envelope the controller reads is one the box itself made. Nothing real runs.
+// A v3 box for the controller's tests: each line goes through the box's own shell check and main.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type CliDeps, main } from "../src/cli.ts";
@@ -45,7 +43,7 @@ export class StandIn {
     this.root = tempRoot();
     const p = paths(this.root, testBox());
     mkdirSync(p.app, { recursive: true });
-    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
     writeFileSync(join(p.app, "versions.json"), readFileSync(join(import.meta.dir, "../versions.json"), "utf8"));
     for (const f of [p.jobsFile, p.guardLog, p.guardState, p.installId]) mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
     writeFileSync(p.installed, JSON.stringify({ commit: "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ff", tag, pr: 2, title: "feat: install the box", mergedAt: "2026-11-12T10:00:00Z", files: {} }));

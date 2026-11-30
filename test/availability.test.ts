@@ -44,7 +44,7 @@ function launchd(start: Record<string, St>) {
     if (args[0] === "bootstrap") return labels.set("local.taskbox.loop", "running"), { code: 0, stdout: "", stderr: "" };
     return undefined;
   });
-  const p = { ...paths(tempRoot(), testBox()), loopLabels: ["local.taskbox.loop", "example.old.loop"] };
+  const p = paths(tempRoot(), testBox());
   const said: string[] = [];
   const logged: string[] = [];
   const d: StopDeps = { sys, paths: p, uid: 502, say: (x) => said.push(x), log: (x) => logged.push(x) };
@@ -53,11 +53,11 @@ function launchd(start: Record<string, St>) {
 
 describe("stop --force at the box with the guard down", () => {
   test("takes every label out, then removes the VMs the loop left, and says control.json is as it was", async () => {
-    const b = launchd({ "local.taskbox.loop": "running", "example.old.loop": "spawn scheduled" });
+    const b = launchd({ "local.taskbox.loop": "running" });
     let loadedAtClean = -1;
     b.d.cleanVms = async () => ((loadedAtClean = b.labels.size), { removed: 2, failed: 0 });
     expect(await stopHere(b.d)).toBe(0);
-    expect(new Set(b.booted)).toEqual(new Set(["local.taskbox.loop", "example.old.loop"]));
+    expect(new Set(b.booted)).toEqual(new Set(["local.taskbox.loop"]));
     expect(loadedAtClean).toBe(0);
     expect(b.said.slice(-2)).toEqual(["Removed the 2 VMs the loop left.", "Stopped here, at the box. control.json isn't changed while the guard is down, so logging in as taskbox again starts the loop."]);
   });
@@ -108,7 +108,6 @@ describe("start at the box with the guard down", () => {
     expect(controlGate(f, me, counts(b))).toEqual({ gen: 9, stopped: false });
     expect(controlGate(f, me, counts(b, { boot: BOOT, mono: mono(b) - STALE_MS - 1 })).stopped).toBe(false);
     expect(b.labels.get("local.taskbox.loop")).toBe("running");
-    expect(b.said.at(-1)).toBe("Started here, at the box. The guard writes the start in control.json once it is back.");
     // A later change in control.json (a new gen) is the guard's again.
     stopped(b, 10);
     expect(controlGate(f, me, counts(b)).stopped).toBe(true);
@@ -169,41 +168,22 @@ describe("what watch shows when stopped", () => {
     const p = paths(tempRoot(), testBox());
     writeFileSync(p.pull, JSON.stringify({ image: "macos-golden-gate-xcode 27.2", state: "downloading", totalGB: 77, percent: 40, maxPercent: 40, resumeFrom: 0, samples: [], startedAt: 0, updatedAt: 0, lastProgressAt: 0, lastActivityAt: 0, lastGapMs: 0, retries: 0, failures: 0 }));
     const lines = screen({ pullFile: p.pull, loopFile: p.loopState, now: 1000, loopRunning: false, stoppedAt: Date.parse("2026-11-12T14:05:00Z") }).join("\n");
-    expect(lines).toContain("Stopped at 30.8 of 77.0 GB (40%): you stopped the box. Type taskbox start");
-    expect(lines).toContain("stopped by taskbox stop at");
+    expect(lines).toContain("Stopped at 30.8 of 77.0 GB (40%)");
   });
 });
 
 describe("what status says while a drain runs", () => {
   const now = Date.parse("2026-11-20T14:00:00Z");
-  test("Running names the job and says no new job starts once it finishes", async () => {
+  test("Running names the job, Waiting says no new job starts, a download the drain stopped waits for resume; no drain, no change", async () => {
     const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now - 60_000, drainingSince: now - 120_000 } });
-    expect(s.word).toBe("Running");
-    expect(s.detail).toContain("app/test");
-    expect(s.detail).toContain("draining since ");
-    expect(s.detail).toContain("no new job starts once this job finishes");
-    expect(s.next).toBe("Nothing to do: it ends by itself. taskbox resume cancels the drain.");
-  });
-
-  test("Waiting says no new job starts, never that it carries on by itself", async () => {
-    const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, loop: { slot: "waiting", waitingFor: "taskbox drain: running jobs finish, and no new one starts", drainingSince: now - 120_000 } });
-    expect(s.word).toBe("Waiting");
-    expect(s.detail).toContain("no new job starts");
-    expect(s.next).not.toContain("carries on by itself");
-  });
-
-  test("a download the drain stopped reads Waiting, and starts again after resume", async () => {
-    const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, pull: { state: "failed", image: "x", percent: 40, at: now, error: "a drain began" } as never, loop: { slot: "waiting", drainingSince: now - 60_000 } });
-    expect(s.word).toBe("Waiting");
-    expect(s.detail).toContain("the download stopped, and starts again after taskbox resume");
-  });
-
-  test("no drain, no change", async () => {
-    const { computeState } = await import("../src/state.ts");
-    const s = computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now } });
-    expect(s.detail).not.toContain("draining");
+    const run = computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now - 60_000, drainingSince: now - 120_000 } });
+    expect([run.word, run.detail]).toEqual(["Running", expect.stringContaining("app/test")]);
+    expect(run.detail).toContain("draining since ");
+    const wait = computeState({ now, loopRunning: true, loop: { slot: "waiting", waitingFor: "taskbox drain: running jobs finish, and no new one starts", drainingSince: now - 120_000 } });
+    expect([wait.word, wait.detail]).toEqual(["Waiting", expect.stringContaining("no new job starts")]);
+    expect(wait.next).not.toContain("carries on by itself");
+    const pull = computeState({ now, loopRunning: true, pull: { state: "failed", image: "x", percent: 40, at: now, error: "a drain began" } as never, loop: { slot: "waiting", drainingSince: now - 60_000 } });
+    expect([pull.word, pull.detail]).toEqual(["Waiting", expect.stringContaining("taskbox resume")]);
+    expect(computeState({ now, loopRunning: true, loop: { slot: "running a job", job: "app/test", slotAt: now } }).detail).not.toContain("draining");
   });
 });

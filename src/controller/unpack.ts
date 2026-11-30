@@ -1,14 +1,11 @@
-// Unpacking a release's tarball, after verifyRelease has passed it. The tar is
-// read here, with no tool, into a new empty folder. Only plain files and folders under "taskbox/"
-// are taken. Owners, times and mode bits are ignored: files are written 644 and folders 755. A link,
-// a device, a path with "..", or any other kind of entry refuses the whole tarball. Then the folder
-// is walked, as the box's refuseOddEntries does, and anything but plain files and folders refuses it.
+// Unpacking a release's tarball after verifyRelease has passed it: read here with no tool into a new empty folder. Only plain files and folders under "taskbox/" are taken;
+// ownership, times and mode bits are ignored. A link, a device, a path with "..", or any other kind of entry refuses the whole tarball.
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const MAX_UNPACKED = 300_000_000;
 export const MAX_ENTRIES = 20_000;
-// A path part: the tag's tree holds dotfiles such as .github, so a leading dot is taken; "." and ".." aren't.
+// A leading dot is taken (the tag's tree holds .github); "." and ".." aren't.
 const PART = /^(?!\.\.?$)[A-Za-z0-9_.][A-Za-z0-9._-]{0,99}$/;
 
 export class Refused extends Error {}
@@ -31,7 +28,6 @@ function gitPaxHeader(b: Uint8Array): boolean {
   return m !== null && Number(m[1]) === t.length;
 }
 
-// The entries a tarball holds, checked, with no file written.
 export function readTar(tgz: Uint8Array): { path: string; dir: boolean; data: Uint8Array; mode: number }[] {
   let tar: Uint8Array;
   try {
@@ -54,8 +50,7 @@ export function readTar(tgz: Uint8Array): { path: string; dir: boolean; data: Ui
     const type = String.fromCharCode(h[156]!);
     const name = field(h, 0, 100);
     const size = octal(h, 124, 12);
-    // git archive of a commit starts with one pax global header that holds only the commit's id.
-    // It is taken there alone, and only with that one record; it changes no entry.
+    // git archive of a commit starts with one pax global header holding only the commit's id; it is taken alone and changes no entry.
     if (type === "g" && off === 0 && name === "pax_global_header") {
       if (size > 512 || off + 512 + size > tar.length) throw new Refused("the tarball's pax header is larger than git writes");
       if (!gitPaxHeader(tar.subarray(off + 512, off + 512 + size))) throw new Refused("the tarball's pax header holds more than a commit id");
@@ -75,7 +70,6 @@ export function readTar(tgz: Uint8Array): { path: string; dir: boolean; data: Ui
   return out;
 }
 
-// Anything in the folder but plain files and folders refuses it.
 export function refuseOdd(dir: string): void {
   for (const name of readdirSync(dir)) {
     const st = lstatSync(join(dir, name));
@@ -84,9 +78,7 @@ export function refuseOdd(dir: string): void {
   }
 }
 
-// Unpacks into dest, which must be new: it is made here and must not exist. Paths are compared
-// case-folded, since APFS usually ignores case, so `A` beside `a` refuses the tarball, as does a
-// file `a` beside `a/b`.
+// dest must be new. Paths compare case-folded (APFS usually ignores case), so `A` beside `a` or a file `a` beside `a/b` refuses the tarball.
 export function unpack(tgz: Uint8Array, dest: string): void {
   const entries = readTar(tgz);
   mkdirSync(dest, { mode: 0o755 });

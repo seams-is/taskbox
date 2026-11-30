@@ -1,6 +1,4 @@
-// The access model on a box: taskbox's own accounts, people made at the box, the agent named before,
-// free hidden IDs, the disk's unlock list read as unknown, the "Accounts" and "Tailnet policy" rows,
-// and the guard's line when the service account is gone. A fake directory stands for dscl.
+// The access model on a box, against a fake directory standing for dscl.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,23 +62,23 @@ describe("taskbox's own accounts", () => {
   });
 
   test("one by that name that taskbox didn't make is left alone, and the part stays off", async () => {
-    const s = setup(new Dir().user("_taskboxnet", { uid: 480, attrs: {} }));
-    const plan = await planSystem(s.sys, readRecord(s.p.accountsRecord), "_taskboxnet");
-    expect("leave" in plan && plan.leave).toMatch(/^_taskboxnet is an account taskbox didn't make, so taskbox leaves it alone, and network capture stays off/);
-    const g = setup(new Dir().group("_taskboxnet", 481));
-    const gp = await planSystem(g.sys, readRecord(g.p.accountsRecord), "_taskboxnet");
+    const s = setup(new Dir().user("_taskboxgh", { uid: 480, attrs: {} }));
+    const plan = await planSystem(s.sys, readRecord(s.p.accountsRecord), "_taskboxgh");
+    expect("leave" in plan && plan.leave).toMatch(/^_taskboxgh is an account taskbox didn't make, so taskbox leaves it alone, and the GitHub key keeper stays off/);
+    const g = setup(new Dir().group("_taskboxgh", 481));
+    const gp = await planSystem(g.sys, readRecord(g.p.accountsRecord), "_taskboxgh");
     expect("leave" in gp && gp.leave).toMatch(/is a group taskbox didn't make/);
   });
 
   test("check names what isn't as made", async () => {
     const s = setup();
-    await placeSystem(s.d, "_taskboxnet", s.p.accountsRecord);
+    await placeSystem(s.d, "_taskboxgh", s.p.accountsRecord);
     const rec = readRecord(s.p.accountsRecord);
-    s.dir.users._taskboxnet!.attrs.UserShell = "/bin/zsh";
-    expect(await systemProblem(s.sys, rec, "_taskboxnet", true)).toMatch(/has a login shell/);
-    s.dir.users._taskboxnet!.attrs.UserShell = "/usr/bin/false";
-    s.dir.users._taskboxnet!.attrs.AuthenticationAuthority = ";ShadowHash;";
-    expect(await systemProblem(s.sys, rec, "_taskboxnet", true)).toMatch(/has a password/);
+    s.dir.users._taskboxgh!.attrs.UserShell = "/bin/zsh";
+    expect(await systemProblem(s.sys, rec, "_taskboxgh", true)).toMatch(/has a login shell/);
+    s.dir.users._taskboxgh!.attrs.UserShell = "/usr/bin/false";
+    s.dir.users._taskboxgh!.attrs.AuthenticationAuthority = ";ShadowHash;";
+    expect(await systemProblem(s.sys, rec, "_taskboxgh", true)).toMatch(/has a password/);
   });
 });
 
@@ -108,8 +106,8 @@ describe("hidden IDs", () => {
     const { recordedIds } = await import("../src/accounts.ts");
     expect(recordedIds(s.p.accountsRecord, s.p.poolRecord, ME).sort()).toEqual([470, 471]);
     // placeSystem asks for them: its group takes 472, which the record then holds, so the account takes 473.
-    expect(await placeSystem({ ...s.d, recorded: () => recordedIds(s.p.accountsRecord, s.p.poolRecord, ME) }, "_taskboxnet", s.p.accountsRecord)).toBe(473);
-    expect(s.dir.groups._taskboxnet!.gid).toBe(472);
+    expect(await placeSystem({ ...s.d, recorded: () => recordedIds(s.p.accountsRecord, s.p.poolRecord, ME) }, "_taskboxgh", s.p.accountsRecord)).toBe(473);
+    expect(s.dir.groups._taskboxgh!.gid).toBe(472);
   });
   test("a list dscl can't give leaves no ID free", async () => {
     const sys = new FakeSys();
@@ -196,13 +194,13 @@ describe("the agent accounts.agent named before", () => {
 });
 
 describe("a fresh box's accounts step", () => {
-  test("three pool accounts, each in its own group, and taskbox's own two, said before the yes, each made after it", async () => {
+  test("three pool accounts, each in its own group, and taskbox's own one, said before the yes, each made after it", async () => {
     const s = setup();
     const a = validateAccounts({ service: "taskbox", agent: "taskbox-agent", people: [], workspaces: { pool: "taskbox-ws", size: 3 } });
     const plan = await planAccountsStep(s.sys, s.p, a, ["taskbox-ws1", "taskbox-ws2", "taskbox-ws3"], undefined, REMOTE_SHELL, ME);
     expect(plan.lines).toEqual([
       "It also makes taskbox-ws1, taskbox-ws2, taskbox-ws3, the accounts workspaces run in: hidden, standard, with no password, each in a group of its own, and denied cron and at. Their shell opens nothing until a workspace is approved.",
-      "It also makes _taskboxnet and _taskboxgh, taskbox's own accounts for network capture and the GitHub key keeper: hidden, with no password, no shell and no home.",
+      "It also makes _taskboxgh, taskbox's own account for the GitHub key keeper: hidden, with no password, no shell and no home.",
     ]);
     const events: string[] = [];
     const r = await applyAccountsStep(s.d, s.p, plan, { poolShell: GATE_SHELL, event: (t, sub) => events.push(`${t} ${sub}`) });
@@ -213,7 +211,7 @@ describe("a fresh box's accounts step", () => {
     }
     const uids = Object.values(s.dir.users).map((u) => u.uid);
     expect(new Set(uids).size).toBe(uids.length);
-    expect(events).toEqual(["account.made taskbox-ws1", "account.made taskbox-ws2", "account.made taskbox-ws3", "account.made _taskboxnet", "account.made _taskboxgh"]);
+    expect(events).toEqual(["account.made taskbox-ws1", "account.made taskbox-ws2", "account.made taskbox-ws3", "account.made _taskboxgh"]);
     // No password ever goes on a command line.
     expect(s.sys.calls.some((c) => c.args.some((x) => /^-password$/.test(x)) && !c.args.includes("-"))).toBe(false);
   });
@@ -254,7 +252,7 @@ describe("the Accounts row", () => {
     writeRecord({ chown: () => {}, rootUid: ME }, c.paths.accountsRecord, { made: { sam: { role: "person", uid: 600 } } });
     const r = await accountsRow(c);
     expect(r.status).toBe("OK");
-    expect(r.detail).toContain("_taskboxnet isn't made yet; the next taskbox update makes it");
+    expect(r.detail).toContain("_taskboxgh isn't made yet; the next taskbox update makes it");
     expect(r.detail).toContain("sam is no longer in accounts.people, so it has no Screen Sharing or Tailscale SSH, and keeps its files");
   });
 });
@@ -546,20 +544,13 @@ describe("remove on missing evidence", () => {
     const rec = readPoolRecord(s.p.poolRecord, ME);
     expect(rec !== "bad" && rec.made["taskbox-ws1"]).toBeTruthy();
   });
-});
-
-describe("remove on missing evidence, the agent's home and a half-made pool account", () => {
-  const deps = (s: ReturnType<typeof setup>) => {
-    s.sys.responders.push((cmd) => (cmd === "/usr/bin/du" ? { code: 0, stdout: "0\t/x\n", stderr: "" } : cmd === "/bin/launchctl" || cmd === "/sbin/pfctl" || cmd === "/usr/bin/sudo" ? { code: 0, stdout: "", stderr: "" } : undefined));
-    return { sys: s.sys, paths: s.p, uid: 0, serviceUid: 502, say: () => {}, ask: async () => "yes", rootUid: ME };
-  };
   test("an agent whose lookup fails keeps its home folder", async () => {
     const { remove } = await import("../src/ops.ts");
     const s = setup(new Dir().user("taskbox-agent", { uid: 470, attrs: {} }));
     mkdirSync(s.p.agentHome!, { recursive: true });
     writeFileSync(join(s.p.agentHome!, "kept"), "x");
-    s.sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args[0] === "-u" && args[1] === "taskbox-agent" ? { code: 1, stdout: "", stderr: "id: the directory didn't answer" } : undefined));
-    await remove(deps(s), { serviceUid: 502, people: [] });
+    flaky(s, "taskbox-agent");
+    await remove(removeDeps(s, []), { serviceUid: 502, people: [] });
     expect(existsSync(join(s.p.agentHome!, "kept"))).toBe(true);
   });
   test("a half-made pool entry whose record can't be read is kept, with its group", async () => {
@@ -568,7 +559,7 @@ describe("remove on missing evidence, the agent's home and a half-made pool acco
     const s = setup(new Dir().group("taskbox-ws1", 471));
     writePoolRecord(s.d, s.p.poolRecord, { made: { "taskbox-ws1": { uid: 471 } }, groups: { "taskbox-ws1": { gid: 471 } } });
     s.sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/dscl" && args[1] === "-read" && args[2] === "/Users/taskbox-ws1" ? { code: 1, stdout: "", stderr: "dscl: the directory didn't answer" } : undefined));
-    await remove(deps(s), { serviceUid: 502, people: [] });
+    await remove(removeDeps(s, []), { serviceUid: 502, people: [] });
     const rec = readPoolRecord(s.p.poolRecord, ME);
     expect(rec !== "bad" && rec.made["taskbox-ws1"]).toBeTruthy();
     expect(s.dir.groups["taskbox-ws1"]).toBeDefined();

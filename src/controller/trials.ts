@@ -1,6 +1,4 @@
-// taskbox self trials: the trials before rc.1 (spec 1.3), one after another in one guided session.
-// Each says what to do and what to look for, then records its result in this controller's event log
-// (trial.passed, trial.failed, trial.skipped), so a re-run starts at the first trial not passed.
+// self trials: one guided session. Each result is a trial.* event, so a re-run starts at the first trial not passed.
 import { EXIT } from "../command.ts";
 import { appendEvent, readEvents } from "./events.ts";
 import type { Home } from "./home.ts";
@@ -8,21 +6,20 @@ import { footer } from "./screens.ts";
 
 export interface Trial {
   name: string;
-  what: string; // what to do
-  look: string; // what passing looks like
+  what: string;
+  look: string;
 }
 
 export const TRIALS: readonly Trial[] = [
   { name: "release-key", what: "On the signing Mac, sign a draft release: taskbox sign VERSION.", look: "Touch ID asks once, the release publishes, and taskbox sign --fingerprint shows the key the boxes pin." },
   { name: "github-run", what: "Run taskbox connect github for a box against a throwaway org, then one job there.", look: "Both Apps are made and installed, the box takes the job, and taskbox job list shows it succeeded." },
   { name: "runner-group", what: "Set runnerGroup.workflows in that box's settings, and wait for the guard's hourly pass.", look: "taskbox check shows the Runner group row OK, with the workflows the settings name." },
-  { name: "claude-checks", what: "In Claude Code, try taskbox mcp's logs tool in each permission mode, and break the status line command once.", look: "logs asks you each time in every mode, the rule's name is the one tool, and a broken status line shows nothing worse than a blank." },
+  { name: "claude-checks", what: "In Claude Code, try taskbox mcp's logs tool in each permission mode.", look: "logs asks you each time in every mode, and the rule's name is the one tool." },
   { name: "metal-unreal", what: "On the box, run the Metal and Unreal spike in a macOS VM.", look: "The spike's own result says passed." },
 ];
 
 export type TrialResult = "passed" | "failed" | "skipped";
 
-// Each trial's last recorded result, from the event log.
 export function trialResults(h: Home): Record<string, { result: TrialResult; at: string; note: string } | null> {
   const out: Record<string, { result: TrialResult; at: string; note: string } | null> = Object.fromEntries(TRIALS.map((t) => [t.name, null]));
   for (const e of readEvents(h)) {

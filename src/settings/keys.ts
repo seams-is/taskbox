@@ -1,6 +1,5 @@
-// taskbox.json's keys: { "maxAgeDays": N }: the age past which the "Keys" row says a key is due to
-// rotate. 0, the default, is off: GitHub App keys don't expire, and a yearly rotation would be hand
-// work for no threat. An owner who wants a policy sets it.
+// taskbox.json's { "maxAgeDays": N }: the age past which the "Keys" row says a key is due to rotate.
+// 0, the default, is off: GitHub App keys don't expire, and a yearly rotation would be work for no threat.
 export interface KeysSettings {
   maxAgeDays: number;
 }

@@ -1,12 +1,6 @@
-// Release signer changes. The pin a box verifies with is root's signers.json, which
-// starts as the installed release's signers file. A later release that pins another set carries a
-// transition statement, signed by a key the box pins already: { v, type: "signers", old, new,
-// fromVersion }. The box never takes the new set from the release itself:
-// - a key added waits 7 days, during which a revoke signed by a key the transition keeps cancels it,
-//   and then for a read of the revoke list past those days that finds none (release/revokes.ts);
-// - a key removed waits for confirm at the box, never for time alone;
-// - no change may leave no key pinned.
-// Everything here is pure, over the file's state and a clock; update/box.ts reads and writes it.
+// The box never takes a new signer set from a release itself, only through a transition signed by a
+// key it pins. An added key waits 7 days, then for a read of the revoke list that finds none; a removed
+// key waits for confirm at the box, never for time alone. No change may leave no key pinned.
 import { createHash } from "node:crypto";
 import { compareVersions, signerFingerprint, signerLines, signersProblem, VERSION } from "../release.ts";
 
@@ -19,14 +13,14 @@ const FP = /^SHA256:[A-Za-z0-9+/]{43}$/;
 export interface Transition {
   v: 1;
   type: "signers";
-  old: string[]; // the fingerprints pinned before, sorted
-  new: string[]; // the key lines pinned after
-  fromVersion: string; // the first release that carries it
+  old: string[]; // fingerprints, sorted
+  new: string[];
+  fromVersion: string;
 }
 export interface Revoke {
   v: 1;
   type: "revoke";
-  transition: string; // the SHA-256 of the transition's text
+  transition: string; // SHA-256 of the transition's text
 }
 
 const oneLine = (text: string) => text.length <= 8192 && text.endsWith("\n") && text.indexOf("\n") === text.length - 1;
@@ -61,13 +55,13 @@ export const shaOf = (text: string) => createHash("sha256").update(text).digest(
 const prints = (lines: string[]) => lines.map((l) => signerFingerprint(l)!).sort();
 
 export interface Change {
-  adds: string[]; // fingerprints
+  adds: string[];
   removes: string[];
-  kept: string[]; // in both: the keys whose revoke counts
+  kept: string[]; // in both old and new: the keys whose revoke counts
   newText: string;
 }
 
-// What a transition changes from the pin, or why the box refuses it. Its old must be the pin exactly.
+// Its old must be the pin exactly.
 export function changeOf(pinned: string, t: Transition, version: string): Change | string {
   const now = prints(signerLines(pinned));
   if (JSON.stringify([...t.old].sort()) !== JSON.stringify(now)) return "its old keys aren't the ones this box pins";
@@ -80,40 +74,37 @@ export function changeOf(pinned: string, t: Transition, version: string): Change
   return { adds, removes, kept: now.filter((f) => next.includes(f)), newText: `${t.new.join("\n")}\n` };
 }
 
-// root's signers.json. Several changes may wait at once, each its own: a thief's removal and the
-// owner's recovery both wait at the box, the admin refuses one (it goes, and is never taken again)
-// and confirms the other. Once one moves the pin, every other one, made against the pin before, goes.
+// Several changes may wait at once: a thief's removal and the rightful recovery both wait at the box,
+// and the admin refuses one and confirms the other. Once one moves the pin, every other one goes.
 export const WAITING_MAX = 4;
 export interface Pending {
-  sha: string; // of the transition's text
-  text: string; // the transition, kept so it can be shown
+  sha: string;
+  text: string;
   newText: string;
   adds: string[];
   removes: string[];
   kept: string[];
-  seenAt: number; // when the box first verified it, on the wall clock
-  // The add's wait counted on the monotonic clock too, carried across restarts (time the box is off
-  // doesn't count), so a clock step can't end it early: elapsed so far, and the boot and mono it was
-  // last counted at.
+  seenAt: number;
+  // The add's wait is counted on the monotonic clock too, across restarts, so a clock step can't
+  // end it early.
   elapsedMs?: number;
   boot?: string;
   monoAt?: number;
-  version?: string; // the release that carries it, where a revoke is published
-  confirmed?: number; // when an admin at the box confirmed its removals
+  version?: string; // where a revoke is published
+  confirmed?: number;
   revokeReadAt?: number; // the last read of the revoke list that found no revoke of this change
   addsDone?: true;
   removesDone?: true;
 }
 export interface SignerState {
   v: 1;
-  pinned: string; // the signers file's text this box verifies with
+  pinned: string;
   waiting?: Pending[];
-  pending?: Pending; // an older file's one waiting change, read as waiting[0]
-  revoked?: string[]; // transitions revoked, by sha, so none is taken again: every one is kept
-  revokeProblem?: string; // why the last revoke list couldn't be read, for status, until a good read
-  refused?: string[]; // transitions an admin refused at the box, by sha, so none is taken again
+  pending?: Pending; // read as waiting[0]
+  revoked?: string[]; // every one is kept, so none is taken again
+  revokeProblem?: string; // kept until a good read
+  refused?: string[];
 }
-// The moment a pass judges at: the wall clock, and the monotonic clock with its boot when readable.
 export interface Clock {
   wall: number;
   mono?: number;
@@ -141,8 +132,6 @@ const withWaiting = (s: SignerState, waiting: Pending[]): SignerState => {
   return waiting.length ? { ...rest, waiting } : rest;
 };
 
-// A verified transition met in a release. The same one again changes nothing; a revoked or refused
-// one is refused. Others may wait beside it.
 export function meet(s: SignerState, text: string, version: string, at: Clock): { state: SignerState; said: string } | { why: string } {
   const t = parseTransition(text);
   if (!t) return { why: "its signer transition isn't one taskbox reads" };
@@ -158,14 +147,13 @@ export function meet(s: SignerState, text: string, version: string, at: Clock): 
   return { state: withWaiting(s, [...w, pending]), said: changeLine(pending) };
 }
 
-// The line check and the owner's screen show while a change waits.
 export function changeLine(p: Pending): string {
   const parts = [...(p.adds.length && !p.addsDone ? [`adds ${p.adds.join(", ")} (waits 7 days, then for a read of the revoke list)`] : []), ...(p.removes.length && !p.removesDone ? [`removes ${p.removes.join(", ")} (waits for taskbox confirm at the box)`] : [])];
   return `release signers change: ${parts.join("; ")}`;
 }
 
-// A revoke, verified by its caller as signed by `by`, a pinned key. It counts only when `by` is a key
-// the transition keeps, so a thief's add can be revoked by the owner's key, never the other way.
+// It counts only when `by` is a key the transition keeps, so a thief's add can be revoked by the
+// rightful key, never the other way.
 export function revoke(s: SignerState, r: Revoke, by: string): { state: SignerState; said: string } | { why: string } {
   const w = waitingOf(s);
   const p = w.find((x) => x.sha === r.transition);
@@ -175,22 +163,20 @@ export function revoke(s: SignerState, r: Revoke, by: string): { state: SignerSt
   return { state: { ...withWaiting(s, w.filter((x) => x !== p)), revoked: [...new Set([...(s.revoked ?? []), p.sha])] }, said: "the signer change was revoked" };
 }
 
-// confirm at the box: the removals may apply.
 export function confirm(s: SignerState, sha: string, now: number): SignerState | string {
   const w = waitingOf(s);
   if (!w.some((p) => p.sha === sha)) return "no signer change waits with that transition";
   return withWaiting(s, w.map((p) => (p.sha === sha ? { ...p, confirmed: now } : p)));
 }
 
-// confirm --refuse at the box: the change goes, and is never taken again, so it blocks nothing.
+// The change is never taken again, so it blocks nothing.
 export function refuse(s: SignerState, sha: string): SignerState | string {
   const w = waitingOf(s);
   if (!w.some((p) => p.sha === sha)) return "no signer change waits with that transition";
   return { ...withWaiting(s, w.filter((p) => p.sha !== sha)), refused: [...(s.refused ?? []), sha].slice(-50) };
 }
 
-// An add's wait, counted: elapsed on the monotonic clock since it was first seen, carried across
-// restarts. Without a monotonic clock now, nothing is counted.
+// Without a monotonic clock now, nothing is counted.
 const COUNT_EVERY_MS = 60_000;
 function counted(p: Pending, at: Clock): Pending {
   if (at.mono === undefined || at.boot === undefined) return p;
@@ -201,10 +187,8 @@ function counted(p: Pending, at: Clock): Pending {
 }
 const waited = (p: Pending, at: Clock) => at.wall - p.seenAt >= ADD_WAIT_MS && (p.elapsedMs ?? 0) + (at.mono !== undefined && p.boot === at.boot && p.monoAt !== undefined ? Math.max(0, at.mono - p.monoAt) : 0) >= ADD_WAIT_MS;
 
-// Each pass: an add past its 7 days, on both clocks, applies once a read of the revoke list after
-// them found no revoke and no read since has failed; confirmed removals apply, but never to leave no
-// key. The pin moves one step at a time toward one transition's set. Once it moves, every
-// other change waiting, made against the pin before, goes. changed: the file should be written.
+// An add applies past 7 days on both clocks, once a later read of the revoke list found none and no
+// read since has failed. The pin moves one step at a time; once it moves, every other change goes.
 export function settle(s: SignerState, at: Clock): { state: SignerState; said: string[]; changed: boolean } {
   const before = waitingOf(s);
   if (!before.length) return { state: s, said: [], changed: false };
@@ -217,7 +201,6 @@ export function settle(s: SignerState, at: Clock): { state: SignerState; said: s
     const target = signerLines(p.newText);
     let next: Pending = { ...p };
     const addReady = !p.addsDone && waited(p, at) && (p.revokeReadAt ?? -Infinity) >= p.seenAt + ADD_WAIT_MS && s.revokeProblem === undefined;
-    // Removals first, once confirmed, and only when a key is left or the add is ready to take its place.
     if (!p.removesDone && p.confirmed !== undefined) {
       const left = lines.filter((l) => !p.removes.includes(signerFingerprint(l)!));
       if (left.length || addReady) {
@@ -226,7 +209,7 @@ export function settle(s: SignerState, at: Clock): { state: SignerState; said: s
         said.push(`removed the release key ${p.removes.join(", ")}`);
       }
     }
-    // An add past its wait, when it fits: never a third key while a removal waits for its confirm.
+    // Never a third key while a removal waits for its confirm.
     if (addReady) {
       const added = [...lines, ...target.filter((l) => p.adds.includes(signerFingerprint(l)!) && !lines.some((x) => signerFingerprint(x) === signerFingerprint(l)))];
       if (added.length <= 2) {
@@ -236,7 +219,6 @@ export function settle(s: SignerState, at: Clock): { state: SignerState; said: s
       }
     }
     if (!said.length) continue;
-    // This one moved the pin: it stays until both halves are done; every other one goes.
     const others = w.filter((x) => x !== p);
     if (others.length) said.push(`dropped ${others.length} other signer change${others.length === 1 ? "" : "s"} made against the pin before`);
     const pinned = `${lines.join("\n")}\n`;
@@ -246,7 +228,6 @@ export function settle(s: SignerState, at: Clock): { state: SignerState; said: s
   return { state: changed ? withWaiting(s, w) : s, said, changed };
 }
 
-// What confirm at the box shows for a removal, in the box's own words.
 export function removalShows(p: Pending): string[] {
   return [`The release signers change removes ${p.removes.join(", ")}.`, `Kept: ${p.kept.join(", ") || "none"}; added after its 7 days: ${p.adds.join(", ") || "none"}.`, "Confirm only if you made this change. Refuse a change you didn't make."];
 }

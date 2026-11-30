@@ -1,6 +1,4 @@
-// The settings repo's rows: "Settings" (the commit in force, a commit refused, one waiting, keys this
-// release doesn't know), "Box overlay" (this box's boxes/<name>.json set aside or passed over in
-// part), and "Settings repo rules" (whether the default branch takes direct pushes).
+// The settings repo's rows: "Settings", "Box overlay" and "Settings repo rules" (whether the default branch takes direct pushes).
 import { type Asker, askerFor, brokerHere } from "../broker.ts";
 import type { Check, CheckContext } from "../checks.ts";
 import type { Row, RowFn } from "../core/rows.ts";
@@ -12,7 +10,6 @@ type Out = Omit<Check, "name">;
 export const STALE_READ_MS = 3 * 60 * 60_000;
 const filesOf = (c: CheckContext): SettingsFiles => settingsFiles(rootStateOf(c.paths).dir);
 const short = (sha: string) => sha.slice(0, 12);
-// Whether this box reads a settings repo at all: the guard has written its state.
 export const readsRepo = (c: CheckContext) => !!c?.paths && (readState(filesOf(c), c.rootUid ?? 0).kind !== "missing" || readInForce(filesOf(c), c.rootUid ?? 0).kind !== "missing");
 
 export async function settingsRow(c: CheckContext): Promise<Out> {
@@ -63,7 +60,6 @@ export async function rulesRow(c: CheckContext, ask?: Asker): Promise<Out> {
   return { status: "WARN", detail: `the settings repo's default branch takes direct pushes: a ruleset stops that. ${page}` };
 }
 
-// Temporary admin SSH: a WARN while its window is open; after, whether the tailnet still lets it in.
 export async function adminSshRow(c: CheckContext): Promise<Out> {
   const { openWindow, windowLine } = await import("../settings/adminssh.ts");
   const v = c.cfg.adminSsh;
@@ -83,7 +79,7 @@ export async function adminSshRow(c: CheckContext): Promise<Out> {
 }
 
 export const SETTINGS_ROWS: Row[] = [
-  { name: "Temporary admin SSH", fn: adminSshRow as RowFn, order: 2077, in: ["check", "away"], when: (c) => !!c?.cfg?.adminSsh },
+  { name: "Temporary admin SSH", fn: adminSshRow as RowFn, order: 2067, in: ["check", "away"], when: (c) => !!c?.cfg?.adminSsh },
   { name: "Settings", fn: settingsRow as RowFn, order: 8200, in: ["check"], when: readsRepo },
   { name: "Box overlay", fn: overlayRow as RowFn, order: 8210, in: ["check"], when: readsRepo },
   { name: "Settings repo rules", fn: rulesRow as RowFn, order: 8220, in: ["check"], when: readsRepo },

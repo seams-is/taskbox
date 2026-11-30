@@ -1,7 +1,5 @@
-// The approval signer: one interface, a statement's bytes in, its signature out, always under
-// taskbox-control. Behind it, the statement is read strictly and said in words before Touch ID,
-// the Secure Enclave key signs through ssh-keygen, and the signature is checked before it is used.
-// The v4.0.0 app takes this over behind the same interface.
+// The approval signer: a statement's bytes in, its signature out, always under taskbox-control. The statement is read strictly
+// and said in words before Touch ID, the Secure Enclave key signs through ssh-keygen, and the signature is checked before it is used.
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,13 +13,11 @@ export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
 export const KEY_LABEL = "taskbox-approver";
-// How long Touch ID may take.
 export const SIGN_MS = 90_000;
 
-// declined: Touch ID was refused or not given in time (exit 4); no-key: nothing here can sign;
+// declined: Touch ID is refused or not given in time (exit 4); no-key: nothing here can sign;
 // refused: the bytes aren't a statement this controller signs.
 export type Signed = { ok: true; signature: string } | { ok: false; reason: "declined" | "no-key" | "refused"; why: string };
-// The one way anything on the controller signs: the statement's bytes, nothing else.
 export type Signer = (message: Uint8Array) => Promise<Signed>;
 
 export interface SignerDeps {
@@ -29,14 +25,12 @@ export interface SignerDeps {
   home: Home;
   uid: number;
   say: (line: string) => void;
-  ask?: (q: string) => Promise<string>; // makeKey's typed yes before it replaces an identity
+  ask?: (q: string) => Promise<string>;
   tty?: boolean;
-  // makeKey's Secure Enclave label: a rotation makes the new key under the other label, so the two
-  // identities are told apart until the old one is deleted (keyflows.ts).
+  // A rotation makes the new key under the other label, so the two identities differ until the old one is deleted.
   label?: string;
 }
 
-// The identity hash this controller made with -t bio, kept beside the key.
 function madeHash(h: Home): string | undefined {
   try {
     const v = readFileSync(join(h.approver, "made"), "utf8").trim();
@@ -48,12 +42,12 @@ function madeHash(h: Home): string | undefined {
 
 export interface Key {
   handle: string; // the private half's file, which names the Secure Enclave key and holds no secret
-  key: string; // the public key line, type and base64
+  key: string;
   fingerprint: string;
 }
 
 // The key in the controller's approver folder, which must be this user's own at 0700, or why not.
-// Another user (the agents user) has no such folder, so it can never sign.
+// Another user (the agent user) has no such folder, so it can never sign.
 export function signingKey(h: Home, uid: number): Key | { why: string } {
   try {
     const st = lstatSync(h.approver);
@@ -88,8 +82,7 @@ export function render(s: Statement, boxName: string): string {
   return `Sign for ${boxName} (install ${s.box}): taskbox ${s.action.replace(".", " ")}${args}, subject ${s.subject}, at ${s.at}, nonce ${s.nonce}.`;
 }
 
-// The signer for this user's approver key. It takes the bytes only: the box's name comes from the
-// pairing whose install ID the statement names, and one it doesn't know is refused.
+// The box's name comes from the pairing whose install ID the statement names; an unknown one is refused.
 export function keySigner(d: SignerDeps): Signer {
   return async (message) => {
     const text = new TextDecoder().decode(message);
@@ -112,10 +105,8 @@ export function keySigner(d: SignerDeps): Signer {
   };
 }
 
-// A fingerprint as the box's screen shows it: the whole SHA256, in groups of four.
 export const grouped = (fp: string) => `SHA256:${fp.replace(/^SHA256:/, "").match(/.{1,4}/g)!.join(" ")}`;
 
-// The 40-hex public key hashes sc_auth lists for a label, upper case.
 export function labelHashes(out: string, label = KEY_LABEL): string[] {
   const hashes = new Set<string>();
   for (const line of out.split("\n").slice(0, 1000)) {
@@ -127,7 +118,6 @@ export function labelHashes(out: string, label = KEY_LABEL): string[] {
   return [...hashes];
 }
 
-// The SHA-1 of a key's P-256 point: the hash sc_auth shows for a Secure Enclave identity.
 export function pointHash(key: string): string {
   const blob = Buffer.from(key.split(" ")[1]!, "base64");
   let at = 0;
@@ -142,8 +132,6 @@ export function pointHash(key: string): string {
   return createHash("sha1").update(next()).digest("hex").toUpperCase();
 }
 
-// The approver key, made once: a Secure Enclave identity with Touch ID on each use (-t bio), then
-// its handle and public key from ssh-keygen -K, kept in the approver folder.
 export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
   const LABEL = d.label ?? KEY_LABEL;
   const have = signingKey(d.home, d.uid);
@@ -154,7 +142,6 @@ export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
     const r = await d.run([SC_AUTH, "list-ctk-identities"], { limitMs: 30_000, maxBytes: 200_000 });
     return r.code === 0 ? labelHashes(r.stdout, LABEL) : undefined;
   };
-  // An export a crash left behind goes first.
   for (const f of readdirSync(d.home.approver)) if (/^export-/.test(f)) rmSync(join(d.home.approver, f), { recursive: true, force: true });
   let ids = await list();
   if (!ids) return { why: "sc_auth couldn't list the Secure Enclave's identities." };

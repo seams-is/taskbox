@@ -1,8 +1,5 @@
-// The tool cache's pass in the loop: between VMs, by one slot at a time. At the loop's start, daily and
-// on a tool refresh it checks every blob's hash; it fetches what is missing, builds each os's
-// generation, bakes each kind's base VM when its generation or image is new, and removes what no kind
-// needs. A bake takes its slot and the start gate as any VM start does, so it counts against the VMs'
-// budget and the macOS cap. Nothing here stops a job: a pin that isn't baked in is downloaded as before.
+// The tool cache's pass, between VMs. A bake takes its slot and the start gate as any VM start does,
+// so it counts against the VMs' budget and the macOS cap. Nothing here stops a job.
 import { existsSync, lstatSync } from "node:fs";
 import type { Kind } from "../settings/kinds.ts";
 import type { Sys } from "../sys.ts";
@@ -18,12 +15,10 @@ import { blobPath, buildGeneration, dropBadBlobs, ensureStore, type Generation, 
 
 export const VERIFY_EVERY_MS = 24 * 3600_000;
 export const RETRY_MS = 30 * 60_000;
-// A bake that fails again waits twice as long each time, up to this, and alarms from the third.
+// A failing bake waits twice as long each time, up to this, and alarms from the third.
 export const BAKE_BACKOFF_MAX_MS = 6 * 3600_000;
-// How long one pass may spend fetching, so a slow server never holds a slot for long.
 export const FETCH_PHASE_MS = 20 * 60_000;
 
-// What the loop gives the pass. Tests give their own.
 export interface ToolsLoop {
   sys: Pick<Sys, "now" | "sleep">;
   engine: VmEngine;
@@ -32,38 +27,31 @@ export interface ToolsLoop {
   fetch: FetchDeps;
   log(line: string): void;
   event(type: string, text: string, data?: Record<string, unknown>): void;
-  // The kinds whose pinned image is on disk now, and each one's image ("" for a kind the box doesn't serve).
+  // imageOf is "" for a kind the box doesn't serve.
   kinds(): Kind[];
   imageOf(kind: Kind): string;
-  // What the store may still take: maxGB less what it holds, and the disk's room over its floor.
-  // undefined when the disk can't be read.
   roomBytes(): Promise<number | undefined>;
-  // Why the disk has no room for this generation's bake, or undefined.
   bakeRoom(gen: Generation): Promise<string | undefined>;
-  // This slot taken for a bake of kind, if the box has room for one more VM now: the macOS cap and
-  // the pre-start checks. The way out, or why not.
   claim(kind: Kind): Promise<{ release(): void; size: { cpus: number; memoryMB: number } } | string>;
   gate(): Promise<(() => void) | undefined>;
   gateFree(): boolean;
   guestOf(kind: Kind): { user: string; loginShell: string[] };
   stopIf(): string | false;
   write(state: ToolsState): void;
-  refresh?: RefreshSteps; // the op a tool refresh started, when one is running
+  refresh?: RefreshSteps;
 }
 
-// What one loop run keeps between passes.
 export interface ToolsRun {
   busy: boolean;
   started: boolean;
   verifiedAt: number;
-  next: number; // the next pass for something outstanding, after a failure
+  next: number;
   gens: Partial<Record<ToolOs, Generation>>;
-  pinWhy: Map<string, string>; // os/name: why its fetch failed
+  pinWhy: Map<string, string>; // keyed os/name
   bakeWhy: Partial<Record<Kind, string>>;
-  // Failed bakes of one generation in a row, and when the next may try.
   bakeFails: Partial<Record<Kind, { gen: string; n: number; next: number }>>;
-  cleanupOwed: boolean; // a cleanup that waited for the gate
-  cleanupFails: number; // passes in a row whose cleanup left something
+  cleanupOwed: boolean;
+  cleanupFails: number;
   cleanupWhy?: string;
   why?: string;
 }
@@ -76,12 +64,11 @@ const backedOff = (run: ToolsRun, kind: Kind, gen: Generation, now: number) => {
   return !!f && f.gen === gen.id && now < f.next;
 };
 
-// Whether the pass has work now, read cheaply each time a slot is free: no engine call.
 export function toolsDue(t: Pick<ToolsLoop, "sys" | "view" | "store" | "kinds" | "imageOf" | "gateFree">, run: ToolsRun): boolean {
   if (run.busy || !t.view.enabled) return false;
   const now = t.sys.now();
   if (!run.started || now - run.verifiedAt >= VERIFY_EVERY_MS || existsSync(t.store.refresh)) return true;
-  // A cleanup that waited for the gate goes as soon as it is free; one that failed waits for run.next.
+  // A cleanup that failed waits for run.next.
   if (run.cleanupOwed && !run.cleanupWhy && t.gateFree()) return true;
   if (now < run.next) return false;
   if (run.cleanupOwed && t.gateFree()) return true;
@@ -90,7 +77,6 @@ export function toolsDue(t: Pick<ToolsLoop, "sys" | "view" | "store" | "kinds" |
   return t.kinds().some((k) => !!run.gens[k] && !currentBase(bases, k, t.imageOf(k), run.gens[k]) && !backedOff(run, k, run.gens[k]!, now));
 }
 
-// One pass. Returns true when it held the slot for a bake, so the slot looks again from the top.
 export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
   if (!toolsDue(t, run)) return false;
   run.busy = true;
@@ -110,7 +96,6 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
       for (const b of bad) t.event("tool.failed", `A stored tool, ${b.slice(0, 12)}, didn't match its hash, so it is fetched again.`, { sha256: b });
       run.verifiedAt = now();
     }
-    // Fetching: each pin not in the store, from its own URL, within the room left and this pass's time.
     steps?.phase("fetching");
     const pinned = new Set(t.view.entries.map((e) => `${e.os}/${e.name}`));
     for (const k of [...run.pinWhy.keys()]) if (!pinned.has(k)) run.pinWhy.delete(k);
@@ -158,7 +143,6 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
         t.event("tool.failed", `${e.name} wasn't fetched: ${r.why}. Its jobs download it as before.`, { name: e.name, os: e.os, sha256: e.sha256 });
       }
     }
-    // Building: one generation per os, of the pins the store holds.
     steps?.phase("building");
     for (const os of ["macos", "linux"] as ToolOs[]) {
       const was = run.gens[os]?.id;
@@ -166,10 +150,8 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
       if (gen) run.gens[os] = gen;
       else delete run.gens[os];
       if (gen && gen.id !== was) t.event("tool.generation", `Generation ${gen.id.slice(0, 7)} holds ${gen.manifest.entries.length} ${os} tools.`, { os, gen: gen.id, tools: gen.manifest.entries.length });
-      // A new generation, or none, may leave an old base, generation and blobs behind.
       if (gen?.id !== was) run.cleanupOwed = true;
     }
-    // Baking: each kind whose image is on disk and whose current generation has no base yet.
     steps?.phase("baking");
     for (const kind of t.kinds()) {
       const gen = run.gens[kind];
@@ -220,8 +202,7 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
         got.release();
       }
     }
-    // Cleaning: inside the start gate, so no clone of a base is being made as it goes. A gate held by
-    // a start leaves the cleanup owed, and the pass comes back for it once the gate is free.
+    // Inside the start gate, so no clone of a base is being made as it goes.
     steps?.phase("cleaning");
     if (run.cleanupOwed || verify) {
       run.cleanupOwed = true;
@@ -241,7 +222,6 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
             }
             const gens = new Set(Object.values(run.gens).map((g) => g!.id));
             const r = await cleanup({ engine: t.engine, log: t.log }, t.store, { bases: keepBases, gens, blobs: new Set(t.view.entries.map((e) => e.sha256)) });
-            // Still owed until it leaves nothing behind: the pass tries again after RETRY_MS.
             if (r.failed.length) {
               run.cleanupFails++;
               run.cleanupWhy = `couldn't remove ${r.failed.join(", ")}`;
@@ -275,7 +255,6 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
   return held;
 }
 
-// The tool cache's record for the loop's state.
 export function stateOf(t: Pick<ToolsLoop, "sys" | "view" | "store" | "kinds" | "imageOf">, run: ToolsRun, bases: BaseRecord[], doing?: string, vms?: { name: string; image: boolean }[]): ToolsState {
   const pins: PinView[] = t.view.entries.map((e) => {
     const why = run.pinWhy.get(`${e.os}/${e.name}`);

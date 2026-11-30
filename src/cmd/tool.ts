@@ -1,5 +1,3 @@
-// taskbox tool list: each pinned tool, its state, size and hash, and the base VM each kind's jobs
-// clone. taskbox tool refresh: the service account asks the loop to check, fetch, build and bake now.
 import type { BoxCtx, CommandSpec, ErrorBody } from "../command.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
@@ -41,7 +39,7 @@ async function refresh(c: BoxCtx): Promise<{ exit: number; result?: Record<strin
   const say = (l: string) => (c.json ? c.err(l) : c.say(l));
   say(`${got.attached ? "Watching the tool refresh in progress" : "Asked the loop to refresh the tools"}: ${id}. It re-checks every hash, fetches what is missing, and bakes each kind's base VM again if its tools changed. taskbox op cancel ${id} stops it.`);
   const { loopRunning } = await import("../availability.ts");
-  if (!(await loopRunning(sys, c.uid, c.own.loopLabels).catch(() => true))) say("The loop isn't running, so the refresh starts when it does: taskbox start.");
+  if (!(await loopRunning(sys, c.uid).catch(() => true))) say("The loop isn't running, so the refresh starts when it does: taskbox start.");
   if (c.flags.detach) return { exit: 0, result: { op: id } };
   const limit = typeof c.flags.timeout === "string" ? (duration(c.flags.timeout) ?? 0) : 0;
   const until = limit ? sys.now() + limit : Infinity;

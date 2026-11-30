@@ -1,5 +1,4 @@
-// taskbox image list: each kind's pinned image, whether it is held, its download, its digest, and the
-// base VM its jobs clone (the tool cache's, tools/).
+import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec, ErrorBody, Outcome } from "../command.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
@@ -14,7 +13,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
     cfg = loadConfig(c.p.app, c.p.boxSettings);
   } catch {
     if (json) return { v3: { answers: 3, kind: "error", error: "unreadable" }, exit: 1 };
-    c.say("taskbox.json can't be read, so the images can't be shown. Nothing to do: agents fix it.");
+    c.say(`taskbox.json can't be read, so the images can't be shown. ${UPDATE_OR_BUG}`);
     return { exit: 1 };
   }
   const tools = toolsStateOf(readStateJson<{ tools?: unknown }>(c.p.loopState)?.tools);
@@ -34,8 +33,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
 
 const err = (code: ErrorBody["code"], message: string, fix: string | null, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix, who });
 
-// taskbox image pull KIND: the service account asks the loop to fetch that kind's pinned image now,
-// as an op (loopask.ts). op cancel stops it; the bytes fetched so far stay for the next pull.
+// image pull KIND: op cancel stops it; the bytes fetched so far stay for the next pull.
 async function pull(c: BoxCtx): Promise<Outcome> {
   const say = (l: string) => (c.json ? c.err(l) : c.say(l));
   const refuse = (line: string, code: ErrorBody["code"], fix: string | null, who: ErrorBody["who"] = null): Outcome => {
@@ -61,7 +59,7 @@ async function pull(c: BoxCtx): Promise<Outcome> {
   const word = KIND_WORD[kind as keyof typeof KIND_WORD];
   say(`${got.attached ? `Watching the ${word} image's pull in progress` : `Asked the loop to pull the ${word} image`}: ${id}. taskbox op cancel ${id} stops it; the bytes already fetched are kept.`);
   const { loopRunning } = await import("../availability.ts");
-  if (!(await loopRunning(sys, c.uid, c.own.loopLabels).catch(() => true))) say("The loop isn't running, so the pull starts when it does: taskbox start.");
+  if (!(await loopRunning(sys, c.uid).catch(() => true))) say("The loop isn't running, so the pull starts when it does: taskbox start.");
   if (c.flags.detach) return { exit: 0, result: { op: id }, did: `Asked for the pull: ${id}.` };
   const limit = typeof c.flags.timeout === "string" ? (duration(c.flags.timeout) ?? 0) : 0;
   const w = await watchAsk({ say, sys }, f, id, "pull", limit);

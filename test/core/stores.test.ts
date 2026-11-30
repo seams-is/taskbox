@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addKey, findKey, fromPin, noApprovers, parseApprovers, pinnedKeys, readApprovers, replaceKey, resetKeys, trustFirst, updateApprovers } from "../../src/core/approvers.ts";
-import { currentNonce, emptyNonces, type Nonces, readNonces, rotated as rotateNonce, SUBJECTS_MAX, updateNonces, withNonce as nonceFor, withoutSubject as dropNonce } from "../../src/core/nonces.ts";
+import { addKey, findKey, noApprovers, parseApprovers, pinnedKeys, readApprovers, replaceKey, resetKeys, trustFirst, updateApprovers } from "../../src/core/approvers.ts";
+import { currentNonce, emptyNonces, readNonces, rotated as rotateNonce, SUBJECTS_MAX, updateNonces, withNonce as nonceFor } from "../../src/core/nonces.ts";
 import { answer, drop, LAPSE_MS, lapse, noPending, PENDING_MAX, readPending, raise, updatePending, waiting } from "../../src/core/pending.ts";
 import { readOwnedText, writeOwnedText } from "../../src/core/rootfile.ts";
 import { fingerprint } from "../../src/approver.ts";
@@ -58,7 +58,7 @@ describe("nonces", () => {
     const r = rotateNonce(s, "box", T + 2, nonce);
     expect(r.nonce).not.toBe(a.nonce);
     expect(currentNonce(r.state, "box")).toBe(r.nonce);
-    expect(currentNonce(r.state, "rules")).toBeUndefined();
+    expect(currentNonce(r.state, "claims")).toBeUndefined();
   });
   test("a rotation never gives the old nonce back, even from a bad source of random", () => {
     const s = nonceFor(emptyNonces(), "box", T, () => "a".repeat(32)).state;
@@ -68,14 +68,13 @@ describe("nonces", () => {
     expect(() => nonceFor(emptyNonces(), "../x", T, nonce)).toThrow();
     expect(nonceFor(emptyNonces(), "nova-3", T, nonce, () => true).changed).toBe(true);
   });
-  test("the oldest workspace subjects go past the cap; box and rules stay", () => {
+  test("the oldest workspace subjects go past the cap; box and claims stay", () => {
     let s = nonceFor(emptyNonces(), "box", 1, nonce).state;
-    s = nonceFor(s, "rules", 2, nonce).state;
+    s = nonceFor(s, "claims", 2, nonce).state;
     for (let i = 1; i <= SUBJECTS_MAX; i++) s = nonceFor(s, `nova-${i}`, 10 + i, nonce, () => true).state;
     expect(Object.keys(s.subjects)).toHaveLength(SUBJECTS_MAX);
     expect(currentNonce(s, "box")).toBeDefined();
     expect(currentNonce(s, "nova-1")).toBeUndefined();
-    expect(currentNonce(dropNonce(s, "nova-5"), "nova-5")).toBeUndefined();
   });
   test("round trip through root's file at 644; a bad file reads as bad", async () => {
     const p = join(tmp(), "nonces.json");
@@ -85,6 +84,12 @@ describe("nonces", () => {
     expect(readNonces(p, uid)).toEqual({ kind: "ok", value: s });
     writeFileSync(p, JSON.stringify({ v: 1, subjects: { box: { nonce: "short", at: T } } }));
     expect(readNonces(p, uid).kind).toBe("bad");
+  });
+  test("an older release's standing rules nonce still reads, and is dropped", () => {
+    const p = join(tmp(), "nonces.json");
+    const box = { nonce: "a".repeat(32), at: T };
+    writeFileSync(p, JSON.stringify({ v: 1, subjects: { box, rules: { nonce: "b".repeat(32), at: T } } }), { mode: 0o644 });
+    expect(readNonces(p, uid)).toEqual({ kind: "ok", value: { v: 1, subjects: { box } } });
   });
 });
 
@@ -128,11 +133,6 @@ describe("approvers", () => {
     expect(pinnedKeys(r.state)).toEqual([]);
     expect(trustFirst(r.state, a, T, "screen").ok).toBe(false);
     expect(trustFirst(r.state, b, T, "screen").ok).toBe(true);
-  });
-  test("v2's pin moves over; a bad pin moves nothing", () => {
-    expect(fromPin({ state: "pinned", key: a, gen: 4, cleared: [] }, T)).toMatchObject({ gen: 4, keys: [{ key: a, how: "migrated", gen: 4 }] });
-    expect(fromPin({ state: "bad" }, T)).toBeUndefined();
-    expect(fromPin({ state: "none" }, T)).toEqual(noApprovers());
   });
   test("the file is root's at 644; a planted key with a wrong fingerprint, or one pinned twice, reads as bad", async () => {
     const p = join(tmp(), "approvers.json");
@@ -228,9 +228,9 @@ describe("root's files", () => {
         await slow(wait);
         return { state: nonceFor(s as never, subject, T, nonce).state, out: subject };
       }, { mode: 0o644 });
-    await Promise.all([change("box", 30), change("rules", 0)]);
+    await Promise.all([change("box", 30), change("claims", 0)]);
     const r = readNonces(p, uid);
-    expect(r.kind === "ok" && Object.keys(r.value.subjects).sort()).toEqual(["box", "rules"]);
+    expect(r.kind === "ok" && Object.keys(r.value.subjects).sort()).toEqual(["box", "claims"]);
   });
 });
 
@@ -240,7 +240,7 @@ describe("nonces, approvers, pending", () => {
     expect(nonceFor(emptyNonces(), "nova-3", T, nonce, (s) => s === "nova-3").changed).toBe(true);
     expect(nonceFor(emptyNonces(), "box", T, nonce).changed).toBe(true);
   });
-  const ask = { kind: "rule" as const, subject: "channel", shows: ["Move to beta."], actor: "owner", payload: { a: 1, b: 2 } };
+  const ask = { kind: "settings" as const, subject: "channel", shows: ["Move to beta."], actor: "owner", payload: { a: 1, b: 2 } };
   test("the same change with its keys in another order is one entry", () => {
     const r = raise(noPending(), ask, mo(T));
     if (!r.ok) throw new Error();

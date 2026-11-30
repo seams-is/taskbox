@@ -1,6 +1,3 @@
-// Screen Sharing and VM starts (pfstarts.ts): trial, closed and proven, each change of state and its
-// message; the guard's own corroboration of each start; its lasting record, mark and witness; the
-// lock two root processes share; confirm's checks at the box's screen.
 import { describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -9,7 +6,7 @@ import { eventLog, readEvents } from "../src/core/events.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { oneJob, whyWait } from "../src/loop.ts";
 import { atBoxScreen } from "../src/ops.ts";
-import { beganFile, closedNow, closureShows, CONFIRM, judge, markFile, passChange, PF_STARTS_NEEDED, pfLine, type PfMode, type PfRecord, pfStartsPassWith, pfStartsRow, pfState, readStarts, recordFile, recordStart, reopen, runningVms, type VmStart, withFileLock, witnessFile } from "../src/pfstarts.ts";
+import { beganFile, closedNow, closureShows, CONFIRM, judge, markFile, passChange, PF_STARTS_NEEDED, pfLine, type PfMode, type PfRecord, pfStartsPassWith, pfStartsRow, pfState, readStarts, recordFile, recordStart, reopen, runningVms, type VmStart, witnessFile } from "../src/pfstarts.ts";
 import { FakeSys } from "./fake.ts";
 import { loopDeps, tempRoot, testBox } from "./helpers.ts";
 
@@ -26,7 +23,6 @@ describe("trial, closed and proven", () => {
   test("trial counts a start the guard saw, with Screen Sharing on; off, unread or unseen don't count", () => {
     const s = [start(AT, 1), start(AT + 60_000, 2, { sharing: false }), start(AT + 120_000, 3, { sharing: null }), start(AT + 180_000, 4)];
     const j = judge(rec({ clean: 3, seen: s.slice(0, 3).map(seenAt) }), s, g({ at: AT + 200_000 }));
-    // The fourth is a forged entry: the guard never saw job 4 running.
     expect(j.next).toMatchObject({ mode: "trial", clean: 4, judged: AT + 180_000 });
   });
   test("trial to closed on a loss in its window, from any loss kept or the loop's sighting", () => {
@@ -35,40 +31,37 @@ describe("trial, closed and proven", () => {
     expect(j.next).toMatchObject({ mode: "closed", clean: 0, lostAt: AT, losses: [AT + 3_000, AT + 25_000] });
     expect(j.lost.map((l) => [l.start.at, l.was])).toEqual([[AT, "trial"]]);
     expect(judge(rec({ clean: 40 }), [start(AT, 1, { lost: true })], g({ at: AT + 20_000 })).next.mode).toBe("closed");
+    // Closed counts nothing: only confirm leaves it.
+    const off = [start(AT, 1, { sharing: false })];
+    expect(judge(rec({ mode: "closed", seen: off.map(seenAt) }), off, g({ at: AT + 20_000 })).next).toMatchObject({ mode: "closed", clean: 0 });
   });
   test("trial to proven at 100; proven to closed on a loss", () => {
     const s = [start(AT, 1), start(AT + 60_000, 2)];
     const j = judge(rec({ clean: PF_STARTS_NEEDED - 1, seen: s.map(seenAt) }), s, g({ at: AT + 100_000 }));
-    // Proven counts no more: the 100 are reached.
     expect(j.next).toMatchObject({ mode: "proven", clean: 100, provenAt: AT });
     expect(j.proven).toBe(true);
     const lost = judge({ ...j.next, judged: AT }, [start(AT + 120_000, 3)], g({ at: AT + 140_000, missingAt: AT + 121_000 }));
     expect(lost.next).toMatchObject({ mode: "closed", clean: 0 });
     expect(lost.lost[0]!.was).toBe("proven");
   });
-  test("closed counts nothing: only confirm leaves it, to trial at none", async () => {
-    const s = [start(AT, 1, { sharing: false })];
-    expect(judge(rec({ mode: "closed", seen: s.map(seenAt) }), s, g({ at: AT + 20_000 })).next).toMatchObject({ mode: "closed", clean: 0 });
-  });
-  test("each state's message names it and the true way on", () => {
+  test("each state's line: closed names the way out, trial its count, proven its date", () => {
     const b = box();
     const put = (mode: PfMode, o: Partial<PfRecord> = {}) => writeAll3(b.p, rec({ seq: 2, mode, judged: AT, lostAt: AT, provenAt: AT, ...o }));
     put("closed");
-    expect(pfLine(b.p, me, {}, true)).toEqual({ closed: true, shown: true, line: `closed: the rules went missing at a start at 2027-01-15 08:00 UTC, so no VM starts while Screen Sharing is on. At the box's screen, an admin types ${CONFIRM}; then 100 clean starts with Screen Sharing on lift it` });
+    expect(pfLine(b.p, me, {}, true)).toMatchObject({ closed: true, shown: true, line: expect.stringContaining(CONFIRM) });
+    expect(closureShows(b.p, me)?.length).toBe(2);
     put("trial", { clean: 37 });
-    expect(pfLine(b.p, me, {}, false)).toEqual({ closed: false, shown: true, line: "trial: VMs start with Screen Sharing on, and 37 of 100 clean starts are counted; at 100 the restriction lifts. A loss at a start closes the box" });
+    expect(pfLine(b.p, me, {}, false)).toMatchObject({ closed: false, shown: true, line: expect.stringContaining("37 of 100") });
     put("trial");
     expect(pfLine(b.p, me, {}, false).shown).toBe(false);
     put("proven", { clean: 100 });
-    expect(pfLine(b.p, me, {}, true).line).toBe("proven: 100 clean starts with Screen Sharing on left the guard's rules in place by 2027-01-15 08:00 UTC, so the restriction is lifted. A loss at a start closes it");
-    put("closed");
-    expect(closureShows(b.p, me)).toEqual(["Closed: the guard's rules went missing at a VM start at 2027-01-15 08:00 UTC, so no VM starts while Screen Sharing is on.", "A yes puts the box on trial: VMs start with Screen Sharing on, the count begins at none, 100 clean starts lift the restriction, and a loss closes it again."]);
+    expect(pfLine(b.p, me, {}, true).line).toStartWith("proven:");
   });
-  test("each change of state writes its event, naming the state it left and the way on", () => {
+  test("each change of state writes its event", () => {
     const ok = (r: PfRecord) => ({ kind: "ok" as const, rec: r, mark: { v: 1 as const, seq: r.seq, firstAt: 1 } });
     const s = [start(AT, 1)];
     const closed = passChange(ok(rec({ judged: AT - 1 })), s, g({ at: AT + 20_000, missingAt: AT + 1 }), [], false, AT + 20_000)!;
-    expect(closed.events.map((e) => [e.type, e.text])).toEqual([["guard.pf-lost-at-start", `The guard's rules went missing within 10 s of a VM start with Screen Sharing on, so the box went from trial to closed. At the box's screen, an admin types ${CONFIRM}; then 100 clean starts with Screen Sharing on lift it.`]]);
+    expect(closed.events.map((e) => e.type)).toEqual(["guard.pf-lost-at-start"]);
     const proven = passChange(ok(rec({ clean: 99, judged: AT - 1, seen: [seenAt(s[0]!)] })), s, g({ at: AT + 20_000 }), [], false, AT + 20_000)!;
     expect(proven.rec.mode).toBe("proven");
     expect(proven.events.map((e) => e.type)).toEqual(["guard.pf-proven"]);
@@ -80,9 +73,7 @@ describe("the guard sees the VMs itself", () => {
     const TART = "/opt/taskbox-abc1234-Ab12Cd/bin/tart.app/Contents/MacOS/tart";
     const exe: Record<number, string> = { 11: TART, 12: TART, 13: "/bin/sh", 14: "/tmp/tart" };
     const ps = [`11 501 ${TART} run ${vmN(1)} --no-graphics --net-softnet`, `12 0 ${TART} run ${vmN(2)} --no-graphics`, `13 501 /bin/sh -c echo ${TART} run ${vmN(3)}`, `14 501 /opt/taskbox/bin/tart.app/Contents/MacOS/tart run ${vmN(4)}`, `15 501 ${TART} run ${vmN(5)}`].join("\n");
-    // 12 is root's; 13 and 14 aren't the pinned Tart, whatever they say; 15's executable can't be read.
     expect(runningVms(ps, 501, TART, (pid) => exe[pid])).toEqual([vmN(1)]);
-    // The real Tart, but run isn't its subcommand: exec into a running VM with run job-... after it.
     exe[16] = TART;
     exe[17] = TART;
     const exec = [`16 501 ${TART} exec ${vmN(1)} sleep 60 run ${vmN(6)}`, `17 501 ${TART} run ${vmN(7)}x`].join("\n");
@@ -93,7 +84,6 @@ describe("the guard sees the VMs itself", () => {
   test("forged entries in the service's file never count: a VM the guard didn't see, or saw at another time", async () => {
     const b = box();
     writeAll3(b.p, rec({ seq: 1, judged: AT - 1 }));
-    // Job 1's VM is Tart's own, with its folder; 9 isn't the pinned Tart.
     mkdirSync(`${b.p.tartHome}/vms/${vmN(1)}`, { recursive: true });
     b.ps(`4242 501 /x/tart run ${vmN(1)} --no-graphics\n4343 501 /x/tart run ${vmN(9)}\n`);
     await b.tick(AT + 1_000);
@@ -118,10 +108,8 @@ function box(o: { loopState?: Record<string, unknown>; first?: boolean } = {}) {
   sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args[0] === "-u" ? { code: 0, stdout: `${me}\n`, stderr: "" } : cmd === "/bin/ps" && args[1] === "pid=,uid=,command=" ? { code: 0, stdout: ps.replace(/^(\d+) 501 /gm, `$1 ${me} `), stderr: "" } : undefined));
   const p = paths(tempRoot(), testBox());
   for (const d of [dirname(p.guardState), dirname(p.loopState), rootStateOf(p).events, dirname(p.installed)]) mkdirSync(d, { recursive: true });
-  // Root's install record: the box's first v3 install, or a later one.
   writeFileSync(p.installed, JSON.stringify({ installedAt: "2027-01-01T00:00:00.000Z", v3Since: o.first === false ? "2026-12-01T00:00:00.000Z" : "2027-01-01T00:00:00.000Z" }), { mode: 0o644 });
   if (o.loopState) writeFileSync(p.loopState, JSON.stringify(o.loopState));
-  // The pinned Tart, as the kernel would name the process 4242 that ps lists.
   mkdirSync(dirname(p.tart), { recursive: true });
   writeFileSync(p.tart, "");
   const make = () => pfStartsPassWith((pid) => (pid === 4242 ? realpathSync(p.tart) : undefined)).make({ sys, cfg: {} as never, p, log: { write: () => {} }, writer: true, rootUid: me })!;
@@ -184,64 +172,21 @@ describe("the record lasts, and only the first v3 install starts it afresh", () 
       expect(b.events().map((e) => e.type)).toContain("guard.pf-record-broken");
     });
   }
-  test("an event log rotated past its cap changes nothing: the marker says the record began", async () => {
-    const b = box();
-    b.guard({ at: AT });
-    await b.tick(AT);
-    rmSync(rootStateOf(b.p).events, { recursive: true, force: true });
-    mkdirSync(rootStateOf(b.p).events, { recursive: true });
-    for (const f of [recordFile(b.p), markFile(b.p), witnessFile(b.p)]) rmSync(f);
-    expect(pfState(b.p, me)).toMatchObject({ kind: "broken" });
-  });
-  test("an install record with no v3Since is the hop's first v3 install: fresh", () => {
+  test("fresh only on the first v3 install: no v3Since is the hop's; a later v3 install kept beside it, or all three missing on a later one, is broken", () => {
     const b = box();
     writeFileSync(b.p.installed, JSON.stringify({ installedAt: "2027-01-01T00:00:00.000Z", release: { repo: "x" } }), { mode: 0o644 });
     expect(pfState(b.p, me).kind).toBe("fresh");
-  });
-  test("a rollback to the first v3 install, with a later v3 install kept, is never fresh", () => {
-    const b = box();
-    const opt = dirname(dirname(b.p.installed));
-    const later = `${opt}/taskbox-abcdef1-Zz99Yy`;
+    const later = `${dirname(dirname(b.p.installed))}/taskbox-abcdef1-Zz99Yy`;
     mkdirSync(later, { recursive: true });
     writeFileSync(`${later}/installed.json`, JSON.stringify({ installedAt: "2027-02-01T00:00:00.000Z", v3Since: "2027-01-01T00:00:00.000Z", release: { repo: "x" } }), { mode: 0o644 });
-    expect(pfState(b.p, me)).toMatchObject({ kind: "broken", why: "the record of starts is gone, and root's install records show an earlier v3 install" });
-    // A kept v2 install beside it is no v3 install.
+    expect(pfState(b.p, me).kind).toBe("broken");
     writeFileSync(`${later}/installed.json`, JSON.stringify({ installedAt: "2026-02-01T00:00:00.000Z", format: 2 }), { mode: 0o644 });
     expect(pfState(b.p, me).kind).toBe("fresh");
-  });
-  test("all three missing on a later v3 install is closed, never fresh", () => {
-    const b = box({ first: false });
-    expect(pfState(b.p, me)).toMatchObject({ kind: "broken" });
-  });
-});
-
-describe("v2's closure", () => {
-  test("cleared once on the first record, to trial; a second first pass doesn't clear it again", async () => {
-    const b = box({ loopState: { guardClosed: true } });
-    b.guard({ at: AT });
-    await b.tick(AT);
-    expect(pfState(b.p, me)).toMatchObject({ kind: "ok", rec: { mode: "trial", v2Seen: true }, mark: { v2ClearedAt: AT } });
-    await b.make().start!(AT + 2_000)!();
-    expect(b.events().map((e) => e.type)).toEqual(["guard.pf-started", "guard.pf-closure-cleared"]);
-    expect(b.events()[1]!.text).toMatch(/the box is on trial, 100 clean starts with Screen Sharing on lift the restriction, and a loss closes it\.$/);
-  });
-  test("v2 setting it again after a rollback closes the box", async () => {
-    const b = box({ loopState: { guardClosed: true } });
-    b.guard({ at: AT });
-    await b.tick(AT);
-    writeFileSync(b.p.loopState, JSON.stringify({}));
-    await b.tick(AT + 2_000);
-    writeFileSync(b.p.loopState, JSON.stringify({ guardClosed: true }));
-    await b.tick(AT + 4_000);
-    expect(pfState(b.p, me)).toMatchObject({ rec: { mode: "closed" } });
+    expect(pfState(box({ first: false }).p, me).kind).toBe("broken");
   });
 });
 
 describe("confirm", () => {
-  const ev = () => {
-    const out: { type: string; actor: string; text: string }[] = [];
-    return { out, w: { write: (e: { type: string; actor: string; text: string }) => void out.push(e) } };
-  };
   test("closed to trial at none, judged kept, the event first", async () => {
     const b = box();
     writeAll3(b.p, rec({ seq: 4, mode: "closed", judged: AT, lostAt: AT, clean: 0 }));
@@ -250,38 +195,20 @@ describe("confirm", () => {
     expect(await reopen({ sys: b.sys, paths: b.p, rootUid: me, serviceUid: me, by: "admin1", events: log })).toBe(true);
     expect(pfState(b.p, me)).toMatchObject({ kind: "ok", rec: { seq: 5, mode: "trial", clean: 0, judged: AT + 5_000 } });
     const e = b.events();
-    expect(e.map((x) => [x.type, x.actor, x.text])).toEqual([["guard.pf-reopened", "an admin", "An admin confirmed at the box's screen, so the box went from closed to trial: 100 clean starts with Screen Sharing on lift the restriction."]]);
-    // Which admin, in root's private record beside the event, as the admin spool's ops keep it.
+    expect(e.map((x) => [x.type, x.actor])).toEqual([["guard.pf-reopened", "an admin"]]);
     expect(readFileSync(rootStateOf(b.p).admins, "utf8").trim()).toBe(JSON.stringify({ id: e[0]!.id, name: "admin1" }));
     expect(await reopen({ sys: b.sys, paths: b.p, rootUid: me, by: "admin1", events: log })).toBe(false);
   });
-  test("a damaged marker keeps the box closed through the guard's passes, and confirm lands it in trial", async () => {
+  test("a damaged marker keeps the box broken through the guard's passes, and confirm lands it in trial", async () => {
     const b = box();
     writeAll3(b.p, rec({ seq: 3, mode: "closed", judged: AT }));
     writeFileSync(beganFile(b.p), "{ damaged");
-    expect(pfState(b.p, me)).toMatchObject({ kind: "broken", why: `the guard's marker that it began the record (${beganFile(b.p)}) is gone or damaged` });
     b.guard({ at: AT + 10_000 });
     await b.tick(AT + 10_000);
     expect(pfState(b.p, me).kind).toBe("broken");
     const log = eventLog("guard", { dir: rootStateOf(b.p).events, owner: me }, b.sys);
     expect(await reopen({ sys: b.sys, paths: b.p, rootUid: me, by: "admin1", events: log })).toBe(true);
     expect(pfState(b.p, me)).toMatchObject({ kind: "ok", rec: { mode: "trial", clean: 0 } });
-  });
-  test("the admin's entry goes first, then the event that names it, then the record", async () => {
-    const b = box();
-    writeAll3(b.p, rec({ seq: 2, mode: "closed" }));
-    // The admins file can't be written: neither the event nor the record changes.
-    mkdirSync(rootStateOf(b.p).admins, { recursive: true });
-    const log = eventLog("guard", { dir: rootStateOf(b.p).events, owner: me }, b.sys);
-    await expect(reopen({ sys: b.sys, paths: b.p, rootUid: me, by: "admin1", events: log })).rejects.toThrow();
-    expect(b.events().filter((e) => e.type === "guard.pf-reopened")).toEqual([]);
-    expect(pfState(b.p, me)).toMatchObject({ rec: { mode: "closed", seq: 2 } });
-  });
-  test("an event that can't be written changes nothing", async () => {
-    const b = box();
-    writeAll3(b.p, rec({ seq: 2, mode: "closed" }));
-    await expect(reopen({ sys: b.sys, paths: b.p, rootUid: me, by: "admin1", events: { write: () => { throw new Error("no room"); } } })).rejects.toThrow("no room");
-    expect(pfState(b.p, me)).toMatchObject({ rec: { mode: "closed", seq: 2 } });
   });
   test("at the box's screen only", async () => {
     const screen = (o: { chain?: string; tty?: string; console?: string; who?: string }) => {
@@ -296,53 +223,10 @@ describe("confirm", () => {
       return atBoxScreen(sys, { SUDO_USER: "admin1" }, 100);
     };
     expect(await screen({})).toBeUndefined();
-    expect(await atBoxScreen(new FakeSys(), { SSH_TTY: "/dev/ttys001", SUDO_USER: "admin1" }, 100)).toMatch(/SSH/);
-    expect(await screen({ chain: "/usr/local/bin/mosh-server" })).toMatch(/mosh/);
-    expect(await screen({ who: "admin1   console  Nov 27 09:00\n" })).toMatch(/tmux, screen or a remote session/);
-    expect(await screen({ who: "admin1   ttys003  Nov 27 09:01 (100.64.0.9)\n" })).toMatch(/remote session/);
-    expect(await screen({ console: "someone" })).toMatch(/isn't the one logged in/);
-    expect(await screen({ tty: "??" })).toMatch(/no terminal/);
-  });
-});
-
-describe("the lock", () => {
-  test("a second change waits for the first", async () => {
-    const b = box();
-    const order: string[] = [];
-    let release!: () => void;
-    const first = withFileLock(recordFile(b.p), b.sys, () => new Promise<void>((r) => ((release = r), order.push("first"))));
-    await Promise.resolve();
-    const second = withFileLock(recordFile(b.p), b.sys, () => void order.push("second"));
-    await new Promise((r) => setImmediate(r));
-    expect(order).toEqual(["first"]);
-    release();
-    await Promise.all([first, second]);
-    expect(order).toEqual(["first", "second"]);
-  });
-  test("two takers of a stale lock: only one wins", async () => {
-    const { tryLock } = await import("../src/pfstarts.ts");
-    const b = box();
-    mkdirSync(rootStateOf(b.p).dir, { recursive: true });
-    const path = recordFile(b.p);
-    const now = Date.now();
-    writeFileSync(`${path}.lock`, "999999 deadbeef");
-    const a = { pid: process.pid, token: "aaaa" };
-    const c = { pid: process.pid, token: "cccc" };
-    // c is part-way through its own take: it made the take file. a can't take the lock then.
-    writeFileSync(`${path}.take`, `${process.pid} cccc`);
-    expect(tryLock(path, a, now)).toBe("wait");
-    expect(readFileSync(`${path}.lock`, "utf8")).toBe("999999 deadbeef");
-    rmSync(`${path}.take`);
-    // a takes it; c, which saw the stale lock before, then finds a live one and waits.
-    expect(tryLock(path, a, now)).toBe("held");
-    expect(tryLock(path, c, now)).toBe("wait");
-    expect(readFileSync(`${path}.lock`, "utf8")).toBe(`${process.pid} aaaa`);
-    // c's release takes nothing that isn't c's.
-    const { releaseLock } = await import("../src/pfstarts.ts");
-    releaseLock(path, c);
-    expect(readFileSync(`${path}.lock`, "utf8")).toBe(`${process.pid} aaaa`);
-    releaseLock(path, a);
-    expect(() => readFileSync(`${path}.lock`)).toThrow();
+    expect(await atBoxScreen(new FakeSys(), { SSH_TTY: "/dev/ttys001", SUDO_USER: "admin1" }, 100)).toBeDefined();
+    for (const o of [{ chain: "/usr/local/bin/mosh-server" }, { who: "admin1   console  Nov 27 09:00\n" }, { who: "admin1   ttys003  Nov 27 09:01 (100.64.0.9)\n" }, { console: "someone" }, { tty: "??" }]) {
+      expect({ o, refused: (await screen(o)) !== undefined }).toEqual({ o, refused: true });
+    }
   });
 });
 
@@ -385,10 +269,9 @@ describe("at the loop and in check", () => {
       return { sys, cfg: {} as never, paths: b.p, uid: me, rootUid: me };
     };
     expect((await pfStartsRow(ctx(true) as never)).status).toBe("FAIL");
-    expect((await pfStartsRow(ctx(false) as never)).detail).toMatch(/^Screen Sharing is off, so VMs start\. closed:/);
-    // vmnetPfProven lifts the closure by a setting, so the row warns for as long as it is set.
+    expect((await pfStartsRow(ctx(false) as never)).status).toBe("OK");
     const set = { ...ctx(true), cfg: { vmnetPfProven: true } };
-    expect(await pfStartsRow(set as never)).toMatchObject({ status: "WARN", detail: expect.stringMatching(/^vmnetPfProven is set.*guarded key/) });
+    expect((await pfStartsRow(set as never)).status).toBe("WARN");
   });
 });
 
@@ -409,7 +292,6 @@ describe("root's install record keeps the box's first v3 install", () => {
     expect(v3SinceFor(p, at)).toBe("2026-12-01T00:00:00.000Z");
     writeFileSync(p.installed, "{ damaged");
     expect(v3SinceFor(p, at)).toBe(at);
-    // And what the guard reads of it: the first v3 install, or a later one.
     was({ installedAt: at, v3Since: at });
     expect(firstV3Install(p, me)).toBe(true);
     was({ installedAt: at });

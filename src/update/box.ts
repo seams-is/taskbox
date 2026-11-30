@@ -1,15 +1,5 @@
-// The box's UpdateEnv (update/run.ts): every effect an update or a rollback has, run as root in the
-// op's child (update/child.ts). Each step keeps to the op child's rules (core/child.ts): fixed
-// programs, values from the op's record only, no git, nothing left running.
-// - releases are read from the public repo with no token (hop.ts publicRelease: the assets only from
-//   GitHub's own download address for that tag), the tarball streamed to a capped file;
-// - ssh-keygen -Y verify runs as nobody, with PATH only, from a folder of verifyRelease's own;
-// - the tarball's listing is checked, then unpacked with the flags that keep root's tar from
-//   restoring owners and metadata, then the tree must be the statement's and its signers ours or a
-//   transition the pinned keys signed (release/signers.ts);
-// - the install is the tree as app/ beside the running install's bin/, bun and tools, root's;
-// - the swap is two renames under the update lock, then the guard and its daemons reload through
-//   launchd's one-shot, since a bootout from here would end this job's own group otherwise.
+// The box's UpdateEnv: every effect of an update or rollback, run as root under the op child's rules (core/child.ts).
+// ssh-keygen -Y verify runs as nobody with PATH only, tar never restores ownership, and the tree must match the statement.
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { uidOf } from "../accounts.ts";
@@ -25,7 +15,7 @@ import { hashTree } from "../checks.ts";
 import { type Config, GUARD_LABEL, type Installed, type Paths, readJson, readStateJson } from "../config.ts";
 import { SUDO } from "../elevate.ts";
 import { BROKER_LABEL, GUARDWATCH_LABEL, readBeat, watchPaths } from "../guardwatch.ts";
-import { gitTreeSha, gunzippedSize, MAX_HOLD_MS, placeRollbackWatch, publicRelease, readRollbackWatch, removeRollbackWatch, ROLLBACK_AFTER_MS, SAFE_UNTAR, TARBALL_LIMIT, tarListProblem, UNPACKED_LIMIT, writeRollbackWatch } from "../hop.ts";
+import { gitTreeSha, MAX_HOLD_MS, placeRollbackWatch, publicRelease, readRollbackWatch, removeRollbackWatch, ROLLBACK_AFTER_MS, TARBALL_LIMIT, unpackRelease, writeRollbackWatch } from "../hop.ts";
 import { BROKER_ACCOUNT } from "../keys.ts";
 import { type JobRecord, readJobs } from "../jobs.ts";
 import { linkTarget, relink, withUpdateLock } from "../layout.ts";
@@ -52,7 +42,7 @@ export interface BoxEnvDeps {
   p: Paths;
   cfg: Config;
   state: RootState;
-  op: string; // the op's id
+  op: string;
   type: "update" | "rollback";
   actor: string;
   rootUid?: number;
@@ -61,10 +51,8 @@ export interface BoxEnvDeps {
   log(line: string): void;
 }
 
-// ssh-keygen as nobody, with PATH only (workspace/approval.ts asNobody's form).
 const nobody = (sys: Pick<Sys, "run">): VerifyDeps => ({ readable: true, run: (cmd, args, opts) => sys.run(SUDO, ["-n", "-u", "nobody", "--", "/usr/bin/env", "-i", "HOME=/var/empty", "PATH=/usr/bin:/bin", cmd, ...args], opts) });
 
-// The running install's version: its install.json, or the v2 record's tag (the hop's v3.0.0-rc.1).
 export function runningOf(p: Paths, rootUid = 0): Running {
   const dir = linkTarget(p.opt);
   if (!dir) throw new Error("/opt/taskbox isn't a link to an install taskbox made");
@@ -91,8 +79,8 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
   const u = updateOf(d.cfg);
   const events = eventLog("guard", { dir: d.state.events, owner: root, ...own }, d.sys);
   const ctl = { sys: d.sys, state: d.state, rootUid: root, ...own, events, log: d.log };
-  let before: string | undefined; // the availability before the update's drain
-  let verifiedBy: string | undefined; // the pinned key that signed the statement verified
+  let before: string | undefined;
+  let verifiedBy: string | undefined;
   let beatsBefore: Record<string, number | undefined> = {};
   const runningNow = () => runningOf(d.p, root);
   const pinFallback = () => readFileSync(join(runningNow().dir, "app/signers/allowed_signers"), "utf8");
@@ -108,7 +96,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
     return uid === undefined ? "the service account's uid can't be read" : launchLoop({ sys: d.sys, paths: d.p, uid });
   };
 
-  let swapWall = 0; // the wall time of the swap, which the loop's beats are labelled by
+  let swapWall = 0;
   const clock = monotonicMs;
   return {
     clock,
@@ -138,7 +126,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       progress(0);
       const tarballSha256 = await rel.assetToFile(`taskbox-v${version}.tar.gz`, TARBALL_LIMIT, tarball);
       progress(lstatSync(tarball).size);
-      // The revoke list its statement names: one that can't be read is refused at the stage.
+      // A revoke list that can't be read is refused at the stage.
       const revokes = await rel.asset(REVOKES, REVOKES_MAX).catch(() => undefined);
       return { statement: rel.statement, signature: rel.signature, tarball, tarballSha256, assets: {}, ...(revokes ? { revokes } : {}) };
     },
@@ -149,15 +137,9 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       return v;
     },
     async stage(dl, s) {
-      const listing = await d.sys.run("/usr/bin/tar", ["-tvzf", dl.tarball], { timeoutMs: 120_000 });
-      if (listing.code !== 0) return { why: "its tarball can't be listed" };
-      const why = tarListProblem(listing.stdout, UNPACKED_LIMIT);
-      if (why) return { why: `its tarball ${why}` };
-      if ((await gunzippedSize(dl.tarball, UNPACKED_LIMIT)) > UNPACKED_LIMIT) return { why: "its tarball unpacks larger than taskbox takes" };
       const dir = join(work, "app");
-      mkdirSync(dir, { mode: 0o755 });
-      const x = await d.sys.run("/usr/bin/tar", ["-xzf", dl.tarball, "-C", dir, "--strip-components", "1", ...SAFE_UNTAR], { timeoutMs: 300_000 });
-      if (x.code !== 0) return { why: "its tarball didn't unpack" };
+      const stop = await unpackRelease(d.sys, dl.tarball, dir);
+      if (stop) return { why: stop.step === "size" ? "its tarball unpacks larger than taskbox takes" : stop.step === "list" ? (stop.why ? `its tarball ${stop.why}` : "its tarball can't be listed") : "its tarball didn't unpack" };
       let tree: string;
       try {
         tree = gitTreeSha(dir);
@@ -165,14 +147,13 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
         return { why: (e as Error).message.slice(0, 120) };
       }
       if (tree !== s.tree) return { why: "the unpacked tree isn't the one its statement names" };
-      // The revoke list: a release whose list can't be read isn't installed, and status says why.
       const list = listOf(s, dl.revokes);
       if (typeof list === "string") {
         saveSigners(listProblem(signers(), list));
         return { why: list };
       }
       saveSigners(takeList(signers(), list, verifiedBy, d.sys.now()).state);
-      // The release keys: the same as ours, or a change ours signed, which waits as signers.ts says.
+      // The release keys: ours, or a change ours signed (signers.ts).
       const st = signers();
       const carried = readFileSync(join(dir, "signers/allowed_signers"), "utf8");
       if (signersProblem(carried)) return { why: "its signers file isn't one taskbox reads" };
@@ -190,9 +171,6 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       return { dir };
     },
     async plan(stage, s) {
-      // The settings package validates the commit in use with the new release's rules; until it
-      // lands, the box's settings are its own install's taskbox.json and box.json, which this release
-      // reads (taskbox.example.json is the tree's only settings file).
       const lines = [`${s.version} carries ${Object.keys(s.assets).length} asset${Object.keys(s.assets).length === 1 ? "" : "s"}; the settings in use stay as they are.`];
       return existsSync(join(stage.dir, "src/cli.ts")) ? { lines } : { lines, problem: "its tree has no src/cli.ts" };
     },
@@ -219,7 +197,6 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
     async install(stage, s, dl) {
       const cur = runningNow();
       const dir = mkdtempSync(join(dirname(d.p.opt), `taskbox-${s.version}-`));
-      // The running install's bin/, bun and tools, then the tree as app/.
       for (const name of readdirSync(cur.dir)) {
         if (["app", "installed.json", "install.json"].includes(name)) continue;
         cpSync(join(cur.dir, name), join(dir, name), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
@@ -260,12 +237,19 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       const w = watchPaths(d.p);
       return ["guard", ...(existsSync(w.brokerPlist) ? (["keeper"] as const) : []), "loop"] as BeatName[];
     },
-    // A test job is expected when the jobs repo ran one in the last 7 days (template show test-job).
     testJob: () => {
       const jobs = jobsNow(d);
       return jobs.some((j) => isTestJob(j) && j.endedAt > d.sys.now() - 7 * 86_400_000);
     },
-    async signals(o) {
+    // The box paused or drained: no job VM starts, so the proof waives the selftest and test job.
+    paused() {
+      const c = readControl(d.state.control, root);
+      if (c.kind !== "ok" || c.value.availability === "active") return undefined;
+      if (before === "paused" || c.value.availability === "paused") return "the box is paused";
+      if (c.value.reason === actor) return "the box is drained for this update";
+      return `the box is ${c.value.availability === "draining" && c.value.stop ? "stopping" : c.value.availability}`;
+    },
+    async signals() {
       const w = watchPaths(d.p);
       const mono = await monoNow(d.sys);
       const fresh = (b: { pid: number; mono: number } | undefined, was: number | undefined) => !!b && b.pid !== was && mono !== undefined && mono >= b.mono && mono - b.mono < 120_000;
@@ -278,7 +262,6 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
         loop: loopBeat,
       };
       const all = this.need().every((b) => beats[b]);
-      // The selftest: the Linux proof the loop runs again for each install, on a Linux box.
       let selftest: "passed" | "failed" | "running" | "none" = "none";
       if (d.cfg.linux) {
         const to = linkTarget(d.p.opt);
@@ -296,7 +279,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       const jobs = since.filter((j) => !isTestJob(j)).map((j) => ({ name: j.workflow ?? j.job ?? "a job", outcome: j.result === "passed" ? "succeeded" : j.result }));
       return { beats, ...(all ? { rows: await checkRows(d) } : {}), selftest, ...(testJob ? { testJob } : {}), jobs };
     },
-    // The watch file's deadline is wall time, as v2.6.1's watcher reads it; here it is put on clock()'s scale.
+    // The watch file's deadline is wall time; put it on clock()'s scale.
     watchDeadline: () => {
       const w = readRollbackWatch(d.p);
       return w ? w.deadline - d.sys.now() + clock() : undefined;
@@ -326,17 +309,18 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       if (!record) return undefined;
       return rollbackSettings(settingsFiles(d.state.dir), record.settingsCommit, { rootUid: root, ...own, now: d.sys.now() }).catch((e: Error) => String(e?.message ?? e).slice(0, 160));
     },
-    kept() {
-      const cur = linkTarget(d.p.opt);
-      const v3: { version: string; dir: string; record?: InstallRecord }[] = keptInstalls(dirname(d.p.opt), root)
-        .filter((k) => k.dir !== cur)
-        .map((k) => ({ version: k.record.version, dir: k.dir, record: k.record }));
-      return [...v3, ...keptV2(d.p, cur)];
-    },
+    kept: () => keptBesides(d.p, root),
   };
 }
 
-// The install before, when it is v2's (v2.6.1, while kept): a rollback to it is an admin's at the box.
+export function keptBesides(p: Paths, root: number): { version: string; dir: string; record?: InstallRecord }[] {
+  const cur = linkTarget(p.opt);
+  const v3 = keptInstalls(dirname(p.opt), root)
+    .filter((k) => k.dir !== cur)
+    .map((k) => ({ version: k.record.version, dir: k.dir, record: k.record }));
+  return [...v3, ...keptV2(p, cur)];
+}
+
 function keptV2(p: Paths, cur: string | undefined): { version: string; dir: string }[] {
   const prev = linkTarget(p.prev);
   if (!prev || prev === cur || existsSync(join(prev, "install.json"))) return [];
@@ -348,7 +332,6 @@ function keptV2(p: Paths, cur: string | undefined): { version: string; dir: stri
   }
 }
 
-// The Linux proof's longest run (beat.ts "proving Linux"), past which the proof goes on without it.
 export const SELFTEST_MS = 95 * 60_000;
 export const isTestJob = (j: JobRecord) => typeof j.workflow === "string" && /^taskbox test job\b/.test(j.workflow);
 export function jobsNow(d: BoxEnvDeps): JobRecord[] {
@@ -360,8 +343,7 @@ export function jobsNow(d: BoxEnvDeps): JobRecord[] {
   }
 }
 
-// The new guard may move the watch's deadline later while proving waits on the selftest, up to
-// MAX_HOLD_MS after it was placed, as v2.6.1's watcher allows.
+// The new guard may move the watch's deadline later while proving waits on the selftest, up to MAX_HOLD_MS.
 function extendWatch(d: BoxEnvDeps, to: number): void {
   const w = readRollbackWatch(d.p);
   if (!w || w.proved) return;
@@ -369,7 +351,6 @@ function extendWatch(d: BoxEnvDeps, to: number): void {
   if (deadline !== w.deadline) writeRollbackWatch(d.p, { ...w, deadline });
 }
 
-// check's rows, from `taskbox check --json` of the install in place, run as the service account.
 export async function checkRows(d: BoxEnvDeps): Promise<Record<string, string>> {
   const r = await d.sys.run(SUDO, ["-n", "-u", d.p.service, "--", join(d.p.bin, "taskbox"), "check", "--json"], { timeoutMs: 300_000 });
   for (const line of r.stdout.split("\n")) {
@@ -382,9 +363,7 @@ export async function checkRows(d: BoxEnvDeps): Promise<Record<string, string>> 
   return {};
 }
 
-// The guard's, guardwatch's and the broker's plists from the new tree, then each reloaded through
-// launchd's one-shot. The loop needs none: it exits 75 once /opt/taskbox names another install, and
-// launchd starts it again from the same definition.
+// The loop needs no reload: it exits 75 once /opt/taskbox names another install and launchd starts it again.
 async function reloadDaemons(d: BoxEnvDeps, to: string): Promise<void> {
   const w = watchPaths(d.p);
   const root = d.rootUid ?? 0;
@@ -405,7 +384,6 @@ async function reloadDaemons(d: BoxEnvDeps, to: string): Promise<void> {
   }
 }
 
-// The settings commit in force (settings/inforce.ts), recorded at an install for its rollback.
 function settingsCommitOf(d: BoxEnvDeps): string | null {
   const r = readInForce(settingsFiles(d.state.dir), d.rootUid ?? 0);
   return r.kind === "ok" ? r.value.sha : null;

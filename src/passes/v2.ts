@@ -1,9 +1,7 @@
-// The guard's passes from v2, moved onto the registry as they were: the workspaces pass every tick,
-// first before the guard's first pf pass; the loop's watch every full pass; the Tailscale SSH logins
-// record every full pass, and sooner once tailscaled's log grows fast; tailscaled's watch every tick.
+// The workspaces pass runs every tick, before the guard's first pf pass.
 import { everyPass, type GuardPass, type PlacedMaker } from "../core/passes.ts";
 import { GUARD_FULL_MS, settler, tailscaledWatch, workspaceRunner } from "../guard.ts";
-import { FAST_GROWTH, LoginsKeeper } from "../logins.ts";
+import { FAST_GROWTH, TailscaledLogKeeper } from "../tslog.ts";
 import { newLoopWatch, watchLoop } from "../loopwatch.ts";
 
 export const workspacesPass: PlacedMaker = {
@@ -31,39 +29,38 @@ export const loopWatchPass: PlacedMaker = {
   },
 };
 
-export const loginsPass: PlacedMaker = {
-  name: "logins",
+export const tailscaledLogPass: PlacedMaker = {
+  name: "tailscaled-log",
   order: 220,
   make(c): GuardPass {
-    const keeper = new LoginsKeeper(c.sys, c.p, c.cfg);
+    const keeper = new TailscaledLogKeeper(c.sys, c.p);
     let err: string | undefined;
     let keptAt = 0;
-    const job = (minute: boolean) => () =>
-      keeper.pass(c.sys.now(), minute).then(
-        (r) => {
-          if (r.said) c.log.write(r.said);
+    const job = () =>
+      keeper.pass().then(
+        (said) => {
+          if (said) c.log.write(said);
           err = undefined;
         },
         (e: unknown) => {
-          // Said once until a pass works again, rather than every minute.
-          const why = `couldn't keep the record of Tailscale SSH logins: ${String((e as Error)?.message ?? e).slice(0, 120)}`;
+          const why = `couldn't keep tailscaled's log: ${String((e as Error)?.message ?? e).slice(0, 120)}`;
           if (why !== err) c.log.write(why);
           err = why;
         },
       );
     return {
-      name: "logins",
+      name: "tailscaled-log",
       at: "after",
       start(now) {
         keptAt = now;
-        return job(true);
+        return job;
       },
       next(now, running) {
         if (now - keptAt >= GUARD_FULL_MS) {
           keptAt = now;
-          return job(true);
+          return job;
         }
-        if (!running && keeper.growth() >= FAST_GROWTH) return job(false);
+        if (!running && keeper.growth() >= FAST_GROWTH) return job;
         return undefined;
       },
     };

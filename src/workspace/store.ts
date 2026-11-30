@@ -1,19 +1,9 @@
-// The workspaces' state as bytes. Pure functions only: the guard does the I/O (write.ts), opening
-// each file the safe way and passing what it read here.
-//
-// The state is root's /opt/taskbox-state/workspaces.json, mode 644, version 1. The guard is its only
-// writer, and in its process every change goes through one lock (write.ts). Known keys are checked
-// strictly, and unknown keys are ignored and kept, so a rollback across versions reads a newer
-// file's known keys and writes its others back as they were. A newer `v` than this code knows is a
-// check problem, never a state that holds every VM forever.
-//
-// The agent's and the owner's requests reach the guard through the agent spool (core/dispatch.ts),
-// never as files of their own.
+// The workspaces' state as bytes, pure. Unknown keys are kept, so a rollback writes a newer file's other
+// keys back. A newer `v` is a check problem, never a state that holds every VM forever.
 import { AGENT, BOOT, FINAL, isSize, isState, KEEPS, MAX_WORKSPACES, NAME, NAME_SEQ_MAX, NOTE_MAX, OPEN, PAUSED_BY, PERSON, POOL_USER, RQ, STATE_V, STEP_MAX, WORDS_RE, type Workspace, type WsState } from "./model.ts";
 
 import { CLAIM } from "./claim.ts";
 import { CLEARING_MAX } from "./signedclear.ts";
-import { MAX_RULES, RULE_ID, ruleProblem } from "./standing.ts";
 
 export const STATE_MAX = 512 * 1024;
 
@@ -24,7 +14,7 @@ const time = (v: unknown) => Number.isSafeInteger(v) && (v as number) > 0;
 const count = (v: unknown, max: number) => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max;
 const orNull = (v: unknown, f: (x: unknown) => boolean) => v === null || f(v);
 const oneOf = (v: unknown, list: readonly string[]) => typeof v === "string" && list.includes(v);
-// The known keys must all be there: a missing one, such as a missing size, is never given a default.
+// A missing one, such as a missing size, is never given a default.
 const has = (o: Record<string, unknown>, keys: readonly string[]) => keys.every((k) => Object.hasOwn(o, k));
 
 const WS_KEYS = ["name", "agent", "asked", "size", "why", "state", "user", "clear", "hold", "at", "changedAt", "approvedAt", "by", "order", "saveAskedAt", "pausedBy", "saved", "reason", "endedBy", "boot", "word", "rq"] as const;
@@ -35,7 +25,6 @@ const holdOk = (h: unknown) => isObj(h) && count(h.memoryMB, 64 * 1024 * 1024) &
 const wordOk = (v: unknown) => isObj(v) && time(v.at) && str(v.text, WORDS_RE) && orNull(v.step, (st) => isObj(st) && count(st.n, STEP_MAX) && count(st.m, STEP_MAX) && (st.m as number) >= 1 && (st.n as number) <= (st.m as number));
 const wordsOrEmpty = (v: unknown) => v === "" || str(v, WORDS_RE);
 
-// Why a workspace doesn't check, or undefined when it does.
 export function workspaceProblem(w: unknown): string | undefined {
   if (!isObj(w) || !has(w, WS_KEYS)) return "a workspace is missing a field";
   const bad = (
@@ -79,17 +68,13 @@ export function workspaceProblem(w: unknown): string | undefined {
   return undefined;
 }
 
-// The workspace flows' own fields (flows.ts, claim.ts, caps.ts): each may be absent, and when there
-// it has its shape. The name of the first that doesn't, or undefined.
 const FLOW_FIELDS: [string, (v: unknown) => boolean][] = [
   ["to", (v) => v === "light"],
   ["frozen", (v) => isObj(v) && time(v.at) && line(v.text, 100)],
-  ["rush", (v) => isObj(v) && typeof v.force === "boolean" && time(v.at)],
-  ["rushFor", (v) => str(v, NAME)],
   ["claim", (v) => isObj(v) && str(v.key, CLAIM) && count(v.n, Number.MAX_SAFE_INTEGER)],
-  ["rule", (v) => str(v, RULE_ID)],
   ["reach", (v) => isObj(v) && time(v.at)],
   ["own", (v) => v === true],
+  ["screen", (v) => v === "asked" || v === "granted"],
   ["usage", (v) => isObj(v) && count(v.memoryMB, 64 * 1024 * 1024) && typeof v.cpu === "number" && Number.isFinite(v.cpu) && v.cpu >= 0 && v.cpu <= 4096 && time(v.at)],
 ];
 function flowsProblem(w: Record<string, unknown>): string | undefined {
@@ -102,7 +87,6 @@ function notesOk(n: unknown): boolean {
   return n.waiting.every((x) => isObj(x) && str(x.name, NAME) && typeof x.why === "string" && x.why.length > 0 && line(x.why, NOTE_MAX));
 }
 
-// Why a parsed state doesn't check, or undefined. Its own v is read first, by parseState.
 function stateProblem(v: Record<string, unknown>): string | undefined {
   if (!has(v, STATE_KEYS)) return `the state is missing ${STATE_KEYS.find((k) => !Object.hasOwn(v, k))}`;
   if (!orNull(v.boot, (b) => str(b, BOOT)) || !orNull(v.beat, time)) return "the state's boot or heartbeat isn't one taskbox reads";
@@ -124,21 +108,18 @@ function stateProblem(v: Record<string, unknown>): string | undefined {
   if (Object.hasOwn(v, "proof") && !(isObj(v.proof) && str(v.proof.user, POOL_USER) && time(v.proof.at) && typeof v.proof.ok === "boolean" && line(v.proof.why, 240))) return "the state's proof note isn't one taskbox reads";
   if (Object.hasOwn(v, "notes") && !notesOk(v.notes)) return "the state's notes aren't ones taskbox reads";
   if (!Object.values(v.accounts as Record<string, Record<string, unknown>>).every((a) => !Object.hasOwn(a, "key") || str(a.key, CLAIM))) return "an account's claim key isn't one taskbox reads";
-  if (Object.hasOwn(v, "rules") && !(Array.isArray(v.rules) && v.rules.length <= MAX_RULES && v.rules.every((x) => ruleProblem(x) === undefined) && new Set(v.rules.map((x) => (x as { id: string }).id)).size === v.rules.length)) return "the state's standing rules aren't ones taskbox reads";
-  if (Object.hasOwn(v, "ruleSeq") && !count(v.ruleSeq, 1_000_000)) return "the state's rule counter isn't one taskbox reads";
   if (Object.hasOwn(v, "clearing") && !(Array.isArray(v.clearing) && v.clearing.length <= CLEARING_MAX && v.clearing.every((a) => str(a, AGENT)))) return "the state's clears aren't ones taskbox reads";
   return undefined;
 }
 
 export type StateRead =
   | { kind: "ok"; state: WsState }
-  | { kind: "missing" } // no workspaces
-  | { kind: "newer"; v: number; why: string } // a check row saying taskbox update
-  // hold every VM start, stop every pool process, keep the gate shut. torn: the bytes don't decode,
-  // don't parse as JSON, or are too big, so the guard may move the file aside (write.ts).
+  | { kind: "missing" }
+  | { kind: "newer"; v: number; why: string }
+  // bad: hold every VM start, stop every pool process, keep the gate shut. torn: the bytes don't
+  // decode, don't parse as JSON, or are too big, so the guard may move the file aside.
   | { kind: "bad"; why: string; torn?: true };
 
-// The state from its text. Unknown keys stay on the objects returned, so they are written back.
 export function parseState(text: string): StateRead {
   let v: unknown;
   try {
@@ -153,7 +134,6 @@ export function parseState(text: string): StateRead {
   return p ? { kind: "bad", why: p } : { kind: "ok", state: v as unknown as WsState };
 }
 
-// What the guard read for the state file: its bytes and what fstat said.
 export interface FileRead {
   bytes: Uint8Array;
   uid: number;
@@ -162,10 +142,9 @@ export interface FileRead {
   isFile: boolean;
 }
 
-// The state as the guard, the gate and the loop read it. It must be root's, a plain file, written by
-// nobody else. Its folder is root's alone, so a second link to it, which any user may make from
-// elsewhere on the volume, gives nobody more: the link count isn't read, or such a link would hold
-// every workspace shut for good.
+// It must be root's plain file. Its folder is root's alone, so a second link to it, which any user may
+// make from elsewhere on the volume, gives nobody more. The link count isn't read, or such a link would
+// hold every workspace shut for good.
 export function readState(f: FileRead | null, rootUid = 0): StateRead {
   if (f === null) return { kind: "missing" };
   if (!f.isFile) return { kind: "bad", why: "the state isn't a plain file" };
@@ -179,15 +158,14 @@ export function readState(f: FileRead | null, rootUid = 0): StateRead {
   }
 }
 
-// How each reader fails for a state it can't use. Both a bad and a newer state shut the gate and stop
-// every pool process. A newer one holds no VM: the check row asks for taskbox update.
+// Both a bad and a newer state shut the gate and stop every pool process. A newer one holds no VM.
 export function failMode(r: StateRead): { holdAll: boolean; gateShut: boolean; stopPool: boolean; check: string | null } {
   if (r.kind === "bad") return { holdAll: true, gateShut: true, stopPool: true, check: `The workspaces state can't be read: ${r.why}.` };
   if (r.kind === "newer") return { holdAll: false, gateShut: true, stopPool: true, check: `The workspaces state is from a newer taskbox (version ${r.v}). Type taskbox update.` };
   return { holdAll: false, gateShut: false, stopPool: false, check: null };
 }
 
-// The text the guard writes. A state the readers would refuse is never written: this throws.
+// A state the readers would refuse is never written: this throws.
 export function stateText(s: WsState): string {
   const text = `${JSON.stringify({ ...s, v: STATE_V })}\n`;
   if (Buffer.byteLength(text) > STATE_MAX) throw new Error("the workspaces state would be too big");

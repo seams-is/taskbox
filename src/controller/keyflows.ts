@@ -1,7 +1,4 @@
-// The controller's key commands, run here before anything is forwarded: key rotate WHICH and key add
-// approver make what the box needs (a new approver key, a sealing key, a state) and sign it, so the
-// owner types no key material. The flows themselves are keys.ts's; this file joins them to this
-// controller's pairings (forward.ts linksFor), its signer and its browser.
+// key rotate and key add approver run here and sign, so the person types no key material.
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +12,6 @@ import type { Home } from "./home.ts";
 
 export const isKeyFlow = (argv: readonly string[]) => argv[0] === "key" && (argv[1] === "rotate" || argv[1] === "add");
 
-// Tests and the v4.0.0 app put their own browser and key maker here, as Deps.signerFor does the signer.
 export interface KeyHooks {
   makeApp?: typeof makeApp;
   open?: (url: string) => void;
@@ -30,7 +26,6 @@ const flowDeps = (d: Deps, out: (l: string) => void, box?: BoxLink): FlowDeps =>
 });
 const openUrl = (d: Deps) => hooks(d).open ?? ((url: string) => void d.run(["/usr/bin/open", url], { limitMs: 15_000, maxBytes: 4_000 }));
 
-// The next key's folder, beside the approver folder, kept until every box pins the new key.
 const nextHome = (h: Home): Home => ({ ...h, approver: `${h.approver}-next` });
 const labelOf = (dir: string) => {
   try {
@@ -65,7 +60,6 @@ export async function keyMain(d: Deps, argv: readonly string[], io: { out: (l: s
   return ok ? EXIT.ok : EXIT.failed;
 }
 
-// The new App's page from this controller's browser, and GitHub's code back to the listener here.
 function makeApp(role: "runner" | "source", org: string, appName: string, state: string, out: (l: string) => void): Promise<string | undefined> {
   out(`Your browser opens GitHub to make ${appName}: click Create GitHub App. You need to be an owner of ${org}.`);
   return new Promise((resolve) => {
@@ -79,9 +73,6 @@ function makeApp(role: "runner" | "source", org: string, appName: string, state:
   });
 }
 
-// key rotate approver: a new key under the other Secure Enclave label, signed in on each box by the
-// current one. Run again, it carries on with the same new key; once no box pins the old key, the
-// new one becomes this controller's approver key and the old identity is deleted.
 async function rotateHere(d: Deps, links: BoxLink[], out: (l: string) => void): Promise<number> {
   const next = nextHome(d.home);
   const label = labelOf(d.home.approver) === KEY_LABEL ? `${KEY_LABEL}-next` : KEY_LABEL;
@@ -103,7 +94,6 @@ async function rotateHere(d: Deps, links: BoxLink[], out: (l: string) => void): 
     out("This controller keeps signing with the old key until every box pins the new one. Once each box is confirmed, type taskbox key rotate approver again to finish.");
     return r.boxes.some((b) => b.state === "refused" || b.state === "offline") ? EXIT.failed : EXIT.ok;
   }
-  // Every box pins the new key: it becomes this controller's own, and the old identity goes.
   const made = (() => {
     try {
       return readFileSync(join(d.home.approver, "made"), "utf8").trim();
@@ -121,8 +111,6 @@ async function rotateHere(d: Deps, links: BoxLink[], out: (l: string) => void): 
   return EXIT.ok;
 }
 
-// box add's trusting phase: this controller's key offered to the box, then a wait while it is
-// pinned at the box's screen, or approved from a paired controller and confirmed there.
 export async function trustingPhase(d: Deps, boxName: string, key: string, out: (l: string) => void): Promise<boolean> {
   const links = await linksFor(d, boxName, false);
   if (isStop(links)) return (out(`${links.stop} ${links.next}`), false);

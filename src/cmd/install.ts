@@ -1,5 +1,4 @@
-// taskbox install: the first install, run by install.sh as root from a signed release. Updates are
-// taskbox update's (src/update/).
+import { BUG, isBug } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
 export const REPO_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
@@ -29,7 +28,7 @@ export async function install(c: BoxCtx): Promise<number> {
     const offline = !(e instanceof Stop) && cantReach(e);
     const why = e instanceof Stop ? e.message : offline ? CANT_REACH : log.redact((e as Error).message);
     say(why);
-    const next = (e instanceof Stop && e.owner) || offline ? "The step in the line above, then run the install again." : e instanceof Stop && /You typed/.test(why) ? "Nothing to do." : "Nothing to do: agents fix it.";
+    const next = isBug(why) ? "Report it as the line above says." : (e instanceof Stop && e.owner) || offline ? "The step in the line above, then run the install again." : e instanceof Stop && /You typed/.test(why) ? "Nothing to do." : BUG;
     for (const l of footer(await stateNow(c.ops), "Not installed.", next)) say(l);
     return 1;
   }
@@ -44,7 +43,6 @@ export const commands: CommandSpec[] = [
     who: ["admin"],
     internal: true,
     options: [{ name: "--bootstrap", value: "FOLDER" }, { name: "--settings", value: "ORG/REPO", check: (v) => REPO_SHAPE.test(v) }, { name: "--guest-test" }],
-    // The settings beside the release name the box's accounts.
     namesFrom: (c) => (typeof c.opts.bootstrap === "string" ? c.opts.bootstrap : undefined),
     run: (c) => install(c),
   },

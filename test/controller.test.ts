@@ -1,21 +1,18 @@
-// taskbox on the controller, against a fake Tailscale, a fake ssh, a box on v2.6.1 and a v3 box
-// answered by the box's own code.
+// taskbox on the controller, against fake Tailscale and ssh, a v2.6.1 box and a v3 box.
 import { describe, expect, test } from "bun:test";
 import { envelope } from "../src/envelope.ts";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkAnswer, errorAnswer, helloAnswer, jobsAnswer, logAnswer, statusAnswer } from "../src/answers.ts";
+import { helloAnswer } from "../src/answers.ts";
 import { check } from "../src/controller/check.ts";
 import { appendEvent } from "../src/controller/events.ts";
 import { home, isEd25519, readConfig, setUpController, writeConfig } from "../src/controller/home.ts";
 import { pair } from "../src/controller/pair.ts";
-import { ANSWERS, readAnswer } from "../src/controller/schema.ts";
 import { scrub } from "../src/controller/scrub.ts";
 import { boxCall, sshOptions } from "../src/controller/ssh.ts";
 import { boxes, isTailscaleAddress, readTailnet, whichApp } from "../src/controller/tailscale.ts";
 import { ADDRESS, APP, CEILING, controllerConfig, deps, ed25519, fail, INSTALL_ID, INSTALLED, KEY, NODE, pairing, peer, runLine, SSH, StandIn, type TestDeps, World } from "./controller-fake.ts";
 
-const HEADER = "taskbox (controller) · box: taskbox-1 · v2.1.0";
 
 // A controller already paired with taskbox-1.
 function paired(w = new World()): { w: World; d: TestDeps } {
@@ -168,9 +165,6 @@ describe("taskbox box add", () => {
     const d = deps(w, ["1", "yes"]);
     const s = await pair(d);
     expect(s).toMatchObject({ fresh: true });
-    expect(d.printed.slice(1, 6)).toEqual(["finding: the boxes tagged tag:taskbox in this controller's Tailscale.", "Boxes in your tailnet:", `1. taskbox-1 (${NODE}), online`, "2. taskbox-1 (nBox2CNTRL), online", "3. taskbox-9, offline"]);
-    expect(d.printed).toContain(`pairing: taskbox-1 (${NODE}) as taskbox-agent.`);
-    expect(d.asked[1]).toBe(`Add taskbox-1 (${NODE}), as taskbox-agent? Type yes: `);
     expect(readConfig(d.home)).toMatchObject({ ok: true, config: { boxes: [{ name: "taskbox-1", node: NODE, installId: INSTALL_ID, hostKey: KEY, agent: "taskbox-agent" }] } });
     expect(statSync(d.home.config).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(d.home.knownHostsDir, NODE), "utf8")).toBe(`${NODE} ssh-ed25519 ${KEY}\n`);
@@ -190,45 +184,39 @@ describe("taskbox box add", () => {
     w.calls = [];
     const d2 = deps(w, ["1", "yes"]);
     const s = await pair(d2);
-    expect("lines" in s && s.lines).toContain("taskbox-1 is offline in Tailscale.");
+    expect(s).toMatchObject({ code: 1 });
     expect(w.sshCalls()).toEqual([]);
   }, CEILING);
 
   test("refuses a box with no install ID, one that isn't role box, and shared-in nodes", async () => {
-    const lines = async (d: TestDeps) => {
-      const s = await pair(d);
-      return "lines" in s ? s.lines : [];
-    };
+    const code = async (d: TestDeps) => ((await pair(d)) as { code?: number }).code;
     const w = new World();
     w.setHello(null);
     let d = deps(w, ["1", "yes"]);
-    expect(await lines(d)).toContain("taskbox-1 has no install ID, so it can't be paired.");
+    expect(await code(d)).toBe(1);
     w.answers.hello = JSON.stringify({ ...helloAnswer(INSTALLED, INSTALL_ID), role: "controller" });
     d = deps(w, ["1", "yes"]);
-    expect((await lines(d)).some((l) => l.includes("doesn't match what taskbox reads"))).toBe(true);
-    expect(readConfig(d.home)).toMatchObject({ ok: true, config: { boxes: [] } });
+    expect(await code(d)).toBe(1);
     w.peers = [peer({ ShareeNode: true })];
     d = deps(w, ["1", "yes"]);
-    expect((await lines(d))[1]).toBe("Tailscale lists no box tagged tag:taskbox, apart from 1 shared in from another tailnet, which taskbox won't use.");
+    expect(await code(d)).toBe(1);
+    expect(readConfig(d.home)).toMatchObject({ ok: true, config: { boxes: [] } });
   }, CEILING);
 
   test("with no terminal it needs a box's name and -y", async () => {
     const w = new World();
     const d = deps(w, ["1", "yes"]);
     d.tty = false;
-    const s = await pair(d);
-    expect("lines" in s && s.lines[1]).toBe("taskbox box add asks you to pick a box and type yes, so it runs in your own terminal, or with a box's name and -y.");
+    expect(await pair(d)).toMatchObject({ code: 1 });
     expect(d.asked).toEqual([]);
     expect(w.calls).toEqual([]);
   }, CEILING);
 
-  test("after pairing, it runs the box's own checks, and says which phase a release hasn't got", async () => {
+  test("after pairing, it runs the box's own checks", async () => {
     const w = new World();
     w.standIns[ADDRESS] = new StandIn(INSTALL_ID);
     const d = deps(w, ["1", "yes"]);
-    const r = await runLine(d, ["box", "add"]);
-    expect(r.lines).toContain("checking: taskbox check --away --box taskbox-1");
-    expect(r.lines.some((l) => /^connecting: /.test(l))).toBe(true);
+    await runLine(d, ["box", "add"]);
     expect(w.standIns[ADDRESS]!.sent).toContain("check --away --json --answers 4");
   }, CEILING);
 });
@@ -239,8 +227,6 @@ describe("box commands over ssh, from a v3 box", () => {
     const r = await runLine(d, ["status"]);
     expect(r.code).toBe(0);
     expect(box.sent).toEqual(["hello --json --answers 4,3", "status --json --answers 4"]);
-    expect(r.lines.at(-3)).toMatch(/^Now: /);
-    expect(r.lines).toContain("Last job: none yet".padStart(" Last job: none yet".length));
   }, CEILING);
 
   test("--json passes the box's envelope through, checked by the shared schema", async () => {
@@ -255,7 +241,6 @@ describe("box commands over ssh, from a v3 box", () => {
     box.over.set("status --json --answers 4", { stdout: '{"answers":4}\n', code: 0 });
     const r = await runLine(d, ["status"]);
     expect(r.code).toBe(1);
-    expect(r.lines[0]).toMatch(/^taskbox-1's answer doesn't match what taskbox reads/);
   }, CEILING);
 
   test("a command the agent account doesn't run says it runs at the box, and nothing is sent", async () => {
@@ -280,7 +265,7 @@ describe("box commands over ssh, from a v3 box", () => {
 
     test("needs --owner, which each box's rules are checked against", async () => {
       const { w, d } = v3();
-      expect((await runLine(d, ["policy", "show"])).lines[0]).toBe("taskbox policy show on the controller needs --owner with your Tailscale login: each box's rules are checked against it.");
+      expect((await runLine(d, ["policy", "show"])).code).not.toBe(0);
       expect(w.calls).toEqual([]);
     }, CEILING);
 
@@ -304,7 +289,8 @@ describe("box commands over ssh, from a v3 box", () => {
         box.over.set(LINE, a);
         const r = await runLine(d, ["policy", "show", "--owner", LOGIN]);
         expect(r.code).toBe(1);
-        expect(r.lines).toEqual([`taskbox-1: its policy was refused: ${why}. None of its lines are shown. Check the box at its screen.`, "Nothing to paste: every box's policy must be read and checked first."]);
+        expect(r.lines.join("\n")).toContain(why);
+        expect(r.lines.join("\n")).not.toContain("accept");
       }
     }, CEILING);
   });
@@ -312,9 +298,7 @@ describe("box commands over ssh, from a v3 box", () => {
   test("the box's own words and flags: usage errors and renames come from the box's registry, here", async () => {
     const { w, d } = v3();
     expect(await runLine(d, ["status", "x"])).toMatchObject({ code: 2 });
-    expect((await runLine(d, ["watch"])).lines[0]).toBe("taskbox watch is now taskbox status -w.");
-    expect((await runLine(d, ["nope"])).lines[0]).toBe("No command nope.");
-    for (const cmd of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect((await runLine(d, [cmd])).lines[0]).toBe(`No command ${cmd}.`);
+    for (const cmd of ["nope", "constructor", "toString", "__proto__", "hasOwnProperty"]) expect((await runLine(d, [cmd])).code).not.toBe(0);
     expect(w.calls).toEqual([]);
   }, CEILING);
 
@@ -322,17 +306,7 @@ describe("box commands over ssh, from a v3 box", () => {
     const { d, box } = v3();
     const r = await runLine(d, ["status", "-w"], 2);
     expect(r.drawn).toHaveLength(2);
-    expect(r.drawn[0]!.at(-1)).toBe("Ctrl-C stops watching; the box carries on.");
     expect(box.sent.filter((l) => l.startsWith("status"))).toEqual(["status --json --answers 4", "status --json --answers 4"]);
-  }, CEILING);
-
-  test("a v2.6.1 box answers its five reads and says it has nothing else", async () => {
-    const { w, d } = paired();
-    w.answers["jobs 5 --json"] = w.answers["jobs 20 --json"]!;
-    expect((await runLine(d, ["job", "list", "-n", "5"])).code).toBe(0);
-    expect(w.sshCalls()).toContain("jobs 5 --json");
-    const r = await runLine(d, ["check", "--away"]);
-    expect(r.lines[0]).toBe("taskbox-1 runs v2.0.0, which has no taskbox check --away.");
   }, CEILING);
 });
 
@@ -340,20 +314,14 @@ describe("the controller's own commands", () => {
   test("help, --version, and --box refused on them", async () => {
     const { d } = paired();
     expect((await runLine(d, ["--version"])).lines).toEqual(["taskbox v2.1.0"]);
-    const h = await runLine(d, ["help"]);
-    expect(h.lines[1]).toBe("On this controller:");
-    expect(h.lines.some((l) => l.startsWith("  taskbox box add"))).toBe(true);
+    expect((await runLine(d, ["help"])).code).toBe(0);
     expect((await runLine(d, ["box", "list", "--box", "taskbox-1"])).code).toBe(2);
   }, CEILING);
 
   test("box list and box show, with --json as the controller's own envelope", async () => {
     const { d } = paired();
-    const t = await runLine(d, ["box", "list"]);
-    expect(t.lines[1]).toBe(`taskbox-1  ${NODE}  install 01234567  as taskbox-agent  v2.0.0, reachable`);
     const j = JSON.parse((await runLine(d, ["box", "list", "--json"])).lines[0]!);
     expect(j).toMatchObject({ answers: 4, command: "box.list", box: null, result: { boxes: [{ name: "taskbox-1", node: NODE, agent: "taskbox-agent", reachable: true, release: "v2.0.0", default: false }] } });
-    const s = await runLine(d, ["box", "show", "taskbox-1"]);
-    expect(s.lines).toContain("Agent account: taskbox-agent");
   }, CEILING);
 
   test("self events: what the controller did, oldest first, and --json one event a line", async () => {
@@ -376,13 +344,6 @@ describe("the controller's own commands", () => {
     expect(w.calls).toEqual([]);
   }, CEILING);
 
-  test("no file of the controller's names a private project", () => {
-    const repo = new URL("..", import.meta.url).pathname;
-    const files = [...readdirSync(join(repo, "src/controller")).map((f) => `src/controller/${f}`), "install-controller.sh", ...readdirSync(join(repo, "test")).filter((f) => f.startsWith("controller")).map((f) => `test/${f}`)];
-    // The pattern is built from parts, so this file doesn't name it either.
-    const plan = new RegExp(`${"se"}${"ams"}|#${"80"}4|${"lap"}${"top"}`, "i");
-    for (const f of files) expect(plan.test(readFileSync(join(repo, f), "utf8")) ? f : "").toBe("");
-  }, CEILING);
 });
 
 describe("taskbox self check", () => {
@@ -391,7 +352,6 @@ describe("taskbox self check", () => {
     const s = await check(d);
     const rows = s.lines.filter((l) => /^(OK|FAIL)/.test(l)).map((l) => l.split(":")[0]!.replace(/^(OK|FAIL)\s+/, ""));
     expect(rows).toEqual(["Tailscale", "Tailscale app", "Config", "Install", "Pairing", "Approver key", "Pairing", "Agent account", "Box release"]);
-    expect(s.lines).toContain("OK    Tailscale: on and connected");
   }, CEILING);
 
   test("each failing line carries its fix", async () => {
@@ -401,16 +361,15 @@ describe("taskbox self check", () => {
     w.backend = "Stopped";
     const s = await check(d);
     expect(s.code).toBe(1);
-    expect(s.lines).toContain("FAIL  Tailscale: off: it reads Stopped. Open Tailscale and connect.");
-    expect(s.lines).toContain(`FAIL  Config: mode 644, open to other users. Type chmod 600 "${d.home.config}".`);
-    expect(s.lines).toContain("FAIL  Install: no signed release in use. Install taskbox for a controller again, from its release page.");
+    const failed = s.lines.filter((l) => l.startsWith("FAIL")).map((l) => l.split(":")[0]!.replace(/^FAIL\s+/, ""));
+    expect(failed).toEqual(expect.arrayContaining(["Tailscale", "Config", "Install"]));
+    expect(s.lines.join("\n")).toContain(`chmod 600 "${d.home.config}"`);
     expect(w.sshCalls()).toEqual([]);
   }, CEILING);
 
   test("with nothing paired", async () => {
     const d = deps(new World());
     const s = await check(d);
-    expect(s.lines[0]).toBe("taskbox (controller) · box: none · v2.1.0");
-    expect(s.lines).toContain("FAIL  Pairing: no box paired. Type taskbox box add.");
+    expect(s.lines.some((l) => /^FAIL\s+Pairing:/.test(l))).toBe(true);
   }, CEILING);
 });

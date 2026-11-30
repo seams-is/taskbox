@@ -1,6 +1,4 @@
-// The guard's settings pass, by the one writer only (settings/op.ts). Each tick it reads the state
-// file, which is small: an admin's answer from confirm applies at once, and a read asked for (settings
-// repo) runs now. Otherwise the settings repo's head commit is read hourly, and once at the start.
+// The guard's settings pass, one writer (settings/op.ts): an admin's answer from confirm applies at once and a requested read runs now; the settings repo's head is read hourly and once at start.
 import { eventLog } from "../core/events.ts";
 import type { PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";

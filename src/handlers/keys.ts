@@ -1,6 +1,4 @@
-// key rotate, signed from the controller (keyops.ts), and the two unsigned asks the rotations take
-// through the agent spool: a new App's code (keyrotate.ts) and a controller's offered approver key
-// (approverkeys.ts). The signed one names the box as its subject, and its actor is the key that signed.
+// key rotate, signed (keyops.ts), and two unsigned asks through the agent spool: a new App's code (keyrotate.ts) and a controller's offered approver key (approverkeys.ts). The signed one names the box as subject; its actor is the key that signed.
 import { OFFER_HANDLER, newKeyProblem, raiseApproverAdd, raiseApproverRotate } from "../approverkeys.ts";
 import type { SignedHandler } from "../core/dispatch.ts";
 import { rotateArgsProblem, startAppRotation, startTsRotation } from "../keyops.ts";

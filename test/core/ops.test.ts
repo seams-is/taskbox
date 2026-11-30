@@ -3,7 +3,7 @@ import type { OpDecl } from "../../src/optypes/decl.ts";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { begin, cancel, end, keepOps, KEEP_MS, listOps, onBoot, type Op, opEvent, readOp, toPhase, writeOp } from "../../src/core/ops.ts";
+import { begin, cancel, end, keepOps, listOps, type Op, opEvent, readOp, toPhase, writeOp } from "../../src/core/ops.ts";
 
 const uid = process.getuid!();
 const T = 1_800_000_000_000;
@@ -79,21 +79,6 @@ describe("cancel", () => {
   });
 });
 
-describe("a restart of the box", () => {
-  test("resumes, cancels or fails each running op as its type says", () => {
-    const d = started(drain);
-    const before = started(update);
-    const after = toPhase(started(update, {}, "x"), "proving");
-    const r = started(rollback, {}, "y");
-    const unknown = { ...started(drain, {}, "z"), type: "from-the-future" };
-    const done = end(started(drain, {}, "w"), "succeeded", T);
-    const { ops, changed } = onBoot([d, before, after, r, unknown, done], [drain, update, rollback], T + 1000);
-    expect(ops.map((o) => o.state)).toEqual(["running", "cancelled", "running", "failed", "failed", "succeeded"]);
-    expect(changed.every((o) => o.why === "the box restarted")).toBe(true);
-    expect(changed).toHaveLength(3);
-  });
-});
-
 describe("records", () => {
   const folder = () => ({ dir: mkdtempSync(join(tmpdir(), "taskbox-ops-")), owner: uid });
   test("are written at 644 and read back", () => {
@@ -113,7 +98,6 @@ describe("records", () => {
     expect(r.kind).toBe("ok");
     if (r.kind !== "ok") return;
     expect(r.value).toMatchObject({ deadline: null, cancellable: true, progress: null, extra: "kept" });
-    expect(onBoot([r.value], [drain], T).ops[0]!.state).toBe("running");
   });
   test("a newer release's record, or one another user can write, isn't read", () => {
     const f = folder();

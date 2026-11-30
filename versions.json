@@ -1,6 +1,4 @@
 {
-  "$comment": "Every tool the box runs, pinned by version and SHA-256. A change here is a reviewed PR.",
-  "$undoFloor": { "bun": "1.4.4" },
   "bun": {
     "version": "1.4.4",
     "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-darwin-aarch64.zip",
@@ -12,13 +10,11 @@
     "sha256": "e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2"
   },
   "softnet": {
-    "$comment": "Upstream Softnet as its authors ship it, never patched or built on the box. It logs no packet it drops, so a job's record says refusals by Softnet itself are not reported; taskbox's own rules evaluator (src/net/rules.ts) says what they block, and the selftest checks that the two agree.",
     "version": "0.25.0",
     "url": "https://github.com/openai/softnet/releases/download/0.25.0/softnet.tar.gz",
     "sha256": "5a2e8ef779f0a2169b88d273ee806c0d64321ec7714c0dc99bf217523ae9b008"
   },
   "tailscale": {
-    "$comment": "tailscale and tailscaled v1.104.5, built twice by build-tailscale.yml, the two builds identical, and attached to the published release tailscale-v1.104.5-2 of taskbox's public repo as this asset. The install reads url, its public API address, with no token, then checks the tarball and each binary against these. asset is the same asset by its ID, as v2.6.1 reads it.",
     "version": "1.104.5",
     "asset": 791295447,
     "url": "https://api.github.com/repos/seams-is/taskbox/releases/assets/791295447",

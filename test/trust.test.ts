@@ -1,6 +1,4 @@
-// A fresh box's first trust and its release trials: the release keys wait for an admin's yes at the
-// box's screen before any update or workspace (trust.ts, confirm), and a trial release waits for its
-// trial in taskbox's own VM, which the loop starts itself; one that failed is never auto-installed.
+// A fresh box's first trust and its release trials.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

@@ -1,7 +1,5 @@
-// The connect op's child, started by the guard for a connect the controller asked for (core/child.ts
-// runChild). It reads its op's record, takes the controller's codes from the inbox the guard writes,
-// says what the browser should do in the op's progress, and reports every change. It opens no
-// browser and runs no listener: the controller does both.
+// The connect op's child, started by the guard (core/child.ts runChild). It takes the controller's codes
+// from the inbox and says in the op's progress what the browser should do. It opens no browser and runs no listener.
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { uidOf } from "./accounts.ts";
@@ -21,7 +19,7 @@ export interface ChildRun {
   root: string;
   op: string;
   send(r: Report): void;
-  out(line: string): void; // the op's log
+  out(line: string): void;
   keeper: { uid: number; gid: number };
   rootUid?: number;
 }
@@ -62,22 +60,23 @@ export async function runConnectChild(c: ChildRun): Promise<number> {
     open: (url) => c.send({ progress: { text: askText({ open: url }).slice(0, 120) } }),
   };
   const jobs = typeof p2.jobs === "string" ? p2.jobs : undefined;
-  const load = p2.load === "off" ? ("off" as const) : typeof p2.load === "string" && typeof p2.group === "string" ? { name: p2.load, role: "load" as const, runnerGroup: p2.group } : undefined;
-  const exit = await connectGithub(d, { ...(jobs ? { jobs } : {}), ...(load ? { load } : {}) });
+  const exit = await connectGithub(d, jobs ? { jobs } : {});
   if (live()) c.send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: "an App couldn't be made true; the op's log says why" } });
   return exit;
 }
 
 if (import.meta.main) {
-  const { reporterFromEnv } = await import("./core/child.ts");
-  const { realSys } = await import("./sys.ts");
-  const r = reporterFromEnv();
-  const sys = realSys("/var/root");
-  const uid = await uidOf(sys, BROKER_ACCOUNT);
-  const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
-  if (uid === undefined || !Number.isInteger(gid)) {
-    r.send({ end: { state: "failed", why: `the GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac` } });
-    process.exit(1);
-  }
-  process.exit(await runConnectChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), keeper: { uid, gid } }));
+  void (async () => {
+    const { reporterFromEnv } = await import("./core/child.ts");
+    const { realSys } = await import("./sys.ts");
+    const r = reporterFromEnv();
+    const sys = realSys("/var/root");
+    const uid = await uidOf(sys, BROKER_ACCOUNT);
+    const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
+    if (uid === undefined || !Number.isInteger(gid)) {
+      r.send({ end: { state: "failed", why: `the GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac` } });
+      process.exit(1);
+    }
+    process.exit(await runConnectChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), keeper: { uid, gid } }));
+  })();
 }

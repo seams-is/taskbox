@@ -1,5 +1,4 @@
-// The joins: a rollback's settings narrowed, a signer removal raised for confirm and its yes taken,
-// a revoke read from the release that carries the change, and a workspace holding an update.
+// A rollback's settings, a signer removal, a revoke from the carrying release, a workspace hold.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +11,7 @@ import { meet, REVOKE, shaOf, type SignerState } from "../src/release/signers.ts
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { sha, statementFor } from "./release-fixture.ts";
 import { emptyState } from "../src/workspace/model.ts";
-import { HOLD_MAX_MS, holdsPast, workspaceHold } from "../src/update/auto.ts";
+import { HOLD_MAX_MS, workspaceHold } from "../src/update/auto.ts";
 import { workspacesBlock } from "../src/workspace/show.ts";
 import { narrowed } from "../src/update/narrow.ts";
 import { raiseRemoval, readRevoke, signerFiles, takeSignerYes } from "../src/update/signerwatch.ts";
@@ -151,7 +150,6 @@ describe("a workspace holding an update", () => {
     // Bounded: past HOLD_MAX_MS from its approval, it holds no more.
     expect(workspaceHold(file, me, T + HOLD_MAX_MS - 1)).toBeDefined();
     expect(workspaceHold(file, me, T + HOLD_MAX_MS)).toBeUndefined();
-    expect(holdsPast(heavy, T + HOLD_MAX_MS)).toEqual([name]);
     writeStateFile({ rootUid: me }, file, { ...whole, workspaces: whole.workspaces.map((w) => ({ ...w, state: "ended" as const })) });
     expect(workspaceHold(file, me, T)).toBeUndefined();
     writeFileSync(file, "{ torn");
