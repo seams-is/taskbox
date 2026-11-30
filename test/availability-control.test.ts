@@ -433,7 +433,7 @@ describe("the commands at the box", () => {
   async function cli(argv: string[], o: { uid?: number; beat?: boolean; answer?: string; terminal?: boolean; after?: (b: Awaited<ReturnType<typeof box>>, n: number) => void; b?: Awaited<ReturnType<typeof box>> } = {}) {
     const b = o.b ?? (await box());
     mkdirSync(b.p.app, { recursive: true });
-    writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+    writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
     quietBox(b.sys);
     fakeLaunchd(b.sys);
     const beat = () => {

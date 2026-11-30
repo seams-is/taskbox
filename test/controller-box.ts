@@ -45,7 +45,7 @@ export class StandIn {
     this.root = tempRoot();
     const p = paths(this.root, testBox());
     mkdirSync(p.app, { recursive: true });
-    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
     writeFileSync(join(p.app, "versions.json"), readFileSync(join(import.meta.dir, "../versions.json"), "utf8"));
     for (const f of [p.jobsFile, p.guardLog, p.guardState, p.installId]) mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
     writeFileSync(p.installed, JSON.stringify({ commit: "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ff", tag, pr: 2, title: "feat: install the box", mergedAt: "2026-11-12T10:00:00Z", files: {} }));

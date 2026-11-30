@@ -1,12 +1,10 @@
 # Third-party notices
 
-taskbox's own code is MIT licensed (LICENSE). This repo holds no third-party code. Its dependencies in `bun.lock` (TypeScript and Bun's types, for tests and the typecheck only) are fetched, never committed.
+taskbox's own code is MIT licensed (LICENSE). This repo holds no third-party code.
 
 ## Tailscale
 
-The box runs `tailscale` and `tailscaled`, built from Tailscale's open source code by `.github/workflows/build-tailscale.yml` (docs/build-tailscale.md) and published as `tailscale.tar.gz` on a `tailscale-<version>` release of this repo. That tarball carries Tailscale's licence as `LICENSE-tailscale` and Go's as `LICENSE-go`. The binaries also hold Go modules that Tailscale depends on, each under its own licence; `go version -m tailscaled` lists them.
-
-Tailscale's licence, from tailscale.com v1.104.5:
+The box runs `tailscale` and `tailscaled`, built from Tailscale's open source code by `.github/workflows/build-tailscale.yml` and published as `tailscale.tar.gz` on a release of this repo. The tarball carries Tailscale's licence as `LICENSE-tailscale` and Go's as `LICENSE-go`. The binaries also hold Go modules, each under its own licence (`go version -m tailscaled` lists them).
 
 ```
 BSD 3-Clause License
@@ -39,10 +37,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Tart and Softnet
+## Tart, Softnet and others
 
-The box runs Tart, the VM engine, and Softnet, the VM packet filter. taskbox never bundles either. The install downloads each from its own GitHub release, at the version and SHA-256 pinned in `versions.json`, and unpacks it on the box. Each comes under its own licence, the Functional Source License 1.1 with the Apache 2.0 future licence (FSL-1.1-ALv2). Whoever runs the box uses them under that licence. Read the `LICENSE` in each project's repo before you install taskbox.
-
-## Other downloads
-
-The install also fetches Bun and the GitHub Actions runner from their own releases, pinned in `versions.json`, and VM images pinned by digest in each box's `taskbox.json`. Each comes under its own licence, and none is bundled here.
+taskbox never bundles Tart, Softnet, Bun or the GitHub Actions runner. The install downloads each from its own release, pinned in `versions.json`. Tart and Softnet are under the Functional Source License 1.1 with the Apache 2.0 future licence. Read each project's `LICENSE` before you install.

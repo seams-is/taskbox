@@ -19,9 +19,6 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-env:
-  BUN_VERSION: '1.4.4'
-
 jobs:
   tailscale:
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
@@ -44,8 +41,6 @@ jobs:
       contents: write
       pull-requests: read
     env:
-      BUN_ZIP: bun-linux-x64
-      BUN_SHA256: bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -64,14 +59,7 @@ jobs:
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "::error::$TAG's commit isn't on main"; exit 1; }
           [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?$ ]] || { echo "::error::$VERSION isn't a release version"; exit 1; }
-      - name: Fetch and check bun
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ZIP}.zip"
-          echo "$BUN_SHA256  $RUNNER_TEMP/bun.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/$BUN_ZIP" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/bun
       - name: The revoke list, every revoke so far
         shell: bash
         run: |

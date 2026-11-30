@@ -30,7 +30,7 @@ async function run(argv: string[], uid = CI) {
   const root = tempRoot();
   const p = paths(root, testBox());
   mkdirSync(p.app, { recursive: true });
-  writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+  writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
   writeFileSync(join(p.app, "versions.json"), readFileSync(join(import.meta.dir, "../versions.json"), "utf8"));
   mkdirSync(dirname(p.jobsFile), { recursive: true, mode: 0o700 });
   writeFileSync(p.installed, JSON.stringify({ commit: "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ff", files: {} }));

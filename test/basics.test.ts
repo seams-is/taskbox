@@ -27,7 +27,7 @@ const CI_UID = 502;
 // The admin's uid: never the test's own user, which stands in for root and the service account.
 const ADMIN_UID = me === 600 ? 601 : 600;
 const VERSIONS = await Bun.file(join(import.meta.dir, "../versions.json")).text();
-const EXAMPLE = await Bun.file(join(import.meta.dir, "../taskbox.example.json")).text();
+const EXAMPLE = await Bun.file(join(import.meta.dir, "./fixtures/box.json")).text();
 
 type State = "fresh" | "mid-move" | "moved" | "paused" | "ci-away" | "rolled-back";
 type Caller = "admin" | "root";

@@ -60,7 +60,7 @@ function launchd(sys: FakeSys, loaded: Record<string, number>, opts: { bootstrap
 describe("the labels", () => {
   test("are neutral and match each plist's own Label and file name", () => {
     // The labels name no org, project or box, so any copy of taskbox can use them.
-    const c = JSON.parse(readFileSync(join(repo, "taskbox.example.json"), "utf8"));
+    const c = JSON.parse(readFileSync(join(repo, "test/fixtures/box.json"), "utf8"));
     for (const word of [c.org, c.project, c.runnerNamePrefix]) expect(LABEL_PREFIX.split(".")).not.toContain(word);
     for (const label of [AGENT_LABEL, GUARD_LABEL, TAILSCALED_LABEL]) expect(label.startsWith(`${LABEL_PREFIX}.`)).toBe(true);
     for (const label of [AGENT_LABEL, GUARD_LABEL, TAILSCALED_LABEL]) {
@@ -310,7 +310,7 @@ describe("stop, start and remove while the old loop may still run", () => {
 
 describe("the settings that make the code general", () => {
   const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
-  const base = JSON.parse(readFileSync(join(repo, "taskbox.example.json"), "utf8"));
+  const base = JSON.parse(readFileSync(join(repo, "test/fixtures/box.json"), "utf8"));
   const load = (v: Record<string, unknown>) => (writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ ...base, ...v })), () => loadConfig(dir));
 
   test("the example loads, with made-up names only", () => {

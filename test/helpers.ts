@@ -159,7 +159,7 @@ export function loopDeps(sys: FakeSys, root: string, prestart: () => Promise<Che
 // The settings a test checks: the example's, the same in every copy of taskbox. A box's own
 // taskbox.json has its own test (install.test.ts).
 export function settingsText(): string {
-  return readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8");
+  return readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8");
 }
 
 // A folder holding those settings as taskbox.json, for loadConfig.

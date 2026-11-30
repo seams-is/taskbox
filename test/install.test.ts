@@ -408,10 +408,10 @@ describe("pins", () => {
   });
 
   test("CI's macOS job fetches the bun that versions.json pins", () => {
-    const ci = readFileSync(join(repo, ".github/workflows/ci.yml"), "utf8");
+    const ci = readFileSync(join(repo, ".github/actions/bun/action.yml"), "utf8");
     const v = JSON.parse(readFileSync(join(repo, "versions.json"), "utf8")) as Versions;
     expect(ci).toContain(`BUN_VERSION: '${v.bun.version}'`);
-    expect(ci).toContain(`BUN_SHA256: ${v.bun.sha256}`);
+    expect(ci).toContain(`MACOS_SHA256: ${v.bun.sha256}`);
     expect(v.bun.url).toBe(`https://github.com/oven-sh/bun/releases/download/bun-v${v.bun.version}/bun-darwin-aarch64.zip`);
   });
 

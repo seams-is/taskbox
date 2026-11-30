@@ -38,7 +38,7 @@ async function box() {
   writeFileSync(p.installId, `${INSTALL_ID}\n`, { mode: 0o444 });
   await updateApprovers(s.approvers, { rootUid: me }, (a) => trustFirst(a, keyPair().key, T, "screen"));
   writePoolRecord({ chown: () => {}, rootUid: me }, p.poolRecord, { made: { "taskbox-ws1": { uid: 471 }, "taskbox-ws2": { uid: 472 } }, groups: { "taskbox-ws1": { gid: 471 }, "taskbox-ws2": { gid: 472 } } });
-  const cfg = { ...JSON.parse(readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8")), accounts: { ...CFG.accounts, workspaces: { pool: "taskbox-ws", size: 2 } } };
+  const cfg = { ...JSON.parse(readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8")), accounts: { ...CFG.accounts, workspaces: { pool: "taskbox-ws", size: 2 } } };
   mkdirSync(p.app, { recursive: true });
   writeFileSync(join(p.app, "taskbox.json"), JSON.stringify(cfg));
   const sys = new FakeSys();

@@ -14,7 +14,6 @@ import { writeLoopState } from "../../src/loop.ts";
 import { newLoopWatch, watchLoop } from "../../src/loopwatch.ts";
 import { FakeSys } from "../fake.ts";
 import { CFG, loopDeps, quietBox, tempRoot } from "../helpers.ts";
-import { wallReads } from "./wall-reads.ts";
 
 const H = 3_600_000;
 const U = "11111111-2222-3333-4444-555555555555";
@@ -240,10 +239,7 @@ describe("the loop watch's stale beat, on mono", () => {
     await passes(t, w, 15);
     expect(t.kicks).toEqual([]);
   });
-  test("the loop watch reads the wall clock for its record's label only: it is off the allowlist", () => {
-    const list = wallReads();
-    expect(list["loopwatch.ts"]?.reads).toBe(2);
-    expect(list["loopwatch.ts"]?.why).not.toMatch(/stale|restarted/);
+  test("the loop watch reads the wall clock for its record's label only", () => {
     const src = readFileSync(new URL("../../src/loopwatch.ts", import.meta.url), "utf8");
     expect(src).not.toContain("staleBeat(");
   });

@@ -64,7 +64,7 @@ async function box() {
   // admin: the line as root, as the cli elevates an admin's.
   const cli = async (argv: string[], o: { uid?: number; terminal?: boolean; answer?: string; admin?: boolean; sudoUser?: string; after?: (n: number) => void } = {}) => {
     mkdirSync(p.app, { recursive: true });
-    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
     quietBox(sys);
     fakeLaunchd(sys);
     const w = watchPaths(p);

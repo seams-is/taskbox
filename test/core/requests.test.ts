@@ -893,7 +893,7 @@ describe("--signed through the box's command line", () => {
   async function cli(b: Awaited<ReturnType<typeof box>>, argv: string[], o: { uid?: number; service?: number; ran?: string[] } = {}) {
     const spec = command(o.ran ?? []);
     mkdirSync(b.p.app, { recursive: true });
-    writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../../taskbox.example.json"), "utf8"));
+    writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../fixtures/box.json"), "utf8"));
     quietBox(b.sys);
     fakeLaunchd(b.sys);
     // The asker's waits run the guard's pass, as the guard would beside it.

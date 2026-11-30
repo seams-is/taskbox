@@ -120,7 +120,7 @@ describe("taskbox status", () => {
     const { d, said, p } = ops({ running: true });
     linked(p);
     mkdirSync(p.app, { recursive: true });
-    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+    writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
     const control = rootStateOf(p).control;
     mkdirSync(dirname(control), { recursive: true });
     writeFileSync(control, `${JSON.stringify({ v: 1, availability: "paused", gen: 2, since: NOW - 60_000, actor: "ci" })}\n`, { mode: 0o644 });

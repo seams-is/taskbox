@@ -179,7 +179,7 @@ describe("who is logged in", () => {
 
   test("the box config names only real user names, never ci, and refuses hold's old settings", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
-    const base = JSON.parse(readFileSync(join(import.meta.dir, "..", "taskbox.example.json"), "utf8"));
+    const base = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "box.json"), "utf8"));
     const load = (v: Record<string, unknown>) => (writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ ...base, ...v })), () => loadConfig(dir));
     // v2.2.0: hold is gone, so taskbox.json names nobody for it, and a file that still does is refused.
     expect("holdUsers" in base || "holdMaxHours" in base).toBe(false);
@@ -195,7 +195,7 @@ describe("who is logged in", () => {
 
   test("the image is pinned by digest, the form Tart caches it by", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-cfg-"));
-    const base = JSON.parse(readFileSync(join(import.meta.dir, "..", "taskbox.example.json"), "utf8"));
+    const base = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "box.json"), "utf8"));
     const load = (image: unknown) => (writeFileSync(join(dir, "taskbox.json"), JSON.stringify({ ...base, image })), () => loadConfig(dir));
     expect(load(base.image)().image).toBe(base.image);
     const digest = base.image.split("@")[1];

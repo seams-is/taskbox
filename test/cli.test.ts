@@ -24,7 +24,7 @@ const CALLERS = {
 } satisfies Record<string, Caller>;
 
 // A box with v2.0.0 installed under a temp root, its settings the example's.
-function box(settings = readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8")) {
+function box(settings = readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8")) {
   const root = tempRoot();
   const p = paths(root, testBox());
   mkdirSync(p.app, { recursive: true });
@@ -203,7 +203,7 @@ describe("taskbox update at the box", () => {
     const p = paths(root, testBox());
     const dir = join(dirname(p.opt), "taskbox-3.0.0-abcdef");
     mkdirSync(join(dir, "app"), { recursive: true });
-    writeFileSync(join(dir, "app", "taskbox.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8")), ...settings }));
+    writeFileSync(join(dir, "app", "taskbox.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8")), ...settings }));
     writeFileSync(join(dir, "installed.json"), JSON.stringify({ commit: "c".repeat(40), tag: "v3.0.0", pr: 2, title: "taskbox 3.0.0", mergedAt: "2026-11-12T10:00:00Z", files: {} }));
     rmSync(p.opt, { recursive: true, force: true });
     symlinkSync("taskbox-3.0.0-abcdef", p.opt);

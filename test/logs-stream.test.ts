@@ -14,7 +14,7 @@ function box() {
   const root = tempRoot();
   const p = paths(root, testBox());
   mkdirSync(p.app, { recursive: true });
-  writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "../taskbox.example.json"), "utf8"));
+  writeFileSync(join(p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
   writeFileSync(p.installed, JSON.stringify({ commit: "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ff", tag: "v3.0.0", files: {} }));
   mkdirSync(dirname(p.log), { recursive: true });
   mkdirSync(dirname(p.guardLog), { recursive: true });
