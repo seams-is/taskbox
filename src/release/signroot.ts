@@ -1,14 +1,6 @@
 // taskbox sign's own install, owned by root, so no process of the signing user can change the code
-// that shows a statement and signs it. taskbox sign --install makes it from the release this
-// controller runs, after the owner's password:
-// - the tree, checked against the release's signed statement, which is checked against the release
-//   keys (the install before's, or this controller's pin the first time, with each fingerprint shown);
-// - bun, downloaded by the tree's pin and checked;
-// - copies of the programs it runs that macOS doesn't carry: gh, and OpenSSH with FIDO2 support for
-//   the security key, since macOS's ssh-keygen takes no USB security key;
-// - record.json: the repo, the tag, the keys and each copied program's SHA-256.
-// Each run of taskbox sign checks all of it first (installProblem): root's, nothing writable by
-// another user, the statement signed, the tree the statement's, the programs the record's.
+// that shows a statement and signs it. Every run checks it first: root's, nothing writable by another
+// user, the statement signed, the tree the statement's, the programs the record's.
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -23,8 +15,7 @@ import { readPin } from "../controller/signers.ts";
 import { bunPin, currentTag } from "../controller/update.ts";
 
 export const SIGN_ROOT = "/Library/Application Support/taskbox-sign";
-// The signing user's home, which the wrapper passes on: bun itself runs with an empty HOME, so no
-// bun config of that user's is read.
+// bun itself runs with an empty HOME, so no bun config of the signing user's is read.
 export const HOME_VAR = "TASKBOX_SIGN_HOME";
 export const FIDO_KEYGEN = ["/opt/homebrew/bin/ssh-keygen", "/usr/local/bin/ssh-keygen"];
 const OTOOL = "/usr/bin/otool";
@@ -46,10 +37,10 @@ export const layout = (root: string) => ({
 
 export interface SignRecord {
   v: 1;
-  repo: string; // owner/name: the only repo this install signs for
+  repo: string; // the only repo this install signs for
   tag: string;
-  pinned: string; // the release keys its statement is checked against
-  tools: Record<string, string>; // bun and each copied program and library, by its path in the install, to its SHA-256
+  pinned: string;
+  tools: Record<string, string>;
 }
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -66,8 +57,7 @@ export function parseRecord(text: string): SignRecord | undefined {
   }
 }
 
-// Why root (or, in tests, uid) doesn't own all of the install and every folder above it, with
-// nothing in it writable by group or others, and nothing but plain files and folders; or undefined.
+// Every folder above the install counts too, and nothing but plain files and folders is taken.
 export function ownedProblem(root: string, uid: number): string | undefined {
   const bad = (st: { uid: number; mode: number }, owners: number[]) => !owners.includes(st.uid) || (st.mode & 0o022) !== 0;
   let top: string;
@@ -104,7 +94,6 @@ export function ownedProblem(root: string, uid: number): string | undefined {
   return existsSync(root) ? walk(root) : `${root} isn't there`;
 }
 
-// The record of an install that is root's, or undefined.
 export function ownRecord(root: string, uid: number): SignRecord | undefined {
   if (ownedProblem(root, uid)) return undefined;
   try {
@@ -114,7 +103,6 @@ export function ownRecord(root: string, uid: number): SignRecord | undefined {
   }
 }
 
-// Why taskbox sign won't run from this install, or its record. Every run checks it first.
 export async function installProblem(root: string, uid: number, signed: SignedCheck, work: string): Promise<{ why: string } | { record: SignRecord }> {
   const L = layout(root);
   const owned = ownedProblem(root, uid);
@@ -166,9 +154,7 @@ export function wrapperText(root: string): string {
   ].join("\n");
 }
 
-// The programs OpenSSH's ssh-keygen needs beyond macOS: itself, its security key helper and each
-// library they load from outside the system, found with otool, copied by the name they load it as.
-// It runs with DYLD_LIBRARY_PATH on that folder.
+// Each library is copied by the name it loads it as, and it runs with DYLD_LIBRARY_PATH on that folder.
 async function copyOpenssh(run: Runner, keygen: string, dest: string): Promise<string | undefined> {
   let real: string;
   try {
@@ -219,15 +205,15 @@ export interface InstallDeps {
 }
 export interface InstallOptions {
   root: string;
-  uid: number; // who must own it: 0, or the test's own uid
-  elevate: string[]; // the command that runs /bin/sh as root, or none in tests
+  uid: number;
+  elevate: string[];
   ghPaths: string[];
   fidoPaths: string[];
 }
 
 class Stop extends Error {}
 
-// Moves the stage into place as root: a copy made by root, owned by root, then one rename.
+// A copy made by root, owned by root, then one rename.
 const SCRIPT = [
   "set -eu",
   's=$1; r=$2; o=$3',
@@ -251,7 +237,7 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     const repo = `${src.owner}/${src.repo}`;
     const tag = currentTag(d.home);
     if (!tag) throw new Stop("This controller has no release in use taskbox can read.");
-    // The keys: the install before's, which no user process can change, or this controller's pin.
+    // The install before's keys, which no user process can change, or this controller's pin.
     const before = ownRecord(o.root, o.uid);
     const pin = readPin(d.home);
     const pinned = before?.pinned ?? (typeof pin === "string" ? undefined : pin.pinned);
@@ -271,7 +257,6 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     const L = layout(stage);
     cpSync(join(d.home.releases, tag, "app"), L.app, { recursive: true });
     if (gitTreeSha(L.app) !== s.tree) throw new Stop(`this controller's copy of ${tag} isn't the tree its statement names`);
-    // bun, by the tree's own pin.
     const pinBun = bunPin(L.app);
     if (!pinBun) throw new Stop(`${tag}'s versions.json pins no bun taskbox takes`);
     const zip = await get(d.fetch, pinBun.url, 150_000_000, 300_000);
@@ -282,7 +267,6 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     if ((await d.run([DITTO, "-x", "-k", join(unz, "bun.zip"), unz], { limitMs: 120_000, maxBytes: 64_000 })).code !== 0) throw new Stop("bun's zip couldn't be unpacked");
     copyFileSync(join(unz, "bun-darwin-aarch64", "bun"), L.bun);
     rmSync(unz, { recursive: true, force: true });
-    // gh, and OpenSSH when it is there.
     const gh = o.ghPaths.find((p) => existsSync(p));
     if (!gh) throw new Stop("taskbox sign publishes through gh, and gh isn't installed on this Mac");
     mkdirSync(dirname(L.gh), { recursive: true });
@@ -294,7 +278,7 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     writeFileSync(L.wrapper, wrapperText(o.root));
     writeFileSync(L.statement, files[STATEMENT]!);
     writeFileSync(L.signature, files[SIGNATURE]!);
-    // The keys the next install is checked against: the ones the release pins, when they sign it too.
+    // The next install is checked against the keys the release pins, only when they sign it too.
     const carried = readFileSync(join(L.app, "signers", "allowed_signers"), "utf8");
     const next = !signersProblem(carried) && (await d.signed({ message: files[STATEMENT]!, signature: files[SIGNATURE]!, pinned: carried, workRoot: stage })).ok ? carried : pinned;
     const tools: Record<string, string> = { bun: shaFile(L.bun) };
@@ -312,7 +296,7 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     if ((await d.ask("Type yes to install it (macOS then asks for your password): ")).trim().toLowerCase() !== "yes") throw new Stop("Not installed: you didn't type yes.");
     const r = await d.run([...o.elevate, "/bin/sh", "-c", SCRIPT, "sh", stage, o.root, o.uid === 0 ? "root:wheel" : String(o.uid)], { limitMs: 600_000, maxBytes: 64_000 });
     if (r.code !== 0) throw new Stop(`the copy as root didn't finish: ${r.stderr.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120) || `exit ${r.code}`}`);
-    // What landed is checked against what this run made, now that no user process can change it.
+    // Checked again now that no user process can change it.
     const got = ownRecord(o.root, o.uid);
     if (!got || JSON.stringify(got) !== JSON.stringify(rec)) throw new Stop(`${o.root} isn't what this run made: type taskbox sign --install again`);
     const p = await installProblem(o.root, o.uid, d.signed, stage);

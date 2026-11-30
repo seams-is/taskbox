@@ -1,7 +1,5 @@
-// The unsigned statement the release workflow puts on a draft (release/draft.ts runs this in CI):
-// from the version, the tag's commit and tree, the tarball's and each asset's SHA-256, and the PR the
-// commit was merged by. What this release reads is set here: the settings schema, the answers versions
-// (N and N-1) and the oldest release that may update to it.
+// The unsigned statement CI puts on a draft. What this release reads is set here: the settings schema,
+// the answers versions (N and N-1) and the oldest release that may update to it.
 import { ANSWERS_V4 } from "../envelope.ts";
 import { REVOKES } from "./revokes.ts";
 import { channelOf, parseStatement, parseVersion, type Statement, statementText, tagOf, tarballName } from "../release.ts";

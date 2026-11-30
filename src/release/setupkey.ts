@@ -1,14 +1,6 @@
-// taskbox sign --setup-key VERSION: the release key moves to a security key, in two signed signer
-// transitions (release/signers.ts) that VERSION and later releases carry. Each run does the next step:
-// 1. the credential is made on the security key: resident, for RELEASE_APP, with verify-required,
-//    so every signature needs its PIN and a touch. A credential for RELEASE_APP there already is taken
-//    when this controller pins it or holds its handle, and otherwise refused unless --force;
-// 2. while the controller pins the old key alone: a transition that adds the security key, signed by
-//    the old key. A box pins it 7 days after it takes the release, as every add waits;
-// 3. once this controller pins both: a transition that removes the old key, signed by the security
-//    key. A box drops the old key after taskbox confirm there.
-// Each writes signers/allowed_signers, transition.json and its .sig into the checkout named by --into,
-// for a PR. Nothing is published here.
+// Moves the release key to a security key in two signed signer transitions: an add signed by the old
+// key, then a remove signed by the new one. The credential is made with verify-required, so every
+// signature needs its PIN and a touch. Nothing is published here: each step is written for a PR.
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "../controller/run.ts";
@@ -17,48 +9,43 @@ import { changeOf, parseTransition, type Transition } from "./signers.ts";
 import { type KeySigner, signFile } from "./sign.ts";
 
 const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
-// The security key's handle file, in the controller's release-key folder beside the old key's.
 export const FIDO_HANDLE = "id_ecdsa_sk_rk_taskbox-release";
 
 export interface SetupDeps {
   run: Runner;
-  keygen: string[]; // the install's OpenSSH ssh-keygen, with its settings, as fidoSigner's argv
-  keyDir: string; // the controller's release-key folder
-  oldSigner: KeySigner; // the key the controller pins now
-  newSigner: KeySigner; // the security key's, at keyDir's FIDO_HANDLE
-  pinned: string; // the controller's pin
-  into: string; // the checkout to write signers/ into
-  version: string; // the release that carries the change
+  keygen: string[];
+  keyDir: string;
+  oldSigner: KeySigner;
+  newSigner: KeySigner;
+  pinned: string;
+  into: string;
+  version: string;
   force: boolean;
   work: string;
   ask(prompt: string): Promise<string>;
   out(line: string): void;
   tty: boolean;
   signed(o: { message: Uint8Array; signature: Uint8Array; pinned: string; workRoot: string }): Promise<{ ok: boolean; why?: string }>;
-  today: string; // YYYY-MM-DD, for the line's note
+  today: string;
 }
 
 class Stop extends Error {}
 const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 160);
 
-// A public key line, as ssh-keygen writes a .pub, as the line the signers file pins.
 export function pinnedLine(pub: string, today: string): string | undefined {
   const m = /^sk-ecdsa-sha2-nistp256@openssh\.com ([A-Za-z0-9+/]+={0,2})(?: |$)/.exec(pub.trim());
   if (!m || blobApplication(Buffer.from(m[1]!, "base64")) !== RELEASE_APP) return undefined;
   return `${PRINCIPAL} namespaces="${NAMESPACE}" ${SK} ${m[1]} security-key ${today}`;
 }
 
-// Runs the install's ssh-keygen for the security key, in a folder of this run's own.
 async function keygen(d: SetupDeps, args: string[], cwd: string) {
   return d.run([...d.keygen, ...args], { limitMs: 180_000, maxBytes: 64_000, cwd });
 }
 
-// The credential for RELEASE_APP and its handle file, made or found. Its public line, pinned form.
 // What the security key itself holds decides, never the handle file alone, so the key shown is the
-// key on the security key.
+// key on the security key. One there already is refused unless this controller knows it, or --force.
 async function credential(d: SetupDeps): Promise<string> {
   const handle = join(d.keyDir, FIDO_HANDLE);
-  // ssh-keygen -K writes each resident key's handle here.
   d.out("The security key asks for its PIN, to list what it holds.");
   const list = mkdtempSync(join(d.work, "resident-"));
   const k = await keygen(d, ["-K", "-N", ""], list);
