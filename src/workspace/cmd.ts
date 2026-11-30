@@ -4,12 +4,14 @@
 // the guard's handlers (handlers/workspace.ts) apply both. Nothing here writes root's state.
 import type { BoxCtx, ErrorBody, Outcome } from "../command.ts";
 import { duration, EXIT } from "../command.ts";
+import { dirname } from "node:path";
 import { loadConfig } from "../config.ts";
 import { ask, askDeps, nonceOf } from "../core/asker.ts";
 import { onInterrupt, type Interrupt } from "../opcmd.ts";
 import { CLAIMS_SUBJECT, type ClaimAction, claimFor, nextProof, proofWord, signRequest } from "./claim.ts";
 import { boxHold } from "./flows.ts";
 import { agentOf, type Do, doFor, find, isFinal, type Workspace, type WsState } from "./model.ts";
+import { framesDir, parseAct, readFrame } from "./screenvm.ts";
 import { ruleLines } from "./standing.ts";
 import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
@@ -107,7 +109,7 @@ export async function requestRun(c: BoxCtx): Promise<Outcome> {
   for (let i = 0; i < 2; i++) {
     const cp = await claimAndProof(c, agent, size);
     if ("why" in cp) return failed(c, cp.why, "denied");
-    r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp });
+    r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp, ...(c.opts.screen === true ? { screen: true } : {}) });
     if (r.ok || typeof c.opts.proof === "string" || (r.out as { error?: ErrorBody }).error?.code !== "stale-state") break;
   }
   if (!r) return failed(c, "The request wasn't sent.");
@@ -279,6 +281,23 @@ export async function connectRun(c: BoxCtx): Promise<Outcome> {
   if (!sent.ok) return sent.out;
   c.say(`${id} runs as ${w.user}. From the controller, taskbox workspace connect ${id} opens a shell there over Tailscale SSH.`);
   return { exit: EXIT.ok, result: { id, account: w.user, state: w.state } };
+}
+
+// screen: one act in the workspace's own VM, through the guard, with a proof by its claim key. A
+// shot's frame comes back as a JPEG in the result, which the controller saves as a file.
+export async function screenRun(c: BoxCtx): Promise<Outcome> {
+  const id = c.args[0]!;
+  const act = parseAct(c.args.slice(1));
+  if ("why" in act) return failed(c, act.why, "usage");
+  const proof = proofHere(c, "screen", id);
+  if (!proof) return failed(c, `${id} is bound to its agent's claim key, and none is kept here. Drive its screen from where the request was made.`, "denied");
+  const sent = await send(c, "workspace-screen", { name: id, agent: agentOf(id), proof, act });
+  if (!sent.ok) return sent.out;
+  c.say(sent.said);
+  if (act.do !== "shot") return { exit: EXIT.ok, result: { id, act: act.do } };
+  const f = readFrame(framesDir(dirname(c.own.workspaces)), sent.id, c.deps.rootUid ?? 0);
+  if (!f) return failed(c, `${id}'s frame couldn't be read on the box. Ask for another.`);
+  return { exit: EXIT.ok, result: { id, act: act.do, frame: { type: "jpeg", width: f.width, height: f.height, data: Buffer.from(f.jpeg).toString("base64") } } };
 }
 
 // rule list: the standing rules root's state holds.

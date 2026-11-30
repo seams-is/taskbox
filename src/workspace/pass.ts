@@ -224,7 +224,9 @@ export async function roomWhy(d: WsDeps, s: WsState, w: Workspace, budget: Budge
   const listed = loopVMs(loop);
   const vms = await vmsOf(d.sys, service);
   const jobs = jobsText(d, loop, now);
-  if (vms > listed.length) return jobs ?? "a VM the loop doesn't list is still running";
+  // The screen workspaces' VMs (screenvm.ts) are the loop's too, held in their workspaces' rooms.
+  const screens = raw && typeof raw === "object" && Number.isInteger((raw as { screenVms?: unknown }).screenVms) ? Math.max(0, Math.min(9, (raw as { screenVms: number }).screenVms)) : 0;
+  if (vms > listed.length + screens) return jobs ?? "a VM the loop doesn't list is still running";
   if (w.size === "whole" || budget.memoryMB === undefined) {
     if (vms > 0 || listed.length > 0) return jobs ?? "the last VM to stop";
     if (w.size === "whole" && raw !== undefined) {

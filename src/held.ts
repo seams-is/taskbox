@@ -3,7 +3,8 @@
 // - A Whole holds every slot from the top: with n slots and h held, slots n - h + 1 to n start no VM,
 //   and the scheduler sees n - h. So CI drains for it, and the watchers say why.
 // - A Light or Heavy holds its memory and CPUs out of the VM budget: the scheduler starts only what
-//   fits in the rest, and a waiting VM that no longer fits gives way.
+//   fits in the rest, and a waiting VM that no longer fits gives way. One with a screen holds a slot
+//   from the top too, for its VM.
 import { HOLDS, type Hold, type Size, type State } from "./workspace/model.ts";
 
 // What the loop needs to know of one workspace. Only one that holds room or waits reaches this view.
@@ -15,6 +16,7 @@ export interface WorkspaceView {
   ok: string; // that OK in words: "approved 14:02", "resumed Nov 19 14:02"
   hold: Hold | null; // what it holds of the budget, from starting
   force?: boolean; // rushed with --force: CI's running jobs in its way stop (workspace/flows.ts)
+  screen?: true; // approved with a screen: its VM takes one of the box's slots (workspace/screenvm.ts)
 }
 
 // What the loop knows of the workspaces now, from root's state (workspace/hold.ts).
@@ -64,9 +66,20 @@ export function holdReason(w: WorkspacesNow): { kind: HoldKind; text: string } |
   return { kind: "workspace", text: `CI paused for ${first.name} (Whole), ${first.ok}` };
 }
 
-// How many of the box's n slots are held now: n while a Whole holds room, else 0.
+// Why a held slot starts no VM: holdReason's, else the screen workspaces whose VMs need the slot.
+// Only a held slot asks, so CI's other slots and the box's word stay as they are.
+export function slotReason(w: WorkspacesNow): string {
+  const r = holdReason(w);
+  if (r) return r.text;
+  const names = w.views.filter((v) => v.screen === true && HOLDS.includes(v.state)).map((v) => v.name);
+  return `a slot is kept for the screen VM of ${names.join(", ") || "a workspace"}`;
+}
+
+// How many of the box's n slots are held now: n while a Whole holds room, else one for each
+// workspace with a screen that holds room, since its VM runs in a slot of CI's.
 export function held(state: readonly WorkspaceView[], n: number): number {
-  return state.some((w) => w.size === "whole" && HOLDS.includes(w.state)) ? n : 0;
+  if (state.some((w) => w.size === "whole" && HOLDS.includes(w.state))) return n;
+  return Math.min(n, state.filter((w) => w.screen === true && HOLDS.includes(w.state)).length);
 }
 
 // Whether a slot is one of the held ones. With none held, no slot is, whatever its number.

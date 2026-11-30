@@ -29,7 +29,8 @@ import { holdsLine } from "./sizes.ts";
 import { MAX_SAMPLES, plausible, SAMPLE_EVERY_MS, SAMPLE_LIMIT_MS, summarise, type UsageSample } from "./usage.ts";
 import { closedNow, recordStart, v2Seen } from "./pfstarts.ts";
 import { readLoop } from "./watch.ts";
-import { forcingView, heldOf, holdReason, isHeld, lessHeld, roomHeld, type WorkspacesNow } from "./held.ts";
+import { type KeeperDeps, KEEPER_MS, keeperStop, keeperTick, newKeeperRun } from "./workspace/screenvm.ts";
+import { forcingView, heldOf, holdReason, isHeld, lessHeld, roomHeld, slotReason, type WorkspacesNow } from "./held.ts";
 import { readKick } from "./loopwatch.ts";
 import { deployedRow, WORKFLOWS_CHECK_MS } from "./watchdog.ts";
 import type { Log } from "./log.ts";
@@ -781,7 +782,7 @@ function drainOrHold(d: LoopDeps): { key: string; text: string } | undefined {
   const g = gateOf(d);
   if (g.wait) return g.wait;
   // A held slot always has a reason: a Whole, or a state the loop can't trust.
-  if (slotHeld(d)) return { key: "workspace", text: holdReason(d.workspaces?.() ?? NONE)!.text };
+  if (slotHeld(d)) return { key: "workspace", text: slotReason(d.workspaces?.() ?? NONE) };
   return undefined;
 }
 
@@ -1743,6 +1744,11 @@ export async function runLoop(d: LoopDeps): Promise<number> {
       showHold(d, box);
     } catch {}
   });
+  // The screen workspaces' VMs (workspace/screenvm.ts), one per open workspace approved with a
+  // screen, in the slots held for them. Only with workspaces on.
+  const screens = newKeeperRun();
+  const keeper: KeeperDeps | undefined = d.workspaces ? screenKeeper(d, box, n) : undefined;
+  const keeperTimer = keeper ? d.sys.every(KEEPER_MS, () => void keeperTick(keeper, screens).catch((e: Error) => d.log.write(`screen VMs: ${String(e?.message ?? e).slice(0, 160)}`))) : () => {};
   const updated = () => commitNow() !== startCommit || (d.relabel?.() ?? false);
   // Linux runs jobs only after its Softnet proof passed for this image and this install.
   const proven = () => proofHolds(readProof(d.paths.projectState), forKind(d.cfg, "linux").image, installedCommit(d.paths.installed));
@@ -1852,10 +1858,52 @@ export async function runLoop(d: LoopDeps): Promise<number> {
     );
   } finally {
     selfCheck();
+    keeperTimer();
+    if (keeper) await keeperStop(keeper, screens).catch(() => undefined);
   }
   if (box.fatal !== undefined) throw box.fatal;
   for (const r of results) if (r.status === "fulfilled" && r.value === 0) return 0;
   return RESTART;
+}
+
+// The keeper's view of the loop: the macOS image, a job VM's rules, and the slots' own VMs.
+function screenKeeper(d: LoopDeps, box: Slots, n: number): KeeperDeps {
+  const mac = forKind(d.cfg, "macos");
+  return {
+    engine: engineOf(d),
+    image: mac.image,
+    defaults: { cpus: mac.vmCpus, memoryMB: mac.vmMemoryMB },
+    net: async () => netFor(d.cfg, (await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses),
+    views: () => d.workspaces?.() ?? NONE,
+    busy: () => [...box.held.values()].filter((o) => o.up).length,
+    slots: n,
+    now: () => d.sys.now(),
+    sleep: (ms) => d.sys.sleep(ms),
+    log: (l) => d.log.write(`screen VMs: ${l}`),
+    record: (count) => {
+      try {
+        writeLoopState(d.paths, { screenVms: count });
+      } catch {}
+    },
+    mono: () => monoNow(d.sys).catch(() => undefined),
+    // As whyWait's guard check: no start while the guard's rules went missing and Screen Sharing is on.
+    mayStart: async () => (!d.cfg.vmnetPfProven && closedNow(d.paths, d.checks.rootUid ?? 0, process.getuid?.() ?? 0, d.cfg, readGuard(d.paths, d.sys.now(), d.checks.rootUid ?? 0)) && (await screenSharingOn(d.sys)) ? "the guard's rules went missing when a VM started, so no VM starts while Screen Sharing is on" : undefined),
+    // As a job VM's start: the guard's read since it, recorded for the guard to judge; the guest
+    // closed and the box's tries at it dropped; Softnet as it must be.
+    checkUp: async (vm, startedAt, startedMono) => {
+      const g = vmStartGuard(readGuard(d.paths, d.sys.now(), d.checks.rootUid ?? 0), startedAt, d.box?.windows ?? [], startedMono);
+      try {
+        recordStart(d.paths, { at: startedAt, vm, sharing: await screenSharingOn(d.sys), ...(g.rulesWentMissing ? { lost: true as const } : {}) });
+      } catch (e) {
+        d.log.write(`could not record the VM's start for the guard: ${(e as Error).message}`);
+      }
+      if (g.rulesWentMissing && !d.cfg.vmnetPfProven && (await screenSharingOn(d.sys))) return "the guard's rules went missing at its start while Screen Sharing is on";
+      const sealed = await sealGuest(kindDeps(d, "macos"), vm);
+      if (sealed !== "blocked") return sealed.startsWith(SETUP_REFUSED) ? sealed : `the box could reach the VM (${sealed})`;
+      const why = await engineOf(d).runtimeProblem();
+      return why?.why;
+    },
+  };
 }
 
 // Why the box is held now, in the loop's state for status, watch, away and check (state.ts), on a

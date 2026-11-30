@@ -203,7 +203,7 @@ describe("workspace cards on the screen", () => {
 
   test("a card per live workspace, from its id, state and size; the agent's words cleaned and cut; ended ones left off", () => {
     const c = cardsOf("taskbox-1", { workspaces: [{ id: "nova-3", agent: "nova", state: "requested", size: "heavy", expires: "2026-11-27T15:00:00Z", why: "build \u001b[2J the thing" }, { id: "nova-2", state: "ended", size: "light" }, { id: "bad id", state: "ready", size: "light" }, { id: "nova-4", state: "approve-me", size: "light" }] });
-    expect(c).toEqual([{ box: "taskbox-1", id: "nova-3", agent: "nova", state: "requested", size: "heavy", expires: "2026-11-27T15:00:00Z", why: "build [2J the thing" }]);
+    expect(c).toEqual([{ box: "taskbox-1", id: "nova-3", agent: "nova", state: "requested", size: "heavy", expires: "2026-11-27T15:00:00Z", why: "build [2J the thing", screen: null }]);
   });
 
   test("down picks the card; a approves it signed, with the workspace as the subject; d denies it unsigned", async () => {
@@ -227,6 +227,6 @@ describe("workspace cards on the screen", () => {
     box.hook = async (line) => (line.startsWith("workspace list") ? ws([]) : nonce(line));
     await ownerScreen(d, { out: () => {}, draw: () => {}, keys: keys(["a", "x", "q"]) });
     expect(signed.map((s) => JSON.parse(s).action)).toEqual(["drain"]);
-    expect(CARD_KEYS).toEqual({ a: ["workspace", "approve"], d: ["workspace", "deny"], p: ["workspace", "pause"], r: ["workspace", "resume"], e: ["workspace", "end"] });
+    expect(CARD_KEYS).toEqual({ a: ["workspace", "approve"], s: ["workspace", "approve"], d: ["workspace", "deny"], p: ["workspace", "pause"], r: ["workspace", "resume"], e: ["workspace", "end"] });
   }, CEILING);
 });

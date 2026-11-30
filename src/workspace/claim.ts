@@ -27,8 +27,8 @@ export interface Proof {
 }
 
 // What a proof is for: an unused progress proof can't stand in for end or connect.
-export type ClaimAction = "progress" | "end" | "connect";
-export const CLAIM_ACTIONS: readonly ClaimAction[] = ["progress", "end", "connect"];
+export type ClaimAction = "progress" | "end" | "connect" | "screen";
+export const CLAIM_ACTIONS: readonly ClaimAction[] = ["progress", "end", "connect", "screen"];
 // The text a proof signs. The namespace line keeps it from being any other message, and the action
 // from being a proof for another step.
 export const claimText = (action: ClaimAction, workspace: string, n: number, at: number) => `taskbox-claim v2\n${action}\n${workspace}\n${n}\n${at}\n`;

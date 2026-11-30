@@ -6,11 +6,12 @@ import { EXIT } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
 import { CLAIM, FINGERPRINT, PROOF, REQUEST_PROOF } from "../workspace/claim.ts";
 import { AGENT, cleanWords, isSize, isState, NAME, PERSON } from "../workspace/model.ts";
+import { parseAct } from "../workspace/screenvm.ts";
 import { parseWindow, RULE_ID } from "../workspace/standing.ts";
 
 const ID = (v: string) => NAME.test(v);
 const words = (v: string) => cleanWords(v) === v.replace(/\s+/g, " ").trim() && cleanWords(v) !== undefined;
-const run = (name: "requestRun" | "listRun" | "statusRun" | "waitRun" | "progressRun" | "endRun" | "denyRun" | "connectRun" | "ruleListRun") => async (c: BoxCtx) => (await import("../workspace/cmd.ts"))[name](c);
+const run = (name: "requestRun" | "listRun" | "statusRun" | "waitRun" | "progressRun" | "endRun" | "denyRun" | "connectRun" | "ruleListRun" | "screenRun") => async (c: BoxCtx) => (await import("../workspace/cmd.ts"))[name](c);
 
 // The owner's steps run only signed: at the box there is nobody to sign for.
 const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
@@ -22,7 +23,7 @@ const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
 export const commands: CommandSpec[] = [
   {
     path: ["workspace", "request"],
-    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why. The owner's own Whole, signed: --size whole --why, no --as.",
+    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why; --screen asks for a VM with a screen. The owner's own Whole, signed: --size whole --why, no --as.",
     who: ["agent", "owner"],
     flags: ["json", "signed"],
     // An agent's runs unsigned; the owner's own Whole only signed (handlers/workspace.ts ownRequest).
@@ -37,10 +38,14 @@ export const commands: CommandSpec[] = [
       { name: "--proof", value: "PROOF", check: (v) => REQUEST_PROOF.test(v) },
       // The owner's own Whole: the person account it runs in, when the box has more than one.
       { name: "--user", value: "ACCOUNT", check: (v) => PERSON.test(v) },
+      // A screen: a macOS VM of the workspace's own, which only an approver's signed approve gives.
+      { name: "--screen" },
     ],
     check: (p) =>
       p.opts.why === undefined
         ? "workspace request needs --why TEXT"
+        : p.opts.as === undefined && p.opts.screen !== undefined
+          ? "--screen is for an agent's request, with --as"
         : p.opts.as === undefined
           ? p.opts.size !== "whole" || p.opts.claim !== undefined || p.opts.proof !== undefined
             ? "workspace request needs --as AGENT; the owner's own request, signed, is --size whole with no --as"
@@ -93,6 +98,22 @@ export const commands: CommandSpec[] = [
     run: run("connectRun"),
   },
   {
+    path: ["workspace", "screen"],
+    summary: "Drives the workspace's screen, a VM of its own an approver gave it: shot saves a frame; move, click, rclick and dclick X Y; type TEXT; key COMBO; scroll up or down.",
+    // From the agent account, with the claim key's proof, while the workspace is ready or saving.
+    who: ["agent"],
+    flags: ["json"],
+    args: { name: "ID ACTION [ARG...]", min: 2, max: 4 },
+    options: [{ name: "--proof", value: "PROOF", check: (v) => PROOF.test(v) }],
+    check: (p) => {
+      if (!ID(p.args[0] ?? "")) return "the first word is the workspace's id, such as nova-3";
+      const a = parseAct(p.args.slice(1));
+      return "why" in a ? a.why : undefined;
+    },
+    shell: true,
+    run: run("screenRun"),
+  },
+  {
     path: ["workspace", "progress"],
     summary: "The agent's words on its work; the answer says carry on, save or stop.",
     // From the agent account, with the claim key's proof. A pool account has no spool in v3.0.0: its
@@ -125,11 +146,12 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "approve"],
-    summary: "Approves a request, at the size asked or a smaller one. Signed from the controller.",
+    summary: "Approves a request, at the size asked or a smaller one, and with --screen the screen it asked for. Signed from the controller.",
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--size", value: "SIZE", check: isSize }],
+    // --screen: the screen the request asked for, a VM of its own. Left out, it gets none.
+    options: [{ name: "--size", value: "SIZE", check: isSize }, { name: "--screen" }],
     shell: true,
     run: signedOnly("approve"),
   },

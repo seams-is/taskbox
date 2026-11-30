@@ -43,7 +43,9 @@ export const LOSSES_KEPT = 200;
 export const SEEN_KEPT = 100;
 export const CONFIRM_ID = "screen-sharing";
 export const CONFIRM = "taskbox confirm";
-const VM = /^job-j_[0-9abcdefghjkmnpqrstvwxyz]{8}$/;
+// A job VM, or a screen workspace's VM (workspace/screenvm.ts): the loop starts both, under the same rules.
+const VM_PART = "job-j_[0-9abcdefghjkmnpqrstvwxyz]{8}|ws-[a-z][a-z0-9]{0,15}-[1-9][0-9]{0,8}";
+const VM = new RegExp(`^(?:${VM_PART})$`);
 
 type RootPaths = Pick<Paths, "installId" | "guardState" | "installed">;
 type LoopPaths = Pick<Paths, "loopState">;
@@ -325,7 +327,7 @@ export function judge(r: PfRecord, starts: readonly VmStart[], g: GuardRecord | 
 export function runningVms(ps: string, serviceUid: number, tart: string, exeOf: (pid: number) => string | undefined, vmThere: (vm: string) => boolean = () => true): string[] {
   const out = new Set<string>();
   for (const l of ps.split("\n")) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\S+) run (job-j_[0-9abcdefghjkmnpqrstvwxyz]{8})(?: |$)/.exec(l);
+    const m = new RegExp(`^\\s*(\\d+)\\s+(\\d+)\\s+(\\S+) run (${VM_PART})(?: |$)`).exec(l);
     if (!m || Number(m[2]) !== serviceUid) continue;
     const vm = m[4]!;
     if (exeOf(Number(m[1])) === tart && vmThere(vm)) out.add(vm);

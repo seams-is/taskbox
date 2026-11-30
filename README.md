@@ -46,6 +46,8 @@ As your admin user:
 - `taskbox connect github` makes the box's two GitHub Apps true. `taskbox connect status` shows them. `taskbox disconnect github` takes the job source off.
 - `taskbox remove` takes taskbox off the box.
 
-Type `taskbox help` for all commands, and a command with `--help` for its flags. Agents log in as the agent account. Its shell runs the read commands and the workspace requests (`workspace request`, `wait`, `progress`) only.
+Type `taskbox help` for all commands, and a command with `--help` for its flags. Agents log in as the agent account. Its shell runs the read commands and the workspace requests (`workspace request`, `wait`, `progress`, `screen`) only.
+
+An agent's `workspace request --screen` asks for a macOS VM of the workspace's own, with a screen. Only `workspace approve ID --screen`, signed with Touch ID, gives it (on the screen's card, `s`); a standing rule never does. While the workspace is ready, the agent drives it from the controller: `taskbox workspace screen ID shot` saves a frame under `~/.taskbox/screens`, then `click X Y`, `type TEXT`, `key cmd+s` or `scroll down`. The VM goes when the workspace pauses or ends, so work leaves it through git.
 
 On the controller, agents run as their own user, `taskbox-agents`, with a projects folder that is theirs alone. Their work reaches you as PRs; work in your own clones.

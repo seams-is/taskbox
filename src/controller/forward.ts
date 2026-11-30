@@ -23,6 +23,7 @@ import { boxCall, remoteLine, sendable } from "./ssh.ts";
 import { dirname } from "node:path";
 import { CLAIM_ACTIONS, CLAIMS_SUBJECT, claimFor, claimKept, fingerprint, nextProof, proofWord, signRequest } from "../workspace/claim.ts";
 import { controllerStatus as statusFile, save } from "./statusline.ts";
+import { saveFrame, screenWords } from "./screenframe.ts";
 
 export const ANSWER_MS = 90_000;
 // A signed line waits as long as the box's asker waits for the guard (core/asker.ts POLLS), and more.
@@ -126,7 +127,7 @@ export function readLine(d: Deps, argv: readonly string[], specs: readonly Comma
   if (p.help) return { shown: { lines: [spec.summary, usage(spec), "On the controller it takes --box NAME too."], json: [], exit: EXIT.ok } };
   // The controller draws a watched view again itself, so -w never reaches the box, and --json is added
   // in the version agreed. The agent's own verbs go word for word.
-  const words = spec.raw ? cut.rest : cut.rest.filter((w) => w !== "--json" && w !== "-w" && w !== "--watch");
+  const words = screenWords(spec, p.args, spec.raw ? cut.rest : cut.rest.filter((w) => w !== "--json" && w !== "-w" && w !== "--watch"));
   const atBox = (line: string): Asked => ({ shown: refusal(d, json, spec.path.join("."), EXIT.failed, [line], { code: "refused-over-ssh", message: line, fix: null, who: "at-the-box" }) });
   if (!spec.shell || (spec.internal && spec.path[0] !== "hello")) return atBox(`${name} runs at the box: the box's agent account doesn't run it.`);
   if (cut.sel === "all" && !reads(spec)) {
@@ -378,6 +379,10 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
   if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: "Update taskbox on this controller and on the box. If they match, agents look." }, exit: EXIT.failed };
   // The owner's own Whole: Screen Sharing over Tailscale, to the account the box names.
   const last = e.envelopes.at(-1)!;
+  // A screen's frame: saved here as a file, and its path said in place of the data.
+  const frame = saveFrame(a.spec, claimHome(d), name, a.parsed.args[0] ?? "", last);
+  if (frame && "why" in frame) return { box: c.box, stop: { stop: frame.why, next: "Ask for another frame." }, exit: EXIT.failed };
+  if (frame) last.lines = [...last.lines, `Saved the frame at ${frame.path}, ${frame.width} by ${frame.height}. Its pixels are the points move and click take.`];
   const r0 = last.result as Record<string, unknown> | undefined;
   if (a.spec.path.join(" ") === "workspace connect" && a.parsed.opts.screen === true && last.exit === 0 && r0?.screen === true && typeof r0.user === "string" && /^[a-z_][a-z0-9_.-]{0,31}$/.test(r0.user) && /^[0-9a-f.:]{3,45}$/i.test(c.target.address)) {
     await d.run(["/usr/bin/open", `vnc://${r0.user}@${c.target.address.includes(":") ? `[${c.target.address}]` : c.target.address}`], { limitMs: 10_000, maxBytes: 4096 }).catch(() => undefined);

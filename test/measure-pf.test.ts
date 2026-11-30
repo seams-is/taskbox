@@ -89,6 +89,8 @@ describe("the guard sees the VMs itself", () => {
     expect(runningVms(exec, 501, TART, (pid) => exe[pid])).toEqual([]);
     // A VM with no folder in Tart's home isn't one Tart runs.
     expect(runningVms(`11 501 ${TART} run ${vmN(1)} --no-graphics`, 501, TART, (pid) => exe[pid], () => false)).toEqual([]);
+    // A screen workspace's VM counts as a job VM does; a name of another shape doesn't.
+    expect(runningVms([`11 501 ${TART} run ws-nova-1 --no-graphics`, `12 501 ${TART} run ws-../x`].join("\n"), 501, TART, (pid) => exe[pid])).toEqual(["ws-nova-1"]);
   });
   test("forged entries in the service's file never count: a VM the guard didn't see, or saw at another time", async () => {
     const b = box();

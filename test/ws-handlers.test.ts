@@ -80,7 +80,7 @@ describe("the handlers", () => {
   test("fit the dispatcher's registry: five unsigned kinds and the owner's signed actions", () => {
     const h = handlersFor({ state: "/x", rootUid: 0 });
     expect(handlersProblem(h)).toBeUndefined();
-    expect(h.unsigned.map((u) => u.kind)).toEqual(["workspace-request", "workspace-progress", "workspace-end", "workspace-deny", "workspace-connect"]);
+    expect(h.unsigned.map((u) => u.kind)).toEqual(["workspace-request", "workspace-progress", "workspace-end", "workspace-deny", "workspace-connect", "workspace-screen"]);
     expect(h.signed.map((s) => s.action)).toEqual(["workspace.approve", "workspace.pause", "workspace.resume", "workspace.end", "workspace.jump", "workspace.rush", "workspace.request", "workspace.clear", "workspace.rule.add", "workspace.rule.delete"]);
   });
 });
