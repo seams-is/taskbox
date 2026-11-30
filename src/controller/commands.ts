@@ -16,7 +16,7 @@ export function stopScreen(d: Deps, s: Stop, names: string[] | string | null = p
   return { lines: [header(names, d.version), s.stop, ...footer("Not reached.", "Nothing changed.", s.next)], code: 1 };
 }
 
-// Each box's status, or why it wasn't reached, as the status line keeps it.
+// Each box's status, or why it wasn't reached, as box show keeps it.
 export interface BoxStatus {
   box: Paired;
   status?: Status;

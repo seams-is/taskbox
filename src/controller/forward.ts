@@ -25,7 +25,7 @@ import { keySigner } from "./signer.ts";
 import { boxCall, remoteLine, sendable } from "./ssh.ts";
 import { dirname } from "node:path";
 import { CLAIM_ACTIONS, CLAIMS_SUBJECT, claimFor, nextProof, proofWord, signRequest } from "../workspace/claim.ts";
-import { controllerStatus as statusFile, save } from "./statusline.ts";
+import { controllerStatus as statusFile, save } from "./saved.ts";
 
 export const ANSWER_MS = 90_000;
 // A signed line waits as long as the box's asker waits for the guard (core/asker.ts POLLS), and more.
@@ -400,7 +400,7 @@ export function show(d: Deps, a: Ask, list: One[]): Shown {
   return { lines: many ? lines.slice(0, -1) : lines, json, exit };
 }
 
-// What each status read said, for the status line.
+// What each status read said, for box show.
 function keep(d: Deps, list: One[]): void {
   const each: BoxStatus[] = list.map((o) => {
     const e = o.envelopes?.at(-1);

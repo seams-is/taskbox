@@ -33,10 +33,6 @@ export function renamed(argv: readonly string[], service = "the service account"
       return to("clean", "prune");
     case "undo":
       return to("undo", "rollback");
-    case "watchdog":
-      return to("watchdog", "template show box-check");
-    case "canary":
-      return to("canary", "template show test-job");
     case "stop":
       return has("--drain") ? to("stop --drain", "drain") : undefined;
     case "hold":

@@ -1,6 +1,6 @@
-// The away settings, each with a default: how the box behaves while the owner is away, and what
-// the hourly box check and the hold lease (hold.ts) go by. publicAddress names sources taskbox
-// knows, never URLs. restartPlan has no default: it is the owner's written choice.
+// The away settings, each with a default: how the box behaves while the owner is away.
+// publicAddress names sources taskbox knows, never URLs. restartPlan has no default: it is the
+// owner's written choice.
 import type { Config } from "./core.ts";
 
 export const PUBLIC_ADDRESS_SOURCES = ["cloudflare-trace", "ipify"] as const;
@@ -19,54 +19,24 @@ export interface AwaySettings {
   publicAddress: PublicAddressSource[];
   restartPlan?: RestartPlan;
   kvm?: KvmSettings;
-  // The hourly box check and the test job (taskbox template show box-check, test-job): how often
-  // each runs. 0 runs the hourly box check by hand only.
-  watchdogIntervalMinutes: number;
-  canaryIntervalMinutes: number;
-  // How long a job for the box may wait, with no hold current, before the hourly box check fails.
-  // Unset: update.drainMinutes plus 30, kept shorter than the test job's interval (waitingFor).
-  // watchdogWaitMinutes is its name before v3.
-  waitingAlarmMinutes?: number;
-  watchdogWaitMinutes?: number;
-  holdLeaseHours: number; // how far ahead a hold lease runs; a lease further ahead counts as none
-  holdAlarmHours: number; // a hold standing this long since it began fails the hourly box check
-  requestAlertMinutes: number; // a workspace request waiting this long fails the hourly box check
   sourceFailures: number; // the job source's failed reads in a row before status and check say so
 }
-export const MAX_LEASE_HOURS = 12;
-export const DEFAULT_AWAY: AwaySettings = { githubFailures: 3, heartbeatGraceMinutes: 5, proofRetryMinutes: 15, publicAddress: ["cloudflare-trace", "ipify"], watchdogIntervalMinutes: 60, canaryIntervalMinutes: 60, holdLeaseHours: MAX_LEASE_HOURS, holdAlarmHours: 24, requestAlertMinutes: 60, sourceFailures: 3 };
-type AwayNumber = "githubFailures" | "sourceFailures" | "heartbeatGraceMinutes" | "proofRetryMinutes" | "waitingAlarmMinutes" | "watchdogWaitMinutes" | "holdLeaseHours" | "holdAlarmHours" | "requestAlertMinutes";
+export const DEFAULT_AWAY: AwaySettings = { githubFailures: 3, heartbeatGraceMinutes: 5, proofRetryMinutes: 15, publicAddress: ["cloudflare-trace", "ipify"], sourceFailures: 3 };
+type AwayNumber = "githubFailures" | "sourceFailures" | "heartbeatGraceMinutes" | "proofRetryMinutes";
+// Keys of the hourly box check and the hold lease, which taskbox no longer has. A file that still
+// holds one loads, and the key is passed over with no warning.
+const RETIRED_AWAY = ["watchdogIntervalMinutes", "canaryIntervalMinutes", "waitingAlarmMinutes", "watchdogWaitMinutes", "holdLeaseHours", "holdAlarmHours", "requestAlertMinutes"];
 const AWAY_BOUNDS: Record<AwayNumber, [number, number]> = {
   githubFailures: [1, 20],
   sourceFailures: [1, 20],
   heartbeatGraceMinutes: [1, 60],
   proofRetryMinutes: [5, 240],
-  waitingAlarmMinutes: [10, 720],
-  watchdogWaitMinutes: [10, 720],
-  holdLeaseHours: [1, MAX_LEASE_HOURS],
-  holdAlarmHours: [1, 168],
-  requestAlertMinutes: [10, 720],
 };
-// Intervals a cron line can say exactly: a divisor of an hour, or whole hours that divide a day.
-export const CRON_INTERVALS = [15, 20, 30, 60, 120, 180, 240, 360, 480, 720, 1440] as const;
-// A drain's length when update has none yet: a nightly update's drain shouldn't alarm.
-const DRAIN_MINUTES = 30;
 const KVM_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KVM_TAG = /^tag:[a-z0-9][a-z0-9-]{0,62}$/;
 
 export function awayOf(cfg: Config | undefined): AwaySettings {
   return { ...DEFAULT_AWAY, ...((cfg?.base ?? cfg)?.away ?? {}) };
-}
-
-// The wait before the hourly box check fails for jobs waiting with no hold current: set, or a
-// nightly update's drain plus 30, and shorter than the test job's interval, so a quiet day's test
-// job waits long enough to be seen.
-export function waitingFor(cfg: Config | undefined): number {
-  const a = awayOf(cfg);
-  const set = a.waitingAlarmMinutes ?? a.watchdogWaitMinutes;
-  if (set !== undefined) return set;
-  const drain = ((cfg?.base ?? cfg) as { update?: { drainMinutes?: unknown } } | undefined)?.update?.drainMinutes;
-  return Math.max(10, Math.min((Number.isSafeInteger(drain) && (drain as number) > 0 ? (drain as number) : DRAIN_MINUTES) + 30, a.canaryIntervalMinutes - 10));
 }
 
 export function checkAway(c: Config, warn: (line: string) => void = () => {}): void {
@@ -88,9 +58,8 @@ export function checkAway(c: Config, warn: (line: string) => void = () => {}): v
       if (keys !== "tag,tailnetName" || typeof o!.tailnetName !== "string" || !KVM_NAME.test(o!.tailnetName) || typeof o!.tag !== "string" || !KVM_TAG.test(o!.tag)) throw new Error('taskbox.json: away.kvm is { "tailnetName": the KVM\'s name in the tailnet, "tag": "tag:..." }');
       continue;
     }
-    if (k === "watchdogIntervalMinutes" || k === "canaryIntervalMinutes") {
-      const allowed: number[] = [...(k === "watchdogIntervalMinutes" ? [0] : []), ...CRON_INTERVALS];
-      if (!allowed.includes(v as number)) throw new Error(`taskbox.json: away.${k} is one of ${allowed.join(", ")}`);
+    if (RETIRED_AWAY.includes(k)) {
+      delete a[k];
       continue;
     }
     const b = AWAY_BOUNDS[k as AwayNumber];
@@ -101,9 +70,4 @@ export function checkAway(c: Config, warn: (line: string) => void = () => {}): v
     }
     if (!Number.isInteger(v) || (v as number) < b[0] || (v as number) > b[1]) throw new Error(`taskbox.json: away.${k} is ${b[0]} to ${b[1]}`);
   }
-  if ("waitingAlarmMinutes" in a && "watchdogWaitMinutes" in a) throw new Error("taskbox.json: away.watchdogWaitMinutes is the old name of away.waitingAlarmMinutes: keep one");
-  // A wait set by hand must be shorter than the test job's interval, so a quiet day's test job waits
-  // long enough to be seen. A wait left to its default is kept so.
-  const set = (a.waitingAlarmMinutes ?? a.watchdogWaitMinutes) as number | undefined;
-  if (set !== undefined && set >= awayOf(c).canaryIntervalMinutes) throw new Error("taskbox.json: away.waitingAlarmMinutes must be shorter than away.canaryIntervalMinutes");
 }

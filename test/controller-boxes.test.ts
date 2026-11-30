@@ -93,6 +93,17 @@ describe("status over every paired box", () => {
   }, CEILING);
 });
 
+describe("a pairing from an older release", () => {
+  test("one with the load test's repo and the hold lease's jobs repo still reads; those are passed over", () => {
+    const { d } = two();
+    writeConfig(d.home, controllerConfig([{ ...pairing(), jobsRepo: "example-org/jobs", loadRepo: "example-org/load" } as never]));
+    const c = readConfig(d.home);
+    expect(c).toMatchObject({ ok: true, config: { boxes: [{ node: NODE }] } });
+    expect(c.ok && Object.keys(c.config.boxes[0]!)).not.toContain("jobsRepo");
+    expect(c.ok && Object.keys(c.config.boxes[0]!)).not.toContain("loadRepo");
+  });
+});
+
 describe("--box picks one, or box use", () => {
   test("a command needs --box when more than one is paired and no default is set", async () => {
     const { w, d } = two();

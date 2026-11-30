@@ -38,7 +38,6 @@ import * as source from "./source.ts";
 import * as start from "./start.ts";
 import * as status from "./status.ts";
 import * as stop from "./stop.ts";
-import * as template from "./template.ts";
 import * as tool from "./tool.ts";
 import * as unlock from "./unlock.ts";
 import * as update from "./update.ts";
@@ -76,7 +75,6 @@ export const commandFiles: readonly CommandFile[] = [
   { file: "start.ts", module: start },
   { file: "status.ts", module: status },
   { file: "stop.ts", module: stop },
-  { file: "template.ts", module: template },
   { file: "tool.ts", module: tool },
   { file: "unlock.ts", module: unlock },
   { file: "update.ts", module: update },

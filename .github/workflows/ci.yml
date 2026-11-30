@@ -149,15 +149,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The settings the template verbs read: the example. The runner is thrown away after.
-          sudo mkdir -p /opt/taskbox/app
-          sudo cp taskbox.example.json /opt/taskbox/app/taskbox.json
           # An empty home, so the controller has no settings and reads no network.
           mkdir "$RUNNER_TEMP/home"
           # Each line: the entry, then its words. Every one is read only, with stdin empty.
           lines=(
             "cli --help" "cli help" "cli --version" "cli status --version" "cli policy show --help"
-            "cli template show --help" "cli template show box-check" "cli template show test-job" "cli no-such-command"
+            "cli no-such-command"
             "shell -c no-such-command" "shell -c remove"
             "gate one two three"
             "workspace/probe" "workspace/probe tcp not-a-host 1 x"
@@ -172,7 +169,7 @@ jobs:
             # shellcheck disable=SC2086
             say "$RUNNER_TEMP/want/$(named "$l")" bun --no-install --no-env-file --cwd=/ "--config=$PWD/bunfig.run.toml" "$PWD/src/$e.ts" $words
           done
-          mv src src.away && mv templates templates.away && mv signers signers.away && mv launchd launchd.away && mv versions.json versions.json.away
+          mv src src.away && mv signers signers.away && mv launchd launchd.away && mv versions.json versions.json.away
           for l in "${lines[@]}"; do
             read -r e words <<< "$l"
             # shellcheck disable=SC2086
@@ -181,14 +178,6 @@ jobs:
             cat "$RUNNER_TEMP/got/$(named "$l")"
             echo "::endgroup::"
             diff -u "$RUNNER_TEMP/want/$(named "$l")" "$RUNNER_TEMP/got/$(named "$l")"
-          done
-          # Each workflow came from the template the engine carries, filled in.
-          for t in box-check test-job; do
-            f="$RUNNER_TEMP/got/$(named "cli template show $t")"
-            if ! grep -q "^exit 0$" "$f" || ! grep -q "^name: " "$f" || grep -q "__[A-Z]*__" "$f"; then
-              echo "::error::taskbox template show $t isn't filled in from the template the engine carries."
-              exit 1
-            fi
           done
       - name: Compiled, rollback-watch has no install folder and refuses
         shell: bash

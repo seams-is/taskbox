@@ -7,7 +7,7 @@ import { LABEL_PREFIX, LABEL_PREFIX_SHAPE, PROJECT_NAME } from "./settings/core.
 import { readInForce, settingsFilesForApp } from "./settings/inforce.ts";
 import { hopSettings } from "./migrate/v2settings.ts";
 
-export { type AwaySettings, awayOf, checkAway, CRON_INTERVALS, DEFAULT_AWAY, PUBLIC_ADDRESS_SOURCES, type PublicAddressSource, RESTART_PLANS, type RestartPlan } from "./settings/away.ts";
+export { type AwaySettings, awayOf, checkAway, DEFAULT_AWAY, PUBLIC_ADDRESS_SOURCES, type PublicAddressSource, RESTART_PLANS, type RestartPlan } from "./settings/away.ts";
 export { DEFAULT_WORKSPACES, type WorkspaceSettings, workspacesOf } from "./settings/workspaces.ts";
 export { assetUrl, checkConfig, type Config, LABEL_PREFIX, PROJECT_NAME, releaseRepoOf } from "./settings/core.ts";
 export { allLabelsFor, ANY_LABEL, type Budget, budgetOf, bySize, capOf, DEFAULT_QUIET_TURN_MINUTES, DEFAULT_SIZE, DEFAULT_TURN_IDLE_MINUTES, forKind, forSize, keepsOf, type Kind, kindCapOf, KIND_WORD, kindOfLabel, type KindSettings, kindsOf, labelsFor, MACOS_MAX, MAX_SLOTS, mergeLabels, pathsForKind, RUNNER_DEFAULT_LABELS, runnerDefaults, type Size, sizeOf, sizesOf, sizeWord, smallestSize, vmsAtMostOf, warmSizeOf } from "./settings/kinds.ts";

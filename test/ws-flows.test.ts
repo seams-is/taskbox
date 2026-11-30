@@ -1,8 +1,8 @@
 // The workspace flows on the pure model (workspace/flows.ts): downsize to Light and its time-out,
 // pause now, the stop at once for memory and its resume,
-// accounts bound to claim keys, more pool accounts, and what the box reports for the hold lease.
+// accounts bound to claim keys, and more pool accounts.
 import { describe, expect, test } from "bun:test";
-import { boxHold, downsize, downsized, flowsTick, freeze, pauseNow, thaw } from "../src/workspace/flows.ts";
+import { downsize, downsized, flowsTick, freeze, pauseNow, thaw } from "../src/workspace/flows.ts";
 import { approve, assign, doFor, emptyState, end, find, held, onBoot, queued, ready, request, start, stateLine, tick, type WsState } from "../src/workspace/model.ts";
 import { parseState, stateText } from "../src/workspace/store.ts";
 import { approved, asked, BOOT1, BOOT2, MIN, ok, OWNER, POOL, readyIn, readyState, RULES, started, T } from "./ws-helpers.ts";
@@ -30,7 +30,6 @@ describe("downsize: pause --to light", () => {
     const s = ok(downsize(readyState("whole"), { name: "nova-1" }, RULES, T));
     const d = ok(downsized(s, { name: "nova-1", agent: "nova" }, RULES, T + MIN));
     expect(held(d).whole).toBe(false);
-    expect(boxHold(d).hold).toBeUndefined();
   });
   test("with no --downsized in saveMinutes it is held to Light anyway, never paused for it", () => {
     const s = ok(downsize(readyState("heavy"), { name: "nova-1" }, RULES, T));
@@ -139,18 +138,6 @@ describe("more pool accounts", () => {
     const a = assign(s, POOL, T + 4 * MIN);
     expect(find(a.state, "vega-3")).toMatchObject({ user: "taskbox-ws1", clear: true });
     expect(a.steps[0]!.text).toContain("clears nova's files in taskbox-ws1");
-  });
-});
-
-describe("the hold lease's view", () => {
-  test("a Whole holding room is reported from its approval; a waiting request is said", () => {
-    expect(boxHold(undefined)).toEqual({ requestWaiting: false });
-    const s = readyState("whole");
-    expect(boxHold(s)).toEqual({ hold: { since: T, why: "workspace nova-1 (Whole)" }, requestWaiting: false });
-    expect(boxHold(asked(s, "orion", "light")).requestWaiting).toBe(true);
-    expect(boxHold(readyState("light")).hold).toBeUndefined();
-    // A Whole approved but not started holds nothing yet.
-    expect(boxHold(approved(asked(emptyState()), "nova-1", "whole")).hold).toBeUndefined();
   });
 });
 

@@ -430,7 +430,7 @@ async function connectOnce(d: FlowDeps, o: ConnectOpts): Promise<number> {
   if (!changed) return (d.say("Both Apps pass. Nothing changed."), 0);
   if (!(await keep(d, ready, w))) return 1;
   d.say(`Connected: ${ready.map((r) => `${ROLE_NAME[r.role]} ${r.slug}`).join(" and ")}. The loop takes them once no job runs. taskbox check shows them.`);
-  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR), and its templates (taskbox template apply).`);
+  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR).`);
   return 0;
 }
 

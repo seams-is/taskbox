@@ -19,7 +19,7 @@ import { proveActionsKey } from "./keys.ts";
 import { BOX_FIX } from "./boxsettings.ts";
 import { Log } from "./log.ts";
 import { GitHub, type GroupRunner } from "./github.ts";
-import { boxLabels } from "./watchdog.ts";
+import { boxLabels } from "./settings/kinds.ts";
 import { readActionsKey } from "./queue.ts";
 import { readGuard, SCREEN_SHARING_PORT, tunOf } from "./guard.ts";
 import { commandLinkFix, commandLinkProblem, linkTarget } from "./layout.ts";

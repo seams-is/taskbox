@@ -260,7 +260,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       const w = watchPaths(d.p);
       return ["guard", ...(existsSync(w.brokerPlist) ? (["keeper"] as const) : []), "loop"] as BeatName[];
     },
-    // A test job is expected when the jobs repo ran one in the last 7 days (template show test-job).
+    // A test job is expected when the jobs repo ran one in the last 7 days.
     testJob: () => {
       const jobs = jobsNow(d);
       return jobs.some((j) => isTestJob(j) && j.endedAt > d.sys.now() - 7 * 86_400_000);

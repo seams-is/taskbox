@@ -112,6 +112,8 @@ export const bySize = (a: Pick<Size, "vmMemoryMB" | "vmCpus">, b: Pick<Size, "vm
 export function allLabelsFor(cfg: Config, kind: Kind): string[] {
   return [...new Set(sizesOf(cfg, kind).flatMap((s) => s.labels))];
 }
+// Every label the box's VMs may register, every kind's and every size's, sorted.
+export const boxLabels = (cfg: Config): string[] => [...new Set(kindsOf(cfg).flatMap((k) => allLabelsFor(cfg, k)))].sort();
 // The settings as one size of one kind sees them: that size's CPUs and memory.
 export function forSize(cfg: Config, kind: Kind, name?: string): Config {
   const s = sizeOf(cfg, kind, name);

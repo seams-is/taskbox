@@ -41,7 +41,6 @@ As the service account:
 - `taskbox tool list` shows the pinned tools and the base VM each kind's jobs clone, with the tools baked in. `taskbox image list` shows the images.
 - `taskbox logs` shows the last day.
 - `taskbox pause` takes no new jobs; `taskbox drain` also waits for running ones; `taskbox resume` undoes both. `taskbox stop` drains, then stops the loop, and `taskbox start` starts it.
-- `taskbox template show test-job` prints a working job for your repo.
 - `taskbox policy show` prints the Tailscale policy entries.
 
 As your admin user:

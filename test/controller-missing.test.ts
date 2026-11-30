@@ -1,5 +1,5 @@
-// The controller's template apply, self trials, workspace connect --screen and box install, through
-// dispatch against a v3 stand-in box.
+// The controller's self trials, workspace connect --screen and box install, through dispatch
+// against a v3 stand-in box.
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +7,6 @@ import { HOST, lanOptions } from "../src/controller/boxinstall.ts";
 import { writeConfig } from "../src/controller/home.ts";
 import { screenUrl } from "../src/controller/screenshare.ts";
 import { TRIALS, trialResults } from "../src/controller/trials.ts";
-import type { Gh } from "../src/hold.ts";
 import { ADDRESS, CEILING, controllerConfig, deps, INSTALL_ID, pairing, runLine, StandIn, type TestDeps, World } from "./controller-fake.ts";
 
 function v3(answers: string[] = []): { w: World; d: TestDeps; box: StandIn } {
@@ -18,56 +17,6 @@ function v3(answers: string[] = []): { w: World; d: TestDeps; box: StandIn } {
   writeConfig(d.home, controllerConfig([pairing()]));
   return { w, d, box };
 }
-
-// GitHub for one jobs repo with no copies yet: template apply opens its pull request.
-function jobsGh() {
-  const calls: string[][] = [];
-  const gh: Gh = async (args) => {
-    calls.push(args);
-    const a = args.filter((x) => x !== "api" && x !== "--input" && x !== "-");
-    const method = a[0] === "--method" ? a[1] : "GET";
-    const path = a[0] === "--method" ? a[2]! : a[0]!;
-    const out = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: "" });
-    if (method === "GET" && path === "repos/example-org/app") return out({ default_branch: "main" });
-    if (method === "GET" && path.includes("/contents/")) return { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
-    if (method === "GET" && path.includes("/pulls?")) return out([]);
-    if (method === "GET" && path.includes("/git/ref/heads/main")) return out({ object: { sha: "a".repeat(40) } });
-    if (method === "POST" && path.endsWith("/pulls")) return out({ html_url: "https://github.com/example-org/app/pull/9" });
-    return out({});
-  };
-  return { gh, calls };
-}
-
-describe("taskbox template apply", () => {
-  test("reads the box's values and jobs repo, and opens one pull request through the owner's gh", async () => {
-    const { d, box } = v3();
-    const f = jobsGh();
-    Object.assign(d, { gh: f.gh });
-    const r = await runLine(d, ["template", "apply"]);
-    expect(r.code).toBe(0);
-    expect(box.sent.some((l) => l.startsWith("template show box-check --json"))).toBe(true);
-    expect(r.lines.join("\n")).toContain("Opened https://github.com/example-org/app/pull/9 in example-org/app");
-    expect(f.calls.some((c) => c.includes("repos/example-org/app/pulls"))).toBe(true);
-  }, CEILING);
-
-  test("with --json, one envelope; template list and show still go to the box", async () => {
-    const { d, box } = v3();
-    Object.assign(d, { gh: jobsGh().gh });
-    const r = await runLine(d, ["template", "apply", "--json"]);
-    expect(r.lines).toHaveLength(1);
-    expect(JSON.parse(r.lines[0]!)).toMatchObject({ command: "template.apply", ok: true });
-    expect((await runLine(d, ["template", "list"])).code).toBe(0);
-    expect(box.sent.some((l) => l.startsWith("template list"))).toBe(true);
-  }, CEILING);
-
-  test("without gh on this Mac, nothing is asked of the box", async () => {
-    const { d, box } = v3();
-    const r = await runLine(d, ["template", "apply"]);
-    expect(r.code).toBe(1);
-    expect(r.lines[0]).toContain("gh isn't on this Mac");
-    expect(box.sent).toEqual([]);
-  }, CEILING);
-});
 
 describe("taskbox self trials", () => {
   test("walks the trials in order, records each, and a re-run starts at the first not passed", async () => {

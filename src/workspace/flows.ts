@@ -1,5 +1,5 @@
-// The workspace flows on top of the core model (model.ts): downsize to Light, pause now, the
-// immediate stop for memory and its resume, and what the box reports for the hold lease. Pure,
+// The workspace flows on top of the core model (model.ts): downsize to Light, pause now, and the
+// immediate stop for memory and its resume. Pure,
 // as model.ts is: every step takes the state and the time and returns a new one.
 import { clockOf, find, HOLDS, holdOf, move, pausedNow, put, type Result, type Rules, SIZE_WORD, type Step, type Workspace, type WsState } from "./model.ts";
 
@@ -96,14 +96,5 @@ export function reachWhy(w: Workspace, now: number): string | undefined {
   const at = w.reach?.at;
   if (at !== undefined && now >= at && now - at <= REACH_MS) return undefined;
   return `${w.name} is bound to its agent's claim key: type taskbox workspace connect ${w.name} from where that key lives, then connect within a minute.`;
-}
-
-// What the box reports for the hold lease (hold.ts BoxView): a Whole holding room, since its owner's
-// last OK, and whether a request waits for the owner.
-export function boxHold(s: WsState | undefined): { hold?: { since: number; why: string }; requestWaiting: boolean } {
-  if (!s) return { requestWaiting: false };
-  const whole = s.workspaces.filter((w) => w.size === "whole" && HOLDS.includes(w.state)).sort((a, b) => (a.approvedAt ?? a.at) - (b.approvedAt ?? b.at))[0];
-  const requestWaiting = s.workspaces.some((w) => w.state === "requested");
-  return whole ? { hold: { since: whole.approvedAt ?? whole.changedAt, why: `workspace ${label(whole)}` }, requestWaiting } : { requestWaiting };
 }
 

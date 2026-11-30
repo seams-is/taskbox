@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { envelope } from "../src/envelope.ts";
 import { writeConfig } from "../src/controller/home.ts";
-import { agentPlist, holdOf, notifyOnce, OFFLINE_MS, postArgv, readMemory } from "../src/controller/notify.ts";
+import { agentPlist, notifyOnce, OFFLINE_MS, postArgv, readMemory } from "../src/controller/notify.ts";
 import { CARD_KEYS, cardsOf, HELP, KEYS, ownerScreen } from "../src/controller/screen.ts";
 import type { Signer } from "../src/controller/signer.ts";
 import { handlers, readPolls } from "../src/handlers/poll.ts";
@@ -72,26 +72,6 @@ describe("taskbox notify", () => {
     const { peer } = await import("./controller-fake.ts");
     w.peers = [peer()];
     expect((await notifyOnce(d)).map((n) => n.title)).toEqual(["taskbox-1 is back"]);
-  }, CEILING);
-
-  test("the hold lease is written only when the box names this controller its writer, and only in the jobs repo the pairing names", async () => {
-    const { d, box } = v3();
-    writeConfig(d.home, controllerConfig([{ ...pairing(), jobsRepo: "example-org/jobs" }]));
-    const calls: string[][] = [];
-    const nd = { ...d, gh: async (args: string[]) => (calls.push(args), { code: 0, stdout: "", stderr: "" }) };
-    const status = (writer: string) => ({ stdout: `${JSON.stringify(envelope({ command: "status", box: { name: "taskbox-1", installId: INSTALL_ID, release: "3.0.0" }, at: 0, exit: 0, lines: ["x"], result: { state: "Ready", othersLoggedIn: 0, job: null, release: null, commit: null, lastJob: null, jobs: [], slots: { total: 1, busy: 0 }, hold: { since: d.now() - 60_000, why: "paused for maintenance", writer }, jobsRepo: "elsewhere/other" } }))}\n`, code: 0 });
-    // Seed the id first, then answer status with a hold.
-    await notifyOnce(nd);
-    const seeded = readMemory(d.home).id;
-    box.over.set("status --json --answers 4", status("ffffffffffffffff"));
-    await notifyOnce(nd);
-    expect(calls.filter((c) => c.includes("PATCH"))).toEqual([]);
-    box.over.set("status --json --answers 4", status(seeded));
-    await notifyOnce(nd);
-    expect(calls.some((c) => c.join(" ").includes("PATCH repos/example-org/jobs/actions/variables/TASKBOX_HOLD_TASKBOX_1"))).toBe(true);
-    // The box's own word for a repo is never used.
-    expect(calls.some((c) => c.join(" ").includes("elsewhere/other"))).toBe(false);
-    expect(holdOf({ hold: { since: 1, why: "x", writer: seeded } }, seeded)).toMatchObject({ writer: true });
   }, CEILING);
 
   test("at most one note per box and cause in 10 minutes; the next counts what was held back", async () => {

@@ -14,7 +14,7 @@ import { loopState, rootStateOf } from "./core/paths.ts";
 import { afterEnd, beforeStart, type GuestAccess, type JobHook, jobStarted, runnerEnded, type TokenSource, withHookFields } from "./core/hooks.ts";
 import { jobHooks } from "./hooks/index.ts";
 import type { Config, Installed, Kind, Paths } from "./config.ts";
-import { AGENT_LABEL, awayOf, budgetOf, DEFAULT_SIZE, keepsOf, forKind, forSize, sizeOf, sizesOf, sizeWord, smallestSize, sourceAppId, KIND_WORD, kindsOf, LAUNCHCTL_MS, labelsFor, MACOS_MAX, pathsForKind, previousLabels, readJson, readStateJson, releaseRepoOf, timingsOf, vmsAtMostOf } from "./config.ts";
+import { AGENT_LABEL, awayOf, budgetOf, DEFAULT_SIZE, keepsOf, forKind, forSize, sizeOf, sizesOf, sizeWord, smallestSize, KIND_WORD, kindsOf, LAUNCHCTL_MS, labelsFor, MACOS_MAX, pathsForKind, previousLabels, readJson, readStateJson, releaseRepoOf, timingsOf, vmsAtMostOf } from "./config.ts";
 import { guestOf } from "./guest.ts";
 import { recordAgreement } from "./net/agree.ts";
 import { verdictWords } from "./net/words.ts";
@@ -31,7 +31,6 @@ import { closedNow, recordStart, v2Seen } from "./pfstarts.ts";
 import { readLoop } from "./watch.ts";
 import { heldOf, holdReason, isHeld, lessHeld, roomHeld, type WorkspacesNow } from "./held.ts";
 import { readKick } from "./loopwatch.ts";
-import { deployedRow, WORKFLOWS_CHECK_MS } from "./watchdog.ts";
 import type { Log } from "./log.ts";
 import { type Memory, memoryShort, memoryShortWhileUp, type Pressure, pressureWord, readLogicalCpus, readMemory } from "./memory.ts";
 import { clean, mirrorPull, PullRecorder, pullLine, readPull, writeReady } from "./progress.ts";
@@ -210,9 +209,6 @@ export class Slots {
   leakCheckAt = 0;
   leakChecking = false;
   leakSeen = new Set<string>(); // job VMs no slot held at the last look
-  // v2.5.0: the hourly check of the watchdog's and canary's copies.
-  workflowsAt = 0;
-  workflowsChecking = false;
   fatal: unknown;
   // The GB a download between VMs may still write, counted in every other slot's disk check.
   downloadGB = 0;
@@ -2051,20 +2047,6 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
       } finally {
         c.box.release(d.slot, d.sys.now());
         c.proving = false;
-      }
-    }
-    // v2.5.0: once an hour, as ci, the watchdog's and canary's copies in the jobs repo, kept in the
-    // state so remote reads them too. A job source App is needed to read them.
-    if (sourceAppId(d.cfg) && !c.box.workflowsChecking && d.sys.now() - c.box.workflowsAt >= WORKFLOWS_CHECK_MS) {
-      c.box.workflowsChecking = true;
-      c.box.workflowsAt = d.sys.now();
-      try {
-        const ctx = { ...d.checks, uid: d.checks.serviceUid ?? d.checks.uid };
-        writeLoopState(d.paths, { workflows: { at: d.sys.now(), watchdog: await deployedRow(ctx, "watchdog"), canary: await deployedRow(ctx, "canary") } });
-      } catch {
-        // check says why when asked; the loop carries on.
-      } finally {
-        c.box.workflowsChecking = false;
       }
     }
     // A free slot: VMs left from jobs go, at most every LEAK_CHECK_MS (v2.5.0).

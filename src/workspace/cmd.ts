@@ -9,7 +9,6 @@ import { loadConfig } from "../config.ts";
 import { ask, askDeps, nonceOf } from "../core/asker.ts";
 import { onInterrupt, type Interrupt } from "../opcmd.ts";
 import { CLAIMS_SUBJECT, type ClaimAction, claimFor, nextProof, proofWord, signRequest } from "./claim.ts";
-import { boxHold } from "./flows.ts";
 import { agentOf, type Do, doFor, find, isFinal, screenOpen, type Workspace, type WsState } from "./model.ts";
 import { keysDir, readKey } from "./screenkey.ts";
 import { readStateFile } from "./read.ts";
@@ -140,9 +139,7 @@ export async function listRun(c: BoxCtx): Promise<Outcome> {
   const s = stateOf(first.r);
   const rules = rulesFor(c);
   const list = s ? s.workspaces.filter((w) => (state ? w.state === state : true)) : [];
-  // hold and requestWaiting: what the controller's notifier mirrors to the hold lease (hold.ts BoxView).
-  const h = boxHold(s);
-  return { exit: EXIT.ok, result: { workspaces: s ? list.map((w) => workspaceJson(s, w, c.ops.sys.now(), rules)) : [], hold: h.hold ? { since: new Date(h.hold.since).toISOString(), why: h.hold.why } : null, requestWaiting: h.requestWaiting } };
+  return { exit: EXIT.ok, result: { workspaces: s ? list.map((w) => workspaceJson(s, w, c.ops.sys.now(), rules)) : [] } };
 }
 
 export async function statusRun(c: BoxCtx): Promise<Outcome> {

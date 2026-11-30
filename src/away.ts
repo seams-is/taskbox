@@ -13,7 +13,6 @@ import { forKind, KIND_WORD, kindsOf } from "./config.ts";
 import { footer, UPDATE_FIX } from "./state.ts";
 import { type OpsDeps, stateNow } from "./ops.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
-import { deployedRow } from "./watchdog.ts";
 import { readPull } from "./progress.ts";
 import { readLoopState } from "./watch.ts";
 
@@ -155,8 +154,6 @@ export const AWAY_ONLY: [string, (c: CheckContext) => Promise<Row>][] = [
   ["Tailnet name", tailnetRow],
   ["Waiting for confirm", confirmRow],
   ["Job source", sourceRow],
-  ["Hourly box check", (c) => deployedRow(c, "watchdog")],
-  ["Test job", (c) => deployedRow(c, "canary")],
 ];
 
 // The rows for leaving first, then every check row. Screen Sharing on reads OK while the guard is.

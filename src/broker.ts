@@ -14,7 +14,7 @@ import type { Log } from "./log.ts";
 import { runnerAppId } from "./settings/connect.ts";
 import { servedRepos, sourceOf } from "./settings/scheduling.ts";
 import type { Sys } from "./sys.ts";
-import { boxLabels } from "./watchdog.ts";
+import { boxLabels } from "./settings/kinds.ts";
 
 export const ASK_MAX = 4096;
 export const ANSWER_MAX = 2 * 1024 * 1024;

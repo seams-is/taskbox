@@ -192,7 +192,7 @@ export async function tailnetRow(c: CheckContext): Promise<Row> {
   // The name its settings give it (runnerNamePrefix): the controller and the hold variable use it.
   const want = String(c.cfg.runnerNamePrefix ?? "").toLowerCase();
   if (!name) return fail(`the box has no name in its tailnet, so the controller can't reach it as ${want}. At the box: as your admin user, type taskbox update`);
-  if (name.split(".")[0]!.toLowerCase() !== want) return fail(`the box is ${name.split(".")[0]} in its tailnet, but its settings name it ${want}, so the controller and the hourly box check look for the wrong name. ${UPDATE_FIX}`);
+  if (name.split(".")[0]!.toLowerCase() !== want) return fail(`the box is ${name.split(".")[0]} in its tailnet, but its settings name it ${want}, so the controller looks for the wrong name. ${UPDATE_FIX}`);
   return ok(`the box is ${name}${tailnet ? `, in the tailnet ${tailnet}` : ""}`);
 }
 

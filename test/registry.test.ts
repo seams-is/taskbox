@@ -135,7 +135,6 @@ const TABLE: { good: string[]; bad: string[] }[] = [
   { good: ["selftest run", "selftest run --detach --json", "selftest run --timeout 30m", "selftest run --release 3.0.1-rc.2", "selftest list", "selftest list -n 5 --json"], bad: ["selftest", "selftest run --release soon", "selftest run --force", "selftest list --all", "selftest list x"] },
   { good: ["job list", "job list -n 50", "job list --tail 5 --all --json", "job list --state running --kind linux --since 2h -w", "job list --result passed --class merge --size small", "job timings --json"], bad: ["job", "job list 50", "job list -n x", "job list -n 0", "job list -n", "job list --state lost", "job list -w --json", "job timings --all", "job cancel"] },
   { good: ["job show j_0123abcd", "job show job-j_0123abcd -w", "job logs j_0123abcd -f", "job show 3141592653 --json", "job logs 42 --tail 20 --json", "job cancel j_0123abcd", "job cancel 42 -y --json"], bad: ["job show", "job show j_0123ABCD", "job show ../x", "job show j_0123abcd -w --json", "job logs j_0123abcd -f --json", "job cancel j_0123abcd --json", "job cancel 0", "job cancel j_0123abcd --force", "job list --net", "job show j_0123abcd --net"] },
-  { good: ["template show box-check", "template show test-job", "template list", "template list --json"], bad: ["template show", "template show watchdog", "template show load", "template list box-check"] },
   { good: ["policy show", "policy show --owner you@example.com --admin boss --admin deputy --whole"], bad: ["policy", "policy show --owner nobody", "policy show --admin 'a b'", "policy show --whole --whole"] },
   { good: ["settings show", "settings show --pending --origin --json", "settings apply 0123456789abcdef0123456789abcdef01234567", "settings repo example-org/box-settings --json", "update --check", "withdraw pc_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", "confirm", "confirm --refuse pc_01JD8Q4ZZZZZZZZZZZZZZZZZZZ --json"], bad: ["settings show x", "settings apply 0123abc", "settings apply", "settings repo nothing", "withdraw x", "confirm --refuse ../x", "confirm -y"] },
   { good: ["op list", "op list --state running --type drain --since 1h --json", "op show op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ -w --timeout 5m", "op cancel op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ -y"], bad: ["op list --state ended", "op show", "op show x", "op cancel", "op cancel op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ --force"] },
@@ -443,8 +442,6 @@ describe("v2.6.0's old names", () => {
     [["stop", "--drain"], "taskbox stop --drain is now taskbox drain.", "drain"],
     [["clean"], "taskbox clean is now taskbox prune.", "prune"],
     [["undo"], "taskbox undo is now taskbox rollback.", "rollback"],
-    [["watchdog"], "taskbox watchdog is now taskbox template show box-check.", "template show box-check"],
-    [["canary"], "taskbox canary is now taskbox template show test-job.", "template show test-job"],
   ];
 
   test("each prints its one line and exits 2; each replacement is a command", async () => {
@@ -480,7 +477,7 @@ describe("the footer on every command", () => {
     const status = (await run(["status"], reader, { prep })).said.find((l) => l.startsWith("Now: "));
     expect(status).toBeDefined();
     expect(status).not.toContain("private");
-    for (const argv of [["hello"], ["logs"], ["template", "show", "box-check"]]) {
+    for (const argv of [["hello"], ["logs"]]) {
       const r = await run(argv, reader, { prep });
       const line = [...r.said, ...r.errs].find((l) => l.startsWith("Now: "));
       expect({ argv, line }).toEqual({ argv, line: status });
@@ -496,7 +493,8 @@ describe("the footer on every command", () => {
   });
 
   test("a file's footer goes to stderr, so the file copies clean", async () => {
-    const r = await run(["template", "show", "box-check"]);
+    const admins = (sys: FakeSys) => sys.responders.push((cmd, args) => (cmd === "/usr/bin/dscl" && args[2] === "/Groups/admin" ? { code: 0, stdout: "GroupMembership: root\n", stderr: "" } : undefined));
+    const r = await run(["policy", "show", "--whole"], CALLERS.ci, { setup: admins });
     expect(r.code).toBe(0);
     expect(r.said.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
     expect(r.errs.slice(-3).map((l) => l.split(":")[0])).toEqual(["Now", "Did", "Next"]);
