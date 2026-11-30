@@ -1,9 +1,7 @@
-// The evaluator's verdict in the words a person reads: which of taskbox's rules blocks an address,
-// or what kind of address Softnet drops by itself.
 import type { NetPolicy } from "../vm.ts";
 import type { Verdict } from "./rules.ts";
 
-// The tailnet's range, as loop.ts netFor blocks it by name.
+// As loop.ts netFor blocks it by name.
 const TAILNET = "100.64.0.0/10";
 
 export function verdictWords(net: Pick<NetPolicy, "block">): (v: Verdict) => string {

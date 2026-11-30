@@ -1,7 +1,5 @@
-// The selftest's agreement table: what the Linux selftest's VM met at each address it tried, beside
-// what the rules evaluator says Softnet does there. Any address where the two differ fails the
-// "Network rules" row and writes net.rules-disagree, so a Softnet whose rules changed meaning is
-// caught at the next selftest. The selftest's own verdict on Softnet (proof.ts) is unchanged.
+// What the selftest's VM met at each address, beside what the evaluator says Softnet does there, so a
+// Softnet whose rules changed meaning is caught at the next selftest.
 import { BUG_ROW } from "../bug.ts";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,12 +17,11 @@ export interface AgreeRow {
   to: string; // an address, or "@host" for the bridge's gateway
   proto: "tcp" | "udp";
   port: number;
-  want: "blocked" | "allowed"; // the evaluator's verdict
-  got: "blocked" | "allowed"; // what the guest met
+  want: "blocked" | "allowed";
+  got: "blocked" | "allowed";
   why: string;
 }
 
-// The service's own copy of the last table, for the row.
 export const rulesFile = (p: Pick<Paths, "projectState">) => join(p.projectState, "net-rules.json");
 
 export interface RulesRecord {
@@ -34,9 +31,8 @@ export interface RulesRecord {
   disagree: AgreeRow[];
 }
 
-// The table, from the proof's targets and the guest's answers. A try the proof says timed out (or,
-// for another job VM, had no route) met a block; any other exit met an answer or a refusal, so the
-// packet was let through. DNS at the bridge and the web must be let through.
+// A timeout (or, for another job VM, no route) met a block; any other exit met an answer or a refusal,
+// so the packet was let through.
 export function agreement(ev: Evaluator, words: (v: Verdict) => string, targets: Target[], out: string): AgreeRow[] {
   const rows: AgreeRow[] = [];
   const row = (name: string, to: string, proto: "tcp" | "udp", port: number, got: AgreeRow["got"]) => {
@@ -66,7 +62,6 @@ export function readRules(file: string): RulesRecord | undefined {
   return r as unknown as RulesRecord;
 }
 
-// The "Network rules" row.
 export function rulesRow(r: RulesRecord | undefined): { status: "OK" | "FAIL" | "SKIP"; detail: string } {
   if (!r) return { status: "SKIP", detail: "the selftest hasn't compared taskbox's rules with Softnet yet. Waits by itself: it does on its next run" };
   if (!r.rows) return { status: "SKIP", detail: `the selftest at ${hhmm(r.at)} reported no tries to compare` };
@@ -77,8 +72,7 @@ export function rulesRow(r: RulesRecord | undefined): { status: "OK" | "FAIL" | 
   return { status: "OK", detail: `taskbox's rules and Softnet agree on ${r.rows} tries (selftest ${hhmm(r.at)})` };
 }
 
-// After each selftest: the table written for the row, and one net.rules-disagree per address the two
-// disagree on. Never throws: the selftest's own result stands whatever happens here.
+// Never throws: the selftest's own result stands whatever happens here.
 export function recordAgreement(d: { paths: Paths; sys: Sys }, ev: Evaluator, words: (v: Verdict) => string, targets: Target[], out: string): AgreeRow[] {
   try {
     const rows = agreement(ev, words, targets, out);

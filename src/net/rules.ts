@@ -1,14 +1,10 @@
-// The rules evaluator: for any IPv4 address, whether Softnet 0.25.0 lets a VM's packet to it through,
-// and why. Pure. It reads the exact block and allow lists taskbox passes Softnet (tart.ts
-// softnetRules, the one builder of both), so the two can't drift in code. Whether Softnet enforces
-// what this says is checked on the box by the selftest's agreement table (net/agree.ts).
-//
-// Softnet 0.25.0, read: lib/proxy/rule.pest and rule.rs (the rule syntax), lib/proxy/rules.rs (one
-// prefix map per direction; a rule's priority is a port, then the longest prefix, then a protocol,
-// then the narrowest port range, and a block wins a tie), lib/proxy/vm.rs (a VM's packet: the
-// explicit rules first; with none matched, a globally routable address or the bridge's gateway is let
-// through and anything else is dropped). Globally routable is ip_network 0.4.1's is_global.
-// Softnet logs no packet it drops, so a refusal is never reported by Softnet itself.
+// Whether Softnet 0.25.0 lets a VM's packet through, from the exact lists taskbox passes it, so the two
+// can't drift in code. The selftest's agreement table checks Softnet enforces what this says.
+
+// Softnet 0.25.0 (lib/proxy/rules.rs, vm.rs): a rule's priority is a port, then the longest prefix,
+// then a protocol, then the narrowest port range, and a block wins a tie. With no rule matched, a
+// globally routable address or the bridge's gateway is let through and anything else is dropped.
+// Softnet logs no packet it drops.
 
 export type Proto = "tcp" | "udp" | "icmp";
 type Target = { prefix: [number, number] } | { host: true } | { peers: true };
@@ -21,13 +17,11 @@ interface Rule {
   text: string;
 }
 
-// The lists as Softnet takes them on its command line.
 export interface RuleLists {
   block: string[];
   allow: string[];
 }
 
-// A VM's packet: to an address, or "@host" for the bridge's gateway.
 export interface Query {
   to: string;
   proto: Proto;
@@ -36,11 +30,8 @@ export interface Query {
 
 export interface Verdict {
   allowed: boolean;
-  // rule: an explicit rule decided it; global: no rule matched and the address is globally
-  // routable; host: no rule matched and it is the gateway; fallback: no rule matched and Softnet
-  // drops what isn't global.
   by: "rule" | "global" | "host" | "fallback";
-  rule?: string; // the rule's text, as taskbox passed it
+  rule?: string;
   range?: string; // for fallback: the kind of address it is
 }
 
@@ -73,7 +64,7 @@ function target(s: string): Target | undefined {
   return p ? { prefix: p } : undefined;
 }
 
-// One rule, as rule.pest reads it, or a throw: taskbox passes nothing Softnet would refuse.
+// As rule.pest reads it: taskbox passes nothing Softnet would refuse.
 export function parseRule(text: string): Rule {
   const bad = () => new Error(`not a Softnet rule: ${text.replace(/[^\x20-\x7e]/g, "").slice(0, 60)}`);
   if (!/^(in|out)( |$)/.test(text)) {
@@ -90,7 +81,7 @@ export function parseRule(text: string): Rule {
     const a = Number(m[4]);
     const b = m[5] ? Number(m[5]) : a;
     if (!(a >= 1 && a <= 65535 && b >= 1 && b <= 65535 && a <= b)) throw bad();
-    if (m[2] !== "tcp" && m[2] !== "udp") throw bad(); // port requires proto tcp or proto udp
+    if (m[2] !== "tcp" && m[2] !== "udp") throw bad();
     ports = [a, b];
   }
   return { dir: m[1] as "in" | "out", target: t, ...(m[2] ? { proto: m[2] as Proto } : {}), ...(ports ? { ports } : {}), stateless: false, text };
@@ -122,22 +113,20 @@ const cmp = (a: Priority, b: Priority) => {
 export class Evaluator {
   private out: { net: number; len: number; filters: { r: Rule; block: boolean; pr: Priority }[] }[] = [];
   readonly lists: RuleLists;
-  // host: the bridge's gateway, when known (each Softnet picks its own /29).
-  // peers: the other VMs on this Softnet's network: none, as Tart starts one Softnet per VM.
+  // Each Softnet picks its own /29. peers: none, as Tart starts one Softnet per VM.
   constructor(lists: RuleLists, private host?: number, peers: number[] = []) {
     this.lists = { block: [...lists.block], allow: [...lists.allow] };
     const pending = new Map<string, { net: number; len: number; filters: Map<string, { r: Rule; block: boolean }> }>();
     const put = (net: number, len: number, r: Rule, block: boolean) => {
       const k = `${net}/${len}`;
       const e = pending.get(k) ?? { net, len, filters: new Map() };
-      // Softnet keys a prefix's filters by protocol and port range: a block given after an allow with
-      // the same filter replaces it (blocks are inserted second).
+      // Softnet keys filters by protocol and port range, so a block replaces an allow with the same filter.
       e.filters.set(`${r.proto ?? ""}:${r.ports?.join(":") ?? ""}`, { r, block });
       pending.set(k, e);
     };
     const rules = [...lists.allow.map((t) => [parseRule(t), false] as const), ...lists.block.map((t) => [parseRule(t), true] as const)];
     for (const [r, block] of rules) {
-      if (r.dir !== "out") continue; // only a VM's own packets are asked about
+      if (r.dir !== "out") continue;
       if ("prefix" in r.target) put(r.target.prefix[0], r.target.prefix[1], r, block);
       else if ("host" in r.target) {
         if (host !== undefined) put(host, 32, r, block);
@@ -179,8 +168,7 @@ function priority(len: number, r: Rule, block: boolean): Priority {
   return [!!r.ports, len, !!r.proto, r.ports ? 65535 - (r.ports[1] - r.ports[0]) : 0, block];
 }
 
-// The bridge's gateway for a VM's address: Softnet's /29, whose first host is the gateway and second
-// the VM (lib/subnet_finder, lib/network.rs).
+// Softnet's /29: the first host is the gateway and the second the VM (lib/network.rs).
 export function gatewayOf(vmIp: string): number | undefined {
   const a = ip4(vmIp);
   return a === undefined ? undefined : (((a & 0xfffffff8) >>> 0) + 1) >>> 0;
