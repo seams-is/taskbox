@@ -20,6 +20,7 @@ import { renamed } from "./renames.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
 import { Stop } from "./install.ts";
+import { moveOnlyLines, movingNames, moveUnderWay } from "./migrate/status.ts";
 
 export type { CliDeps } from "./command.ts";
 export { watcherOps } from "./cmd/daemons.ts";
@@ -75,11 +76,16 @@ function boxName(deps: CliDeps): string | null {
 }
 
 // The box's accounts from taskbox.json, or why they can't be read. rollback goes back to the kept
-// install, so it reads that install's names when these can't be read.
-function namesFor(spec: CommandSpec, dir: string, app: string): { project: string; service: string } | string {
+// install, so it reads that install's names when these can't be read. While the box moves to v3, a
+// reader who can't read v2.6.1's file reads the names the move leaves readable (migrate/status.ts).
+function namesFor(spec: CommandSpec, dir: string, app: string, root: string): { project: string; service: string } | string {
   try {
     return boxNames(dir);
   } catch (e) {
+    if (spec.sharedReads && dir === app) {
+      const moving = movingNames(root);
+      if (moving) return moving;
+    }
     if (spec.path[0] === "rollback") {
       try {
         return boxNames(`${app.replace(/\/app$/, "")}.prev/app`);
@@ -224,7 +230,20 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if (spec.early) return exitOf(await spec.early(base));
 
   // The project this box serves, from taskbox.json: one per box.
-  const names = namesFor(spec, spec.namesFrom?.(base) ?? APP, APP);
+  const names = namesFor(spec, spec.namesFrom?.(base) ?? APP, APP, deps.root);
+  // Mid-move, before the move has read v2.6.1's settings, that is expected: the move's lines instead.
+  if (typeof names === "string" && moveUnderWay(deps.root)) {
+    const line = "The box is moving to v3, and its settings can be read once the move has read v2.6.1's.";
+    const fix = "Nothing to do: the move carries on by itself. Type taskbox status again in a minute.";
+    if (base.json) {
+      say(errorJson(base, spec.path.join("."), EXIT.failed, { code: "failed", message: line, fix, who: "waits" }, "state-unreadable"));
+      return EXIT.failed;
+    }
+    say(line);
+    for (const l of moveOnlyLines(deps.root, now(), deps.rootUid ?? 0)) say(`  ${l}`);
+    say(fix);
+    return spec.sharedReads ? EXIT.ok : EXIT.failed;
+  }
   if (typeof names === "string") {
     if (base.json) say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
     else err(`${names}, so taskbox can't run. Nothing to do: agents fix it.`);
@@ -240,7 +259,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   // its alone. A folder that isn't is read as no state at all, and said once.
   const reader = uid !== cu && uid !== 0;
   const shared = reader && spec.sharedReads === true;
-  const why = reader ? sharedProblem(own, cu) : undefined;
+  const why = reader ? sharedProblem(own, cu, deps.rootUid ?? 0) : undefined;
   // With --json, a controller reads one line of JSON: an error in taskbox's own words, no path.
   if (shared && why && base.json) {
     say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable"), "state-unreadable"));
@@ -250,7 +269,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const p = shared ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
   const sys = deps.sys(uid === cu ? p.serviceHome : (deps.env.HOME ?? "/"));
   const view = reader ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
-  const c: BoxCtx = { ...base, names, own, p, S, cu, view, ops: { sys, paths: p, uid, serviceUid: cu, say, ask: deps.ask } };
+  const c: BoxCtx = { ...base, names, own, p, S, cu, view, ops: { sys, paths: p, uid, serviceUid: cu, say, ask: deps.ask, ...(deps.rootUid !== undefined ? { rootUid: deps.rootUid } : {}) } };
   const name = boxName(deps);
 
   // On a box, --box must name this box, so a script written for the controller runs here unchanged.
