@@ -5,7 +5,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunResult, Runner } from "../src/controller/run.ts";
-import { gitTreeSha } from "../src/hop.ts";
+import { gitTreeSha, tarListProblem } from "../src/hop.ts";
+import { unpack } from "../src/controller/unpack.ts";
 import { NAMESPACE, parseStatement, type Statement, statementText } from "../src/release.ts";
 import { revokeTransition, sign } from "../src/release/sign.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
@@ -31,10 +32,33 @@ function tree(pin: string, extra: Record<string, string> = {}) {
   return { tgz: new Uint8Array(readFileSync(join(dir, "t.tgz"))), tree: gitTreeSha(top) };
 }
 
+// The same tree committed to a new git repo, its tarball by release/tarball.sh: what the release run ships.
+function gitTree(pin: string) {
+  const dir = mkdtempSync(join(tmpdir(), "taskbox-sign-git-"));
+  for (const d of ["src", "signers", ".github/workflows"]) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, "src/cli.ts"), "#!/usr/bin/env bun\n");
+  chmodSync(join(dir, "src/cli.ts"), 0o755);
+  writeFileSync(join(dir, "signers/allowed_signers"), pin);
+  writeFileSync(join(dir, ".github/workflows/ci.yml"), "on: push\n");
+  writeFileSync(join(dir, ".gitignore"), "node_modules\n");
+  const git = (...a: string[]) => {
+    const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=release@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: dir, env: { PATH: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", GIT_CONFIG_NOSYSTEM: "1", HOME: dir } });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    return r.stdout.toString().trim();
+  };
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "release");
+  const out = join(tmpdir(), `taskbox-sign-${Bun.hash(dir)}.tar.gz`);
+  const r = Bun.spawnSync(["bash", join(import.meta.dir, "..", "release", "tarball.sh"), "HEAD", out], { cwd: dir, env: { PATH: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", GIT_CONFIG_NOSYSTEM: "1", HOME: dir } });
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  return { tgz: new Uint8Array(readFileSync(out)), tree: git("rev-parse", "HEAD^{tree}") };
+}
+
 type Gh = { pr?: Record<string, unknown>; compare?: string; runs?: readonly Record<string, unknown>[]; latest?: { list: string } | "none"; moved?: string; list?: string | null };
-function world(o: { draft?: boolean; commit?: string; treeOverride?: string; answer?: string; signer?: ReturnType<typeof keyPair>; extra?: Record<string, string>; gh?: Gh; tty?: boolean } = {}) {
+function world(o: { real?: boolean; draft?: boolean; commit?: string; treeOverride?: string; answer?: string; signer?: ReturnType<typeof keyPair>; extra?: Record<string, string>; gh?: Gh; tty?: boolean } = {}) {
   const key = keyPair();
-  const t = tree(key.line, o.extra);
+  const t = o.real ? gitTree(key.line) : tree(key.line, o.extra);
   const g = o.gh ?? {};
   const list = g.list === undefined ? revokeListText(["1".repeat(64)]) : g.list;
   const st: Statement = statementFor("3.0.1", { sha256: sha(t.tgz), tree: t.tree, commit: COMMIT, assets: list === null ? {} : { [REVOKES]: sha(list) } });
@@ -58,6 +82,8 @@ function world(o: { draft?: boolean; commit?: string; treeOverride?: string; ans
       writeFileSync(`${file}.sig`, sshsig(o.signer ?? key, new Uint8Array(readFileSync(file)), { namespace: NAMESPACE }));
       return ok();
     }
+    // gh finds its sign-in only through HOME; the runner passes nothing else on.
+    if (cmd === "/opt/homebrew/bin/gh" && opts.env?.HOME !== "/Users/pat") return { code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login", timedOut: false, tooBig: false };
     if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ tagName: "v3.0.1", isDraft: o.draft ?? true, isPrerelease: false, assets: [] }));
     if (a[0] === "release" && a[1] === "download") {
       const name = a[a.indexOf("--pattern") + 1]!;
@@ -74,8 +100,8 @@ function world(o: { draft?: boolean; commit?: string; treeOverride?: string; ans
     if (a[0] === "release" && (a[1] === "upload" || a[1] === "edit")) return ok();
     return { code: 1, stdout: "", stderr: `unexpected ${argv.join(" ")}`, timedOut: false, tooBig: false };
   };
-  const d = { run, gh: "/opt/homebrew/bin/gh", key: "/k/id_ecdsa_sk_rk", repo: REPO, work: mkdtempSync(join(tmpdir(), "taskbox-sign-work-")), ask: async () => o.answer ?? "yes", out: (l: string) => void said.push(l), tty: o.tty ?? true };
-  return { d, calls, said, st };
+  const d = { run, gh: "/opt/homebrew/bin/gh", home: "/Users/pat", key: "/k/id_ecdsa_sk_rk", repo: REPO, work: mkdtempSync(join(tmpdir(), "taskbox-sign-work-")), ask: async () => o.answer ?? "yes", out: (l: string) => void said.push(l), tty: o.tty ?? true };
+  return { d, calls, said, st, tgz: t.tgz };
 }
 
 describe("taskbox sign", () => {
@@ -88,6 +114,23 @@ describe("taskbox sign", () => {
     expect(gh.at(-2)).toStartWith("gh release upload v3.0.1");
     expect(gh.at(-1)).toBe(`gh release edit v3.0.1 --draft=false --prerelease=false --latest=true --repo ${REPO}`);
     expect(parseStatement(statementText(w.st))).toEqual(w.st);
+  }, 30_000);
+
+  test("round trip: the tarball release/tarball.sh builds signs, and both the controller and the box take it", async () => {
+    const w = world({ real: true });
+    expect(await sign(w.d, "3.0.1")).toBe(0);
+    expect(w.said.at(-1)).toStartWith("Signed by SHA256:");
+    const tgz = w.tgz;
+    // The controller unpacks it.
+    const dest = join(mkdtempSync(join(tmpdir(), "taskbox-sign-rt-")), "u");
+    unpack(tgz, dest);
+    expect(readFileSync(join(dest, ".github/workflows/ci.yml"), "utf8")).toBe("on: push\n");
+    // The box lists it with macOS tar and takes the listing.
+    const f = join(tmpdir(), `taskbox-sign-rt-${Bun.hash(dest)}.tgz`);
+    writeFileSync(f, tgz);
+    const list = Bun.spawnSync(["/usr/bin/tar", "-tvzf", f], { env: { PATH: "/usr/bin:/bin" } });
+    expect(list.exitCode).toBe(0);
+    expect(tarListProblem(list.stdout.toString(), 300_000_000)).toBeUndefined();
   }, 30_000);
 
   test("refuses before signing: a published release, another commit, another tree, and no yes", async () => {

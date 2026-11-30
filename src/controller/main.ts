@@ -363,7 +363,7 @@ async function signCommand(d: UpdateDeps, version: string | undefined, opts: Rec
   if (!existsSync(key)) return io.out(`No release key at ${key}. Name its file with --key.`), EXIT.failed;
   const work = join(d.home.dir, "sign");
   mkdirSync(work, { recursive: true, mode: 0o700 });
-  const sd = { run: d.run, gh, key, repo, work, ask: d.ask, out: io.out, tty: d.tty };
+  const sd = { run: d.run, gh, home: d.userHome, key, repo, work, ask: d.ask, out: io.out, tty: d.tty };
   return opts.revoke === true ? revokeTransition(sd, version) : sign(sd, version.replace(/^v/, ""));
 }
 

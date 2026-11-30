@@ -31,6 +31,7 @@ const KEYGEN = "/usr/bin/ssh-keygen";
 export interface SignDeps {
   run: Runner;
   gh: string; // the owner's gh
+  home: string; // the person's home folder, where gh keeps its sign-in
   key: string; // the release key's handle file (ssh-keygen -K)
   repo: string; // owner/name of the public repo
   work: string; // a folder of the controller's own
@@ -44,12 +45,12 @@ class Stop extends Error {}
 const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 160);
 
 async function gh(d: SignDeps, args: string[], o: { maxBytes?: number; limitMs?: number } = {}): Promise<string> {
-  const r = await d.run([d.gh, ...args, "--repo", d.repo], { limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000 });
+  const r = await d.run([d.gh, ...args, "--repo", d.repo], { env: { HOME: d.home }, limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000 });
   if (r.code !== 0) throw new Stop(`gh ${args[0]} ${args[1] ?? ""} failed: ${clean(r.stderr) || `exit ${r.code}`}`);
   return r.stdout;
 }
 async function api(d: SignDeps, path: string): Promise<Record<string, unknown>> {
-  const r = await d.run([d.gh, "api", path], { limitMs: 60_000, maxBytes: 4_000_000 });
+  const r = await d.run([d.gh, "api", path], { env: { HOME: d.home }, limitMs: 60_000, maxBytes: 4_000_000 });
   if (r.code !== 0) throw new Stop(`GitHub's ${path.split("/").slice(-2).join("/")} couldn't be read: ${clean(r.stderr)}`);
   return JSON.parse(r.stdout) as Record<string, unknown>;
 }
@@ -84,7 +85,7 @@ async function provenance(d: SignDeps, s: Statement): Promise<{ title: string; a
 // The draft's revoke list must hold every revoke the latest published release's list holds, so no
 // revoke is dropped between releases. A latest release from before revoke lists has none to keep.
 async function keptRevokes(d: SignDeps, list: RevokeList, dir: string): Promise<void> {
-  const r = await d.run([d.gh, "api", `repos/${d.repo}/releases/latest`], { limitMs: 60_000, maxBytes: 4_000_000 });
+  const r = await d.run([d.gh, "api", `repos/${d.repo}/releases/latest`], { env: { HOME: d.home }, limitMs: 60_000, maxBytes: 4_000_000 });
   if (r.code !== 0) {
     if (/HTTP 404/.test(r.stderr)) return; // no release published yet
     throw new Stop(`the latest release couldn't be read: ${clean(r.stderr)}`);
