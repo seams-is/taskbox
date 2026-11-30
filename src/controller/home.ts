@@ -14,8 +14,6 @@ export interface Paired {
   hostKey: string; // the ed25519 key, base64, from the map at pairing
   agent: string; // the box's agent account, which every command reaches it as
   pairedAt: number;
-  jobsRepo?: string; // the jobs repo, as box add was told, where the hold lease goes
-  loadRepo?: string; // the load test's repo, as box add was told: the only repo load start writes to
 }
 
 // The public repo the controller installs and updates from, set at install.
@@ -62,7 +60,7 @@ export interface Home {
   bin: string; // bin/taskbox and bin/bun
   updateCheck: string; // when taskbox last looked for a newer release
   events: string; // the controller's own event log, one file a day
-  status: string; // the last status read of each box, for the status line
+  status: string; // the last status read of each box, for box show
   approver: string; // the approver key's handle and public key, 0700
   notify: string; // what the notifier keeps between runs
   controllerId: string; // this controller's id, which its polls carry
@@ -136,10 +134,8 @@ function paired(v: unknown): Paired | null | undefined {
     typeof b.installId === "string" && INSTALL_ID.test(b.installId) &&
     typeof b.hostKey === "string" && isEd25519(b.hostKey) &&
     typeof b.agent === "string" && agentProblem(b.agent) === undefined &&
-    Number.isSafeInteger(b.pairedAt) &&
-    (b.jobsRepo === undefined || (typeof b.jobsRepo === "string" && REPO.test(b.jobsRepo))) &&
-    (b.loadRepo === undefined || (typeof b.loadRepo === "string" && REPO.test(b.loadRepo)));
-  return ok ? { name: b.name as string, node: b.node as string, installId: b.installId as string, hostKey: b.hostKey as string, agent: b.agent as string, pairedAt: b.pairedAt as number, ...(typeof b.jobsRepo === "string" ? { jobsRepo: b.jobsRepo } : {}), ...(typeof b.loadRepo === "string" ? { loadRepo: b.loadRepo } : {}) } : undefined;
+    Number.isSafeInteger(b.pairedAt);
+  return ok ? { name: b.name as string, node: b.node as string, installId: b.installId as string, hostKey: b.hostKey as string, agent: b.agent as string, pairedAt: b.pairedAt as number } : undefined;
 }
 
 export type ConfigRead = { ok: true; config: Config; mode: number } | { ok: false; why: "missing" | "not-a-file" | "unreadable" | "not-controller" };

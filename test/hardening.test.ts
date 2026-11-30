@@ -177,7 +177,7 @@ describe("a slow GitHub never holds a slot past its beat", () => {
 
   test("the look gives up at its deadline: the read is unknown, with why, and nothing runs behind it", async () => {
     const sys = new SlowSys();
-    const reader = new QueueReader(sys, 1234, PEM, "example-org/app", new Log(), [], undefined, 50);
+    const reader = new QueueReader(sys, 1234, PEM, "example-org/app", new Log(), [], 50);
     const source = new GitHubActionsSource(reader, 15_000);
     const started = Date.now();
     const snap = await source.read(sys.now());
@@ -189,7 +189,7 @@ describe("a slow GitHub never holds a slot past its beat", () => {
 
   test("a second read while one is pending gets the same answer and makes no call, whatever the time", async () => {
     const sys = new SlowSys();
-    const reader = new QueueReader(sys, 1234, PEM, "example-org/app", new Log(), [], undefined, 50);
+    const reader = new QueueReader(sys, 1234, PEM, "example-org/app", new Log(), [], 50);
     const source = new GitHubActionsSource(reader, 15_000);
     const first = source.read(sys.now());
     const second = source.read(sys.now() + 60_000);

@@ -81,7 +81,6 @@ export const RULES: readonly Rule[] = [
   { path: "minFreeDiskGB", tier: 2, why: "the box's own room; at 0 the disk can fill", narrows: atLeast },
   { path: "boxKeepsGB", tier: 2, why: "the box's own room", narrows: atLeast },
   { path: "vmMaxHours", tier: 2, why: "how long a VM may live", narrows: atMost },
-  { path: "network.diagnostics", tier: 2, why: "evidence", narrows: (_f, t) => t !== "off" },
   { path: "tools.entries", tier: 2, why: "what every job starts with", narrows: subset },
   { path: "tools.enabled", tier: 2, why: "what every job starts with", narrows: (_f, t) => t === false },
   { path: "image", tier: 2, why: "what every macOS job VM boots" },

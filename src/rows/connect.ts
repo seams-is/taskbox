@@ -47,7 +47,7 @@ export async function runnerGroupRow(c: CheckContext, ask = asker(c)): Promise<O
   if (g.allowsPublic) return { status: "FAIL", detail: `runner group ${g.name} allows public repositories, and no box runs a public repo's jobs. On GitHub, turn Allow public repositories off` };
   // checks.ts imports this file, so it is read when the row runs.
   const { runnerProblems } = await import("../checks.ts");
-  const { boxLabels } = await import("../watchdog.ts");
+  const { boxLabels } = await import("../settings/kinds.ts");
   const problems = runnerProblems((a as { runners?: { id: number; name: string; labels: string[] }[] }).runners ?? [], c.cfg.runnerNamePrefix, boxLabels(c.cfg));
   if (problems.length) return { status: "FAIL", detail: problems.join(". ") };
   if (!g.restricted) return { status: "OK", detail: `runner group ${g.name}: any workflow of its repo, as set on GitHub` };

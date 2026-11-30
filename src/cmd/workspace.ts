@@ -4,14 +4,13 @@
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
 import { EXIT } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
-import { CLAIM, FINGERPRINT, PROOF, REQUEST_PROOF } from "../workspace/claim.ts";
+import { CLAIM, PROOF, REQUEST_PROOF } from "../workspace/claim.ts";
 import { AGENT, cleanWords, isSize, isState, NAME, PERSON } from "../workspace/model.ts";
 import { parseAct } from "../workspace/screenact.ts";
-import { parseWindow, RULE_ID } from "../workspace/standing.ts";
 
 const ID = (v: string) => NAME.test(v);
 const words = (v: string) => cleanWords(v) === v.replace(/\s+/g, " ").trim() && cleanWords(v) !== undefined;
-const run = (name: "requestRun" | "listRun" | "statusRun" | "waitRun" | "progressRun" | "endRun" | "denyRun" | "connectRun" | "ruleListRun") => async (c: BoxCtx) => (await import("../workspace/cmd.ts"))[name](c);
+const run = (name: "requestRun" | "listRun" | "statusRun" | "waitRun" | "progressRun" | "endRun" | "denyRun" | "connectRun") => async (c: BoxCtx) => (await import("../workspace/cmd.ts"))[name](c);
 
 // The owner's steps run only signed: at the box there is nobody to sign for.
 const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
@@ -187,57 +186,6 @@ export const commands: CommandSpec[] = [
     args: { name: "ID", min: 1, max: 1, check: ID },
     shell: true,
     run: signedOnly("resume"),
-  },
-  {
-    path: ["workspace", "jump"],
-    summary: "Moves an approved workspace to the front of its queue. Interrupts nothing. Signed.",
-    who: ["owner"],
-    flags: ["json", "signed"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    shell: true,
-    run: signedOnly("jump"),
-  },
-  {
-    path: ["workspace", "rush"],
-    summary: "Front of the queue, and what stands in its way saves and steps aside. --force also stops CI's jobs in its way. Signed.",
-    who: ["owner"],
-    flags: ["json", "signed", "force", "yes"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    shell: true,
-    run: signedOnly("rush"),
-  },
-  {
-    path: ["workspace", "rule", "add"],
-    summary: "A standing rule: an agent's matching requests approve themselves. Signed, then confirm at the box.",
-    who: ["owner"],
-    flags: ["json", "signed"],
-    options: [
-      { name: "--agent", value: "AGENT", check: (v) => AGENT.test(v) },
-      { name: "--size", value: "SIZE", check: (v) => v === "light" || v === "heavy" },
-      { name: "--window", value: "HH:MM-HH:MM", check: (v) => parseWindow(v) !== undefined },
-      { name: "--expires", value: "DURATION", check: (v) => /^([1-9]|[12]\d|30)d$|^([1-9]\d{0,2})h$/.test(v) },
-      { name: "--key", value: "FINGERPRINT", check: (v) => FINGERPRINT.test(v) },
-    ],
-    check: (p) => (["agent", "size", "window", "expires"].some((k) => p.opts[k] === undefined) ? "rule add needs --agent, --size, --window and --expires (at most 30d)" : undefined),
-    shell: true,
-    run: signedOnly("rule add"),
-  },
-  {
-    path: ["workspace", "rule", "list"],
-    summary: "The standing rules: agent, size, window, expiry, uses, claim key and signer.",
-    who: ["anyone"],
-    flags: ["json"],
-    shell: true,
-    run: run("ruleListRun"),
-  },
-  {
-    path: ["workspace", "rule", "delete"],
-    summary: "Removes a standing rule at once. Signed.",
-    who: ["owner"],
-    flags: ["json", "signed"],
-    args: { name: "ID", min: 1, max: 1, check: (v) => RULE_ID.test(v) },
-    shell: true,
-    run: signedOnly("rule delete"),
   },
   {
     path: ["workspace", "clear"],

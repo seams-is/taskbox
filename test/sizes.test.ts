@@ -232,12 +232,6 @@ describe("the scheduler with sizes", () => {
     expect(starts(decide(input({ budget: { cpus: 10 }, snapshot: known([item("a", ["taskbox-linux-small"], NOW - 2 * M), item("b", ["taskbox-linux-small"], NOW - M)]) })))).toEqual(["1 linux small a"]);
     expect(starts(decide(input({ budget: { cpus: 10 }, slotStates: [vm(1, "macos", "default", "busy")], snapshot: known([item("a", ["taskbox-linux-small"], NOW - M)]) })))).toEqual([]);
   });
-  test("load VMs leave room for the largest real size", () => {
-    const loadItem = (k: string) => ({ ...item(k, ["taskbox-linux-small"], NOW - M), role: "load" as const });
-    const d = decide(input({ load: { on: true, only: false }, snapshot: known([1, 2, 3, 4, 5].map((i) => loadItem(`t${i}`))) }));
-    // 22.36 less large's 16.38 leaves 5.98 GB: one small load VM.
-    expect(d.filter((x) => x.do === "start" && x.role === "load").length).toBe(1);
-  });
   test("no source: a size above the warm one gets a turn after the floor, and gives way when no job comes", () => {
     const h = (since: number) => ({ macos: { noVmSince: 0 }, linux: { noVmSince: 0, sizes: { default: {}, small: {}, large: { noVmSince: since } } } });
     const st = [vm(1, "macos", "default", "waiting"), vm(2, "linux", "default", "waiting")];
@@ -466,7 +460,7 @@ describe("the loop's slot memory", () => {
 });
 
 describe("one cap, read everywhere", () => {
-  test("a box with vmsAtMost 5 has 5 for the loop, check, the load test, the timings and workspaces", async () => {
+  test("a box with vmsAtMost 5 has 5 for the loop, check, the timings and workspaces", async () => {
     const { slotCount } = await import("../src/loop.ts");
     const { slotsLine } = await import("../src/ops.ts");
     const { acceptance } = await import("../src/timings.ts");

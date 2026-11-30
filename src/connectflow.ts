@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } fro
 import { basename, dirname, join } from "node:path";
 import { readBoxFile } from "./boxsettings.ts";
 import { type AppRole, appName, appPage, conversionProblem, deleteLine, hookProblem, type InstallFail, installationProblem, installationsOf, installPage, PERMISSIONS, permissionsPage, publicProblem, reposProblem, ROLE_NAME, SLUG } from "./connect.ts";
-import type { Config, LoadRepo, Paths, SourceSettings } from "./config.ts";
+import type { Config, Paths, SourceSettings } from "./config.ts";
 import { jobLabel, leasePath, progressPath, type Report, reporter, reportsPath } from "./core/child.ts";
 import { begin, listOps, type Op, type OpFolder, readOp, writeOp } from "./core/ops.ts";
 import { opType } from "./optypes/index.ts";
@@ -15,7 +15,7 @@ import type { UnsignedHandler } from "./core/dispatch.ts";
 import { readRequest, readSpoolFile } from "./core/spool.ts";
 import type { Json } from "./core/statement.ts";
 import { CLOCK_LIMIT_S, clockOffsetS } from "./ghfail.ts";
-import { AppClient, apiCall, bodyOf, revokeToken, runnerGroupsOf, tokenCall, tokenRepos } from "./github.ts";
+import { AppClient, apiCall, bodyOf, revokeToken, tokenRepos } from "./github.ts";
 import { dropKey, keyFileName, listKeys, placePending, promoteKey, readAdoptedKey, readHeldKey } from "./keys.ts";
 import type { Log } from "./log.ts";
 import { runnerAppId, settingsRepoOf } from "./settings/connect.ts";
@@ -127,16 +127,13 @@ export function keptApp(cfg: Config, role: AppRole): { appId: number; slug?: str
   return s.type === "github-actions" ? { appId: s.appId, ...(s.app ? { slug: s.app } : {}), inBox: !!cfg.boxKeys?.includes("sources") } : undefined;
 }
 
-export type Wants = { jobs: string; load?: LoadRepo };
-export function wantsOf(cfg: Config, o: { jobs?: string; load?: LoadRepo | "off" } = {}): Wants {
-  const s = sourceOf(cfg);
-  const kept = s.type === "github-actions" ? s.repos.find((r): r is LoadRepo => typeof r === "object") : undefined;
-  const load = o.load === "off" ? undefined : (o.load ?? kept);
-  return { jobs: o.jobs ?? servedRepos(cfg)[0]!.name, ...(load ? { load } : {}) };
+export type Wants = { jobs: string };
+export function wantsOf(cfg: Config, o: { jobs?: string } = {}): Wants {
+  return { jobs: o.jobs ?? servedRepos(cfg)[0]!.name };
 }
 // The runner App: the settings repo, and the v2 release repo while a v2 install may read it.
 export const repoWants = (d: Pick<FlowDeps, "cfg">, role: AppRole, w: Wants): { want: string[]; may: string[] } =>
-  role === "runner" ? { want: [settingsRepoOf(d.cfg)], may: d.cfg.releaseRepo ? [`${d.cfg.org}/${d.cfg.releaseRepo}`] : [] } : { want: [w.jobs, ...(w.load ? [w.load.name] : [])], may: [] };
+  role === "runner" ? { want: [settingsRepoOf(d.cfg)], may: d.cfg.releaseRepo ? [`${d.cfg.org}/${d.cfg.releaseRepo}`] : [] } : { want: [w.jobs], may: [] };
 
 // key: GitHub refuses the key. clock: it refuses because the box's clock is off. fewer: the App lacks
 // a right its manifest has.
@@ -373,9 +370,9 @@ export async function uninstallAll(app: AppClient): Promise<boolean> {
   return all;
 }
 
-export const sourceSettings = (id: number, slug: string, w: Wants): SourceSettings => ({ type: "github-actions", appId: id, app: slug, repos: [w.jobs, ...(w.load ? [w.load] : [])] });
+export const sourceSettings = (id: number, slug: string, w: Wants): SourceSettings => ({ type: "github-actions", appId: id, app: slug, repos: [w.jobs] });
 const sameSource = (a: SourceSettings, b: SourceSettings) =>
-  a.type === "github-actions" && b.type === "github-actions" && a.appId === b.appId && a.app === b.app && JSON.stringify(a.repos.map((r) => (typeof r === "string" ? r : [r.name, r.runnerGroup]))) === JSON.stringify(b.repos.map((r) => (typeof r === "string" ? r : [r.name, r.runnerGroup])));
+  a.type === "github-actions" && b.type === "github-actions" && a.appId === b.appId && a.app === b.app && JSON.stringify(a.repos) === JSON.stringify(b.repos);
 
 // Keeping, once both are proved: pending keys renamed, box.json written, then each replaced App's key
 // goes. A replaced App's key was refused, so it can't uninstall itself: the line gives its delete link.
@@ -400,7 +397,7 @@ async function keep(d: FlowDeps, ready: Ready[], w: Wants): Promise<boolean> {
   return true;
 }
 
-export type ConnectOpts = { jobs?: string; load?: LoadRepo | "off" };
+export type ConnectOpts = { jobs?: string };
 
 // taskbox connect github: 0 when both pass, 1 when one couldn't be made true (a line says why). An op
 // that ends under it (its deadline, op cancel) drops what it left pending, as op cancel does.
@@ -423,66 +420,17 @@ async function connectOnce(d: FlowDeps, o: ConnectOpts): Promise<number> {
   const w = wantsOf(d.cfg, o);
   const jobsOwner = w.jobs.split("/")[0]!;
   if (jobsOwner.toLowerCase() !== d.cfg.org.toLowerCase()) return (d.say(`The jobs repo, ${w.jobs}, is in ${jobsOwner}, and this box's org is ${d.cfg.org}. The job source App installs only in its own org. Nothing changed.`), 1);
-  if (w.load && w.load.runnerGroup === d.cfg.runnerGroup) return (d.say(`The test repo's runner group must be its own, never ${d.cfg.runnerGroup}. Nothing changed.`), 1);
-  if (o.load === "off") return loadOff(d, w);
   const runner = await trueApp(d, "runner", w, keptApp(d.cfg, "source")?.appId);
   if (!runner) return 1;
   const source = await trueApp(d, "source", w, runner.id);
   if (!source) return 1;
   const ready = [runner, source];
-  if (w.load) {
-    const why = await loadGroupProblem(d, runner, w.load);
-    if (why) return (d.say(`Not connected: ${why}. Nothing changed.`), 1);
-  }
   const kept = sourceOf(d.cfg);
   const changed = ready.some((r) => r.pending) || d.cfg.runnerApp?.appId !== runner.id || !d.cfg.boxKeys?.includes("sources") || !sameSource(kept, sourceSettings(source.id, source.slug, w));
   if (!changed) return (d.say("Both Apps pass. Nothing changed."), 0);
   if (!(await keep(d, ready, w))) return 1;
   d.say(`Connected: ${ready.map((r) => `${ROLE_NAME[r.role]} ${r.slug}`).join(" and ")}. The loop takes them once no job runs. taskbox check shows them.`);
-  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR), and its templates (taskbox template apply).`);
-  return 0;
-}
-
-async function loadGroupProblem(d: FlowDeps, runner: Ready, load: LoadRepo): Promise<string | undefined> {
-  const pem = heldKey(d, "runner", runner.id, runner.pending);
-  if (!pem) return "the runner App's key isn't with the GitHub key keeper";
-  const t = await clientFor(d, runner.id, pem).token(runner.installation, { permissions: { organization_self_hosted_runners: "write" } }).catch(() => ({ status: 0 }));
-  if ("status" in t) return `GitHub answered ${t.status || "nothing"} for the runner App's token`;
-  try {
-    const r = await tokenCall(d.sys, t.token, "GET", `/orgs/${d.cfg.org}/actions/runner-groups?per_page=100`);
-    if (!r.ok) return `GitHub answered ${r.status} for the runner groups`;
-    return runnerGroupsOf(await bodyOf(r)).some((x) => x.name === load.runnerGroup) ? undefined : `there is no runner group named ${load.runnerGroup}`;
-  } finally {
-    await revokeToken(d.sys, t.token);
-  }
-}
-
-// --load off: the owner takes the App off the test repo first, then box.json drops it.
-async function loadOff(d: FlowDeps, w: Wants): Promise<number> {
-  const kept = keptApp(d.cfg, "source");
-  const pem = kept ? heldKey(d, "source", kept.appId) : undefined;
-  if (!kept || !pem) return (d.say("This box has no job source App yet. Type taskbox connect github first."), 1);
-  const app = clientFor(d, kept.appId, pem);
-  const only = { want: [w.jobs], may: [] };
-  let done = await proveApp(d, "source", app, only);
-  if (!done.ok && fixable(done)) {
-    const slug = kept.slug ?? (await slugOf(app)) ?? `app-${kept.appId}`;
-    const page = `${appPage(d.cfg.org, slug)}/installations`;
-    d.phase("installing-source", { open: page });
-    d.open(page);
-    d.say(`Take the App ${slug} off the test repo: on its Configure page, under Only select repositories, remove it. Waiting up to 10 minutes.`);
-    const until = d.sys.now() + WAIT_MS;
-    while (!done.ok && fixable(done) && d.sys.now() < until) {
-      await d.sys.sleep(POLL_MS);
-      check(d);
-      done = await proveApp(d, "source", app, only);
-    }
-  }
-  if (!done.ok) return (d.say(`Nothing changed: ${done.why}.`), 1);
-  d.phase("keeping");
-  writeBoxKeys(d, { sources: [sourceSettings(kept.appId, done.slug, w)] });
-  d.event("connect.kept", `The test repo is out of the job source App ${done.slug}.`, { role: "source", slug: done.slug, app: kept.appId });
-  d.say("The test repo is out of this box's settings. The loop takes it once no job runs.");
+  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR).`);
   return 0;
 }
 

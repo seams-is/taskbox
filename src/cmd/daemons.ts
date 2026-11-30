@@ -285,7 +285,6 @@ export const commands: CommandSpec[] = [
       const { loadConfig, sourceAppId, sourceKeyPath, timingsOf } = await import("../config.ts");
       const { GitHub } = await import("../github.ts");
       const { Log } = await import("../log.ts");
-      const { loadWanted } = await import("../load.ts");
       const { handOver, loopStopped, relabelDue, runLoop, underOldLabel } = await import("../loop.ts");
       const { QueueReader, queueReaderFor } = await import("../queue.ts");
       const { mirrorLogLine } = await import("../shared.ts");
@@ -322,8 +321,6 @@ export const commands: CommandSpec[] = [
         // box follows the jobs its VMs take.
         const keyPath = sourceKeyPath(p, sourceAppId(cfg));
         const reader = keeper ? (await import("../queue.ts")).brokerQueueReader(sys, cfg, log, brokerSourceTokens(keeper)) : queueReaderFor(sys, cfg, p.actionsKeyDir, keyPath, cu, log);
-        // v2.6.0: the test repo is read only while a load test session is on, and for 2 minutes after.
-        if (reader instanceof QueueReader) reader.loadWanted = () => loadWanted(p, sys.now());
         // What the source sees waiting is kept for taskbox job list. No job runs yet, so no job file
         // a loop before this one left stands (jobs.ts).
         const { recordQueued, startJobFiles } = await import("../jobs.ts");

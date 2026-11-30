@@ -165,11 +165,11 @@ describe("a signed request through the agent spool", () => {
 
   const t1h = ["--timeout", "1h"];
   // Each case passes every check but the one it names.
-  const refusals: [string, string, string, (n: { box: string; rules: string }) => { words: string[]; word: string }][] = [
+  const refusals: [string, string, string, (n: { box: string; claims: string }) => { words: string[]; word: string }][] = [
     ["a stale nonce", "stale-state", "nonce isn't the box's current one", () => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: "b".repeat(32) }) })],
     ["the wrong key", "signature", "isn't signed by an approver key", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.box, key: stranger }) })],
     ["no presence flag", "signature", "isn't signed by an approver key", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.box, flags: 0 }) })],
-    ["the wrong subject, with that subject's own nonce", "denied", "signs drain for rules", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.rules, subject: "rules" }) })],
+    ["the wrong subject, with that subject's own nonce", "denied", "signs drain for claims", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.claims, subject: "claims" }) })],
     ["other args than the command's", "denied", "arguments aren't this command's", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(true), nonce: n.box }) })],
     ["another action than the command's", "denied", "signs boom for box", (n) => ({ words: t1h, word: signFor({ action: "boom", args: drainArgs(), nonce: n.box }) })],
     ["a time 6 minutes off", "expired", "more than 5 minutes", (n) => ({ words: t1h, word: signFor({ action: "drain", args: drainArgs(), nonce: n.box, at: T - 6 * 60_000 }) })],
@@ -179,14 +179,14 @@ describe("a signed request through the agent spool", () => {
       `refuses ${name}, applies nothing, and leaves the nonces as they were`,
       async () => {
         const b = await box();
-        const n = { box: ((await nonceOf(b.d, "box")) as { nonce: string }).nonce, rules: ((await nonceOf(b.d, "rules")) as { nonce: string }).nonce };
+        const n = { box: ((await nonceOf(b.d, "box")) as { nonce: string }).nonce, claims: ((await nonceOf(b.d, "claims")) as { nonce: string }).nonce };
         const m = make(n);
         const out = await sendSigned(line({ path: ["drain"] }, m.words, m.word).c, b.d);
         expect(out).toMatchObject({ exit: code === "expired" ? 4 : 1, error: { code, message: expect.stringContaining(message) } });
         expect(b.applied).toEqual([]);
         expect(b.nonce()).toBe(n.box);
         const r = readNonces(b.s.nonces, me);
-        expect(r.kind === "ok" && currentNonce(r.value, "rules")).toBe(n.rules);
+        expect(r.kind === "ok" && currentNonce(r.value, "claims")).toBe(n.claims);
       },
       SLOW,
     );
@@ -380,7 +380,7 @@ describe("what the agent account can plant in the spool", () => {
 
   test("a signed request with fields beside word, action and args is refused unchecked", async () => {
     const b = await box();
-    const r = writeSpoolFile(b.s.agentSpool, "signed", { word: "a.b", action: "drain", args: {}, subject: "rules" }, b.sys);
+    const r = writeSpoolFile(b.s.agentSpool, "signed", { word: "a.b", action: "drain", args: {}, subject: "claims" }, b.sys);
     await b.job();
     expect(readOutcome(b.d.outcomes, r.id, me)).toMatchObject({ kind: "ok", value: { ok: false, code: "usage" } });
   });
@@ -752,7 +752,7 @@ describe("signatures and the order requests are seen in", () => {
       let b!: Awaited<ReturnType<typeof box>>;
       let during = "";
       const verify = { ...v, run: async (cmd: string, args: string[], opts?: { stdin?: string | Uint8Array; timeoutMs?: number }) => {
-        during = await nonceFor(b.s.nonces, "rules", { rootUid: me, now: T });
+        during = await nonceFor(b.s.nonces, "claims", { rootUid: me, now: T });
         return v.run(cmd, args, opts);
       } };
       b = await box({ verify });

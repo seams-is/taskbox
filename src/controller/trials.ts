@@ -16,7 +16,7 @@ export const TRIALS: readonly Trial[] = [
   { name: "release-key", what: "On the signing Mac, sign a draft release: taskbox sign VERSION.", look: "Touch ID asks once, the release publishes, and taskbox sign --fingerprint shows the key the boxes pin." },
   { name: "github-run", what: "Run taskbox connect github for a box against a throwaway org, then one job there.", look: "Both Apps are made and installed, the box takes the job, and taskbox job list shows it succeeded." },
   { name: "runner-group", what: "Set runnerGroup.workflows in that box's settings, and wait for the guard's hourly pass.", look: "taskbox check shows the Runner group row OK, with the workflows the settings name." },
-  { name: "claude-checks", what: "In Claude Code, try taskbox mcp's logs tool in each permission mode, and break the status line command once.", look: "logs asks you each time in every mode, the rule's name is the one tool, and a broken status line shows nothing worse than a blank." },
+  { name: "claude-checks", what: "In Claude Code, try taskbox mcp's logs tool in each permission mode.", look: "logs asks you each time in every mode, and the rule's name is the one tool." },
   { name: "metal-unreal", what: "On the box, run the Metal and Unreal spike in a macOS VM.", look: "The spike's own result says passed." },
 ];
 

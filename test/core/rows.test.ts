@@ -2,13 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { AWAY_ONLY } from "../../src/away.ts";
 import { CHECK_EXTRA, type CheckContext, INSTALL_PREFLIGHT, PRESTART } from "../../src/checks.ts";
 import { type Row, rowsFor, rowsProblem } from "../../src/core/rows.ts";
-import { TEST_REPO_ROW } from "../../src/loadcmd.ts";
 import { SECOND_KEY_ROW } from "../../src/queue.ts";
 import { allRows, rows } from "../../src/rows/index.ts";
 import { CFG } from "../helpers.ts";
 
 const names = (l: [string, unknown][]) => l.map(([n]) => n);
-const ctx = (load = false) => ({ cfg: { ...CFG, ...(load ? { sources: [{ type: "github-actions", appId: 4242, repos: [CFG.jobsFrom, { name: "example-org/load", role: "load", runnerGroup: "taskbox-load" }] }] } : {}) } }) as unknown as CheckContext;
+const ctx = () => ({ cfg: CFG }) as unknown as CheckContext;
 
 describe("the check-row registry", () => {
   test("each place holds v2's rows in v2's order", () => {
@@ -24,11 +23,6 @@ describe("the check-row registry", () => {
     inOrder(names(rows("check", ctx())), [...names(PRESTART), ...extra, SECOND_KEY_ROW, "Sizes", "Tool cache", "Screen Sharing and VM starts"]);
     inOrder(names(rows("away", ctx())), [...names(AWAY_ONLY), ...names(PRESTART), ...extra]);
     inOrder(names(rows("preflight")), names(INSTALL_PREFLIGHT));
-  });
-  test("the test repo's row shows only with a load repo", () => {
-    expect(names(rows("check", ctx(true)))).toContain(TEST_REPO_ROW);
-    expect(names(rows("check", ctx()))).not.toContain(TEST_REPO_ROW);
-    expect(names(rows("check"))).not.toContain(TEST_REPO_ROW);
   });
   test("the same function runs as before", () => {
     const fn = PRESTART.find(([n]) => n === "FileVault")![1];

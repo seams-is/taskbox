@@ -17,8 +17,23 @@ import { footer } from "./screens.ts";
 import { SSH, sshPath } from "./ssh.ts";
 import { currentTag, pinFile, signersIn, type UpdateDeps } from "./update.ts";
 import { existsSync } from "node:fs";
-import { type Gh, printable } from "../hold.ts";
-import { ownerGh } from "./load.ts";
+import type { Deps } from "./reach.ts";
+
+export type Gh = (args: string[], stdin?: string) => Promise<{ code: number; stdout: string; stderr: string }>;
+const printable = (s: string, max: number) => s.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, max);
+
+// The owner's gh, where Homebrew puts it, run with the controller's fixed environment and the
+// owner's home, so its own stored sign-in is used. Bodies go on stdin.
+export const GH_AT = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+export function ownerGh(d: Deps): Gh | undefined {
+  const at = GH_AT.find((p) => (d.exists ?? existsSync)(p));
+  if (!at) return undefined;
+  return async (args, stdin) => {
+    // The runner's environment is fixed; HOME is given to gh alone, by env.
+    const r = await d.run(["/usr/bin/env", `HOME=${d.userHome}`, at, ...args], { limitMs: 60_000, maxBytes: 4_000_000, ...(stdin !== undefined ? { stdin: new TextEncoder().encode(stdin) } : {}) });
+    return { code: r.code ?? 1, stdout: r.stdout, stderr: r.stderr };
+  };
+}
 
 // ADMIN@HOST: a macOS short name, and a LAN name or address.
 export const HOST = /^([a-z_][a-z0-9_-]{0,31})@([A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*)$/;

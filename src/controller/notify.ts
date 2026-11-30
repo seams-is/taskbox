@@ -1,10 +1,8 @@
 // taskbox notify: one run of the notifier. It reads each paired box, leaves a poll in its agent spool,
-// keeps the hold lease the box names this controller to write, and returns what to post. launchd
+// and returns what to post. launchd
 // runs it every 30 s with --post; what it keeps between runs is notify.json, 0600.
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { cleanLine } from "../envelope.ts";
-import { endLease, type Gh, type LeaseMemory, leaseDone, leaseStep, writeLease } from "../hold.ts";
 import { parseStatement } from "../release.ts";
 import { type Home, type Paired, readSmall, type Source, writePrivateFile } from "./home.ts";
 import { API, type Fetch, get, MAX, RELEASE_TAG, STATEMENT } from "./releases.ts";
@@ -28,7 +26,6 @@ interface BoxMemory {
   offlineSince?: number;
   offline?: boolean; // offline was said
   told?: Record<string, { at: number; held?: number }>; // each cause's last note
-  lease?: LeaseMemory;
 }
 export interface Memory {
   v: 1;
@@ -66,7 +63,6 @@ export function readMemory(h: Home): Memory {
 }
 
 export interface NotifyDeps extends Deps {
-  gh?: Gh; // the owner's own gh, for the hold lease
   fetch?: Fetch; // GitHub's public API, for the releases
 }
 
@@ -100,14 +96,6 @@ async function newReleases(d: NotifyDeps, src: Source, kept: ReleaseMemory | und
     notes.push({ box: "", title: `taskbox ${tag} published`, body: `${commit}, on ${repo}. Not signed here? Look before the boxes take it.` });
   }
   return { repo, seen: [...new Set([...tags, ...prev.seen])].slice(0, 50), readAt: now };
-}
-
-// The hold the box reports in its status, and whether it names this controller as the lease's writer.
-// A box that says neither has no hold for the lease, so nothing is written for it.
-export function holdOf(result: Record<string, unknown>, id: string) {
-  const h = result.hold && typeof result.hold === "object" ? (result.hold as Record<string, unknown>) : undefined;
-  const hold = h && Number.isSafeInteger(h.since) && typeof h.why === "string" ? { since: h.since as number, why: h.why } : undefined;
-  return { hold, writer: h?.writer === id, requestWaiting: result.requestWaiting === true };
 }
 
 // At most one note per box and cause in this long; the next one counts those held back.
@@ -152,15 +140,6 @@ async function oneBox(d: NotifyDeps, box: Paired, m: BoxMemory, id: string, stat
     if (word && BAD.has(word) && word !== m.state) tell(m, notes, now, word, { box: name, title: `${name}: ${word}`, body: `Open taskbox to see why: taskbox status --box ${name}.` });
     m.state = word;
   }
-  // The hold lease, when the box names this controller as its writer, and only in the jobs repo the
-  // pairing names: never a repo the box's own answer names.
-  const v = result ? holdOf(result, id) : { hold: undefined, writer: false, requestWaiting: false };
-  m.lease ??= {};
-  const step = leaseStep(name.toLowerCase(), { answered: !!result, hold: v.hold, requestWaiting: v.requestWaiting }, m.lease, now, v.writer);
-  if (step.do !== "none" && d.gh && box.jobsRepo) {
-    const why = step.do === "write" ? await writeLease(d.gh, box.jobsRepo, step.lease) : await endLease(d.gh, box.jobsRepo, name.toLowerCase());
-    if (!why) leaseDone(m.lease, step, now);
-  }
 }
 
 // One run: what to post. Nothing is posted here.
@@ -182,6 +161,8 @@ export async function notifyOnce(d: NotifyDeps): Promise<Note[]> {
     await Promise.all(
       cfg.config.boxes.map(async (b) => {
         const m = mem.boxes[b.node] ?? {};
+        // The hold lease an older release kept here is gone.
+        delete (m as Record<string, unknown>).lease;
         kept[b.node] = m;
         await oneBox(d, b, m, mem.id, ts.state, notes);
       }),
@@ -214,6 +195,3 @@ export function agentPlist(taskbox: string): string {
 `;
 }
 
-// The owner's gh, at the paths Homebrew puts it, run with the controller's fixed environment.
-export const GH_PATHS = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
-export const ghAt = (exists: (p: string) => boolean = existsSync) => GH_PATHS.find(exists);

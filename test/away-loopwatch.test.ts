@@ -11,7 +11,7 @@ import { noteGuardRestart, writeLoopState } from "../src/loop.ts";
 import { LOOP_KICK_GAP_MS, LOOP_WATCH_EXTRA_MS, newLoopWatch, readKick, readOwnedJson, runningNow, watchLoop, writeKick } from "../src/loopwatch.ts";
 import { readLoop } from "../src/watch.ts";
 import { FakeSys } from "./fake.ts";
-import { loopDeps, quietLogins, servicesObey, tempRoot } from "./helpers.ts";
+import { loopDeps, quietBox, servicesObey, tempRoot } from "./helpers.ts";
 
 const MIN = 60_000;
 const ME = process.getuid!();
@@ -20,7 +20,7 @@ const NOT_RUNNING = `gui/${ME}/${AGENT_LABEL} = {\n\tstate = not running\n}\n`;
 
 function setup(o: { print?: string; ci?: boolean } = {}) {
   const sys = new FakeSys();
-  quietLogins(sys);
+  quietBox(sys);
   servicesObey(sys);
   const calls: string[][] = [];
   sys.responders.unshift((cmd, args) => {

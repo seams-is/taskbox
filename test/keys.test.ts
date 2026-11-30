@@ -85,24 +85,6 @@ describe("proving the key with GitHub", () => {
   });
 });
 
-describe("the App with a test repo (v2.6.0)", () => {
-  const LCFG: Config = { ...QCFG, actionsAppId: undefined, sources: [{ type: "github-actions", appId: 4242, repos: ["example-org/app", { name: "example-org/load", role: "load", runnerGroup: "taskbox-load" }] }] };
-  test("on both repos, or on the real repo alone while the test repo is added or removed, passes", async () => {
-    for (const repos of [["example-org/app", "example-org/load"], ["example-org/app"]]) {
-      const { d, sys } = box();
-      github(sys, { repos });
-      expect(await proveActionsKey(d, LCFG, KEY2)).toBeUndefined();
-    }
-  });
-  test("on the test repo without the real one, or on any other repo, is refused", async () => {
-    for (const repos of [["example-org/load"], ["example-org/app", "example-org/load", "example-org/taskbox"], ["example-org/app", "example-org/other"]]) {
-      const { d, sys } = box();
-      github(sys, { repos });
-      expect(await proveActionsKey(d, LCFG, KEY2)).toEqual({ why: "that App must be installed on example-org/app, may be on example-org/load, and on no other repo", grew: true });
-    }
-  });
-});
-
 describe("placing a key", () => {
   test("written in root's folder under its App's ID, the service's at mode 600", async () => {
     const { d, sys, p, chowned } = box();

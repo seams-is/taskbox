@@ -126,18 +126,15 @@ const TABLE: { good: string[]; bad: string[] }[] = [
   { good: ["status", "status --json", "status -w", "status --watch", "status -w --json"], bad: ["status myproject", "status --force", "status -f", "status --json --json", "status --state /tmp/x"] },
   { good: ["logs", "logs --json", "logs -f", "logs --follow --json", "logs --since 2h --until 1h -n 20 --from guard --grep pull --json", "logs --since 2026-11-27T10:00:00Z --from install"], bad: ["logs -n", "logs -w", "logs --from cron", "logs --grep", "logs x"] },
   { good: ["check", "check --away", "check --away --json"], bad: ["check --away --away", "check away", "check --yes"] },
-  { good: ["logins", "logins --all --json"], bad: ["logins --refused", "logins x"] },
   { good: ["hello", "hello --json --answers 4,3"], bad: ["hello x", "hello --answers"] },
-  { good: ["nonce box", "nonce rules --json", "nonce nova-1"], bad: ["nonce", "nonce Box", "nonce box rules", "nonce box --signed a.b", "nonce ../x"] },
+  { good: ["nonce box", "nonce claims --json", "nonce nova-1"], bad: ["nonce", "nonce Box", "nonce rules", "nonce box claims", "nonce box --signed a.b", "nonce ../x"] },
   { good: ["poll 0123456789abcdef", "poll 0123456789abcdef --json"], bad: ["poll", "poll 0123", "poll 0123456789ABCDEF", "poll 0123456789abcdef x"] },
   { good: ["size list", "size list --json"], bad: ["size", "size list small", "size list -n 5", "size list --force"] },
   { good: ["tool list", "tool list --json", "tool refresh", "tool refresh --timeout 30m --json", "tool refresh --detach", "image list", "image list --json", "image pull linux", "image pull macos --detach --json", "image pull linux --timeout 1h"], bad: ["tool", "tool list bun", "tool list -w", "tool refresh --force", "tool refresh --timeout soon", "tool add", "image", "image list macos", "image list --force", "image pull", "image pull windows", "image pull linux macos", "image pull linux -y"] },
   { good: ["events", "events --json", "events -f", "events --since 1h --until 2026-11-20", "events --type drain --op op_01JD8Q4ABCDEFGHJKMNPQRSTVW --subject box", "events --type job.started -f --json"], bad: ["events -w", "events --type Drain", "events --op x", "events --subject ../x", "events x"] },
   { good: ["selftest run", "selftest run --detach --json", "selftest run --timeout 30m", "selftest run --release 3.0.1-rc.2", "selftest list", "selftest list -n 5 --json"], bad: ["selftest", "selftest run --release soon", "selftest run --force", "selftest list --all", "selftest list x"] },
   { good: ["job list", "job list -n 50", "job list --tail 5 --all --json", "job list --state running --kind linux --since 2h -w", "job list --result passed --class merge --size small", "job timings --json"], bad: ["job", "job list 50", "job list -n x", "job list -n 0", "job list -n", "job list --state lost", "job list -w --json", "job timings --all", "job cancel"] },
-  { good: ["job show j_0123abcd", "job show job-j_0123abcd -w", "job logs j_0123abcd -f", "job show 3141592653 --json", "job logs 42 --tail 20 --json", "job cancel j_0123abcd", "job cancel 42 -y --json", "job show j_0123abcd --net"], bad: ["job show", "job show j_0123ABCD", "job show ../x", "job show j_0123abcd -w --json", "job logs j_0123abcd -f --json", "job cancel j_0123abcd --json", "job cancel 0", "job cancel j_0123abcd --force", "job list --net"] },
-  { good: ["load status", "load report --session 3 --json", "load start --pattern burst --only --for 2h", "load stop"], bad: ["load report --session x", "load status --since 1h", "load begin"] },
-  { good: ["template show box-check", "template show test-job", "template show load", "template list", "template list --json"], bad: ["template show", "template show watchdog", "template show load load", "template list box-check"] },
+  { good: ["job show j_0123abcd", "job show job-j_0123abcd -w", "job logs j_0123abcd -f", "job show 3141592653 --json", "job logs 42 --tail 20 --json", "job cancel j_0123abcd", "job cancel 42 -y --json"], bad: ["job show", "job show j_0123ABCD", "job show ../x", "job show j_0123abcd -w --json", "job logs j_0123abcd -f --json", "job cancel j_0123abcd --json", "job cancel 0", "job cancel j_0123abcd --force", "job list --net", "job show j_0123abcd --net"] },
   { good: ["policy show", "policy show --owner you@example.com --admin boss --admin deputy --whole"], bad: ["policy", "policy show --owner nobody", "policy show --admin 'a b'", "policy show --whole --whole"] },
   { good: ["settings show", "settings show --pending --origin --json", "settings apply 0123456789abcdef0123456789abcdef01234567", "settings repo example-org/box-settings --json", "update --check", "withdraw pc_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", "confirm", "confirm --refuse pc_01JD8Q4ZZZZZZZZZZZZZZZZZZZ --json"], bad: ["settings show x", "settings apply 0123abc", "settings apply", "settings repo nothing", "withdraw x", "confirm --refuse ../x", "confirm -y"] },
   { good: ["op list", "op list --state running --type drain --since 1h --json", "op show op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ -w --timeout 5m", "op cancel op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ -y"], bad: ["op list --state ended", "op show", "op show x", "op cancel", "op cancel op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ --force"] },
@@ -145,15 +142,14 @@ const TABLE: { good: string[]; bad: string[] }[] = [
   { good: ["update", "update v3.0.0-rc.1", "update --to v2.6.1", "update --to 3.0.1", "update --check", "update --repair", "update --force --timeout 30m", "update --detach -y", "release list", "release list --all", "release show 3.0.1", "release show v3.0.0-rc.2"], bad: ["update main", "update v2.0", "update v2.6.1 --to v2.6.1", "update --to main", "update --channel beta", "release show", "release show main", "release list x"] },
   { good: ["rollback", "rollback --to 2.6.1", "rollback --to v3.0.1 --detach", "remove", "remove --keep-images --json", "unlock", "key reset approver", "workspace clear nova", "confirm", "confirm --refuse screen-sharing", "confirm --refuse pc_01HZZZZZZZZZZZZZZZZZZZZZZZ"], bad: ["rollback --to main", "rollback 2.6.1", "confirm now", "confirm -y", "confirm --refuse", "confirm --refuse ../x", "confirm --refuse pc_1", "remove box-1", "remove -y", "remove --yes", "unlock -y", "unlock ci", "key reset", "key reset approver x", "workspace clear", "workspace clear ../x"] },
   { good: ["key list", "key list --json", "key rotate runner", "key rotate tailscale --timeout 10m --json", "key rotate source --detach", "key trust approver", "key trust approver -y --json", "key trust release /Users/boss/release.pub -y", "key reset approver -y", "confirm --refuse pc_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", "key add approver", "key offer approver", "key code op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ --state aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --code abc"], bad: ["key add runner", "key offer approver --key x", "key rotate", "key rotate release", "key rotate runner source", "key rotate approver --new short", "key rotate tailscale --seal x", "key trust", "key trust approver x", "key trust release", "key trust release relative.pub", "key trust release /a/../b", "key list x", "confirm pc_01JD8Q4ZZZZZZZZZZZZZZZZZZZ"] },
-  { good: ["connect github", "connect github --jobs example-org/app", "connect status", "connect listen", "connect github --load example-org/load --group taskbox-load", "connect github --load off", "connect github --json", "connect github --timeout 30m --json", "connect begin --runner aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "connect begin --runner aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --jobs example-org/app", "connect code op_01JD8Q4ABCDEFGHJKMNPQRSTVW --state aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --code abc", "disconnect github", "disconnect github -y --json"], bad: ["connect github --detach", "connect", "connect gitlab", "connect begin --runner x", "connect code op_x", "connect code op_01JD8Q4ABCDEFGHJKMNPQRSTVW --code a;b", "connect github --load example-org/load", "connect github --new-key", "disconnect"] },
+  { good: ["connect github", "connect github --jobs example-org/app", "connect status", "connect listen", "connect github --json", "connect github --timeout 30m --json", "connect begin --runner aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "connect begin --runner aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --jobs example-org/app", "connect code op_01JD8Q4ABCDEFGHJKMNPQRSTVW --state aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --code abc", "disconnect github", "disconnect github -y --json"], bad: ["connect github --detach", "connect", "connect gitlab", "connect begin --runner x", "connect code op_x", "connect code op_01JD8Q4ABCDEFGHJKMNPQRSTVW --code a;b", "connect github --load example-org/load", "connect github --new-key", "disconnect"] },
   { good: ["install --bootstrap /tmp/x", "guard", "guardwatch", "loop", "rollback-watch", "broker"], bad: ["install --bootstrap", "guard x"] },
-  { good: ["netwatch", "netwatch parse bridge100 32 failures 14"], bad: ["netwatch x", "netwatch parse bridge100 32 failures"] },
   // The agent's release is under the workspace noun, so a release list can register.
   { good: [], bad: ["release nova-1"] },
   // Workspace ids are an agent's name and a number. Words go as one argument, so the table's lines use one-word words.
   {
-    good: ["workspace request --as nova --size heavy --why Render", "workspace request --as nova --why Render --json", "workspace list", "workspace list --state ready -w", "workspace status nova-1 --json", "workspace wait nova-1 --for ended --timeout 10m", "workspace connect nova-1", "workspace progress nova-1 Frames --step 1/4 --saved", "workspace end nova-1 --force", "workspace approve nova-1 --size light", "workspace deny nova-1 --reason later", "workspace pause nova-1", "workspace resume nova-1", "workspace pause nova-1 --to light", "workspace pause nova-1 --now -y", "workspace jump nova-1", "workspace rush nova-1 --force", "workspace rule add --agent nova --size light --window 22:00-07:00 --expires 30d", "workspace rule list", "workspace rule delete r_001", "workspace progress nova-1 Light --saved --downsized", "workspace screen nova-1 shot", "workspace screen nova-1 click 10 20", "workspace screen nova-1 type hello", "workspace screen nova-1 key cmd+s", "workspace screen nova-1 click 1 2 --double", "workspace request --as nova --why x --screen", "workspace approve nova-1 --size light --screen"],
-    bad: ["workspace request --as nova", "workspace request --as Owner! --why x", "workspace request --as nova --why x --size huge", "workspace list --state gone", "workspace list --json -w", "workspace status nova", "workspace wait nova-1 --for gone", "workspace progress nova-1", "workspace progress nova Frames", "workspace progress nova-1 Frames --step 5/4", "workspace end", "workspace approve nova-1 --size huge", "workspace deny", "workspace pause nova-1 --to heavy", "workspace pause nova-1 --to light --now", "workspace rule add --agent nova --size whole --window 22:00-07:00 --expires 30d", "workspace rule add --agent nova --size light --window 22:00-07:00 --expires 31d", "workspace rule add --agent nova --size light --window 7-8 --expires 1d", "workspace rule delete nova-1", "workspace progress nova-1 Light --downsized", "workspace resume", "workspaces", "queue --as nova --why x", "workspace screen nova-1", "workspace screen nova-1 click 10", "workspace screen nova-1 key cmd+nope", "workspace screen nova-1 rclick 1 2", "workspace screen nova-1 move 1 2 --double", "workspace screen nova shot", "workspace request --size whole --why x --screen"],
+    good: ["workspace request --as nova --size heavy --why Render", "workspace request --as nova --why Render --json", "workspace list", "workspace list --state ready -w", "workspace status nova-1 --json", "workspace wait nova-1 --for ended --timeout 10m", "workspace connect nova-1", "workspace progress nova-1 Frames --step 1/4 --saved", "workspace end nova-1 --force", "workspace approve nova-1 --size light", "workspace deny nova-1 --reason later", "workspace pause nova-1", "workspace resume nova-1", "workspace pause nova-1 --to light", "workspace pause nova-1 --now -y", "workspace progress nova-1 Light --saved --downsized", "workspace screen nova-1 shot", "workspace screen nova-1 click 10 20", "workspace screen nova-1 type hello", "workspace screen nova-1 key cmd+s", "workspace screen nova-1 click 1 2 --double", "workspace request --as nova --why x --screen", "workspace approve nova-1 --size light --screen"],
+    bad: ["workspace request --as nova", "workspace request --as Owner! --why x", "workspace request --as nova --why x --size huge", "workspace list --state gone", "workspace list --json -w", "workspace status nova", "workspace wait nova-1 --for gone", "workspace progress nova-1", "workspace progress nova Frames", "workspace progress nova-1 Frames --step 5/4", "workspace end", "workspace approve nova-1 --size huge", "workspace deny", "workspace pause nova-1 --to heavy", "workspace pause nova-1 --to light --now", "workspace jump nova-1", "workspace rush nova-1 --force", "workspace rule list", "workspace progress nova-1 Light --downsized", "workspace resume", "workspaces", "queue --as nova --why x", "workspace screen nova-1", "workspace screen nova-1 click 10", "workspace screen nova-1 key cmd+nope", "workspace screen nova-1 rclick 1 2", "workspace screen nova-1 move 1 2 --double", "workspace screen nova shot", "workspace request --size whole --why x --screen"],
   },
 ];
 
@@ -209,9 +205,9 @@ describe("the command line", () => {
   });
 
   test("--box must name this box", async () => {
-    const r = await run(["logins", "--box", "taskbox-2"]);
+    const r = await run(["logs", "--box", "taskbox-2"]);
     expect([r.code, r.said, r.errs]).toEqual([2, [], ["This is taskbox-1: --box taskbox-2 names another box."]]);
-    const own = await run(["logins", "--box", "taskbox-1"]);
+    const own = await run(["logs", "--box", "taskbox-1"]);
     expect(own.code).toBe(0);
   });
 
@@ -230,8 +226,8 @@ describe("the command line", () => {
   });
 
   test("root's commands re-run through sudo with every word, for each path", async () => {
-    const r = await run(["connect", "github", "--load", "off"], CALLERS.admin);
-    expect([r.code, r.errs, r.ttys]).toEqual([0, ["taskbox connect github needs your admin password."], [["/usr/bin/sudo", "-p", "Password for %u: ", "--", "/opt/taskbox/bin/taskbox", "connect", "github", "--load", "off"]]]);
+    const r = await run(["connect", "github", "--jobs", "example-org/app"], CALLERS.admin);
+    expect([r.code, r.errs, r.ttys]).toEqual([0, ["taskbox connect github needs your admin password."], [["/usr/bin/sudo", "-p", "Password for %u: ", "--", "/opt/taskbox/bin/taskbox", "connect", "github", "--jobs", "example-org/app"]]]);
   });
 });
 
@@ -446,12 +442,6 @@ describe("v2.6.0's old names", () => {
     [["stop", "--drain"], "taskbox stop --drain is now taskbox drain.", "drain"],
     [["clean"], "taskbox clean is now taskbox prune.", "prune"],
     [["undo"], "taskbox undo is now taskbox rollback.", "rollback"],
-    [["load"], "taskbox load is now taskbox load status.", "load status"],
-    [["load", "on", "--only"], "taskbox load on is now taskbox load start.", "load start"],
-    [["load", "off"], "taskbox load off is now taskbox load stop.", "load stop"],
-    [["load", "workflow"], "taskbox load workflow is now taskbox template show load.", "template show load"],
-    [["watchdog"], "taskbox watchdog is now taskbox template show box-check.", "template show box-check"],
-    [["canary"], "taskbox canary is now taskbox template show test-job.", "template show test-job"],
   ];
 
   test("each prints its one line and exits 2; each replacement is a command", async () => {
@@ -472,7 +462,6 @@ describe("v2.6.0's old names", () => {
   test("hold and share keep v2.2.0's line; stop alone keeps its name", async () => {
     expect((await run(["hold"])).errs).toEqual(["taskbox hold is gone from v2.2.0: jobs share the box with every user, all the time. To stop jobs, taskbox types taskbox stop."]);
     expect(renamed(["stop"])).toBeUndefined();
-    expect(renamed(["load", "report"])).toBeUndefined();
   });
 });
 
@@ -488,7 +477,7 @@ describe("the footer on every command", () => {
     const status = (await run(["status"], reader, { prep })).said.find((l) => l.startsWith("Now: "));
     expect(status).toBeDefined();
     expect(status).not.toContain("private");
-    for (const argv of [["hello"], ["logins"], ["template", "show", "box-check"]]) {
+    for (const argv of [["hello"], ["logs"]]) {
       const r = await run(argv, reader, { prep });
       const line = [...r.said, ...r.errs].find((l) => l.startsWith("Now: "));
       expect({ argv, line }).toEqual({ argv, line: status });
@@ -496,15 +485,16 @@ describe("the footer on every command", () => {
   });
 
 
-  test("hello and load status, which skipped it in v2.x, end with Now, Did and Next", async () => {
-    for (const argv of [["hello"], ["load", "status"]]) {
+  test("hello, which skipped it in v2.x, ends with Now, Did and Next", async () => {
+    for (const argv of [["hello"]]) {
       const r = await run(argv);
       expect({ argv, tail: r.said.slice(-3).map((l) => l.split(":")[0]) }).toEqual({ argv, tail: ["Now", "Did", "Next"] });
     }
   });
 
   test("a file's footer goes to stderr, so the file copies clean", async () => {
-    const r = await run(["template", "show", "box-check"]);
+    const admins = (sys: FakeSys) => sys.responders.push((cmd, args) => (cmd === "/usr/bin/dscl" && args[2] === "/Groups/admin" ? { code: 0, stdout: "GroupMembership: root\n", stderr: "" } : undefined));
+    const r = await run(["policy", "show", "--whole"], CALLERS.ci, { setup: admins });
     expect(r.code).toBe(0);
     expect(r.said.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
     expect(r.errs.slice(-3).map((l) => l.split(":")[0])).toEqual(["Now", "Did", "Next"]);

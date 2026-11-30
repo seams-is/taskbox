@@ -1,5 +1,5 @@
 // The guard-pass registry. The guard reads pf every 2 s (guard.ts guardWatch); everything else it
-// does is a pass beside that tick: the workspaces, the loop's watch, the logins record, tailscaled's
+// does is a pass beside that tick: the workspaces, the loop's watch, tailscaled's log, tailscaled's
 // watch, and what later packages add (the control pass, guardwatch's beat). A package that adds a pass
 // adds a file of passes (src/passes/) and one line in src/passes/index.ts, and never edits guard.ts.
 //

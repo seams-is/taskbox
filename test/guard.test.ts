@@ -9,7 +9,7 @@ import { type Config, loadConfig, paths } from "../src/config.ts";
 import { ANCHOR, anchorRules, expectedLoaded, GUARD_FRESH_MS, guardOnce, inTailnet, loadedMatches, PFCTL, readGuard, screenSharingPeers, tunAddresses, writeGuard } from "../src/guard.ts";
 import { oneJob } from "../src/loop.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, loopDeps, quietBox, quietLogins, servicesObey, socketDirOk, tailnetPinned, tempRoot, testBox } from "./helpers.ts";
+import { CFG, loopDeps, quietBox, servicesObey, socketDirOk, tailnetPinned, tempRoot, testBox } from "./helpers.ts";
 
 const me = process.getuid!();
 const HEAD = "Active Internet connections (including servers)\nProto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n";
@@ -631,7 +631,7 @@ describe("the guard's watch", () => {
   test("reads the rules every 2 s, writes the record each time, and puts gone rules back at once", async () => {
     const { guardWatch, GUARD_TICK_MS } = await import("../src/guard.ts");
     const sys = new FakeSys();
-    quietLogins(sys);
+    quietBox(sys);
     servicesObey(sys);
     let ticks = 0;
     let wiped = false;

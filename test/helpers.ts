@@ -99,7 +99,6 @@ const QUIET_ACCOUNTS: [string, RunResult][] = [
   ["/usr/bin/dscl . -read /Groups/com.apple.access_screensharing GroupMembership NestedGroups", out("No such key: GroupMembership\nNestedGroups: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\n")],
   // No account but the agent has taskbox's shell, and taskbox's own two aren't made yet.
   ["/usr/bin/dscl . -list /Users UserShell", out("root /bin/sh\ntaskbox /bin/zsh\n")],
-  ["/usr/bin/id -u _taskboxnet", { code: 1, stdout: "", stderr: "id: _taskboxnet: no such user\n" }],
   ["/usr/bin/id -u _taskboxgh", { code: 1, stdout: "", stderr: "id: _taskboxgh: no such user\n" }],
 ];
 export function quietAccounts(sys: FakeSys): void {
@@ -122,16 +121,6 @@ export function servicesObey(sys: FakeSys): void {
     if (cmd === "/usr/bin/sudo" && args.slice(0, 4).join(" ") === "-n -u #502 --") return out("");
     return undefined;
   });
-}
-
-// A box with no Tailscale SSH logins yet: what taskbox logins reads (macOS's login records, and
-// the who and ps reads the login lines use) answers empty.
-export function quietLogins(sys: FakeSys): void {
-  sys.fallbacks.push((cmd, args) => {
-    if (cmd === "/usr/bin/last" && args.join(" ") === "--libxo json -y -s") return out('{"last-information": {"last": []}}\n');
-    return undefined;
-  });
-  quietBox(sys);
 }
 
 // A guest that takes every setup step tart exec gives a running VM.
@@ -188,7 +177,7 @@ export { unknownCommands } from "./setup.ts";
 export function healthyBox(sys: FakeSys): Dir {
   quietAccounts(sys);
   const dir = new Dir().user("root", { uid: 0, attrs: {} }).user("taskbox", { uid: 502, attrs: { PrimaryGroupID: "20" } });
-  const made = /^(\/Users\/|\/Groups\/)?(taskbox-agent|_taskboxnet|_taskboxgh)$/;
+  const made = /^(\/Users\/|\/Groups\/)?(taskbox-agent|_taskboxgh)$/;
   const mine = (cmd: string, args: string[]) =>
     (["/usr/bin/dscl", "/usr/bin/id", "/usr/sbin/dseditgroup", "/usr/sbin/sysadminctl"].includes(cmd) && args.some((a) => made.test(a))) ||
     (cmd === "/usr/bin/dscl" && args[1] === "-list") ||

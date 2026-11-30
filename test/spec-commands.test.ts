@@ -13,7 +13,6 @@ status | --watch --json
 logs | --follow --since --until --tail --from --grep --json
 events | --follow --since --until --type --op --subject --json
 check | --away --json
-logins | --all --refused --since --json
 settings show | --pending --origin --json
 pause | --reason --json
 drain | --timeout --force --detach --reason --json
@@ -32,7 +31,7 @@ op list | --state --type --since --json
 op show | --watch --json
 op cancel | --yes --json
 job list | --state --kind --size --class --result --since --tail --all --watch --json
-job show | --net --watch --json
+job show | --watch --json
 job logs | --follow --tail --json
 job cancel | --yes --json
 job timings | --kind --json
@@ -48,11 +47,6 @@ workspace approve | --size --screen --json
 workspace deny | --reason --json
 workspace pause | --to --now --yes --json
 workspace resume | --json
-workspace jump | --json
-workspace rush | --force --json
-workspace rule add | --agent --size --window --expires --json
-workspace rule list | --json
-workspace rule delete | --json
 workspace clear | --yes --json
 size list | --json
 tool list | --json
@@ -61,7 +55,7 @@ image list | --json
 image pull | --timeout --detach --json
 selftest run | --release --timeout --detach --json
 selftest list | --tail --json
-connect github | --jobs --load --group --timeout --detach --json
+connect github | --jobs --timeout --detach --json
 connect status | --json
 disconnect github | --yes --json
 policy show | --owner --admin --whole --json
@@ -70,12 +64,6 @@ key rotate | --timeout --detach --json
 key trust approver | --yes --json
 key reset approver | --yes --json
 key trust release | --yes --json
-load status | --watch --json
-load start | --pattern --only --for --yes --detach --json
-load stop | --json
-load report | --session --json
-template list | --json
-template show | -
 prune | --dry-run --yes --json
 remove | --yes --keep-images --detach --json
 unlock | -
@@ -95,8 +83,6 @@ self setup | --json
 self events | --follow --since --json
 self trials | --json
 agent shell | -
-statusline | -
-template apply | --json
 `;
 
 // Flags that carry a step between taskbox's own parts, never typed by a person: the signed
@@ -105,18 +91,16 @@ const PLUMBING = new Set(["--signed", "--claim", "--proof"]);
 
 // Gaps known today, each under a line saying what it is.
 const GAPS = [
-  // logins.
-  "logins: missing --refused", "logins: missing --since",
   // remove and connect github lack these global flags.
   "remove: missing --yes", "remove: missing --detach", "connect github: missing --detach",
   // Test hooks and plumbing a person can type today.
-  "load report: extra --replay", "key add: extra command", "workspace rule add: extra --key",
+  "key add: extra command",
   // Keys builder (taskbox/v3-keys-wiring): key rotate's own words.
   "key rotate: extra --state", "key rotate: extra --seal", "key rotate: extra --new",
   // Small differences from the table, each its own fix.
-  "op show: extra --timeout", "job timings: missing --kind", "workspace connect: extra --json", "workspace rush: extra --yes", "workspace request: extra --user", "template show: extra --json",
+  "op show: extra --timeout", "job timings: missing --kind", "workspace connect: extra --json", "workspace request: extra --user",
   // Controller rows.
-  "box add: missing --json", "box add: extra --jobs-repo", "box add: extra --load-repo", "box remove: missing --yes", "box remove: missing --json",
+  "box add: missing --json", "box remove: missing --yes", "box remove: missing --json",
   "self update: extra --auto", "self rollback: missing --json", "self setup: missing --json", "self events: missing --follow", "sign: extra command",
 ];
 
@@ -159,7 +143,6 @@ describe("the registry against the spec's command tables", () => {
   const ctl = table(ON_CONTROLLER);
 
   test("every box command and flag, and nothing more, but the gaps listed", () => {
-    // template apply is the controller's, though the spec lists it among the box's templates.
     const all = new Map([...box, ...ctl]);
     const have = new Map([...shown(registry()), ...shown(CONTROLLER)]);
     expect(gaps(all, have).sort()).toEqual([...GAPS].sort());

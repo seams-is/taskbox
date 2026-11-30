@@ -7,12 +7,12 @@ import { LABEL_PREFIX, LABEL_PREFIX_SHAPE, PROJECT_NAME } from "./settings/core.
 import { readInForce, settingsFilesForApp } from "./settings/inforce.ts";
 import { hopSettings } from "./migrate/v2settings.ts";
 
-export { type AwaySettings, awayOf, checkAway, CRON_INTERVALS, DEFAULT_AWAY, PUBLIC_ADDRESS_SOURCES, type PublicAddressSource, RESTART_PLANS, type RestartPlan } from "./settings/away.ts";
+export { type AwaySettings, awayOf, checkAway, DEFAULT_AWAY, PUBLIC_ADDRESS_SOURCES, type PublicAddressSource, RESTART_PLANS, type RestartPlan } from "./settings/away.ts";
 export { DEFAULT_WORKSPACES, type WorkspaceSettings, workspacesOf } from "./settings/workspaces.ts";
 export { assetUrl, checkConfig, type Config, LABEL_PREFIX, PROJECT_NAME, releaseRepoOf } from "./settings/core.ts";
 export { allLabelsFor, ANY_LABEL, type Budget, budgetOf, bySize, capOf, DEFAULT_QUIET_TURN_MINUTES, DEFAULT_SIZE, DEFAULT_TURN_IDLE_MINUTES, forKind, forSize, keepsOf, type Kind, kindCapOf, KIND_WORD, kindOfLabel, type KindSettings, kindsOf, labelsFor, MACOS_MAX, MAX_SLOTS, mergeLabels, pathsForKind, RUNNER_DEFAULT_LABELS, runnerDefaults, type Size, sizeOf, sizesOf, sizeWord, smallestSize, vmsAtMostOf, warmSizeOf } from "./settings/kinds.ts";
 export { loadConfig, loadConfigFrom } from "./settings/layers.ts";
-export { CLASS_NAME, checkScheduling, type ClassRule, DEFAULT_TIMINGS, type LabelMatch, type LoadRepo, loadRepoOf, type Role, type ServedRepo, servedRepos, sourceAppId, sourceKeyPath, sourceOf, type SourceSettings, type Timings, timingsOf, withSourceKey } from "./settings/scheduling.ts";
+export { CLASS_NAME, checkScheduling, type ClassRule, DEFAULT_TIMINGS, type LabelMatch, type ServedRepo, servedRepos, sourceAppId, sourceKeyPath, sourceOf, type SourceSettings, type Timings, timingsOf, withSourceKey } from "./settings/scheduling.ts";
 
 export const DEFAULT_TUN = "utun99";
 // The agent account's login shell: taskbox's commands only (src/shell.ts).
@@ -174,9 +174,10 @@ export interface Paths {
   guardState: string; // /var/run/taskbox-guard.json: what the guard last found, written by root
   loopWatchState: string; // /var/run/taskbox-loopwatch.json: the guard's last restart of a stuck loop, written by root
   guardLog: string; // /var/log/taskbox-guard.log: what the guard did to the loop, written by root, read by anyone
-  tailscaledLog: string; // /var/log/taskbox-tailscaled.log: tailscaled's output, root's, group admin, 640, kept under 2 MB by the guard (logins.ts)
-  loginsRecord: string; // /var/log/taskbox-logins.json: the guard's record of every Tailscale SSH login for 8 days, root's, group admin, 640
-  loginsSeen: string; // /var/db/taskbox-logins.json: the same with no tailnet user, device or address, root's, read by anyone
+  tailscaledLog: string; // /var/log/taskbox-tailscaled.log: tailscaled's output, root's, group admin, 640, kept under 2 MB by the guard (tslog.ts)
+  // The record of Tailscale SSH logins an older release kept: retired.ts removes them.
+  loginsRecord: string; // /var/log/taskbox-logins.json
+  loginsSeen: string; // /var/db/taskbox-logins.json
   shared: string; // /opt/taskbox-state/<project>: the service's, readable by every user, for taskbox job list
   installId: string; // /opt/taskbox-state/install-id: root's, read-only, made once (answers.ts)
   accountsRecord: string; // /opt/taskbox-state/accounts.json: root's, the accounts taskbox made (accounts.ts)

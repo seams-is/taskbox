@@ -4,11 +4,11 @@
 // caught at the next selftest. The selftest's own verdict on Softnet (proof.ts) is unchanged.
 import { BUG_ROW } from "../bug.ts";
 import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Paths, readStateJson } from "../config.ts";
 import { eventLog } from "../core/events.ts";
 import { loopState } from "../core/paths.ts";
 import type { Sys } from "../sys.ts";
-import { netPaths } from "./paths.ts";
 import { NO_ROUTE, PEER, type Target } from "../proof.ts";
 import { clean } from "../progress.ts";
 import type { Evaluator, Verdict } from "./rules.ts";
@@ -22,6 +22,9 @@ export interface AgreeRow {
   got: "blocked" | "allowed"; // what the guest met
   why: string;
 }
+
+// The service's own copy of the last table, for the row.
+export const rulesFile = (p: Pick<Paths, "projectState">) => join(p.projectState, "net-rules.json");
 
 export interface RulesRecord {
   v: 1;
@@ -81,7 +84,7 @@ export function recordAgreement(d: { paths: Paths; sys: Sys }, ev: Evaluator, wo
   try {
     const rows = agreement(ev, words, targets, out);
     const disagree = rows.filter((r) => r.want !== r.got);
-    writeRules(netPaths(d.paths).rules, { v: 1, at: d.sys.now(), rows: rows.length, disagree: disagree.slice(0, 20) });
+    writeRules(rulesFile(d.paths), { v: 1, at: d.sys.now(), rows: rows.length, disagree: disagree.slice(0, 20) });
     const log = eventLog("loop", { dir: loopState(d.paths.state).events, owner: process.getuid?.() ?? 0 }, d.sys);
     for (const x of disagree.slice(0, 5)) log.write({ type: "net.rules-disagree", actor: "taskbox", text: `taskbox's rules and Softnet disagree on ${clean(x.name)} ${x.proto} ${x.port}: Softnet ${x.got === "allowed" ? "let it through" : "blocked it"}.`, data: { to: x.to, proto: x.proto, port: x.port, want: x.want, got: x.got } });
     return disagree;

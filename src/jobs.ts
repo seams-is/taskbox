@@ -3,7 +3,6 @@
 // user, so the owner and agents can read it as remote too. Nothing leaves the box.
 // A job controls its own name and the runner's lines, so every text field is cleaned when written
 // and again when shown. Times, numbers and results come from the loop.
-import { netLine } from "./net/attribute.ts";
 import { type JobUsage, usageLines, validUsage } from "./usage.ts";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -64,7 +63,6 @@ export interface JobRecord {
   reason?: FailReason;
   stoppedBy?: string;
   tools?: string; // the tool cache's generation the VM's base carried (tools/), short
-  net?: unknown; // v3: the job's network record (net/attribute.ts), read through netLine
 }
 
 // The runner's own word for a job's end, from "Job <name> completed with result: <Result>".
@@ -221,7 +219,7 @@ const WHY: Record<string, string> = {
 const WAIT_WORDS: Record<string, string> = { hold: "a hold", guard: "the guard", memory: "memory" };
 
 // Three lines at most per job: what ran, where it came from, and what went wrong.
-// repoWidth: the repo column's width, the longest repo shown (v2.6.0: a test repo beside the real one).
+// repoWidth: the repo column's width, the longest repo shown.
 export function jobLines(r: JobRecord, repoWidth = 16): string[] {
   const head = [
     pad(when(r.startedAt), 14),
@@ -244,8 +242,6 @@ export function jobLines(r: JobRecord, repoWidth = 16): string[] {
   const slot = r.slot ? ` Slot ${r.slot}.` : "";
   if (size || pressure || waited || slot) out.push(`${" ".repeat(14)}${size ? `${size}${beside}.` : ""}${slot}${pressure}${waited}`.replace(/^(\s+) /, "$1"));
   if (r.usage) for (const l of usageLines(r.usage)) out.push(`${" ".repeat(14)}${l}`);
-  const net = netLine(r.net);
-  if (net) out.push(`${" ".repeat(14)}${net}`);
   const p = r.phases;
   if (p && p.runnerStarted !== undefined) {
     const s = (ms?: number) => {
@@ -698,7 +694,7 @@ export function recordQueued(src: JobSource, p: Pick<Paths, "jobsFile">): JobSou
     if (!snap.known) return snap;
     const jobs = snap.items.flatMap((it): QueuedJob[] => {
       const id = /^gh-([1-9][0-9]{0,15})$/.exec(it.key)?.[1];
-      return id && validLabels(it.labels) ? [{ githubJob: Number(id), labels: it.labels, queuedAt: it.queuedAt, ...(it.repo ? { repo: it.repo } : {}) }] : [];
+      return id && validLabels(it.labels) ? [{ githubJob: Number(id), labels: it.labels, queuedAt: it.queuedAt }] : [];
     });
     // Written again on a change, and once a minute, so a reader can tell the source still reads.
     const text = `${JSON.stringify(jobs)} ${Math.floor(snap.at / 60_000)}`;
@@ -710,5 +706,5 @@ export function recordQueued(src: JobSource, p: Pick<Paths, "jobsFile">): JobSou
     }
     return snap;
   };
-  return { id: src.id, read, ...(src.reads ? { reads: () => src.reads!() } : {}), ...(src.loadProblem ? { loadProblem: () => src.loadProblem!() } : {}) };
+  return { id: src.id, read };
 }

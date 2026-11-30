@@ -12,9 +12,8 @@ export { RELOAD_JOB, reloadPlistPath };
 import { INSTALL_NAME, linkTarget, prune, relink, updateUnfinished, withUpdateLock } from "./layout.ts";
 import { allOk, type Check, type CheckContext, serviceUnlocksDisk, loginSessions, otherLogins, runChecks, screenSharingOn, treeProblem } from "./checks.ts";
 import { GUARDWATCH_LABEL, guardStaleSince, watchPaths } from "./guardwatch.ts";
-import { removeNetwatch, stopBridges } from "./net/netwatch.ts";
 import { moveLines } from "./migrate/status.ts";
-import { NETWATCH_LABEL } from "./net/paths.ts";
+import { tidyRetired } from "./retired.ts";
 import { sourceWords } from "./sourcefail.ts";
 import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, previousLabels, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
 import { checkAnswer, logAnswer, statusAnswer } from "./answers.ts";
@@ -32,20 +31,19 @@ import { readBoxFile } from "./boxsettings.ts";
 import { type PoolRecord, readPoolRecord, writePoolRecord } from "./pin.ts";
 import { adminState } from "./elevate.ts";
 import { activePull, clean as noControl, pullLine, readPull } from "./progress.ts";
-import { type Config, forKind, KIND_WORD, kindsOf, loadConfig, loadRepoOf, MACOS_MAX, sourceOf, vmsAtMostOf } from "./config.ts";
+import { type Config, forKind, KIND_WORD, kindsOf, loadConfig, MACOS_MAX, sourceOf, vmsAtMostOf } from "./config.ts";
 import { LAST_CLASS } from "./classes.ts";
 import { pfFiles, pfLine } from "./pfstarts.ts";
 import { readRate } from "./sourcerate.ts";
 import { timingsLine } from "./timings.ts";
 import { readJobs } from "./jobs.ts";
-import { currentSession, loadBlind, readLoad } from "./load.ts";
 import { computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
 import type { Sys } from "./sys.ts";
 import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
 import { commandList, firstWords, registry, shellCommands } from "./registry.ts";
-import { placeTailscaledLog } from "./logins.ts";
+import { placeTailscaledLog } from "./tslog.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
 
 export interface OpsDeps {
@@ -111,8 +109,7 @@ export function sourceLine(cfg: Config): string {
   const classes = (cfg.classes ?? []).map((r) => r.name);
   const cl = classes.length ? `. Classes: ${[...classes, LAST_CLASS].join(", then ")}` : "";
   if (s.type === "none") return `none: the box follows the jobs its VMs take${classes.length ? `. The classes (${classes.join(", ")}) wait for a source` : ""}`;
-  const load = loadRepoOf(cfg);
-  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${load ? `, a test repo for the load test in runner group ${load.runnerGroup}` : ""}${cl}`;
+  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${cl}`;
 }
 
 // check's line for the slots (v2.2.0): how many VMs at once, and what each start checks.
@@ -168,9 +165,7 @@ function installedLine(p: Paths): string {
   return i.pr ? `${tag}#${i.pr} ${noControl(i.title ?? "")} (${i.commit.slice(0, 7)})` : i.commit.slice(0, 7);
 }
 
-// logins: the line for a Tailscale SSH login in the last hour to any account but the agent account
-// (logins.ts, recentLine), or undefined for none.
-export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: readonly string[] = []): Promise<number> {
+export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] = []): Promise<number> {
   const s = await stateNow(d);
   const loop = readLoopState(d.paths.loopState);
   const running = asService(d) ? await loopRunning(d.sys, d.uid, d.paths.loopLabels) : undefined;
@@ -193,20 +188,11 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
     const pf = pfLine(d.paths, d.rootUid ?? 0, loadConfig(d.paths.app, d.paths.boxSettings), await screenSharingOn(d.sys));
     if (pf.shown) d.say(`  VM starts: ${pf.line}`);
   } catch {}
-  // v2.6.0: the load test's session, while one is on.
-  const lf = readLoad(d.paths, !asService(d), d.rootUid ?? 0);
-  const ls = currentSession(lf, d.sys.now());
-  const lastLoad = lf.sessions.at(-1);
-  const blind = ls ? loadBlind(lf, d.sys.now()) : undefined;
-  if (ls) d.say(`  Load:      session ${ls.n}${ls.pattern ? ` (${ls.pattern})` : ""}, on until ${new Date(ls.until).toISOString().slice(11, 16)} UTC, ${ls.only ? "the test repo alone" : "beside the real repo"}${blind ? `. Test jobs wait: ${blind}` : ""}`);
-  // A session the box ended itself, in the last day: why, since the owner may not have seen it.
-  else if (lastLoad?.why && d.sys.now() - (lastLoad.endedAt ?? lastLoad.until) < 24 * 3600_000) d.say(`  Load:      the box ended session ${lastLoad.n}: ${lastLoad.why}`);
   const shown = slotsShown(loop);
   if (shown.length) {
     for (const [k, v] of shown) d.say(`  ${`VM ${k}:`.padEnd(11)}${v.vmKind && v.slot && v.slot !== "idle" ? `a ${KIND_WORD[v.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(v.slot)}${v.slot === "running a job" && v.job ? `: ${noControl(v.job).slice(0, 120)}` : ""}` : noControl(v.slot ?? "idle")}`);
   } else if (loop.vmKind && loop.slot && loop.slot !== "idle") d.say(`  VM:        a ${KIND_WORD[loop.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(loop.slot)}`);
   d.say(`  Last job:  ${loop.lastJob ? `${noControl(loop.lastJob)}${loop.lastJobResult ? `, ${noControl(loop.lastJobResult)}` : ""}` : "none yet"}`);
-  if (logins) d.say(`  Logins:    ${logins}`);
   for (const l of moveLines(rootStateOf(d.paths).dir, d.paths, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   for (const l of extra) d.say(`  ${l}`);
   d.say("");
@@ -394,7 +380,7 @@ export interface LogRead {
   grep?: string;
   follow?: { stopped(): boolean; stream?(lines: string[], result: Record<string, unknown>): void };
 }
-export const LOG_FROM = ["loop", "guard", "capture", "keys", "install"] as const;
+export const LOG_FROM = ["loop", "guard", "keys", "install"] as const;
 
 export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<number> {
   const file = !o.from || o.from === "loop" ? d.paths.log : o.from === "guard" ? d.paths.guardLog : undefined;
@@ -657,8 +643,6 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
   const gone = await bootOutUnknown(d.sys, d.paths, o.keep ?? [...KNOWN_DAEMONS, ...ships], d.serviceUid, notEnded, o.selfOp).catch(() => [] as string[]);
   for (const m of notEnded) d.say(`  An op job couldn't be ended: ${noControl(m).slice(0, 120)}.`);
   if (gone.length) did += ` Stopped ${gone.join(", ")}, which this install doesn't run.`;
-  // netwatch gone: so are the captures it started, which launchd would keep running.
-  if (gone.includes(NETWATCH_LABEL)) await stopBridges(d.sys, d.paths).catch(() => {});
   // Back across the label move: the kept code knows only the old labels (install.ts, labelsBack).
   const back = d.paths.previousLabelPrefix ? await labelsBack({ ...d, sys: d.sys }, d.paths.previousLabelPrefix).catch((e: Error) => `The services' names weren't put back: ${noControl(e.message).slice(0, 80)}. Type taskbox update.`) : undefined;
   if (back) did += ` ${back}`;
@@ -931,8 +915,8 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     rmSync(watchPlist, { force: true });
     done.push("removed guardwatch, which restarted a stuck guard");
   }
-  // Network capture: netwatch, then each bridge's capture and parser it started.
-  if (await removeNetwatch(d.sys, d.paths).catch(() => false)) done.push("removed network capture");
+  // What a feature taskbox no longer has left, such as network capture.
+  for (const what of await tidyRetired(d).catch(() => [] as string[])) done.push(`removed ${what}`);
   for (const label of [GUARD_LABEL, ...(old ? [old.guard] : [])]) await d.sys.run("/bin/launchctl", ["bootout", `system/${label}`], { timeoutMs: LAUNCHCTL_MS });
   // Every running op's job, booted out by its label, which ends its child and what that started:
   // launchd owns them, so no pid is signalled. A job that can't be booted out is said.
@@ -986,8 +970,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
         ] as const)
       : []),
     [d.paths.guardState, "the guard's record"],
-    // tailscaled's log and what the guard kept from it (logins.ts). The log stays while tailscaled
-    // runs, since it writes there.
+    // tailscaled's log (tslog.ts). The log stays while tailscaled runs, since it writes there.
     ...(keepInstall
       ? []
       : ([
@@ -996,10 +979,6 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
           [`${d.paths.tailscaledLog}.0.new`, "tailscaled's older log, half written"],
           [`${d.paths.tailscaledLog}.old`, "the log moved aside"],
         ] as const)),
-    [d.paths.loginsRecord, "the record of Tailscale SSH logins"],
-    [`${d.paths.loginsRecord}.new`, "the record of Tailscale SSH logins, half written"],
-    [d.paths.loginsSeen, "the counts of Tailscale SSH logins every user reads"],
-    [`${d.paths.loginsSeen}.new`, "the counts of Tailscale SSH logins, half written"],
     [reloadToken(d.paths), "undo's token to load tailscaled again"],
     // A box installed again after a remove is a new box to a controller, so its ID goes too.
     [d.paths.installId, "the install ID"],

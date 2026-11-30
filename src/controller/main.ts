@@ -1,5 +1,5 @@
 // taskbox on the controller, run by bin/taskbox as the owner's user. One grammar with the box: box
-// commands go through forward.ts with --box; box, self, statusline and mcp are the controller's own.
+// commands go through forward.ts with --box; box, self and mcp are the controller's own.
 import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { verifyRelease, verifySigned } from "../release.ts";
 import { check } from "./check.ts";
 import { grouped, makeKey } from "./signer.ts";
 import { isKeyFlow, keyMain, trustingPhase } from "./keyflows.ts";
-import { ghAt, notifyOnce, postArgv } from "./notify.ts";
+import { notifyOnce, postArgv } from "./notify.ts";
 import { ownerScreen } from "./screen.ts";
 import { agentShellArgv, fix, setup } from "./setup.ts";
 import { eventLine, readEvents } from "./events.ts";
@@ -24,12 +24,11 @@ import { readLines, serve } from "./mcp.ts";
 import { AFTER, boxRemove, boxUse, pair } from "./pair.ts";
 import { boxInstall, HOST } from "./boxinstall.ts";
 import { connectScreen, screenAct } from "./screenshare.ts";
-import { templateApply } from "./templates.ts";
 import { selfTrials } from "./trials.ts";
 import { configOrStop, connectBox, type Deps, isStop, tailnetOrStop } from "./reach.ts";
 import { ENV, realRun } from "./run.ts";
 import { footer, header, type Screen } from "./screens.ts";
-import { readSaved, statusLine } from "./statusline.ts";
+import { readSaved } from "./saved.ts";
 import { rollback, update, type UpdateDeps, updateNote } from "./update.ts";
 import { HOME_VAR as SIGN_HOME_VAR, SIGN_ROOT } from "../release/signroot.ts";
 import { SOURCE_TREE } from "../self.ts";
@@ -49,13 +48,12 @@ const spec = (path: string[], summary: string, o: Partial<CommandSpec> = {}): Co
 
 // The controller's own commands. The box's are in src/cmd/, and run here with --box.
 export const CONTROLLER: CommandSpec[] = [
-  spec(["box", "add"], "Pairs a box tagged tag:taskbox in this controller's Tailscale, then reads what it still needs.", { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }, { name: "--jobs-repo", value: "REPO", check: (v) => REPO.test(v) }, { name: "--load-repo", value: "REPO", check: (v) => REPO.test(v) }], flags: ["yes"] }),
+  spec(["box", "add"], "Pairs a box tagged tag:taskbox in this controller's Tailscale, then reads what it still needs.", { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }], flags: ["yes"] }),
   spec(["box", "list"], "The paired boxes: name, Tailscale ID, install ID, agent account, release, reachable.", { flags: ["json"] }),
   spec(["box", "show"], "One pairing, and its last status.", { args: NAME_WORD, flags: ["json"] }),
   spec(["box", "use"], "Sets the box a command goes to when it names none.", { args: NAME_WORD }),
   spec(["box", "remove"], "Forgets a pairing, after its name is typed. Nothing changes on the box.", { args: NAME_WORD }),
   spec(["box", "install"], "Sets up a fresh Mac over LAN SSH, in this terminal: ADMIN@HOST. Run it again to finish an interrupted one.", { args: { name: "ADMIN@HOST", min: 1, max: 1, check: (v) => HOST.test(v) }, options: [{ name: "--settings", value: "REPO", check: (v) => REPO.test(v) }], flags: ["json"] }),
-  spec(["template", "apply"], "Opens one pull request in the jobs repo, through your GitHub session, that brings the box's workflows up to date.", { flags: ["json"] }),
   spec(["self", "update"], "Updates this controller's taskbox from signed releases on its channel.", { options: [{ name: "--check" }, { name: "--to", value: "VERSION" }, { name: "--auto" }], flags: ["json"] }),
   spec(["self", "rollback"], "Back to the release kept beside the one in use."),
   spec(["self", "check"], "This controller's own checks, Tailscale first, and each pairing. --fix puts right what it can, after one yes.", { flags: ["json"], options: [{ name: "--fix" }] }),
@@ -64,7 +62,6 @@ export const CONTROLLER: CommandSpec[] = [
   spec(["sign"], "Signs a draft release with the release key and publishes it, through your GitHub session, from its root-owned install. --install makes that install; --setup-key moves the release key to a security key; --fingerprint shows the pinned keys; --revoke a release's signer change.", { args: { name: "VERSION", min: 0, max: 1, check: (v) => /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(v) }, options: [{ name: "--fingerprint" }, { name: "--force" }, { name: "--install" }, { name: "--into", value: "DIR", check: (v) => v.startsWith("/") && v.length < 1000 }, { name: "--key", value: "FILE" }, { name: "--repo", value: "OWNER/NAME", check: (v) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(v) }, { name: "--revoke" }, { name: "--setup-key" }] }),
   spec(["self", "setup"], "Sets up the shared account for coding tools, the projects folder, their sign-ins and notifications. Re-run, it resumes."),
   spec(["agent", "shell"], "A terminal as the shared account for coding tools, in the projects folder. With -- COMMAND, that command."),
-  spec(["statusline"], "One line for Claude Code's status line, from the last status read."),
   spec(["notify"], "One run of the notifier: what to post. launchd runs it with --post.", { internal: true, options: [{ name: "--post" }] }),
   spec(["mcp"], "The stdio MCP server for Claude Code.", { internal: true }),
   spec(["install"], "The first install, from install-controller.sh.", { internal: true, options: [{ name: "--from", value: "REPO" }, { name: "--bootstrap", value: "FOLDER" }] }),
@@ -120,7 +117,7 @@ function boxShow(d: Deps, sel: string): Screen & { result?: Record<string, unkno
 
 // box add: pairing, then what the box still needs, as the box's own commands.
 async function boxAdd(d: UpdateDeps, args: string[], opts: Record<string, unknown>, yes: boolean, io: { out: (l: string) => void; draw: (l: string[]) => void }): Promise<number> {
-  const p = await pair(d, { name: args[0], agent: typeof opts.agent === "string" ? opts.agent : undefined, yes, ...(typeof opts["jobs-repo"] === "string" ? { jobsRepo: opts["jobs-repo"] } : {}), ...(typeof opts["load-repo"] === "string" ? { loadRepo: opts["load-repo"] } : {}) });
+  const p = await pair(d, { name: args[0], agent: typeof opts.agent === "string" ? opts.agent : undefined, yes });
   if (!("box" in p)) {
     for (const l of p.lines) io.out(l);
     return p.code;
@@ -233,16 +230,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     if (!d.term) return errOut("taskbox agent shell needs a terminal."), EXIT.usage;
     return d.term(agentShellArgv(cut < 0 ? [] : argv.slice(cut + 1)));
   }
-  // The load test's start and stop do more on the controller than the box's own commands: the
-  // dispatch and the cancels go through the owner's GitHub session, with --json too.
-  if (argv[0] === "load" && (argv[1] === "start" || argv[1] === "stop") && !argv.includes("--help")) {
-    const { loadStart, loadStop, ownerGh } = await import("./load.ts");
-    const gh = (d as { gh?: import("../hold.ts").Gh }).gh ?? ownerGh(d);
-    const run = argv[1] === "start" ? loadStart : loadStop;
-    const ld = { ...d, ...(gh ? { gh } : {}) };
-    if (!argv.includes("--json")) return run(ld, argv, io);
-    return asOneEnvelope(d, `load.${argv[1]}`, io, (jio) => run(ld, argv, jio));
-  }
   // key rotate and key add: this controller makes and signs what the box needs (keyflows.ts).
   if (isKeyFlow(argv)) return keyMain(d, argv, io);
   // connect github from here: this controller's browser makes the box's Apps (connect.ts).
@@ -276,8 +263,8 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     for (const l of [p.line, hintOf(p)]) errOut(l);
     return EXIT.usage;
   }
-  // template apply reads one box's values; the rest are this controller's alone.
-  if (p.flags.box !== undefined && p.path.join(" ") !== "template apply") {
+  // These are this controller's alone.
+  if (p.flags.box !== undefined) {
     errOut(`taskbox ${p.spec.path.join(" ")} runs on this controller, and takes no --box.`);
     return EXIT.usage;
   }
@@ -308,12 +295,6 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
       if (!json) return boxInstall(bd, p.args[0]!, settings, io.out);
       return asOneEnvelope(d, "box.install", io, (jio) => boxInstall(bd, p.args[0]!, settings, jio.out));
     }
-    case "template apply":
-    {
-      const box = typeof f("box") === "string" ? (f("box") as string) : undefined;
-      if (!json) return templateApply(d, box, io.out);
-      return asOneEnvelope(d, "template.apply", io, (jio) => templateApply(d, box, jio.out));
-    }
     case "self trials": {
       const t = await selfTrials(d, json, io.out);
       if (json) io.out(own(d, "self.trials", { lines: t.lines, code: t.code, result: t.result }));
@@ -342,21 +323,13 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
       return setup({ run: d.run, home: d.home, user: d.user, uid: d.uid ?? -1, userHome: d.userHome, term: d.term, exists: d.exists, say: io.out, ask: d.ask }, d.ask, d.tty);
     }
     case "notify": {
-      const gh = d.exists ? ghAt(d.exists) : undefined;
-      const notes = await notifyOnce({ ...d, ...(gh ? { gh: async (args: string[], stdin?: string) => {
-        const r = await d.run([gh, ...args], { limitMs: 30_000, maxBytes: 200_000, env: { HOME: d.userHome }, ...(stdin !== undefined ? { stdin: new TextEncoder().encode(stdin) } : {}) });
-        return { code: r.code ?? 1, stdout: r.stdout, stderr: r.stderr };
-      } } : {}) });
+      const notes = await notifyOnce(d);
       for (const n of notes) {
         if (p.opts.post) await d.run(postArgv(n), { limitMs: 10_000, maxBytes: 4_000 });
         else io.out(asciiJson(n));
       }
       return EXIT.ok;
     }
-    case "statusline":
-      // Reads status.json only: no SSH call and no Tailscale call. What Claude Code sends on stdin is ignored.
-      io.out(statusLine(readSaved(d.home), d.now()));
-      return EXIT.ok;
     case "install": {
       const from = /^([^/]+)\/([^/]+)$/.exec(typeof p.opts.from === "string" ? p.opts.from : "");
       const boot = p.opts.bootstrap;
@@ -509,7 +482,6 @@ export function realDeps(): UpdateDeps {
 const FOLLOWS: Record<string, string> = {
   drain: "taskbox resume",
   stop: "taskbox start",
-  "load start": "taskbox load stop",
   update: "taskbox op cancel ID",
   rollback: "taskbox op cancel ID",
   "connect github": "taskbox op cancel ID",
@@ -577,7 +549,7 @@ export async function controllerMain(argv: string[]): Promise<number> {
       process.exit(stop.exit);
     });
   // When taskbox starts, it looks for a newer release alongside the command, and says so after.
-  const quiet = !argv.length || ["self", "install", "statusline", "notify", "mcp"].includes(argv[0]!) || argv.includes("--json") || watching;
+  const quiet = !argv.length || ["self", "install", "notify", "mcp"].includes(argv[0]!) || argv.includes("--json") || watching;
   const note = quiet ? Promise.resolve(undefined) : updateNote(d).catch(() => undefined);
   const more: More = {
     user: userInfo().username,

@@ -182,8 +182,7 @@ export class GitHub {
     return o.sha;
   }
 
-  // group and repo: the runner group a VM registers in, and the one repo it must list. The box's own
-  // group lists jobsFrom; from v2.6.0 a test repo's group lists only the test repo.
+  // group and repo: the runner group a VM registers in, and the one repo it must list: jobsFrom.
   async runnerGroupId(token: string, group = this.cfg.runnerGroup, repo = this.cfg.jobsFrom): Promise<number> {
     const r = await this.json<{ runner_groups: { id: number; name: string; visibility: string; allows_public_repositories: boolean }[] }>(
       "GET",

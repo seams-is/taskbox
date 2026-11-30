@@ -20,7 +20,7 @@ const WORDS: Record<Step, string> = {
   settings: "reading the settings repo",
   tools: "checking the tools",
   accounts: "making taskbox's accounts",
-  daemons: "starting guardwatch and network capture",
+  daemons: "starting guardwatch",
   events: "starting the event log",
   tidy: "removing old services",
   proof: "proving v3",

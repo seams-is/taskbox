@@ -14,18 +14,12 @@
 // signer is the event's actor, never anything the request says.
 import type { Answer, HandlerCtx, SignedHandler, UnsignedHandler } from "../core/dispatch.ts";
 import type { Args, Verified } from "../core/statement.ts";
-import { bootId, monoNow } from "../core/boot.ts";
 import { rootStateOf } from "../core/paths.ts";
-import { raise, type Raised, updatePending } from "../core/pending.ts";
-import { duration } from "../command.ts";
-import { budgetOf } from "../config.ts";
-import { readLogicalCpus, readMemory } from "../memory.ts";
 import { onNow } from "../workspace/box.ts";
-import { CLAIM, type ClaimAction, CLAIMS_SUBJECT, checkProof, checkRequest, fingerprint, FINGERPRINT, parseProof, REQUEST_PROOF } from "../workspace/claim.ts";
+import { CLAIM, type ClaimAction, CLAIMS_SUBJECT, checkProof, checkRequest, parseProof, REQUEST_PROOF } from "../workspace/claim.ts";
 import { currentNonce, rotated, updateNonces } from "../core/nonces.ts";
-import { downsize, downsized, jump, pauseNow, reach, rush, thaw } from "../workspace/flows.ts";
+import { downsize, downsized, pauseNow, reach, thaw } from "../workspace/flows.ts";
 import { askClear } from "../workspace/signedclear.ts";
-import { approveByRule, askRule, deleteRule, matchRule, minuteOf, RULE_ID } from "../workspace/standing.ts";
 import { lstatSync } from "node:fs";
 import { AGENT, approve, cleanWords, end, find, screenOpen, isFinal, isSize, NAME, ownWhole, pause, PERSON, progress, put, request, resume, type Result, type Size, saved, STEP_MAX, deny as denyStep, type WsState, type Step } from "../workspace/model.ts";
 import { readStateFile } from "../workspace/read.ts";
@@ -80,9 +74,8 @@ const agentActor = (agent: string) => `agent ${agent}`;
 
 // A request carries its agent's claim key and a proof by it, over the box's claims nonce
 // (workspace/claim.ts): so the workspace, and the pool account's files, are bound to a key whose
-// private half the asker holds, and a standing rule's key matches only a request its holder made. The
-// nonce moves on before the request applies, so a proof works once. One a standing rule matches (its
-// agent, its claim key, a size it covers, inside its window) is approved there and then, by the rule.
+// private half the asker holds. The nonce moves on before the request applies, so a proof works
+// once. Every request waits for a person's signed approval.
 const requestKind: UnsignedHandler = {
   kind: "workspace-request",
   check: (b) => (keysIn(b, ["agent", "size", "why", "claim", "proof"], ["screen"]) && typeof b.agent === "string" && AGENT.test(b.agent) && isSize(b.size) && words(b.why) && typeof b.claim === "string" && CLAIM.test(b.claim) && typeof b.proof === "string" && REQUEST_PROOF.test(b.proof) && (b.screen === undefined || b.screen === true) ? undefined : "a workspace request names its agent, a size and why, and carries its claim key and a proof by it"),
@@ -103,18 +96,12 @@ const requestKind: UnsignedHandler = {
       return { ok: false, code: "failed", said: "The box's nonces can't be used now, so nothing changed. taskbox check at the box says why." };
     }
     if (!proved.ok) return { ok: false, code: proved.stale ? "stale-state" : "denied", said: `${proved.why[0]!.toUpperCase()}${proved.why.slice(1)}. Nothing changed.` };
-    const pool = onNow({ cfg: c.cfg, p: c.p, rootUid: c.rootUid }).pool;
+    // Every request waits for a person's signed approval.
     return step(c, agentActor(b.agent), (s) => {
       const res = request(s, { agent: b.agent, size: b.size, why: b.why, rq: r.id, ...(b.screen ? { screen: true } : {}) }, rules(c), c.now);
       if (!res.ok) return res;
       const w = find(res.state, res.name)!;
-      const st = put(res.state, { ...w, claim: { key: b.claim, n: 0 } });
-      // A screen is an approver's to give, with a touch: a request for one never matches a rule.
-      const rule = b.screen ? undefined : matchRule(st, { agent: b.agent, key: fingerprint(b.claim), size: b.size }, c.now, minuteOf(c.now));
-      if (!rule) return { ...res, state: st };
-      const a = approveByRule(st, res.name, rule, pool, c.now);
-      if (!a.ok) return { ...res, state: st };
-      return { ok: true, state: a.state, name: res.name, said: `${res.said} ${a.said}`, steps: [...res.steps, ...a.steps] };
+      return { ...res, state: put(res.state, { ...w, claim: { key: b.claim, n: 0 } }) };
     });
   },
 };
@@ -292,23 +279,8 @@ export function handlersFor(o: { state: string; rootUid: number }) {
         at,
       ),
       signed("workspace.end", ["force"], "end takes the workspace's id and --force", async (c, name, _a, by) => step(c, by.actor, (s) => end(s, { name, by: "owner" }, c.now)), at),
-      signed("workspace.jump", [], "jump takes the workspace's id", async (c, name, _a, by) => step(c, by.actor, (s) => jump(s, { name })), at),
-      signed(
-        "workspace.rush",
-        ["force"],
-        "rush takes the workspace's id and --force",
-        async (c, name, a, by) => {
-          if (a.force !== undefined && a.force !== true) return { ok: false, code: "usage", said: "--force takes no value." };
-          const m = await readMemory(c.sys).catch(() => ({ totalGB: undefined }));
-          const budget = budgetOf(c.cfg, m.totalGB, await readLogicalCpus(c.sys).catch(() => undefined));
-          return step(c, by.actor, (s) => rush(s, { name, force: a.force === true }, rulesOf(c.cfg, budget), c.now));
-        },
-        at,
-      ),
       ownRequest,
       clearHandler,
-      ruleAdd,
-      ruleDelete,
     ],
   };
 }
@@ -342,52 +314,6 @@ const clearHandler: SignedHandler = {
     return step(c, r.by.actor, (s) => {
       const x = askClear(s, agent);
       return x.ok ? { ok: true, state: x.state, name: agent, said: x.said, steps: x.steps } : { ok: false, why: x.why };
-    });
-  },
-};
-
-// workspace rule add, signed: a lasting change, so it waits for an admin's yes at the box (confirm),
-// which shows what the box itself read: the agent, its claim key's fingerprint, the size, the window
-// and the expiry. The claim key is the one named (the controller names the one it keeps), else the
-// one the agent's requests carry, when they all carry one key.
-const RULE_ARGS = ["agent", "size", "window", "expires", "key"];
-const ruleAdd: SignedHandler = {
-  action: "workspace.rule.add",
-  subject: (a) => (a.words === undefined ? "rules" : undefined),
-  check: (a) => (Object.keys(a).every((k) => RULE_ARGS.includes(k)) && ["agent", "size", "window", "expires"].every((k) => typeof a[k] === "string") && (a.key === undefined || (typeof a.key === "string" && FINGERPRINT.test(a.key))) ? undefined : "rule add takes --agent, --size, --window and --expires, and may take --key"),
-  async apply(c, r) {
-    const a = r.statement.args as Record<string, string>;
-    const cur = readStateFile(c.p.workspaces, c.rootUid);
-    const st = cur.kind === "ok" ? cur.state : undefined;
-    // With no --key, the key is the one the agent's requests carry, and only when they all carry the
-    // same one: with two keys under one name the box can't tell which is the agent's, so it asks for --key.
-    const keys = [...new Set((st?.workspaces ?? []).filter((w) => w.agent === a.agent && w.claim).map((w) => fingerprint(w.claim!.key)))];
-    if (a.key === undefined && keys.length > 1) return { ok: false, code: "usage", said: `${keys.length} different claim keys have asked as ${a.agent}, so the box can't tell which is the agent's. Name it: taskbox workspace rule add ... --key FINGERPRINT, from the controller that keeps the agent's key.` };
-    const key = a.key ?? keys[0];
-    const asked = askRule({ agent: a.agent!, key, size: a.size!, window: a.window!, expiresMs: duration(a.expires!) ?? -1, by: r.by.actor, now: c.now });
-    if (!asked.ok) return { ok: false, code: "usage", said: asked.why };
-    const at = { wall: c.now, mono: await monoNow(c.sys), boot: await bootId(c.sys) };
-    const pending = rootStateOf(c.p).pending;
-    const raised = await updatePending<Raised>(pending, { rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) }, (s) => {
-      const x = raise(s, { kind: "rule", subject: "rules", shows: asked.shows, actor: r.by.actor, payload: asked.rule }, at);
-      return { state: x.ok ? x.state : s, out: x };
-    }).catch((e: Error): Raised => ({ ok: false, why: `the change couldn't be kept: ${String(e?.message ?? e).slice(0, 120)}` }));
-    if (!raised.ok) return { ok: false, code: "failed", said: raised.why };
-    if (!raised.again) tell(c, [{ name: "rules", type: "rule-waiting", text: `a standing rule for ${a.agent} waits for confirm at the box (${raised.item.id})` }], r.by.actor);
-    return { ok: false, code: "needs-confirm", said: `The rule waits for an admin's yes at the box: type taskbox confirm there. It shows: ${asked.shows.join(" ")}`.slice(0, 600) };
-  },
-};
-
-// workspace rule delete ID, signed: narrowing, so it applies at once.
-const ruleDelete: SignedHandler = {
-  action: "workspace.rule.delete",
-  subject: (a) => (Array.isArray(a.words) && a.words.length === 1 && typeof a.words[0] === "string" && RULE_ID.test(a.words[0]) ? "rules" : undefined),
-  check: (a) => (Object.keys(a).every((k) => k === "words") ? undefined : "rule delete takes a rule's id"),
-  apply: (c, r) => {
-    const id = (r.statement.args.words as string[])[0]!;
-    return step(c, r.by.actor, (s) => {
-      const x = deleteRule(s, id);
-      return x.ok ? { ok: true, state: x.state, name: id, said: `Rule ${id} deleted. Requests it would have approved wait for an approver again.`, steps: x.steps } : { ok: false, why: x.why, code: "not-found" };
     });
   },
 };

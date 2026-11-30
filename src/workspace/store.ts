@@ -13,7 +13,6 @@ import { AGENT, BOOT, FINAL, isSize, isState, KEEPS, MAX_WORKSPACES, NAME, NAME_
 
 import { CLAIM } from "./claim.ts";
 import { CLEARING_MAX } from "./signedclear.ts";
-import { MAX_RULES, RULE_ID, ruleProblem } from "./standing.ts";
 
 export const STATE_MAX = 512 * 1024;
 
@@ -84,10 +83,7 @@ export function workspaceProblem(w: unknown): string | undefined {
 const FLOW_FIELDS: [string, (v: unknown) => boolean][] = [
   ["to", (v) => v === "light"],
   ["frozen", (v) => isObj(v) && time(v.at) && line(v.text, 100)],
-  ["rush", (v) => isObj(v) && typeof v.force === "boolean" && time(v.at)],
-  ["rushFor", (v) => str(v, NAME)],
   ["claim", (v) => isObj(v) && str(v.key, CLAIM) && count(v.n, Number.MAX_SAFE_INTEGER)],
-  ["rule", (v) => str(v, RULE_ID)],
   ["reach", (v) => isObj(v) && time(v.at)],
   ["own", (v) => v === true],
   ["screen", (v) => v === "asked" || v === "granted"],
@@ -125,8 +121,6 @@ function stateProblem(v: Record<string, unknown>): string | undefined {
   if (Object.hasOwn(v, "proof") && !(isObj(v.proof) && str(v.proof.user, POOL_USER) && time(v.proof.at) && typeof v.proof.ok === "boolean" && line(v.proof.why, 240))) return "the state's proof note isn't one taskbox reads";
   if (Object.hasOwn(v, "notes") && !notesOk(v.notes)) return "the state's notes aren't ones taskbox reads";
   if (!Object.values(v.accounts as Record<string, Record<string, unknown>>).every((a) => !Object.hasOwn(a, "key") || str(a.key, CLAIM))) return "an account's claim key isn't one taskbox reads";
-  if (Object.hasOwn(v, "rules") && !(Array.isArray(v.rules) && v.rules.length <= MAX_RULES && v.rules.every((x) => ruleProblem(x) === undefined) && new Set(v.rules.map((x) => (x as { id: string }).id)).size === v.rules.length)) return "the state's standing rules aren't ones taskbox reads";
-  if (Object.hasOwn(v, "ruleSeq") && !count(v.ruleSeq, 1_000_000)) return "the state's rule counter isn't one taskbox reads";
   if (Object.hasOwn(v, "clearing") && !(Array.isArray(v.clearing) && v.clearing.length <= CLEARING_MAX && v.clearing.every((a) => str(a, AGENT)))) return "the state's clears aren't ones taskbox reads";
   return undefined;
 }

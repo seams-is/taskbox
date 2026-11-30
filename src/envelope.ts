@@ -112,8 +112,7 @@ export function errorFromV3(word: unknown): ErrorBody {
     "jobs-unreadable": "The box's job history can't be read.",
     unreadable: "taskbox.json can't be read.",
     usage: "The command wasn't typed as taskbox reads it.",
-    "no-session": "No load test session matches.",
   };
   const w = typeof word === "string" ? word : "";
-  return { code: w === "usage" ? "usage" : w === "no-session" ? "not-found" : "failed", message: why[w] ?? "The box couldn't answer.", fix: w === "usage" || w === "no-session" ? null : UPDATE_OR_BUG_LINE, who: w === "usage" || w === "no-session" ? null : "waits" };
+  return { code: w === "usage" ? "usage" : "failed", message: why[w] ?? "The box couldn't answer.", fix: w === "usage" ? null : UPDATE_OR_BUG_LINE, who: w === "usage" ? null : "waits" };
 }

@@ -11,14 +11,13 @@ import { capsPass } from "../workspace/caps.ts";
 import { endingPass } from "./ending.ts";
 import { gpuPass } from "./gpu.ts";
 import { keepingPass } from "./keeping.ts";
-import { loadPass } from "./load.ts";
 import { migratePass } from "./migrate.ts";
 import { opsPass } from "./ops.ts";
 import { probePass } from "./probe.ts";
 import { requestsPass } from "./requests.ts";
 import { settingsPass } from "./settings.ts";
 import { updatePass } from "./update.ts";
-import { loginsPass, loopWatchPass, tailscaledPass, workspacesPass } from "./v2.ts";
+import { loopWatchPass, tailscaledLogPass, tailscaledPass, workspacesPass } from "./v2.ts";
 
 const placed: readonly PlacedMaker[] = [
   pfStartsPass,
@@ -30,15 +29,14 @@ const placed: readonly PlacedMaker[] = [
   endingPass,
   gpuPass,
   keepingPass,
-  loadPass,
   migratePass,
   opsPass,
   probePass,
   requestsPass,
   settingsPass,
   updatePass,
-  loginsPass,
   loopWatchPass,
+  tailscaledLogPass,
   tailscaledPass,
   workspacesPass,
 ];

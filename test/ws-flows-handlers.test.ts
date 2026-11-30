@@ -6,11 +6,10 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { writeRecord } from "../src/accounts.ts";
 import { parse } from "../src/command.ts";
-import { applyConfirm } from "../src/confirmapply.ts";
 import { type Config, paths } from "../src/config.ts";
 import { trustFirst, updateApprovers } from "../src/core/approvers.ts";
 import { ask, type AskDeps, nonceOf } from "../src/core/asker.ts";
-import { eventLog, readEvents } from "../src/core/events.ts";
+import { readEvents } from "../src/core/events.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { readPending } from "../src/core/pending.ts";
 import { argsOf, CONTROL_NS, signedWord, statementFor, statementText, type Args } from "../src/core/statement.ts";
@@ -18,7 +17,7 @@ import { handlersFor } from "../src/handlers/workspace.ts";
 import { requestsJob } from "../src/passes/requests.ts";
 import { writePoolRecord } from "../src/pin.ts";
 import { registry } from "../src/registry.ts";
-import { fingerprint, makeClaim, proofWord, signProof, signRequest } from "../src/workspace/claim.ts";
+import { makeClaim, proofWord, signProof, signRequest } from "../src/workspace/claim.ts";
 import { freeze, REACH_MS, reachWhy } from "../src/workspace/flows.ts";
 import { assign, find, ready, start, type WsState } from "../src/workspace/model.ts";
 import { readStateFile } from "../src/workspace/read.ts";
@@ -98,11 +97,7 @@ describe("the statement bytes match on both sides", () => {
     const rows: [string, string][] = [
       ["workspace pause nova-1 --to light", "nova-1"],
       ["workspace pause nova-1 --now -y", "nova-1"],
-      ["workspace jump nova-1", "nova-1"],
-      ["workspace rush nova-1 --force -y", "nova-1"],
       ["workspace clear nova -y", "box"],
-      ["workspace rule add --agent nova --size light --window 22:00-07:00 --expires 30d", "rules"],
-      ["workspace rule delete r_001", "rules"],
     ];
     for (const [line, subject] of rows) {
       const p = parse(registry(), line.split(" "));
@@ -155,21 +150,6 @@ describe("downsize, pause now and resume through the handlers", () => {
   });
 });
 
-describe("jump and rush through the handlers", () => {
-  test("jump moves one to the front; rush asks the one in its way to save", async () => {
-    const b = await box();
-    for (const a of ["nova", "orion", "vega"]) await b.send("workspace-request", { agent: a, size: "heavy", why: "Render" });
-    for (const n of ["nova-1", "orion-2", "vega-3"]) await b.signed("workspace.approve", { words: [n] });
-    b.toReady("nova-1");
-    expect(await b.signed("workspace.jump", { words: ["vega-3"] })).toMatchObject({ ok: true });
-    expect(find(b.state(), "vega-3")!.order).toBeLessThan(find(b.state(), "orion-2")!.order!);
-    expect(await b.signed("workspace.rush", { force: true, words: ["orion-2"] })).toMatchObject({ ok: true, said: expect.stringContaining("nova-1 was asked to step aside") });
-    expect(find(b.state(), "nova-1")).toMatchObject({ state: "saving", rushFor: "orion-2" });
-    expect(find(b.state(), "orion-2")!.rush).toMatchObject({ force: true });
-    expect(b.events().some((e) => e.type === "workspace.rushed")).toBe(true);
-  });
-});
-
 describe("clear, signed", () => {
   test("asks the guard to clear an idle agent's account; refused while it keeps one", async () => {
     const b = await box();
@@ -183,7 +163,7 @@ describe("clear, signed", () => {
   });
 });
 
-describe("claim keys and standing rules", () => {
+describe("claim keys", () => {
   test("a request with a claim key binds it; progress and end need a proof by it, for that step, once each", async () => {
     const b = await box();
     const k = makeClaim();
@@ -243,56 +223,19 @@ describe("claim keys and standing rules", () => {
     // An unbound workspace needs no proof at its gate.
     expect(reachWhy({ ...w, claim: null }, T + 10 * REACH_MS)).toBeUndefined();
   });
-  test("rule add waits for confirm; the yes adds it; a matching request from that key then approves itself", async () => {
+  test("every request waits for a person's signed approval, and a rule an older release left waiting is dropped", async () => {
     const b = await box();
     const k = makeClaim();
     await b.send("workspace-request", { agent: "nova", size: "light", why: "First", claimKey: k });
-    // A window the whole day long but a minute, so the test runs at any hour.
-    const r = await b.signed("workspace.rule.add", { agent: "nova", size: "light", window: "00:00-23:59", expires: "30d" }, "rules");
-    expect(r).toMatchObject({ ok: false, code: "needs-confirm", said: expect.stringContaining("taskbox confirm") });
-    const pend = readPending(rootStateOf(b.p).pending, me);
-    if (pend.kind !== "ok") throw new Error("no pending");
-    const item = pend.value.items[0]!;
-    expect(item).toMatchObject({ kind: "rule", subject: "rules" });
-    expect(item.shows.join(" ")).toContain(fingerprint(k.pub));
-    // An admin's yes at the box, as the guard applies it from the admin spool.
-    const events = eventLog("guard", { dir: rootStateOf(b.p).events, owner: me }, b.sys);
-    expect(await applyConfirm({ sys: b.sys, p: b.p, rootUid: me, events }, { id: item.id, yes: true, admin: "admin" })).toMatchObject({ ok: true, said: expect.stringContaining("Rule r_001 is on") });
-    expect(b.state().rules!.map((x) => [x.id, x.agent, x.key])).toEqual([["r_001", "nova", fingerprint(k.pub)]]);
-    // The same yes twice applies nothing.
-    expect(await applyConfirm({ sys: b.sys, p: b.p, rootUid: me, events }, { id: item.id, yes: true, admin: "admin" })).toMatchObject({ ok: false });
-    // Now a request by that key approves itself; one with another key, or a Whole, waits.
+    // An older release's pending standing rule, beside nothing else: the file still reads, without it.
+    const { writeFileSync: write } = await import("node:fs");
+    const pending = rootStateOf(b.p).pending;
+    write(pending, JSON.stringify({ v: 1, items: [{ id: "pc_01JD8Q4AAAAAAAAAAAAAAAAAAA", kind: "rule", subject: "rules", shows: ["A rule."], actor: "owner", askedAt: T, lapsesAt: T + 86_400_000, payload: {}, digest: "x" }] }), { mode: 0o644 });
+    expect(readPending(pending, me)).toEqual({ kind: "ok", value: { v: 1, items: [] } });
     const o = await b.send("workspace-request", { agent: "nova", size: "light", why: "Second", claimKey: k });
-    expect(o.said).toContain("approved by rule r_001");
-    expect(find(b.state(), "nova-2")).toMatchObject({ state: "approved", rule: "r_001" });
-    await b.send("workspace-request", { agent: "nova", size: "light", why: "Third", claimKey: makeClaim() });
-    expect(find(b.state(), "nova-3")!.state).toBe("requested");
-    await b.send("workspace-request", { agent: "nova", size: "whole", why: "Fourth", claimKey: k });
-    expect(find(b.state(), "nova-4")!.state).toBe("requested");
-    expect(b.events().some((e) => e.type === "workspace.rule-matched" && e.subject === "nova-2")).toBe(true);
-    // Delete applies at once.
-    expect(await b.signed("workspace.rule.delete", { words: ["r_001"] }, "rules")).toMatchObject({ ok: true });
-    expect(b.state().rules).toEqual([]);
-  });
-  test("rule add with no --key is refused when two claim keys have asked under the agent's name", async () => {
-    const b = await box();
-    await b.send("workspace-request", { agent: "nova", size: "light", why: "Mine", claimKey: makeClaim() });
-    await b.send("workspace-request", { agent: "nova", size: "light", why: "A lost device's", claimKey: makeClaim() });
-    expect(await b.signed("workspace.rule.add", { agent: "nova", size: "light", window: "22:00-07:00", expires: "30d" }, "rules")).toMatchObject({ ok: false, code: "usage", said: expect.stringContaining("2 different claim keys have asked as nova") });
-    expect(readPending(rootStateOf(b.p).pending, me)).toMatchObject({ kind: "missing" });
-  });
-  test("a no at the box leaves nothing; a rule for a Whole, or with no claim key known, is refused", async () => {
-    const b = await box();
-    expect(await b.signed("workspace.rule.add", { agent: "nova", size: "light", window: "22:00-07:00", expires: "30d" }, "rules")).toMatchObject({ ok: false, code: "usage", said: expect.stringContaining("no claim key") });
-    expect(await b.signed("workspace.rule.add", { agent: "nova", size: "whole", window: "22:00-07:00", expires: "30d", key: fingerprint(makeClaim().pub) }, "rules")).toMatchObject({ ok: false, code: "usage" });
-    const r = await b.signed("workspace.rule.add", { agent: "nova", size: "heavy", window: "22:00-07:00", expires: "7d", key: fingerprint(makeClaim().pub) }, "rules");
-    expect(r.code).toBe("needs-confirm");
-    const pend = readPending(rootStateOf(b.p).pending, me);
-    const id = pend.kind === "ok" ? pend.value.items[0]!.id : "";
-    const events = eventLog("guard", { dir: rootStateOf(b.p).events, owner: me }, b.sys);
-    expect(await applyConfirm({ sys: b.sys, p: b.p, rootUid: me, events }, { id, yes: false, admin: "admin" })).toMatchObject({ ok: true, said: expect.stringContaining("nothing changed") });
-    const after = readStateFile(b.p.workspaces, me);
-    expect(after.kind === "ok" ? (after.state.rules ?? []) : []).toEqual([]);
+    expect(o.said).toContain("unless it is approved");
+    expect(find(b.state(), "nova-2")!.state).toBe("requested");
+    expect(handlersFor({ state: "/x", rootUid: 0 }).signed.map((h) => h.action).filter((a) => /rule|jump|rush/.test(a))).toEqual([]);
   });
 });
 

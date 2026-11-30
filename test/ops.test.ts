@@ -112,7 +112,7 @@ describe("taskbox status", () => {
     linked(p);
     expect(await status(d)).toBe(0);
     expect(said[0]).toBe("app: Ready. Waiting for a job.");
-    expect(said.join("\n")).toContain("Commands: check, drain, events, image, job, key, load, logins, logs, op, pause, policy, prune, release, resume, rollback, selftest, settings, withdraw, size, connect, start, status, stop, template, tool, update");
+    expect(said.join("\n")).toContain("Commands: check, drain, events, image, job, key, logs, op, pause, policy, prune, release, resume, rollback, selftest, settings, withdraw, size, connect, start, status, stop, tool, update");
     expect(tail(said)).toEqual(["Now: Ready. Waiting for a job.", "Did: Nothing changed.", "Next: Nothing to do."]);
   });
 
@@ -175,8 +175,6 @@ describe("taskbox status", () => {
       "image",
       "job",
       "key",
-      "load",
-      "logins",
       "logs",
       "op",
       "pause",
@@ -193,7 +191,6 @@ describe("taskbox status", () => {
       "start",
       "status",
       "stop",
-      "template",
       "tool",
       "update",
       "workspace",
@@ -214,8 +211,6 @@ describe("taskbox status", () => {
       "image",
       "job",
       "key",
-      "load",
-      "logins",
       "logs",
       "nonce",
       "op",
@@ -232,7 +227,6 @@ describe("taskbox status", () => {
       "start",
       "status",
       "stop",
-      "template",
       "tool",
       "update",
       "workspace",
@@ -243,8 +237,6 @@ describe("taskbox status", () => {
       "image",
       "job",
       "key",
-      "load",
-      "logins",
       "logs",
       "op",
       "policy",
@@ -254,7 +246,6 @@ describe("taskbox status", () => {
       "size",
       "connect",
       "status",
-      "template",
       "tool",
       "workspace",
     ], "", [
@@ -271,8 +262,6 @@ describe("taskbox status", () => {
       "image",
       "job",
       "key",
-      "load",
-      "logins",
       "logs",
       "op",
       "policy",
@@ -282,7 +271,6 @@ describe("taskbox status", () => {
       "size",
       "connect",
       "status",
-      "template",
       "tool",
       "workspace",
     ]));

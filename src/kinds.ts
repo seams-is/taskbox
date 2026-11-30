@@ -1,6 +1,6 @@
 // Which kind of VM a free slot starts next. The loop asks one function before every VM: schedule(),
 // which asks the scheduler (scheduler.ts). With one slot and no view of the queue, v2.1.0's turns.
-import { type Budget, capOf, kindCapOf, type Config, type Role, DEFAULT_QUIET_TURN_MINUTES, DEFAULT_TURN_IDLE_MINUTES, type Kind, KIND_WORD, kindsOf, labelsFor, runnerDefaults, sizeOf, sizesOf, timingsOf, warmSizeOf } from "./config.ts";
+import { type Budget, capOf, kindCapOf, type Config, DEFAULT_QUIET_TURN_MINUTES, DEFAULT_TURN_IDLE_MINUTES, type Kind, KIND_WORD, kindsOf, labelsFor, runnerDefaults, sizeOf, sizesOf, timingsOf, warmSizeOf } from "./config.ts";
 import { decide, type KindHistory, type KindView, type SchedulerInput, type SlotState } from "./scheduler.ts";
 import type { JobSource, Snapshot } from "./source.ts";
 
@@ -17,8 +17,6 @@ export interface Turn {
   why?: string;
   queuedAt?: number;
   className?: string;
-  // v2.6.0: load, for a VM of the load test, which registers in the test repo's runner group.
-  role?: Role;
   giveWayAfterMs?: number;
   giveWay?: () => Promise<boolean>;
 }
@@ -143,7 +141,6 @@ export interface Occupant {
   name?: string;
   since?: number; // v2.4.0: when its VM was asked for
   readyAt?: number; // v2.4.0: when its runner started
-  role?: Role; // v2.6.0: load, for a VM of the load test
   // Its size, and what the size declares, so the budget counts what each VM holds.
   size?: string;
   memoryMB?: number;
@@ -163,9 +160,7 @@ export interface ScheduleDeps {
   occupants: () => Occupant[];
   claim: (o: Occupant) => void;
   history: () => Partial<Record<Kind, KindHistory>>;
-  // v2.6.0: the load test's window now (load.ts). Absent: off.
-  load?: () => { on: boolean; only: boolean } | undefined;
-  // v2.6.0: what the source last listed, for taskbox load start --only and the report.
+  // What the source last listed.
   seen?: (s: Snapshot) => void;
   // How many slots are held for workspaces now (held.ts). decide() sees the others only.
   // Absent: none.
@@ -199,7 +194,7 @@ export function schedule(d: ScheduleDeps): KindChooser {
   const states = (skip?: number): SlotState[] =>
     d.occupants()
       .filter((o) => o.slot !== skip)
-      .map((o) => ({ slot: o.slot, kind: o.kind, labels: o.labels, state: o.job ? "busy" : "waiting", since: o.since ?? d.ev.now(), ...(o.readyAt !== undefined ? { readySince: o.readyAt } : {}), ...(o.role === "load" ? { role: o.role } : {}), ...sizeFields(o), ...(o.going !== undefined ? { going: o.going } : {}) }));
+      .map((o) => ({ slot: o.slot, kind: o.kind, labels: o.labels, state: o.job ? "busy" : "waiting", since: o.since ?? d.ev.now(), ...(o.readyAt !== undefined ? { readySince: o.readyAt } : {}), ...sizeFields(o), ...(o.going !== undefined ? { going: o.going } : {}) }));
   // An occupant's size and what it holds. One from before sizes holds its kind's default.
   const sizeFields = (o: Occupant) => {
     const z = sizeOf(d.cfg, o.kind, o.size);
@@ -208,9 +203,8 @@ export function schedule(d: ScheduleDeps): KindChooser {
   // free: only the slot asking may start a VM, so the best job never goes to a slot that is held back
   // and sleeping.
   const input = (snapshot: Snapshot, skip?: number, free: number[] = []): SchedulerInput => {
-    const load = d.load?.();
     const budget = d.budget?.();
-    return { now: d.ev.now(), slots: usable(), kinds: view(budget ?? {}), slotStates: states(skip), free, snapshot, classes, timings, history: d.history(), ...(load?.on ? { load } : {}), ...(budget ? { budget } : {}) };
+    return { now: d.ev.now(), slots: usable(), kinds: view(budget ?? {}), slotStates: states(skip), free, snapshot, classes, timings, history: d.history(), ...(budget ? { budget } : {}) };
   };
   const turnIdleMs = (d.cfg.turnIdleMinutes ?? DEFAULT_TURN_IDLE_MINUTES) * 60_000;
   const mode = (s: Snapshot) => d.ev.mode?.(s.known ? "source" : d.slots === 1 ? `turns: ${s.why}` : `follow: ${s.why}`);
@@ -241,17 +235,16 @@ export function schedule(d: ScheduleDeps): KindChooser {
     const snap = await d.source.read(d.ev.now());
     mode(snap);
     d.seen?.(snap);
-    // One slot and no view of the queue: v2.1.0's turns, with their own give-way time. While the load
-    // test is on, the scheduler decides, so a VM registers in the right runner group.
-    if (!snap.known && d.slots === 1 && !d.load?.()?.on) return turns(last, kinds);
+    // One slot and no view of the queue: v2.1.0's turns, with their own give-way time.
+    if (!snap.known && d.slots === 1) return turns(last, kinds);
     const mine = decide(input(snap, me, [me])).find((x) => x.slot === me);
     if (!mine || mine.do !== "start") {
       d.ev.why?.(me, mine?.why ?? "nothing to start");
       return undefined;
     }
     const z = sizeOf(d.cfg, mine.kind, mine.size);
-    d.claim({ slot: me, kind: mine.kind, labels: mine.labels, job: false, since: d.ev.now(), ...(mine.role === "load" ? { role: mine.role } : {}), size: z.name, memoryMB: z.vmMemoryMB, cpus: z.vmCpus });
+    d.claim({ slot: me, kind: mine.kind, labels: mine.labels, job: false, since: d.ev.now(), size: z.name, memoryMB: z.vmMemoryMB, cpus: z.vmCpus });
     d.ev.why?.(me, mine.why);
-    return { kind: mine.kind, labels: mine.labels, size: z.name, why: mine.why, ...(mine.role === "load" ? { role: mine.role } : {}), ...(mine.item ? { queuedAt: mine.item.queuedAt, className: mine.item.className } : {}), giveWay: giveWayFor(me) };
+    return { kind: mine.kind, labels: mine.labels, size: z.name, why: mine.why, ...(mine.item ? { queuedAt: mine.item.queuedAt, className: mine.item.className } : {}), giveWay: giveWayFor(me) };
   };
 }

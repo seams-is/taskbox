@@ -34,17 +34,17 @@ describe("the docs", () => {
     expect(seen).toEqual([]);
   });
 
-  test("every docs and templates file README names is there", () => {
-    for (const [, p] of readme.matchAll(/((?:docs|templates)\/[\w./-]+\.(?:md|yml))/g)) expect({ p, there: existsSync(join(repo, p!)) }).toEqual({ p, there: true });
+  test("every docs file README names is there", () => {
+    for (const [, p] of readme.matchAll(/(docs\/[\w./-]+\.md)/g)) expect({ p, there: existsSync(join(repo, p!)) }).toEqual({ p, there: true });
   });
 
   test("every doc a comment, a message or a workflow names is in the repo", () => {
     const seen: string[] = [];
-    for (const dir of ["src", "test", "templates", ".github"]) {
+    for (const dir of ["src", "test", ".github"]) {
       for (const f of files(join(repo, dir))) {
         if (f.includes("/fixtures/") || f === import.meta.path) continue;
         const text = readFileSync(f, "utf8");
-        for (const [p] of text.matchAll(/\b(?:docs|templates)\/[\w-]+\.md\b/g)) if (!existsSync(join(repo, p))) seen.push(`${f}: ${p}`);
+        for (const [p] of text.matchAll(/\bdocs\/[\w-]+\.md\b/g)) if (!existsSync(join(repo, p))) seen.push(`${f}: ${p}`);
         for (const [p] of text.matchAll(/\b[\w-]*(?:design|review-wp\d\w*)\.md\b/g)) seen.push(`${f}: ${p}`);
         if (/\bWP\d+[a-z]?\b|\bWave [A-E]\b|#47\b/.test(text)) seen.push(`${f}: a planning label`);
         for (const line of text.split("\n")) {
@@ -60,7 +60,7 @@ describe("the docs", () => {
   });
 
   test("every taskbox command README and the docs name is one the box has, or help", () => {
-    for (const f of [join(repo, "README.md"), join(repo, "docs/tailnet-policy.md"), join(repo, "docs/build-tailscale.md"), join(repo, "templates/README.md")]) {
+    for (const f of [join(repo, "README.md"), join(repo, "docs/tailnet-policy.md"), join(repo, "docs/build-tailscale.md")]) {
       for (const [, line] of readFileSync(f, "utf8").matchAll(/`taskbox ([a-z][a-z -]*)/g)) {
         const words = line!.trim().split(" ").filter((w) => /^[a-z]/.test(w));
         // The longest run of words that is a command: prose after a command's name is the doc's own.

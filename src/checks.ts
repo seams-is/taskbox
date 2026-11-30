@@ -4,7 +4,7 @@
 import { BUG, BUG_IF_STAYS, BUG_ROW } from "./bug.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { readSeen } from "./logins.ts";
+import { logMovedAt } from "./tslog.ts";
 import { dirname, join, relative } from "node:path";
 import { AWAY_ROWS } from "./awaychecks.ts";
 import { granted } from "./workspace/screenkey.ts";
@@ -19,7 +19,7 @@ import { proveActionsKey } from "./keys.ts";
 import { BOX_FIX } from "./boxsettings.ts";
 import { Log } from "./log.ts";
 import { GitHub, type GroupRunner } from "./github.ts";
-import { boxLabels } from "./watchdog.ts";
+import { boxLabels } from "./settings/kinds.ts";
 import { readActionsKey } from "./queue.ts";
 import { readGuard, SCREEN_SHARING_PORT, tunOf } from "./guard.ts";
 import { commandLinkFix, commandLinkProblem, linkTarget } from "./layout.ts";
@@ -858,7 +858,7 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   if (job.code !== 0 || !env) return fail("launchd isn't running taskbox's tailscaled. As your admin user, type taskbox update.");
   const want: Record<string, string> = { TS_SSH_DISABLE_FORWARDING: "true", TS_SSH_DISABLE_SFTP: "true", SHELL: REMOTE_SHELL };
   if (Object.entries(want).some(([k, v]) => env[k] !== v) || Object.keys(env).some((k) => k.startsWith("TS_DEBUG"))) return fail(`launchd runs tailscaled with other settings than taskbox's, ${loose}. As your admin user, type taskbox update.`);
-  // tailscaled's log names the tailnet user of every login, so only admins may read it (logins.ts).
+  // tailscaled's log names the tailnet user of every login, so only admins may read it (tslog.ts).
   const logMode = (() => {
     try {
       const st = lstatSync(c.paths.tailscaledLog);
@@ -867,10 +867,10 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
       return undefined;
     }
   })();
-  if (logMode === undefined) return fail(`tailscaled's log isn't kept, so taskbox logins can't name who logged in. As your admin user, type taskbox update.`);
+  if (logMode === undefined) return fail(`tailscaled's log isn't kept, so the guard can't keep its sign-in links blanked. As your admin user, type taskbox update.`);
   if ((logMode & 0o007) !== 0) return fail(`every user can read tailscaled's log, which names the tailnet user of each login. Nothing to do: within a minute the guard moves it aside for root only, makes a new one and restarts tailscaled, which drops sessions over Tailscale for a few seconds. ${BUG_IF_STAYS}`);
   // A move in the last day is said, since it means the log was open to every user for a while.
-  const moved = readSeen(c.paths)?.logMovedAt;
+  const moved = logMovedAt(c.paths);
   const movedNote = moved && c.sys.now() - moved < 86_400_000 ? `. The guard moved aside a log every user could read at ${new Date(moved).toTimeString().slice(0, 5)}, and restarted tailscaled` : "";
   return ok(`signed in as ${tag}, with Tailscale SSH${underOld ? ", under its old name" : ""}${movedNote}`);
 }

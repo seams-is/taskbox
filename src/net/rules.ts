@@ -122,7 +122,7 @@ const cmp = (a: Priority, b: Priority) => {
 export class Evaluator {
   private out: { net: number; len: number; filters: { r: Rule; block: boolean; pr: Priority }[] }[] = [];
   readonly lists: RuleLists;
-  // host: the bridge's gateway, when known (each Softnet picks its own /29, net/attribute.ts).
+  // host: the bridge's gateway, when known (each Softnet picks its own /29).
   // peers: the other VMs on this Softnet's network: none, as Tart starts one Softnet per VM.
   constructor(lists: RuleLists, private host?: number, peers: number[] = []) {
     this.lists = { block: [...lists.block], allow: [...lists.allow] };
@@ -185,7 +185,3 @@ export function gatewayOf(vmIp: string): number | undefined {
   const a = ip4(vmIp);
   return a === undefined ? undefined : (((a & 0xfffffff8) >>> 0) + 1) >>> 0;
 }
-
-// Softnet's own pools for its /29s (lib/subnet_finder): an address in one is a vmnet bridge's.
-export const SOFTNET_POOLS: [number, number][] = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/18", "192.168.64.0/19", "192.168.96.0/22"].map((s) => cidr(s)!);
-export const inSoftnetPool = (a: number) => SOFTNET_POOLS.some(([n, l]) => inPrefix(a, n, l));

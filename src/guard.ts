@@ -243,7 +243,7 @@ export async function rulesInPlace(sys: Sys, tun: string): Promise<boolean> {
 // The guard's life, as root: a full pass now and every minute, and a read every 2 s between them.
 // Rules found gone on a read get a full pass at once, which puts them back and records the time.
 // Everything else is a pass beside the tick (core/passes.ts, src/passes/): the workspaces, the loop's
-// watch, the logins record, tailscaled's watch, and what later packages add. Each runs one at a time
+// watch, tailscaled's log, tailscaled's watch, and what later packages add. Each runs one at a time
 // and is never awaited, so a slow or failing pass never holds up pf. ws: the workspace pass cli.ts
 // chose by the guard's label. makers: the passes, for tests.
 export async function guardWatch(sys: Sys, cfg: Config, p: Paths, keepGoing: () => boolean = () => true, ws?: () => Promise<unknown>, makers: PassMaker[] = passMakers()): Promise<void> {

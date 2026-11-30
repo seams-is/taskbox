@@ -7,7 +7,7 @@ import { serviceName } from "./names.ts";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { appJwt } from "./github.ts";
 import { classify, type GitHubError } from "./ghfail.ts";
-import { type Config, loadRepoOf, sourceAppId, sourceOf } from "./config.ts";
+import { type Config, sourceAppId, sourceOf } from "./config.ts";
 import type { WaitingItem } from "./source.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
@@ -20,11 +20,9 @@ export const MAX_RUNS = 30;
 // One look at the queue gives up after this, whatever each call's own limit, so a slow GitHub never
 // holds a slot past its beat.
 export const READ_DEADLINE_MS = 60_000;
-// At most this many jobs from one look of the real repo: more than any queue the box could start VMs
-// for in a day. A test repo gets a budget of its own, after the real repo's (v2.6.0).
+// At most this many jobs from one look of the repo: more than any queue the box could start VMs
+// for in a day.
 export const MAX_JOBS = 500;
-export const LOAD_MAX_RUNS = 15;
-export const LOAD_MAX_JOBS = 250;
 
 export class QueueError extends Error {
   constructor(
@@ -92,19 +90,12 @@ export function readActionsKey(dir: string, file: string, serviceUid: number | u
 
 export class QueueReader {
   private token?: { value: string; at: number };
-  private loadToken?: { value: string; at: number };
-  // v2.6.0: whether to read the test repo now (a session on, or ended in the last 2 minutes), and why its last read
-  // failed. Its trouble never hides the real repo's queue.
-  loadWanted: () => boolean = () => true;
-  loadProblem?: string;
   private etags = new Map<string, { etag: string; body: unknown }>();
   private seen = new Map<string, { etag: string; body: unknown }>();
   private owner: string;
   private repo: string;
   // Each run's jobs from the last look, kept while the run hasn't changed, by repo and run.
   private runJobs = new Map<string, { updatedAt?: string; jobs: unknown[] }>();
-  // How many GETs went to GitHub, for the load test's report (v2.6.0).
-  reads = 0;
   // The last look's cost to the token's rate limit, and the limit GitHub named, for job timings
   // (sourcerate.ts). A 304 costs nothing.
   lastLook?: { counted: number; limit?: number };
@@ -115,8 +106,7 @@ export class QueueReader {
   // v3: tokens from the GitHub key keeper (broker.ts), by repo, so the loop holds no key.
   tokens?: (repo: string) => Promise<string>;
 
-  // events: the events the classes name, whose runs are read first (v2.4.0). load: the test repo,
-  // read after jobsFrom with a budget of its own, so its runs never crowd out the real repo's (v2.6.0).
+  // events: the events the classes name, whose runs are read first (v2.4.0).
   constructor(
     private sys: Sys,
     private appId: number,
@@ -124,7 +114,6 @@ export class QueueReader {
     jobsFrom: string,
     private log: Log,
     private events: string[] = [],
-    private load?: string,
     private deadlineMs = READ_DEADLINE_MS,
   ) {
     const [o, r] = jobsFrom.split("/");
@@ -150,16 +139,15 @@ export class QueueReader {
     });
   }
 
-  // A token with Actions read on jobsFrom only, or on the test repo only, kept for 55 minutes.
-  private async tokenNow(forLoad = false): Promise<string> {
+  // A token with Actions read on jobsFrom only, kept for 55 minutes.
+  private async tokenNow(): Promise<string> {
     const now = this.sys.now();
-    const kept = forLoad ? this.loadToken : this.token;
+    const kept = this.token;
     if (kept && now - kept.at < TOKEN_KEEP_MS) return kept.value;
     if (this.tokens) {
-      const token = await this.tokens(forLoad ? this.load! : `${this.owner}/${this.repo}`);
+      const token = await this.tokens(`${this.owner}/${this.repo}`);
       this.log.secret(token);
-      if (forLoad) this.loadToken = { value: token, at: now };
-      else this.token = { value: token, at: now };
+      this.token = { value: token, at: now };
       return token;
     }
     const jwt = appJwt(this.appId, this.pem, now);
@@ -168,30 +156,27 @@ export class QueueReader {
     if (!inst.ok) throw new QueueError(`GitHub answered ${inst.status} for the second App's installation`, inst.status, classify(inst, now, "the installation"));
     const { id } = (await inst.json()) as { id?: unknown };
     if (!Number.isInteger(id)) throw new QueueError("GitHub's answer for the second App's installation had no ID");
-    const repositories = [forLoad ? this.load!.split("/")[1]! : this.repo];
+    const repositories = [this.repo];
     const res = await this.call("POST", `/app/installations/${id}/access_tokens`, jwt, { repositories, permissions: { actions: "read" } });
     if (!res.ok) throw new QueueError(`GitHub answered ${res.status} for the second App's token`, res.status, classify(res, now, "the token"));
     const { token } = (await res.json()) as { token?: unknown };
     if (typeof token !== "string" || !token) throw new QueueError("GitHub's answer for the second App's token had none");
     this.log.secret(token);
-    if (forLoad) this.loadToken = { value: token, at: now };
-    else this.token = { value: token, at: now };
+    this.token = { value: token, at: now };
     return token;
   }
 
-  // The job hooks' tokens (core/hooks.ts TokenSource): Actions read on the jobs repo, or on the test repo.
+  // The job hooks' tokens (core/hooks.ts TokenSource): Actions read on the jobs repo.
   // The GitHub key keeper's source token takes this one's place.
   async actionsRead(repo: string): Promise<string> {
-    if (repo === `${this.owner}/${this.repo}`) return this.tokenNow(false);
-    if (this.load && repo === this.load) return this.tokenNow(true);
+    if (repo === `${this.owner}/${this.repo}`) return this.tokenNow();
     throw new Error("a token was asked for a repo the job source doesn't read");
   }
 
   // A GET with the ETag of the last answer, so an unchanged list costs no rate limit.
-  private async get<T>(path: string, forLoad = false): Promise<T> {
-    const token = await this.tokenNow(forLoad);
+  private async get<T>(path: string): Promise<T> {
+    const token = await this.tokenNow();
     const seen = this.etags.get(path) ?? this.seen.get(path);
-    this.reads++;
     const res = await this.call("GET", path, token, undefined, seen?.etag);
     if (res.status !== 304) this.counted++;
     const limit = Number(res.headers.get("x-ratelimit-limit"));
@@ -200,10 +185,7 @@ export class QueueReader {
       this.etags.set(path, seen);
       return seen.body as T;
     }
-    if (res.status === 401) {
-      if (forLoad) this.loadToken = undefined;
-      else this.token = undefined;
-    }
+    if (res.status === 401) this.token = undefined;
     if (!res.ok) throw new QueueError(`GitHub answered ${res.status} for ${path.split("?")[0]}`, res.status, classify(res, this.sys.now(), "the queue"));
     const body = (await res.json()) as T;
     const etag = res.headers.get("etag");
@@ -251,29 +233,17 @@ export class QueueReader {
     this.etags.clear();
     this.seen = kept;
     const jobsSeen = new Map<string, { updatedAt?: string; jobs: unknown[] }>();
-    const out = await this.itemsOf(`${this.owner}/${this.repo}`, "jobs", MAX_RUNS, MAX_JOBS, jobsSeen);
-    if (this.load && this.loadWanted()) {
-      try {
-        out.push(...(await this.itemsOf(this.load, "load", LOAD_MAX_RUNS, LOAD_MAX_JOBS, jobsSeen)));
-        this.loadProblem = undefined;
-      } catch (e) {
-        this.loadToken = undefined;
-        const st = e instanceof QueueError ? e.status : undefined;
-        this.loadProblem = st === 403 || st === 404 || st === 422 ? "the job source App can't read the test repo's Actions: it isn't installed there, or the repo is gone" : "the test repo's queued jobs couldn't be read";
-        // The test repo's runs from the last look are kept, so they are read again next time.
-        for (const [k, v] of this.runJobs) if (k.startsWith(`${this.load}#`)) jobsSeen.set(k, v);
-      }
-    }
+    const out = await this.itemsOf(`${this.owner}/${this.repo}`, MAX_RUNS, MAX_JOBS, jobsSeen);
     this.runJobs = jobsSeen;
     return out;
   }
 
-  private async itemsOf(full: string, role: "jobs" | "load", maxRuns: number, maxJobs: number, jobsSeen: Map<string, { updatedAt?: string; jobs: unknown[] }>): Promise<WaitingItem[]> {
+  private async itemsOf(full: string, maxRuns: number, maxJobs: number, jobsSeen: Map<string, { updatedAt?: string; jobs: unknown[] }>): Promise<WaitingItem[]> {
     const base = `/repos/${full}/actions`;
     const runs: { id: number; event?: string; updatedAt?: string }[] = [];
     const lists = [...this.events.flatMap((e) => ["queued", "in_progress"].map((st) => `${base}/runs?status=${st}&event=${e}&per_page=50`)), `${base}/runs?status=queued&per_page=50`, `${base}/runs?status=in_progress&per_page=50`];
     for (const path of lists) {
-      const r = await this.get<{ workflow_runs?: { id?: unknown; event?: unknown; updated_at?: unknown }[] }>(path, role === "load");
+      const r = await this.get<{ workflow_runs?: { id?: unknown; event?: unknown; updated_at?: unknown }[] }>(path);
       for (const run of r.workflow_runs ?? []) {
         if (!Number.isInteger(run.id) || runs.some((x) => x.id === run.id)) continue;
         // The event is GitHub's word for what started the run. Kept only when it is an event's shape.
@@ -287,7 +257,7 @@ export class QueueReader {
       const before = this.runJobs.get(k);
       let list: unknown[];
       if (before && run.updatedAt !== undefined && before.updatedAt === run.updatedAt) list = before.jobs;
-      else list = (await this.get<{ jobs?: unknown[] }>(`${base}/runs/${run.id}/jobs?filter=latest&per_page=100`, role === "load")).jobs ?? [];
+      else list = (await this.get<{ jobs?: unknown[] }>(`${base}/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs ?? [];
       jobsSeen.set(k, { updatedAt: run.updatedAt, jobs: list });
       for (const job of list as { id?: unknown; status?: unknown; labels?: unknown; created_at?: unknown }[]) {
         if (!job || job.status !== "queued" || !Array.isArray(job.labels)) continue;
@@ -296,7 +266,7 @@ export class QueueReader {
         const shaped = raw.filter((l): l is string => typeof l === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/.test(l));
         const odd = shaped.length !== raw.length || raw.length > 16 || !raw.length;
         const key = Number.isInteger(job.id) ? `gh-${job.id}` : `gh-${run.id}-${out.length}`;
-        out.push({ key, labels: [...new Set(shaped)].slice(0, 16), queuedAt: Number.isFinite(at) ? at : this.sys.now(), origin: run.event ? { event: run.event, trusted: true } : { trusted: false }, ...(odd ? { odd: true } : {}), ...(role === "load" ? { role: "load" as const, repo: full } : {}) });
+        out.push({ key, labels: [...new Set(shaped)].slice(0, 16), queuedAt: Number.isFinite(at) ? at : this.sys.now(), origin: run.event ? { event: run.event, trusted: true } : { trusted: false }, ...(odd ? { odd: true } : {}) });
         if (out.length >= maxJobs) return out;
       }
     }
@@ -311,7 +281,7 @@ export function brokerQueueReader(sys: Sys, cfg: Config, log: Log, tokens: (repo
   const appId = sourceAppId(cfg);
   if (!appId) return (cfg.base ?? cfg).sources?.[0]?.type === "none" ? "the job source is none" : "there is no job source App yet";
   const events = [...new Set(((cfg.base ?? cfg).classes ?? []).flatMap((r) => r.when.event ?? []))].slice(0, 4);
-  const r = new QueueReader(sys, appId, "", cfg.jobsFrom, log, events, loadRepoOf(cfg)?.name);
+  const r = new QueueReader(sys, appId, "", cfg.jobsFrom, log, events);
   r.tokens = tokens;
   return r;
 }
@@ -325,7 +295,7 @@ export function queueReaderFor(sys: Sys, cfg: Config, keyDir: string, keyPath: s
   if (!pem) return "the second App's key couldn't be read";
   log.secret(pem);
   const events = [...new Set(((cfg.base ?? cfg).classes ?? []).flatMap((r) => r.when.event ?? []))].slice(0, 4);
-  return new QueueReader(sys, appId, pem, cfg.jobsFrom, log, events, loadRepoOf(cfg)?.name);
+  return new QueueReader(sys, appId, pem, cfg.jobsFrom, log, events);
 }
 
 // taskbox check's row for the second App's key (v2.1.0). SKIP while there is no second App: the box

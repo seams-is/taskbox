@@ -47,7 +47,6 @@ import { assign, boxPause, cleared, emptyState, ended, failed, held, NOTE_MAX, o
 import { flowsTick } from "./flows.ts";
 import { type ProbeDeps, proveFence, realListen } from "./probe.ts";
 import { clearAsked } from "./signedclear.ts";
-import { expireRules } from "./standing.ts";
 import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
 import { failMode, type StateRead } from "./store.ts";
@@ -441,9 +440,8 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   const untrusted = trustWaiting(p, root);
   await apply((s) => {
     const f = flowsTick(s, rules, now);
-    const e = expireRules(f.state, now);
-    const t0 = tick(e.state, rules, now);
-    const t = { state: t0.state, steps: [...f.steps, ...e.steps, ...t0.steps] };
+    const t0 = tick(f.state, rules, now);
+    const t = { state: t0.state, steps: [...f.steps, ...t0.steps] };
     const a = assign(t.state, on.pool, now);
     const st = low || untrusted ? { state: a.state, steps: [] } : start(a.state, rules, now);
     return { state: st.state, steps: [...t.steps, ...a.steps, ...st.steps] };

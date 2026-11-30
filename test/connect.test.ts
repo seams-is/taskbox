@@ -327,42 +327,11 @@ describe("connect github, against a fake GitHub", () => {
     expect(listKeys(b.keysDir).map((k) => k.name).sort()).toEqual(["runner-7000.pem", "source-6001.pem"]);
   });
 
-  test("a jobs repo outside the org, or a test repo in the box's own group, is refused before anything opens", async () => {
+  test("a jobs repo outside the org is refused before anything opens", async () => {
     const b = box();
     expect(await connectGithub(b.d, { jobs: "someone/else" })).toBe(1);
-    expect(await connectGithub(b.d, { load: { name: "example-org/load", role: "load", runnerGroup: "taskbox" } })).toBe(1);
     expect(b.opened).toEqual([]);
     expect(b.gh.calls).toEqual([]);
-  });
-
-  test("--load adds the test repo to the source App and box.json, once its group is there", async () => {
-    const b = keptBox();
-    const real = b.sys.sleep.bind(b.sys);
-    b.sys.sleep = async (ms) => {
-      b.gh.apps.get(7001)!.repos = ["example-org/app", "example-org/load"];
-      return real(ms);
-    };
-    const load = { name: "example-org/load", role: "load" as const, runnerGroup: "load-group" };
-    expect(await connectGithub(b.d, { load })).toBe(0);
-    expect(boxJson(b).sources[0].repos).toEqual(["example-org/app", load]);
-    const nogroup = keptBox();
-    nogroup.gh.apps.get(7001)!.repos = ["example-org/app", "example-org/load"];
-    expect(await connectGithub(nogroup.d, { load: { ...load, runnerGroup: "missing" } })).toBe(1);
-    expect(nogroup.said.at(-1)).toMatch(/no runner group named missing/);
-  });
-
-  test("--load off waits for the App to leave the test repo, then drops it from box.json", async () => {
-    const load = { name: "example-org/load", role: "load" as const, runnerGroup: "load-group" };
-    const b = keptBox(withBox(CFG, { runnerApp: { appId: 7000, app: "r" }, sources: [{ type: "github-actions", appId: 7001, app: "s", repos: ["example-org/app", load] }] }));
-    b.gh.apps.get(7001)!.repos = ["example-org/app", "example-org/load"];
-    const real = b.sys.sleep.bind(b.sys);
-    b.sys.sleep = async (ms) => {
-      b.gh.apps.get(7001)!.repos = ["example-org/app"];
-      return real(ms);
-    };
-    expect(await connectGithub(b.d, { load: "off" })).toBe(0);
-    expect(b.opened).toHaveLength(1);
-    expect(boxJson(b).sources[0].repos).toEqual(["example-org/app"]);
   });
 
   test("disconnect: the source App is uninstalled with its own key, none is kept, and its key goes", async () => {
@@ -732,9 +701,7 @@ describe("adoption from v2.6.0's shape", () => {
 describe("the commands", () => {
   test("connect github, disconnect github, connect status and the keeper, with their flags", () => {
     expect(parseLine(["connect", "github", "--jobs", "example-org/app"])).toMatchObject({ ok: true });
-    expect(parseLine(["connect", "github", "--load", "example-org/load", "--group", "load"])).toMatchObject({ ok: true });
     expect(parseLine(["connect", "github", "--load", "example-org/load"])).toMatchObject({ ok: false });
-    expect(parseLine(["connect", "github", "--load", "off", "--group", "x"])).toMatchObject({ ok: false });
     expect(parseLine(["connect", "github", "--new-key"])).toMatchObject({ ok: false });
     expect(parseLine(["connect", "status", "--json"])).toMatchObject({ ok: true });
     expect(parseLine(["disconnect", "github"])).toMatchObject({ ok: true });

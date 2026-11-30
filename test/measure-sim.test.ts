@@ -97,7 +97,7 @@ describe("v2.6.0's rules against v3's, on the saved days", () => {
     expect(c.v3.waitMax).toBeLessThanOrEqual(c.v260.waitMax + M);
   });
 
-  // Each day saved from a box (test/replays) or a load test's day session: v3 runs every job, at
+  // Each day saved from a box (test/replays): v3 runs every job, at
   // least as many at once, and its 90% wait is no worse than a minute past v2.6.0's.
   const dir = join(import.meta.dir, "replays");
   const days = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];

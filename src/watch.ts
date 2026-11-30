@@ -30,7 +30,6 @@ export interface LoopView {
   waitingFor?: string; // why the box starts no new VM: the guard, memory or disk
   vmSize?: string; // "4 CPUs, 8 GB" while a job runs
   beside?: string[]; // the box's other users logged in when the VM started
-  net?: string; // v3: the running job's network so far (hooks/net.ts)
   vmKind?: string; // "macos" or "linux": the kind of the VM in the slot now
   size?: string; // its size, such as small; default for the kind's own
   budget?: string; // what the VMs hold of the box's memory and CPUs (sizes.ts holdsLine)
@@ -69,7 +68,6 @@ export interface SlotView {
   waitingFor?: string;
   why?: string; // v2.4.0: the scheduler's reason for what this slot does now
   beat?: Beat; // v2.5.0: the slot's heartbeat (beat.ts)
-  net?: string; // v3: the running job's network so far (hooks/net.ts)
 }
 
 // The slots in order, read from the state file's slots: at most 9, each a number from 1.
@@ -82,7 +80,7 @@ function readSlots(v: unknown): Record<string, SlotView> | undefined {
     const beat = readBeat((x as Record<string, unknown>).beat);
     if (beat) s.beat = beat;
     for (const [f, y] of Object.entries(x)) {
-      if (!["slot", "slotAt", "job", "vmKind", "vmSize", "size", "beside", "waitingFor", "why", "net"].includes(f)) continue;
+      if (!["slot", "slotAt", "job", "vmKind", "vmSize", "size", "beside", "waitingFor", "why"].includes(f)) continue;
       if (typeof y === "string") s[f] = clean(y).slice(0, 200);
       else if (typeof y === "number" && Number.isFinite(y)) s[f] = y;
       else if (Array.isArray(y)) s[f] = y.filter((z) => typeof z === "string").map((z) => clean(z).slice(0, 80)).slice(0, 20);
@@ -175,8 +173,7 @@ export function clock(ms: number): string {
 }
 
 // The whole screen, as lines. Pure, so tests and check can use it.
-// logins: the line for a Tailscale SSH login in the last hour to any account but the agent account.
-export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; now: number; loopRunning?: boolean; stoppedAt?: number; others?: string[]; unfinished?: boolean; logins?: string }): string[] {
+export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; now: number; loopRunning?: boolean; stoppedAt?: number; others?: string[]; unfinished?: boolean }): string[] {
   const pull = readPull(o.pullFile);
   const linux = o.pullLinuxFile ? readPull(o.pullLinuxFile) : undefined;
   const loop = readLoop(o.loopFile);
@@ -186,14 +183,13 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
   lines.push(`Download:  ${downloadLine(pull, loop, o.now, o.loopRunning, o.stoppedAt)}`);
   if (linux) lines.push(`Linux:     ${pullLine(linux, o.now, o.loopRunning, o.stoppedAt)}`);
   if (o.others?.length) lines.push(`Others:    ${o.others.join(" and ")} logged in too, sharing the box's memory and disk with the VM.`);
-  if (o.logins) lines.push(`Logins:    ${o.logins}`);
   if (o.loopRunning !== undefined) {
     const stopped = o.loopRunning === false && o.stoppedAt !== undefined;
     lines.push(`Loop:      ${o.loopRunning ? "running" : stopped ? stoppedLine(o.stoppedAt!) : `not running. Type taskbox start, or log out and log in as ${serviceName()}.`}`);
   }
   const shown = slotsShown(loop);
   // v2.4.0: under each VM line, the scheduler's reason for it.
-  const why = (s: SlotView) => [...(s.why ? [`${" ".repeat(11)}Why: ${clean(s.why)}.`] : []), ...(s.net && s.slot === "running a job" ? [`${" ".repeat(11)}Net: ${clean(s.net)}.`] : [])];
+  const why = (s: SlotView) => (s.why ? [`${" ".repeat(11)}Why: ${clean(s.why)}.`] : []);
   if (shown.length) for (const [k, s] of shown) lines.push(`${`VM ${k}:`.padEnd(11)}${vmWords(s, o.now)}`, ...why(s));
   else if (pull?.state === "ready" || loop.slot) lines.push(`VM:        ${vmWords(loop, o.now)}`, ...why(loop));
   if (loop.budget) lines.push(`Budget:    ${clean(loop.budget)}`);
@@ -207,11 +203,11 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
 
 // draw: the screen cleared at a terminal, plain snapshots elsewhere (help.ts drawFor). rounds: how
 // many times it draws, for tests; until Ctrl-C when left out.
-export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; logins?: () => Promise<string | undefined>; extra?: () => string[]; clock?: Clock; draw: (lines: string[]) => void; rounds?: number }): Promise<void> {
+export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; extra?: () => string[]; clock?: Clock; draw: (lines: string[]) => void; rounds?: number }): Promise<void> {
   const clock = o.clock ?? realClock;
   for (let i = 0; i < (o.rounds ?? Infinity); i++) {
     if (i > 0) await clock.sleep(2000);
-    const lines = screen({ ...o, now: clock.now(), loopRunning: await o.loopRunning(), stoppedAt: o.stoppedAt?.(), others: await o.others?.(), unfinished: o.unfinished?.(), logins: await o.logins?.() });
+    const lines = screen({ ...o, now: clock.now(), loopRunning: await o.loopRunning(), stoppedAt: o.stoppedAt?.(), others: await o.others?.(), unfinished: o.unfinished?.() });
     // The move to v3 while it runs (migrate/status.ts).
     lines.push(...(o.extra?.() ?? []).map((l) => `  ${l}`));
     o.draw(lines);

@@ -24,9 +24,6 @@ export interface WaitingItem {
   origin: { event?: string; trusted: boolean };
   // A label out of shape, or too many: the job fits no kind.
   odd?: boolean;
-  // v2.6.0: a job from the load test's repo. Absent: the real repo's.
-  role?: "load";
-  repo?: string;
 }
 
 // kind: the runner chain's class for a failed read (ghfail.ts), and for rate, how long GitHub asked to wait.
@@ -35,15 +32,11 @@ export type Snapshot = { known: true; at: number; items: WaitingItem[] } | { kno
 export interface JobSource {
   readonly id: string;
   read(now: number): Promise<Snapshot>;
-  reads?(): number | undefined; // GETs so far, for the load test's report (v2.6.0)
-  loadProblem?(): string | undefined; // why the test repo couldn't be read, if it couldn't (v2.6.0)
 }
 
 // What the GitHub adapter needs from the reader: each waiting job as an item.
 export interface ItemReader {
   items(): Promise<WaitingItem[]>;
-  reads?: number;
-  loadProblem?: string;
 }
 
 export class NoSource implements JobSource {
@@ -65,12 +58,6 @@ export class GitHubActionsSource implements JobSource {
     private reader: ItemReader,
     private pollMs: number,
   ) {}
-  loadProblem(): string | undefined {
-    return this.reader.loadProblem;
-  }
-  reads(): number | undefined {
-    return this.reader.reads;
-  }
   read(now: number): Promise<Snapshot> {
     if (this.last && (this.pending || now - this.last.at < this.pollMs)) return this.last.p;
     this.pending = true;

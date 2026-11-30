@@ -4,7 +4,7 @@
 // puts every start through the gate and its memory, disk and guard checks (loop.ts).
 // VMs come in sizes, picked by label, and pack by the box's memory and CPUs (sizes in taskbox.json).
 import { LAST_CLASS, ranked } from "./classes.ts";
-import type { Budget, ClassRule, Kind, Role, Timings } from "./config.ts";
+import type { Budget, ClassRule, Kind, Timings } from "./config.ts";
 import { DEFAULT_QUIET_TURN_MINUTES, DEFAULT_SIZE, KIND_WORD } from "./config.ts";
 import type { Snapshot, WaitingItem } from "./source.ts";
 
@@ -17,7 +17,6 @@ export interface SlotState {
   state: "waiting" | "busy";
   since: number; // when the VM was asked for
   readySince?: number; // when its runner started; absent while it boots. Only a ready VM gives way.
-  role?: Role; // v2.6.0: the repo's role whose runner group it registered in; absent: jobs
   // Its size, and the memory and CPUs the size declares. Absent: the default, holding nothing of
   // the budget (a test with no sizes).
   size?: string;
@@ -74,13 +73,10 @@ export interface SchedulerInput {
   classes: ClassRule[];
   timings: Timings;
   history: Partial<Record<Kind, KindHistory>>;
-  // v2.6.0, the load test. on: the test repo is served. only: it alone,
-  // for a while, and the real repo's jobs wait. Absent: off.
-  load?: { on: boolean; only: boolean };
 }
 
 export type Decision =
-  | { slot: number; do: "start"; kind: Kind; labels: string[]; why: string; size?: string; role?: Role; item?: { key: string; queuedAt: number; className: string } }
+  | { slot: number; do: "start"; kind: Kind; labels: string[]; why: string; size?: string; item?: { key: string; queuedAt: number; className: string } }
   | { slot: number; do: "give-way"; why: string }
   | { slot: number; do: "wait"; why: string };
 
@@ -126,9 +122,6 @@ export function fitOf(item: WaitingItem, kinds: KindView[]): { kv: KindView; siz
   }
   return undefined;
 }
-// Every load test job ranks after every real job (v2.6.0): its class's rank, plus this.
-export const LOAD_RANK = 1000;
-
 type Unmatched = ReturnType<typeof ranked>[number] & { kv: KindView; size: SizeView; register: string[]; pos: number };
 
 // Which items the waiting VMs can take. Best class first, then oldest. Each item goes to a waiting
@@ -145,7 +138,7 @@ export function assign(items: ReturnType<typeof ranked>, slotStates: SlotState[]
     const fit = fitOf(it, kinds);
     if (!fit) continue;
     const stale = (w: SlotState) => w.readySince !== undefined && now - w.readySince >= staleMs && now - it.queuedAt >= staleMs;
-    const vm = waiting.find((w) => !matched.has(w.slot) && w.kind === fit.kv.kind && (w.role ?? "jobs") === (it.role ?? "jobs") && fit.register.every((l) => w.labels.includes(l)) && !stale(w));
+    const vm = waiting.find((w) => !matched.has(w.slot) && w.kind === fit.kv.kind && fit.register.every((l) => w.labels.includes(l)) && !stale(w));
     if (vm) {
       matched.set(vm.slot, it.rank);
       at.set(vm.slot, pos);
@@ -168,18 +161,6 @@ export function decide(s: SchedulerInput): Decision[] {
   const occupied = new Set(s.slotStates.map((x) => x.slot));
   const empty = Array.from({ length: s.slots }, (_, i) => i + 1).filter((n) => !occupied.has(n));
   const free = s.free ? empty.filter((n) => s.free!.includes(n)) : empty;
-  // The load test (v2.6.0). Load VMs register in the test repo's runner group, so they only ever
-  // take its jobs. Beside the real repo they hold at most every slot but one, so one slot is always
-  // the real repo's. With only, every VM is a load VM.
-  const load = s.load?.on ? s.load : undefined;
-  const only = !!load?.only;
-  const roleOf = (x: { role?: Role }): Role => x.role ?? "jobs";
-  const loadCap = only ? s.slots : Math.max(0, s.slots - 1);
-  // VMs that are the wrong role for now go first: real ones while only the test repo is served,
-  // load ones once load is off. Each waiting one gives way at once; a running job finishes.
-  const wrong = (x: SlotState) => (only ? roleOf(x) === "jobs" : !load && roleOf(x) === "load");
-  for (const x of s.slotStates) if (x.state === "waiting" && wrong(x)) out.push({ slot: x.slot, do: "give-way", why: only ? "the load test has the box to itself for now, so this real VM goes" : "the load test is off, so this load VM goes" });
-  const warmRole: Role = only ? "load" : "jobs";
   // VMs per kind and per size, and what they hold of the budget, counting the starts decided in this call.
   const count = new Map<Kind, number>();
   const sizeCount = new Map<string, number>();
@@ -189,13 +170,6 @@ export function decide(s: SchedulerInput): Decision[] {
     sizeCount.set(key(x.kind, x.size), (sizeCount.get(key(x.kind, x.size)) ?? 0) + 1);
   }
   const used = heldBy(s.slotStates);
-  const loadUsed = heldBy(s.slotStates.filter((x) => roleOf(x) === "load"));
-  let loads = s.slotStates.filter((x) => roleOf(x) === "load").length;
-  // Load VMs per kind. Beside the real repo, load also leaves each kind one VM below its cap, so a
-  // real macOS job never waits for load to free macOS's last place.
-  const loadsOf = new Map<Kind, number>();
-  for (const x of s.slotStates) if (roleOf(x) === "load") loadsOf.set(x.kind, (loadsOf.get(x.kind) ?? 0) + 1);
-  const loadKindOk = (k: KindView, less = 0) => (loadsOf.get(k.kind) ?? 0) - less < (only ? k.cap : k.cap - 1);
   const b = s.budget;
   // Memory the box couldn't read lets one VM run, alone. CPUs it couldn't read set no limit.
   const known = !!b && b.memoryMB !== undefined;
@@ -210,30 +184,20 @@ export function decide(s: SchedulerInput): Decision[] {
   // A size bigger than the whole budget: it never starts, and holds nothing back.
   const never = (z: SizeView) => known && (z.memoryMB > b!.memoryMB! || !cpusOk(z.cpus));
   const capOk = (k: KindView, z?: SizeView) => k.open && (count.get(k.kind) ?? 0) < k.cap && (!z || (sizeCount.get(key(k.kind, z.name)) ?? 0) < z.cap);
-  // Beside the real repo, load VMs leave room for the largest real size that can fit, so a real job
-  // of any size always fits beside load.
-  const largest = known ? s.kinds.flatMap((k) => sizesIn(k)).filter((z) => !never(z)).sort((x, y) => y.memoryMB - x.memoryMB || y.cpus - x.cpus)[0] : undefined;
-  const loadRoom = (z: SizeView) => only || !largest || (loadUsed.mem + z.memoryMB <= b!.memoryMB! - largest.memoryMB && (b!.cpus === undefined || loadUsed.cpus + z.cpus <= b!.cpus - largest.cpus));
-  const waitingOf = (k: Kind, role: Role = warmRole) => s.slotStates.filter((x) => x.kind === k && x.state === "waiting" && roleOf(x) === role && !wrong(x)).length + out.filter((d) => d.do === "start" && d.kind === k && (d.role ?? "jobs") === role).length;
-  const start = (slot: number, k: KindView, z: SizeView, labels: string[], why: string, item?: { key: string; queuedAt: number; className: string }, role: Role = warmRole) => {
-    out.push({ slot, do: "start", kind: k.kind, labels, why, ...(k.sizes?.length ? { size: z.name } : {}), ...(role === "load" ? { role } : {}), ...(item ? { item } : {}) });
+  const waitingOf = (k: Kind) => s.slotStates.filter((x) => x.kind === k && x.state === "waiting").length + out.filter((d) => d.do === "start" && d.kind === k).length;
+  const start = (slot: number, k: KindView, z: SizeView, labels: string[], why: string, item?: { key: string; queuedAt: number; className: string }) => {
+    out.push({ slot, do: "start", kind: k.kind, labels, why, ...(k.sizes?.length ? { size: z.name } : {}), ...(item ? { item } : {}) });
     count.set(k.kind, (count.get(k.kind) ?? 0) + 1);
     sizeCount.set(key(k.kind, z.name), (sizeCount.get(key(k.kind, z.name)) ?? 0) + 1);
     used.mem += z.memoryMB;
     used.cpus += z.cpus;
     used.vms++;
-    if (role === "load") {
-      loads++;
-      loadsOf.set(k.kind, (loadsOf.get(k.kind) ?? 0) + 1);
-      loadUsed.mem += z.memoryMB;
-      loadUsed.cpus += z.cpus;
-    }
   };
   // The size a kind's waiting VM has with no job in mind, and the labels it registers.
   const warmOf = (k: KindView) => sizeIn(k);
   // One waiting VM of each open kind that has none: the kind with no VM at all first, then the box's order.
   const warmKind = () => {
-    const ok = s.kinds.filter((k) => capOk(k, warmOf(k)) && room(warmOf(k)) && (warmRole !== "load" || loadRoom(warmOf(k))) && waitingOf(k.kind) === 0);
+    const ok = s.kinds.filter((k) => capOk(k, warmOf(k)) && room(warmOf(k)) && waitingOf(k.kind) === 0);
     return ok.find((k) => !count.get(k.kind)) ?? ok[0];
   };
   const giveWayMs = t.giveWayMinutes * 60_000;
@@ -244,15 +208,9 @@ export function decide(s: SchedulerInput): Decision[] {
   const needs = (z: SizeView) => (known ? ` and needs ${gb(z.memoryMB)} GB and ${z.cpus} CPUs` : "");
 
   if (s.snapshot.known) {
-    // Only the jobs of the repos served now: the test repo's while load is on, the real repo's unless
-    // only. Every load job ranks after every real job, whatever its class.
-    const items = ranked(s.snapshot.items.filter((it) => (it.role === "load" ? !!load : !only)), s.classes)
-      .map((it) => (it.role === "load" ? { ...it, rank: it.rank + LOAD_RANK } : it))
+    const items = ranked(s.snapshot.items, s.classes)
       .sort((a, b) => a.rank - b.rank || a.queuedAt - b.queuedAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const { matched, unmatched } = assign(items, s.slotStates, s.kinds, s.now, t.floorMinutes * 60_000 + 5 * 60_000);
-    // A load VM no load job came for in giveWayMinutes goes, so its slot is free for real work
-    // before a real job has to wait for it.
-    if (load) for (const x of s.slotStates) if (roleOf(x) === "load" && !wrong(x) && !matched.has(x.slot) && idleFor(x) >= giveWayMs && !out.some((d) => d.slot === x.slot)) out.push({ slot: x.slot, do: "give-way", why: `no load test job came for ${mins(idleFor(x))} since it was ready` });
     // The source lags: a job a VM here took in the last two reads may still be listed. For each such
     // start, the oldest unmatched job that VM's labels could take is taken already.
     // Only a start after the snapshot was read can still be listed in it, plus GitHub's own lag.
@@ -265,8 +223,8 @@ export function decide(s: SchedulerInput): Decision[] {
     }
     const queue: Unmatched[] = unmatched.filter((u) => !taken.has(u.key));
     queue.sort((a, b) => a.rank - b.rank || a.queuedAt - b.queuedAt || (a.key < b.key ? -1 : 1));
-    const jobWord = (it: Unmatched) => (it.role === "load" ? "a load test job" : aJob(it.className));
-    const eligible = (it: Unmatched) => capOk(it.kv, it.size) && !never(it.size) && (it.role !== "load" || (loads < loadCap && loadKindOk(it.kv) && loadRoom(it.size)));
+    const jobWord = (it: Unmatched) => aJob(it.className);
+    const eligible = (it: Unmatched) => capOk(it.kv, it.size) && !never(it.size);
     // The VMs a give-way could free: waiting ones no job needs.
     const freeable = () => heldBy(s.slotStates.filter((x) => x.state === "waiting" && !matched.has(x.slot) && !out.some((d) => d.slot === x.slot)));
     // Past the floor, nothing starts that the head doesn't fit beside: once the VMs no job needs
@@ -301,7 +259,7 @@ export function decide(s: SchedulerInput): Decision[] {
         const why = head
           ? `${jobWord(it)} for ${word(it.kv, it.size)} has waited ${mins(s.now - it.queuedAt)}, and fits beside the VMs; ${jobWord(head)} for ${word(head.kv, head.size)} has waited ${mins(s.now - head.queuedAt)}${needs(head.size)}, and ${holds()}`
           : `${jobWord(it)} for ${word(it.kv, it.size)} has waited ${mins(s.now - it.queuedAt)}, and no VM can take it`;
-        start(slot, it.kv, it.size, [...it.register], why, { key: it.key, queuedAt: it.queuedAt, className: it.className }, it.role ?? "jobs");
+        start(slot, it.kv, it.size, [...it.register], why, { key: it.key, queuedAt: it.queuedAt, className: it.className });
         continue;
       }
       // A job waits for room: nothing else starts, a waiting VM included, so the room goes to it.
@@ -331,10 +289,8 @@ export function decide(s: SchedulerInput): Decision[] {
       if ((!noSlot && !noRoom) || (noRoom && s.slotStates.some((x) => x.going !== undefined && s.now - x.going < giveWayMs))) continue;
       const sizeHeld = (x: SlotState) => (sizeCount.get(key(it.kv.kind, it.size.name)) ?? 0) - (x.kind === it.kv.kind && (x.size ?? DEFAULT_SIZE) === it.size.name ? 1 : 0) < it.size.cap;
       const cands = s.slotStates
-        .filter((x) => x.state === "waiting" && x.going === undefined && !wrong(x) && !out.some((d) => d.slot === x.slot))
+        .filter((x) => x.state === "waiting" && x.going === undefined && !out.some((d) => d.slot === x.slot))
         .filter((x) => !matched.has(x.slot) || (x.readySince !== undefined && matched.get(x.slot)! > it.rank))
-        // A load job may take only a waiting load VM's place, never a real VM's, and only within the load caps, counting this VM's going.
-        .filter((x) => it.role !== "load" || (roleOf(x) === "load" && loads - 1 < loadCap && loadKindOk(it.kv, x.kind === it.kv.kind ? 1 : 0)))
         .filter((x) => it.kv.open && (count.get(it.kv.kind) ?? 0) - (x.kind === it.kv.kind ? 1 : 0) < it.kv.cap && sizeHeld(x));
       if (noRoom && !room(it.size, heldBy(cands))) continue;
       const enough = (x: SlotState) => !noRoom || room(it.size, heldBy([x]));
@@ -357,9 +313,7 @@ export function decide(s: SchedulerInput): Decision[] {
     return out;
   }
 
-  // No view of the queue: follow the jobs this box's VMs take (option C). Load is served only with
-  // a view of the queue, so beside the real repo a waiting load VM goes after giveWayMinutes.
-  if (load && !only) for (const x of s.slotStates) if (roleOf(x) === "load" && idleFor(x) >= giveWayMs && !out.some((d) => d.slot === x.slot)) out.push({ slot: x.slot, do: "give-way", why: `the box can't see the queue, so no load test job comes for this VM` });
+  // No view of the queue: follow the jobs this box's VMs take (option C).
   // A kind is busy while one of its VMs took a job soon after it was ready, recently, and none of its
   // VMs has waited ready for giveWayMinutes since: one that has shows the run is over.
   const busy = (k: Kind) => {
@@ -420,7 +374,7 @@ export function decide(s: SchedulerInput): Decision[] {
   for (const x of s.slotStates) {
     const k = s.kinds.find((v) => v.kind === x.kind);
     const z = k && sizesIn(k).find((v) => v.name === x.size);
-    if (!k || !z || !above(k).includes(z) || idleFor(x) < giveWayMs || sizeBusy(k, z) || wrong(x) || out.some((d) => d.slot === x.slot)) continue;
+    if (!k || !z || !above(k).includes(z) || idleFor(x) < giveWayMs || sizeBusy(k, z) || out.some((d) => d.slot === x.slot)) continue;
     out.push({ slot: x.slot, do: "give-way", why: `no job came for ${mins(idleFor(x))} since it was ready, so this ${word(k, z)} VM's turn is over` });
     return out;
   }
@@ -429,7 +383,7 @@ export function decide(s: SchedulerInput): Decision[] {
   // quiet box, when its kind has two VMs waiting and another kind has none.
   const wants = (k: KindView) => starved(k) || busy(k.kind);
   if (empty.length && !s.kinds.some((k) => wants(k) && capOk(k, warmOf(k)) && !room(warmOf(k)))) return out;
-  const waiting = s.slotStates.filter((x) => idleFor(x) >= giveWayMs && !wrong(x) && !out.some((d) => d.slot === x.slot)).sort((a, b) => a.readySince! - b.readySince! || b.slot - a.slot);
+  const waiting = s.slotStates.filter((x) => idleFor(x) >= giveWayMs && !out.some((d) => d.slot === x.slot)).sort((a, b) => a.readySince! - b.readySince! || b.slot - a.slot);
   for (const w of waiting) {
     const others = s.kinds.filter((k) => k.kind !== w.kind && k.open && (count.get(k.kind) ?? 0) < k.cap && room(warmOf(k), heldBy([w])));
     const want = others.find((k) => starved(k)) ?? others.find((k) => busy(k.kind));

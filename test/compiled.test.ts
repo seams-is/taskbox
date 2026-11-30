@@ -226,8 +226,8 @@ describe("the engine's data files are read in when it is built", () => {
     for (const [path, body] of Object.entries(EMBEDDED)) expect({ path, same: body === readFileSync(join(REPO, path), "utf8") }).toEqual({ path, same: true });
   });
 
-  test("every template and signers file in the repo is one of them", () => {
-    const want = [...readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`), ...readdirSync(join(REPO, "templates")).filter((f) => f.endsWith(".yml")).map((f) => `templates/${f}`)].sort();
+  test("every signers file in the repo is one of them", () => {
+    const want = readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`).sort();
     expect(Object.keys(EMBEDDED).sort()).toEqual(want);
   });
 });

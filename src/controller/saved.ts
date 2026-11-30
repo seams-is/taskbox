@@ -1,15 +1,12 @@
-// The controller's own status answer, and a status line for Claude Code. `taskbox status --json`
-// prints one line of JSON for the boxes it read. Each status read, by the command line, watch or
-// the Claude tool, also saves that answer to status.json, mode 600. `taskbox statusline` reads only
-// that file: it makes no SSH call and no Tailscale call, and never reaches a box.
+// The controller's own status answer. `taskbox status --json` prints one line of JSON for the boxes
+// it read. Each status read, by the command line, watch or the Claude tool, also saves that answer
+// to status.json, mode 600, which box show reads for each box's last status.
 import type { BoxStatus } from "./commands.ts";
 import { type Home, NAME, NODE, readSmall, writePrivateFile } from "./home.ts";
 import { KINDS, WORDS } from "./schema.ts";
-import { hhmm } from "./screens.ts";
 import { scrub } from "./scrub.ts";
 
 export const CONTROLLER_ANSWERS = 1;
-export const STALE_MS = 15 * 60_000;
 
 export interface BoxLine {
   name: string;
@@ -89,17 +86,4 @@ export function save(h: Home, fresh: ControllerStatus, paired: string[]): void {
   try {
     writePrivateFile(statusFile(h), `${JSON.stringify({ answers: CONTROLLER_ANSWERS, kind: "controller-status", boxes })}\n`);
   } catch {}
-}
-
-// One short line: each box's state, busy slots when there are two or more, and the time read.
-export function statusLine(saved: ControllerStatus | undefined, now: number): string {
-  if (!saved || !saved.boxes.length) return "taskbox: no status yet";
-  const parts = saved.boxes.map((b) => {
-    if (!b.reached) return `${b.name} not reached`;
-    const word = b.state ?? "state not known";
-    return b.slots && b.slots.total > 1 ? `${b.name} ${word} ${b.slots.busy}/${b.slots.total}` : `${b.name} ${word}`;
-  });
-  const oldest = Math.min(...saved.boxes.map((b) => b.at));
-  const when = now - oldest > STALE_MS ? `stale since ${hhmm(oldest)}` : hhmm(oldest);
-  return scrub(`${parts.join(" · ")} · ${when}`, 200);
 }
