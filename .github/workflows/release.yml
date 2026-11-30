@@ -25,6 +25,11 @@ env:
 jobs:
   tailscale:
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    # The ceiling for the called workflow's jobs. Its attach job asks for contents: write, and GitHub
+    # refuses the file if the caller allows less, though that job is skipped here (attach: false).
+    # Its build and compare jobs set their own empty permissions.
+    permissions:
+      contents: write
     uses: ./.github/workflows/build-tailscale.yml
     with:
       attach: false
@@ -86,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
-          git archive --format=tar --prefix=taskbox/ "$GITHUB_SHA" | gzip -n -9 > "$out/taskbox-v${VERSION}.tar.gz"
+          bash release/tarball.sh "$GITHUB_SHA" "$out/taskbox-v${VERSION}.tar.gz"
           echo "TREE=$(git rev-parse "${GITHUB_SHA}^{tree}")" >> "$GITHUB_ENV"
       - name: The Tailscale build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0, GitHub-owned
