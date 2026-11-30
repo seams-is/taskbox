@@ -26,12 +26,10 @@ type C = Parameters<NonNullable<CommandSpec["run"]>>[0];
 async function statusText(c: C) {
   const { loadConfig } = await import("../config.ts");
   const { isAdmin } = await import("../elevate.ts");
-  const { readSeen, recentLine } = await import("../logins.ts");
   const { status } = await import("../ops.ts");
   // A config that can't be read lists the service account's commands, as before.
   const name = c.deps.user();
   let who: { remote: boolean; admin: boolean } | undefined;
-  let logins: string | undefined;
   const extra: string[] = [];
   try {
     const cfg = loadConfig(c.p.app, c.p.boxSettings);
@@ -40,11 +38,10 @@ async function statusText(c: C) {
     if (temp) extra.push(`Admin SSH: ${windowLine(temp, false)}.`);
     extra.push(...(await signerLines(c)));
     who = { remote: cfg.accounts.agent !== undefined && name === cfg.accounts.agent, admin: await isAdmin(c.ops.sys, name) };
-    logins = recentLine(readSeen(c.own), c.ops.sys.now());
   } catch {
     who = undefined;
   }
-  return status(c.ops, who, logins, extra);
+  return status(c.ops, who, extra);
 }
 
 async function statusAnswer(c: C) {
@@ -127,7 +124,6 @@ async function timingsNow(c: C): Promise<string | null> {
 // The screen, drawn again as the box changes.
 async function watchBox(c: C): Promise<number> {
   const { otherLogins } = await import("../checks.ts");
-  const { readSeen, recentLine } = await import("../logins.ts");
   const { typist } = await import("../ops.ts");
   const { updateUnfinished } = await import("../layout.ts");
   const { loopRunning, readStopped } = await import("../availability.ts");
@@ -144,7 +140,6 @@ async function watchBox(c: C): Promise<number> {
     loopFile: p.loopState,
     stoppedAt: () => readStopped(p, c.deps.rootUid ?? 0)?.at,
     others: async () => otherLogins(c.ops.sys, c.S, typist()),
-    logins: async () => recentLine(readSeen(c.own), c.ops.sys.now()),
     unfinished: () => updateUnfinished(p),
     loopRunning: async () => (c.uid !== c.cu ? undefined : loopRunning(c.ops.sys, c.uid, p.loopLabels)),
     extra: () => moveLines(rootStateOf(p).dir, p, c.ops.sys.now(), c.deps.rootUid ?? 0),

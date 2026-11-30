@@ -173,8 +173,7 @@ export function clock(ms: number): string {
 }
 
 // The whole screen, as lines. Pure, so tests and check can use it.
-// logins: the line for a Tailscale SSH login in the last hour to any account but the agent account.
-export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; now: number; loopRunning?: boolean; stoppedAt?: number; others?: string[]; unfinished?: boolean; logins?: string }): string[] {
+export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; now: number; loopRunning?: boolean; stoppedAt?: number; others?: string[]; unfinished?: boolean }): string[] {
   const pull = readPull(o.pullFile);
   const linux = o.pullLinuxFile ? readPull(o.pullLinuxFile) : undefined;
   const loop = readLoop(o.loopFile);
@@ -184,7 +183,6 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
   lines.push(`Download:  ${downloadLine(pull, loop, o.now, o.loopRunning, o.stoppedAt)}`);
   if (linux) lines.push(`Linux:     ${pullLine(linux, o.now, o.loopRunning, o.stoppedAt)}`);
   if (o.others?.length) lines.push(`Others:    ${o.others.join(" and ")} logged in too, sharing the box's memory and disk with the VM.`);
-  if (o.logins) lines.push(`Logins:    ${o.logins}`);
   if (o.loopRunning !== undefined) {
     const stopped = o.loopRunning === false && o.stoppedAt !== undefined;
     lines.push(`Loop:      ${o.loopRunning ? "running" : stopped ? stoppedLine(o.stoppedAt!) : `not running. Type taskbox start, or log out and log in as ${serviceName()}.`}`);
@@ -205,11 +203,11 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
 
 // draw: the screen cleared at a terminal, plain snapshots elsewhere (help.ts drawFor). rounds: how
 // many times it draws, for tests; until Ctrl-C when left out.
-export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; logins?: () => Promise<string | undefined>; extra?: () => string[]; clock?: Clock; draw: (lines: string[]) => void; rounds?: number }): Promise<void> {
+export async function watch(o: { pullFile: string; pullLinuxFile?: string; loopFile: string; loopRunning: () => Promise<boolean | undefined>; stoppedAt?: () => number | undefined; others?: () => Promise<string[]>; unfinished?: () => boolean; extra?: () => string[]; clock?: Clock; draw: (lines: string[]) => void; rounds?: number }): Promise<void> {
   const clock = o.clock ?? realClock;
   for (let i = 0; i < (o.rounds ?? Infinity); i++) {
     if (i > 0) await clock.sleep(2000);
-    const lines = screen({ ...o, now: clock.now(), loopRunning: await o.loopRunning(), stoppedAt: o.stoppedAt?.(), others: await o.others?.(), unfinished: o.unfinished?.(), logins: await o.logins?.() });
+    const lines = screen({ ...o, now: clock.now(), loopRunning: await o.loopRunning(), stoppedAt: o.stoppedAt?.(), others: await o.others?.(), unfinished: o.unfinished?.() });
     // The move to v3 while it runs (migrate/status.ts).
     lines.push(...(o.extra?.() ?? []).map((l) => `  ${l}`));
     o.draw(lines);

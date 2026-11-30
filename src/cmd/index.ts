@@ -20,7 +20,6 @@ import * as image from "./image.ts";
 import * as install from "./install.ts";
 import * as job from "./job.ts";
 import * as key from "./key.ts";
-import * as logins from "./logins.ts";
 import * as logs from "./logs.ts";
 import * as nonce from "./nonce.ts";
 import * as op from "./op.ts";
@@ -59,7 +58,6 @@ export const commandFiles: readonly CommandFile[] = [
   { file: "install.ts", module: install },
   { file: "job.ts", module: job },
   { file: "key.ts", module: key },
-  { file: "logins.ts", module: logins },
   { file: "logs.ts", module: logs },
   { file: "nonce.ts", module: nonce },
   { file: "op.ts", module: op },

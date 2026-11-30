@@ -17,7 +17,7 @@ import { probePass } from "./probe.ts";
 import { requestsPass } from "./requests.ts";
 import { settingsPass } from "./settings.ts";
 import { updatePass } from "./update.ts";
-import { loginsPass, loopWatchPass, tailscaledPass, workspacesPass } from "./v2.ts";
+import { loopWatchPass, tailscaledLogPass, tailscaledPass, workspacesPass } from "./v2.ts";
 
 const placed: readonly PlacedMaker[] = [
   pfStartsPass,
@@ -35,8 +35,8 @@ const placed: readonly PlacedMaker[] = [
   requestsPass,
   settingsPass,
   updatePass,
-  loginsPass,
   loopWatchPass,
+  tailscaledLogPass,
   tailscaledPass,
   workspacesPass,
 ];

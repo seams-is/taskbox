@@ -1,6 +1,6 @@
 {"file": "approverkeys.ts", "reads": 7, "why": "when a key was pinned and when an offer came, and the moment a lasting change is judged at (with mono and the boot, pending.ts): labels, and an offer's hour, where the admin's yes against the fingerprint is the gate"}
 {"file": "availability.ts", "reads": 1, "why": "the time label in controlNow's wall: control.json's since and the op's times, for people to read. A forced deadline is on this boot's mono (forceAt), and the break-glass stop's wait is counted"}
-{"file": "away.ts", "reads": 2, "why": "days until a date and recent logins: display"}
+{"file": "away.ts", "reads": 1, "why": "days until a date: display"}
 {"file": "awaychecks.ts", "reads": 7, "why": "how long ago the loop's last request and beat were: rows that say OK with a time; the power log's last 30 days, a WARN only; when a lasting change lapses, with mono and the boot beside it"}
 {"file": "broker.ts", "reads": 3, "why": "the hour the GitHub key keeper's counts are kept under, and GitHub's Date against the box's for the clock guard: display and a reason"}
 {"file": "checks.ts", "reads": 6, "why": "the guard's and the workspaces state's freshness (a stale read FAILs, so a step fails closed) and how recent a loss or a moved log is: display and whether a key rotate tailscale's lock is still live (past its time it is the guard's to settle)"}
@@ -12,11 +12,10 @@
 {"file": "cmd/events.ts", "reads": 2, "why": "the window events reads when no --since is given, and when -f stops for --until: a step shows more or fewer events, and removes nothing"}
 {"file": "cmd/image.ts", "reads": 1, "why": "the start time on an image pull's op record: a label"}
 {"file": "cmd/job.ts", "reads": 6, "why": "the timings' now, --since back from now, how long a live job has run, which queued lines are fresh, and when a stop was asked: display and labels"}
-{"file": "cmd/logins.ts", "reads": 1, "why": "moved from cli.ts: the now the logins screen counts back from: display"}
 {"file": "cmd/logs.ts", "reads": 1, "why": "the now --since and --until count back from: which lines to show"}
 {"file": "cmd/policy.ts", "reads": 1, "why": "whether the temporary admin SSH window is open, for the policy printed: a step moves its end by the step, and the check row warns while it is open"}
 {"file": "cmd/selftest.ts", "reads": 2, "why": "the start time on a selftest run's or a release trial's op record: a label"}
-{"file": "cmd/status.ts", "reads": 4, "why": "moved from cli.ts: the now for status's recent-logins line: display; whether the temporary admin SSH window is open: display. The move to v3 is shown for a day once proved: a label"}
+{"file": "cmd/status.ts", "reads": 2, "why": "moved from cli.ts: whether the temporary admin SSH window is open: display. The move to v3 is shown for a day once proved: a label"}
 {"file": "cmd/tool.ts", "reads": 3, "why": "when a tool refresh was asked, and how long the command watches it: a step only stops watching sooner or later, and the refresh carries on"}
 {"file": "confirmapply.ts", "reads": 2, "why": "the guard's answer to a confirm: pending.ts judges each item by wall, boot and monotonic clock together, so a step either way lapses it; and the id of the event that names the admin in root's record: a label"}
 {"file": "connectchild.ts", "reads": 1, "why": "the code wait's end when the op has no deadline: the op's record ends the wait first"}
@@ -65,7 +64,6 @@
 {"file": "passes/requests.ts", "reads": 1, "why": "a statement's 5 minutes and a request's time when the spool is over its cap, and a dropped request's outcome time: times another machine wrote, or a label; nothing is removed by it but what the spool's cap already removes"}
 {"file": "passes/settings.ts", "reads": 1, "why": "when the settings repo was last read, for the hourly read: a step only moves the next read"}
 {"file": "passes/update.ts", "reads": 4, "why": "the update window is the box's own wall time, as the owner sets it, and the hourly look at a signer change: a step moves the window or the next look, never a limit"}
-{"file": "passes/v2.ts", "reads": 1, "why": "the logins keeper's minute: a timer"}
 {"file": "pfstarts.ts", "reads": 3, "why": "the time on the guard's record of starts when it changes, a lock file's age, and the id of an event made before the admin's entry that names it: a step only makes a lock look stale or fresh sooner, the record's order is its sequence number, and an id's time is a label"}
 {"file": "progress.ts", "reads": 3, "why": "a progress record's updatedAt and its rate: display"}
 {"file": "queue.ts", "reads": 3, "why": "when the queue was read and a run's queued time when GitHub gives none: the scheduler's order; a refusal's time, for its clock offset and a rate limit's wait when GitHub sends no Date"}

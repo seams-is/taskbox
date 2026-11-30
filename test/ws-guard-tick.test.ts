@@ -12,7 +12,7 @@ import { rootStateOf } from "../src/core/paths.ts";
 import { emptyState } from "../src/workspace/model.ts";
 import { writeStateFile } from "../src/workspace/pass.ts";
 import { FakeSys } from "./fake.ts";
-import { CFG, quietLogins, servicesObey, tempRoot, testBox } from "./helpers.ts";
+import { CFG, quietBox, servicesObey, tempRoot, testBox } from "./helpers.ts";
 import { BOOT1, T } from "./ws-helpers.ts";
 
 const me = process.getuid!();
@@ -20,7 +20,7 @@ const me = process.getuid!();
 function pfBox() {
   const sys = new FakeSys();
   // A box with no logins yet, whose services do as launchctl asks.
-  quietLogins(sys);
+  quietBox(sys);
   servicesObey(sys);
   let reads = 0;
   sys.responders.push((cmd, args) => {

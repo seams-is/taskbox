@@ -13,7 +13,6 @@ status | --watch --json
 logs | --follow --since --until --tail --from --grep --json
 events | --follow --since --until --type --op --subject --json
 check | --away --json
-logins | --all --refused --since --json
 settings show | --pending --origin --json
 pause | --reason --json
 drain | --timeout --force --detach --reason --json
@@ -101,8 +100,6 @@ const PLUMBING = new Set(["--signed", "--claim", "--proof"]);
 
 // Gaps known today, each under a line saying what it is.
 const GAPS = [
-  // logins.
-  "logins: missing --refused", "logins: missing --since",
   // remove and connect github lack these global flags.
   "remove: missing --yes", "remove: missing --detach", "connect github: missing --detach",
   // Test hooks and plumbing a person can type today.

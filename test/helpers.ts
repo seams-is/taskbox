@@ -123,16 +123,6 @@ export function servicesObey(sys: FakeSys): void {
   });
 }
 
-// A box with no Tailscale SSH logins yet: what taskbox logins reads (macOS's login records, and
-// the who and ps reads the login lines use) answers empty.
-export function quietLogins(sys: FakeSys): void {
-  sys.fallbacks.push((cmd, args) => {
-    if (cmd === "/usr/bin/last" && args.join(" ") === "--libxo json -y -s") return out('{"last-information": {"last": []}}\n');
-    return undefined;
-  });
-  quietBox(sys);
-}
-
 // A guest that takes every setup step tart exec gives a running VM.
 export function guestTakesEverything(sys: FakeSys): void {
   sys.fallbacks.push((cmd, args) => {

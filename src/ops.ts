@@ -43,7 +43,7 @@ import { availabilityLine, loopRunning, readControl, readStopped } from "./avail
 import type { Sys } from "./sys.ts";
 import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
 import { commandList, firstWords, registry, shellCommands } from "./registry.ts";
-import { placeTailscaledLog } from "./logins.ts";
+import { placeTailscaledLog } from "./tslog.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
 
 export interface OpsDeps {
@@ -165,9 +165,7 @@ function installedLine(p: Paths): string {
   return i.pr ? `${tag}#${i.pr} ${noControl(i.title ?? "")} (${i.commit.slice(0, 7)})` : i.commit.slice(0, 7);
 }
 
-// logins: the line for a Tailscale SSH login in the last hour to any account but the agent account
-// (logins.ts, recentLine), or undefined for none.
-export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: readonly string[] = []): Promise<number> {
+export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] = []): Promise<number> {
   const s = await stateNow(d);
   const loop = readLoopState(d.paths.loopState);
   const running = asService(d) ? await loopRunning(d.sys, d.uid, d.paths.loopLabels) : undefined;
@@ -195,7 +193,6 @@ export async function status(d: OpsDeps, who?: Reader, logins?: string, extra: r
     for (const [k, v] of shown) d.say(`  ${`VM ${k}:`.padEnd(11)}${v.vmKind && v.slot && v.slot !== "idle" ? `a ${KIND_WORD[v.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(v.slot)}${v.slot === "running a job" && v.job ? `: ${noControl(v.job).slice(0, 120)}` : ""}` : noControl(v.slot ?? "idle")}`);
   } else if (loop.vmKind && loop.slot && loop.slot !== "idle") d.say(`  VM:        a ${KIND_WORD[loop.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(loop.slot)}`);
   d.say(`  Last job:  ${loop.lastJob ? `${noControl(loop.lastJob)}${loop.lastJobResult ? `, ${noControl(loop.lastJobResult)}` : ""}` : "none yet"}`);
-  if (logins) d.say(`  Logins:    ${logins}`);
   for (const l of moveLines(rootStateOf(d.paths).dir, d.paths, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   for (const l of extra) d.say(`  ${l}`);
   d.say("");
@@ -973,8 +970,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
         ] as const)
       : []),
     [d.paths.guardState, "the guard's record"],
-    // tailscaled's log and what the guard kept from it (logins.ts). The log stays while tailscaled
-    // runs, since it writes there.
+    // tailscaled's log (tslog.ts). The log stays while tailscaled runs, since it writes there.
     ...(keepInstall
       ? []
       : ([
@@ -983,10 +979,6 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
           [`${d.paths.tailscaledLog}.0.new`, "tailscaled's older log, half written"],
           [`${d.paths.tailscaledLog}.old`, "the log moved aside"],
         ] as const)),
-    [d.paths.loginsRecord, "the record of Tailscale SSH logins"],
-    [`${d.paths.loginsRecord}.new`, "the record of Tailscale SSH logins, half written"],
-    [d.paths.loginsSeen, "the counts of Tailscale SSH logins every user reads"],
-    [`${d.paths.loginsSeen}.new`, "the counts of Tailscale SSH logins, half written"],
     [reloadToken(d.paths), "undo's token to load tailscaled again"],
     // A box installed again after a remove is a new box to a controller, so its ID goes too.
     [d.paths.installId, "the install ID"],

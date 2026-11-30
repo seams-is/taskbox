@@ -1,7 +1,8 @@
 // What a feature taskbox no longer has left on a box, and the tidy that takes it away. Network
 // capture ran netwatch, a root LaunchDaemon, which started a capture and a parser for each VM
 // bridge. It kept bridge jobs and FIFOs in a folder under /var/run, a record beside it, rings in
-// _taskboxnet's own folder and a file per job in the service's. Each install, the guard's keeping
+// _taskboxnet's own folder and a file per job in the service's. The logins display kept a record of
+// Tailscale SSH logins, root's, in two files. Each install, the guard's keeping
 // pass after an update, the move from v2.6.1 and remove call tidyRetired. Once the box is clean it
 // does nothing. root never walks a folder another account owns: that account empties it.
 import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
@@ -14,9 +15,10 @@ export const NETWATCH_LABEL = `${LABEL_PREFIX}.netwatch`;
 const BRIDGE_JOB = /^(local\.[a-z0-9.-]+\.netwatch\.bridge[0-9]{1,4}(\.capture)?)\.plist$/;
 const SUDO = "/usr/bin/sudo";
 
-export function retiredPaths(p: { guardState: string; guardPlist: string; projectState: string }) {
+export function retiredPaths(p: { guardState: string; guardPlist: string; projectState: string; loginsRecord: string; loginsSeen: string }) {
   const run = dirname(p.guardState); // .../private/var/run
   return {
+    logins: [p.loginsRecord, `${p.loginsRecord}.new`, p.loginsSeen, `${p.loginsSeen}.new`], // root's
     plist: join(dirname(p.guardPlist), `${NETWATCH_LABEL}.plist`),
     jobs: join(run, "taskbox-net"), // root's: each bridge's two plists and its FIFO
     record: join(run, "taskbox-netwatch.json"), // root's
@@ -36,7 +38,7 @@ const isDir = (path: string) => {
 
 export interface TidyDeps {
   sys: Pick<Sys, "run">;
-  paths: { guardState: string; guardPlist: string; projectState: string; service: string };
+  paths: { guardState: string; guardPlist: string; projectState: string; loginsRecord: string; loginsSeen: string; service: string };
 }
 
 // What it took away, for a log line. Nothing throws: what is left is tried again next time.
@@ -64,6 +66,10 @@ export async function tidyRetired(d: TidyDeps): Promise<string[]> {
   if (existsSync(r.record)) {
     rmSync(r.record, { force: true });
     done.push("network capture's record");
+  }
+  if (r.logins.some((f) => existsSync(f))) {
+    for (const f of r.logins) rmSync(f, { force: true });
+    done.push("the record of Tailscale SSH logins");
   }
   // Each folder is emptied by its own account, then root takes the empty folder.
   for (const [dir, user, what] of [

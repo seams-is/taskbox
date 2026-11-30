@@ -13,7 +13,7 @@ import { begin, readOp, writeOp } from "../src/core/ops.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { Verified } from "../src/core/statement.ts";
 import { linkPath, readLink, startTsRotation, writeLink } from "../src/keyops.ts";
-import { blankLinks } from "../src/logins.ts";
+import { blankLinks } from "../src/tslog.ts";
 import { opType } from "../src/optypes/index.ts";
 import { ROTATE } from "../src/optypes/keys.ts";
 import { settleTsRotation, tsBox } from "../src/tsbox.ts";

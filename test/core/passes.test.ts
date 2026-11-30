@@ -19,7 +19,7 @@ describe("the pass registry", () => {
       "beat",
       "workspaces",
       "loop-watch",
-      "logins",
+      "tailscaled-log",
       "tailscaled",
       "tailscaled-probe",
       "ending-loop",

@@ -174,9 +174,10 @@ export interface Paths {
   guardState: string; // /var/run/taskbox-guard.json: what the guard last found, written by root
   loopWatchState: string; // /var/run/taskbox-loopwatch.json: the guard's last restart of a stuck loop, written by root
   guardLog: string; // /var/log/taskbox-guard.log: what the guard did to the loop, written by root, read by anyone
-  tailscaledLog: string; // /var/log/taskbox-tailscaled.log: tailscaled's output, root's, group admin, 640, kept under 2 MB by the guard (logins.ts)
-  loginsRecord: string; // /var/log/taskbox-logins.json: the guard's record of every Tailscale SSH login for 8 days, root's, group admin, 640
-  loginsSeen: string; // /var/db/taskbox-logins.json: the same with no tailnet user, device or address, root's, read by anyone
+  tailscaledLog: string; // /var/log/taskbox-tailscaled.log: tailscaled's output, root's, group admin, 640, kept under 2 MB by the guard (tslog.ts)
+  // The record of Tailscale SSH logins an older release kept: retired.ts removes them.
+  loginsRecord: string; // /var/log/taskbox-logins.json
+  loginsSeen: string; // /var/db/taskbox-logins.json
   shared: string; // /opt/taskbox-state/<project>: the service's, readable by every user, for taskbox job list
   installId: string; // /opt/taskbox-state/install-id: root's, read-only, made once (answers.ts)
   accountsRecord: string; // /opt/taskbox-state/accounts.json: root's, the accounts taskbox made (accounts.ts)

@@ -1,10 +1,10 @@
 // What a feature taskbox no longer has left on a box goes, at an install, after an update (the
 // guard's keeping pass) and at remove: network capture's daemon, its bridge jobs, its record, its
-// rings and the jobs' records. A clean box is left as it is.
+// rings and the jobs' records, and the record of Tailscale SSH logins. A clean box is left as it is.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { paths } from "../src/config.ts";
 import { NETWATCH_LABEL, retiredPaths, tidyRetired } from "../src/retired.ts";
 import { FakeSys } from "./fake.ts";
@@ -23,6 +23,11 @@ function oldBox() {
   writeFileSync(join(r.rings, "bridge100", "now"), "ring");
   mkdirSync(r.details, { recursive: true });
   writeFileSync(join(r.details, "j_0123abcd.jsonl"), "{}");
+  for (const f of [p.loginsRecord, p.loginsSeen]) {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, "{}");
+  }
+  writeFileSync(`${p.loginsSeen}.new`, "{");
   const sys = new FakeSys();
   sys.responders.push((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "bootout" ? { code: 0, stdout: "", stderr: "" } : undefined));
   // Each account empties its own folder: the fake does what find -delete would.
@@ -35,12 +40,12 @@ function oldBox() {
   return { root, p, r, sys };
 }
 
-describe("what network capture left", () => {
+describe("what network capture and the logins display left", () => {
   test("goes: the daemon and each bridge job booted out, every file and folder gone", async () => {
     const { p, r, sys } = oldBox();
     const done = await tidyRetired({ sys, paths: p });
-    expect(done).toEqual(["network capture's daemon", "network capture's bridge jobs", "network capture's record", "network capture's rings", "jobs' network records"]);
-    for (const f of [r.plist, r.jobs, r.record, r.rings, r.details]) expect({ f, there: existsSync(f) }).toEqual({ f, there: false });
+    expect(done).toEqual(["network capture's daemon", "network capture's bridge jobs", "network capture's record", "the record of Tailscale SSH logins", "network capture's rings", "jobs' network records"]);
+    for (const f of [r.plist, r.jobs, r.record, r.rings, r.details, ...r.logins]) expect({ f, there: existsSync(f) }).toEqual({ f, there: false });
     const boots = sys.calls.filter((c) => c.cmd === "/bin/launchctl").map((c) => c.args.join(" "));
     expect(boots.sort()).toEqual([`bootout system/${NETWATCH_LABEL}`, `bootout system/${NETWATCH_LABEL}.bridge100`, `bootout system/${NETWATCH_LABEL}.bridge100.capture`].sort());
     // root never walks a folder another account owns: _taskboxnet and the service empty their own.
@@ -60,7 +65,7 @@ describe("what network capture left", () => {
     const { p, r, sys } = oldBox();
     sys.responders.unshift((cmd) => (cmd === "/usr/bin/sudo" ? { code: 1, stdout: "", stderr: "sudo: unknown user" } : undefined));
     const done = await tidyRetired({ sys, paths: p });
-    expect(done).toEqual(["network capture's daemon", "network capture's bridge jobs", "network capture's record"]);
+    expect(done).toEqual(["network capture's daemon", "network capture's bridge jobs", "network capture's record", "the record of Tailscale SSH logins"]);
     expect(existsSync(r.rings)).toBe(true);
   });
 
@@ -79,6 +84,7 @@ describe("what network capture left", () => {
       "keeping: removed network capture's daemon, which taskbox no longer has",
       "keeping: removed network capture's bridge jobs, which taskbox no longer has",
       "keeping: removed network capture's record, which taskbox no longer has",
+      "keeping: removed the record of Tailscale SSH logins, which taskbox no longer has",
       "keeping: removed network capture's rings, which taskbox no longer has",
       "keeping: removed jobs' network records, which taskbox no longer has",
     ]);

@@ -61,7 +61,7 @@ import { thisBox } from "./settings/repo.ts";
 import { writeBoxKeys } from "./connectflow.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
-import { placeTailscaledLog } from "./logins.ts";
+import { placeTailscaledLog } from "./tslog.ts";
 import { keepSocket, newSocketMemory } from "./tssocket.ts";
 import { TAILSCALE_OFF } from "./tsrotate.ts";
 
@@ -502,7 +502,7 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
       d.say(failed.length ? `  Screen Sharing's list: ${failed.join("; ")}. taskbox check says what's on it.` : "  Screen Sharing's list: changed as above.");
     }
     // tailscaled's log, before any tailscaled plist that names it is written: root's, group admin,
-    // mode 640, so only admins read the tailnet users it names (logins.ts).
+    // mode 640, so only admins read the tailnet users it names (tslog.ts).
     try {
       placeTailscaledLog(d.paths, (path, uid, gid) => d.chown(path, uid, gid), root);
     } catch (e) {

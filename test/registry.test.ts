@@ -126,7 +126,6 @@ const TABLE: { good: string[]; bad: string[] }[] = [
   { good: ["status", "status --json", "status -w", "status --watch", "status -w --json"], bad: ["status myproject", "status --force", "status -f", "status --json --json", "status --state /tmp/x"] },
   { good: ["logs", "logs --json", "logs -f", "logs --follow --json", "logs --since 2h --until 1h -n 20 --from guard --grep pull --json", "logs --since 2026-11-27T10:00:00Z --from install"], bad: ["logs -n", "logs -w", "logs --from cron", "logs --grep", "logs x"] },
   { good: ["check", "check --away", "check --away --json"], bad: ["check --away --away", "check away", "check --yes"] },
-  { good: ["logins", "logins --all --json"], bad: ["logins --refused", "logins x"] },
   { good: ["hello", "hello --json --answers 4,3"], bad: ["hello x", "hello --answers"] },
   { good: ["nonce box", "nonce rules --json", "nonce nova-1"], bad: ["nonce", "nonce Box", "nonce box rules", "nonce box --signed a.b", "nonce ../x"] },
   { good: ["poll 0123456789abcdef", "poll 0123456789abcdef --json"], bad: ["poll", "poll 0123", "poll 0123456789ABCDEF", "poll 0123456789abcdef x"] },
@@ -207,9 +206,9 @@ describe("the command line", () => {
   });
 
   test("--box must name this box", async () => {
-    const r = await run(["logins", "--box", "taskbox-2"]);
+    const r = await run(["logs", "--box", "taskbox-2"]);
     expect([r.code, r.said, r.errs]).toEqual([2, [], ["This is taskbox-1: --box taskbox-2 names another box."]]);
-    const own = await run(["logins", "--box", "taskbox-1"]);
+    const own = await run(["logs", "--box", "taskbox-1"]);
     expect(own.code).toBe(0);
   });
 
@@ -481,7 +480,7 @@ describe("the footer on every command", () => {
     const status = (await run(["status"], reader, { prep })).said.find((l) => l.startsWith("Now: "));
     expect(status).toBeDefined();
     expect(status).not.toContain("private");
-    for (const argv of [["hello"], ["logins"], ["template", "show", "box-check"]]) {
+    for (const argv of [["hello"], ["logs"], ["template", "show", "box-check"]]) {
       const r = await run(argv, reader, { prep });
       const line = [...r.said, ...r.errs].find((l) => l.startsWith("Now: "));
       expect({ argv, line }).toEqual({ argv, line: status });

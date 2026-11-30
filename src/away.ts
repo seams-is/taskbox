@@ -10,7 +10,6 @@ import { upsCheck } from "./ups.ts";
 import { type Check, type CheckContext, freeGB, otherLogins, runChecks, screenSharingOn } from "./checks.ts";
 import { rows } from "./rows/index.ts";
 import { forKind, KIND_WORD, kindsOf } from "./config.ts";
-import { awayLoginsDetail, readSeen } from "./logins.ts";
 import { footer, UPDATE_FIX } from "./state.ts";
 import { type OpsDeps, stateNow } from "./ops.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
@@ -140,13 +139,6 @@ async function tailscaleKeyRow(c: CheckContext): Promise<Row> {
   return days < 30 ? fail(`the box's Tailscale key expires in ${Math.max(0, days)} days, and then nothing reaches it. From away: in the Tailscale admin console, turn off key expiry for the box`) : ok(`the box's Tailscale key expires in ${days} days`);
 }
 
-// Tailscale SSH logins to a person's account in the last 7 days (logins.ts). Worth a look, no reason
-// to stay: the owner may know them. Counts only, as every user reads them: no account is named.
-export async function loginsRow(c: CheckContext): Promise<Row> {
-  const r = awayLoginsDetail(readSeen(c.paths), c.sys.now());
-  return { status: r.status, detail: r.detail };
-}
-
 export const AWAY_ONLY: [string, (c: CheckContext) => Promise<Row>][] = [
   ["Restart plan", restartPlanRow],
   ["UPS", upsCheck],
@@ -160,7 +152,6 @@ export const AWAY_ONLY: [string, (c: CheckContext) => Promise<Row>][] = [
   ["Linux proof", proofRow],
   ["Room for a download", roomRow],
   ["Tailscale key", tailscaleKeyRow],
-  ["Tailscale SSH logins", loginsRow],
   ["Tailnet name", tailnetRow],
   ["Waiting for confirm", confirmRow],
   ["Job source", sourceRow],
