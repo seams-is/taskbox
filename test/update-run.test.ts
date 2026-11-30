@@ -207,6 +207,15 @@ describe("the rollback op", () => {
     expect(x.did).toEqual([]);
   });
 
+  test("never back to a release the box rolled back from: an older kept one, or nothing", async () => {
+    const from = (version: string, ended: "rolled-back" | "failed") => ({ version, dir: `/opt/taskbox-${version}-aaaaaa`, record: { version, ended } as InstallRecord });
+    let x = env({ installed: "3.0.0", kept: [from("3.0.1", "rolled-back"), from("3.0.2", "failed")] });
+    expect(await runRollback(x.e, {})).toEqual({ state: "failed", why: "the box rolled back from 3.0.1 and 3.0.2, and no other install is kept, so there's nothing to go back to" });
+    expect(x.did).toEqual([]);
+    x = env({ installed: "3.0.0", kept: [from("3.0.1", "rolled-back"), { version: "2.6.1", dir: "/b" }] });
+    expect(await runRollback(x.e, {})).toMatchObject({ state: "succeeded", result: { installed: "2.6.1" } });
+  });
+
   test("a going back that fails resumes the box on what it ran", async () => {
     const x = env({ installed: "3.0.1", kept: [{ version: "3.0.0", dir: "/a" }], goBack: "the kept install has changed" });
     expect(await runRollback(x.e, {})).toEqual({ state: "failed", why: "going back to 3.0.0 failed: the kept install has changed" });

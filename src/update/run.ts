@@ -271,10 +271,15 @@ export interface RollbackEnv extends UpdateEnv {
 }
 
 // The kept install a rollback goes back to: the one named, else the newest older than the running
-// one, else the newest kept. Or why there is none. taskbox rollback --dry-run says the same.
-export function rollbackTarget<K extends { version: string }>(kept: K[], running: string, to?: string): K | string {
-  const t = to !== undefined ? kept.find((k) => k.version === bare(to)) : (kept.find((k) => compareVersions(k.version, running) < 0) ?? kept[0]);
-  return t ?? (to !== undefined ? `${bare(to)} isn't a kept install. taskbox release list shows the kept ones` : "no other install is kept, so there's nothing to go back to");
+// one, else the newest kept, never one the box rolled back from (by a rollback or a failed proof).
+// Or why there is none. taskbox rollback --dry-run says the same.
+export function rollbackTarget<K extends { version: string; record?: { ended: string } }>(kept: K[], running: string, to?: string): K | string {
+  if (to !== undefined) return kept.find((k) => k.version === bare(to)) ?? `${bare(to)} isn't a kept install. taskbox release list shows the kept ones`;
+  const left = kept.filter((k) => k.record?.ended !== "rolled-back" && k.record?.ended !== "failed");
+  const t = left.find((k) => compareVersions(k.version, running) < 0) ?? left[0];
+  if (t) return t;
+  const from = kept.map((k) => k.version);
+  return from.length ? `the box rolled back from ${from.join(" and ")}, and no other install is kept, so there's nothing to go back to` : "no other install is kept, so there's nothing to go back to";
 }
 
 export async function runRollback(e: RollbackEnv, p: RollbackParams): Promise<Ended> {

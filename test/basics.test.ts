@@ -15,7 +15,9 @@ import { rollbackWatchPaths, writeRollbackWatch } from "../src/hop.ts";
 import { type Journal, STEPS, writeJournal } from "../src/migrate/journal.ts";
 import { convertV2, writeV2Copy } from "../src/migrate/v2settings.ts";
 import { updateFiles } from "../src/update/box.ts";
-import { writeMarks } from "../src/update/records.ts";
+import { writeInstallRecord, writeMarks } from "../src/update/records.ts";
+import { statementText } from "../src/release.ts";
+import { statementFor } from "./release-fixture.ts";
 import { FakeSys } from "./fake.ts";
 import { fakeLaunchd, quietBox, tempRoot, testBox } from "./helpers.ts";
 
@@ -57,9 +59,9 @@ const TABLE: Row[] = [
   { words: ["check"], exit: { "*": 1, "mid-move/admin": 0 }, note: "the fake box has no Tart, Tailscale or guard, so rows fail; an admin mid-move runs no row until the move has read the settings, so none fails" },
   { words: ["pause"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
   { words: ["resume"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
-  { words: ["update", "--check"], exit: 0, note: "an admin's runs again through sudo" },
-  { words: ["rollback", "--dry-run"], exit: { admin: 0, root: 1, "moved/root": 0 }, note: "says where it would go back to, or why it can't, and changes nothing: only the moved box keeps an install to go back to; an admin's runs again through sudo" },
-  { words: ["rollback"], exit: { admin: 0, root: 1 }, note: "with nowhere to go it refuses; else it asks its typed yes, answered no, and exits 1 as every typed yes answered no does; an admin's runs again through sudo" },
+  { words: ["update", "--check"], exit: 0, note: "an admin's runs again through sudo, and gets root's answer" },
+  { words: ["rollback", "--dry-run"], exit: { "*": 1, moved: 0 }, note: "says where it would go back to, or why it can't, and changes nothing: only the moved box keeps an install to go back to; after a rollback, 3.0.1 is kept but the box rolled back from it" },
+  { words: ["rollback"], exit: 1, note: "with nowhere to go it refuses; else it asks its typed yes, answered no, and exits 1 as every typed yes answered no does; an admin's runs again through sudo" },
 ];
 
 const pick = <T,>(by: By<T> | undefined, state: State, caller: Caller): T | undefined => {
@@ -175,7 +177,9 @@ const BOXES: Record<State, () => Box> = {
   "rolled-back": () => {
     const root = tempRoot();
     const p = paths(root, testBox());
-    v3(root, "3.0.1", false);
+    // 3.0.1's record says the box rolled back from it, as the rollback op writes it.
+    const st = statementFor("3.0.1");
+    writeInstallRecord(v3(root, "3.0.1", false), { v: 1, version: "3.0.1", statement: statementText(st), signature: "sig", sha256: st.sha256, settingsCommit: null, at: NOW - 7200_000, by: "an admin", from: "3.0.0", ended: "rolled-back", why: "rolled back to 3.0.0" }, { rootUid: me });
     v3(root, "3.0.0");
     symlinkSync("taskbox-3.0.1-abcdef", p.prev);
     stateDir(root);
@@ -261,6 +265,17 @@ async function runOne(b: Box, caller: Caller, words: string[]): Promise<Omit<Run
   } catch (e) {
     err.push(String((e as Error)?.stack ?? e));
     code = 70;
+  }
+  // The admin's run handed to sudo: root's run of the same words, as the person gets it, and its exit.
+  const handed = sudo[0];
+  if (caller === "admin" && handed) {
+    b.forCaller?.("root");
+    const r = await runOne(b, "root", handed.slice(handed.indexOf("--") + 2));
+    b.forCaller?.("admin");
+    out.push(...r.out);
+    err.push(...r.err);
+    asked.push(...r.asked);
+    code = r.code;
   }
   // Paths as on a box: the temp root goes.
   const scrub = (l: string[]) => l.map((x) => x.split(b.root).join(""));

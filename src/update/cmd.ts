@@ -22,6 +22,7 @@ import { frozenLine, isBad, keptInstalls, readMarks, statementOf } from "./recor
 import { rollbackTarget } from "./run.ts";
 import { stillProving, type UpdateKind, updateArgsProblem } from "./start.ts";
 import { moveUnderWay } from "../migrate/status.ts";
+import { hhmm } from "../controller/screens.ts";
 import { dirname } from "node:path";
 
 const clean = (t: string, n = 120) => t.replace(/[^\x20-\x7e]/g, " ").slice(0, n);
@@ -138,7 +139,10 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     c.say(`This updates the box from ${installed} to ${p.version}: it checks the release's signature, waits for running jobs to finish, installs it, then proves it, and goes back by itself if the proof fails. taskbox op cancel cancels it before its swap.`);
   } else {
     // Where it would go back to, or why it can't: --dry-run stops here.
-    const t = stillProving(c.own) ?? rollbackTarget(keptBesides(c.own, rootOf(c)), installed, typeof args.to === "string" ? args.to : undefined);
+    // During the move to v3, v2.6.1's watcher is the way back until the move has proved.
+    const w = moveUnderWay(c.deps.root);
+    const moving = w && `the move to v3 is under way, and a rollback can run once it has proved. If it isn't proved by ${hhmm(w.deadline)}, the rollback watcher takes the box back to v2.6.1 by itself`;
+    const t = moving || stillProving(c.own) || rollbackTarget(keptBesides(c.own, rootOf(c)), installed, typeof args.to === "string" ? args.to : undefined);
     if (typeof t === "string") {
       c.say(`No rollback from ${installed} now: ${t[0]!.toLowerCase()}${t.slice(1).replace(/\.?$/, ".")}`);
       return { exit: EXIT.failed, result: { installed, to: null }, error: err("failed", t), did: "Nothing changed." };
