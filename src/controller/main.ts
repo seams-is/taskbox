@@ -304,7 +304,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
       const from = /^([^/]+)\/([^/]+)$/.exec(typeof p.opts.from === "string" ? p.opts.from : "");
       const boot = p.opts.bootstrap;
       if (!from || !GITHUB_NAME.test(from[1]!) || !GITHUB_NAME.test(from[2]!) || typeof boot !== "string" || !boot.startsWith("/")) return print({ lines: [header(null, d.version), "Type sh install-controller.sh <org>/<repo>, from the folder you downloaded.", ...footer("Nothing changed.", "Nothing changed.", "Nothing to do.")], code: 1 });
-      return print(await update(d, { first: { from: { owner: from[1]!, repo: from[2]! }, bootstrap: boot } }));
+      return print(await update(d, { first: { from: { owner: from[1]!, repo: from[2]! }, bootstrap: boot, path: process.env.TASKBOX_USER_PATH ?? "" } }));
     }
     default:
       errOut(`taskbox ${key} runs only as Claude Code starts it.`);
