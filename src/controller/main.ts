@@ -231,6 +231,10 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     return argv.includes("--json") ? asOneEnvelope(d, "workspace.screen", io, (jio) => run(jio.out)) : run(io.out);
   }
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));
+  if (!mine && argv[0] === "diagnose" && !argv.includes("--help") && !argv.includes("-h")) {
+    const { diagnoseFromController } = await import("./diagnose.ts");
+    return diagnoseFromController(d, argv, io);
+  }
   if (!mine) return forward(d, argv, io);
   const p = parse(CONTROLLER, argv);
   const json = p.ok && p.flags.json === true;

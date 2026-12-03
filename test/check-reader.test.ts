@@ -10,6 +10,7 @@ import { passFix } from "../src/rows/guard.ts";
 import { githubRow } from "../src/awaychecks.ts";
 import { KEEPER_FIX } from "../src/keeperback.ts";
 import { paths } from "../src/config.ts";
+import { checkReader } from "../src/ops.ts";
 import { readAnswerOf } from "../src/schema.ts";
 import { boxChecksBody } from "../src/controller/screens.ts";
 import { FakeSys } from "./fake.ts";
@@ -39,6 +40,18 @@ describe("what each reader gets", () => {
     expect(checkAnswer(rows, "names").checks[0]).toEqual({ name: "Agent account", status: "FAIL" });
   });
 
+  test("the reader is the agent only when accounts.json records it with the caller's uid", async () => {
+    const p = paths(tempRoot(), testBox());
+    mkdirSync(dirname(p.accountsRecord), { recursive: true });
+    const sys = new FakeSys();
+    sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u remote" ? { code: 0, stdout: `${me}\n`, stderr: "" } : undefined));
+    const c = { sys, cfg: { ...CFG, accounts: { ...CFG.accounts, agent: "remote" } }, paths: p, rootUid: me };
+    expect(await checkReader(c, { uid: me, serviceUid: me + 1 })).toBe("names");
+    writeRecord({ chown: () => {}, rootUid: me }, p.accountsRecord, { made: { remote: { role: "placed", uid: me } } });
+    expect(await checkReader(c, { uid: me, serviceUid: me + 1 })).toBe("agent");
+    expect(await checkReader(c, { uid: me + 7, serviceUid: me + 1 })).toBe("names");
+    expect(await checkReader(c, { uid: 0, serviceUid: me + 1 })).toBe("all");
+  });
 });
 
 describe("each FAIL row's fix is its own", () => {
