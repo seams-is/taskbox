@@ -1,5 +1,6 @@
 // Which release an update takes, pure. The list is untrusted until the statement it names is verified:
-// this only chooses which to download and check. --to passes over bad marks and the hold after a rollback.
+// this only chooses which to download and check. --to passes over bad marks, the hold after a rollback and the channel:
+// a version named is installed even off the channel, and the caller says so first (offChannel).
 import { bare, channelOf, type Channel, compareVersions, onChannel, parseVersion, tagOf } from "../release.ts";
 import { isBad, type Marks } from "./records.ts";
 import { update } from "../copy/index.ts";
@@ -35,13 +36,15 @@ export interface PickInput {
   auto?: { now: number; delayHours: number };
 }
 
+// A version named off the box's channel: a release candidate on a box that follows stable releases.
+export const offChannel = (version: string, channel: Channel) => !onChannel(bare(version), channel);
+
 export function pick(o: PickInput): Picked {
   const inst = bare(o.installed);
   if (o.to !== undefined) {
     const to = bare(o.to);
     if (!parseVersion(to)) return { kind: "refuse", why: update.pickNotAVersion(to) };
     if (!o.listed.some((l) => l.version === to)) return { kind: "refuse", why: update.pickNotPublished(to) };
-    if (!onChannel(to, o.channel)) return { kind: "refuse", why: update.betaOnStable(to) };
     const c = compareVersions(to, inst);
     if (c < 0) return { kind: "refuse", why: update.pickOlder(to, inst) };
     if (c === 0 && !o.repair) return { kind: "refuse", why: update.releaseInstalledAlready(to) };

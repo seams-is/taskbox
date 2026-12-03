@@ -1,5 +1,5 @@
 // The update settings. The channel is a box key in the overlay; moving to beta is a guarded change.
-import type { Channel } from "../release.ts";
+import { type Channel, channelOf } from "../release.ts";
 import type { Config } from "./core.ts";
 import { settings as settingsText } from "../copy/index.ts";
 
@@ -31,9 +31,10 @@ export function checkUpdate(c: Pick<Config, "update">): void {
   }
 }
 
-export function updateOf(c: Pick<Config, "update"> | undefined): UpdateSettings {
+// installed: the release the box runs. Unless its settings name a channel, a box on a release candidate follows release candidates.
+export function updateOf(c: Pick<Config, "update"> | undefined, installed?: string): UpdateSettings {
   const set = (c?.update ?? {}) as Partial<UpdateSettings>;
-  const u = { ...DEFAULT_UPDATE, ...set };
+  const u = { ...DEFAULT_UPDATE, ...(installed !== undefined && channelOf(installed) === "beta" ? { channel: "beta" as const } : {}), ...set };
   return set.delayHours === undefined ? { ...u, delayHours: DEFAULT_DELAY_HOURS[u.channel] } : u;
 }
 

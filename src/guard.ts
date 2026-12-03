@@ -346,6 +346,7 @@ export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Prom
   const run = async (cmd: string, args: string[]) => {
     const r = await sys.run(cmd, args, { timeoutMs: 10_000 });
     if (r.code !== 0) throw new Error(guardText.commandFailed(cmd, r.stderr.trim().slice(0, 120)));
+    return r.stdout;
   };
   return async () => {
     if (settled) return;
@@ -353,7 +354,8 @@ export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Prom
     if (!dir || own === undefined || commit() !== own) return void (settled = true);
     if (await vmStarting(sys, p)) return;
     try {
-      if (await kitFor(DEFAULT_ENGINE).settle(dir, p.service, run)) log.write(guardText.softnetMoved(p.service));
+      const did = await kitFor(DEFAULT_ENGINE).settle(dir, p.service, run);
+      if (did) log.write(did === "moved" ? guardText.softnetMoved(p.service) : guardText.softnetClosed(p.service));
       settled = true;
     } catch (e) {
       log.write(guardText.softnetNotMoved((e as Error).message));

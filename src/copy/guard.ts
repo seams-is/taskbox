@@ -577,6 +577,7 @@ export const guard = {
   guardTwoWriters: (cause: string, label: string) => `the guard writes workspaces only as ${cause}, and this one ${label}, so it keeps Screen Sharing's rules only: two guards would be two writers`,
   commandFailed: (cmd: string, stderr: string) => `${cmd} failed: ${stderr}`,
   softnetMoved: (service: string) => `moved Softnet to its own folder, which only root and ${service} can enter`,
+  softnetClosed: (service: string) => `put back Softnet's setuid bit and closed its folder to all but root and ${service}: the update that laid out this install had dropped them`,
   softnetNotMoved: (why: string) => `Softnet wasn't moved to its own folder yet: ${why}`,
   guardwatchStill: (what: string, secs: number) => `${what} hasn't moved for ${secs} s; if it still hasn't on the next run, it is restarted`,
   guardwatchTwice: (what: string, secs: number) => `${what} hasn't moved for ${secs} s, on two runs in a row`,

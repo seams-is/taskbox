@@ -9,6 +9,7 @@ export const availability = {
   nextAfterPause: "taskbox resume takes jobs again.",
   nextAfterResume: "taskbox status",
   nextAfterStart: "taskbox status",
+  adminOverSsh: (action: string) => `Over SSH, taskbox ${action} needs an approver key's signature: run it from the controller, or at the box's own screen.`,
   notYours: (action: string, serviceAccount: string) => `Run taskbox ${action} as ${serviceAccount}, at the box, or from the controller, which signs it.`,
   argsProblemLine: (problem: string) => `${problem}.`,
   pauseLeaveLoggedIn: (serviceAccount: string) => `Leave ${serviceAccount} logged in, so the loop keeps beating and an update can prove. To use the box, switch user.`,

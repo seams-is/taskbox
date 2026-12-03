@@ -1,5 +1,5 @@
 // Each is a request in the service spool, which the guard takes and answers.
-import { type Action, argsProblem, readControl, running, startHere, stopHere } from "./availability.ts";
+import { type Action, argsProblem, changeControl, launchLoop, readControl, requestOf, running, startHere, stopHere } from "./availability.ts";
 import type { BoxCtx, Outcome } from "./command.ts";
 import { duration, EXIT } from "./command.ts";
 import { err } from "./cmdkit.ts";
@@ -16,7 +16,53 @@ const NEXT: Record<Action, string> = { pause: availability.nextAfterPause, drain
 const DID: Record<Action, string> = { pause: availability.didPause, drain: availability.didDrain, stop: availability.didStop, resume: availability.didResume, start: availability.didStart };
 const DONE = { drain: availability.doneDrain, stop: availability.doneStop };
 
+// Pause and resume are availability, not security: an admin at the box's own screen runs them through sudo, unsigned.
+// Over SSH they still need an approver key's signature. Every other action is the service account's or the controller's.
+async function localAdmin(c: BoxCtx, action: Action): Promise<string | undefined> {
+  const name = c.env.SUDO_USER;
+  if (!name || name === "root" || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(name)) return availability.notYours(action, c.S);
+  const { isAdmin } = await import("./elevate.ts");
+  if (!(await isAdmin(c.ops.sys, name).catch(() => false))) return availability.notYours(action, c.S);
+  const { overSsh } = await import("./cmdkit.ts");
+  if (await overSsh(c)) return availability.adminOverSsh(action);
+  return undefined;
+}
+
+// As root, through the lock on control.json, as an update's own drain and resume do (update/box.ts).
+async function adminApply(c: BoxCtx, action: "pause" | "resume", args: Record<string, unknown>): Promise<Outcome> {
+  const s = rootState(c.root);
+  const rootUid = c.deps.rootUid ?? 0;
+  const { eventLog } = await import("./core/events.ts");
+  const { uidOf } = await import("./accounts.ts");
+  const kick = async () => {
+    const uid = await uidOf(c.ops.sys, c.own.service).catch(() => undefined);
+    return uid === undefined ? availability.serviceUidUnreadable : launchLoop({ sys: c.ops.sys, paths: c.own, uid });
+  };
+  const events = eventLog("guard", { dir: s.events, owner: rootUid, ...(c.chown ? { chown: c.chown } : {}) }, c.ops.sys);
+  const before = readControl(s.control, rootUid);
+  const r = await changeControl({ sys: c.ops.sys, state: s, rootUid, ...(c.chown ? { chown: c.chown } : {}), events, log: () => {}, kick }, requestOf(action, args, availability.actorAnAdmin));
+  c.say(r.said);
+  if (!r.ok) return { exit: EXIT.failed, ...(r.op ? { result: { op: r.op } } : {}), error: err(r.code ?? "failed", r.said) };
+  const changed = r.changed && (before.kind !== "ok" || before.value.gen !== r.state.gen);
+  if (action === "pause" && changed) for (const l of [availability.pauseLeaveLoggedIn(c.S), ...switchUserHow(c.S)]) c.say(l);
+  return { exit: EXIT.ok, changed, result: { availability: r.state.availability }, did: changed ? DID[action] : availability.nothingChanged, next: NEXT[action] };
+}
+
 export async function availabilityRun(c: BoxCtx, action: Action, o: { interrupt?: Interrupt } = {}): Promise<Outcome> {
+  if ((action === "pause" || action === "resume") && (c.uid === 0 || c.uid === c.deps.rootUid) && c.uid !== c.cu) {
+    const no = await localAdmin(c, action);
+    if (no) {
+      c.say(no);
+      return { exit: EXIT.failed, error: err("denied", no, "at-the-box") };
+    }
+    const args = argsOf(c);
+    const bad = argsProblem(action, args);
+    if (bad) {
+      c.say(availability.argsProblemLine(`${bad[0]!.toUpperCase()}${bad.slice(1)}`));
+      return { exit: EXIT.usage, error: err("usage", bad) };
+    }
+    return adminApply(c, action, args);
+  }
   if (c.cu === undefined || c.uid !== c.cu) {
     const line = availability.notYours(action, c.S);
     c.say(line);

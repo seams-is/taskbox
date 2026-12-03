@@ -6,7 +6,7 @@ export const commands: CommandSpec[] = [
   {
     path: ["pause"],
     summary: cli.summaryPause,
-    who: ["owner", "service"],
+    who: ["owner", "service", "admin"],
     flags: ["json", "signed"],
     options: [REASON],
     shell: true,

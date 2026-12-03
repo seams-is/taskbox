@@ -62,7 +62,9 @@ export interface EngineKit {
   inert(sys: Sys, prev: string): Promise<void>;
   // service: the one account besides root that may enter Softnet's folder (accounts.service).
   finish(dir: string, service: string, setuid: (path: string) => Promise<void>, run: (cmd: string, args: string[]) => Promise<void>): Promise<void>;
-  settle(dir: string, service: string, run: (cmd: string, args: string[]) => Promise<void>): Promise<boolean>;
+  // moved: Softnet left bin for its folder. closed: its folder and setuid bit, which an older updater dropped, are back.
+  // run answers with the command's output.
+  settle(dir: string, service: string, run: (cmd: string, args: string[]) => Promise<string | void>): Promise<false | "moved" | "closed">;
   checks: [string, EngineCheck][];
   open(sys: Sys, paths: Paths): VmEngine;
 }

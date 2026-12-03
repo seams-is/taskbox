@@ -3,7 +3,7 @@
 // a recording question, so no real command runs and no question goes unseen.
 import { ISSUES } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readEnvelopes } from "../src/schema.ts";
 import { type CliDeps, main } from "../src/cli.ts";
@@ -68,6 +68,16 @@ describe("the root commands", () => {
     for (const cmd of rootPaths()) {
       const r = await run(typed(cmd), CALLERS.admin);
       expect([r.code, r.errs.length, r.ttys, r.asked]).toEqual([0, 1, [[SUDO, "-p", "Password for %u: ", "--", TASKBOX, ...typed(cmd)]], []]);
+    }
+  });
+
+  test("pause and resume: an admin's run again through sudo at the box; over SSH, or from a standard user, they need a signature", async () => {
+    for (const cmd of ["pause", "resume"]) {
+      const a = await run([cmd], CALLERS.admin);
+      expect([a.code, a.ttys]).toEqual([0, [[SUDO, "-p", "Password for %u: ", "--", TASKBOX, cmd]]]);
+      for (const r of [await run([cmd], { ...CALLERS.admin, env: { ...CALLERS.admin.env, SSH_CONNECTION: "x" } }), await run([cmd], CALLERS["a standard user"])]) {
+        expect([r.code, r.ttys, r.errs.at(-1)]).toEqual([1, [], `taskbox ${cmd} from here needs an approver key's signature: run it from the controller.`]);
+      }
     }
   });
 
@@ -238,5 +248,32 @@ describe("taskbox update at the box", () => {
     const r = await run(["update", "--check"], CALLERS["root via sudo"], { root, sys });
     expect(r.said[1]).toContain("3.0.1");
     expect(r.code).toBe(0);
+  });
+
+  // taskbox-1 ran 3.0.0-rc.5 with no channel in its settings, and refused rc.7 as off its stable channel.
+  test("a box on a release candidate follows release candidates; a stable box takes one it names, and says so first", async () => {
+    const listed = () => {
+      const sys = new FakeSys();
+      sys.fetch = async () =>
+        new Response(JSON.stringify([
+          { tag_name: "v3.1.0-rc.1", draft: false, prerelease: true, published_at: "2026-11-20T10:00:00Z" },
+          { tag_name: "v3.0.1", draft: false, prerelease: false, published_at: "2026-11-19T10:00:00Z" },
+        ]));
+      return sys;
+    };
+    const rc = v3box({ publicRepo: "example-org/taskbox-public" });
+    const rec = join(dirname(rc.p.opt), readlinkSync(rc.p.opt), "installed.json");
+    writeFileSync(rec, JSON.stringify({ ...JSON.parse(readFileSync(rec, "utf8")), tag: "v3.0.0-rc.5" }));
+    const a = await run(["update", "--check"], CALLERS["root via sudo"], { root: rc.root, sys: listed() });
+    expect(a.said.slice(0, 2)).toEqual([expect.stringContaining("runs 3.0.0-rc.5, on the beta channel"), "It would take 3.1.0-rc.1 next."]);
+    // Its settings name stable: it stays on stable.
+    const pinned = v3box({ publicRepo: "example-org/taskbox-public", update: { channel: "stable" } });
+    writeFileSync(join(dirname(pinned.p.opt), readlinkSync(pinned.p.opt), "installed.json"), readFileSync(rec, "utf8"));
+    const b = await run(["update", "--check"], CALLERS["root via sudo"], { root: pinned.root, sys: listed() });
+    expect(b.said.slice(0, 2)).toEqual([expect.stringContaining("runs 3.0.0-rc.5, on the stable channel"), "It would take 3.0.1 next."]);
+    const { root } = v3box({ publicRepo: "example-org/taskbox-public" });
+    const c = await run(["update", "v3.1.0-rc.1", "--check"], CALLERS["root via sudo"], { root, sys: listed() });
+    expect(c.code).toBe(0);
+    expect(c.said.slice(0, 3)).toEqual([expect.stringContaining("on the stable channel"), "It would take 3.1.0-rc.1 next.", "3.1.0-rc.1 is a release candidate. This box follows stable releases, so it installs 3.1.0-rc.1 because you named it, and won't take later release candidates by itself."]);
   });
 });

@@ -51,7 +51,6 @@ export const updatePass: PlacedMaker = {
         await runChild({ sys: c.sys, ops, events, log, boot }, bare as typeof op, CHILD_BUN, [CHILD_FILE], { events: UPDATE_EVENTS }).catch((e: Error) => log(update.logCouldntStartAgain(op.id, e.message.slice(0, 120))));
         log(update.logCarriesOnProof(op.id, op.type));
       }
-      const u = updateOf(c.cfg);
       const now = c.sys.now();
       const wd = { sys: c.sys, state: s, ...(c.cfg.publicRepo ? { repo: c.cfg.publicRepo } : {}), rootUid: root, moment: async () => ({ wall: c.sys.now(), mono: await monoNow(c.sys), boot }), log };
       const yes = takeSignerYes(wd);
@@ -86,6 +85,7 @@ export const updatePass: PlacedMaker = {
       } catch {
         return;
       }
+      const u = updateOf(c.cfg, installed);
       const offsetMin = -new Date(now).getTimezoneOffset();
       // The loop's own record of its trials, the service account's; one that can't be read waits.
       const svc = await uidOf(c.sys, c.p.service).catch(() => undefined);

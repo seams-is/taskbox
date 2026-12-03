@@ -264,7 +264,7 @@ async function softnetRow(c: { paths: Paths; uid?: number; serviceUid?: number }
   return { status: "OK", detail: jobs.softnetRootOwned(c.paths.service) };
 }
 
-async function closeFolder(folder: string, service: string, run: (cmd: string, args: string[]) => Promise<void>): Promise<void> {
+async function closeFolder(folder: string, service: string, run: (cmd: string, args: string[]) => Promise<unknown>): Promise<void> {
   await run("/bin/chmod", ["700", folder]);
   await run("/bin/chmod", ["-N", folder]);
   await run("/bin/chmod", ["+a", `user:${service} allow list,search`, folder]);
@@ -298,9 +298,26 @@ export const TART_KIT: EngineKit = {
   },
   // The guard runs this release's code as root, so it moves Softnet out of bin, open to every account, into its folder. Softnet is copied, not renamed:
   // a hard link made from bin would keep the file, and clearing the old file's setuid bit clears it on every link.
+  // An update by a release before 3.0.0-rc.8 copied the install without Softnet's setuid bit and its folder's ACL entry,
+  // so the service saw softnet/ closed and check's Installed files match failed. Both are put back; no file changes.
   async settle(dir, service, run) {
     const from = join(dir, "bin/softnet");
-    if (!existsSync(from) || lstatSync(from).isSymbolicLink()) return false;
+    if (!existsSync(from) || lstatSync(from).isSymbolicLink()) {
+      const to = join(dir, "softnet/softnet");
+      let st;
+      try {
+        st = lstatSync(to);
+      } catch {
+        return false;
+      }
+      if (!st.isFile() || st.uid !== lstatSync(dir).uid || st.nlink !== 1) return false;
+      // ls -e shows the folder's ACL. Node has no call for it.
+      const acl = (await run("/bin/ls", ["-led", dirname(to)])) ?? "";
+      if ((st.mode & 0o4000) !== 0 && acl.includes(`user:${service} allow list,search`)) return false;
+      await closeFolder(dirname(to), service, run);
+      await run("/bin/chmod", ["4755", to]);
+      return "closed";
+    }
     const folder = join(dir, "softnet");
     const to = join(folder, "softnet");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -318,7 +335,7 @@ export const TART_KIT: EngineKit = {
     }
     await run("/bin/chmod", ["u-s", from]);
     rmSync(from);
-    return true;
+    return "moved";
   },
   checks: [[jobs.rowSoftnet, softnetRow]],
   open: (sys, paths) => new TartEngine(sys, paths),
