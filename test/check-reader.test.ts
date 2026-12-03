@@ -38,6 +38,27 @@ describe("what each reader gets", () => {
 
   test("anyone else: names and results", () => {
     expect(checkAnswer(rows, "names").checks[0]).toEqual({ name: "Agent account", status: "FAIL" });
+    expect(checkAnswer(rows, "names").checks[1]).toEqual({ name: "GitHub", status: "FAIL", asker: true });
+  });
+
+  test("root and the service: every row, none marked as the asker's", () => {
+    expect(checkAnswer(rows, "all").checks.some((k) => "asker" in k)).toBe(false);
+    expect(checkAnswer(rows, "agent").checks.filter((k) => "asker" in k).map((k) => k.name)).toEqual(["GitHub"]);
+  });
+
+  test("an admin at the box reads as the agent account does; a standard user reads names", async () => {
+    const c = { sys: new FakeSys(), cfg: CFG, paths: paths(tempRoot(), testBox()) } as never;
+    const as = (code: number) => {
+      const sys = new FakeSys();
+      sys.responders.unshift((cmd) => (cmd === "/usr/sbin/dseditgroup" ? { code, stdout: "", stderr: "" } : undefined));
+      return { ...(c as object), sys } as never;
+    };
+    expect(await checkReader(c, { uid: 0, serviceUid: 7 })).toBe("all");
+    expect(await checkReader(c, { uid: 7, serviceUid: 7 })).toBe("all");
+    expect(await checkReader(as(0), { uid: 501, serviceUid: 7 }, { uid: 501, username: "admin" })).toBe("agent");
+    expect(await checkReader(as(67), { uid: 501, serviceUid: 7 }, { uid: 501, username: "jo" })).toBe("names");
+    // Another process's uid is never taken for this one's.
+    expect(await checkReader(as(0), { uid: 502, serviceUid: 7 }, { uid: 501, username: "admin" })).toBe("names");
   });
 
   test("the reader is the agent only when accounts.json records it with the caller's uid", async () => {

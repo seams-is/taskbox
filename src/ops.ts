@@ -1,4 +1,5 @@
 // The admin's commands at the box. They read the files the loop writes; only clean, undo and remove change anything.
+import { userInfo } from "node:os";
 import { BUG, BUG_ROW } from "./bug.ts";
 import { workspacesBlock } from "./workspace/show.ts";
 import { createHash } from "node:crypto";
@@ -222,12 +223,24 @@ export async function statusJson(d: OpsDeps, me: string): Promise<number> {
 }
 
 // Root and the service account read every detail. The box's own agent account, as accounts.json records it, is how
-// a paired controller reads the box: it gets each detail and fix, with secrets out (answers.ts secretsOut).
-export async function checkReader(c: Pick<CheckContext, "sys" | "cfg" | "paths" | "rootUid">, d: Pick<OpsDeps, "uid" | "serviceUid">): Promise<CheckReader> {
+// a paired controller reads the box; an admin at the box could read it all through sudo. Both get each detail and
+// fix, with secrets out (answers.ts secretsOut). Anyone else reads names and results.
+export async function checkReader(c: Pick<CheckContext, "sys" | "cfg" | "paths" | "rootUid">, d: Pick<OpsDeps, "uid" | "serviceUid">, me: { uid: number; username: string } | undefined = whoami()): Promise<CheckReader> {
   if (d.uid === 0 || d.uid === d.serviceUid) return "all";
   const { agentUid } = await import("./workspace/pass.ts");
   const agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.paths, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}) }).catch(() => undefined);
-  return agent !== undefined && agent === d.uid ? "agent" : "names";
+  if (agent !== undefined && agent === d.uid) return "agent";
+  if (me?.uid !== d.uid) return "names";
+  const { isAdmin } = await import("./elevate.ts");
+  return (await isAdmin(c.sys, me.username).catch(() => false)) ? "agent" : "names";
+}
+function whoami(): { uid: number; username: string } | undefined {
+  try {
+    const u = userInfo();
+    return { uid: u.uid, username: u.username };
+  } catch {
+    return undefined;
+  }
 }
 
 // Each row prints as it ends, a row still running after SLOW_MS is named first, and every row has its limit (checks.ts ROW_MS).

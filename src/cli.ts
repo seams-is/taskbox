@@ -19,7 +19,7 @@ import { parseLine, pathOf, registry } from "./registry.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
 import { Stop } from "./install.ts";
-import { boxTui, opens } from "./tui/sources.ts";
+import { boxNameOf, boxTui, opens } from "./tui/sources.ts";
 import { followUpgradeAt, moveOnlyLines, movingNames, moveUnderWay, stepViewAt } from "./migrate/status.ts";
 
 export type { CliDeps } from "./command.ts";
@@ -426,4 +426,4 @@ async function answer(c: BoxCtx, name: string | null): Promise<number> {
 
 // Bare taskbox at a terminal opens the live screen (src/tui/); everything else runs as typed.
 const argv0 = process.argv.slice(2);
-if (import.meta.main) void (opens(argv0) ? boxTui((a, io) => main(a, io ? { ...realDeps(), ...io } : realDeps())) : main(argv0)).then((code) => process.exit(code));
+if (import.meta.main) void (opens(argv0) ? boxTui((a, io) => main(a, io ? { ...realDeps(), ...io } : realDeps()), () => boxNameOf(realSys("/"))) : main(argv0)).then((code) => process.exit(code));

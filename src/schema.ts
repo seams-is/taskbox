@@ -95,7 +95,7 @@ function bodies(loose: boolean) {
       ),
     }),
     log: o({ lines: list(o({ at: time, text: text() }), 20_000) }),
-    check: o({ checks: list(o({ name: text(60), status: nullable(oneOf(STATUSES)), detail: text(), fix: text() }, ["detail", "fix"]), 200) }),
+    check: o({ checks: list(o({ name: text(60), status: nullable(oneOf(STATUSES)), detail: text(), fix: text(), asker: bool }, ["detail", "fix", "asker"]), 200) }),
   };
 }
 export type Kind = "hello" | "status" | "jobs" | "log" | "check";
