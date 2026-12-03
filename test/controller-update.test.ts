@@ -257,6 +257,20 @@ describe("taskbox update", () => {
     expect(readConfig(d.home)).toMatchObject({ ok: true, config: { role: "controller", source: SRC } });
     expect(readlinkSync(d.home.current)).toBe(join("releases", "v2.1.0"));
   }, CEILING);
+
+  test("with no stable release yet, the first install takes the newest release candidate and follows that channel", async () => {
+    const d = deps(new World(), ["yes"]);
+    d.run = realRun;
+    const boot = mkdtempSync(join(process.env.HOME!, "download-"));
+    mkdirSync(join(boot, "signers"));
+    writeFileSync(join(boot, "signers", "allowed_signers"), OWNER.line);
+    publish(d, "v3.0.0-rc.5");
+    const s = await runLine(d, ["install", "--from", `${SRC.owner}/${SRC.repo}`, "--bootstrap", boot]);
+    expect(s.code).toBe(0);
+    expect(d.printed.join("\n")).toContain("has no stable release yet, so this installs the release candidate v3.0.0-rc.5");
+    expect(readlinkSync(d.home.current)).toBe(join("releases", "v3.0.0-rc.5"));
+    expect(readConfig(d.home)).toMatchObject({ ok: true, config: { channel: "beta" } });
+  }, CEILING);
 });
 
 describe("only a newer release", () => {
