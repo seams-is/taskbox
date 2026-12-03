@@ -1,6 +1,7 @@
 // The answers envelope every --json command prints. src/schema.ts reads it.
 import { UPDATE_OR_BUG_LINE } from "./bug.ts";
 import type { ErrorBody } from "./command.ts";
+import { cli, common } from "./copy/index.ts";
 
 export const ANSWERS_V4 = 4;
 // Reads N-1 too, so a box one version behind still answers.
@@ -39,12 +40,12 @@ export function capLines(lines: readonly string[], command: string): string[] {
   if (out.length <= LINES_MAX) return out;
   const head = 150;
   const tail = LINES_MAX - head - 1;
-  return [...out.slice(0, head), cleanLine(`(${out.length - head - tail} lines left out here: taskbox ${command.replace(/\./g, " ")} at the box shows them all.)`), ...out.slice(-tail)];
+  return [...out.slice(0, head), cleanLine(cli.linesLeftOut(out.length - head - tail, command.replace(/\./g, " "))), ...out.slice(-tail)];
 }
 
 // Only a command the box itself has goes in, so no text a job wrote can name one.
 export function nextOf(lines: readonly string[], known: (words: string[]) => string | undefined): string[] {
-  const line = [...lines].reverse().find((l) => l.startsWith("Next: "));
+  const line = [...lines].reverse().find((l) => l.startsWith(common.nextLabel));
   if (!line) return [];
   const out: string[] = [];
   for (const m of line.matchAll(/taskbox((?: -?[a-z][a-z0-9-]*)+)/g)) {
@@ -72,8 +73,8 @@ export function versionsOf(v: string): number[] | undefined {
 
 // The side with the older versions updates.
 export function gapError(theirs: readonly number[], mine: readonly number[] = WRITES): ErrorBody {
-  const older = Math.max(...theirs) < Math.max(...mine) ? "controller" : "box";
-  return { code: "failed", message: `This box answers in versions ${mine.join(" and ")}, and the reader takes ${theirs.join(" and ")}.`, fix: `update the ${older}`, who: "waits" };
+  const older = Math.max(...theirs) < Math.max(...mine) ? cli.theController : cli.theBox;
+  return { code: "failed", message: cli.versionGap(mine.join(" and "), theirs.join(" and ")), fix: cli.updateThe(older), who: "waits" };
 }
 
 export function envelope(e: { command: string; box: BoxId | null; at: number; exit: number; changed?: boolean; result?: Record<string, unknown> | null; lines: readonly string[]; error?: ErrorBody | null; next?: string[]; final?: boolean }): Envelope {
@@ -102,11 +103,11 @@ export function resultOf(v3: Record<string, unknown>): Record<string, unknown> {
 
 export function errorFromV3(word: unknown): ErrorBody {
   const why: Record<string, string> = {
-    "state-unreadable": "The box's state can't be shown to you.",
-    "jobs-unreadable": "The box's job history can't be read.",
-    unreadable: "taskbox.json can't be read.",
-    usage: "The command wasn't typed as taskbox reads it.",
+    "state-unreadable": cli.errStateUnreadable,
+    "jobs-unreadable": cli.errJobsUnreadable,
+    unreadable: cli.errSettingsUnreadable,
+    usage: cli.errUsage,
   };
   const w = typeof word === "string" ? word : "";
-  return { code: w === "usage" ? "usage" : "failed", message: why[w] ?? "The box couldn't answer.", fix: w === "usage" ? null : UPDATE_OR_BUG_LINE, who: w === "usage" ? null : "waits" };
+  return { code: w === "usage" ? "usage" : "failed", message: why[w] ?? cli.errNoAnswer, fix: w === "usage" ? null : UPDATE_OR_BUG_LINE, who: w === "usage" ? null : "waits" };
 }

@@ -2,6 +2,7 @@
 // taskbox: the commands at the box, the daemons, and the first install (run by install.sh). Each
 // command is a file in src/cmd/ (registry.ts).
 import { UPDATE_OR_BUG } from "./bug.ts";
+import { cli, common } from "./copy/index.ts";
 import { setServiceName } from "./names.ts";
 import { lchownSync, lstatSync, readdirSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
@@ -41,7 +42,7 @@ async function ask(prompt: string): Promise<string> {
 function chownReal(path: string, uid: number, gid: number, recursive = false): void {
   if (recursive) {
     const r = Bun.spawnSync(["/usr/sbin/chown", "-R", `${uid}:${gid}`, path], { env: {} });
-    if (r.exitCode !== 0) throw new Stop(`chown failed on ${path}`);
+    if (r.exitCode !== 0) throw new Stop(cli.chownFailed(path));
   } else lchownSync(path, uid, gid);
 }
 
@@ -113,14 +114,14 @@ function errorJson(c: { deps: CliDeps }, command: string, exit: number, error: E
 
 function errorOf(exit: number, lines: string[]): ErrorBody | null {
   if (exit === 0) return null;
-  const body = lines.filter((l) => l !== "" && !/^(Now|Did|Next): /.test(l));
-  const next = lines.findLast((l) => l.startsWith("Next: "));
-  return { code: exit === EXIT.usage ? "usage" : exit === EXIT.timeout ? "timeout" : exit === EXIT.denied ? "denied" : "failed", message: body[0] ?? lines[0] ?? "The command failed.", fix: next ? next.slice(6) : null, who: null };
+  const body = lines.filter((l) => l !== "" && ![common.nowLabel, common.didLabel, common.nextLabel].some((p) => l.startsWith(p)));
+  const next = lines.findLast((l) => l.startsWith(common.nextLabel));
+  return { code: exit === EXIT.usage ? "usage" : exit === EXIT.timeout ? "timeout" : exit === EXIT.denied ? "denied" : "failed", message: body[0] ?? lines[0] ?? cli.commandFailed, fix: next ? next.slice(common.nextLabel.length) : null, who: null };
 }
 
 export function boxHelpSet(specs: readonly CommandSpec[] = registry()): HelpSet {
   const shown = specs.filter((s) => !s.internal);
-  return { where: "box", groups: [{ title: "Everyday commands", specs: shown.filter((s) => !s.root) }, { title: "At the box, as your admin user", specs: shown.filter((s) => s.root) }], all: [...specs] };
+  return { where: "box", groups: [{ title: cli.groupEveryday, specs: shown.filter((s) => !s.root) }, { title: cli.groupAdmin, specs: shown.filter((s) => s.root) }], all: [...specs] };
 }
 
 export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<number> {
@@ -151,7 +152,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if (parsed.flags.noInput === true) deps = { ...deps, terminal: () => false, ask: async () => "" };
   const theirs = parsed.answers === undefined ? [4] : versionsOf(parsed.answers);
   if (!theirs || (spec.path[0] !== "hello" && theirs.length !== 1)) {
-    err(`--answers takes a version, such as 4${spec.path[0] === "hello" ? ", or the versions you read, such as 4,3" : ""}.`);
+    err(cli.answersTakes(spec.path[0] === "hello" ? cli.answersTakesHello : ""));
     return EXIT.usage;
   }
   const answers = agree(theirs);
@@ -203,7 +204,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if (typeof names === "string" && moveUnderWay(deps.root) && spec.streams && parsed.flags.watch === true && !base.json) {
     names = await watchUpgrade(base, again);
     if (typeof names === "string") {
-      if (!moveUnderWay(deps.root)) say("The upgrade to v3 ended without proving, so the box goes back to v2.6.1. Type taskbox status in a minute.");
+      if (!moveUnderWay(deps.root)) say(cli.upgradeEndedUnproved);
       return EXIT.ok;
     }
   }
@@ -216,9 +217,9 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
       return e.argv ? deps.tty(e.argv) : EXIT.failed;
     }
     const view = moveOnlyLines(deps.root, now(), deps.rootUid ?? 0);
-    const again = `Type taskbox ${spec.sharedReads ? pathOf(spec) : "status"} again in a minute.`;
+    const again = cli.typeAgainInAMinute(spec.sharedReads ? pathOf(spec) : "status");
     const line = upgrading(deps.root);
-    const fix = view.advancing ? `Nothing to do: the upgrade carries on by itself. ${again}` : again;
+    const fix = view.advancing ? cli.upgradeCarriesOn(again) : again;
     const move = view.lines;
     const exit = spec.sharedReads ? EXIT.ok : EXIT.failed;
     if (base.json && exit === EXIT.ok) {
@@ -236,7 +237,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   }
   if (typeof names === "string") {
     if (base.json) say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable")));
-    else err(`${names}, so taskbox can't run. ${UPDATE_OR_BUG}`);
+    else err(cli.cantRun(names, UPDATE_OR_BUG));
     return EXIT.failed;
   }
   const own = paths(deps.root, names);
@@ -253,7 +254,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     say(errorJson(base, spec.path.join("."), EXIT.failed, errorFromV3("state-unreadable")));
     return EXIT.failed;
   }
-  if (shared && why) err(`The box's state can't be shown to you: ${why}. ${UPDATE_OR_BUG}`);
+  if (shared && why) err(cli.stateNotShown(why, UPDATE_OR_BUG));
   const p = shared ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
   const sys = deps.sys(uid === cu ? p.serviceHome : (deps.env.HOME ?? "/"));
   const view = reader ? sharedPaths(why ? { ...own, shared: "/nonexistent/taskbox-state" } : own) : own;
@@ -261,7 +262,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   const name = boxName(deps);
 
   if (typeof c.flags.box === "string" && c.flags.box.toLowerCase() !== name) {
-    const line = `This is ${name ?? "this box"}: --box ${cleanLine(c.flags.box).slice(0, 63)} names another box.`;
+    const line = cli.anotherBox(name ?? cli.thisBox, cleanLine(c.flags.box).slice(0, 63));
     if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: null }));
     else err(line);
     return EXIT.usage;
@@ -272,7 +273,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if ((spec.flags ?? []).includes("signed")) {
     if (typeof c.flags.signed === "string") {
       const { signedRun } = await import("./core/asker.ts");
-      const s: CommandSpec = { path: spec.path, summary: spec.summary, who: spec.who, ...(spec.flags ? { flags: spec.flags } : {}), shell: true, run: signedRun, did: "Sent the signed request." };
+      const s: CommandSpec = { path: spec.path, summary: spec.summary, who: spec.who, ...(spec.flags ? { flags: spec.flags } : {}), shell: true, run: signedRun, did: cli.didSignedRequest };
       const sc: BoxCtx = { ...c, spec: s };
       return sc.json ? answer(sc, name) : text(sc, say);
     }
@@ -282,7 +283,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
         err(e.say);
         return e.argv ? deps.tty(e.argv) : EXIT.failed;
       }
-      const line = `taskbox ${pathOf(spec)} from here needs an approver key's signature: run it from the controller.`;
+      const line = cli.needsSignature(pathOf(spec));
       if (c.json) say(errorJson(c, spec.path.join("."), EXIT.failed, { code: "denied", message: line, fix: null, who: null }));
       else err(line);
       return EXIT.failed;
@@ -297,14 +298,14 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     }
     const by = deps.env.SUDO_USER;
     if (!by || by === "root") {
-      err(`Log in as your admin user, then type taskbox ${pathOf(spec)}.`);
+      err(cli.logInAsAdmin(pathOf(spec)));
       return EXIT.failed;
     }
   }
 
   if (spec.typed && c.flags.yes === undefined && c.flags.dryRun === undefined && !(deps.terminal?.() ?? true)) {
     // A command with --yes asks a typed yes; one without needs a person at the terminal itself.
-    const line = (spec.flags ?? []).includes("yes") ? `taskbox ${pathOf(spec)} asks for a typed yes, and there is no terminal here. Add --yes to answer it.` : `taskbox ${pathOf(spec)} asks a person at the terminal, and there is no terminal here. Run it at the box's own terminal.`;
+    const line = (spec.flags ?? []).includes("yes") ? cli.asksTypedYes(pathOf(spec)) : cli.asksAtTerminal(pathOf(spec));
     if (c.json) say(errorJson(c, spec.path.join("."), EXIT.usage, { code: "usage", message: line, fix: null, who: "at-the-box" }));
     else err(line);
     return EXIT.usage;
@@ -315,7 +316,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   return answer(c, name);
 }
 
-const upgrading = (root: string) => `Upgrading to ${moveUnderWay(root)?.tag ?? "v3"}.`;
+const upgrading = (root: string) => cli.upgradingTo(moveUnderWay(root)?.tag ?? "v3");
 
 // Before the settings can be read, status -w shows the upgrade alone, until it reads them or ends.
 async function watchUpgrade(c: Ctx, again: () => ReturnType<typeof namesFor>): Promise<ReturnType<typeof namesFor>> {
@@ -345,12 +346,12 @@ const exitOf = (o: Outcome) => (typeof o === "number" ? o : o.exit);
 async function withFooter(c: BoxCtx, said: string[], o: Outcome, to: (l: string) => void, text = false): Promise<void> {
   if (c.spec.internal && c.spec.path[0] !== "hello") return;
   if (text && c.flags.quiet === true) return;
-  if (said.findLast((l) => l.trim() !== "")?.startsWith("Next: ")) return;
+  if (said.findLast((l) => l.trim() !== "")?.startsWith(common.nextLabel)) return;
   const { stateNow } = await import("./ops.ts");
   const { footer } = await import("./state.ts");
   const out: { did?: string; next?: string } = typeof o === "number" ? {} : o;
-  const lines = footer(await stateNow({ ...c.ops, paths: c.view }), out.did ?? c.spec.did ?? "Nothing changed.", out.next);
-  for (const l of lines) if (!(text && l === "Did: Nothing changed.")) to(l);
+  const lines = footer(await stateNow({ ...c.ops, paths: c.view }), out.did ?? c.spec.did ?? common.nothingChanged, out.next);
+  for (const l of lines) if (!(text && l === `${common.didLabel}${common.nothingChanged}`)) to(l);
 }
 
 async function text(c: BoxCtx, say: (l: string) => void): Promise<number> {

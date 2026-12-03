@@ -11,6 +11,7 @@ import { type OpsDeps, stateNow } from "./ops.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { readPull } from "./progress.ts";
 import { readLoopState } from "./watch.ts";
+import { status } from "./copy/index.ts";
 
 export const AWAY_ANSWERS = 1;
 type Row = Omit<Check, "name">;
@@ -18,35 +19,35 @@ const ok = (detail = ""): Row => ({ status: "OK", detail });
 const fail = (detail: string): Row => ({ status: "FAIL", detail });
 const skip = (detail: string): Row => ({ status: "SKIP", detail });
 const warn = (detail: string): Row => ({ status: "WARN", detail });
-export const TAILSCALE_STATUS_ONLY = "only the service account can see Tailscale's status";
-const AT_BOX = "At the box, as your admin user:";
+export const TAILSCALE_STATUS_ONLY = status.tsStatusOnlyService;
+const AT_BOX = status.atBox;
 
 async function sleepRow(c: CheckContext): Promise<Row> {
   const r = await c.sys.run("/usr/bin/pmset", ["-g"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
   const v = /^\s*sleep\s+(\d+)/m.exec(r.stdout)?.[1];
-  if (v === undefined) return skip("pmset couldn't be read");
-  return v === "0" ? ok("the box never sleeps") : fail(`the box sleeps after ${v} minutes, and a box asleep runs no jobs. ${UPDATE_FIX}`);
+  if (v === undefined) return skip(status.pmsetUnread);
+  return v === "0" ? ok(status.sleepNever) : fail(status.sleepAfter(v, UPDATE_FIX));
 }
 
 export async function ethernetRow(c: CheckContext): Promise<Row> {
   const route = await c.sys.run("/sbin/route", ["-n", "get", "default"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
   const dev = /interface:\s*(\S+)/.exec(route.stdout)?.[1];
-  if (!dev) return fail("the box has no default route, so it has no network. At the box: connect it by Ethernet");
+  if (!dev) return fail(status.noDefaultRoute);
   const ports = await c.sys.run("/usr/sbin/networksetup", ["-listallhardwareports"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
   const port = new RegExp(`Hardware Port: (.+)\\nDevice: ${dev.replace(/[^A-Za-z0-9]/g, "")}\\n`).exec(ports.stdout)?.[1]?.trim();
-  if (!port) return skip(`the network runs over ${dev.replace(/[^A-Za-z0-9]/g, "")}, which macOS doesn't name`);
-  if (/wi-?fi|airport/i.test(port)) return fail("the network runs over Wi-Fi, which a router change or a weak signal can drop. At the box: connect it by Ethernet");
-  return ok(`the network runs over ${port.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}`);
+  if (!port) return skip(status.networkUnnamed(dev.replace(/[^A-Za-z0-9]/g, "")));
+  if (/wi-?fi|airport/i.test(port)) return fail(status.networkWifi);
+  return ok(status.networkOver(port.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
 }
 
 async function screenSharingRow(c: CheckContext): Promise<Row> {
-  if (!(await screenSharingOn(c.sys))) return ok("Screen Sharing is off");
-  return fail(`Screen Sharing is on. If the guard stops while you're away, no VM starts until it's off. ${AT_BOX} System Settings, General, Sharing, turn off Screen Sharing, unless you need it to reach the box's screen`);
+  if (!(await screenSharingOn(c.sys))) return ok(status.screenSharingOff);
+  return fail(status.screenSharingOnAway(AT_BOX));
 }
 
 async function loggedInRow(c: CheckContext): Promise<Row> {
   const others = (await otherLogins(c.sys, c.paths.service).catch(() => [])).length;
-  return others ? fail(`${others} other ${others === 1 ? "user is" : "users are"} logged in, and their apps share the box's memory with the VMs. At the box: log ${others === 1 ? "them" : "each"} out`) : ok(`nobody but ${c.paths.service} is logged in`);
+  return others ? fail(status.othersLoggedIn(others, others === 1 ? status.userIs : status.usersAre, others === 1 ? status.logThem : status.logEach)) : ok(status.nobodyButService(c.paths.service));
 }
 
 type Waiting = { row: Row; waitsOnLoop: boolean };
@@ -56,11 +57,11 @@ function paused(c: CheckContext, w: Waiting, what: string): Row {
   if (w.row.status !== "FAIL" || !w.waitsOnLoop) return w.row;
   const loop = readLoopState(c.paths.loopState);
   if (loop.heldKind !== "workspace" || !loop.heldFor) return w.row;
-  return warn(`${loop.heldFor}, so ${what} waits until it ends. Nothing to do: it carries on by itself`);
+  return warn(status.heldWaits(loop.heldFor, what));
 }
 
 async function imagesRow(c: CheckContext): Promise<Row> {
-  return paused(c, imagesNow(c), "the download");
+  return paused(c, imagesNow(c), status.theDownload);
 }
 
 function imagesNow(c: CheckContext): Waiting {
@@ -73,35 +74,35 @@ function imagesNow(c: CheckContext): Waiting {
       if (pull?.state === "failed") failed = true;
     }
   }
-  if (!waiting.length) return { row: ok("every kind's image is on the box"), waitsOnLoop: false };
-  return { row: fail(`the ${waiting.join(" and ")} ${waiting.length === 1 ? "image isn't" : "images aren't"} on the box yet. Nothing to do: wait for ${waiting.length === 1 ? "its download" : "their downloads"} before leaving (taskbox status -w)`), waitsOnLoop: !failed };
+  if (!waiting.length) return { row: ok(status.imagesOk), waitsOnLoop: false };
+  return { row: fail(status.imagesMissing(waiting.join(" and "), waiting.length === 1 ? status.imageIsnt : status.imagesArent, waiting.length === 1 ? status.itsDownload : status.theirDownloads)), waitsOnLoop: !failed };
 }
 
 async function proofRow(c: CheckContext): Promise<Row> {
-  return paused(c, proofNow(c), "the Linux proof");
+  return paused(c, proofNow(c), status.theLinuxProof);
 }
 
 function proofNow(c: CheckContext): Waiting {
-  if (!kindsOf(c.cfg).includes("linux")) return { row: skip("the box runs no Linux VMs"), waitsOnLoop: false };
-  const passed = { row: ok("the Linux proof passed for this image and install"), waitsOnLoop: false };
+  if (!kindsOf(c.cfg).includes("linux")) return { row: skip(status.noLinuxVms), waitsOnLoop: false };
+  const passed = { row: ok(status.proofPassed), waitsOnLoop: false };
   const asService = c.uid === 0 || c.uid === c.serviceUid;
   if (asService) {
     const p = readProof(c.paths.projectState);
     if (proofHolds(p, forKind(c.cfg, "linux").image, installedCommit(c.paths.installed))) return passed;
-    if (p && !p.ok && p.image === forKind(c.cfg, "linux").image) return { row: fail(`the Linux proof failed, so Linux jobs wait. It runs again in 6 hours. ${BUG_ROW}`), waitsOnLoop: false };
-    return { row: fail("the Linux proof hasn't passed for this image and install yet. Nothing to do: it runs by itself; wait for it before leaving"), waitsOnLoop: true };
+    if (p && !p.ok && p.image === forKind(c.cfg, "linux").image) return { row: fail(status.proofFailed(BUG_ROW)), waitsOnLoop: false };
+    return { row: fail(status.proofNotYet), waitsOnLoop: true };
   }
   const line = readLoopState(c.paths.loopState).linuxProof;
   if (line?.startsWith("passed: ")) return passed;
-  return { row: fail("the Linux proof hasn't passed yet, so Linux jobs wait. Nothing to do: it runs by itself; wait for it before leaving"), waitsOnLoop: !line?.startsWith("FAIL") };
+  return { row: fail(status.proofNotYetLoop), waitsOnLoop: !line?.startsWith("FAIL") };
 }
 
 async function roomRow(c: CheckContext): Promise<Row> {
   const free = await freeGB(c.sys);
-  if (free === undefined) return skip("free disk couldn't be read");
+  if (free === undefined) return skip(status.awayFreeDiskUnread);
   const biggest = Math.max(0, ...kindsOf(c.cfg).map((k) => forKind(c.cfg, k).imageGB ?? 0));
   const need = c.cfg.minFreeDiskGB + biggest;
-  return free >= need ? ok(`${free} GB free, room for a new image (${need} GB)`) : fail(`${free} GB free, and a new image needs ${need} GB. At the box: as ${c.paths.service}, type taskbox prune, or free space`);
+  return free >= need ? ok(status.roomOk(free, need)) : fail(status.roomShort(free, need, c.paths.service));
 }
 
 async function tailscaleKeyRow(c: CheckContext): Promise<Row> {
@@ -115,39 +116,39 @@ async function tailscaleKeyRow(c: CheckContext): Promise<Row> {
     expiry = st.Self?.KeyExpiry;
     backend = st.BackendState;
   } catch {
-    return skip("Tailscale's status couldn't be read");
+    return skip(status.tsStatusUnread);
   }
-  if (backend !== "Running") return skip(`the box's Tailscale isn't running (${typeof backend === "string" && /^[A-Za-z]{1,20}$/.test(backend) ? backend : "state not known"}), so its key can't be judged. The Tailscale line says what to do`);
+  if (backend !== "Running") return skip(status.tsKeyNotRunning(typeof backend === "string" && /^[A-Za-z]{1,20}$/.test(backend) ? backend : status.stateNotKnown));
   const t = typeof expiry === "string" ? Date.parse(expiry) : NaN;
-  if (!Number.isFinite(t)) return ok("the box's Tailscale key doesn't expire");
+  if (!Number.isFinite(t)) return ok(status.tsKeyNoExpiry);
   const days = Math.floor((t - c.sys.now()) / 86_400_000);
-  return days < 30 ? fail(`the box's Tailscale key expires in ${Math.max(0, days)} days, and then nothing reaches it. From away: in the Tailscale admin console, turn off key expiry for the box`) : ok(`the box's Tailscale key expires in ${days} days`);
+  return days < 30 ? fail(status.tsKeyExpiresSoon(Math.max(0, days))) : ok(status.tsKeyExpires(days));
 }
 
 export const AWAY_ONLY: [string, (c: CheckContext) => Promise<Row>][] = [
-  ["Restart plan", restartPlanRow],
-  ["UPS", upsCheck],
-  ["KVM", kvmRow],
-  ["Power losses", powerHistoryRow],
-  ["Sleep", sleepRow],
-  ["Network", ethernetRow],
-  ["Screen Sharing", screenSharingRow],
-  ["Logged in", loggedInRow],
-  ["Images", imagesRow],
-  ["Linux proof", proofRow],
-  ["Room for a download", roomRow],
-  ["Tailscale key", tailscaleKeyRow],
-  ["Tailnet name", tailnetRow],
-  ["Waiting for confirm", confirmRow],
-  ["Job source", sourceRow],
+  [status.rowRestartPlan, restartPlanRow],
+  [status.rowUps, upsCheck],
+  [status.rowKvm, kvmRow],
+  [status.rowPowerLosses, powerHistoryRow],
+  [status.rowSleep, sleepRow],
+  [status.rowNetwork, ethernetRow],
+  [status.rowScreenSharing, screenSharingRow],
+  [status.rowLoggedIn, loggedInRow],
+  [status.rowImages, imagesRow],
+  [status.rowLinuxProof, proofRow],
+  [status.rowRoomForDownload, roomRow],
+  [status.rowTailscaleKey, tailscaleKeyRow],
+  [status.rowTailnetName, tailnetRow],
+  [status.rowWaitingForConfirm, confirmRow],
+  [status.rowJobSource, sourceRow],
 ];
 
 export async function awayChecks(c: CheckContext): Promise<Check[]> {
   return withGuard(await runChecks(rows("away", c), c));
 }
 export function withGuard(rows: Check[]): Check[] {
-  const guard = rows.find((k) => k.name === "Screen Sharing guard");
-  return rows.map((k) => (k.name === "Screen Sharing" && k.status === "FAIL" && guard?.status === "OK" ? { ...k, status: "OK", detail: "Screen Sharing is on, and the guard keeps it to Tailscale" } : k));
+  const guard = rows.find((k) => k.name === status.rowScreenSharingGuard);
+  return rows.map((k) => (k.name === status.rowScreenSharing && k.status === "FAIL" && guard?.status === "OK" ? { ...k, status: "OK", detail: status.screenSharingGuarded } : k));
 }
 
 export const waits = (k: Check) => k.status === "FAIL" && (/Nothing to do|Waits by itself/.test(k.detail) || isBug(k.detail));
@@ -155,10 +156,10 @@ export function verdict(checks: Check[]): string {
   const todo = checks.filter((k) => k.status === "FAIL" && !waits(k)).length;
   const wait = checks.filter(waits).map((k) => k.name);
   const warned = checks.filter((k) => k.status === "WARN").map((k) => k.name);
-  const waitLine = wait.length ? `Wait for: ${wait.join(", ")}.` : "";
-  const warnLine = warned.length ? ` Worth a look: ${warned.join(", ")}.` : "";
-  if (todo) return `${todo} ${todo === 1 ? "thing" : "things"} to do before leaving.${waitLine ? ` ${waitLine}` : ""}${warnLine}`;
-  return (wait.length ? `Ready to leave once these finish: ${wait.join(", ")}.` : "Ready to leave.") + warnLine;
+  const waitLine = wait.length ? status.waitFor(wait.join(", ")) : "";
+  const warnLine = warned.length ? ` ${status.worthALook(warned.join(", "))}` : "";
+  if (todo) return `${status.thingsToDo(todo, todo === 1 ? status.thing : status.things)}${waitLine ? ` ${waitLine}` : ""}${warnLine}`;
+  return (wait.length ? status.readyOnceFinished(wait.join(", ")) : status.readyToLeave) + warnLine;
 }
 
 export function awayAnswer(checks: Check[], details: boolean) {
@@ -172,11 +173,11 @@ export async function away(c: CheckContext, d: OpsDeps, json = false): Promise<n
     d.say(JSON.stringify(awayAnswer(checks, d.uid === 0 || d.uid === d.serviceUid)));
     return failed.length ? 1 : 0;
   }
-  for (const k of checks) d.say(`${k.status.padEnd(4)} ${k.name}${k.detail ? `: ${k.detail}` : ""}`);
+  for (const k of checks) d.say(status.checkRow(k.status.padEnd(4), k.name, k.detail ? status.checkDetail(k.detail) : ""));
   d.say("");
   d.say(verdict(checks));
   const s = await stateNow(d);
   const first = failed.find((k) => !waits(k)) ?? failed[0];
-  for (const l of footer(s, `Ran ${checks.length} checks for leaving.`, first ? `The fix on the ${first.name} line above.` : s.next)) d.say(l);
+  for (const l of footer(s, status.awayRan(checks.length), first ? status.awayFixAbove(first.name) : s.next)) d.say(l);
   return failed.length ? 1 : 0;
 }

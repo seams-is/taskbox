@@ -1,6 +1,7 @@
 // The image download as the person sees it. The loop records Tart's own percent in a file; check and `taskbox status -w` read it. The line is fast,
 // so a download that stops starts again from the beginning: no speed, stall or resume reading.
 import { BUG_IF_STAYS } from "./bug.ts";
+import { status } from "./copy/index.ts";
 import { serviceName } from "./names.ts";
 import { renameSync, writeFileSync } from "node:fs";
 import { readStateJson } from "./config.ts";
@@ -124,16 +125,16 @@ export function activePull(macos: PullState | undefined, linux: PullState | unde
 const gb = (n: number) => n.toFixed(1);
 
 export function pullLine(s: PullState | undefined, _now: number, loopRunning?: boolean, stoppedAt?: number): string {
-  if (!s) return `No download yet. It starts when ${serviceName()} logs in.`;
-  if (s.state === "ready") return `Image ready: ${s.image}.`;
+  if (!s) return status.noDownload(serviceName());
+  if (s.state === "ready") return status.imageReady(s.image);
   const pct = s.percent ?? 0;
-  const done = s.totalGB !== undefined ? `${gb((s.totalGB * pct) / 100)} of ${gb(s.totalGB)} GB (${pct}%)` : `${pct}%`;
+  const done = s.totalGB !== undefined ? status.downloadOf(gb((s.totalGB * pct) / 100), gb(s.totalGB), pct) : status.downloadPercent(pct);
   if (s.state === "failed") {
-    const tell = s.failures >= FAILURES_TO_REPORT ? ` It has stopped ${s.failures} times in a row. ${BUG_IF_STAYS}` : "";
-    return `The download of ${s.image} stopped at ${done}: ${s.error ?? "no message"}. It starts again within a minute.${tell}`;
+    const tell = s.failures >= FAILURES_TO_REPORT ? status.downloadFailedRepeatedly(s.failures, BUG_IF_STAYS) : "";
+    return status.downloadFailed(s.image, done, s.error ?? status.noMessage, tell);
   }
-  if (loopRunning === false && stoppedAt !== undefined) return `Stopped at ${done}: you stopped the box. Type taskbox start and the download starts again.`;
-  if (loopRunning === false) return `Stopped at ${done}: the loop isn't running. Log out and log in as ${serviceName()}, and the download starts again.`;
-  if (s.totalGB === undefined) return `Downloading ${s.image}: starting.`;
-  return `Downloading ${s.image}: ${done}.`;
+  if (loopRunning === false && stoppedAt !== undefined) return status.downloadStoppedByYou(done);
+  if (loopRunning === false) return status.downloadLoopNotRunning(done, serviceName());
+  if (s.totalGB === undefined) return status.downloadStarting(s.image);
+  return status.downloading(s.image, done);
 }

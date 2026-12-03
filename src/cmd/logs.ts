@@ -1,4 +1,5 @@
 import type { BoxCtx, CommandSpec } from "../command.ts";
+import { cli } from "../copy/index.ts";
 import { v3Answer } from "../cmdkit.ts";
 
 const FROM = ["loop", "guard", "keys", "install"];
@@ -28,7 +29,7 @@ async function agentAsks(c: BoxCtx): Promise<boolean> {
 export const commands: CommandSpec[] = [
   {
     path: ["logs"],
-    summary: "The daemons' lines for the last day, oldest first. -f follows them.",
+    summary: cli.summaryLogs,
     who: ["anyone"],
     flags: ["follow", "since", "until", "tail", "json"],
     options: [
@@ -42,7 +43,7 @@ export const commands: CommandSpec[] = [
       const { log } = await import("../ops.ts");
       // The guard's lines can name the box's users: the agent account, which controllers reach, reads the loop's only.
       if (c.opts.from === "guard" && (await agentAsks(c))) {
-        c.say("taskbox logs --from guard runs at the box: the guard's lines can name the box's users.");
+        c.say(cli.logsGuardAtBox);
         return 1;
       }
       const r = await readOf(c, c.flags.follow === true);

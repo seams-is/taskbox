@@ -34,6 +34,7 @@ import { rootStateOf } from "./core/paths.ts";
 import { socketDirProblem } from "./tssocket.ts";
 import { failMode } from "./workspace/store.ts";
 import { hhmm } from "./clock.ts";
+import { status as words } from "./copy/index.ts";
 
 export type Status = "OK" | "FAIL" | "SKIP" | "WARN";
 
@@ -78,26 +79,26 @@ export function tcpListeners(out: string): { address: string; port: number }[] {
 // netstat lists every listening socket with no root and with stealth mode on. A connection to the box's own
 // address proves nothing under stealth mode: it times out whether or not a port listens.
 // Tailscale SSH runs inside tailscaled, so nothing listens on 22.
-export const SCREEN_SHARING_FIX = "Turn Screen Sharing off in System Settings, General, Sharing, until taskbox check shows the guard on.";
+export const SCREEN_SHARING_FIX = words.screenSharingFix;
 export async function sharingOff(c: CheckContext): Promise<Omit<Check, "name">> {
   const open: string[] = [];
   const ns = await c.sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"]);
   if (ns.code !== 0 || !/^Proto\s/m.test(ns.stdout)) {
     // Over Tailscale SSH netstat prints nothing, not even its header, so only the service and root decide.
-    if (c.uid !== 0 && c.uid !== c.serviceUid && ns.code === 0 && ns.stdout.trim() === "") return { status: "SKIP", detail: `run as ${c.paths.service} to check` };
-    return fail(`could not read the socket table with netstat (${text(ns.stderr) || `exit ${ns.code}, ${ns.stdout.trim() ? "no table" : "no output"}`})`);
+    if (c.uid !== 0 && c.uid !== c.serviceUid && ns.code === 0 && ns.stdout.trim() === "") return { status: "SKIP", detail: words.runAsToCheck(c.paths.service) };
+    return fail(words.netstatUnread(text(ns.stderr) || words.netstatExit(ns.code, ns.stdout.trim() ? words.netstatNoTable : words.netstatNoOutput)));
   }
   const guard = readGuard(c.paths, c.sys.now(), c.rootUid ?? 0);
   const guarded = guard?.ok === true && guard.tun === tunOf(c.cfg);
   let screen = false;
   for (const l of tcpListeners(ns.stdout)) {
     if (l.port === SCREEN_SHARING_PORT) screen = true;
-    else if (SHARING_PORTS.includes(l.port)) open.push(`${l.address}:${l.port} listening`);
+    else if (SHARING_PORTS.includes(l.port)) open.push(words.sharingListening(l.address, l.port));
   }
   for (const port of SHARING_PORTS) {
     const r = await c.sys.tcpProbe("127.0.0.1", port, 1500);
     if (port === SCREEN_SHARING_PORT) screen ||= r !== "refused";
-    else if (r !== "refused") open.push(`127.0.0.1:${port} ${r}`);
+    else if (r !== "refused") open.push(words.sharingProbe(port, r));
   }
   const disabled = await c.sys.run("/bin/launchctl", ["print-disabled", "system"], { timeoutMs: 10_000 });
   if (disabled.code === 0) {
@@ -105,31 +106,31 @@ export async function sharingOff(c: CheckContext): Promise<Omit<Check, "name">> 
       const m = new RegExp(`"${svc.replace(/\./g, "\\.")}" => (\\w+)`).exec(disabled.stdout);
       if (m && !/^(disabled|true)$/.test(m[1]!)) {
         if (svc === "com.apple.screensharing") screen = true;
-        else open.push(`${svc} enabled`);
+        else open.push(words.sharingServiceEnabled(svc));
       }
     }
   }
-  const airplay = open.some((o) => /:(5000|7000) /.test(o)) ? `. AirPlay Receiver is on for a logged-in user. ${AIRPLAY_FIX}` : "";
-  if (open.length) return fail(`a sharing service is on: ${open.join(", ")}${airplay}`);
-  if (!screen) return ok("nothing listens on a sharing port");
+  const airplay = open.some((o) => /:(5000|7000) /.test(o)) ? words.airplayOn(AIRPLAY_FIX) : "";
+  if (open.length) return fail(words.sharingOn(open.join(", "), airplay));
+  if (!screen) return ok(words.sharingNone);
   if (!c.cfg.accounts.people.length) {
-    return fail(`Screen Sharing is on, but taskbox.json names nobody for it. Turn it off in System Settings, General, Sharing. To keep it, an agent adds a standard user to accounts.people in a PR.`);
+    return fail(words.screenSharingNobody);
   }
-  if (!guarded) return fail(`Screen Sharing is on, and pf isn't keeping it to Tailscale (${guard ? guard.detail : "the guard isn't running"}). ${SCREEN_SHARING_FIX}`);
+  if (!guarded) return fail(words.screenSharingUnguarded(guard ? guard.detail : words.guardNotRunning, SCREEN_SHARING_FIX));
   const list = await readScreenSharingList(c);
   if (!listFine(list, c.cfg.accounts.people)) return fail(screenSharingFix(list, c.cfg.accounts.people));
   const other = await screenSharingExtras(c);
-  if (other) return fail(`Screen Sharing lets in ${other}. In System Settings, General, Sharing, Screen Sharing, click the info button and turn that off.`);
+  if (other) return fail(words.screenSharingLetsIn(other));
   for (const u of c.cfg.accounts.people) {
     const a = await adminState(c.sys, u);
-    if (a === "admin") return fail(`${u} is an admin, and Screen Sharing is for standard users only. Make ${u} a Standard user in System Settings, Users & Groups.`);
-    if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin, so Screen Sharing counts as open. ${SCREEN_SHARING_FIX}`);
+    if (a === "admin") return fail(words.screenSharingAdmin(u));
+    if (a === "unknown") return fail(words.screenSharingAdminUnknown(u, SCREEN_SHARING_FIX));
   }
   // The admins' group, which macOS puts on the list, stays by the admin's choice, still only over Tailscale.
-  return ok(`only Screen Sharing, for ${allowedText(c.cfg)}${list.group === "admins" ? " and the admins (the Administrators group)" : ""}, over Tailscale`);
+  return ok(words.screenSharingOnly(allowedText(c.cfg), list.group === "admins" ? words.screenSharingAdminsToo : ""));
 }
 
-const allowedText = (cfg: CheckContext["cfg"]) => cfg.accounts.people.join(" and ") || "no user";
+const allowedText = (cfg: CheckContext["cfg"]) => cfg.accounts.people.join(" and ") || words.noUser;
 
 // taskbox never removes what it didn't add.
 export type ListView = { members: string[]; every?: boolean; group?: "admins" | "other" };
@@ -142,21 +143,21 @@ export function listFine(v: ListView, people: readonly string[]): boolean {
 }
 
 export function screenSharingFix(v: ListView, people: readonly string[]): string {
-  const groupName = v.group === "admins" ? "the admins, through the Administrators group on its list" : v.group ? "a group of users" : "";
-  const who = v.every ? "every user" : [...v.members, ...(groupName ? [groupName] : [])].join(" and ") || "nobody listed";
+  const groupName = v.group === "admins" ? words.listAdminsGroup : v.group ? words.listOtherGroup : "";
+  const who = v.every ? words.listEveryUser : [...v.members, ...(groupName ? [groupName] : [])].join(" and ") || words.listNobody;
   const extra = v.members.filter((n) => !people.includes(n));
   const missing = v.every ? [] : people.filter((p) => !v.members.includes(p));
   const steps: string[] = [];
-  if (missing.length || v.every) steps.push("As your admin user, type taskbox update: it puts accounts.people on the list");
-  const off = [...(v.group === "other" ? ["the group"] : []), ...extra];
-  if (off.length) steps.push(`In System Settings, General, Sharing, Screen Sharing, click the info button and remove ${off.join(" and ")}. taskbox leaves ${off.length === 1 ? "it, since it didn't add it" : "them, since it didn't add them"}`);
-  return `Screen Sharing is on for ${who}. ${steps.join(". ")}.`;
+  if (missing.length || v.every) steps.push(words.listUpdateStep);
+  const off = [...(v.group === "other" ? [words.listTheGroup] : []), ...extra];
+  if (off.length) steps.push(words.listRemoveStep(off.join(" and "), off.length === 1 ? words.listLeavesOne : words.listLeavesMany));
+  return words.screenSharingOnFor(who, steps.join(". "));
 }
 
 // A VNC password, or asking whoever is at the screen, lets any tailnet device in with no account.
 // macOS keeps both in com.apple.RemoteManagement and com.apple.VNCSettings.txt, readable without root.
 export async function screenSharingExtras(c: CheckContext): Promise<string | undefined> {
-  if (existsSync(c.paths.vncPassword)) return "anyone with the VNC password";
+  if (existsSync(c.paths.vncPassword)) return words.extrasVncPassword;
   // A file taskbox can't read counts as both on.
   if (!existsSync(c.paths.rmPlist)) return undefined;
   const r = await c.sys.run("/usr/bin/plutil", ["-extract", "VNCLegacyConnectionsEnabled", "raw", "-o", "-", "--", c.paths.rmPlist], { timeoutMs: 5_000 });
@@ -165,9 +166,9 @@ export async function screenSharingExtras(c: CheckContext): Promise<string | und
     x.code === 0 ? /^(true|1|yes)$/i.test(x.stdout.trim()) : /No value at that key path|Could not extract value/i.test(x.stderr) ? false : "unknown";
   const vnc = on(r);
   const ask = on(q);
-  if (vnc === "unknown" || ask === "unknown") return "settings taskbox can't read";
-  if (vnc) return "anyone with the VNC password";
-  if (ask) return "anyone who asks permission";
+  if (vnc === "unknown" || ask === "unknown") return words.extrasUnreadable;
+  if (vnc) return words.extrasVncPassword;
+  if (ask) return words.extrasAsksPermission;
   return undefined;
 }
 
@@ -182,24 +183,24 @@ export async function readScreenSharingList(c: CheckContext): Promise<ListView> 
   return { members, ...(group ? { group } : {}) };
 }
 
-export const FIREWALL_FIX = "As your admin user: System Settings, Network, Firewall, turn it on (and stealth mode in Options). If it won't stay on, a configuration profile manages it.";
-export const AIRPLAY_FIX = "As each logged-in user: System Settings, General, AirDrop & Handoff, turn off AirPlay Receiver.";
+export const FIREWALL_FIX = words.firewallFix;
+export const AIRPLAY_FIX = words.airplayFix;
 
 async function firewall(c: CheckContext): Promise<Omit<Check, "name">> {
   const fw = "/usr/libexec/ApplicationFirewall/socketfilterfw";
   const g = await c.sys.run(fw, ["--getglobalstate"]);
   const s = await c.sys.run(fw, ["--getstealthmode"]);
   const on = (t: string) => /(enabled|is on)/i.test(t) && !/(disabled|is off)/i.test(t);
-  if (g.code !== 0 || !on(g.stdout)) return fail(`the firewall is off. ${FIREWALL_FIX}`);
-  if (s.code !== 0 || !on(s.stdout)) return fail(`stealth mode is off. ${FIREWALL_FIX}`);
-  return ok("on, with stealth mode");
+  if (g.code !== 0 || !on(g.stdout)) return fail(words.firewallOff(FIREWALL_FIX));
+  if (s.code !== 0 || !on(s.stdout)) return fail(words.stealthOff(FIREWALL_FIX));
+  return ok(words.firewallOn);
 }
 
-export const FILEVAULT_FIX = "FileVault is off. At the box, as your admin user: System Settings, Privacy & Security, FileVault, Turn On, and keep the recovery key off the box. Then run this again.";
+export const FILEVAULT_FIX = words.fileVaultFix;
 async function fileVault(c: CheckContext): Promise<Omit<Check, "name">> {
   const r = await c.sys.run("/usr/bin/fdesetup", ["isactive"]);
-  if (r.stdout.trim() === "true") return ok("on");
-  return awayOf(c.cfg).restartPlan === "filevault-off" ? ok("off, by the restart plan in taskbox.json") : fail(FILEVAULT_FIX);
+  if (r.stdout.trim() === "true") return ok(words.fileVaultOn);
+  return awayOf(c.cfg).restartPlan === "filevault-off" ? ok(words.fileVaultOffByPlan) : fail(FILEVAULT_FIX);
 }
 
 function sha256File(path: string): string {
@@ -250,18 +251,18 @@ export function hashTree(dir: string): Record<string, string> {
 export function treeProblem(dir: string, files: Record<string, string>, rootUid = 0): string | undefined {
   const now = hashTree(dir);
   const bad = [...new Set([...Object.keys(files), ...Object.keys(now)])].filter((f) => files[f] !== now[f]);
-  if (bad.length) return `changed since install: ${bad.slice(0, 5).join(", ")}`;
+  if (bad.length) return words.changedSinceInstall(bad.slice(0, 5).join(", "));
   for (const f of ["", ...listDirs(dir), ...listFiles(dir), "installed.json"]) {
     const st = lstatSync(join(dir, f));
-    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return `${f || dir} is not root-owned and read-only`;
+    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return words.notRootOwned(f || dir);
   }
   return undefined;
 }
 
 async function filesMatch(c: CheckContext): Promise<Omit<Check, "name">> {
   const dir = linkTarget(c.paths.opt);
-  if (!dir && lstatSync(c.paths.opt).isDirectory()) return fail(`the update isn't finished. ${LINK_FIX}`);
-  if (!dir || lstatSync(c.paths.opt).uid !== 0) return fail(`${c.paths.opt} is not root's link to an install folder`);
+  if (!dir && lstatSync(c.paths.opt).isDirectory()) return fail(words.updateNotFinishedFix(LINK_FIX));
+  if (!dir || lstatSync(c.paths.opt).uid !== 0) return fail(words.optNotRootsLink(c.paths.opt));
   const inst = readJson<Installed>(join(dir, "installed.json"));
   const now = hashTree(dir);
   const want = Object.keys(inst.files).sort();
@@ -269,20 +270,20 @@ async function filesMatch(c: CheckContext): Promise<Omit<Check, "name">> {
   // Left to the loop's own check, which runs as the service before every VM. Closed to the service, it fails.
   const closed = c.uid === c.serviceUid ? [] : have.filter((f) => f.endsWith("/"));
   const bad = [...new Set([...want, ...have])].filter((f) => !closed.some((dir) => f.startsWith(dir)) && inst.files[f] !== now[f]);
-  if (bad.length) return fail(`changed since install: ${bad.slice(0, 5).join(", ")}`);
+  if (bad.length) return fail(words.changedSinceInstall(bad.slice(0, 5).join(", ")));
   for (const f of ["", ...listDirs(dir), ...listFiles(dir), "installed.json"]) {
     const st = lstatSync(join(dir, f));
-    if (st.uid !== 0 || (st.mode & 0o022) !== 0) return fail(`${f || dir} is not root-owned and read-only`);
+    if (st.uid !== 0 || (st.mode & 0o022) !== 0) return fail(words.notRootOwned(f || dir));
   }
-  return ok(`commit ${inst.commit.slice(0, 7)}`);
+  return ok(words.commitIs(inst.commit.slice(0, 7)));
 }
 
 async function appKey(c: CheckContext): Promise<Omit<Check, "name">> {
-  if (c.uid !== 0 && c.uid !== c.serviceUid) return { status: "SKIP", detail: `run as ${c.paths.service} to check` };
+  if (c.uid !== 0 && c.uid !== c.serviceUid) return { status: "SKIP", detail: words.runAsToCheck(c.paths.service) };
   const st = statSync(c.paths.key);
-  if (st.uid !== c.serviceUid) return fail(`the App key is not owned by ${c.paths.service}`);
-  if ((st.mode & 0o777) !== 0o600) return fail("the App key is not mode 600");
-  return ok(`mode 600, owned by ${c.paths.service}`);
+  if (st.uid !== c.serviceUid) return fail(words.appKeyNotOwned(c.paths.service));
+  if ((st.mode & 0o777) !== 0o600) return fail(words.appKeyNotMode600);
+  return ok(words.appKeyOk(c.paths.service));
 }
 
 // Each VM running may still write its whole floor, so minFreeDiskGB counts for this VM and each one running.
@@ -330,17 +331,17 @@ export async function publicAddresses(sys: Sys, names: readonly PublicAddressSou
   return { addresses: [...new Set(ok.map((g) => g.ip))], answered: ok.map((g) => g.n) };
 }
 
-export const PUBLIC_FIX = "The box can't read its public address, so it starts no VM. It tries again in a minute, and carries on by itself once the network is back.";
+export const PUBLIC_FIX = words.publicFix;
 
 async function publicAddress(c: CheckContext): Promise<Omit<Check, "name">> {
   const names = awayOf(c.cfg).publicAddress;
   const each = await Promise.all(names.map(async (n) => ({ n, ip: (await publicAddresses(c.sys, [n])).addresses[0] })));
   const got = each.filter((e) => e.ip);
-  if (!got.length) return fail(`${PUBLIC_FIX} (${names.join(" and ")} didn't answer)`);
+  if (!got.length) return fail(words.publicNoAnswer(PUBLIC_FIX, names.join(" and ")));
   const full = c.uid === 0 || (c.serviceUid !== undefined && c.uid === c.serviceUid);
-  const said = each.map((e) => (e.ip ? `${e.n} said ${full ? e.ip : "an address"}` : `${e.n} didn't answer`)).join("; ");
+  const said = each.map((e) => (e.ip ? words.publicSaid(e.n, full ? e.ip : words.anAddress) : words.publicDidntAnswer(e.n))).join("; ");
   const n = new Set(got.map((e) => e.ip)).size;
-  return ok(`${said}. ${n > 1 ? `Both addresses are` : "It is"} blocked for every VM`);
+  return ok(words.publicBlocked(said, n > 1 ? words.publicBoth : words.publicIt));
 }
 
 export async function freeGB(sys: Sys): Promise<number | undefined> {
@@ -356,17 +357,17 @@ export function busySlots(loopState: string): number {
   return Object.values(slots).filter((s) => !!s && typeof s === "object" && VM_SLOTS.has((s as { slot?: unknown }).slot as string)).length;
 }
 
-export const ROOM_FIX = "Make room on the box: every user's files count, other users' apps and caches too. taskbox prune removes old images and VMs while no download is part done.";
+export const ROOM_FIX = words.roomFix;
 
 async function freeDisk(c: CheckContext): Promise<Omit<Check, "name">> {
   const gb = await freeGB(c.sys);
-  if (gb === undefined) return fail("could not read free disk");
+  if (gb === undefined) return fail(words.freeDiskUnread);
   const slots = vmsAtMostOf(c.cfg);
   const running = c.vmsRunning ?? Math.min(busySlots(c.paths.loopState), slots - 1);
   const { needGB, imageGB } = diskNeed({ ...c, vmsRunning: running });
-  const room = running ? `${c.cfg.minFreeDiskGB} GB to work in for the next VM and for each of the ${running} running` : `${c.cfg.minFreeDiskGB} GB to work in`;
-  const why = imageGB ? `${room}, plus ${imageGB} GB for the image download` : room;
-  return gb >= needGB ? ok(`${gb} GB free, ${needGB} GB needed`) : fail(`${gb} GB free, ${needGB} GB needed (${why}). ${ROOM_FIX}`);
+  const room = running ? words.roomForRunning(c.cfg.minFreeDiskGB, running) : words.roomToWorkIn(c.cfg.minFreeDiskGB);
+  const why = imageGB ? words.roomPlusImage(room, imageGB) : room;
+  return gb >= needGB ? ok(words.freeDiskOk(gb, needGB)) : fail(words.freeDiskShort(gb, needGB, why, ROOM_FIX));
 }
 
 // A user who switched out keeps their loginwindow and their apps keep their memory, so they still count.
@@ -414,7 +415,7 @@ export async function serviceAway(sys: Sys, service: string): Promise<boolean> {
 
 // The update's proof needs the loop's beat, so with no session taskbox update refuses before its yes.
 export const updateAwayLine = (s: string) =>
-  `Nobody is logged in as ${s}, so nothing was installed. The update proves itself through the loop, which runs in ${s}'s login session. Without it the proof fails and the box goes back. Log in as ${s} at the box, then type taskbox update again. To keep the box free, type taskbox pause after you log in.\n${switchUserHow(s).join("\n")}`;
+  words.updateAway(s, switchUserHow(s).join("\n"));
 
 export async function otherLogins(sys: Sys, ...except: string[]): Promise<string[]> {
   return (await loginSessions(sys)).users.filter((u) => !except.includes(u));
@@ -439,53 +440,53 @@ export async function screenSharingOn(sys: Sys): Promise<boolean> {
 // Only the service and root see the names. Anyone else sees counts.
 export async function otherUsers(c: CheckContext): Promise<Omit<Check, "name">> {
   const list = await c.sys.run("/usr/bin/dscl", [".", "-list", "/Users", "UniqueID"]);
-  if (list.code !== 0) return fail("could not list the box's users");
+  if (list.code !== 0) return fail(words.usersUnlisted);
   const users = list.stdout.split("\n").map((l) => l.trim().split(/\s+/)).filter(([n, id]) => n && Number(id) >= 501 && n !== c.paths.service).map(([n]) => n!.replace(/[^a-z0-9._-]/gi, "").slice(0, 32));
   const adm = await c.sys.run("/usr/bin/dscl", [".", "-read", "/Groups/admin", "GroupMembership"]);
   const admins = new Set(adm.stdout.replace(/^GroupMembership:/, "").trim().split(/\s+/));
   const on = await otherLogins(c.sys, c.paths.service);
   if (c.uid !== 0 && c.uid !== c.serviceUid) {
-    const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`;
+    const n = (k: number, what: string) => words.countOf(k, what, k === 1 ? "" : "s");
     const a = users.filter((u) => admins.has(u)).length;
-    return ok(users.length ? `${n(users.length, "user")}: ${n(a, "admin")}, ${users.length - a} standard, ${on.filter((u) => users.includes(u)).length} logged in` : "none");
+    return ok(users.length ? words.usersSummary(n(users.length, words.wordUser), n(a, words.wordAdmin), users.length - a, on.filter((u) => users.includes(u)).length) : words.none);
   }
-  return ok(users.map((u) => `${u} (${admins.has(u) ? "admin" : "standard"} user${on.includes(u) ? ", logged in" : ""})`).join("; ") || "none");
+  return ok(users.map((u) => words.userDetail(u, admins.has(u) ? words.kindAdmin : words.kindStandard, on.includes(u) ? words.userLoggedIn : "")).join("; ") || words.none);
 }
 
-export const unlockFix = (s: string) => `At the box, as your admin user, type taskbox unlock. After the next restart the FileVault screen shows ${s}: type ${s}'s password there, once.`;
+export const unlockFix = (s: string) => words.unlockFix(s);
 
 export async function serviceUnlocksDisk(c: CheckContext): Promise<Omit<Check, "name">> {
   const fv = await c.sys.run("/usr/bin/fdesetup", ["isactive"]);
-  if (fv.stdout.trim() !== "true") return { status: "SKIP", detail: "FileVault is off, so a restart asks for no password; the FileVault line above is the one to fix" };
+  if (fv.stdout.trim() !== "true") return { status: "SKIP", detail: words.unlockFileVaultOff };
   const s = c.paths.service;
   const UNLOCK_FIX = unlockFix(s);
   const id = await c.sys.run("/usr/bin/dscl", [".", "-read", `/Users/${s}`, "GeneratedUID"]);
   const uuid = /GeneratedUID:\s*([0-9A-F-]{36})/i.exec(id.stdout)?.[1]?.toUpperCase();
-  if (!uuid) return fail(`could not read ${s}'s ID. ${UNLOCK_FIX}`);
+  if (!uuid) return fail(words.unlockIdUnread(s, UNLOCK_FIX));
   const users = await c.sys.run("/usr/sbin/diskutil", ["apfs", "listCryptoUsers", "/"]);
-  if (users.code !== 0) return fail(`${UNLOCK_UNKNOWN}. ${UNLOCK_FIX}`);
+  if (users.code !== 0) return fail(words.unlockUnknown(UNLOCK_UNKNOWN, UNLOCK_FIX));
   return users.stdout.toUpperCase().includes(uuid)
-    ? ok(`after a restart, type ${s}'s password once at the FileVault screen`)
-    : fail(`${s} can't unlock the disk, so a restart needs your password, then ${s}'s. ${UNLOCK_FIX}`);
+    ? ok(words.unlockOk(s))
+    : fail(words.unlockNot(s, UNLOCK_FIX));
 }
 
 // Never failed for VMs: the sharing row fails them while Screen Sharing is on without the guard.
 export async function guardRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const g = readGuard(c.paths, c.sys.now(), c.rootUid ?? 0);
-  if (!g) return fail(`the guard isn't running, so Screen Sharing must stay off. Nothing to do if an install or update ran in the last few minutes: the guard starts within a minute. ${BUG_IF_STAYS}`);
-  if (!g.ok || g.tun !== tunOf(c.cfg)) return fail(`${g.ok ? `the guard is set for ${g.tun}` : g.detail}, so Screen Sharing must stay off. Nothing to do: the guard tries again each minute. ${BUG_IF_STAYS}`);
+  if (!g) return fail(words.guardRowNotRunning(BUG_IF_STAYS));
+  if (!g.ok || g.tun !== tunOf(c.cfg)) return fail(words.guardRowNotWorking(g.ok ? words.guardSetFor(g.tun) : g.detail, BUG_IF_STAYS));
   const gone = g.missingAt !== undefined && c.sys.now() - g.missingAt < 24 * 3600_000;
   const start = readStateJson<{ vmStartGuard?: { rulesWentMissing?: boolean } }>(c.paths.loopState)?.vmStartGuard;
   if (!gone) return ok(g.detail);
-  return ok(`${g.detail}. The rules went missing at ${new Date(g.missingAt!).toISOString().slice(11, 16)} UTC${start?.rulesWentMissing ? ", while a VM started," : ""} and were put back`);
+  return ok(words.guardRulesWentMissing(g.detail, new Date(g.missingAt!).toISOString().slice(11, 16), start?.rulesWentMissing ? words.whileAVmStarted : ""));
 }
 
 export async function boxSettingsRow(c: CheckContext): Promise<Omit<Check, "name">> {
-  const passed = c.cfg.boxIgnored?.length ? `passed over, since box.json may hold only its own keys: ${c.cfg.boxIgnored.join(", ")}` : undefined;
-  if (c.cfg.boxProblem) return fail(`${c.paths.boxSettings} is set aside, and the release's settings are used: ${c.cfg.boxProblem}. ${BOX_FIX}${passed ? ` P${passed.slice(1)}.` : ""}`);
+  const passed = c.cfg.boxIgnored?.length ? words.boxPassedOver(c.cfg.boxIgnored.join(", ")) : undefined;
+  if (c.cfg.boxProblem) return fail(words.boxSetAside(c.paths.boxSettings, c.cfg.boxProblem, BOX_FIX, passed ? ` ${passed[0]!.toUpperCase()}${passed.slice(1)}.` : ""));
   if (passed) return { status: "WARN", detail: passed };
   const keys = c.cfg.boxKeys ?? [];
-  return ok(keys.length ? `${c.paths.boxSettings} sets ${keys.join(", ")}` : "none: every setting is the release's");
+  return ok(keys.length ? words.boxSets(c.paths.boxSettings, keys.join(", ")) : words.boxSetsNone);
 }
 
 export function asSentences(lines: readonly string[]): string {
@@ -499,11 +500,11 @@ export function runnerProblems(runners: readonly GroupRunner[], prefix: string, 
   const out: string[] = [];
   for (const r of runners) {
     if (!r.name.startsWith(`${prefix}-`)) {
-      out.push(`the runner ${shown(r.name)} in the box's runner group wasn't made by this box`);
+      out.push(words.runnerNotMade(shown(r.name)));
       continue;
     }
     const other = r.labels.filter((l) => !allowed.has(l.toLowerCase()));
-    if (other.length) out.push(`the runner ${shown(r.name)} has the label ${other.map(shown).join(", ")}, which this box's settings don't name`);
+    if (other.length) out.push(words.runnerLabel(shown(r.name), other.map(shown).join(", ")));
   }
   return out;
 }
@@ -511,12 +512,12 @@ export function runnerProblems(runners: readonly GroupRunner[], prefix: string, 
 export async function runnerGroupRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const v3 = await import("./rows/connect.ts");
   if (v3.keeperHere(c)) return v3.runnerGroupRow(c);
-  if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: `run as ${c.paths.service} to check` };
+  if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: words.runAsToCheck(c.paths.service) };
   let pem: string;
   try {
     pem = readFileSync(c.paths.key, "utf8");
   } catch {
-    return { status: "SKIP", detail: "the box's App key isn't readable here" };
+    return { status: "SKIP", detail: words.appKeyUnreadable };
   }
   const log = new Log();
   log.secret(pem);
@@ -526,94 +527,94 @@ export async function runnerGroupRow(c: CheckContext): Promise<Omit<Check, "name
     const token = await gh.token("runners");
     problems = runnerProblems(await gh.groupRunners(token, await gh.runnerGroupId(token)), c.cfg.runnerNamePrefix, boxLabels(c.cfg));
   } catch (e) {
-    return fail(`GitHub couldn't be asked about the runner group (${String((e as Error).message).replace(/[^\x20-\x7e]/g, "").slice(0, 80)})`);
+    return fail(words.runnerGroupUnasked(String((e as Error).message).replace(/[^\x20-\x7e]/g, "").slice(0, 80)));
   }
   if (problems.length) return fail(asSentences(problems));
-  return ok("only this box's runners, with its labels");
+  return ok(words.runnerGroupOk);
 }
 
 export async function sourceAppRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const v3 = await import("./rows/connect.ts");
   if (v3.keeperHere(c)) return v3.sourceAppRow(c);
   const src = sourceOf(c.cfg);
-  if (src.type !== "github-actions") return { status: "SKIP", detail: "no job source App" };
-  if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: `run as ${c.paths.service} to check` };
+  if (src.type !== "github-actions") return { status: "SKIP", detail: words.noSourceApp };
+  if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: words.runAsToCheck(c.paths.service) };
   const pem = readActionsKey(c.paths.actionsKeyDir, sourceKeyPath(c.paths, src.appId), c.serviceUid, c.rootUid ?? 0);
-  if (!pem) return { status: "SKIP", detail: "its key isn't on the box: the Job source App key row says so" };
-  const proof = await proveActionsKey({ sys: c.sys, log: new Log() }, c.cfg, pem, src.appId).catch((e: unknown) => ({ why: `GitHub couldn't be asked (${String((e as Error).message).slice(0, 60)})`, grew: false }));
-  if (!proof) return ok(`${src.app ?? `App ${src.appId}`} reads ${src.repos[0]}, with Actions read and nothing else`);
-  return fail(proof.grew ? `${proof.why}. Its key isn't used. Fix the App's rights on GitHub, or as your admin user type taskbox connect github to replace it` : `${proof.why}, so the box follows the jobs its VMs take. As your admin user, type taskbox connect github`);
+  if (!pem) return { status: "SKIP", detail: words.sourceKeyMissing };
+  const proof = await proveActionsKey({ sys: c.sys, log: new Log() }, c.cfg, pem, src.appId).catch((e: unknown) => ({ why: words.githubUnasked(String((e as Error).message).slice(0, 60)), grew: false }));
+  if (!proof) return ok(words.sourceAppOk(src.app ?? words.appNamed(src.appId), src.repos[0]!));
+  return fail(proof.grew ? words.sourceAppGrew(proof.why) : words.sourceAppFailed(proof.why));
 }
 
 export async function serviceRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const u = c.paths.service;
   const id = await c.sys.run("/usr/bin/id", ["-u", u]);
-  if (id.code !== 0) return fail(`${u}, the service account taskbox.json names, isn't on this Mac, so no job runs. As your admin user, type taskbox update.`);
+  if (id.code !== 0) return fail(words.serviceMissing(u));
   const a = await adminState(c.sys, u);
-  if (a === "admin") return fail(`${u} is an admin, and the service account must be a standard user. Make ${u} a Standard user in System Settings, Users & Groups.`);
-  if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin. ${BUG}`);
-  return ok(`${u}, a standard user, runs the loop`);
+  if (a === "admin") return fail(words.serviceIsAdmin(u));
+  if (a === "unknown") return fail(words.adminUnknown(u, BUG));
+  return ok(words.serviceOk(u));
 }
 
 // taskbox never makes or changes them, so each fix is the admin's or a PR's.
 export async function peopleRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const people = c.cfg.accounts.people;
-  if (!people.length) return ok("taskbox.json names nobody, so Screen Sharing and Tailscale SSH are for nobody");
+  if (!people.length) return ok(words.peopleNone);
   for (const p of people) {
-    if ((await uidOf(c.sys, p)) === undefined) return fail(`${p} is named in accounts.people but isn't an account on this Mac. Make it in System Settings, Users & Groups, as a Standard user, or an agent takes it out of taskbox.json in a PR.`);
+    if ((await uidOf(c.sys, p)) === undefined) return fail(words.personMissing(p));
     const real = await recordName(c.sys, p);
-    if (real !== undefined && real !== p) return fail(`accounts.people names ${p}, but the account is spelled ${real}. An agent changes it to ${real} in taskbox.json in a PR.`);
+    if (real !== undefined && real !== p) return fail(words.personSpelled(p, real));
     const a = await adminState(c.sys, p);
-    if (a === "admin") return fail(`${p} is an admin, and a person's account must be a standard user. Make ${p} a Standard user in System Settings, Users & Groups.`);
-    if (a === "unknown") return fail(`taskbox can't tell whether ${p} is an admin. ${BUG}`);
+    if (a === "admin") return fail(words.personIsAdmin(p));
+    if (a === "unknown") return fail(words.adminUnknown(p, BUG));
   }
-  return ok(`${people.join(" and ")}, each a standard user`);
+  return ok(words.peopleOk(people.join(" and ")));
 }
 
 // A standard user with taskbox's shell and a read-only home, so a session can read the box and change nothing else.
 export async function agentRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const u = c.paths.agent;
-  if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: "taskbox.json names no agent account, so agents and controllers can't reach the box" };
+  if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: words.agentNotNamed };
   const id = await c.sys.run("/usr/bin/id", ["-u", u]);
   if (id.code !== 0) {
-    if (existsSync(c.paths.accountsRecord)) return fail(`${u} isn't on this Mac, so agents and controllers can't reach the box. As your admin user, type taskbox update, and it makes ${u}.`);
-    return { status: "SKIP", detail: `${u} isn't made yet; the install makes it. Tailscale SSH logs in as ${u} to read the box` };
+    if (existsSync(c.paths.accountsRecord)) return fail(words.agentMissing(u));
+    return { status: "SKIP", detail: words.agentNotMadeYet(u) };
   }
   const a = await adminState(c.sys, u);
-  if (a === "admin") return fail(`${u} is an admin. Make ${u} a Standard user in System Settings, Users & Groups.`);
-  if (a === "unknown") return fail(`taskbox can't tell whether ${u} is an admin. ${BUG}`);
+  if (a === "admin") return fail(words.agentIsAdmin(u));
+  if (a === "unknown") return fail(words.adminUnknown(u, BUG));
   const read = (key: string) => userKey(c.sys, u, key);
   // No way in but Tailscale SSH: off the login window, no password, and off the disk's unlock list.
   // ShadowHashData reads as there only to root, so another user's check reads AuthenticationAuthority alone.
-  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return fail(`${u} shows on the login window. As your admin user, type taskbox update.`);
-  if (typeof (await read("AuthenticationAuthority")) === "string" || (c.uid === 0 && (await read("ShadowHashData")) !== undefined)) return fail(`${u} has a password. As your admin user, type taskbox update.`);
+  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return fail(words.agentShowsOnLogin(u));
+  if (typeof (await read("AuthenticationAuthority")) === "string" || (c.uid === 0 && (await read("ShadowHashData")) !== undefined)) return fail(words.agentHasPassword(u));
   const unlock = await canUnlock(c.sys, u);
-  if (unlock === "unknown") return fail(`${UNLOCK_UNKNOWN}, so taskbox can't tell whether ${u} can unlock the disk. ${BUG}`);
-  if (unlock === "yes") return fail(`${u} can unlock the disk, so its password works at the FileVault screen. As your admin user, type taskbox update.`);
+  if (unlock === "unknown") return fail(words.agentUnlockUnknown(UNLOCK_UNKNOWN, u, BUG));
+  if (unlock === "yes") return fail(words.agentCanUnlock(u));
   const shell = await read("UserShell");
-  if (shell !== REMOTE_SHELL) return fail(`${u}'s login shell isn't taskbox's, so a Tailscale SSH login gets a full shell. As your admin user, type taskbox update.`);
+  if (shell !== REMOTE_SHELL) return fail(words.agentShell(u));
   const home = await read("NFSHomeDirectory");
-  if (home !== c.paths.agentHome) return fail(`${u}'s home isn't taskbox's empty folder ${c.paths.agentHome}. As your admin user, type taskbox update.`);
+  if (home !== c.paths.agentHome) return fail(words.agentHome(u, c.paths.agentHome));
   const why = homeProblem(home, c.rootUid ?? 0);
-  if (why) return fail(`${why}, so whoever logs in as ${u} could change what runs there. As your admin user, type taskbox update.`);
-  return ok(`${u}, a hidden standard user with no password, taskbox's shell and a read-only home. Controllers pair with the name ${u}`);
+  if (why) return fail(words.agentHomeProblem(why, u));
+  return ok(words.agentOk(u));
 }
 
 // Trusted only when it is the key the box pinned at its own screen.
 export async function approverRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const key = c.cfg.approverKey; // not trust: shown, and compared through trustedKey below
-  if (key === undefined) return { status: "SKIP", detail: "taskbox.json names no approver key, so workspaces are off" };
+  if (key === undefined) return { status: "SKIP", detail: words.approverNotNamed };
   const pin = readPin(c.paths.approverPin, c.rootUid ?? 0);
-  if (trustedKey(key, pin) !== undefined) return ok(`${fingerprint(key)}, pinned at the box`);
-  const at = "At the box, as your admin user, type taskbox update, and check the fingerprint it shows";
-  if (pin.state === "none") return fail(`taskbox.json names the approver key ${fingerprint(key)}, and the box hasn't pinned it yet, so workspaces stay off. ${at}.`);
-  if (pin.state === "cleared") return fail(`the approver key was cleared at the box, so workspaces stay off. ${at}.`);
-  if (pin.state === "bad") return fail(`the box's pinned approver key isn't root's plain file, so workspaces stay off. At the box, as your admin user, type taskbox key reset approver, then taskbox update.`);
-  return fail(`taskbox.json names the approver key ${fingerprint(key)}, but the box trusts ${fingerprint(pin.key)}, so workspaces stay off. ${at}.`);
+  if (trustedKey(key, pin) !== undefined) return ok(words.approverOk(fingerprint(key)));
+  const at = words.approverAt;
+  if (pin.state === "none") return fail(words.approverNotPinned(fingerprint(key), at));
+  if (pin.state === "cleared") return fail(words.approverCleared(at));
+  if (pin.state === "bad") return fail(words.approverBad);
+  return fail(words.approverOther(fingerprint(key), fingerprint(pin.key), at));
 }
 
 export async function poolRow(c: CheckContext): Promise<Omit<Check, "name">> {
-  if (c.cfg.approverKey === undefined /* not trust: whether to look at all */) return { status: "SKIP", detail: "taskbox.json names no approver key, so there is no workspace account" };
+  if (c.cfg.approverKey === undefined /* not trust: whether to look at all */) return { status: "SKIP", detail: words.poolNoApprover };
   const names = poolNames(c.cfg.accounts);
   const rec = readPoolRecord(c.paths.poolRecord, c.rootUid ?? 0);
   const ws = readStateFile(c.paths.workspaces, c.rootUid ?? 0);
@@ -622,26 +623,26 @@ export async function poolRow(c: CheckContext): Promise<Omit<Check, "name">> {
     const why = await poolProblem(c.sys, rec, c.paths, name, name, GATE_SHELL, c.uid === 0, c.rootUid ?? 0, undefined, screens.has(name));
     if (why) return fail(why);
   }
-  return ok(`${names.join(", ")}: ${names.length === 1 ? "a hidden standard user" : "hidden standard users"} with no password, each in its own group alone, its home at mode 700, the gate as its shell, and denied cron and at`);
+  return ok(words.poolOk(names.join(", "), names.length === 1 ? words.poolOneUser : words.poolManyUsers));
 }
 
 // Root's state, fresh, with the pf anchor reading back as loaded; the spool the agent account's at mode 700.
 export async function fenceRow(c: CheckContext): Promise<Omit<Check, "name">> {
-  if (c.cfg.approverKey === undefined /* not trust: whether to look at all */) return { status: "SKIP", detail: "taskbox.json names no approver key, so workspaces are off" };
+  if (c.cfg.approverKey === undefined /* not trust: whether to look at all */) return { status: "SKIP", detail: words.approverNotNamed };
   const root = c.rootUid ?? 0;
   const r = readStateFile(c.paths.workspaces, root);
-  if (r.kind === "missing") return fail("the guard hasn't written the workspaces state yet, so no workspace opens. If it stays so, as your admin user, type taskbox update.");
-  if (r.kind !== "ok") return fail(failMode(r).check ?? "the workspaces state can't be read");
-  if (!fresh(r.state, c.sys.now())) return fail("the guard hasn't made a pass for 3 minutes, so the workspaces state is stale and no workspace opens. Restart the Mac if it stays so.");
+  if (r.kind === "missing") return fail(words.fenceNoState);
+  if (r.kind !== "ok") return fail(failMode(r).check ?? words.fenceUnreadable);
+  if (!fresh(r.state, c.sys.now())) return fail(words.fenceStale);
   const moved = movedStates(c.paths.workspaces);
-  if (moved.length) return fail(`the guard couldn't read the workspaces state and moved it to ${moved.join(", ")}, so every workspace was closed. As your admin user, read it, then delete it`);
-  if (!r.state.fence) return fail("the guard hasn't checked the workspaces fence yet");
-  if (!r.state.fence.ok) return fail(`${r.state.fence.why}, so no workspace opens`);
+  if (moved.length) return fail(words.fenceMoved(moved.join(", ")));
+  if (!r.state.fence) return fail(words.fenceNotChecked);
+  if (!r.state.fence.ok) return fail(words.fenceNotOk(r.state.fence.why));
   const agent = c.cfg.accounts.agent;
   const uid = agent !== undefined ? readRecord(c.paths.accountsRecord).made[agent]?.uid : undefined;
-  const spool = uid === undefined ? "the agent account isn't taskbox's" : spoolProblem(rootStateOf(c.paths).agentSpool, uid, root);
-  if (spool) return fail(`${spool}, so agents can't ask for a workspace. As your admin user, type taskbox update.`);
-  return ok(`${r.state.fence.why}. The spool is the agent account's at mode 700, and the state is root's and fresh`);
+  const spool = uid === undefined ? words.fenceAgentNotOurs : spoolProblem(rootStateOf(c.paths).agentSpool, uid, root);
+  if (spool) return fail(words.fenceSpool(spool));
+  return ok(words.fenceOk(r.state.fence.why));
 }
 
 export function movedStates(state: string): string[] {
@@ -660,21 +661,21 @@ export function movedStates(state: string): string[] {
 export function homeProblem(home: string, rootUid: number): string | undefined {
   let n = 0;
   const walk = (p: string): string | undefined => {
-    if (++n > 5000) return `${home} holds too many files to check`;
+    if (++n > 5000) return words.homeTooMany(home);
     let st;
     try {
       st = lstatSync(p);
     } catch {
-      return p === home ? `${home} isn't there` : undefined;
+      return p === home ? words.homeMissing(home) : undefined;
     }
-    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return `${p} isn't root's alone`;
+    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return words.homeNotRootsAlone(p);
     if (!st.isDirectory()) return undefined;
     let names: string[];
     try {
       names = readdirSync(p);
     } catch {
       // A folder of root's that only root may open: nobody else reaches what's inside, so it holds.
-      return (st.mode & 0o011) === 0 ? undefined : `${p} can't be read to check it`;
+      return (st.mode & 0o011) === 0 ? undefined : words.homeUnreadable(p);
     }
     for (const f of names) {
       const w = walk(join(p, f));
@@ -691,10 +692,10 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
   const { lockPath, readLock } = await import("./tssocket.ts");
   const { rootStateOf } = await import("./core/paths.ts");
   const lock = readLock(lockPath(rootStateOf(c.paths).dir), c.rootUid ?? 0, c.sys.now());
-  if (lock) return { status: "WARN", detail: `a key rotate tailscale (${lock.op}) holds tailscaled's socket, so only root reaches it until it ends. taskbox op show ${lock.op} follows it.` };
+  if (lock) return { status: "WARN", detail: words.tsRotating(lock.op) };
   const sock = await socketDirProblem(c.sys, c.paths, c.rootUid ?? 0);
-  if (sock) return fail(`${sock}, so other accounts on the box may reach tailscaled. If it stays so after a minute, as your admin user, type taskbox update.`);
-  if (c.uid !== 0 && (c.serviceUid === undefined || c.uid !== c.serviceUid)) return { status: "SKIP", detail: "only the service account can see Tailscale's status" };
+  if (sock) return fail(words.tsSocket(sock));
+  if (c.uid !== 0 && (c.serviceUid === undefined || c.uid !== c.serviceUid)) return { status: "SKIP", detail: words.tsStatusOnlyService };
   const ts = (args: string[]) => c.sys.run(c.paths.tailscale, [`--socket=${c.paths.tailscaleSocket}`, ...args], { timeoutMs: OUTSIDE_CALL_MS }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   const st = await ts(["status", "--json"]);
   let state = "";
@@ -704,24 +705,24 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
     state = j.BackendState ?? "";
     tags = j.Self?.Tags;
   } catch {}
-  if (state !== "Running") return fail(`tailscaled isn't signed in (${state || "no answer"}). As your admin user, type taskbox update, and open the link it prints.`);
+  if (state !== "Running") return fail(words.tsNotSignedIn(state || words.tsNoAnswer));
   const tag = tagOf(c.cfg);
-  if (!Array.isArray(tags) || !tags.includes(tag)) return fail(`the box isn't tagged ${tag} on the tailnet, so the tailnet's rules for your own devices reach it. In the Tailscale admin console, open the box under Machines, choose Edit ACL tags and add ${tag}. If ${tag} isn't offered, add it to tagOwners in the tailnet policy file first.`);
+  if (!Array.isArray(tags) || !tags.includes(tag)) return fail(words.tsNotTagged(tag));
   const prefs = await ts(["debug", "prefs"]);
   let p: { RunSSH?: boolean; CorpDNS?: boolean; RouteAll?: boolean; ExitNodeID?: string; ExitNodeIP?: string; AdvertiseRoutes?: unknown[] | null; AdvertiseServices?: unknown[] | null; RunWebClient?: boolean; AppConnector?: { Advertise?: boolean } } = {};
   try {
     p = JSON.parse(prefs.stdout);
   } catch {}
-  if (p.RunSSH !== true) return fail("Tailscale SSH is off. As your admin user, type taskbox update.");
-  if (p.CorpDNS !== false) return fail("the box takes Tailscale's DNS, which every VM would ask. As your admin user, type taskbox update.");
+  if (p.RunSSH !== true) return fail(words.tsSshOff);
+  if (p.CorpDNS !== false) return fail(words.tsTakesDns);
   // Serve could reach 127.0.0.1:5900, which pf passes.
-  const extra = [
-    p.RouteAll !== false && "it takes other devices' routes",
-    (p.ExitNodeID || p.ExitNodeIP) && "it uses an exit node",
-    (p.AdvertiseRoutes?.length || p.AdvertiseServices?.length) && "it offers routes or services",
-    p.RunWebClient !== false && "its web client is on",
-    p.AppConnector?.Advertise === true && "it's an app connector",
-  ].filter(Boolean);
+  const extra = ([
+    p.RouteAll !== false && words.tsTakesRoutes,
+    (p.ExitNodeID || p.ExitNodeIP) && words.tsExitNode,
+    (p.AdvertiseRoutes?.length || p.AdvertiseServices?.length) && words.tsOffersRoutes,
+    p.RunWebClient !== false && words.tsWebClient,
+    p.AppConnector?.Advertise === true && words.tsAppConnector,
+  ] as (string | number | boolean | undefined)[]).filter(Boolean) as string[];
   const serve = await ts(["serve", "status", "--json"]);
   // With no serve config, Tailscale 1.104.5 prints null (cli/serve_legacy.go).
   let served: Record<string, unknown> | null | undefined;
@@ -729,23 +730,23 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
     served = JSON.parse(serve.stdout) as Record<string, unknown> | null;
   } catch {}
   if (served === null && serve.code === 0) served = {};
-  if (serve.code !== 0 || !served || typeof served !== "object") extra.push("what it serves couldn't be read");
-  else if (["TCP", "Web", "Services", "AllowFunnel", "Foreground"].some((k) => served![k] && Object.keys(served![k] as object).length)) extra.push("Tailscale Serve or Funnel is on");
+  if (serve.code !== 0 || !served || typeof served !== "object") extra.push(words.tsServesUnread);
+  else if (["TCP", "Web", "Services", "AllowFunnel", "Foreground"].some((k) => served![k] && Object.keys(served![k] as object).length)) extra.push(words.tsServeOn);
   if (extra.length) {
-    const serveFix = extra.some((e) => typeof e === "string" && /Serve|serves/.test(e)) ? ` An update leaves Serve and Funnel as they are: turn them off as root with ${c.paths.tailscale} --socket=${c.paths.tailscaleSocket} serve reset.` : "";
-    return fail(`on the tailnet, ${extra.join(", ")}. As your admin user, type taskbox update, which turns these off.${serveFix}`);
+    const serveFix = extra.some((e) => typeof e === "string" && /Serve|serves/.test(e)) ? words.tsServeFix(c.paths.tailscale, c.paths.tailscaleSocket) : "";
+    return fail(words.tsOnTailnet(extra.join(", "), serveFix));
   }
   const { readTailnetPin, tailnetPinPath } = await import("./tsrotate.ts");
-  if (!readTailnetPin(tailnetPinPath(rootStateOf(c.paths).dir), c.rootUid ?? 0)) return fail("the box's tailnet isn't pinned, so a sign-in to another tailnet couldn't be told apart. As your admin user, type taskbox update.");
-  const loose = "so Tailscale SSH may allow file copying or forwards";
+  if (!readTailnetPin(tailnetPinPath(rootStateOf(c.paths).dir), c.rootUid ?? 0)) return fail(words.tsNotPinned);
+  const loose = words.tsLoose;
   const label = TAILSCALED_LABEL;
-  if (!sameText(c.paths.tailscaledPlist, join(c.paths.app, "launchd", `${label}.plist`))) return fail(`tailscaled's LaunchDaemon isn't taskbox's, ${loose}. As your admin user, type taskbox update.`);
-  if (lstatExists(c.paths.tailscaledEnvFile)) return fail(`${c.paths.tailscaledEnvFile} is there, and tailscaled takes its switches from it, ${loose}. taskbox never makes this file. Delete it as your admin user, then type taskbox update.`);
+  if (!sameText(c.paths.tailscaledPlist, join(c.paths.app, "launchd", `${label}.plist`))) return fail(words.tsPlistNotOurs(loose));
+  if (lstatExists(c.paths.tailscaledEnvFile)) return fail(words.tsEnvFile(c.paths.tailscaledEnvFile, loose));
   const job = await c.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: OUTSIDE_CALL_MS }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   const env = tailscaledEnv(job.stdout);
-  if (job.code !== 0 || !env) return fail("launchd isn't running taskbox's tailscaled. As your admin user, type taskbox update.");
+  if (job.code !== 0 || !env) return fail(words.tsNotRunning);
   const want: Record<string, string> = { TS_SSH_DISABLE_FORWARDING: "true", TS_SSH_DISABLE_SFTP: "true", SHELL: REMOTE_SHELL };
-  if (Object.entries(want).some(([k, v]) => env[k] !== v) || Object.keys(env).some((k) => k.startsWith("TS_DEBUG"))) return fail(`launchd runs tailscaled with other settings than taskbox's, ${loose}. As your admin user, type taskbox update.`);
+  if (Object.entries(want).some(([k, v]) => env[k] !== v) || Object.keys(env).some((k) => k.startsWith("TS_DEBUG"))) return fail(words.tsOtherSettings(loose));
   const logMode = (() => {
     try {
       const st = lstatSync(c.paths.tailscaledLog);
@@ -754,12 +755,12 @@ export async function tailscaleRow(c: CheckContext): Promise<Omit<Check, "name">
       return undefined;
     }
   })();
-  if (logMode === undefined) return fail(`tailscaled's log isn't kept, so the guard can't keep its sign-in links blanked. As your admin user, type taskbox update.`);
-  if ((logMode & 0o007) !== 0) return fail(`every user can read tailscaled's log, which names the tailnet user of each login. Nothing to do: within a minute the guard moves it aside for root only, makes a new one and restarts tailscaled, which drops sessions over Tailscale for a few seconds. ${BUG_IF_STAYS}`);
+  if (logMode === undefined) return fail(words.tsLogMissing);
+  if ((logMode & 0o007) !== 0) return fail(words.tsLogReadable(BUG_IF_STAYS));
   // A move in the last day is said, since it means the log was open to every user for a while.
   const moved = logMovedAt(c.paths);
-  const movedNote = moved && c.sys.now() - moved < 86_400_000 ? `. The guard moved aside a log every user could read at ${hhmm(moved)}, and restarted tailscaled` : "";
-  return ok(`signed in as ${tag}, with Tailscale SSH${movedNote}`);
+  const movedNote = moved && c.sys.now() - moved < 86_400_000 ? words.tsLogMoved(hhmm(moved)) : "";
+  return ok(words.tsOk(tag, movedNote));
 }
 
 // The environment block of launchctl print: lines of "KEY => value", one tab deeper than the block.
@@ -792,84 +793,84 @@ function sameText(a: string, b: string): boolean {
 }
 
 async function installIdRow(c: CheckContext): Promise<Omit<Check, "name">> {
-  return readInstallId(c.paths.installId, c.rootUid ?? 0) ? ok("there, root's and read-only") : fail("there is no install ID, so a controller can't pair with the box. As your admin user, type taskbox update.");
+  return readInstallId(c.paths.installId, c.rootUid ?? 0) ? ok(words.installIdOk) : fail(words.installIdMissing);
 }
 
 // The service is left logged in at the console holding the App key, the job source key and Tart, so its screen must lock.
 // sysadminctl reads the caller's own setting with no password, so only the service's own check can read it.
-const screenLockStep = (s: string) => `At the box, as ${s}: System Settings, Lock Screen, "Require password after screen saver begins or display is turned off": Immediately.`;
-export const screenLockFix = (s: string) => `${s}'s screen doesn't lock. ${screenLockStep(s)}`;
+const screenLockStep = (s: string) => words.screenLockStep(s);
+export const screenLockFix = (s: string) => words.screenLockFix(s, screenLockStep(s));
 export async function screenLockRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const n = c.paths.service;
-  if (c.serviceUid === undefined || c.uid !== c.serviceUid) return { status: "SKIP", detail: `run as ${n} to check` };
+  if (c.serviceUid === undefined || c.uid !== c.serviceUid) return { status: "SKIP", detail: words.runAsToCheck(n) };
   const r = await c.sys.run("/usr/sbin/sysadminctl", ["-screenLock", "status"], { timeoutMs: 10_000 });
   const said = r.stdout + r.stderr;
-  if (/delay is immediate/i.test(said)) return ok(`${n}'s screen locks as soon as the display sleeps`);
+  if (/delay is immediate/i.test(said)) return ok(words.screenLockImmediate(n));
   const s = Number(/delay is (\d+) seconds?/i.exec(said)?.[1]);
-  if (s <= 300) return ok(`${n}'s screen locks ${s} s after the display sleeps`);
-  return fail(s > 300 ? `${n}'s screen locks only ${s} s after the display sleeps. ${screenLockStep(n)}` : screenLockFix(n));
+  if (s <= 300) return ok(words.screenLockAfter(n, s));
+  return fail(s > 300 ? words.screenLockTooLate(n, s, screenLockStep(n)) : screenLockFix(n));
 }
 
 async function rollbackRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const state = rollbackWatchState(c.paths);
-  if (state.kind === "gone") return ok("none waiting");
-  if (state.kind === "unreadable") return fail(`the rollback watcher's file can't be read, so it keeps watching and moves nothing. If the box should go back, type taskbox rollback as your admin user. ${BUG_ROW}`);
+  if (state.kind === "gone") return ok(words.rollbackNone);
+  if (state.kind === "unreadable") return fail(words.rollbackUnreadable(BUG_ROW));
   const { w } = state;
   const tag = w.tag.replace(/[^\x20-\x7e]/g, "").slice(0, 24);
-  if (w.blocked) return fail(`${tag} can't be checked by the rollback watcher: ${w.blocked.replace(/[^\x20-\x7e]/g, "").slice(0, 120)}. If no update or undo is running, restart the box`);
-  if (w.failures) return fail(`${tag} wasn't proved, and going back to the install before failed ${w.failures} time${w.failures === 1 ? "" : "s"}: ${(w.lastError ?? "").replace(/[^\x20-\x7e]/g, "").slice(0, 200)}. It tries again by itself. To go back now, type taskbox rollback as your admin user`);
-  return ok(`watching ${tag}: back to the install before unless it is proved by ${new Date(Math.min(w.deadline, w.placedAt + MAX_HOLD_MS)).toISOString().slice(11, 16)} UTC`);
+  if (w.blocked) return fail(words.rollbackBlocked(tag, w.blocked.replace(/[^\x20-\x7e]/g, "").slice(0, 120)));
+  if (w.failures) return fail(words.rollbackFailed(tag, w.failures, w.failures === 1 ? "" : "s", (w.lastError ?? "").replace(/[^\x20-\x7e]/g, "").slice(0, 200)));
+  return ok(words.rollbackWatching(tag, new Date(Math.min(w.deadline, w.placedAt + MAX_HOLD_MS)).toISOString().slice(11, 16)));
 }
 
-export const CHECK_EXTRA: [string, CheckFn][] = [["Rollback watcher", rollbackRow], ["Box settings", boxSettingsRow], ["Job source App", sourceAppRow], ["Runner group", runnerGroupRow], ["Service account", serviceRow], ["People", peopleRow], ["Tailscale", tailscaleRow], ["Restart password", serviceUnlocksDisk], ["Screen lock", screenLockRow], ["Other users", otherUsers], ["Public address", publicAddress], ["Screen Sharing guard", guardRow], ["Agent account", agentRow], ["Approver key", approverRow], ["Workspace account", poolRow], ["Workspaces fence", fenceRow], ["Install ID", installIdRow], ...AWAY_ROWS];
+export const CHECK_EXTRA: [string, CheckFn][] = [[words.rowRollbackWatcher, rollbackRow], [words.rowBoxSettings, boxSettingsRow], [words.rowJobSourceApp, sourceAppRow], [words.rowRunnerGroup, runnerGroupRow], [words.rowServiceAccount, serviceRow], [words.rowPeople, peopleRow], [words.rowTailscale, tailscaleRow], [words.rowRestartPassword, serviceUnlocksDisk], [words.rowScreenLock, screenLockRow], [words.rowOtherUsers, otherUsers], [words.rowPublicAddress, publicAddress], [words.rowScreenSharingGuard, guardRow], [words.rowAgentAccount, agentRow], [words.rowApproverKey, approverRow], [words.rowWorkspaceAccount, poolRow], [words.rowWorkspacesFence, fenceRow], [words.rowInstallId, installIdRow], ...AWAY_ROWS];
 
 // What every user types. Its folders must be root's alone, so nobody else can point the command elsewhere.
 export const LINK_FIX = UPDATE_FIX;
-export const LINK_FIX_FULL = "Switch to your admin user and type /opt/taskbox/bin/taskbox update.";
+export const LINK_FIX_FULL = words.linkFixFull;
 async function commandLink(c: CheckContext): Promise<Omit<Check, "name">> {
-  if (!linkTarget(c.paths.opt) && lstatSync(c.paths.opt).isDirectory()) return fail(`the update isn't finished. ${LINK_FIX}`);
+  if (!linkTarget(c.paths.opt) && lstatSync(c.paths.opt).isDirectory()) return fail(words.updateNotFinishedFix(LINK_FIX));
   const why = commandLinkProblem(c.paths, c.rootUid ?? 0);
-  if (!why) return ok("taskbox is on every user's PATH");
-  return fail(/can be changed|isn't a folder/.test(why) ? `${why}. ${commandLinkFix(why)} Then type /opt/taskbox/bin/taskbox update.` : `${why}. ${LINK_FIX_FULL}`);
+  if (!why) return ok(words.commandLinkOk);
+  return fail(/can be changed|isn't a folder/.test(why) ? words.commandLinkFix(why, commandLinkFix(why)) : words.commandLinkProblem(why, LINK_FIX_FULL));
 }
 
 export const PRESTART: [string, CheckFn][] = [
-  ["Sharing services off", sharingOff],
-  ["Firewall and stealth mode", firewall],
-  ["FileVault", fileVault],
-  ["Installed files match", filesMatch],
-  ["taskbox command", commandLink],
+  [words.rowSharingServicesOff, sharingOff],
+  [words.rowFirewall, firewall],
+  [words.rowFileVault, fileVault],
+  [words.rowInstalledFiles, filesMatch],
+  [words.rowTaskboxCommand, commandLink],
   ...kitFor(DEFAULT_ENGINE).checks,
-  ["App key", appKey],
-  ["Free disk", freeDisk],
+  [words.rowAppKey, appKey],
+  [words.rowFreeDisk, freeDisk],
 ];
 
 export async function macos(c: CheckContext): Promise<Omit<Check, "name">> {
   const r = await c.sys.run("/usr/bin/sw_vers", ["-productVersion"]);
   const v = r.stdout.trim();
-  return Number(v.split(".")[0]) >= 26 ? ok(v) : fail(`macOS ${v || "unknown"} is too old`);
+  return Number(v.split(".")[0]) >= 26 ? ok(v) : fail(words.macosTooOld(v || words.macosUnknown));
 }
 
 async function sip(c: CheckContext): Promise<Omit<Check, "name">> {
   const r = await c.sys.run("/usr/bin/csrutil", ["status"]);
-  return /enabled/.test(r.stdout) && !/disabled/.test(r.stdout) ? ok("on") : fail("System Integrity Protection is off");
+  return /enabled/.test(r.stdout) && !/disabled/.test(r.stdout) ? ok(words.sipOn) : fail(words.sipOff);
 }
 
 async function ssd(c: CheckContext): Promise<Omit<Check, "name">> {
   const r = await c.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"]);
   const states = [...r.stdout.matchAll(/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/gi)].map((m) => m[1]!.trim());
-  if (!states.length) return fail("no SSD health found");
-  return states.every((s) => s === "Verified") ? ok(states.join(", ")) : fail(`SSD health: ${states.join(", ")}`);
+  if (!states.length) return fail(words.ssdNone);
+  return states.every((s) => s === "Verified") ? ok(states.join(", ")) : fail(words.ssdHealth(states.join(", ")));
 }
 
 export const INSTALL_PREFLIGHT: [string, CheckFn][] = [
-  ["macOS version", macos],
-  ["Sharing services off", sharingOff],
-  ["Firewall and stealth mode", firewall],
-  ["FileVault", fileVault],
-  ["System Integrity Protection", sip],
-  ["SSD health", ssd],
-  ["Free disk", freeDisk],
+  [words.rowMacosVersion, macos],
+  [words.rowSharingServicesOff, sharingOff],
+  [words.rowFirewall, firewall],
+  [words.rowFileVault, fileVault],
+  [words.rowSip, sip],
+  [words.rowSsd, ssd],
+  [words.rowFreeDisk, freeDisk],
 ];
 
 export async function runChecks(list: [string, CheckFn][], c: CheckContext): Promise<Check[]> {
@@ -878,7 +879,7 @@ export async function runChecks(list: [string, CheckFn][], c: CheckContext): Pro
     try {
       out.push({ name, ...(await fn(c)) });
     } catch (e) {
-      out.push({ name, status: "FAIL", detail: `the check errored: ${(e as Error).message}` });
+      out.push({ name, status: "FAIL", detail: words.checkErrored((e as Error).message) });
     }
   }
   return out;
