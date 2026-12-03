@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { BUG } from "../src/bug.ts";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { hashTree } from "../src/checks.ts";
+import { hashTree, updateAwayLine } from "../src/checks.ts";
 import { dirname, join } from "node:path";
 import { paths } from "../src/config.ts";
 import { cleanBox, commandsFor, log, type OpsDeps, plainLog, remove, status, undo } from "../src/ops.ts";
 import { linkTarget } from "../src/layout.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { commandList } from "../src/registry.ts";
-import { computeState, footer } from "../src/state.ts";
+import { computeState, footer, switchUserHow } from "../src/state.ts";
 import { FakeSys } from "./fake.ts";
 import { loopDeps, tempRoot, testBox, quietBox, servicesObey } from "./helpers.ts";
 
@@ -111,6 +111,8 @@ describe("taskbox status", () => {
     away.sys.responders.unshift(sessions(`  501 ${LW}\n`));
     await status(away.d);
     expect(away.said[0]).toContain("Nobody is logged in as taskbox");
+    expect(away.said.join("\n")).toContain("Fast User Switching, Show in Menu Bar, then pick taskbox from the menu. Or the Apple menu, Lock Screen, Switch User.");
+    expect(updateAwayLine("ci").split("\n").slice(1)).toEqual(switchUserHow("ci"));
     const there = ops({ asService: false });
     linked(there.p);
     there.sys.responders.unshift(sessions(`  502 ${LW}\n`));

@@ -2,7 +2,7 @@
 // own user in place of root, with a fake GitHub, gh, OpenSSH and otool; ditto and sh are the real ones,
 // and the statement is checked by the real ssh-keygen.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { home, setUpController } from "../src/controller/home.ts";
@@ -154,6 +154,52 @@ describe("taskbox sign --install", () => {
   });
 });
 
+// A Mac with no controller, signing from a checkout of the release's tag.
+function fromCheckout(o: { signer?: ReturnType<typeof keyPair> } = {}) {
+  const w = signWorld(o);
+  const checkout = join(w.base, "checkout");
+  cpSync(join(w.h.releases, "v3.0.1", "app"), checkout, { recursive: true });
+  const git = (...a: string[]) => Bun.spawnSync(["/usr/bin/git", "-C", checkout, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+  for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "r"], ["tag", "v3.0.1"]]) git(...a);
+  const d = { ...w.d, home: home(join(w.base, "signer")) };
+  return { ...w, checkout, d, opts: { ...w.opts, repo: "example-org/taskbox-public", here: checkout } };
+}
+
+describe("taskbox sign --install from a checkout of a signed tag", () => {
+  test("takes the repo from --repo and the tag from the checkout, and checks the checkout's tree", async () => {
+    const w = fromCheckout();
+    writeFileSync(join(w.checkout, "untracked.txt"), "not part of the release\n");
+    expect(await installSigner(w.d, w.opts)).toBe(0);
+    expect(parseRecord(readFileSync(layout(w.root).record, "utf8"))).toMatchObject({ repo: "example-org/taskbox-public", tag: "v3.0.1", pinned: w.key.line });
+    expect(existsSync(join(layout(w.root).app, "untracked.txt"))).toBe(false);
+    expect(await installSigner(w.d, { ...w.opts, repo: undefined })).toBe(1);
+    expect(w.said.at(-1)).toBe("This Mac has no controller that names its public repo. Type taskbox sign --install --repo OWNER/NAME, from a checkout of a signed release.");
+  }, 30_000);
+
+  test("refuses a changed checkout, keys the release isn't signed by, a wrong repo, and a checkout off its tag", async () => {
+    const a = fromCheckout();
+    writeFileSync(join(a.checkout, "src", "controller", "main.ts"), "// other\n");
+    expect(await installSigner(a.d, a.opts)).toBe(1);
+    expect(a.said.at(-1)).toBe(`Not installed: ${a.checkout} isn't the tree v3.0.1's statement names: it has changes.`);
+    const b = fromCheckout({ signer: keyPair() });
+    expect(await installSigner(b.d, b.opts)).toBe(1);
+    expect(b.said.at(-1)).toBe("Not installed: v3.0.1's statement: the release isn't signed by a pinned release key.");
+    const c = fromCheckout();
+    expect(await installSigner(c.d, { ...c.opts, repo: "other-org/taskbox-public" })).toBe(1);
+    expect(c.said.at(-1)).toContain("other-org/taskbox-public");
+    expect(await installSigner(c.d, c.opts)).toBe(0);
+    const other = { ...c.d, home: home(join(c.base, "elsewhere")) };
+    setUpController(other.home, { owner: "other-org", repo: "taskbox-public" });
+    expect(await installSigner(other, { ...c.opts, repo: undefined })).toBe(1);
+    expect(c.said.at(-1)).toBe(`Not installed: ${c.root} signs for example-org/taskbox-public only, not other-org/taskbox-public.`);
+    expect(await installSigner(c.d, { ...c.opts, repo: "other-org/taskbox-public" })).toBe(1);
+    Bun.spawnSync(["/usr/bin/git", "-C", c.checkout, "tag", "-d", "v3.0.1"]);
+    expect(await installSigner(c.d, c.opts)).toBe(1);
+    expect(c.said.at(-1)).toBe(`Not installed: ${c.checkout} isn't at a release tag. Check one out: git worktree add --detach DIR TAG.`);
+    for (const w of [a, b]) expect(existsSync(w.root)).toBe(false);
+  }, 60_000);
+});
+
 describe("taskbox sign runs only from the root-owned install", () => {
   const envFor = (w: ReturnType<typeof signWorld>, here: string, argv: string[], handed: string[][]) => ({ root: w.root, uid: UID, here, argv, pwd: "/work/taskbox", elevate: [], ghPaths: w.opts.ghPaths, fidoPaths: w.opts.fidoPaths, handOver: async (a: string[]) => (handed.push(a), 0) });
   const io = (said: string[]) => ({ out: (l: string) => void said.push(l) });
@@ -170,7 +216,8 @@ describe("taskbox sign runs only from the root-owned install", () => {
     expect(await installSigner(w.d, w.opts)).toBe(0);
     expect(await signCommand(d, "3.0.1", {}, io(said), envFor(w, "/somewhere/app", ["sign", "3.0.1"], handed))).toBe(0);
     expect(await signCommand(d, "3.0.2", { "setup-key": true }, io(said), envFor(w, "/somewhere/app", ["sign", "--setup-key", "3.0.2"], handed))).toBe(0);
-    expect(handed).toEqual([[layout(w.root).wrapper, "sign", "3.0.1"], [layout(w.root).wrapper, "sign", "--setup-key", "3.0.2", "--into", "/work/taskbox"]]);
+    expect(await signCommand(d, "3.0.1", { key: "k" }, io(said), envFor(w, "/somewhere/app", ["sign", "3.0.1", "--key", "k"], handed))).toBe(0);
+    expect(handed).toEqual([[layout(w.root).wrapper, "sign", "3.0.1"], [layout(w.root).wrapper, "sign", "--setup-key", "3.0.2", "--into", "/work/taskbox"], [layout(w.root).wrapper, "sign", "3.0.1", "--key", "/work/taskbox/k"]]);
   }, 30_000);
 
   test("from the install, it checks the install first, signs for its repo only, and reads gh's session with its own gh", async () => {

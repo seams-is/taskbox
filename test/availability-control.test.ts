@@ -399,6 +399,7 @@ describe("the commands at the box", () => {
   test("pause and resume, as the service account", async () => {
     const p = await cli(["pause", "--reason", "disk swap"]);
     expect(p.code).toBe(0);
+    expect(p.said).toContain("Or the Apple menu, Lock Screen, Switch User.");
     const again = await cli(["pause", "--json"], { b: p.b });
     expect(JSON.parse(again.said.at(-1)!)).toMatchObject({ command: "pause", ok: true, changed: false, result: { availability: "paused" } });
     const r = await cli(["resume"], { b: p.b });
