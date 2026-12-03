@@ -41,8 +41,15 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 class Stop extends Error {}
 const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 160);
 
+// GitHub's download servers drop a connection now and then, so a read is tried three times.
+const TRIES = 3;
+const passing = (stderr: string) => /\b(Get|Head) "https:|connection reset|timeout|EOF|TLS handshake|502|503|504/i.test(stderr);
+
 async function gh(d: SignDeps, args: string[], o: { maxBytes?: number; limitMs?: number } = {}): Promise<string> {
-  const r = await d.run([d.gh, ...args, "--repo", d.repo], { limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000, ...(d.ghEnv ? { env: d.ghEnv } : {}) });
+  let r = await d.run([d.gh, ...args, "--repo", d.repo], { limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000, ...(d.ghEnv ? { env: d.ghEnv } : {}) });
+  for (let i = 1; i < TRIES && r.code !== 0 && args[0] === "release" && args[1] !== "upload" && args[1] !== "edit" && passing(r.stderr); i++) {
+    r = await d.run([d.gh, ...args, "--repo", d.repo], { limitMs: o.limitMs ?? 120_000, maxBytes: o.maxBytes ?? 4_000_000, ...(d.ghEnv ? { env: d.ghEnv } : {}) });
+  }
   if (r.code !== 0) throw new Stop(release.signGhFailed(`${args[0]} ${args[1] ?? ""}`, clean(r.stderr) || release.exitCode(r.code)));
   return r.stdout;
 }
