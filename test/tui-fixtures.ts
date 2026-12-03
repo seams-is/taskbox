@@ -15,7 +15,7 @@ export const ANSWERS: Record<string, Record<string, Read>> = {
     status: { ok: false, result: { state: "Needs you", release: "3.0.0-rc.8", jobs: [], slots: { total: 1, busy: 0 } }, lines: ["taskbox: Needs you. The service account isn't logged in.", "Next: Log in as the service account at the box."], fix: "Log in as the service account at the box." },
     "op list --state running": ok({ ops: [] }),
     "release list": ok({ releases: [{ version: "3.0.0-rc.8", installed: true, bad: false }] }),
-    check: ok({ checks: [{ name: "Service account logged in", status: "FAIL", detail: "log in as the service account at the box" }, { name: "Disk", status: "OK" }] }),
+    check: ok({ checks: [{ name: "Service account logged in", status: "FAIL", detail: "log in as the service account at the box", fix: "type taskbox setup at the box" }, { name: "Disk", status: "OK" }] }),
   },
 };
 

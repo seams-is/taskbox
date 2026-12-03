@@ -1,7 +1,7 @@
 // The live screen's loop: reads run in the background, keys pick and act, and each action is the command itself.
 import { common, tui } from "../copy/index.ts";
 import type { Term } from "./term.ts";
-import { frame, freshOf, isPaused, type Kind, type Machine, type Read, READS, type Screen, wordOf } from "./view.ts";
+import { frame, freshOf, isPaused, type Kind, lists, type Machine, type Read, READS, type Run, type Screen, wordOf } from "./view.ts";
 
 export interface Source {
   where: "controller" | "box";
@@ -11,6 +11,9 @@ export interface Source {
   read(name: string, argv: string[]): Promise<Read>;
   // The command as typed, in the plain terminal, with its own questions and output.
   act(name: string, argv: string[]): Promise<number>;
+  // The command on the screen: each line as it comes. It never asks. prompt: it stopped where it would ask for a
+  // password or Touch ID, so it runs again in the plain terminal.
+  run?(name: string, argv: string[], line: (l: string) => void): Promise<{ code: number; prompt?: boolean }>;
   workspaces?(): Promise<number>;
 }
 
@@ -63,6 +66,7 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
       m.got[kind] = kind === "status" || r.ok || !r.offline ? r : { ...r, offline: false };
       m.at[kind] = o.now();
       m.busy.delete(kind);
+      if (kind === "status") delete m.asked;
       if (kind === "status" && r.result?.state === "Updating") refresh(m, "ops");
       draw();
     });
@@ -83,7 +87,7 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
   const act = async (m: Machine, argv: string[]) => {
     away = true;
     try {
-      await term.suspend(() => src.act(m.name, argv), tui.runs([...argv, ...(src.where === "controller" ? ["--box", m.name] : [])].join(" ")), tui.back);
+      await term.suspend(() => src.act(m.name, argv), `${tui.runs([...argv, ...(src.where === "controller" ? ["--box", m.name] : [])].join(" "))}\n${tui.mayAsk}`, tui.back);
     } finally {
       away = false;
     }
@@ -94,6 +98,46 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
     refresh(m, "releases");
     draw();
   };
+  // A command on the screen: its heading at once, each line as it comes, the time it has run. Esc stops the
+  // waiting and goes back. One that would ask for a password steps aside to the plain terminal.
+  let runs = 0;
+  const show = (m: Machine, argv: string[], what: string) => {
+    if (!src.run) {
+      refresh(m, "checks");
+      s.said = tui.checking(m.name);
+      return;
+    }
+    const id = ++runs;
+    const r: Run = { box: m.name, what, lines: [], since: o.now(), last: o.now() };
+    s.mode = { kind: "run", ...r };
+    const live = () => runs === id && s.mode.kind === "run";
+    const p = src
+      .run(m.name, argv, (l) => {
+        if (!live() || s.mode.kind !== "run") return;
+        s.mode.lines.push(l);
+        s.mode.last = o.now();
+        draw();
+      })
+      .catch((e: Error) => (live() && s.mode.kind === "run" && s.mode.lines.push(String(e?.message ?? e)), { code: 1 }))
+      .then(async (end: { code: number; prompt?: boolean }) => {
+        if (!live() || s.mode.kind !== "run") return;
+        if (end.prompt) {
+          s.mode = { kind: "list" };
+          s.said = tui.runNeedsTerminal(what);
+          draw();
+          await key("__act__", () => act(m, argv));
+          return;
+        }
+        s.mode.code = end.code;
+        m.at = {};
+        refresh(m, "checks");
+        refresh(m, "status");
+        draw();
+      });
+    pending.add(p);
+    void p.finally(() => pending.delete(p));
+  };
+
   const ask = (prompt: string, then: () => Promise<void>) => {
     s.mode = { kind: "ask", prompt };
     yes = then;
@@ -110,6 +154,13 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
       else s.said = tui.nothingDone;
       return draw();
     }
+    if (s.mode.kind === "run" && s.mode.code === undefined) {
+      if (k !== "esc") return draw();
+      runs++;
+      s.said = tui.runLeft(s.mode.what);
+      s.mode = { kind: "list" };
+      return draw();
+    }
     if (s.mode.kind !== "list") {
       s.mode = { kind: "list" };
       return draw();
@@ -117,8 +168,8 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
     s.said = "";
     if (k === "q") return quit(0);
     if (k === "?") s.mode = { kind: "help" };
-    else if (s.where === "controller" && (k === "up" || k === "k")) s.pick = Math.max(0, s.pick - 1);
-    else if (s.where === "controller" && (k === "down" || k === "j")) s.pick = Math.min(s.machines.length - 1, s.pick + 1);
+    else if (lists(s) && (k === "up" || k === "k")) s.pick = Math.max(0, s.pick - 1);
+    else if (lists(s) && (k === "down" || k === "j")) s.pick = Math.min(s.machines.length - 1, s.pick + 1);
     else if (k === "w" && src.workspaces) {
       away = true;
       try {
@@ -129,11 +180,11 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
     } else if (!m) {
     } else if (k === "r") {
       m.at = {};
-      for (const x of s.machines) again(x);
-    } else if (k === "c") {
-      refresh(m, "checks");
-      s.said = tui.checking(m.name);
-    } else if (k === "l") {
+      for (const x of s.machines) {
+        x.asked = o.now();
+        again(x);
+      }
+    } else if (k === "c") show(m, ["check"], tui.runs("check")); else if (k === "l") {
       s.said = tui.reading;
       draw();
       const r = await timed(m.name, ["logs", "--tail", "20"], "logs");
@@ -158,7 +209,7 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
   };
 
   let chain = Promise.resolve();
-  const key = (k: string) => (chain = chain.then(() => handle(k)).catch(() => {}));
+  const key = (k: string, f: () => Promise<void> = () => handle(k)) => (chain = chain.then(f).catch(() => {}));
   term.onKey((k) => void key(k));
   term.onResize(draw);
   const stopTicks = o.every(TICK_MS, tick);

@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkAnswer } from "../src/answers.ts";
+import { checkReader } from "../src/ops.ts";
 import { writeRecord } from "../src/accounts.ts";
 import { type Check, type CheckContext } from "../src/checks.ts";
 import { passFix } from "../src/rows/guard.ts";
@@ -25,7 +26,7 @@ const rows: Check[] = [
 describe("what each reader gets", () => {
   test("the agent account: detail and fix, with tokens and the service folder taken out", () => {
     const a = checkAnswer(rows, "agent", "/Users/taskbox");
-    expect(a.checks[0]).toEqual({ name: "Agent account", status: "FAIL", detail: rows[0]!.detail, fix: rows[0]!.fix });
+    expect(a.checks[0]).toEqual({ name: "Agent account", status: "FAIL", detail: rows[0]!.detail, fix: rows[0]!.fix, asker: true });
     expect(a.checks[1]!.detail).not.toContain("ghs_");
     expect(a.checks[1]!.detail).not.toContain("tskey-");
     expect(a.checks[1]!.detail).not.toContain("/Users/taskbox");
@@ -36,7 +37,27 @@ describe("what each reader gets", () => {
   });
 
   test("anyone else: names and results", () => {
-    expect(checkAnswer(rows, "names").checks[0]).toEqual({ name: "Agent account", status: "FAIL" });
+    expect(checkAnswer(rows, "names").checks[0]).toEqual({ name: "Agent account", status: "FAIL", asker: true });
+  });
+
+  test("root and the service: every row, none marked as the asker's", () => {
+    expect(checkAnswer(rows, "all").checks.some((k) => "asker" in k)).toBe(false);
+    expect(checkAnswer(rows, "agent").checks.filter((k) => "asker" in k).map((k) => k.name)).toEqual(["Agent account", "GitHub"]);
+  });
+
+  test("an admin at the box reads as the agent account does; a standard user reads names", async () => {
+    const c = { sys: new FakeSys(), cfg: CFG, paths: paths(tempRoot(), testBox()) } as never;
+    const as = (code: number) => {
+      const sys = new FakeSys();
+      sys.responders.unshift((cmd) => (cmd === "/usr/sbin/dseditgroup" ? { code, stdout: "", stderr: "" } : undefined));
+      return { ...(c as object), sys } as never;
+    };
+    expect(await checkReader(c, { uid: 0, serviceUid: 7 })).toBe("all");
+    expect(await checkReader(c, { uid: 7, serviceUid: 7 })).toBe("all");
+    expect(await checkReader(as(0), { uid: 501, serviceUid: 7 }, { uid: 501, username: "admin" })).toBe("agent");
+    expect(await checkReader(as(67), { uid: 501, serviceUid: 7 }, { uid: 501, username: "jo" })).toBe("names");
+    // Another process's uid is never taken for this one's.
+    expect(await checkReader(as(0), { uid: 502, serviceUid: 7 }, { uid: 501, username: "admin" })).toBe("names");
   });
 
 });

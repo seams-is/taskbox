@@ -877,14 +877,17 @@ export const INSTALL_PREFLIGHT: [string, CheckFn][] = [
   [words.rowFreeDisk, freeDisk],
 ];
 
-export async function runChecks(list: [string, CheckFn][], c: CheckContext): Promise<Check[]> {
+export async function runChecks(list: [string, CheckFn][], c: CheckContext, each?: (k: Check) => void): Promise<Check[]> {
   const out: Check[] = [];
   for (const [name, fn] of list) {
+    let k: Check;
     try {
-      out.push({ name, ...(await fn(c)) });
+      k = { name, ...(await fn(c)) };
     } catch (e) {
-      out.push({ name, status: "FAIL", detail: words.checkErrored((e as Error).message) });
+      k = { name, status: "FAIL", detail: words.checkErrored((e as Error).message) };
     }
+    out.push(k);
+    each?.(k);
   }
   return out;
 }

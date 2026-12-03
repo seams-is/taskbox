@@ -1,11 +1,14 @@
 // The live screen: frames from fixed answers at a fixed width, its keys, its colours, and when it opens.
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempRoot } from "./helpers.ts";
 import { tui } from "../src/copy/index.ts";
 import { startTui, type Source } from "../src/tui/app.ts";
-import { opens, run } from "../src/tui/sources.ts";
+import { boxNameOf, opens, run } from "../src/tui/sources.ts";
 import { colours, frameText, keysOf, type Line, openTerm, paint, type Term, type Tty } from "../src/tui/term.ts";
-import { frame, type Read, type Screen } from "../src/tui/view.ts";
+import { clockOf, frame, type Read, type Screen } from "../src/tui/view.ts";
 import { ANSWERS, machine, NOW, RUNNING } from "./tui-fixtures.ts";
 
 const screen = (o: Partial<Screen>): Screen => ({ where: "controller", version: "v3.0.0-rc.8", machines: [machine("taskbox-1", ANSWERS["taskbox-1"]!), machine("taskbox-2", ANSWERS["taskbox-2"]!)], pick: 0, mode: { kind: "list" }, said: "", now: NOW, ...o });
@@ -28,7 +31,9 @@ describe("frames", () => {
     const f = text(frame(screen({ pick: 1 }), 80, 30));
     expect(f).toContain("The service account isn't logged in.");
     expect(f).toContain("Checks: 1 of 2 fail");
-    expect(f).toContain("  ✗ Service account logged in: log in as the service account at the box");
+    expect(f).toContain("  ✗ Service account logged in");
+    expect(f).toContain("    log in as the service account at the box");
+    expect(f).toContain("    Fix: type taskbox setup at the box");
     expect(f).toContain("Next: Log in as the service account at the box.");
   });
   test("the box view shows the same detail for this box, with its running jobs", () => {
@@ -39,6 +44,43 @@ describe("frames", () => {
     expect(f).toContain("  test-linux  Linux  3 min");
     expect(f).toContain("Checks: all 3 pass");
     expect(f.at(-1)).toBe(tui.keysBox);
+  });
+  test("a row read only as the asking account is counted apart, so the box and the controller count the same", () => {
+    const checks = { ok: true, result: { checks: [{ name: "Settings", status: "FAIL", detail: "a b", fix: "c" }, { name: "Agent account", status: "FAIL", detail: "remote has a password", fix: "d", asker: true }, { name: "Disk", status: "OK" }] }, lines: [] };
+    const m = machine("taskbox-2", { ...ANSWERS["taskbox-2"]!, check: checks });
+    const f = text(frame(screen({ machines: [m, machine("taskbox-1", ANSWERS["taskbox-1"]!)] }), 80, 40));
+    expect(f).toContain("Checks: 1 of 3 fail");
+    expect(f).toContain(tui.checksAsker(1));
+    expect(f).toContain("  ? Agent account");
+    expect(f).toContain("    remote has a password");
+  });
+  test("failing rows with no reason say where to read them", () => {
+    const m = machine("taskbox-2", { ...ANSWERS["taskbox-2"]!, check: { ok: true, result: { checks: [{ name: "Settings", status: "FAIL" }] }, lines: [] } });
+    expect(text(frame(screen({ machines: [m] }), 80, 30))).toContain(tui.checksNoDetail);
+  });
+  test("one machine: its detail with no list, no marker and no ↑/↓", () => {
+    const f = text(frame(screen({ machines: [machine("taskbox-2", ANSWERS["taskbox-2"]!)] }), 80, 30));
+    expect(f).toContain("taskbox-2  Needs you         v3.0.0-rc.8    up to date");
+    expect(f.some((l) => l.includes("›") || l.includes("↑"))).toBe(false);
+    expect(f.at(-1)).toBe(tui.keysBox);
+    const help = text(frame(screen({ machines: [machine("taskbox-2", ANSWERS["taskbox-2"]!)], mode: { kind: "help" } }), 80, 30));
+    expect(help.some((l) => l.includes("↑"))).toBe(false);
+  });
+  test("the box view never shows ↑/↓, not even in help", () => {
+    for (const mode of [{ kind: "list" }, { kind: "help" }] as const) {
+      const f = text(frame({ ...screen({ mode }), where: "box", machines: [machine("taskbox-1", RUNNING)] }, 80, 30));
+      expect(f.some((l) => l.includes("↑"))).toBe(false);
+    }
+  });
+  test("the title says when the view was read, from the oldest machine's status", () => {
+    const a = machine("taskbox-1", ANSWERS["taskbox-1"]!);
+    const b = machine("taskbox-2", ANSWERS["taskbox-2"]!);
+    a.at.status = NOW;
+    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe("taskbox v3.0.0-rc.8");
+    b.at.status = NOW - 5_000;
+    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.updated(clockOf(NOW - 5_000))}`);
+    b.asked = NOW;
+    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.refreshing}`);
   });
   test("no pairing is one line that says how to pair", () => {
     const f = text(frame(screen({ machines: [] }), 80, 10));
@@ -100,7 +142,7 @@ test("raw input splits into keys", () => {
 });
 
 // A screen that keeps its frames as text, and a source that answers from the fixtures and notes each command it runs.
-function fakes(where: "controller" | "box" = "controller") {
+function fakes(where: "controller" | "box" = "controller", runner?: Source["run"], clock = { now: NOW }, hold?: { until?: Promise<void> }) {
   const frames: string[][] = [];
   const acted: string[][] = [];
   const read: string[] = [];
@@ -111,10 +153,15 @@ function fakes(where: "controller" | "box" = "controller") {
     where,
     version: () => "v3.0.0-rc.8",
     machines: () => Object.keys(by),
-    read: async (name, argv) => (read.push(`${name} ${argv.join(" ")}`), by[name]![argv.join(" ")] ?? { ok: false, result: null, lines: [] }),
+    read: async (name, argv) => {
+      read.push(`${name} ${argv.join(" ")}`);
+      await hold?.until;
+      return by[name]![argv.join(" ")] ?? { ok: false, result: null, lines: [] };
+    },
     act: async (name, argv) => (acted.push([name, ...argv]), 0),
+    ...(runner ? { run: runner } : {}),
   };
-  const t = startTui(src, term, { now: () => NOW, every: () => () => {}, after: () => () => {} });
+  const t = startTui(src, term, { now: () => clock.now, every: () => () => {}, after: () => () => {} });
   return { t, frames, acted, read, last: () => frames.at(-1)!, press: (k: string) => key(k) };
 }
 
@@ -180,6 +227,62 @@ describe("keys", () => {
     await f.t.key("?");
     expect(f.last()).toContain(tui.helpHeading);
   });
+  test("r shows refreshing at once for each box, then when it was read", async () => {
+    const hold: { until?: Promise<void> } = {};
+    const f = fakes("controller", undefined, { now: NOW }, hold);
+    await f.t.settle();
+    let open: () => void = () => {};
+    hold.until = new Promise((r) => (open = r));
+    await f.t.key("r");
+    expect(f.last()[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.refreshing}`);
+    expect(f.last().filter((l) => l.endsWith(tui.refreshing)).length).toBe(2);
+    open();
+    await f.t.settle();
+    expect(f.last()[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.updated(clockOf(NOW))}`);
+    expect(f.last().some((l) => l.endsWith(tui.refreshing))).toBe(false);
+  });
+  test("c shows the check running at once, its rows as they come, and Esc goes back while it blocks", async () => {
+    let line: (l: string) => void = () => {};
+    const clock = { now: NOW };
+    const f = fakes("box", (_n, _a, l) => ((line = l), new Promise(() => {})), clock);
+    await f.t.settle();
+    await f.t.key("c");
+    expect(f.last()).toContain(tui.runHeading("taskbox check", "taskbox-1"));
+    expect(f.last()).toContain(tui.runFor(0));
+    expect(f.last().at(-1)).toBe(tui.keysRun);
+    line("OK   Sleep: never");
+    line("FAIL Settings: a b");
+    line("     Fix: c");
+    expect(f.last()).toContain("FAIL Settings: a b");
+    clock.now += 12_000;
+    await f.t.key("x");
+    expect(f.last()).toContain(tui.runQuiet(12));
+    expect(f.t.screen.mode.kind).toBe("run");
+    await f.t.key("esc");
+    expect(f.t.screen.mode.kind).toBe("list");
+    expect(f.last()).toContain(tui.runLeft("taskbox check"));
+    expect(f.last()).toContain("Running 2 jobs");
+    line("OK   late");
+    expect(f.last().some((l) => l.includes("late"))).toBe(false);
+  });
+  test("a check that ends shows its exit and reads the checks again", async () => {
+    const f = fakes("box", async (_n, _a, l) => (l("FAIL Settings: a b"), { code: 1 }));
+    await f.t.settle();
+    const before = f.read.filter((r) => r.endsWith(" check")).length;
+    await f.t.key("c");
+    await f.t.settle();
+    expect(f.last()).toContain(tui.runFailed(1));
+    expect(f.read.filter((r) => r.endsWith(" check")).length).toBe(before + 1);
+    await f.t.key("x");
+    expect(f.t.screen.mode.kind).toBe("list");
+  });
+  test("a step that would ask for a password steps aside to the plain terminal", async () => {
+    const f = fakes("box", async () => ({ code: 1, prompt: true }));
+    await f.t.settle();
+    await f.t.key("c");
+    await f.t.settle();
+    expect(f.acted).toEqual([["taskbox-1", "check"]]);
+  });
   test("q and Ctrl-C quit", async () => {
     for (const k of ["q", "ctrl-c"]) {
       const f = fakes();
@@ -193,7 +296,7 @@ describe("keys", () => {
     const term: Term = { width: () => 80, height: () => 20, colour: false, draw: (l) => void frames.push(text(l)), onKey: () => {}, onResize: () => {}, suspend: async (r) => r(), close: () => {} };
     const src: Source = { where: "controller", version: () => "v3.0.0-rc.8", machines: () => ["taskbox-2"], read: () => new Promise(() => {}), act: async () => 0 };
     const t = startTui(src, term, { now: () => NOW, every: () => () => {}, after: (_ms, f) => (fires.push(f), () => {}) });
-    expect(frames.at(-1)).toContain(`› taskbox-2  ${tui.reading}`);
+    expect(frames.at(-1)).toContain(`taskbox-2  ${tui.reading}`);
     for (const f of fires) f();
     await new Promise((r) => setTimeout(r, 0));
     expect(frames.at(-1)!.some((l) => l.includes(tui.offline))).toBe(true);
@@ -247,6 +350,20 @@ describe("the terminal", () => {
     expect(await r).toBe(7);
     expect(f.writes.at(-1)).toContain("\x1b[?1049h");
     t.close();
+  });
+});
+
+describe("the box's name", () => {
+  const sys = (o: { dns?: string; computer?: string }) => ({
+    run: async (cmd: string) => (cmd.endsWith("/tailscale") && o.dns ? { code: 0, stdout: JSON.stringify({ Self: { DNSName: o.dns } }) } : cmd === "/usr/sbin/scutil" && o.computer ? { code: 0, stdout: `${o.computer}\n` } : { code: 1, stdout: "" }),
+  });
+  test("the tailnet's name first, then the ComputerName, never the DNS host name", async () => {
+    const root = tempRoot();
+    mkdirSync(join(root, "opt/taskbox/app"), { recursive: true });
+    writeFileSync(join(root, "opt/taskbox/app/taskbox.json"), JSON.stringify({ project: "app", accounts: { service: "taskbox" } }));
+    expect(await boxNameOf(sys({ dns: "taskbox-1.tail1234.ts.net.", computer: "iPhone" }), root)).toBe("taskbox-1");
+    expect(await boxNameOf(sys({ computer: "Studio" }), "/nonexistent")).toBe("Studio");
+    expect(await boxNameOf(sys({}), "/nonexistent")).toBe(tui.thisBox);
   });
 });
 

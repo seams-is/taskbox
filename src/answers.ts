@@ -9,6 +9,7 @@ import { type LabelUsage, validUsage } from "./usage.ts";
 import { KINDS, OUTCOMES, RESULTS, STATUSES, WORDS } from "./schema.ts";
 import { readOwnedText } from "./core/rootfile.ts";
 import { scrubText } from "./shared.ts";
+import { settings as settingsText, status as statusText } from "./copy/index.ts";
 
 export const ANSWERS = 3;
 export const TEXT_MAX = 120;
@@ -119,16 +120,25 @@ export function logAnswer(lines: { at: number; text: string }[]) {
 
 
 // Who reads a check's detail and fix. "all": root and the service account. "agent": the box's own agent
-// account, which paired controllers reach: detail and fix, with secrets taken out (secretsOut). "names": anyone
+// account, which paired controllers reach, and an admin at the box, who could read it all through sudo: detail
+// and fix, with secrets taken out (secretsOut). "names": anyone
 // else, names and results only, since a detail can name the box's users. The names and results are taskbox's own.
 export type CheckReader = "all" | "agent" | "names";
+// Rows whose result depends on the account that asks: each reads what only root can read in full. Read by any
+// other account, the answer marks them "asker", so a screen can say root's check may differ.
+export const ASKER_ROWS: ReadonlySet<string> = new Set([statusText.rowAgentAccount, statusText.rowWorkspaceAccount, statusText.rowRestartPassword, statusText.rowInstalledFiles, statusText.rowGithub, settingsText.accountsRowName]);
 export function checkAnswer(checks: Check[], reader: CheckReader | boolean, serviceHome = "") {
   const r: CheckReader = reader === true ? "all" : reader === false ? "names" : reader;
   const t = (v: string) => text(r === "agent" ? secretsOut(v, serviceHome) : v);
   return {
     answers: ANSWERS,
     kind: "check",
-    checks: checks.map((c) => ({ name: text(c.name, 60), status: oneOf(c.status, STATUSES), ...(r !== "names" ? { detail: t(c.detail), ...(c.fix ? { fix: t(c.fix) } : {}) } : {}) })),
+    checks: checks.map((c) => ({
+      name: text(c.name, 60),
+      status: oneOf(c.status, STATUSES),
+      ...(r !== "names" ? { detail: t(c.detail), ...(c.fix ? { fix: t(c.fix) } : {}) } : {}),
+      ...(r !== "all" && ASKER_ROWS.has(c.name) ? { asker: true } : {}),
+    })),
   };
 }
 

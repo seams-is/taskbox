@@ -1,4 +1,5 @@
 // The admin's commands at the box. They read the files the loop writes; only clean, undo and remove change anything.
+import { userInfo } from "node:os";
 import { BUG, BUG_ROW } from "./bug.ts";
 import { workspacesBlock } from "./workspace/show.ts";
 import { createHash } from "node:crypto";
@@ -14,7 +15,7 @@ import { moveLines } from "./migrate/status.ts";
 import { tidyRetired } from "./retired.ts";
 import { sourceWords } from "./sourcefail.ts";
 import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
-import { checkAnswer, logAnswer, statusAnswer } from "./answers.ts";
+import { checkAnswer, type CheckReader, logAnswer, statusAnswer } from "./answers.ts";
 import { cleanLeftovers, engineOf, isJobVm, type LoopDeps, removeOldImages } from "./loop.ts";
 import { kitFor } from "./vm.ts";
 import { rows } from "./rows/index.ts";
@@ -221,15 +222,36 @@ export async function statusJson(d: OpsDeps, me: string): Promise<number> {
   return 0;
 }
 
-export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false): Promise<number> {
-  const checks: Check[] = await runChecks(rows("check", c), c);
-  if (json) {
-    d.say(JSON.stringify(checkAnswer(checks, asService(d) || d.uid === 0)));
-    return checks.some((k) => k.status === "FAIL") ? 1 : 0;
+// Root and the service account read every detail. The box's own agent account, as accounts.json records it, is how
+// a paired controller reads the box; an admin at the box could read it all through sudo. Both get each detail and
+// fix, with secrets out (answers.ts secretsOut). Anyone else reads names and results.
+export async function checkReader(c: Pick<CheckContext, "sys" | "cfg" | "paths" | "rootUid">, d: Pick<OpsDeps, "uid" | "serviceUid">, me: { uid: number; username: string } | undefined = whoami()): Promise<CheckReader> {
+  if (d.uid === 0 || d.uid === d.serviceUid) return "all";
+  const { agentUid } = await import("./workspace/pass.ts");
+  const agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.paths, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}) }).catch(() => undefined);
+  if (agent !== undefined && agent === d.uid) return "agent";
+  if (me?.uid !== d.uid) return "names";
+  const { isAdmin } = await import("./elevate.ts");
+  return (await isAdmin(c.sys, me.username).catch(() => false)) ? "agent" : "names";
+}
+function whoami(): { uid: number; username: string } | undefined {
+  try {
+    const u = userInfo();
+    return { uid: u.uid, username: u.username };
+  } catch {
+    return undefined;
   }
-  for (const k of checks) {
+}
+
+export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false): Promise<number> {
+  // Each row prints as it comes, so a slow row is seen to be the slow one.
+  const checks: Check[] = await runChecks(rows("check", c), c, json ? undefined : (k) => {
     d.say(`${k.status.padEnd(4)} ${k.name}${k.detail ? `: ${k.detail}` : ""}`);
     if (k.fix && k.status === "FAIL") d.say(setup.checkFixLine(k.fix));
+  });
+  if (json) {
+    d.say(JSON.stringify(checkAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));
+    return checks.some((k) => k.status === "FAIL") ? 1 : 0;
   }
   if (!asService(d)) d.say(setup.checkNeedsService(d.paths.service));
   d.say("");

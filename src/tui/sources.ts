@@ -1,5 +1,5 @@
 // Where the live screen reads and acts: on the controller through forward.ts and dispatch, at a box through its own main.
-import { hostname } from "node:os";
+import { join } from "node:path";
 import { realClock } from "../clock.ts";
 import { cleanLine } from "../envelope.ts";
 import { redraws } from "../help.ts";
@@ -75,6 +75,8 @@ export async function controllerTui(d: import("../controller/update.ts").UpdateD
       return readOf(o?.envelopes?.at(-1));
     },
     act: (name, argv) => dispatch(d, [...argv, "--box", name], io),
+    // No question can reach the screen: a read's quiet deps answer none.
+    run: async (name, argv, line) => ({ code: await dispatch(quiet, [...argv, "--box", name], { out: line, err: line, draw: (ls) => ls.forEach(line) }) }),
     workspaces: async () => {
       const keys = dataKeys(process.stdin);
       try {
@@ -86,18 +88,43 @@ export async function controllerTui(d: import("../controller/update.ts").UpdateD
   });
 }
 
-// At a box: each read is the box's own command with --json, run in this process, its lines caught.
-export type BoxMain = (argv: string[], io?: { say(l: string): void; err(l: string): void; ask(p: string): Promise<string>; terminal(): boolean }) => Promise<number>;
-export async function boxTui(main: BoxMain): Promise<number> {
-  const name = hostname().split(".")[0]!.toLowerCase();
+// The box's name as the tailnet knows it: taskbox's tailscaled says it to root and the service account; anyone
+// else reads the name taskbox gives it there. Then the Mac's ComputerName. Never the DNS host name, which macOS
+// can take from the network.
+type Runs = { run(cmd: string, args: string[], o?: { timeoutMs?: number }): Promise<{ code: number; stdout: string }> };
+const label = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(v) ? v.split(".")[0]!.toLowerCase() : undefined);
+export async function boxNameOf(sys: Runs, root = "/"): Promise<string> {
+  try {
+    const { boxNames, loadConfig, paths } = await import("../config.ts");
+    const p = paths(root, boxNames(join(root, "opt/taskbox/app")));
+    const r = await sys.run(p.tailscale, [`--socket=${p.tailscaleSocket}`, "status", "--json"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
+    let self: unknown;
+    try {
+      self = r.code === 0 ? (JSON.parse(r.stdout) as { Self?: { DNSName?: unknown } }).Self?.DNSName : undefined;
+    } catch {}
+    const named = label(self) ?? label(loadConfig(p.app, p.boxSettings).runnerNamePrefix);
+    if (named) return named;
+  } catch {}
+  const c = await sys.run("/usr/sbin/scutil", ["--get", "ComputerName"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
+  const computer = c.code === 0 ? cleanLine(c.stdout.trim()).slice(0, 63) : "";
+  return computer || tui.thisBox;
+}
+
+// At a box: each read is the box's own command with --json, run in this process, its lines caught. Nothing it
+// runs may ask at a terminal under the screen: tty refuses, and says so.
+export type BoxIo = { say(l: string): void; err(l: string): void; ask(p: string): Promise<string>; terminal(): boolean; tty?(argv: string[]): number };
+export type BoxMain = (argv: string[], io?: BoxIo) => Promise<number>;
+export async function boxTui(main: BoxMain, nameOf: () => Promise<string>): Promise<number> {
+  const name = await nameOf();
   let version = "";
+  const quiet = (say: (l: string) => void, err: (l: string) => void, asked: { prompt?: boolean }): BoxIo => ({ say, err, ask: async () => "", terminal: () => false, tty: () => ((asked.prompt = true), 1) });
   return run({
     where: "box",
     version: () => version,
     machines: () => [name],
     async read(_name, argv) {
       const said: string[] = [];
-      await main([...argv, "--json"], { say: (l) => said.push(l), err: () => {}, ask: async () => "", terminal: () => false });
+      await main([...argv, "--json"], quiet((l) => said.push(l), () => {}, {}));
       let e: Env | undefined;
       try {
         e = JSON.parse(said.findLast((l) => l.startsWith("{")) ?? "") as Env;
@@ -108,5 +135,10 @@ export async function boxTui(main: BoxMain): Promise<number> {
       return e ? r : { ok: false, result: null, lines: [tui.unknown] };
     },
     act: (_name, argv) => main(argv),
+    async run(_name, argv, line) {
+      const asked: { prompt?: boolean } = {};
+      const code = await main(argv, quiet(line, line, asked));
+      return { code, ...(asked.prompt ? { prompt: true } : {}) };
+    },
   });
 }
