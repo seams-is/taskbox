@@ -2,6 +2,7 @@
 import type { PassMaker, PlacedMaker } from "../core/passes.ts";
 import { accountsPass } from "./accounts.ts";
 import { beatPass } from "./beat.ts";
+import { checksPass } from "./checks.ts";
 import { connectPass } from "./connect.ts";
 import { controlPass } from "./control.ts";
 import { pfStartsPass } from "../pfstarts.ts";
@@ -24,6 +25,7 @@ const placed = (): readonly PlacedMaker[] => [
   capsPass,
   accountsPass,
   beatPass,
+  checksPass,
   connectPass,
   controlPass,
   endingPass,

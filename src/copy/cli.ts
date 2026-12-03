@@ -140,6 +140,7 @@ export const cli = {
   // Help: the words beside each command's own options
   optionStatusDetail: "Shows each part of the box in full: downloads, each VM, the last job, the commands you can type.",
   optionCheckAway: "Adds the checks for leaving the box.",
+  optionCheckCached: "Shows the last full check the box ran, with its age, and runs none.",
   optionConfirmRefuse: "Refuses the change with this ID.",
   optionConnectGithubJobs: "The repo whose jobs the box runs.",
   optionDrainReason: "Why, for the event log.",

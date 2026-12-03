@@ -245,7 +245,7 @@ describe("box commands over ssh, from a v3 box", () => {
     const { d, box } = v3();
     const r = await runLine(d, ["status"]);
     expect(r.code).toBe(0);
-    expect(box.sent.filter((l) => !l.startsWith("hello"))).toEqual(["status --json --answers 4", "release list --json --answers 4", "check --json --answers 4"]);
+    expect(box.sent.filter((l) => !l.startsWith("hello"))).toEqual(["status --json --answers 4", "release list --json --answers 4", "check --cached --json --answers 4"]);
     expect(r.lines[0]).toMatch(/^taskbox v\S+  /);
     expect(r.lines.some((l) => l.startsWith("taskbox-1") && l.includes("● "))).toBe(true);
   }, CEILING);

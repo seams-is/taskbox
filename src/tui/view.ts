@@ -97,6 +97,8 @@ const ago = (ms: number) => {
   return m < 1 ? status.agoUnderAMinute : m < 90 ? status.agoMinutes(m) : status.agoHours(Math.round(m / 60));
 };
 
+export const agoText = ago;
+
 // One machine's line: its name, state word, version and whether a newer one waits. The marker only in a list of two or more.
 // The light, then the word beside it, so it reads without colour too.
 const lit = (p: PeerState, w = 0): Line => light(p.light, p.word, w);
@@ -148,7 +150,12 @@ export function detail(m: Machine, now: number, named = true, withNext = true): 
   out.push([]);
   if (!c) out.push([[tui.checksReading, "dim"]]);
   else if (!checks.length) out.push([[c.lines[0] ?? tui.checksReading, "dim"]]);
-  else out.push(failedAll.length ? [[tui.checksFail(failed.length, checks.length), failed.length ? "bad" : "wait"]] : [[tui.checksPass(checks.length), "ok"]]);
+  else {
+    // The guard's last full check says how old it is (checkcache.ts).
+    const at = c.result?.at;
+    const age: Line = typeof at === "number" ? [["  "], [status.checksFrom(ago(Math.max(0, now - at))), "dim"]] : [];
+    out.push([...(failedAll.length ? ([[tui.checksFail(failed.length, checks.length), failed.length ? "bad" : "wait"]] as Line) : ([[tui.checksPass(checks.length), "ok"]] as Line)), ...age]);
+  }
   for (const k of failed) out.push(...failing(k, "fail"));
   if (asker.length) out.push([[tui.checksAsker(asker.length), "wait"]]);
   for (const k of asker) out.push(...failing(k, "ask"));

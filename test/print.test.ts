@@ -7,6 +7,15 @@ import { type Read, snapshot } from "../src/tui/view.ts";
 import { checkText } from "../src/ui/checks.ts";
 import { colourOn, plain } from "../src/ui/print.ts";
 import { ANSWERS, machine, NOW, RUNNING } from "./tui-fixtures.ts";
+import { mkdirSync, statSync } from "node:fs";
+import { checksFile, readCachedChecks, writeCachedChecks } from "../src/checkcache.ts";
+import { paths } from "../src/config.ts";
+import { status } from "../src/copy/index.ts";
+import { rootStateOf } from "../src/core/paths.ts";
+import { writeOwnedText } from "../src/core/rootfile.ts";
+import { atBox } from "./cli-run.ts";
+import { FakeSys } from "./fake.ts";
+import { CFG, quietBox, tempRoot, testBox } from "./helpers.ts";
 
 const text = (lines: Parameters<typeof plain>[0][]) => lines.map((l) => plain(l).trimEnd());
 const SELF_MAC = { ...machine("studio", { status: { ok: true, result: { release: "3.0.0-rc.8", jobs: [] }, lines: ["This Mac offers no jobs yet."] }, check: { ok: true, result: { checks: [{ name: "Install", status: "OK" }] }, lines: [] } }), self: true };
@@ -111,3 +120,55 @@ describe("taskbox check", () => {
     expect(lines[1]![0]![1]).toBe("dim");
   });
 });
+
+describe("status reads the guard's last full check, and runs none", () => {
+  const seed = (ageMs: number) => (root: string, sys: { now(): number }) => {
+    const p = paths(root, testBox());
+    mkdirSync(rootStateOf(p).dir, { recursive: true });
+    const rec = { v: 1, at: sys.now() - ageMs, checks: [{ name: "Sleep", status: "OK", detail: "never" }, { name: "Tailscale", status: "FAIL", detail: "not signed in", fix: "type taskbox update" }] };
+    writeOwnedText(checksFile(p), `${JSON.stringify(rec)}\n`, { mode: 0o644, owner: process.getuid!(), chown: () => {} });
+  };
+
+  test("status shows the failing rows with their age; no row's command runs", async () => {
+    const t0 = Date.now();
+    const r = await atBox(["status"], { before: seed(3 * 60_000) });
+    expect(Date.now() - t0).toBeLessThan(1_500);
+    expect(r.out).toContain("Checks: 1 of 2 fail  checks from 3 min ago");
+    expect(r.out).toContain("  ✗ Tailscale: not signed in");
+    expect(r.out).toContain("    Fix: type taskbox update");
+  });
+
+  test("before the guard's first check, status says so", async () => {
+    const r = await atBox(["status"]);
+    expect(r.out).toContain(status.cachedChecksNone);
+  });
+
+  test("check --cached --json answers the record and its time; check alone still runs every row", async () => {
+    const r = await atBox(["check", "--cached", "--json"], { before: seed(60_000) });
+    const e = JSON.parse(r.out[0]!);
+    expect([r.code, e.result.cached, typeof e.result.at, e.result.checks.map((k: { name: string }) => k.name)]).toEqual([1, true, "number", ["Sleep", "Tailscale"]]);
+    const live = await atBox(["check"], { before: seed(60_000) });
+    expect(live.out.filter((l) => /^[✓✗!] /.test(l)).length).toBeGreaterThan(2);
+  });
+
+  test("a record out of shape is no record", () => {
+    const root = tempRoot();
+    const p = paths(root, testBox());
+    mkdirSync(rootStateOf(p).dir, { recursive: true });
+    writeOwnedText(checksFile(p), `${JSON.stringify({ v: 1, at: 5, checks: [{ name: "x\u001b", status: "OK" }] })}\n`, { mode: 0o644, owner: process.getuid!(), chown: () => {} });
+    expect(readCachedChecks(p, process.getuid!()).kind).not.toBe("ok");
+  });
+});
+
+test("the guard's pass writes every row of the check as root, at 644, within check's limits", async () => {
+  const sys = new FakeSys();
+  quietBox(sys);
+  sys.fallbacks.push(() => ({ code: 1, stdout: "", stderr: "" }));
+  const p = paths(tempRoot(), testBox());
+  mkdirSync(rootStateOf(p).dir, { recursive: true });
+  await writeCachedChecks({ sys, cfg: CFG, paths: p, uid: 0, serviceUid: undefined, rootUid: process.getuid!() }, () => {});
+  const r = readCachedChecks(p, process.getuid!());
+  expect(r.kind).toBe("ok");
+  expect(r.kind === "ok" && r.value.checks.length).toBeGreaterThan(20);
+  expect(statSync(checksFile(p)).mode & 0o777).toBe(0o644);
+}, 60_000);

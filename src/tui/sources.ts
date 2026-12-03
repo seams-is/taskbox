@@ -190,7 +190,7 @@ export function boxSource(main: BoxMain, name: string): Source {
 
 // taskbox status: every machine, or the one named, read once and printed as the live screen shows it. Exit 1
 // when a machine gave no status, 2 for a name no machine has. With draw, it reads again every everyMs and
-// redraws, each machine's checks and releases every tenth round.
+// redraws: the status and the guard's last check each round, the releases every tenth.
 export interface Printing {
   only?: string;
   colour: boolean;
@@ -198,6 +198,11 @@ export interface Printing {
   now(): number;
   draw?: { lines(ls: string[]): void; footer: string; everyMs: number; sleep(ms: number): Promise<void>; rounds?: number };
 }
+// status never runs a box's checks: it reads the guard's last full check. This Mac's own checks are quick.
+const PRINT_READS: Record<Kind, string[]> = { ...READS, checks: ["check", "--cached"] };
+// A release list asks GitHub, so status waits for it only briefly, and leaves the version's freshness out when late.
+const PRINT_WAIT_MS: Record<Kind, number> = { ...WAIT_MS, releases: 2_000, checks: 5_000, ops: 5_000 };
+
 export async function printStatus(src: Source, o: Printing): Promise<number> {
   let machines: Machine[] = [...(src.self !== undefined ? [{ name: src.self, self: true }] : []), ...src.machines().map((name) => ({ name }))].map((m) => ({ ...m, got: {}, busy: new Set<Kind>(), at: {} }));
   if (o.only !== undefined) {
@@ -210,8 +215,9 @@ export async function printStatus(src: Source, o: Printing): Promise<number> {
   }
   const read = async (m: Machine, kind: Kind) => {
     let stop = () => {};
-    const late = new Promise<Read>((r) => (stop = realClock.after(WAIT_MS[kind], () => r({ ok: false, offline: true, result: null, lines: [tui.noAnswer(Math.round(WAIT_MS[kind] / 1000))] }))));
-    const r = await Promise.race([src.read(m.self ? SELF : m.name, READS[kind]).catch((e: Error): Read => ({ ok: false, result: null, lines: [String(e?.message ?? e)] })), late]).finally(() => stop());
+    const ms = PRINT_WAIT_MS[kind];
+    const late = new Promise<Read>((r) => (stop = realClock.after(ms, () => r({ ok: false, offline: true, result: null, lines: [tui.noAnswer(Math.round(ms / 1000))] }))));
+    const r = await Promise.race([src.read(m.self ? SELF : m.name, PRINT_READS[kind]).catch((e: Error): Read => ({ ok: false, result: null, lines: [String(e?.message ?? e)] })), late]).finally(() => stop());
     if (kind === "status" && !r.offline) m.okAt = o.now();
     m.got[kind] = kind === "status" || !r.offline ? r : { ...r, offline: false };
     m.at[kind] = o.now();
@@ -227,7 +233,7 @@ export async function printStatus(src: Source, o: Printing): Promise<number> {
   }
   for (let i = 0; i < (o.draw.rounds ?? Infinity); i++) {
     if (i > 0) await o.draw.sleep(o.draw.everyMs);
-    await Promise.all(machines.flatMap((m) => (i % 10 ? ["status"] : ["status", "releases", "checks"]).map((k) => read(m, k as Kind))));
+    await Promise.all(machines.flatMap((m) => (i % 10 ? ["status", "checks"] : ["status", "releases", "checks"]).map((k) => read(m, k as Kind))));
     o.draw.lines([...frame().map((l) => paint(l, Infinity, o.colour).trimEnd()), "", o.draw.footer]);
   }
   return unread() ? 1 : 0;

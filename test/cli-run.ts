@@ -27,7 +27,7 @@ function boxRoot(): string {
 export type Out = { code: number; out: string[]; err: string[]; asked: string[] };
 
 // The box's main as the service account, with stdout and stderr kept apart. No terminal for -w.
-export async function atBox(argv: string[], o: { terminal?: boolean; redraws?: boolean } = {}): Promise<Out> {
+export async function atBox(argv: string[], o: { terminal?: boolean; redraws?: boolean; before?: (root: string, sys: FakeSys) => void } = {}): Promise<Out> {
   const sys = new FakeSys();
   quietBox(sys);
   fakeLaunchd(sys);
@@ -35,6 +35,8 @@ export async function atBox(argv: string[], o: { terminal?: boolean; redraws?: b
   const out: string[] = [];
   const err: string[] = [];
   const asked: string[] = [];
+  const root = boxRoot();
+  o.before?.(root, sys);
   const deps: CliDeps = {
     sys: () => sys,
     uid: CI,
@@ -49,7 +51,7 @@ export async function atBox(argv: string[], o: { terminal?: boolean; redraws?: b
     redraws: () => o.redraws ?? false,
     watchRounds: 2,
     hostname: () => "taskbox-1.local",
-    root: boxRoot(),
+    root,
     chown: () => {},
     rootUid: CI,
   };
