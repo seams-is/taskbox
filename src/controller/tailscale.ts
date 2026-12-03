@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { isEd25519, NAME } from "./home.ts";
 import type { Runner } from "./run.ts";
 import { scrub } from "./scrub.ts";
+import { controller } from "../copy/index.ts";
 
 export const TAG = "tag:taskbox";
 export const APP = "/Applications/Tailscale.app";
@@ -12,7 +13,7 @@ const PLUTIL = "/usr/bin/plutil";
 
 // The App Store app lets the user running it read its status. The standalone app lets admin users only.
 export type AppKind = "app-store" | "standalone" | "unknown" | "none";
-export const APP_NAMES: Record<AppKind, string> = { "app-store": "the App Store app", standalone: "the standalone app", unknown: "a Tailscale app taskbox doesn't know", none: "no Tailscale app" };
+export const APP_NAMES: Record<AppKind, string> = { "app-store": controller.appNameAppStore, standalone: controller.appNameStandalone, unknown: controller.appNameUnknown, none: controller.appNameNone };
 const BUNDLES: Record<string, AppKind> = { "io.tailscale.ipn.macos": "app-store", "io.tailscale.ipn.macsys": "standalone" };
 
 export interface TailscaleDeps {
@@ -62,7 +63,7 @@ export function isTailscaleAddress(a: unknown): a is string {
 function nameOf(p: Record<string, unknown>): string {
   const dns = typeof p.DNSName === "string" ? p.DNSName.split(".")[0]! : "";
   const raw = NAME.test(dns) ? dns : scrub(p.HostName, 63).replace(/[^A-Za-z0-9-]/g, "-").replace(/^-+/, "");
-  return raw || "unnamed";
+  return raw || controller.tailnetUnnamedBox;
 }
 
 function ed25519Keys(v: unknown): string[] {
@@ -118,9 +119,9 @@ export async function readTailnet(d: TailscaleDeps): Promise<StatusRead> {
 export const boxes = (s: TailnetState): Peer[] => s.peers.filter((p) => p.tagged && !p.shared);
 
 export function tailnetProblem(r: Extract<StatusRead, { ok: false }>, app: AppKind): string {
-  if (r.why === "no-app") return "Tailscale isn't installed on this Mac. Install it from the App Store, then sign in.";
-  if (r.why === "timeout") return "Tailscale didn't answer within 10 s. Open the Tailscale app and check it's connected.";
-  if (r.why === "not-json") return "Tailscale's status couldn't be read. Update the Tailscale app.";
-  if (app === "standalone") return "The standalone Tailscale app lets admin users only read its status. Use an admin user, or the App Store app.";
-  return "Tailscale's status couldn't be read. Open the Tailscale app and sign in.";
+  if (r.why === "no-app") return controller.tailscaleNotInstalled;
+  if (r.why === "timeout") return controller.tailscaleTimeout;
+  if (r.why === "not-json") return controller.tailscaleNotJson;
+  if (app === "standalone") return controller.tailscaleStandaloneAdminOnly;
+  return controller.tailscaleUnreadable;
 }

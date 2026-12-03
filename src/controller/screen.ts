@@ -4,11 +4,12 @@ import { cleanLine } from "../envelope.ts";
 import { SIZES, STATES } from "../workspace/model.ts";
 import { answers, forward, type ForwardIo, type One, readLine, show, WATCH_MS } from "./forward.ts";
 import { type Deps, isStop } from "./reach.ts";
+import { controller } from "../copy/index.ts";
 
 export const BOX_KEYS: Record<string, string[]> = { p: ["pause"], x: ["drain"], r: ["resume"] };
 export const CARD_KEYS: Record<string, string[]> = { a: ["workspace", "approve"], s: ["workspace", "approve"], d: ["workspace", "deny"], p: ["workspace", "pause"], r: ["workspace", "resume"], e: ["workspace", "end"] };
-export const HELP = "Up and down pick a box or a card. A box: p pause, x drain, r resume. A card: a approve, s approve with its screen, d deny, p pause, r resume, e end. Each but deny is signed with Touch ID. q quits.";
-export const WORK = "Your agents' work reaches you as PRs: review and merge them, and work in your own clones.";
+export const HELP = controller.screenHelp;
+export const WORK = controller.screenWork;
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
 const OVER = new Set(["denied", "expired", "withdrawn", "ended", "failed"]);
@@ -42,7 +43,7 @@ export function cardsOf(box: string, result: Record<string, unknown> | null | un
   return out;
 }
 
-const cardLine = (c: Card) => `[${c.id}] ${c.state}, ${c.size[0]!.toUpperCase()}${c.size.slice(1)}${c.screen === "asked" ? ", asks for a screen" : c.screen === "granted" ? ", with a screen" : ""}, agent ${c.agent}${c.expires ? `, expires ${c.expires.slice(11, 16)} UTC` : ""}${c.why ? `: "${c.why}"` : ""}`;
+const cardLine = (c: Card) => controller.screenCard(c.id, c.state, `${c.size[0]!.toUpperCase()}${c.size.slice(1)}`, c.screen === "asked" ? controller.screenCardAsksScreen : c.screen === "granted" ? controller.screenCardWithScreen : "", c.agent, c.expires ? controller.screenCardExpires(c.expires.slice(11, 16)) : "", c.why ? controller.screenCardWhy(c.why) : "");
 
 type Item = { kind: "box"; box: string } | { kind: "card"; card: Card };
 
@@ -106,7 +107,7 @@ async function screen(d: Deps, io: ScreenIo, keys: AsyncIterator<string>): Promi
       const shown = { ...d, out: (l: string) => (signing.push(l), io.draw([...last, "", ...signing])) };
       const code = await forward(shown, argv, { out: (l) => out.push(l), draw: () => {} });
       const what = argv.slice(0, argv.indexOf("--box")).join(" ");
-      said = `${what} on ${argv.at(-1)}: ${code === 0 ? "done" : "not done"}. ${out.filter((l) => !/^(Now|Did|Next):/.test(l)).slice(-1)[0] ?? ""}`.trim();
+      said = controller.screenSaid(what, argv.at(-1)!, code === 0 ? controller.screenDone : controller.screenNotDone, out.filter((l) => !/^(Now|Did|Next):/.test(l)).slice(-1)[0] ?? "").trim();
     }
   }
   return EXIT.ok;

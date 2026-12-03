@@ -1,5 +1,6 @@
 // The controller's folder at 0700 and config.json at 0600.
 // A box trusts the controller no more than any other session of its agent account.
+import { controller } from "../copy/index.ts";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { realClock } from "../clock.ts";
@@ -91,7 +92,7 @@ export function isEd25519(b64: string): boolean {
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/;
 export const ACCOUNT = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 export const RESERVED = new Set(["root", "daemon", "nobody", "admin", "administrator", "guest", "Shared"]);
-export const agentProblem = (a: string): string | undefined => (!ACCOUNT.test(a) ? "isn't an account name" : RESERVED.has(a) || a.startsWith("_") ? "is a name taskbox never uses for an agent account" : undefined);
+export const agentProblem = (a: string): string | undefined => (!ACCOUNT.test(a) ? controller.homeNotAnAccountName : RESERVED.has(a) || a.startsWith("_") ? controller.homeReservedAgentName : undefined);
 
 export function readSmall(path: string, max: number): { text: string; mode: number } | { why: "missing" | "not-a-file" | "unreadable" } {
   let fd: number;
@@ -170,18 +171,18 @@ function writePrivate(path: string, body: string): void {
 export function ensureDir(h: Home): void {
   mkdirSync(h.dir, { recursive: true, mode: 0o700 });
   const st = lstatSync(h.dir);
-  if (!st.isDirectory()) throw new Error(`${h.dir} isn't a folder`);
+  if (!st.isDirectory()) throw new Error(controller.homeNotAFolder(h.dir));
   if ((st.mode & 0o777) !== 0o700) chmodSync(h.dir, 0o700);
 }
 
 // Names and Tailscale IDs compare ignoring case (APFS names known-hosts files by ID); no name may be another box's
 // ID, so --box always means one box.
 export function configProblem(boxes: Paired[]): string | undefined {
-  if (boxes.length > MAX_BOXES) return `taskbox keeps at most ${MAX_BOXES} boxes`;
+  if (boxes.length > MAX_BOXES) return controller.homeTooManyBoxes(MAX_BOXES);
   const names = boxes.map((b) => b.name.toLowerCase());
   const nodes = boxes.map((b) => b.node.toLowerCase());
-  if (new Set(names).size !== boxes.length || new Set(nodes).size !== boxes.length) return "two boxes share a name or a Tailscale ID";
-  if (names.some((n, i) => nodes.some((id, j) => i !== j && n === id))) return "a box's name is another box's Tailscale ID";
+  if (new Set(names).size !== boxes.length || new Set(nodes).size !== boxes.length) return controller.homeBoxesShareName;
+  if (names.some((n, i) => nodes.some((id, j) => i !== j && n === id))) return controller.homeNameIsAnotherId;
   return undefined;
 }
 
@@ -201,7 +202,7 @@ export function setUpController(h: Home, from: Source | null = null, channel: Ch
     if (!r.config.source && from) writeConfig(h, { ...r.config, source: from });
     return;
   }
-  if (r.why !== "missing") throw new Error(`${h.config} is there but isn't the controller's config`);
+  if (r.why !== "missing") throw new Error(controller.homeConfigNotController(h.config));
   writeConfig(h, { role: "controller", boxes: [], source: from, default: null, channel });
 }
 
@@ -209,9 +210,9 @@ export function setUpController(h: Home, from: Source | null = null, channel: Ch
 export const knownHostsLine = (node: string, hostKey: string) => `${node} ssh-ed25519 ${hostKey}\n`;
 
 export function knownHostsFor(h: Home, node: string): string {
-  if (!NODE.test(node)) throw new Error("not a StableNodeID");
+  if (!NODE.test(node)) throw new Error(controller.homeNotAStableNodeId);
   mkdirSync(h.knownHostsDir, { recursive: true, mode: 0o700 });
-  if (!lstatSync(h.knownHostsDir).isDirectory()) throw new Error(`${h.knownHostsDir} isn't a folder`);
+  if (!lstatSync(h.knownHostsDir).isDirectory()) throw new Error(controller.homeNotAFolder(h.knownHostsDir));
   return join(h.knownHostsDir, node);
 }
 
@@ -220,7 +221,7 @@ export function findBox(c: Config, sel: string): Paired | undefined {
 }
 
 export function writeKnownHosts(path: string, node: string, hostKey: string): void {
-  if (!NODE.test(node) || !isEd25519(hostKey)) throw new Error("not a node and key ssh can use");
+  if (!NODE.test(node) || !isEd25519(hostKey)) throw new Error(controller.homeNotNodeAndKey);
   writePrivate(path, knownHostsLine(node, hostKey));
 }
 

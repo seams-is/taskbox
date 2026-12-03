@@ -1,6 +1,7 @@
 // Each paired box's last agreed answers version, kept beside the pairing in answers.json (0600). A box that drops to an older version reads on, and the controller says so once.
 import { join } from "node:path";
 import { type Home, NODE, readSmall, writePrivateFile } from "./home.ts";
+import { controller } from "../copy/index.ts";
 
 type Seen = Record<string, { answers: number; release: string | null }>;
 
@@ -32,5 +33,5 @@ export function rememberAnswers(h: Home, node: string, name: string, answers: nu
   } catch {}
   if (!before || answers >= before.answers) return undefined;
   const safe = name.replace(/[^A-Za-z0-9-]/g, "").slice(0, 64);
-  return `${safe} answers version ${answers} now, and answered ${before.answers} before${before.release ? ` (${before.release})` : ""}: was it rolled back? Its reads carry less, so check it at the box if you didn't roll it back.`;
+  return controller.answersRolledBack(safe, answers, before.answers, before.release ? controller.answersBeforeRelease(before.release) : "");
 }

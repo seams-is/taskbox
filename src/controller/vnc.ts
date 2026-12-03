@@ -4,6 +4,7 @@ import { createCipheriv, createDiffieHellman, createHash, randomBytes } from "no
 import { createConnection, type Socket } from "node:net";
 import { type Clock, realClock } from "../clock.ts";
 import { charSym, keysOf, type ScreenAct } from "../workspace/screenact.ts";
+import { controller } from "../copy/index.ts";
 
 export const PORT = 5900;
 export const VNC_MS = 30_000;
@@ -33,7 +34,7 @@ class Reader {
       this.wait?.();
     });
     const end = (e?: Error) => {
-      this.done ??= e ?? new VncError("the box closed the screen connection");
+      this.done ??= e ?? new VncError(controller.vncClosed);
       this.wait?.();
     };
     s.on("error", end);
@@ -41,7 +42,7 @@ class Reader {
   }
   async read(n: number): Promise<Buffer> {
     while (this.buf.length < n) {
-      if (this.done) throw this.done instanceof VncError ? this.done : new VncError(`the screen connection failed (${this.done.message.slice(0, 80)})`);
+      if (this.done) throw this.done instanceof VncError ? this.done : new VncError(controller.vncFailed(this.done.message.slice(0, 80)));
       await new Promise<void>((r) => (this.wait = r));
       this.wait = undefined;
     }
@@ -65,7 +66,7 @@ export function appleLogin(o: { generator: number; prime: Buffer; serverKey: Buf
   const field = (v: string) => {
     const b = randomBytes(64);
     const t = Buffer.from(v, "utf8");
-    if (t.length > 63) throw new VncError("the account's name or password is too long for Screen Sharing");
+    if (t.length > 63) throw new VncError(controller.vncCredentialTooLong);
     t.copy(b);
     b[t.length] = 0;
     return b;
@@ -86,35 +87,35 @@ export interface Session {
 
 export async function open(o: { host: string; user: string; password: string; dial?: Dial; timeoutMs?: number; clock?: Pick<Clock, "after"> }): Promise<Session> {
   const s = (o.dial ?? dial)(o.host, PORT);
-  const cancel = (o.clock ?? realClock).after(o.timeoutMs ?? VNC_MS, () => s.destroy(new VncError("the screen didn't answer in time")), { unref: true });
+  const cancel = (o.clock ?? realClock).after(o.timeoutMs ?? VNC_MS, () => s.destroy(new VncError(controller.vncTimeout)), { unref: true });
   s.on("close", () => cancel());
   const r = new Reader(s);
   try {
     const hello = (await r.read(12)).toString("latin1");
-    if (!/^RFB 003\.\d{3}\n$/.test(hello)) throw new VncError("the box's screen didn't answer as Screen Sharing does");
+    if (!/^RFB 003\.\d{3}\n$/.test(hello)) throw new VncError(controller.vncNotScreenSharing);
     s.write("RFB 003.008\n");
     const n = (await r.read(1))[0]!;
-    if (n === 0) throw new VncError("the box's Screen Sharing refused the connection");
+    if (n === 0) throw new VncError(controller.vncRefused);
     const types = [...(await r.read(n))];
-    if (!types.includes(APPLE_LOGIN)) throw new VncError("the box's Screen Sharing doesn't offer the account login taskbox uses");
+    if (!types.includes(APPLE_LOGIN)) throw new VncError(controller.vncNoLogin);
     s.write(Buffer.from([APPLE_LOGIN]));
     const head = await r.read(4);
     const generator = head.readUInt16BE(0);
     const len = head.readUInt16BE(2);
-    if (len < 64 || len > 1024) throw new VncError("the box's Screen Sharing sent a key taskbox doesn't take");
+    if (len < 64 || len > 1024) throw new VncError(controller.vncBadKey);
     const prime = await r.read(len);
     const serverKey = await r.read(len);
     const login = appleLogin({ generator, prime, serverKey, user: o.user, password: o.password });
     s.write(Buffer.concat([login.cipher, login.clientKey]));
-    if ((await r.read(4)).readUInt32BE(0) !== 0) throw new VncError("the box's Screen Sharing refused the account's login", true);
+    if ((await r.read(4)).readUInt32BE(0) !== 0) throw new VncError(controller.vncLoginRefused, true);
     s.write(Buffer.from([1])); // shared: other connections to this session stay
     const init = await r.read(24);
     const width = init.readUInt16BE(0);
     const height = init.readUInt16BE(2);
     const nameLen = init.readUInt32BE(20);
-    if (nameLen > 1024) throw new VncError("the box's screen sent a name too long");
+    if (nameLen > 1024) throw new VncError(controller.vncNameTooLong);
     await r.read(nameLen);
-    if (width < 1 || height < 1 || width > SIDE_MAX || height > SIDE_MAX || width * height > PIXELS_MAX) throw new VncError("the box's screen is a size taskbox doesn't read");
+    if (width < 1 || height < 1 || width > SIDE_MAX || height > SIDE_MAX || width * height > PIXELS_MAX) throw new VncError(controller.vncSize);
     // 32 bits a pixel, little-endian, true colour, red at bit 16; raw frames only.
     s.write(Buffer.from([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]));
     s.write(Buffer.from([2, 0, 0, 1, 0, 0, 0, 0]));
@@ -133,16 +134,16 @@ export async function open(o: { host: string; user: string; password: string; di
           if (t === 2) continue;
           if (t === 3) {
             const l = (await r.read(7)).readUInt32BE(3);
-            if (l > 1_000_000) throw new VncError("the box's screen sent too much text");
+            if (l > 1_000_000) throw new VncError(controller.vncTooMuchText);
             await r.read(l);
             continue;
           }
-          if (t !== 0) throw new VncError(`the box's screen sent a message taskbox doesn't read (${t})`);
+          if (t !== 0) throw new VncError(controller.vncUnreadMessage(t));
           const rects = (await r.read(3)).readUInt16BE(1);
           for (let i = 0; i < rects; i++) {
             const h = await r.read(12);
             const [x, y, w, hh] = [h.readUInt16BE(0), h.readUInt16BE(2), h.readUInt16BE(4), h.readUInt16BE(6)];
-            if (h.readInt32BE(8) !== 0 || x + w > width || y + hh > height) throw new VncError("the box's screen sent a frame taskbox didn't ask for");
+            if (h.readInt32BE(8) !== 0 || x + w > width || y + hh > height) throw new VncError(controller.vncUnaskedFrame);
             const rect = await r.read(w * hh * 4);
             for (let row = 0; row < hh; row++) rect.copy(px, ((y + row) * width + x) * 4, row * w * 4, (row + 1) * w * 4);
           }
@@ -172,7 +173,7 @@ export async function open(o: { host: string; user: string; password: string; di
   } catch (e) {
     s.destroy();
     cancel();
-    throw e instanceof VncError ? e : new VncError(`the screen connection failed (${String((e as Error)?.message ?? e).slice(0, 80)})`);
+    throw e instanceof VncError ? e : new VncError(controller.vncFailed(String((e as Error)?.message ?? e).slice(0, 80)));
   }
 }
 

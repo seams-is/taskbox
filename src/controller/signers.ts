@@ -9,6 +9,7 @@ import { type Clock, type Pending, parseRevoke, parseSignerState, REVOKE, revoke
 import type { Runner } from "./run.ts";
 import { type Home, readSmall, type Source, writePrivateFile } from "./home.ts";
 import { type Fetch, findRelease, get, MAX, SIGNATURE, STATEMENT } from "./releases.ts";
+import { release } from "../copy/index.ts";
 
 export type SignedCheck = (o: { message: Uint8Array; signature: Uint8Array; pinned: string; workRoot: string }) => Promise<{ ok: true; signer?: string } | { ok: false; why: string }>;
 
@@ -18,7 +19,7 @@ export const pinFile = (h: Home) => join(h.dir, "allowed_signers");
 // The pin, or why there is none. With no copy of its own, the controller refuses: a release's own
 // signers file is never taken in its place.
 export function readPin(h: Home): SignerState | string {
-  const none = "This controller has no copy of its release keys, so no release can be checked. Install taskbox for a controller again, from its release page.";
+  const none = release.pinNone;
   if (existsSync(stateFile(h))) {
     const r = readSmall(stateFile(h), 256 * 1024);
     if (!("text" in r)) return none;
@@ -51,7 +52,7 @@ export async function readCarrying(d: { fetch: Fetch; signed: SignedCheck }, sou
     const r = await readOne(d, source, cur, p, work, now);
     if ("problem" in r) {
       problem = r.problem;
-      said.push(`${r.problem}, so the release key add waits`);
+      said.push(release.carryingAddWaits(r.problem));
       continue;
     }
     cur = r.state;
@@ -69,7 +70,7 @@ async function readOne(d: { fetch: Fetch; signed: SignedCheck }, source: Source,
   const tag = tagOf(p.version!);
   const fail = (why: string) => ({ problem: why });
   const found = await findRelease(d.fetch, source, tag, 15_000, "beta");
-  if (!found.ok) return fail(`the release ${tag} that carries the signer change can't be read`);
+  if (!found.ok) return fail(release.carryingUnreadable(tag));
   const asset = async (name: string, max: number) => {
     const url = found.value.assets[name];
     if (!url) return undefined;
@@ -80,7 +81,7 @@ async function readOne(d: { fetch: Fetch; signed: SignedCheck }, source: Source,
   const signature = await asset(SIGNATURE, MAX[SIGNATURE]);
   const st = statement ? parseStatement(new TextDecoder().decode(statement)) : undefined;
   const sv = statement && signature ? await d.signed({ message: statement, signature, pinned: s.pinned, workRoot: work }) : undefined;
-  if (!st || st.tag !== tag || !sv?.ok) return fail(`${tag}'s statement isn't signed by a pinned key`);
+  if (!st || st.tag !== tag || !sv?.ok) return fail(release.carryingNotSigned(tag));
   const list = listOf(st, await asset(REVOKES, REVOKES_MAX));
   if (typeof list === "string") return fail(list);
   const one = await asset(REVOKE, 4096);
@@ -88,7 +89,7 @@ async function readOne(d: { fetch: Fetch; signed: SignedCheck }, source: Source,
   if (one) {
     const r = parseRevoke(new TextDecoder().decode(one));
     const v = r && oneSig ? await d.signed({ message: one, signature: oneSig, pinned: s.pinned, workRoot: work }) : undefined;
-    if (!r || !v?.ok || !v.signer) return fail(`a revoke on ${tag} isn't one signed by a pinned key`);
+    if (!r || !v?.ok || !v.signer) return fail(release.carryingRevokeNotSigned(tag));
     const done = revoke(s, r, v.signer);
     if (!("why" in done)) return { state: done.state, said: done.said };
   }

@@ -1,6 +1,7 @@
 // The key rotations: one op type per box key, started by the controller (signed) or an admin at the box.
 // Cancel before the switch: runner and source drop the new App (connectflow.ts cancelPending); tailscale puts the old sign-in back; approver drops its wait.
 import type { OpDecl } from "./decl.ts";
+import { github } from "../copy/index.ts";
 
 export const ROTATE = { runner: "key-rotate-runner", source: "key-rotate-source", approver: "key-rotate-approver", tailscale: "key-rotate-tailscale" } as const;
 export type Which = keyof typeof ROTATE;
@@ -20,13 +21,13 @@ const app = (which: "runner" | "source"): OpDecl => ({
   // A restart fails it; the next rotation finds its new App pending and finishes it.
   onBoot: () => "fail",
   who: ["owner", "admin"],
-  wayBack: "It is switching to the new App already: taskbox key list shows it once it ends.",
+  wayBack: github.rotateAppWayBack,
   async cancel(c, op, actor) {
     const ended = await endIt!(c, op, actor);
     if (!ended.ok) return ended;
     const { cancelPending } = await import("../connectflow.ts");
     const lines = await cancelPending(c, op.id).catch(() => [] as string[]);
-    return { ...ended, said: [ended.said, "The old App stays in use.", ...lines].join(" ").slice(0, 400) };
+    return { ...ended, said: [ended.said, github.rotateOldAppStaysInUse, ...lines].join(" ").slice(0, 400) };
   },
 });
 
@@ -40,7 +41,7 @@ export const optypes: OpDecl[] = [
     exclusive: true,
     onBoot: () => "fail",
     who: ["owner", "admin"],
-    wayBack: "The box is signing in with its new key: the Tailscale row in taskbox check says when it is back.",
+    wayBack: github.rotateTsWayBack,
     cancel: endIt,
   },
   {
@@ -49,16 +50,16 @@ export const optypes: OpDecl[] = [
     pointOfNoReturn: "pinning",
     onBoot: () => "fail",
     who: ["owner"],
-    wayBack: "The new key is pinned already: taskbox key list shows it.",
+    wayBack: github.rotateApproverWayBack,
     // The wait goes first, under pending.json's lock, so a confirm at the same moment either took it (op past its point of no return) or finds it gone.
     async cancel(c, op, actor) {
       const { dropApproverWait } = await import("../approverkeys.ts");
       const n = await dropApproverWait(c, op.id).catch(() => 0);
       const { readOp } = await import("../core/ops.ts");
       const now = readOp({ dir: c.state.ops, owner: c.rootUid }, op.id);
-      if (!n && now.kind === "ok" && now.value.phase === "pinning") return { ok: false, code: "failed", said: "The rotation was confirmed at the box already, so it can't be cancelled. The new key is pinned." };
+      if (!n && now.kind === "ok" && now.value.phase === "pinning") return { ok: false, code: "failed", said: github.rotateApproverConfirmedCantCancel };
       const ended = await endIt!(c, op, actor);
-      return ended.ok ? { ...ended, said: `${ended.said} ${n ? "The wait for confirm is dropped; the box keeps the old key." : "Nothing waited for confirm."}` } : ended;
+      return ended.ok ? { ...ended, said: `${ended.said} ${n ? github.rotateApproverWaitDropped : github.rotateApproverNothingWaited}` } : ended;
     },
   },
 ];

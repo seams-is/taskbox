@@ -8,6 +8,7 @@ import { CONTROL_NS, parseStatement, signsInProcess, type Statement } from "../c
 import { type Home, readConfig } from "./home.ts";
 import type { Runner } from "./run.ts";
 import { scrub } from "./scrub.ts";
+import { controller } from "../copy/index.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
@@ -51,25 +52,25 @@ export interface Key {
 export function signingKey(h: Home, uid: number): Key | { why: string } {
   try {
     const st = lstatSync(h.approver);
-    if (!st.isDirectory() || st.uid !== uid || (st.mode & 0o077) !== 0) return { why: "The approver key's folder isn't this user's own at 0700, so nothing is signed here." };
+    if (!st.isDirectory() || st.uid !== uid || (st.mode & 0o077) !== 0) return { why: controller.signerFolderNotOwn };
   } catch {
-    return { why: "This controller has no approver key yet. Type taskbox box add, which makes it." };
+    return { why: controller.signerNoKeyYet };
   }
   const pubs = readdirSync(h.approver).filter((f) => /^taskbox-approver-[0-9a-f]{8}\.pub$/.test(f));
-  if (pubs.length !== 1) return { why: `The approver folder holds ${pubs.length} keys, and taskbox uses one.` };
+  if (pubs.length !== 1) return { why: controller.signerFolderKeyCount(pubs.length) };
   const pub = join(h.approver, pubs[0]!);
   const handle = pub.slice(0, -4);
   try {
     for (const f of [pub, handle]) {
       const s = lstatSync(f);
-      if (!s.isFile() || s.uid !== uid || s.size > 4096) return { why: `${f} isn't a key file of this user's.` };
+      if (!s.isFile() || s.uid !== uid || s.size > 4096) return { why: controller.signerNotOwnKeyFile(f) };
     }
     const [type, b64] = readFileSync(pub, "utf8").trim().split(/\s+/);
     const key = `${type} ${b64}`;
-    if (approverKeyProblem(key)) return { why: "The approver key isn't a Secure Enclave key the box takes." };
+    if (approverKeyProblem(key)) return { why: controller.signerKeyNotEnclave };
     return { handle, key, fingerprint: fingerprint(key) };
   } catch {
-    return { why: "The approver key can't be read." };
+    return { why: controller.signerKeyUnreadable };
   }
 }
 
@@ -78,8 +79,8 @@ export function signingKey(h: Home, uid: number): Key | { why: string } {
 // whole, it isn't signed.
 export const RENDER_MAX = 600;
 export function render(s: Statement, boxName: string): string {
-  const args = Object.keys(s.args).length ? ` with ${JSON.stringify(s.args)}` : "";
-  return `Sign for ${boxName} (install ${s.box}): taskbox ${s.action.replace(".", " ")}${args}, subject ${s.subject}, at ${s.at}, nonce ${s.nonce}.`;
+  const args = Object.keys(s.args).length ? controller.signStatementWith(JSON.stringify(s.args)) : "";
+  return controller.signStatement(boxName, s.box, s.action.replace(".", " "), args, s.subject, s.at, s.nonce);
 }
 
 // The box's name comes from the pairing whose install ID the statement names; an unknown one is refused.
@@ -87,20 +88,20 @@ export function keySigner(d: SignerDeps): Signer {
   return async (message) => {
     const text = new TextDecoder().decode(message);
     const s = parseStatement(text);
-    if (!s) return { ok: false, reason: "refused", why: "That isn't a statement taskbox signs. Nothing was signed." };
+    if (!s) return { ok: false, reason: "refused", why: controller.signNotStatement };
     const c = readConfig(d.home);
     const box = c.ok ? c.config.boxes.find((b) => b.installId === s.box) : undefined;
-    if (!box) return { ok: false, reason: "refused", why: "The statement is for a box this controller hasn't paired. Nothing was signed." };
+    if (!box) return { ok: false, reason: "refused", why: controller.signUnpairedBox };
     const line = render(s, box.name);
-    if (line.length > RENDER_MAX || /[^\x20-\x7e]/.test(line)) return { ok: false, reason: "refused", why: "The statement is too long to show whole, so it isn't signed." };
+    if (line.length > RENDER_MAX || /[^\x20-\x7e]/.test(line)) return { ok: false, reason: "refused", why: controller.signTooLong };
     const k = signingKey(d.home, d.uid);
     if ("why" in k) return { ok: false, reason: "no-key", why: k.why };
     d.say(line);
-    d.say("Touch ID asks next.");
+    d.say(controller.signTouchIdNext);
     const r = await d.run([SSH_KEYGEN, "-Y", "sign", "-n", CONTROL_NS, "-f", k.handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: message, env: { SSH_SK_PROVIDER: SK_PROVIDER } });
-    if (r.timedOut) return { ok: false, reason: "declined", why: "Touch ID wasn't given in time. Nothing was sent." };
+    if (r.timedOut) return { ok: false, reason: "declined", why: controller.signTouchIdTimeout };
     // The signature must be this key's, over these bytes, under taskbox-control, with presence set.
-    if (r.code !== 0 || !signsInProcess(k.key, message, r.stdout, CONTROL_NS)) return { ok: false, reason: "declined", why: "The approver key didn't sign: Touch ID was declined, or the key refused. Nothing was sent." };
+    if (r.code !== 0 || !signsInProcess(k.key, message, r.stdout, CONTROL_NS)) return { ok: false, reason: "declined", why: controller.signDeclined };
     return { ok: true, signature: r.stdout };
   };
 }
@@ -144,32 +145,32 @@ export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
   };
   for (const f of readdirSync(d.home.approver)) if (/^export-/.test(f)) rmSync(join(d.home.approver, f), { recursive: true, force: true });
   let ids = await list();
-  if (!ids) return { why: "sc_auth couldn't list the Secure Enclave's identities." };
+  if (!ids) return { why: controller.scAuthCantList };
   // An identity this controller didn't make may have been made with no Touch ID (-t none), which
   // nothing here can tell from its listing. It is never adopted: after a typed yes it is deleted and
   // made again with -t bio.
   const mine = madeHash(d.home);
   const strangers = ids.filter((h) => h !== mine);
   if (strangers.length) {
-    d.say(`The Secure Enclave holds ${strangers.length === 1 ? "an identity" : `${strangers.length} identities`} labelled ${LABEL} that this controller didn't make, so its Touch ID setting can't be trusted.`);
-    if (!d.tty || !d.ask || (await d.ask(`Type yes to delete ${strangers.length === 1 ? "it" : "them"} and make the key again with Touch ID: `)).trim() !== "yes") return { why: `No approver key was made: a ${LABEL} identity this controller didn't make is in the way.` };
+    d.say(controller.strangersHold(strangers.length === 1 ? controller.strangersOne : controller.strangersMany(strangers.length), LABEL));
+    if (!d.tty || !d.ask || (await d.ask(controller.strangersAsk(strangers.length === 1 ? controller.strangersIt : controller.strangersThem))).trim() !== "yes") return { why: controller.strangersInTheWay(LABEL) };
     for (const h of strangers) {
       const del = await d.run([SC_AUTH, "delete-ctk-identity", "-h", h], { limitMs: 30_000, maxBytes: 64_000 });
-      if (del.code !== 0) return { why: `sc_auth couldn't delete the identity ${h}.` };
+      if (del.code !== 0) return { why: controller.scAuthCantDelete(h) };
     }
     ids = ids.filter((h) => h === mine);
   }
   if (!ids.length) {
-    d.say("macOS makes the approver key in the Secure Enclave, with Touch ID on each use. Touch ID may ask.");
+    d.say(controller.scAuthMakes);
     const made = await d.run([SC_AUTH, "create-ctk-identity", "-l", LABEL, "-k", "p-256-ne", "-t", "bio"], { limitMs: SIGN_MS, maxBytes: 64_000 });
-    if (made.code !== 0) return { why: `sc_auth couldn't make the key: ${scrub(made.stderr || made.stdout, 160) || `exit ${made.code}`}` };
+    if (made.code !== 0) return { why: controller.scAuthCantMake(scrub(made.stderr || made.stdout, 160) || controller.signExit(made.code)) };
     const after = (await list()) ?? [];
     const fresh = after.filter((h) => !ids!.includes(h));
-    if (fresh.length !== 1) return { why: `sc_auth made the key, but lists ${after.length} identities labelled ${LABEL}.` };
+    if (fresh.length !== 1) return { why: controller.scAuthMadeButLists(after.length, LABEL) };
     writeFileSync(join(d.home.approver, "made"), `${fresh[0]}\n`, { mode: 0o600 });
     ids = fresh;
   }
-  if (ids.length !== 1) return { why: `sc_auth lists ${ids.length} identities labelled ${LABEL}, and taskbox uses one.` };
+  if (ids.length !== 1) return { why: controller.scAuthListsMany(ids.length, LABEL) };
   const want = ids[0]!;
   // ssh-keygen -K writes every key the provider has into the folder it runs in: a fresh one, so
   // nothing is written over. Only the pair whose point is that identity's is kept.
@@ -177,14 +178,14 @@ export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
   chmodSync(tmp, 0o700);
   try {
     const got = await d.run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: SIGN_MS, maxBytes: 64_000, cwd: tmp, env: { SSH_SK_PROVIDER: SK_PROVIDER } });
-    if (got.code !== 0) return { why: `ssh-keygen couldn't read the key from the Secure Enclave: ${scrub(got.stderr || got.stdout, 160) || `exit ${got.code}`}` };
+    if (got.code !== 0) return { why: controller.sshKeygenCantRead(scrub(got.stderr || got.stdout, 160) || controller.signExit(got.code)) };
     const found = readdirSync(tmp)
       .filter((f) => f.endsWith(".pub"))
       .filter((f) => {
         const line = readFileSync(join(tmp, f), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
         return !approverKeyProblem(line) && pointHash(line) === want;
       });
-    if (found.length !== 1) return { why: `ssh-keygen gave ${found.length} keys for the ${LABEL} identity, so taskbox kept none.` };
+    if (found.length !== 1) return { why: controller.sshKeygenKeyCount(found.length, LABEL) };
     const to = join(d.home.approver, `${KEY_LABEL}-${want.slice(0, 8).toLowerCase()}`);
     renameSync(join(tmp, found[0]!.slice(0, -4)), to);
     renameSync(join(tmp, found[0]!), `${to}.pub`);

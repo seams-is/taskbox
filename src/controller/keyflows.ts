@@ -1,4 +1,5 @@
 // key rotate and key add approver run here and sign, so the person types no key material.
+import { github } from "../copy/index.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,9 +40,9 @@ export async function keyMain(d: Deps, argv: readonly string[], io: { out: (l: s
   const cut = cutBox(argv);
   if ("no" in cut) return (io.out(cut.no), EXIT.usage);
   const [, verb, which, ...extra] = cut.rest;
-  if (extra.length) return (io.out(`taskbox key ${verb} ${which ?? ""} takes nothing more here: this controller makes what the box needs.`), EXIT.usage);
-  if (verb === "add" && which !== "approver") return (io.out("taskbox key add takes approver."), EXIT.usage);
-  if (verb === "rotate" && !["runner", "source", "approver", "tailscale"].includes(which ?? "")) return (io.out("taskbox key rotate takes runner, source, approver or tailscale."), EXIT.usage);
+  if (extra.length) return (io.out(github.awayKeyTakesNothingMore(verb!, which ?? "")), EXIT.usage);
+  if (verb === "add" && which !== "approver") return (io.out(github.awayKeyAddTakes), EXIT.usage);
+  if (verb === "rotate" && !["runner", "source", "approver", "tailscale"].includes(which ?? "")) return (io.out(github.awayKeyRotateTakes), EXIT.usage);
   const all = verb === "rotate" && which === "approver";
   const links = await linksFor(d, all && cut.sel === undefined ? "all" : cut.sel, all);
   if (isStop(links)) return (io.out(links.stop), io.out(links.next), EXIT.failed);
@@ -49,19 +50,19 @@ export async function keyMain(d: Deps, argv: readonly string[], io: { out: (l: s
   if (which === "approver") return rotateHere(d, links, io.out);
   if (which === "tailscale") {
     const r = await rotateTailscale({ ...flowDeps(d, io.out, links[0]), box: links[0]!, open: openUrl(d) });
-    return "why" in r ? (io.out(`Not rotated: ${r.why}.`), EXIT.failed) : EXIT.ok;
+    return "why" in r ? (io.out(github.awayNotRotatedDot(r.why)), EXIT.failed) : EXIT.ok;
   }
   const box = links[0]!;
   const list = await box.run(["key", "list", "--json"]);
   const org = typeof list?.result?.org === "string" ? list.result.org : undefined;
-  if (!org) return (io.out(`${box.name} didn't say its org, so the new App can't be made from here. At the box: taskbox key rotate ${which}.`), EXIT.failed);
+  if (!org) return (io.out(github.awayKeyNoOrg(box.name, which!)), EXIT.failed);
   const make = hooks(d).makeApp ?? makeApp;
   const ok = await rotateAppKey({ ...flowDeps(d, io.out, box), box, role: which as "runner" | "source", open: openUrl(d), make: (role, appName, state) => make(role, org, appName, state, io.out) });
   return ok ? EXIT.ok : EXIT.failed;
 }
 
 function makeApp(role: "runner" | "source", org: string, appName: string, state: string, out: (l: string) => void): Promise<string | undefined> {
-  out(`Your browser opens GitHub to make ${appName}: click Create GitHub App. You need to be an owner of ${org}.`);
+  out(github.awayMakeAppOpens(appName, org));
   return new Promise((resolve) => {
     let done = false;
     const s = serveOnce({ role, org, appName, state, pageToken: randomBytes(32).toString("hex"), minutes: 60, open: true, watch: process.pid }, (e) => {
@@ -91,7 +92,7 @@ async function rotateHere(d: Deps, links: BoxLink[], out: (l: string) => void): 
   });
   if (!r.key) return EXIT.failed;
   if (r.boxes.some((b) => b.state !== "pinned")) {
-    out("This controller keeps signing with the old key until every box pins the new one. Once each box is confirmed, type taskbox key rotate approver again to finish.");
+    out(github.awayKeepsOldKey);
     return r.boxes.some((b) => b.state === "refused" || b.state === "offline") ? EXIT.failed : EXIT.ok;
   }
   const made = (() => {
@@ -107,7 +108,7 @@ async function rotateHere(d: Deps, links: BoxLink[], out: (l: string) => void): 
   renameSync(next.approver, d.home.approver);
   if (/^[0-9A-F]{40}$/.test(made)) await d.run([SC_AUTH, "delete-ctk-identity", "-h", made], { limitMs: 30_000, maxBytes: 64_000 });
   rmSync(old, { recursive: true, force: true });
-  out("Rotated: every box pins the new approver key, and this controller signs with it now. The old key is deleted.");
+  out(github.awayRotated);
   return EXIT.ok;
 }
 

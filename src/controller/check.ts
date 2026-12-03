@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { controller } from "../copy/index.ts";
 import { join } from "node:path";
 import { pairedNames } from "./commands.ts";
 import { type SetupDeps, STEPS } from "./setup.ts";
@@ -17,7 +18,6 @@ export interface Line {
   fix?: string;
 }
 
-const SKIP = "Fix the line above first.";
 
 export interface BoxLines {
   box: Paired;
@@ -31,24 +31,24 @@ export async function controllerChecks(d: Deps, setupDeps?: SetupDeps): Promise<
 
   const ts = await readTailnet(tsDeps(d));
   const app = await whichApp(tsDeps(d));
-  if (!ts.ok) add("Tailscale", false, "can't be read", tailnetProblem(ts, app));
-  else add("Tailscale", ts.state.running, ts.state.running ? "on and connected" : `off: it reads ${ts.state.backendState || "nothing"}`, "Open Tailscale and connect.");
-  add("Tailscale app", app === "app-store" || app === "standalone", APP_NAMES[app], app === "none" ? "Install Tailscale from the App Store, then sign in." : "Use Tailscale from the App Store.");
+  if (!ts.ok) add(controller.checkTailscale, false, controller.checkTailscaleCantBeRead, tailnetProblem(ts, app));
+  else add(controller.checkTailscale, ts.state.running, ts.state.running ? controller.checkTailscaleOn : controller.checkTailscaleOff(ts.state.backendState || controller.checkTailscaleReadsNothing), controller.checkTailscaleConnect);
+  add(controller.checkTailscaleApp, app === "app-store" || app === "standalone", APP_NAMES[app], app === "none" ? controller.checkTailscaleInstall : controller.checkTailscaleUseAppStore);
 
   const cfg = readConfig(d.home);
   const boxes = cfg.ok ? cfg.config.boxes : [];
-  if (!cfg.ok) add("Config", false, cfg.why === "missing" || cfg.why === "not-controller" ? "taskbox isn't installed for a controller here" : `${d.home.config} couldn't be read`, "Install taskbox for a controller again, then type taskbox box add.");
-  else add("Config", cfg.mode === 0o600, cfg.mode === 0o600 ? "mode 600" : `mode ${cfg.mode.toString(8)}, open to other users`, `Type chmod 600 "${d.home.config}".`);
+  if (!cfg.ok) add(controller.checkConfig, false, cfg.why === "missing" || cfg.why === "not-controller" ? controller.checkConfigNotController : controller.checkConfigUnreadable(d.home.config), controller.checkConfigReinstall);
+  else add(controller.checkConfig, cfg.mode === 0o600, cfg.mode === 0o600 ? controller.checkConfigMode600 : controller.checkConfigModeOpen(cfg.mode.toString(8)), controller.checkConfigChmod(d.home.config));
   const installed = existsSync(join(d.home.bin, "taskbox")) && existsSync(join(d.home.current, "app", "src", "controller", "main.ts"));
-  add("Install", installed, installed ? `taskbox ${d.version}, from signed releases` : "no signed release in use", "Install taskbox for a controller again, from its release page.");
+  add(controller.checkInstall, installed, installed ? controller.checkInstallSigned(d.version) : controller.checkInstallNoSigned, controller.checkInstallReinstall);
 
-  add("Pairing", boxes.length > 0, boxes.length ? `${boxes.length} ${boxes.length === 1 ? "box" : "boxes"}: ${boxes.map((b) => b.name).join(", ")}` : "no box paired", "Type taskbox box add.");
+  add(controller.checkPairing, boxes.length > 0, boxes.length ? controller.checkPairingBoxes(boxes.length, boxes.length === 1 ? controller.checkBoxSingular : controller.checkBoxPlural, boxes.map((b) => b.name).join(", ")) : controller.checkPairingNone, controller.checkPairingAdd);
   const key = signingKey(d.home, d.uid ?? -1);
-  add("Approver key", "key" in key, "key" in key ? key.fingerprint : key.why, "Type taskbox box add, which makes it.");
+  add(controller.checkApproverKey, "key" in key, "key" in key ? key.fingerprint : key.why, controller.checkApproverKeyAdd);
   if (setupDeps)
     for (const st of STEPS) {
       const done = await st.done(setupDeps);
-      add(st.name, done, done ? "set up" : "not set up", st.signIn ? "Type taskbox self setup." : "Type taskbox self check --fix.");
+      add(st.name, done, done ? controller.checkStepDone : controller.checkStepNotDone, st.signIn ? controller.checkStepSignIn : controller.checkStepFix);
     }
   const state = ts.ok && ts.state.running ? ts.state : undefined;
   return { lines: out, boxes: await Promise.all(boxes.map((b) => boxLines(d, b, state))) };
@@ -58,40 +58,40 @@ async function boxLines(d: Deps, box: Paired, state: TailnetState | undefined): 
   const out: Line[] = [];
   const add = (name: string, ok: boolean, detail: string, fix?: string) => out.push({ name, ok, detail, ...(ok ? {} : { fix }) });
   if (!state) {
-    add("Pairing", false, "unchecked: Tailscale can't be read", SKIP);
+    add(controller.checkPairing, false, controller.checkPairingUnchecked, controller.checkFixAboveFirst);
     return { box, lines: out };
   }
   const p = peerOrStop(box, state);
   if (isStop(p)) {
-    add("Pairing", false, p.stop, p.next);
+    add(controller.checkPairing, false, p.stop, p.next);
     return { box, lines: out };
   }
-  add("Pairing", true, `${box.name} (${box.node}), tagged, online, host key as paired`);
+  add(controller.checkPairing, true, controller.checkPairingOk(box.name, box.node));
   const knownHosts = knownHostsFor(d.home, box.node);
   writeKnownHosts(knownHosts, box.node, box.hostKey);
   const target = { address: p.address, node: box.node, knownHosts, user: box.agent };
   const h = await helloOf(d, target, box.name);
   if (isStop(h)) {
-    add("Agent account", false, h.stop, h.next);
-    add("Box release", false, "not checked", SKIP);
+    add(controller.checkAgentAccount, false, h.stop, h.next);
+    add(controller.checkBoxRelease, false, controller.checkNotChecked, controller.checkFixAboveFirst);
     return { box, lines: out };
   }
   const bad = helloStop(box.name, h, box.installId);
-  add("Agent account", !bad, bad ? bad.stop : `${box.agent} answers hello, role box, install ID as paired`, bad?.next);
-  add("Box release", true, `${h.release ?? "release not known"}, answers version ${h.answers}; this controller ${d.version}, answers version ${ANSWERS}`);
+  add(controller.checkAgentAccount, !bad, bad ? bad.stop : controller.checkAgentAccountOk(box.agent), bad?.next);
+  add(controller.checkBoxRelease, true, controller.checkBoxReleaseOk(h.release ?? controller.checkReleaseNotKnown, h.answers, d.version, ANSWERS));
   return bad ? { box, lines: out } : { box, lines: out, connected: { box, target, hello: h, state } };
 }
 
-const lineText = (l: Line) => `${l.ok ? "OK  " : "FAIL"}  ${l.name}: ${l.detail}${l.fix ? `. ${l.fix}` : ""}`.replace(/\.\. /g, ". ");
+const lineText = (l: Line) => `${l.ok ? controller.checkOk : controller.checkFail}  ${l.name}: ${l.detail}${l.fix ? `. ${l.fix}` : ""}`.replace(/\.\. /g, ". ");
 
 export async function check(d: Deps, setupDeps?: SetupDeps): Promise<Screen> {
   const r = await controllerChecks(d, setupDeps);
-  const lines = [header(r.boxes.length ? r.boxes.map((b) => b.box.name) : pairedNames(d), d.version), "On this controller:", ...r.lines.map(lineText)];
+  const lines = [header(r.boxes.length ? r.boxes.map((b) => b.box.name) : pairedNames(d), d.version), controller.checkOnThisController, ...r.lines.map(lineText)];
   let failed = r.lines.filter((l) => !l.ok).length;
   for (const b of r.boxes) {
-    lines.push("", `${b.box.name}'s pairing:`, ...b.lines.map(lineText));
+    lines.push("", controller.checkBoxPairing(b.box.name), ...b.lines.map(lineText));
     failed += b.lines.filter((l) => !l.ok).length;
   }
-  const now = failed ? `${failed} ${failed === 1 ? "check fails" : "checks fail"}.` : "Every check passes.";
-  return { lines: [...lines, ...footer(now, "Ran the controller's checks.", failed ? "Fix the first FAIL line: its fix is on it." : "Nothing to do. Each box's own checks: taskbox check --box all.")], code: failed ? 1 : 0 };
+  const now = failed ? (failed === 1 ? controller.checkFailsOne(failed) : controller.checkFailsMany(failed)) : controller.checkEveryPasses;
+  return { lines: [...lines, ...footer(now, controller.checkDid, failed ? controller.checkNextFix : controller.checkNextNothing)], code: failed ? 1 : 0 };
 }
