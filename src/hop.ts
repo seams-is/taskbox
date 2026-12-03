@@ -281,10 +281,13 @@ export async function removeRollbackWatch(sys: Sys, p: Pick<Paths, "guardPlist" 
 export const KNOWN_DAEMONS = [GUARD_LABEL, TAILSCALED_LABEL, `${LABEL_PREFIX}.tailscaled-reload`, ROLLBACK_LABEL];
 export const KNOWN_AGENTS = [AGENT_LABEL];
 
-// A missing or unreadable tag keeps guardwatch, so the guard is never left unwatched.
+// The v3 daemons undo keeps when it goes back to a v3 install: guardwatch, and the GitHub key keeper, which
+// every GitHub call of the loop and the guard goes through. Before v3.0.0-rc.8 the keeper went too, and every
+// GitHub call then failed as "network". A missing or unreadable tag keeps both, so the guard is never left unwatched.
+export const V3_DAEMONS = [`${LABEL_PREFIX}.guardwatch`, `${LABEL_PREFIX}.broker`];
 export function laterDaemons(tag: unknown): string[] {
   const major = typeof tag === "string" ? Number(/^v(\d{1,3})\./.exec(tag)?.[1]) : NaN;
-  return major < 3 ? [] : [`${LABEL_PREFIX}.guardwatch`];
+  return major < 3 ? [] : [...V3_DAEMONS];
 }
 
 // Op jobs have their plists in root's ops folder, outside these folders, so every op job launchd

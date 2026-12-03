@@ -42,6 +42,7 @@ import type { Sys } from "./sys.ts";
 import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
 import { commandList, firstWords, registry, shellCommands } from "./registry.ts";
 import { placeTailscaledLog } from "./tslog.ts";
+import { githubReach, type ReachDeps, restartKept } from "./keeperback.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
 import { setup } from "./copy/index.ts";
 
@@ -495,7 +496,7 @@ function readText(path: string): string | undefined {
 }
 
 // The watcher goes back to the install it left, whatever a newer release says.
-export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; locked?: boolean; floorFrom?: string; selfOp?: string } = {}): Promise<number> {
+export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; locked?: boolean; floorFrom?: string; selfOp?: string; reach?: Pick<ReachDeps, "ask" | "here"> } = {}): Promise<number> {
   if (!o.locked) {
     return withUpdateLock(
       d.paths,
@@ -576,6 +577,12 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     if (put) did += ` ${put}`;
     const r = await restartServices(d, before, current);
     if (r) did += ` ${r}`;
+    // The kept install's own guardwatch and key keeper, then GitHub through the keeper, before the go-back is called done.
+    const k = await restartKept({ sys: d.sys, p: d.paths, ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) }, before, ships).catch(() => ({ did: [], missed: [setup.undoKeptDaemonsUnread] }));
+    if (k.did.length) did += ` ${setup.undoRestartedKept(k.did.join(" and "))}`;
+    if (k.missed.length) did += ` ${setup.undoDidntRestartKept(k.missed.join(" and "))}`;
+    const reach = ships.length ? await githubReach({ sys: d.sys, p: d.paths, ...o.reach }) : undefined;
+    if (reach) did += ` ${reach.ok ? setup.undoGithubReached : setup.undoGithubNotReached(noControl(reach.why))}`;
   }
   try {
     relink(d.paths.prev, basename(current));

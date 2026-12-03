@@ -188,6 +188,15 @@ export const github = {
   // Connect: cancel
   opWayBack: "It is keeping its Apps already: taskbox connect status shows them once it ends.",
 
+  // The guard puts the key keeper's daemon back
+  keeperBackDid: "keeping: put the GitHub key keeper's daemon back, so GitHub calls go through it again",
+  keeperBackNoAccount: (account: string) => `the GitHub key keeper's daemon is gone and its account, ${account}, isn't on this Mac. As your admin user at the box, type taskbox update`,
+  keeperBackNoPlist: (bug: string) => `the GitHub key keeper's daemon is gone and this release has no plist to put back. ${bug}`,
+  keeperWhat: "the GitHub key keeper",
+  guardwatchWhat: "guardwatch",
+  keeperSocketMissing: "the GitHub key keeper's socket isn't there",
+  keeperBackNotLoaded: (why: string) => `the GitHub key keeper's daemon didn't load again (${why}). As your admin user at the box, type taskbox update`,
+
   // The key keeper's counts
   keeperAnsweredInHour: (total: number, hour: string) => `The GitHub key keeper answered ${total} asks in the hour from ${hour}:00.`,
 

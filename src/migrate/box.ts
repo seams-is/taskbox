@@ -13,7 +13,7 @@ import { isObj, readOwnedJson } from "../core/rootfile.ts";
 import { clientFor, wantsOf, writeBoxKeys, sourceSettings } from "../connectflow.ts";
 import { BROKER_LABEL, GUARDWATCH_LABEL, readBeat, runningPid, watchPaths } from "../guardwatch.ts";
 import { readRollbackWatch, removeRollbackWatch, writeRollbackWatch } from "../hop.ts";
-import { retirePrevious, setSetuid } from "../install.ts";
+import { keepAgent, retirePrevious, setSetuid } from "../install.ts";
 import { FETCHED, fetchTool } from "./tools.ts";
 import { BROKER_ACCOUNT, brokerFoldersProblem, brokerPathsOf, keyFileName, placePending, promoteKey, readAdoptedKey } from "../keys.ts";
 import { linkTarget, withUpdateLock } from "../layout.ts";
@@ -222,6 +222,9 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const plan = await planAccountsStep(d.sys, d.p, { ...(a.agent !== undefined ? { agent: a.agent } : {}), people: [] }, poolOf(a, undefined), undefined, REMOTE_SHELL, root);
       const done = await applyAccountsStep(accountDeps(d), d.p, plan, { poolShell: GATE_SHELL, event: (type, subject, text) => events.write({ type, subject, actor: "taskbox", text }) });
       if (done.stop) throw new Error(done.stop);
+      // v2's agent becomes v3's, with its spool and all v3 gives the agent (install.ts v2Agent). The guard's keeping pass does the same on a box moved before this.
+      const agent = await keepAgent({ sys: d.sys, paths: d.p, chown: d.chown ?? chownSync, ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) }, a.agent);
+      if (agent) return update.needsYouAccounts(agent).slice(0, 240);
       return plan.lines.find((l) => /leaves it alone/.test(l)) ? update.needsYouAccounts(plan.lines.find((l) => /leaves it alone/.test(l))!).slice(0, 240) : undefined;
     },
     daemons: locked(async () => {

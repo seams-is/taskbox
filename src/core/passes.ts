@@ -23,6 +23,7 @@ export interface PassCtx {
   writer: boolean; // the guard under its current label, the one writer of root's state
   rootUid?: number;
   ws?: () => Promise<unknown>;
+  chown?: (path: string, uid: number, gid: number) => void; // tests only: the guard runs as root and uses lchown
 }
 
 export interface PassMaker {

@@ -50,6 +50,7 @@ import { settingsFilesForApp, SHA, updateState, writeInForce, writeValidated } f
 import { validateCommit } from "./settings/commit.ts";
 import { thisBox } from "./settings/repo.ts";
 import { writeBoxKeys } from "./connectflow.ts";
+import { readV2Copy } from "./migrate/v2settings.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
 import { placeTailscaledLog } from "./tslog.ts";
@@ -598,7 +599,8 @@ export async function retirePrevious(d: Pick<InstallDeps, "sys" | "paths" | "say
 // The agent's home is root's, empty and read-only, so whoever reaches it over Tailscale SSH can change nothing.
 // Never /Users/<agent>: macOS keeps folders there that even root can't chown once the user has logged in.
 // claimed: an admin typed the name of an account taskbox placed. No other account taskbox didn't make is taken.
-export async function placeAgent(d: AgentDeps, user: string, target: string = agentHomeFor(d, user), claimed = false): Promise<void> {
+// claimed: an admin typed its name at the box, or "v2": the move from v2 named it as v2's own agent (v2Agent).
+export async function placeAgent(d: AgentDeps, user: string, target: string = agentHomeFor(d, user), claimed: boolean | "v2" = false): Promise<void> {
   const deps = accountDeps(d);
   const uid = await uidOf(d, user);
   if (uid === undefined) {
@@ -612,7 +614,7 @@ export async function placeAgent(d: AgentDeps, user: string, target: string = ag
     rec.made[user] = { role: "placed", uid, ...(guid ? { guid } : {}) };
     writeRecord(d, d.paths.accountsRecord, rec);
     try {
-      accountEvent(d)("account.placed", user, setup.installAgentPlacedEvent(user));
+      accountEvent(d)("account.placed", user, claimed === "v2" ? setup.installAgentPlacedV2Event(user) : setup.installAgentPlacedEvent(user));
     } catch {}
   }
   const root = d.rootUid ?? 0;
@@ -633,13 +635,23 @@ export async function keepAgent(d: Pick<InstallDeps, "sys" | "paths" | "chown" |
     if (user === undefined || (await uidOf(d, user)) === undefined) return undefined;
     const plan = await planAgent(d.sys, user, readRecord(d.paths.accountsRecord), REMOTE_SHELL);
     if ("stop" in plan) return plan.stop;
-    // Never taken here: an account taskbox didn't make waits for an admin's typed yes at the box.
-    if (plan.claim) return setup.installAgentWaits(user);
-    await placeAgent({ ...d, say: () => {}, ask: async () => "", tty: () => 1, again: setup.installTypeUpdateAgain }, user);
+    // An account taskbox didn't make waits for an admin's typed yes at the box, unless the move from v2 named it as v2's agent.
+    const v2 = plan.claim && v2Agent(d, user);
+    if (plan.claim && !v2) return setup.installAgentWaits(user);
+    await placeAgent({ ...d, say: () => {}, ask: async () => "", tty: () => 1, again: setup.installTypeUpdateAgain }, user, agentHomeFor(d, user), v2 ? "v2" : false);
     return undefined;
   } catch (e) {
     return (e as Error).message;
   }
+}
+
+// v2 set up its agent in an account a person made, with taskbox's shell and the old home (planAgent's claim).
+// An admin started the move from v2, and the move kept v2's settings in root's state (migrate/v2settings.ts):
+// when they name this account as the agent, that move is the admin's yes, so the account is taken as v3's agent.
+export function v2Agent(d: Pick<InstallDeps, "paths" | "rootUid">, user: string): boolean {
+  const doc = readV2Copy(d.paths.app, d.rootUid ?? 0);
+  const a = doc?.accounts;
+  return !!a && typeof a === "object" && (a as { agent?: unknown }).agent === user;
 }
 
 // The guard's LaunchDaemon sends stdout and stderr to /dev/null, so a line on stderr alone is never seen.

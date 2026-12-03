@@ -2,7 +2,7 @@
 // planAgent refuses any other account before the yes; placeAgent makes it, or puts it back as it
 // should be, before anything is installed. A fake macOS directory stands for dscl and its friends.
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { validateAccounts } from "../src/access.ts";
@@ -12,7 +12,13 @@ import { guardAgent, install, type InstallDeps, keepAgent, placeAgent, Stop } fr
 import { Log } from "../src/log.ts";
 import { readFileSync } from "node:fs";
 import { FakeSys } from "./fake.ts";
-import { tempRoot, testBox } from "./helpers.ts";
+import { CFG, tempRoot, testBox } from "./helpers.ts";
+import { rootStateOf } from "../src/core/paths.ts";
+import { spoolProblem } from "../src/core/spool.ts";
+import { requestHandlers } from "../src/core/dispatch.ts";
+import { keepingPass } from "../src/passes/keeping.ts";
+import { requestsJob } from "../src/passes/requests.ts";
+import { v2SettingsPath, writeV2Copy } from "../src/migrate/v2settings.ts";
 
 const AGENT = "taskbox-agent";
 const guidFor = (uid: number) => `0F0F0F0F-0000-0000-0000-${String(uid).padStart(12, "0")}`;
@@ -364,5 +370,54 @@ describe("an agent step that stops the install", () => {
     expect(r.e).toBeInstanceOf(Stop);
     expect(writes(r.sys)).toEqual([]);
     untouched(r);
+  });
+});
+
+// taskbox-1 moved from v2.6.1, whose agent is remote, an account a person made. The move kept v2's settings
+// in root's state; with them naming remote, the move is the admin's yes, and remote becomes v3's agent.
+describe("v2's agent, named other than v3's default", () => {
+  const me = process.getuid!();
+  const v2Box = (named = "remote") => {
+    const dir = new Dir().add("remote", earlier({ uid: me }));
+    const sys = dir.sys();
+    const { d, p } = placeDeps(sys);
+    mkdirSync(join(p.app, ".."), { recursive: true });
+    mkdirSync(dirname(v2SettingsPath(p.app)), { recursive: true });
+    writeV2Copy(p.app, { project: "app", accounts: { service: "ci", agent: named, people: [] } }, { owner: me });
+    return { dir, sys, d, p, g: { sys, paths: p, chown: d.chown, rootUid: me } };
+  };
+
+  test("the guard takes it as the move named it, with no password, hidden and off the unlock list", async () => {
+    const { dir, p, g } = v2Box();
+    expect(await keepAgent(g, "remote")).toBeUndefined();
+    expect(readRecord(p.accountsRecord).made.remote).toEqual({ role: "placed", uid: me, guid: guidFor(me) });
+    const u = dir.users.remote!;
+    expect([u.unlocks, u.attrs.AuthenticationAuthority, u.attrs.ShadowHashData, u.attrs.IsHidden]).toEqual([false, undefined, undefined, "1"]);
+  });
+
+  test("settings from v2 that named another account give it nothing", async () => {
+    const { sys, p, g } = v2Box("someone");
+    expect(await keepAgent(g, "remote")).toContain("taskbox update");
+    expect(writes(sys)).toEqual([]);
+    expect(readRecord(p.accountsRecord).made.remote).toBeUndefined();
+  });
+
+  test("an upgraded box is put right by the guard's keeping pass: the agent spool opens and a request goes through", async () => {
+    const { p, sys } = v2Box();
+    const s = rootStateOf(p);
+    mkdirSync(s.dir, { recursive: true, mode: 0o755 });
+    chmodSync(s.dir, 0o755);
+    const cfg = { ...CFG, accounts: { service: "ci", agent: "remote", people: [] } };
+    const logs: string[] = [];
+    const c = { sys, cfg, p, log: { write: (l: string) => void logs.push(l) }, writer: true, rootUid: me, chown: () => {} };
+    const requests = requestsJob({ c, handlers: requestHandlers(), chown: () => {} });
+    // Before the keeping pass, the spool is closed and missing: what the controller saw.
+    await expect(requests()).rejects.toThrow("the agent spool is closed");
+    expect(spoolProblem(s.agentSpool, me, me)).toBe("the spool is missing");
+    await keepingPass.make(c)!.start!(sys.now())!();
+    expect(logs).toContain("keeping: took remote as the agent account, with its spool");
+    expect(readRecord(p.accountsRecord).made.remote?.role).toBe("placed");
+    await requests();
+    expect(spoolProblem(s.agentSpool, me, me)).toBeUndefined();
   });
 });

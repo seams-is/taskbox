@@ -56,7 +56,8 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
   return async () => {
     if (c.cfg.accounts.agent === undefined) return;
     const pass = passes++;
-    if (pass % REFRESH === 0) agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root });
+    // Read again every pass while it isn't recorded, so the spool opens on the pass after the keeping pass takes the agent.
+    if (pass % REFRESH === 0 || agent === undefined) agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root });
     if (agent === undefined) throw new Error(guard.agentAccountNotRecorded);
     placeSpool(s.agentSpool, agent, root, d.chown ?? lchownSync);
     boot ??= await bootId(c.sys);

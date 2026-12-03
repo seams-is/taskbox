@@ -442,6 +442,7 @@ export const update = {
   logKeepingRemoved: (what: string) => `keeping: removed ${what}, which taskbox no longer has`,
   logKeepingProblem: (problems: string) => `keeping: ${problems}`,
   logKeepingClear: "keeping: nothing is wrong now",
+  logKeepingAgentTaken: (agent: string) => `keeping: took ${agent} as the agent account, with its spool`,
   logOpStopped: (type: string, why: string) => `the ${type} stopped: ${why}`,
   logNotResumed: (why: string) => `the box couldn't be resumed: ${why}`,
   logReloadFailed: (why: string) => `the daemons' reload failed: ${why}; the rollback watcher acts if the guard never starts`,
