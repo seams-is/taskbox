@@ -122,8 +122,6 @@ export interface CommandSpec {
   first?: (c: Ctx) => Promise<number | undefined>;
   early?: (c: Ctx) => Promise<Outcome>;
   run?: (c: BoxCtx) => Promise<Outcome>;
-  // A signed command's own step after the guard answered, as the asker: diagnose reads the bundle the guard left for it.
-  afterSigned?: (c: BoxCtx, o: Outcome) => Promise<Outcome>;
   answer?: (c: BoxCtx) => Promise<{ v3: Record<string, unknown>; exit: number; result?: Record<string, unknown> }>;
   linesFrom?: (result: Record<string, unknown>) => string[];
 }

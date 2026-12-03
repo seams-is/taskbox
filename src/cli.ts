@@ -273,8 +273,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if ((spec.flags ?? []).includes("signed")) {
     if (typeof c.flags.signed === "string") {
       const { signedRun } = await import("./core/asker.ts");
-      const after = spec.afterSigned;
-      const s: CommandSpec = { path: spec.path, summary: spec.summary, who: spec.who, ...(spec.flags ? { flags: spec.flags } : {}), shell: true, run: after ? async (x) => after(x, await signedRun(x)) : signedRun, did: cli.didSignedRequest };
+      const s: CommandSpec = { path: spec.path, summary: spec.summary, who: spec.who, ...(spec.flags ? { flags: spec.flags } : {}), shell: true, run: signedRun, did: cli.didSignedRequest };
       const sc: BoxCtx = { ...c, spec: s };
       return sc.json ? answer(sc, name) : text(sc, say);
     }

@@ -532,7 +532,6 @@ export const controller = {
   boxCheckNoStatus: "?",
   boxCheckDetail: (detail: string) => `: ${detail}`,
   boxCheckFix: (fix: string) => `      Fix: ${fix}`,
-  diagnoseSaved: (box: string, dir: string) => `Saved ${box}'s diagnose bundle to ${dir}`,
   boxCheckLine: (status: string, name: string, detail: string) => `${status}  ${name}${detail}`,
 
   // workspace connect --screen: opening Screen Sharing

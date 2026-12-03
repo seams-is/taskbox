@@ -479,14 +479,6 @@ export const guard = {
   passesFixOther: (pass: string) => `At the box, as your admin user, type taskbox logs --from guard --grep "${pass} pass", then taskbox update.`,
   passesRow: "Guard passes",
 
-  // taskbox diagnose
-  diagnoseNeedsAdmin: "taskbox diagnose at the box is an admin's: type it as your admin user. From the controller it is signed.",
-  diagnoseWrote: (dir: string) => `Wrote the box's diagnose bundle to ${dir}`,
-  diagnoseNotLeft: "the guard answered, but its diagnose bundle wasn't there to read. Type taskbox diagnose again.",
-  diagnoseArgs: "diagnose takes --hours N only, from 1 to 168",
-  diagnoseNoAgent: "the agent account isn't the one accounts.json records, so the bundle has no reader. At the box, as your admin user, type taskbox update.",
-  diagnoseFolderNotRoots: (dir: string) => `${dir} isn't root's folder, so no bundle was left there. At the box, as your admin user, type taskbox update.`,
-  diagnoseReady: "The diagnose bundle is ready.",
 
   // Check rows: op deadlines
   deadlineOp: (type: string, id: string) => `the ${type} ${id}`,
