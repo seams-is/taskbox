@@ -452,9 +452,9 @@ export const setup = {
   removePoolRecordMissed: (why: string) => `the workspace account's record (${why})`,
   // Remove: the end
   removeWhy: (n: number, s: string) => `${n} thing${s} weren't removed`,
-  removeNowDone: (except: string) => `Now: removed${except}. taskbox isn't installed.`,
+  removeNowDone: (except: string) => `Removed${except}. taskbox isn't installed.`,
   removeExcept: ", except what's listed below",
-  removeDid: (list: string) => `Did: ${list}.`,
+  removeDid: (list: string) => `Done: ${list}.`,
   removeNotRemoved: (list: string) => `Not removed: ${list}.`,
   removeTsStuck: "taskbox's Tailscale didn't stop, so the taskbox command was kept to finish the job: restart the Mac, then type taskbox remove again.",
   removeByHand: (names: string, it: string) => ` In System Settings, Users & Groups, delete ${names} if you no longer need ${it}.`,
@@ -539,6 +539,11 @@ export const setup = {
   checkRanAllOk: (n: number) => `Ran ${n} checks: all OK.`,
   checkRanFailed: (n: number, failed: number, names: string) => `Ran ${n} checks: ${failed} failed (${names}).`,
   checkNextFix: (name: string) => `The fix on the ${name} line above.`,
+  // The last lines of taskbox check
+  checkAllPassed: (n: number) => `All ${n} checks passed.`,
+  checkNoneFailed: (n: number, skipped: number) => `None of the ${n} checks failed. ${skipped} ${skipped === 1 ? "was" : "were"} skipped.`,
+  checkSomeFailed: (failed: number, n: number) => `${failed} of ${n} checks failed.`,
+  checkFixFirst: (name: string, fix: string) => `Fix first: ${name}: ${fix}`,
   // Also shown for: taskbox prune
   pruneAsService: (service: string) => `Run taskbox prune as ${service}: the images and VMs are ${service}'s.`,
   pruneLeftovers: (n: number, s: string) => `${n} leftover VM${s}.`,

@@ -36,6 +36,7 @@ import { readRate } from "./sourcerate.ts";
 import { timingsLine } from "./timings.ts";
 import { readJobs } from "./jobs.ts";
 import { computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
+import { jsonOnly } from "./help.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
 import type { Sys } from "./sys.ts";
@@ -44,7 +45,7 @@ import { commandList, firstWords, registry, shellCommands } from "./registry.ts"
 import { placeTailscaledLog } from "./tslog.ts";
 import { githubReach, type ReachDeps, restartKept } from "./keeperback.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
-import { setup } from "./copy/index.ts";
+import { setup, status as statusText } from "./copy/index.ts";
 
 export interface OpsDeps {
   sys: Sys;
@@ -159,7 +160,7 @@ export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] 
   const running = asService(d) ? await loopRunning(d.sys, d.uid) : undefined;
   d.say(setup.statusHeadline(d.paths.project, headline(s)));
   d.say(setup.statusInstalled(installedLine(d.paths)));
-  if (d.paths.agent) d.say(`  Controller: pairs with this box as ${d.paths.agent}. On the controller: taskbox box add NAME --agent ${d.paths.agent}`);
+  if (d.paths.agent) d.say(statusText.controllerLine(d.paths.agent));
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
   if (avail) d.say(setup.statusAvailable(avail));
   const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
@@ -261,9 +262,18 @@ export async function check(c: CheckContext, d: OpsDeps, versions: Versions, jso
   const failed = checks.filter((k) => k.status === "FAIL");
   const s = await stateNow(d);
   const did = allOk(checks) ? setup.checkRanAllOk(checks.length) : setup.checkRanFailed(checks.length, failed.length, failed.map((k) => k.name).join(", "));
-  const next = failed.length ? setup.checkNextFix(failed[0]!.name) : s.next;
-  for (const l of footer(s, did, next)) d.say(l);
+  d.say("");
+  for (const l of checkEnd(checks)) d.say(l);
+  for (const l of footer(s, did, failed.length ? jsonOnly(setup.checkNextFix(failed[0]!.name)) : undefined)) d.say(l);
   return failed.length ? 1 : 0;
+}
+
+// The end of taskbox check: how many failed, then the first failing row's fix in full, or that all passed.
+export function checkEnd(checks: readonly Check[], first = checks.find((k) => k.status === "FAIL")): string[] {
+  const failed = checks.filter((k) => k.status === "FAIL").length;
+  const skipped = checks.filter((k) => k.status === "SKIP").length;
+  if (!first) return [skipped ? setup.checkNoneFailed(checks.length, skipped) : setup.checkAllPassed(checks.length)];
+  return [setup.checkSomeFailed(failed, checks.length), setup.checkFixFirst(first.name, first.detail)];
 }
 
 export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean; yes?: boolean } = {}): Promise<number> {
@@ -298,6 +308,7 @@ export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean
   for (const l of lines) d.say(l);
   const s = await stateNow(d);
   const did = notes.length || cleaned.removed ? setup.pruneDid((Math.max(0, freed) / 1e9).toFixed(1)) : setup.pruneNothing;
+  d.say(did);
   for (const l of footer(s, did)) d.say(l);
   return 0;
 }
@@ -604,6 +615,7 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     did += ` ${setup.undoNewerNotKept(noControl((e as Error).message).slice(0, 80))}`;
   }
   prune(d.paths);
+  d.say(did);
   for (const l of footer(await stateNow(d), did, setup.statusNextCheck)) d.say(l);
   return 0;
 }
@@ -1132,6 +1144,7 @@ export async function unlock(d: OpsDeps, c: CheckContext, tty: (argv: string[]) 
   }
   // An unlock list that can't be read is never read as "can't unlock": fdesetup isn't asked.
   if ((await canUnlock(d.sys, d.paths.service)) === "unknown") {
+    d.say(setup.unlockDidUnknown(UNLOCK_UNKNOWN));
     for (const l of footer(await stateNow(d), setup.unlockDidUnknown(UNLOCK_UNKNOWN), setup.unlockNextAgainRestart)) d.say(l);
     return 1;
   }
@@ -1141,6 +1154,7 @@ export async function unlock(d: OpsDeps, c: CheckContext, tty: (argv: string[]) 
   const done = after.status === "OK";
   const s = d.paths.service;
   const did = done ? setup.unlockDone(s) : setup.unlockStill(s, code);
+  d.say(did);
   for (const l of footer(await stateNow(d), did, done ? NOTHING : setup.unlockNextAgain)) d.say(l);
   return done ? 0 : 1;
 }

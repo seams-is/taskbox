@@ -67,7 +67,7 @@ export function peerOrStop(box: Paired, s: TailnetState): { peer: Peer; address:
 export function sshStop(name: string, why: SshFailure, limitMs: number, said?: string): Stop {
   switch (why) {
     case "no-account":
-      return { stop: `${name} has no account for this controller to reach${said ? ` (${said})` : ""}.`, next: `At ${name}, taskbox status shows the right account on its Controller line. Then type taskbox box add ${name} --agent ACCOUNT.` };
+      return { stop: controller.sshNoAccount(name, said ? controller.sshSaid(said) : ""), next: controller.sshNoAccountNext(name) };
     case "host-key":
       return { stop: controller.sshHostKey(name), next: controller.anotherMachine };
     case "refused":

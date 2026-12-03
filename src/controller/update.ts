@@ -11,7 +11,7 @@ import { clockNow, pinFile, readCarrying, readPin, savePin, type SignedCheck, se
 import type { Deps } from "./reach.ts";
 import { appendEvent } from "./events.ts";
 import { type Home, readConfig, readSmall, setUpController, type Source, writeConfig, writePrivateFile } from "./home.ts";
-import { type Fetch, findRelease, get, MAX, newer, RELEASE_TAG, releaseProblem, SIGNATURE, STATEMENT, tarballName } from "./releases.ts";
+import { type Fetch, findRelease, get, MAX, newer, RELEASE_TAG, releaseNext, releaseProblem, SIGNATURE, STATEMENT, tarballName } from "./releases.ts";
 import { footer, header, type Screen } from "./screens.ts";
 import { Refused, refuseOdd, unpack } from "./unpack.ts";
 import { controller } from "../copy/index.ts";
@@ -44,13 +44,13 @@ export function linkCommand(userHome: string, target: string, userPath: string):
   const out: string[] = [];
   try {
     if (isLink(link) && readlinkSync(link) === target) return out;
-    if (existsSync(link) || isLink(link)) return [`${link} is there already and isn't taskbox's, so it was left alone. Type "${target}", or remove ${link} and install again.`];
+    if (existsSync(link) || isLink(link)) return [controller.linkNotOurs(link, target)];
     mkdirSync(dir, { recursive: true, mode: 0o755 });
     symlinkSync(target, link);
   } catch (e) {
-    return [`The taskbox command couldn't be linked into ${dir} (${(e as Error).message.slice(0, 80)}). Type "${target}" instead.`];
+    return [controller.linkFailed(dir, (e as Error).message.slice(0, 80), target)];
   }
-  out.push(`Linked the taskbox command into ${dir}.`);
+  out.push(controller.linkDone(dir));
   if (!onPath.has(dir)) {
     const profile = join(userHome, ".zprofile");
     const line = `export PATH="${dir}:$PATH" # added by taskbox`;
@@ -59,7 +59,7 @@ export function linkCommand(userHome: string, target: string, userPath: string):
       text = readFileSync(profile, "utf8");
     } catch {}
     if (!text.includes(line)) appendFileSync(profile, `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`);
-    out.push(`Added ${dir} to your PATH in ${profile}. Open a new Terminal tab to type taskbox.`);
+    out.push(controller.linkAddedToPath(dir, profile));
   }
   return out;
 }
@@ -202,10 +202,10 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
       channel = "beta";
       const c = readConfig(d.home);
       if (c.ok) writeConfig(d.home, { ...c.config, channel });
-      d.out(`${source.owner}/${source.repo} has no stable release yet, so this installs the release candidate ${found.value.tag} and follows release candidates.`);
+      d.out(controller.updateFirstCandidate(`${source.owner}/${source.repo}`, found.value.tag));
     }
   }
-  if (!found.ok) return screen(releaseProblem(found.why, source, a.tag), found.why === "not-found" ? "Nothing to install yet." : "Try again in a few minutes.");
+  if (!found.ok) return screen(releaseProblem(found.why, source, a.tag), releaseNext(found.why, a.tag ? controller.updateNextNoSuchTag : controller.updateNothingToDo, controller.updateAgain));
   const tag = found.value.tag;
   const inUse = currentTag(d.home);
   if (!a.first && !a.tag && inUse && !newer(tag, inUse)) return screen(controller.updateNewest(inUse), controller.updateNothingToDo, controller.updateNothingToInstall, 0);
@@ -223,7 +223,7 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     const files: Record<string, Uint8Array> = {};
     for (const [name, max] of [[STATEMENT, MAX[STATEMENT]], [SIGNATURE, MAX[SIGNATURE]], [tarballName(tag), MAX.tarball]] as const) {
       const g = await get(d.fetch, found.value.assets[name]!, max, name === STATEMENT || name === SIGNATURE ? 30_000 : 600_000);
-      if (!g.ok) return screen(releaseProblem(g.why, source, tag), controller.updateTryLater);
+      if (!g.ok) return screen(releaseProblem(g.why, source, tag), releaseNext(g.why, BUG, controller.updateAgain));
       files[name] = g.value;
     }
     const v = await d.verify({ statement: files[STATEMENT]!, signature: files[SIGNATURE]!, tarball: files[tarballName(tag)]!, workRoot: work, installed: a.first ? null : { version: inUse! }, pinned: pin.pinned, want: tag, channel });
@@ -234,11 +234,10 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     const list = listOf(v.statement, got?.ok ? got.value : undefined);
     if (typeof list === "string") {
       if (!a.first) savePin(d.home, listProblem(pin, list));
-      return screen(controller.updateNotInstalled(list), controller.updateTryLaterBug(BUG_IF_STAYS));
+      return screen(controller.updateNotInstalled(list), controller.updateAgainBug(BUG_IF_STAYS));
     }
     pin = takeList(pin, list, v.signer, d.now()).state;
 
-    d.out(top);
     d.out(a.first ? controller.updateInstallsFirst(tag) : controller.updateUpdatesFrom(d.version, tag));
     for (const l of describe(v.statement)) d.out(l);
     if (a.first) {

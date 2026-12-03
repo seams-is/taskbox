@@ -34,7 +34,7 @@ export interface Envelope {
 
 export const cleanLine = (v: string) => v.replace(/[^\x20-\x7e]+/g, " ").replace(/ {2,}/g, " ").trimEnd().slice(0, LINE_MAX);
 
-// A longer text keeps its end too, where the footer is.
+// A longer text keeps its end too, where the Now / Did / Next record is.
 export function capLines(lines: readonly string[], command: string): string[] {
   const out = lines.map(cleanLine);
   if (out.length <= LINES_MAX) return out;

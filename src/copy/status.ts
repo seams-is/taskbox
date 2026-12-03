@@ -2,6 +2,8 @@
 // Every line taskbox prints here lives in this folder. Edit the words; keep the ${...} parts.
 
 export const status = {
+  // taskbox status: the line a controller pairs by
+  controllerLine: (account: string) => `  Controller: pairs with this box as ${account}. On the controller: taskbox box add NAME --agent ${account}`,
   // The state: the one word's detail and next step
   alongside: (detail: string, who: string, verb: string) => `${detail}; ${who} ${verb} logged in too, sharing the box's memory and disk with the VM`,
   alongsideAre: "are",
@@ -433,6 +435,7 @@ export const status = {
   checkFix: (fix: string) => `     Fix: ${fix}`,
   awayRan: (checks: number) => `Ran ${checks} checks for leaving.`,
   awayFixAbove: (name: string) => `The fix on the ${name} line above.`,
+  awayFixFirst: (name: string, fix: string) => `Fix first: ${name}: ${fix}`,
   // Check --away: GitHub, the loop's heartbeat and the guard's beat
   sinceAMinute: "a minute ago",
   sinceMinutes: (minutes: number) => `${minutes} min ago`,

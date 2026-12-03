@@ -56,7 +56,7 @@ function gitTree(pin: string) {
 }
 
 type Gh = { pr?: Record<string, unknown>; compare?: string; runs?: readonly Record<string, unknown>[]; latest?: { list: string } | "none"; moved?: string; list?: string | null };
-function world(o: { real?: boolean; draft?: boolean; commit?: string; treeOverride?: string; answer?: string; signer?: ReturnType<typeof keyPair>; extra?: Record<string, string>; gh?: Gh; tty?: boolean } = {}) {
+function world(o: { drops?: number; real?: boolean; draft?: boolean; commit?: string; treeOverride?: string; answer?: string; signer?: ReturnType<typeof keyPair>; extra?: Record<string, string>; gh?: Gh; tty?: boolean } = {}) {
   const key = keyPair();
   const t = o.real ? gitTree(key.line) : tree(key.line, o.extra);
   const g = o.gh ?? {};
@@ -85,6 +85,10 @@ function world(o: { real?: boolean; draft?: boolean; commit?: string; treeOverri
     // gh finds its sign-in only through the token it is given; the runner passes nothing else on.
     if (cmd === "/opt/homebrew/bin/gh" && opts.env?.GH_TOKEN !== "gho_test") return { code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login", timedOut: false, tooBig: false };
     if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ tagName: "v3.0.1", isDraft: o.draft ?? true, isPrerelease: false, assets: [] }));
+    if (a[0] === "release" && a[1] === "download" && (o.drops ?? 0) > 0) {
+      o.drops!--;
+      return { code: 1, stdout: "", stderr: 'Get "https://release-assets.githubusercontent.com/x": connection reset by peer', timedOut: false, tooBig: false };
+    }
     if (a[0] === "release" && a[1] === "download") {
       const name = a[a.indexOf("--pattern") + 1]!;
       const from = a[2] === "v3.0.0" ? prev! : files;
@@ -131,6 +135,12 @@ describe("taskbox sign", () => {
     const list = Bun.spawnSync(["/usr/bin/tar", "-tvzf", f], { env: { PATH: "/usr/bin:/bin" } });
     expect(list.exitCode).toBe(0);
     expect(tarListProblem(list.stdout.toString(), 300_000_000)).toBeUndefined();
+  }, 30_000);
+
+  test("a download GitHub drops is tried again, up to three times", async () => {
+    expect(await sign(world({ drops: 2 }).d, "3.0.1")).toBe(0);
+    const w = world({ drops: 9 });
+    expect(await sign(w.d, "3.0.1")).toBe(1);
   }, 30_000);
 
   test("refuses before signing: a published release, another commit, another tree, and no yes", async () => {

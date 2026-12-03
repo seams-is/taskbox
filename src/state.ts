@@ -1,4 +1,4 @@
-// The box's state for one project, as one word with what it means and the one next step. Every command ends with it, watch and status lead with it,
+// The box's state for one project, as one word with what it means and the one next step. Every command's --json carries it, watch and status lead with it,
 // and the root update daemon writes the same record to the taskbox status issue.
 import { serviceName } from "./names.ts";
 import { BUG, BUG_IF_STAYS, REPORT } from "./bug.ts";
@@ -9,6 +9,7 @@ import { stoppedLine } from "./availability.ts";
 import { type LoopView, runningJobs } from "./watch.ts";
 import { hhmm } from "./clock.ts";
 import { common, status } from "./copy/index.ts";
+import { jsonOnly } from "./help.ts";
 
 export type StateWord = "Stopped" | "Downloading" | "Ready" | "Running" | "Waiting" | "Updating" | "Needs you" | "Failing";
 
@@ -144,6 +145,9 @@ export function headline(s: State): string {
   return status.headline(s.word, s.asIs ? d : `${d[0]!.toUpperCase()}${d.slice(1)}`);
 }
 
-export function footer(s: State, did: string, next = s.next): string[] {
-  return ["", `${common.nowLabel}${headline(s)}`, `${common.didLabel}${clean(did)}`, `${common.nextLabel}${clean(next)}`];
+// The record each command's lines end with, for --json. Text leaves out its labels (help.ts textSinks), and the state's own
+// next step after another command unless the box needs someone.
+export function footer(s: State, did: string, next?: string): string[] {
+  const n = next !== undefined ? clean(next) : s.word === "Needs you" || s.word === "Failing" ? clean(s.next) : jsonOnly(clean(s.next));
+  return ["", `${common.nowLabel}${headline(s)}`, `${common.didLabel}${clean(did)}`, `${common.nextLabel}${n}`];
 }

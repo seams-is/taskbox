@@ -9,7 +9,7 @@ import { EXIT } from "../command.ts";
 import { REPO } from "./home.ts";
 import { appendEvent } from "./events.ts";
 import { readConfig } from "./home.ts";
-import { findRelease, get, MAX, releaseProblem, SIGNATURE, STATEMENT, tarballName } from "./releases.ts";
+import { findRelease, get, MAX, releaseNext, releaseProblem, SIGNATURE, STATEMENT, tarballName } from "./releases.ts";
 import { footer } from "./screens.ts";
 import { SSH, sshPath } from "./ssh.ts";
 import { currentTag, pinFile, signersIn, type UpdateDeps } from "./update.ts";
@@ -91,11 +91,11 @@ export async function boxInstall(d: InstallDeps, host: string, settings: string 
   out(controller.boxInstallStart(tag, m[2]!, m[1]!));
   out(controller.boxInstallFetching);
   const found = await findRelease(d.fetch, c.config.source, tag, 15_000, c.config.channel);
-  if (!found.ok) return stop(releaseProblem(found.why, c.config.source, tag), controller.boxInstallTryLater);
+  if (!found.ok) return stop(releaseProblem(found.why, c.config.source, tag), releaseNext(found.why, controller.boxInstallNextNoSuchTag, controller.boxInstallAgain));
   const files: Record<string, Uint8Array> = {};
   for (const [name, max] of [[STATEMENT, MAX[STATEMENT]], [SIGNATURE, MAX[SIGNATURE]], [tarballName(tag), MAX.tarball]] as const) {
     const g = await get(d.fetch, found.value.assets[name]!, max, name === tarballName(tag) ? 600_000 : 30_000);
-    if (!g.ok) return stop(releaseProblem(g.why, c.config.source, tag), controller.boxInstallTryLater);
+    if (!g.ok) return stop(releaseProblem(g.why, c.config.source, tag), releaseNext(g.why, BUG, controller.boxInstallAgain));
     files[name] = g.value;
   }
   const work = join(d.home.dir, `.box-install-${randomBytes(6).toString("hex")}`);

@@ -94,7 +94,9 @@ export const cli = {
   // Also shown for: typing a yes
   typedYesNoTerminal: (what: string) => `${what} asks a typed yes, and there is no terminal here. Add -y to answer it.`,
   typeYesToGoOn: "Type yes to go on: ",
-  // The commands' footers and notes
+  // A next step that is a bare command
+  typeCommand: (command: string) => `Type ${command}.`,
+  // The commands' notes
   didCheck: "Ran the checks.",
   didHello: "Said hello.",
   installRecordUnreadable: (updateOrBug: string) => `The box's install record can't be read. ${updateOrBug}`,
@@ -133,7 +135,7 @@ export const cli = {
   flagUntil: "Up to this time, in the same form as --since.",
   flagTail: "The last N lines or rows.",
   flagSigned: "A step signed on the controller. The controller adds it.",
-  flagQuiet: "Leaves out the Now, Did and Next lines and progress lines.",
+  flagQuiet: "Leaves out progress lines and the next step.",
   flagNoInput: "Never asks a question. A command that needs a typed answer stops with exit 2.",
   // Help: the words beside each command's own options
   optionCheckAway: "Adds the checks for leaving the box.",
