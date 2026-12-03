@@ -220,7 +220,8 @@ describe("taskbox update at the box", () => {
     const u = await run(["update"], CALLERS["root via sudo"], { root });
     expect(u.code).toBe(1);
     expect(u.asked).toEqual([]);
-    expect(u.errs.at(-1)).toStartWith("Next: ");
+    expect(u.errs.at(-1)).toStartWith("Log in as ");
+    expect([...u.said, ...u.errs].some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
     expect(u.sys.calls.some((c) => c.cmd === "/bin/ln" || c.cmd === "/bin/mv")).toBe(false);
   });
 

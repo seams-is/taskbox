@@ -49,6 +49,7 @@ export async function selfTrials(d: TrialsDeps, json: boolean, out: (l: string) 
   if (json || !d.tty) {
     for (const t of TRIALS) say(`${t.name.padEnd(14)} ${r[t.name] ? controller.trialRowTried(r[t.name]!.result, r[t.name]!.at.slice(0, 16).replace("T", " ")) + (r[t.name]!.note ? controller.trialRowNote(r[t.name]!.note) : "") : controller.trialNotTried}`);
     if (!json && left.length) say(controller.trialsNeedTerminal);
+    say(controller.trialsPassed(TRIALS.length - left.length, TRIALS.length));
     for (const l of footer(controller.trialsPassed(TRIALS.length - left.length, TRIALS.length), controller.trialsDidRead, left.length ? controller.trialsNextRun : controller.trialsNothingToDo)) say(l);
     return { code: left.length ? EXIT.failed : EXIT.ok, result: { trials: TRIALS.map((t) => ({ name: t.name, ...(r[t.name] ?? { result: null }) })) }, lines };
   }
@@ -69,6 +70,7 @@ export async function selfTrials(d: TrialsDeps, json: boolean, out: (l: string) 
     say(controller.trialRecorded(result));
   }
   ({ r, left } = summary());
+  say(controller.trialsPassed(TRIALS.length - left.length, TRIALS.length));
   for (const l of footer(controller.trialsPassed(TRIALS.length - left.length, TRIALS.length), controller.trialsDidRecord, left.length ? controller.trialsNextGoesOn : controller.trialsNothingToDo)) say(l);
   return { code: left.length ? EXIT.failed : EXIT.ok, result: { trials: TRIALS.map((t) => ({ name: t.name, ...(r[t.name] ?? { result: null }) })) }, lines };
 }

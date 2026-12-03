@@ -1,4 +1,4 @@
-// Shared lines: bugs, reports and the Now / Did / Next footer.
+// Shared lines: bugs, reports and the labels of the Now / Did / Next record.
 // Every line taskbox prints here lives in this folder. Edit the words; keep the ${...} parts.
 
 export const common = {
@@ -9,7 +9,7 @@ export const common = {
   updateOrBug: (report: string) => `If an update is running, wait for it to finish: type taskbox status -w to follow it. If none is running, this is a bug in taskbox. ${report}`,
   updateOrBugLine: (issues: string) => `Wait for any update to end. If none is running, it is a bug: report it at ${issues}.`,
   sameReleaseBug: (report: string) => `Update taskbox on this controller and on the box. If both run the same release, this is a bug in taskbox. ${report}`,
-  // The Now / Did / Next footer
+  // The Now / Did / Next record each command's --json ends with. Text leaves out the labels; a generic line goes.
   nowLabel: "Now: ",
   didLabel: "Did: ",
   nextLabel: "Next: ",

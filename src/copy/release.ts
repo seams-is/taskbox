@@ -3,10 +3,10 @@
 
 export const release = {
   // Reading the public releases
-  releaseOffline: (where: string) => `GitHub couldn't be reached for ${where}'s releases. Check this controller is online, then try again.`,
+  releaseOffline: (where: string) => `GitHub couldn't be reached for ${where}'s releases.`,
   releaseNoSuchTag: (where: string, tag: string) => `${where} has no release ${tag}.`,
   releaseNoneYet: (where: string) => `${where} has no release yet.`,
-  releaseRefused: (where: string) => `GitHub refused the request for ${where}'s releases. Try again in an hour.`,
+  releaseRefused: (where: string) => `GitHub refused the request for ${where}'s releases: it limits how often it is asked.`,
   releaseThatRelease: "That release",
   releaseOffChannel: (tag: string) => `${tag} is a beta release, and this controller is on stable.`,
   releaseTooBig: (where: string) => `A file in ${where}'s release is larger than taskbox reads, so nothing was installed.`,

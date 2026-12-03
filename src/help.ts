@@ -2,7 +2,7 @@
 import { type CommandSpec, closest, didYouMean, EVERY, EXIT, expand, GLOBAL_FLAGS, type GlobalFlag, HELP_FLAGS, usage, VERSION_FLAGS } from "./command.ts";
 import { envelope } from "./envelope.ts";
 import { EXAMPLES, FLAG_HELP, OPTION_HELP } from "./helptext.ts";
-import { cli, common } from "./copy/index.ts";
+import { availability, cli, common, controller, setup, update } from "./copy/index.ts";
 
 export type Front = { kind: "help"; words: string[]; json: boolean } | { kind: "version"; json: boolean };
 export type Where = "box" | "controller";
@@ -114,18 +114,51 @@ export function screenDraw(redraw: boolean, say: (l: string) => void, write: (s:
   };
 }
 
-// The footer's blank line is held until the next line shows it isn't the footer's. The watch screen's own first line, "Now: ... Next: ...", isn't the footer.
-const isFooterLine = (l: string) => [common.nowLabel, common.didLabel, common.nextLabel].some((p) => l.startsWith(p));
-export function footerFilter(out: (l: string) => void, o: { quiet: boolean }): (l: string) => void {
-  let held = false;
-  return (l) => {
-    if (l === "" && !held) return void (held = true);
-    const footer = isFooterLine(l) && !(l.startsWith(common.nowLabel) && l.includes(`. ${common.nextLabel}`, common.nowLabel.length));
-    if (held && !(o.quiet && footer)) out("");
-    held = false;
-    if (!((footer && o.quiet) || l === `${common.didLabel}${common.nothingChanged}`)) out(l);
-  };
+// Every command's lines end with a Now / Did / Next record. --json keeps all three; text shows none of the labels.
+// Text drops Now and a generic line, and prints a specific Did or Next as a plain line: Did only when the command printed nothing of its own.
+// A blank line is held until a line shows. The watch screen's own first line, "Now: ... Next: ...", is the screen's, so it stays.
+const forJsonOnly = new Set<string>();
+// A next step --json keeps and text leaves out: the state's own next after another command, or a step the command already printed.
+export const jsonOnly = (next: string) => (forJsonOnly.add(next), next);
+// Lines that say nothing a person can act on.
+const GENERIC = new Set<string>([common.nothingToDo, common.nothingChanged, availability.nextAfterResume, availability.nextAfterStart, controller.nothingToDo, controller.updateNothingToDo, controller.trialsNothingToDo, setup.installNextNothing, update.nextNothing, setup.statusNextCheck, controller.typeCheckNext, controller.checkNextFix, controller.boxAddFixFirstFail]);
+const NOTHING_FIRST = /^Nothing to do[.:] +/;
+const BARE = /^taskbox [\w@./ -]+$/;
+export function plainNext(next: string): string {
+  const t = next.trim();
+  if (!t || GENERIC.has(t) || forJsonOnly.has(t)) return "";
+  // A bare command is one to type.
+  if (BARE.test(t)) return cli.typeCommand(t);
+  if (!NOTHING_FIRST.test(t)) return t;
+  const rest = t.replace(NOTHING_FIRST, "");
+  return /^[a-z]/.test(rest) && !rest.startsWith("taskbox") ? `${rest[0]!.toUpperCase()}${rest.slice(1)}` : rest;
 }
+const plainDid = (did: string) => (/^Nothing\b/.test(did.trim()) ? "" : did.trim());
+export interface TextOptions {
+  quiet: boolean;
+  drop?: (line: string) => boolean;
+}
+// One state for stdout and stderr, since a failure's record goes to stderr after its lines on stdout.
+export function textSinks(out: (l: string) => void, err: (l: string) => void, o: TextOptions): { out: (l: string) => void; err: (l: string) => void } {
+  let held = false;
+  let printed = false;
+  const sink = (to: (l: string) => void) => (l: string) => {
+    if (l === "" && !held) return void (held = true);
+    if (o.drop?.(l)) return;
+    const screen = l.startsWith(common.nowLabel) && l.includes(`. ${common.nextLabel}`, common.nowLabel.length);
+    let line: string = l;
+    if (!screen && l.startsWith(common.nowLabel)) return;
+    if (l.startsWith(common.didLabel)) line = printed || o.quiet ? "" : plainDid(l.slice(common.didLabel.length));
+    else if (!screen && l.startsWith(common.nextLabel)) line = o.quiet ? "" : plainNext(l.slice(common.nextLabel.length));
+    if (!line) return;
+    if (held && printed) to("");
+    held = false;
+    printed = true;
+    to(line);
+  };
+  return { out: sink(out), err: sink(err) };
+}
+export const footerFilter = (out: (l: string) => void, o: TextOptions) => textSinks(out, out, o).out;
 
 export function emit(lines: readonly string[], exit: number, out: (l: string) => void, err: (l: string) => void): void {
   const now = exit ? lines.findLastIndex((l) => l.startsWith(common.nowLabel)) : -1;

@@ -26,8 +26,8 @@ export const update = {
   didNothingInstalled: "Nothing installed.",
   didNothingChanged: "Nothing changed.",
   nextStatusFollows: "taskbox status follows it.",
-  nextUpdate: "taskbox update",
-  nextRollback: "taskbox rollback",
+  nextUpdate: "Type taskbox update to take it now.",
+  nextRollback: "Type taskbox rollback to go back.",
   nextNothing: "Nothing to do.",
   // Automatic updates
   autoOff: "update.auto is off",

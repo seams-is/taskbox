@@ -2,7 +2,7 @@
 import type { BoxCheck, Jobs, Log, Status } from "./schema.ts";
 import { scrub } from "./scrub.ts";
 import { hhmm } from "../clock.ts";
-import { controller } from "../copy/index.ts";
+import { common, controller } from "../copy/index.ts";
 
 export interface Screen {
   lines: string[];
@@ -14,7 +14,12 @@ export function header(boxes: string | string[] | null, version: string): string
   return controller.screenHeader(list.length > 1 ? controller.screenHeaderBoxes(list.join(", ")) : controller.screenHeaderBox(list[0] ?? controller.screenHeaderNone), version);
 }
 
-export const footer = (now: string, did: string, next: string) => ["", controller.footerNow(scrub(now)), controller.footerDid(scrub(did)), controller.footerNext(scrub(next))];
+// Text leaves the header out: each command's own lines name the box and the version it needs. --json keeps it.
+const HEADER_START = controller.screenHeader("\0", "").split("\0")[0]!;
+export const isHeader = (l: string) => l.startsWith(HEADER_START);
+
+// The Now / Did / Next record for --json, as on a box (state.ts footer).
+export const footer = (now: string, did: string, next: string) => ["", `${common.nowLabel}${scrub(now)}`, `${common.didLabel}${scrub(did)}`, `${common.nextLabel}${scrub(next)}`];
 
 const MONTHS = controller.months;
 const two = (n: number) => String(n).padStart(2, "0");

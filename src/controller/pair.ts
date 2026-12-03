@@ -41,7 +41,6 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   const pairedNow = names.length ? controller.pairedWithNames(names.join(", ")) : controller.boxNotPairedDid;
   const none = (stop: string, next: string): Screen => ({ lines: [top, stop, ...footer(pairedNow, controller.nothingChanged, next)], code: 1 });
   if (!d.tty && (!a.yes || a.name === undefined)) return stopScreen(d, { stop: controller.pairNeedsTerminalStop, next: controller.pairNeedsTerminalNext }, names);
-  d.out(top);
   d.out(controller.pairFinding);
   const ts = await tailnetOrStop(d);
   if (isStop(ts)) return none(ts.stop, ts.next);
@@ -75,11 +74,11 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   // The account differs per box, so it is never guessed: --agent, the pairing already made, or the person types it.
   let agent = a.agent ?? before?.agent;
   if (agent === undefined) {
-    if (!d.tty || a.yes) return none(`taskbox box add needs the account this controller logs in as on ${peer.name}.`, `At ${peer.name}, taskbox status shows it on its Controller line. Then type taskbox box add ${peer.name} --agent ACCOUNT.`);
-    agent = (await d.ask(`Which account on ${peer.name} does this controller log in as? At ${peer.name}, taskbox status shows it on its Controller line. Type it: `)).trim();
+    if (!d.tty || a.yes) return none(controller.pairNeedsAccount(peer.name), controller.pairNeedsAccountNext(peer.name));
+    agent = (await d.ask(controller.pairAskAccount(peer.name))).trim();
   }
   const badAgent = agentProblem(agent);
-  if (badAgent) return none(`The account ${agent.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32)} ${badAgent}.`, `At ${peer.name}, taskbox status shows the account on its Controller line.`);
+  if (badAgent) return none(controller.pairBadAccount(agent.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32), badAgent), controller.pairBadAccountNext(peer.name));
   d.out(controller.pairPairing(peer.name, peer.node, agent));
   const own = knownHostsFor(d.home, peer.node);
   const trial = `${own}.pairing`;

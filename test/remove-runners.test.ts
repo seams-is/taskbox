@@ -55,7 +55,7 @@ describe("taskbox remove and the box's runners", () => {
     expect(await main(["remove"], deps)).toBe(0);
     expect(existsSync(p.opt)).toBe(false);
     expect(fetched).toEqual([]);
-    expect(said.find((l) => l.startsWith("Did: "))).toContain("for GitHub to drop");
+    expect(said.find((l) => l.startsWith("Done: "))).toContain("for GitHub to drop");
   });
 });
 
@@ -100,7 +100,7 @@ describe("remove as an op", () => {
     // The name is typed, in any case; the images aren't asked about.
     expect(asked[0]).toBe("Type this box's name, box-1, to remove it: ");
     expect(asked.some((q) => /images/.test(q))).toBe(false);
-    expect(said.find((l) => l.startsWith("Did: "))).toContain("kept the images");
+    expect(said.find((l) => l.startsWith("Done: "))).toContain("kept the images");
     expect(existsSync(join(p.serviceHome, ".tart"))).toBe(true);
   });
   test("an update running refuses it, with nothing changed", async () => {

@@ -28,7 +28,8 @@ export const controller = {
   // Away: taskbox box install: fetching and checking the release
   boxInstallStart: (tag: string, host: string, admin: string) => `box install: taskbox ${tag} on ${host}, as ${admin}. Ctrl-C stops it; run it again to finish.`,
   boxInstallFetching: "fetching: the signed release, checked against this controller's release key.",
-  boxInstallTryLater: "Try again later.",
+  boxInstallAgain: "taskbox box install",
+  boxInstallNextNoSuchTag: "box install installs the release this controller runs. Type taskbox self update, then taskbox box install again.",
   boxInstallNotInstalled: (why: string) => `Not installed: ${why}.`,
 
   // Away: taskbox box install: the settings
@@ -112,6 +113,10 @@ export const controller = {
   checkFailsOne: (count: number) => `${count} check fails.`,
   checkFailsMany: (count: number) => `${count} checks fail.`,
   checkEveryPasses: "Every check passes.",
+  checkAllPassed: (n: number) => `All ${n} checks passed.`,
+  checkSomeFailed: (failed: number, n: number) => `${failed} of ${n} checks failed.`,
+  checkFixFirst: (name: string, fix: string) => `Fix first: ${name}: ${fix}`,
+  checkOnBox: (box: string, name: string) => `${box}, ${name}`,
   checkDid: "Ran the controller's checks.",
   checkNextFix: "Fix the first FAIL line: its fix is on it.",
   checkNextNothing: "Nothing to do. Each box's own checks: taskbox check --box all.",
@@ -480,14 +485,11 @@ export const controller = {
   screenNotDone: "not done",
   screenSaid: (what: string, box: string, result: string, last: string) => `${what} on ${box}: ${result}. ${last}`,
 
-  // Screens: header and footer
+  // Screens: the header, for --json
   screenHeaderBoxes: (names: string) => `boxes: ${names}`,
   screenHeaderBox: (name: string) => `box: ${name}`,
   screenHeaderNone: "none",
   screenHeader: (boxes: string, version: string) => `taskbox (controller) · ${boxes} · ${version}`,
-  footerNow: (text: string) => `Now: ${text}`,
-  footerDid: (text: string) => `Did: ${text}`,
-  footerNext: (text: string) => `Next: ${text}`,
 
   // Screens: times
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
@@ -706,8 +708,30 @@ export const controller = {
   updateNothingInstalled: "Nothing installed.",
   updateNothingToInstall: "Nothing to install.",
   updateNothingToDo: "Nothing to do.",
-  updateTryLater: "Try again later.",
-  updateTryLaterBug: (bugIfStays: string) => `Try again later. ${bugIfStays}`,
+  updateAgain: "taskbox self update",
+  updateNextNoSuchTag: "Type taskbox self update with no --to: it installs the newest release.",
+  updateAgainBug: (bugIfStays: string) => `Type taskbox self update again. ${bugIfStays}`,
+  updateFirstCandidate: (repo: string, tag: string) => `${repo} has no stable release yet, so this installs the release candidate ${tag} and follows release candidates.`,
+  // Pairing: the account on the box
+  pairNeedsAccount: (box: string) => `taskbox box add needs the account this controller logs in as on ${box}.`,
+  pairNeedsAccountNext: (box: string) => `At ${box}, taskbox status shows it on its Controller line. Then type taskbox box add ${box} --agent ACCOUNT.`,
+  pairAskAccount: (box: string) => `Which account on ${box} does this controller log in as? At ${box}, taskbox status shows it on its Controller line. Type it: `,
+  pairBadAccount: (account: string, why: string) => `The account ${account} ${why}.`,
+  pairBadAccountNext: (box: string) => `At ${box}, taskbox status shows the account on its Controller line.`,
+  // ssh: the box has no account for this controller
+  sshNoAccount: (box: string, said: string) => `${box} has no account for this controller to reach${said}.`,
+  sshSaid: (said: string) => ` (${said})`,
+  sshNoAccountNext: (box: string) => `At ${box}, taskbox status shows the right account on its Controller line. Then type taskbox box add ${box} --agent ACCOUNT.`,
+  // The approver key
+  signerMaking: "Making this Mac's signing key in its Secure Enclave. Touch ID asks once now, and again each time you approve something.",
+  // A release that couldn't be read: the line above says why
+  releaseNextOnline: (command: string) => `Once this Mac is online, type ${command} again.`,
+  releaseNextHour: (command: string) => `Type ${command} again in an hour.`,
+  // The first install: the taskbox command on the PATH
+  linkNotOurs: (link: string, target: string) => `${link} is there already and isn't taskbox's, so it was left alone. Type "${target}", or remove ${link} and install again.`,
+  linkFailed: (dir: string, why: string, target: string) => `The taskbox command couldn't be linked into ${dir} (${why}). Type "${target}" instead.`,
+  linkDone: (dir: string) => `Linked the taskbox command into ${dir}.`,
+  linkAddedToPath: (dir: string, profile: string) => `Added ${dir} to your PATH in ${profile}. Open a new Terminal tab to type taskbox.`,
   updateDontByHand: (bug: string) => `Don't install a release by hand. ${bug}`,
 
   // Checking for a release
