@@ -1,10 +1,11 @@
 // The GitHub key keeper's daemon (broker.ts), run by its LaunchDaemon as _taskboxgh.
+import { github } from "../copy/index.ts";
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["broker"],
-    summary: "The GitHub key keeper: holds both Apps' keys and answers a closed set of asks.",
+    summary: github.helpBroker,
     who: ["launchd"],
     internal: true,
     async run(c) {
@@ -15,13 +16,13 @@ export const commands: CommandSpec[] = [
       const { Log } = await import("../log.ts");
       const sys = c.ops.sys;
       if (c.uid === 0 || c.uid !== (await uidOf(sys, BROKER_ACCOUNT))) {
-        c.say(`The GitHub key keeper runs by itself, as ${BROKER_ACCOUNT}. Type taskbox connect status to see the Apps.`);
+        c.say(github.keeperRunsByItself(BROKER_ACCOUNT));
         return 1;
       }
       const b = brokerPathsOf(c.p);
       const why = keysDirProblem(b.keys, c.uid) ?? (await aclProblem(sys, b.keys));
       if (why) {
-        c.say(`The GitHub key keeper can't start: ${why}. Type taskbox update as your admin user.`);
+        c.say(github.keeperCantStart(why));
         return 1;
       }
       const log = new Log();

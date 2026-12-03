@@ -1,6 +1,7 @@
 // The GitHub key keeper (local.taskbox.broker, as _taskboxgh): the only reader of both Apps' keys. It
 // answers a closed set of asks over run/broker.sock (the service account and root) and
 // guard/broker.sock (root), and never returns a key, a JWT, or a token wider than the ask.
+import { github } from "./copy/index.ts";
 import { appendFileSync, chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { type Clock, realClock } from "./clock.ts";
@@ -41,11 +42,11 @@ export interface BrokerDeps {
 
 const no = (why: string, c: FailClass = "ask"): Answer => ({ ok: false, why, class: c });
 const classOf = (status: number): FailClass => (status === 401 ? "key" : status === 404 ? "gone" : status === 429 ? "rate" : status >= 500 ? "server" : status === 0 ? "network" : "refused");
-const failed = (what: string, status: number): Answer => no(`GitHub answered ${status || "nothing"} for ${what}`, classOf(status));
+const failed = (what: string, status: number): Answer => no(github.keeperGithubAnswered(status || "nothing", what), classOf(status));
 // A 401 with GitHub's clock far from the box's is the clock's, never the key's.
 const failedRes = (d: BrokerDeps, what: string, r: Response): Answer => {
   const off = r.status === 401 ? clockOffsetS(r, d.sys.now()) : null;
-  return off !== null && Math.abs(off) > CLOCK_LIMIT_S ? no(`the box's clock is ${off} s off GitHub's, so GitHub refuses every key`, "clock") : failed(what, r.status);
+  return off !== null && Math.abs(off) > CLOCK_LIMIT_S ? no(github.keeperClockOff(off), "clock") : failed(what, r.status);
 };
 
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
@@ -58,9 +59,9 @@ function client(d: BrokerDeps, role: AppRole, cfg: Config): AppClient | string {
     const s = sourceOf(cfg);
     return s.type === "github-actions" ? s.appId : undefined;
   })();
-  if (!id) return role === "runner" ? "this box has no runner App" : "this box has no job source App";
+  if (!id) return role === "runner" ? github.noRunnerApp : github.noSourceApp;
   const pem = readHeldKey(d.keysDir, d.ownerUid, role, id);
-  if (!pem) return `the ${role === "runner" ? "runner" : "job source"} App's key isn't with the GitHub key keeper`;
+  if (!pem) return github.keyNotWithKeeper(role === "runner" ? github.runnerWord : github.jobSourceWord);
   d.log.secret(pem);
   return new AppClient(d.sys, d.log, id, pem);
 }
@@ -70,12 +71,12 @@ async function runnerToken(d: BrokerDeps, cfg: Config, scope: "runners" | { cont
   const app = client(d, "runner", cfg);
   if (typeof app === "string") return no(app, "key");
   const inst = await app.call("GET", `/orgs/${cfg.org}/installation`);
-  if (!inst.ok) return failedRes(d, "the runner App's installation", inst);
+  if (!inst.ok) return failedRes(d, github.whatRunnerInstallation, inst);
   const id = ((await bodyOf(inst)) as { id?: unknown } | undefined)?.id;
-  if (!Number.isSafeInteger(id)) return no("GitHub's answer for the runner App's installation had no ID", "server");
+  if (!Number.isSafeInteger(id)) return no(github.runnerInstallationNoId, "server");
   const ask: TokenAsk = scope === "runners" ? { permissions: { organization_self_hosted_runners: "write" as const } } : { repositories: [scope.contents.split("/")[1]!], permissions: { contents: "read" as const } };
   const t = await app.token(id as number, ask);
-  if ("status" in t) return failed("the runner App's token", t.status);
+  if ("status" in t) return failed(github.whatRunnerToken, t.status);
   return { token: t.token, app };
 }
 
@@ -84,14 +85,14 @@ const isAnswer = (v: unknown): v is Answer => !!v && typeof v === "object" && "o
 async function groupOf(d: BrokerDeps, cfg: Config, token: string): Promise<RunnerGroup | Answer> {
   const served = servedRepos(cfg)[0]!;
   const r = await tokenCall(d.sys, token, "GET", `/orgs/${cfg.org}/actions/runner-groups?per_page=100`);
-  if (!r.ok) return failed("the runner groups", r.status);
+  if (!r.ok) return failed(github.whatRunnerGroups, r.status);
   const g = runnerGroupsOf(await bodyOf(r)).find((x) => x.name === served.runnerGroup);
-  if (!g) return no(`no runner group named ${served.runnerGroup}`, "gone");
-  if (g.visibility !== "selected" || g.allowsPublic) return no(`runner group ${g.name} must be limited to selected private repositories`, "refused");
+  if (!g) return no(github.noRunnerGroupNamed(served.runnerGroup), "gone");
+  if (g.visibility !== "selected" || g.allowsPublic) return no(github.groupMustBeSelectedPrivate(g.name), "refused");
   const repos = await tokenCall(d.sys, token, "GET", `/orgs/${cfg.org}/actions/runner-groups/${g.id}/repositories?per_page=100`);
-  if (!repos.ok) return failed("the runner group's repositories", repos.status);
+  if (!repos.ok) return failed(github.whatGroupRepos, repos.status);
   const names = (((await bodyOf(repos)) as { repositories?: { full_name?: unknown }[] } | undefined)?.repositories ?? []).map((x) => x?.full_name);
-  if (names.length !== 1 || names[0] !== served.name) return no(`runner group ${g.name} must list ${served.name} only`, "refused");
+  if (names.length !== 1 || names[0] !== served.name) return no(github.groupMustListOnly(g.name, served.name), "refused");
   return g;
 }
 
@@ -99,7 +100,7 @@ async function groupRunners(d: BrokerDeps, cfg: Config, token: string, groupId: 
   const all: GroupRunner[] = [];
   for (let page = 1; page <= 5; page++) {
     const r = await tokenCall(d.sys, token, "GET", `/orgs/${cfg.org}/actions/runner-groups/${groupId}/runners?per_page=100&page=${page}`);
-    if (!r.ok) return failed("the runner group's runners", r.status);
+    if (!r.ok) return failed(github.whatGroupRunners, r.status);
     const b = (await bodyOf(r)) as { total_count?: number; runners?: { id?: unknown; name?: unknown; labels?: { name?: unknown }[] }[] } | undefined;
     const got = (b?.runners ?? []).filter((x) => Number.isSafeInteger(x?.id) && typeof x?.name === "string").map((x) => ({ id: x.id as number, name: x.name as string, labels: (x.labels ?? []).map((l) => String(l?.name)) }));
     all.push(...got);
@@ -110,8 +111,8 @@ async function groupRunners(d: BrokerDeps, cfg: Config, token: string, groupId: 
 
 // Every token made here is revoked before the answer goes, except the source token, which is the answer.
 async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer> {
-  if (!(ASKS as readonly string[]).includes(a.ask)) return no("the GitHub key keeper doesn't answer that ask");
-  if (GUARD_ONLY.has(a.ask) && !guard) return no("that ask is the guard's alone");
+  if (!(ASKS as readonly string[]).includes(a.ask)) return no(github.keeperDoesntAnswerThatAsk);
+  if (GUARD_ONLY.has(a.ask) && !guard) return no(github.askIsGuards);
   if (a.ask === "settings-files" || a.ask === "runner-repos" || a.ask === "settings-rules") return settingsAsk(d, a);
   const cfg = d.settings();
   switch (a.ask) {
@@ -119,34 +120,34 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       // Actions read, on one of the source's repos, for an hour. Never wider.
       const repos = servedRepos(cfg).map((r) => r.name);
       const repo = a.repo === undefined ? repos[0]! : a.repo;
-      if (typeof repo !== "string" || !REPO.test(repo) || !repos.includes(repo)) return no("that repo isn't one this box reads");
+      if (typeof repo !== "string" || !REPO.test(repo) || !repos.includes(repo)) return no(github.repoNotRead);
       const app = client(d, "source", cfg);
       if (typeof app === "string") return no(app, "key");
       const inst = await app.call("GET", `/repos/${repo}/installation`);
-      if (!inst.ok) return failedRes(d, "the job source App's installation", inst);
+      if (!inst.ok) return failedRes(d, github.whatSourceInstallation, inst);
       const id = ((await bodyOf(inst)) as { id?: unknown } | undefined)?.id;
-      if (!Number.isSafeInteger(id)) return no("GitHub's answer for the job source App's installation had no ID", "server");
+      if (!Number.isSafeInteger(id)) return no(github.sourceInstallationNoId, "server");
       const t = await app.token(id as number, { repositories: [repo.split("/")[1]!], permissions: { actions: "read" } });
-      if ("status" in t) return failed("the job source App's token", t.status);
+      if ("status" in t) return failed(github.whatSourceToken, t.status);
       return { ok: true, token: t.token, ...(t.expiresAt ? { expiresAt: t.expiresAt } : {}) };
     }
     case "jit-config": {
       const name = a.name;
       const labels = a.labels;
-      if (typeof name !== "string" || !RUNNER_NAME.test(name) || !name.startsWith(`${cfg.runnerNamePrefix}-`)) return no("a runner's name starts with this box's runner name prefix");
-      if (!Array.isArray(labels) || labels.length === 0 || labels.length > 10 || !labels.every((l) => typeof l === "string" && LABEL.test(l))) return no("a runner takes one to ten labels");
+      if (typeof name !== "string" || !RUNNER_NAME.test(name) || !name.startsWith(`${cfg.runnerNamePrefix}-`)) return no(github.runnerNamePrefix);
+      if (!Array.isArray(labels) || labels.length === 0 || labels.length > 10 || !labels.every((l) => typeof l === "string" && LABEL.test(l))) return no(github.runnerLabelsCount);
       const allowed = new Set(boxLabels(cfg));
-      if (!labels.every((l) => allowed.has(l as string))) return no("a runner takes only this box's labels");
-      if (a.group !== undefined && a.group !== "jobs") return no("a runner goes in this box's group");
+      if (!labels.every((l) => allowed.has(l as string))) return no(github.runnerOnlyBoxLabels);
+      if (a.group !== undefined && a.group !== "jobs") return no(github.runnerGoesInBoxGroup);
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
         const g = await groupOf(d, cfg, t.token);
         if (isAnswer(g)) return g;
         const r = await tokenCall(d.sys, t.token, "POST", `/orgs/${cfg.org}/actions/runners/generate-jitconfig`, { name, runner_group_id: g.id, labels, work_folder: "_work" });
-        if (!r.ok) return failed("a runner's config", r.status);
+        if (!r.ok) return failed(github.whatRunnerConfig, r.status);
         const b = (await bodyOf(r)) as { encoded_jit_config?: unknown; runner?: { id?: unknown } } | undefined;
-        if (typeof b?.encoded_jit_config !== "string" || !Number.isSafeInteger(b.runner?.id)) return no("GitHub's answer for a runner's config had none", "server");
+        if (typeof b?.encoded_jit_config !== "string" || !Number.isSafeInteger(b.runner?.id)) return no(github.runnerConfigNone, "server");
         d.log.secret(b.encoded_jit_config);
         return { ok: true, encoded: b.encoded_jit_config, runnerId: b.runner!.id as number, groupId: g.id };
       } finally {
@@ -154,7 +155,7 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "group-state": {
-      if (a.group !== undefined && a.group !== "jobs") return no("only this box's group is read");
+      if (a.group !== undefined && a.group !== "jobs") return no(github.onlyBoxGroupRead);
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
@@ -168,7 +169,7 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       }
     }
     case "remove-runner": {
-      if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0) return no("a runner is named by its ID");
+      if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0) return no(github.runnerNamedById);
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
@@ -178,9 +179,9 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
         if (isAnswer(runners)) return runners;
         const r = runners.find((x) => x.id === a.id);
         if (!r) return { ok: true, removed: null };
-        if (!r.name.startsWith(`${cfg.runnerNamePrefix}-`)) return no("that runner isn't one this box made");
+        if (!r.name.startsWith(`${cfg.runnerNamePrefix}-`)) return no(github.runnerNotMadeHere);
         const del = await tokenCall(d.sys, t.token, "DELETE", `/orgs/${cfg.org}/actions/runners/${r.id}`);
-        if (!del.ok && del.status !== 404) return failed("a runner's removal", del.status);
+        if (!del.ok && del.status !== 404) return failed(github.whatRunnerRemoval, del.status);
         return { ok: true, removed: r.id };
       } finally {
         await revokeToken(d.sys, t.token);
@@ -192,13 +193,13 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
       if (isAnswer(t)) return t;
       try {
         const g = await tokenCall(d.sys, t.token, "GET", `/orgs/${cfg.org}/actions/runner-groups?per_page=100`);
-        if (!g.ok) return failed("the runner groups", g.status);
+        if (!g.ok) return failed(github.whatRunnerGroups, g.status);
         const groups = runnerGroupsOf(await bodyOf(g));
         const ours = new Set(servedRepos(cfg).map((r) => r.runnerGroup));
         const runners = [];
         for (let page = 1; page <= 5; page++) {
           const r = await tokenCall(d.sys, t.token, "GET", `/orgs/${cfg.org}/actions/runners?per_page=100&page=${page}`);
-          if (!r.ok) return failed("the org's runners", r.status);
+          if (!r.ok) return failed(github.whatOrgRunners, r.status);
           const got = orgRunnersOf(await bodyOf(r));
           runners.push(...got);
           if (got.length < 100) break;
@@ -216,7 +217,7 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
     case "group-workflows": {
       // The runner group's allowed workflows put back to the settings' list. An empty list leaves the group as the admin set it.
       const want = a.workflows;
-      if (!Array.isArray(want) || want.length > 100 || !want.every((w) => typeof w === "string" && WORKFLOW.test(w))) return no("workflows are org/repo/.github/workflows/file.yml@ref patterns, at most 100");
+      if (!Array.isArray(want) || want.length > 100 || !want.every((w) => typeof w === "string" && WORKFLOW.test(w))) return no(github.workflowsPatterns);
       const t = await runnerToken(d, cfg, "runners");
       if (isAnswer(t)) return t;
       try {
@@ -227,14 +228,14 @@ async function answerAsk(d: BrokerDeps, a: Ask, guard: boolean): Promise<Answer>
         const same = g.restricted && g.workflows.length === want.length && [...want].sort().every((w, i) => w === [...g.workflows].sort()[i]);
         if (same) return { ok: true, did: "kept", group: g.name, before, allowsPublic: g.allowsPublic };
         const r = await tokenCall(d.sys, t.token, "PATCH", `/orgs/${cfg.org}/actions/runner-groups/${g.id}`, { restricted_to_workflows: true, selected_workflows: want });
-        if (!r.ok) return failed("the runner group's workflows", r.status);
+        if (!r.ok) return failed(github.whatGroupWorkflows, r.status);
         return { ok: true, did: "corrected", group: g.name, before, allowsPublic: g.allowsPublic };
       } finally {
         await revokeToken(d.sys, t.token);
       }
     }
   }
-  return no("the GitHub key keeper doesn't answer that ask");
+  return no(github.keeperDoesntAnswerThatAsk);
 }
 
 
@@ -258,48 +259,48 @@ const call = (d: BrokerDeps, token: string, path: string, headers: Record<string
 async function fileAt(d: BrokerDeps, token: string, repo: string, path: string, sha: string): Promise<string | undefined | Answer> {
   const r = await call(d, token, `/repos/${repo}/contents/${path}?ref=${sha}`);
   if (r.status === 404) return undefined;
-  if (!r.ok) return failedRes(d, `the settings repo's ${path}`, r);
+  if (!r.ok) return failedRes(d, github.whatSettingsFile(path), r);
   const b = (await bodyOf(r)) as { type?: unknown; encoding?: unknown; content?: unknown; size?: unknown } | undefined;
-  if (b?.type !== "file" || b.encoding !== "base64" || typeof b.content !== "string" || !Number.isSafeInteger(b.size) || (b.size as number) > SETTINGS_FILE_MAX) return no(`the settings repo's ${path} isn't a file of at most ${SETTINGS_FILE_MAX / 1024} KB`, "refused");
+  if (b?.type !== "file" || b.encoding !== "base64" || typeof b.content !== "string" || !Number.isSafeInteger(b.size) || (b.size as number) > SETTINGS_FILE_MAX) return no(github.settingsFileTooBig(path, SETTINGS_FILE_MAX / 1024), "refused");
   return Buffer.from(b.content, "base64").toString("utf8");
 }
 
 async function settingsAsk(d: BrokerDeps, a: Ask): Promise<Answer> {
   const id = runnerIdOf(d);
-  if (!id) return no("this box has no runner App", "key");
+  if (!id) return no(github.noRunnerApp, "key");
   const pem = readHeldKey(d.keysDir, d.ownerUid, "runner", id);
-  if (!pem) return no("the runner App's key isn't with the GitHub key keeper", "key");
+  if (!pem) return no(github.runnerKeyNotWithKeeper, "key");
   const app = new AppClient(d.sys, d.log, id, pem);
   if (a.ask === "runner-repos") {
-    if (typeof a.org !== "string" || !ORG.test(a.org)) return no("an org is a GitHub organisation's name");
+    if (typeof a.org !== "string" || !ORG.test(a.org)) return no(github.orgIsName);
     const inst = await app.call("GET", `/orgs/${a.org}/installation`);
-    if (!inst.ok) return failedRes(d, "the runner App's installation", inst);
+    if (!inst.ok) return failedRes(d, github.whatRunnerInstallation, inst);
     const iid = ((await bodyOf(inst)) as { id?: unknown } | undefined)?.id;
-    if (!Number.isSafeInteger(iid)) return no("GitHub's answer for the runner App's installation had no ID", "server");
+    if (!Number.isSafeInteger(iid)) return no(github.runnerInstallationNoId, "server");
     const t = await app.token(iid as number, { permissions: { metadata: "read" } });
-    if ("status" in t) return failed("the runner App's token", t.status);
+    if ("status" in t) return failed(github.whatRunnerToken, t.status);
     try {
       const repos = await tokenRepos(d.sys, t.token);
-      if ("status" in repos) return failed("the runner App's repos", repos.status);
+      if ("status" in repos) return failed(github.whatRunnerRepos, repos.status);
       return { ok: true, repos: repos.filter((r) => REPO.test(r)) };
     } finally {
       await revokeToken(d.sys, t.token);
     }
   }
   const repo = a.repo;
-  if (typeof repo !== "string" || !REPO.test(repo)) return no("the settings repo is owner/name");
+  if (typeof repo !== "string" || !REPO.test(repo)) return no(github.settingsRepoIsOwnerName);
   const inst = await app.call("GET", `/repos/${repo}/installation`);
-  if (!inst.ok) return inst.status === 404 ? no(`the runner App isn't installed on ${repo}`, "gone") : failedRes(d, "the runner App's installation on the settings repo", inst);
+  if (!inst.ok) return inst.status === 404 ? no(github.runnerNotInstalledOn(repo), "gone") : failedRes(d, github.whatSettingsInstallation, inst);
   const iid = ((await bodyOf(inst)) as { id?: unknown } | undefined)?.id;
-  if (!Number.isSafeInteger(iid)) return no("GitHub's answer for the runner App's installation had no ID", "server");
+  if (!Number.isSafeInteger(iid)) return no(github.runnerInstallationNoId, "server");
   const t = await app.token(iid as number, { repositories: [repo.split("/")[1]!], permissions: { contents: "read" } });
-  if ("status" in t) return failed("the runner App's token on the settings repo", t.status);
+  if ("status" in t) return failed(github.whatSettingsToken, t.status);
   try {
     if (a.ask === "settings-rules") {
       const r = await call(d, t.token, `/repos/${repo}`);
-      if (!r.ok) return failedRes(d, "the settings repo", r);
+      if (!r.ok) return failedRes(d, github.whatSettingsRepo, r);
       const branch = ((await bodyOf(r)) as { default_branch?: unknown } | undefined)?.default_branch;
-      if (typeof branch !== "string" || !/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) return no("GitHub's answer for the settings repo had no default branch", "server");
+      if (typeof branch !== "string" || !/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) return no(github.settingsNoDefaultBranch, "server");
       const rules = await call(d, t.token, `/repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`);
       if (!rules.ok) return { ok: true, branch, known: false, status: rules.status };
       const list = await bodyOf(rules);
@@ -307,13 +308,13 @@ async function settingsAsk(d: BrokerDeps, a: Ask): Promise<Answer> {
       return { ok: true, branch, known: true, pullRequest: types.includes("pull_request") };
     }
     const box = a.box;
-    if (typeof box !== "string" || !BOX.test(box)) return no("a box's name is a MagicDNS label");
+    if (typeof box !== "string" || !BOX.test(box)) return no(github.boxNameIsLabel);
     const etag = typeof a.etag === "string" && /^[\x21-\x7e]{1,200}$/.test(a.etag) ? a.etag : undefined;
     const head = await call(d, t.token, `/repos/${repo}/commits/HEAD`, etag ? { "If-None-Match": etag } : {});
     if (head.status === 304) return { ok: true, unchanged: true };
-    if (!head.ok) return failedRes(d, "the settings repo's head commit", head);
+    if (!head.ok) return failedRes(d, github.whatSettingsHead, head);
     const sha = ((await bodyOf(head)) as { sha?: unknown } | undefined)?.sha;
-    if (typeof sha !== "string" || !SHA.test(sha)) return no("GitHub's answer for the settings repo's head had no commit", "server");
+    if (typeof sha !== "string" || !SHA.test(sha)) return no(github.settingsHeadNoCommit, "server");
     const tag = head.headers.get("etag");
     const product = await fileAt(d, t.token, repo, "taskbox.json", sha);
     if (isAnswer(product)) return product;
@@ -367,20 +368,20 @@ export async function handle(d: BrokerDeps, text: string, guard: boolean, used?:
   } catch {
     a = undefined;
   }
-  if (!a || typeof a !== "object" || Array.isArray(a) || typeof (a as Ask).ask !== "string") out = no("not an ask");
-  else if (used && PER_HOUR[(a as Ask).ask] !== undefined && used.seen((a as Ask).ask) >= PER_HOUR[(a as Ask).ask]!) out = no(`the GitHub key keeper answers ${(a as Ask).ask} at most ${PER_HOUR[(a as Ask).ask]} times an hour`, "rate");
+  if (!a || typeof a !== "object" || Array.isArray(a) || typeof (a as Ask).ask !== "string") out = no(github.notAnAsk);
+  else if (used && PER_HOUR[(a as Ask).ask] !== undefined && used.seen((a as Ask).ask) >= PER_HOUR[(a as Ask).ask]!) out = no(github.keeperAnswersAtMost((a as Ask).ask, PER_HOUR[(a as Ask).ask]!), "rate");
   else {
     try {
       // The keeper logs no token, so it keeps none to redact: each ask's secrets go with it.
       out = await answerAsk({ ...d, log: { secret: () => {}, write: (l) => d.log.write(l) } }, a as Ask, guard);
     } catch (e) {
-      out = e instanceof GitHubError ? no(e.message, e.kind as FailClass) : no(`GitHub couldn't be reached (${String((e as Error)?.name ?? "error").slice(0, 40)})`, (e as Error)?.name === "TimeoutError" ? "timeout" : "network");
+      out = e instanceof GitHubError ? no(e.message, e.kind as FailClass) : no(github.githubUnreachableNamed(String((e as Error)?.name ?? "error").slice(0, 40)), (e as Error)?.name === "TimeoutError" ? "timeout" : "network");
     }
   }
   used?.count(typeof (a as Ask | undefined)?.ask === "string" && (ASKS as readonly string[]).includes((a as Ask).ask) ? (a as Ask).ask : "unknown", out.ok);
   const line = JSON.stringify(out);
   // A last check: an answer that would carry a key or a JWT is never sent.
-  if (leaks(line)) return JSON.stringify(no("the answer was held back", "server"));
+  if (leaks(line)) return JSON.stringify(no(github.answerHeldBack, "server"));
   return line;
 }
 
@@ -390,7 +391,7 @@ function clearSocket(path: string): void {
   try {
     const st = lstatSync(path);
     if (st.isSocket()) unlinkSync(path);
-    else throw new Error(`${path} is there and isn't a socket`);
+    else throw new Error(github.notASocket(path));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
@@ -412,7 +413,7 @@ export function serve(d: BrokerDeps, path: string, guard: boolean, used: Used, m
       buf += Buffer.from(chunk).toString("utf8");
       if (buf.length > ASK_MAX + 1) {
         asked = true;
-        s.end(`${JSON.stringify(no("not an ask"))}\n`);
+        s.end(`${JSON.stringify(no(github.notAnAsk))}\n`);
         return;
       }
       const nl = buf.indexOf("\n");
@@ -466,24 +467,24 @@ export async function askBroker(socket: string, ask: Ask, timeoutMs = ASK_MS, cl
       cancel();
       resolve(a);
     };
-    const cancel = clock.after(timeoutMs, () => finish(no("the GitHub key keeper didn't answer in time", "timeout")));
+    const cancel = clock.after(timeoutMs, () => finish(no(github.keeperDidntAnswerInTime, "timeout")));
     const s = connect({ path: socket }, () => s.write(`${JSON.stringify(ask)}\n`));
     s.on("data", (chunk) => {
       buf += Buffer.from(chunk).toString("utf8");
       if (buf.length > ANSWER_MAX) {
         s.destroy();
-        finish(no("the GitHub key keeper's answer is too long", "server"));
+        finish(no(github.keeperAnswerTooLong, "server"));
       }
     });
     s.on("close", () => {
       try {
         const v = JSON.parse(buf.split("\n")[0] ?? "") as Answer;
-        finish(v && typeof v === "object" && typeof v.ok === "boolean" ? v : no("the GitHub key keeper's answer isn't one", "server"));
+        finish(v && typeof v === "object" && typeof v.ok === "boolean" ? v : no(github.keeperAnswerNotOne, "server"));
       } catch {
-        finish(no("the GitHub key keeper's answer isn't one", "server"));
+        finish(no(github.keeperAnswerNotOne, "server"));
       }
     });
-    s.on("error", () => finish(no("the GitHub key keeper isn't running", "network")));
+    s.on("error", () => finish(no(github.keeperNotRunning, "network")));
   });
 }
 
@@ -526,7 +527,7 @@ export class BrokerGitHub extends GitHub {
       raise(a);
     }
     const id = (a as { group?: { id?: unknown } }).group?.id;
-    if (!Number.isSafeInteger(id)) throw new GitHubError("server", null, "the GitHub key keeper's answer had no group");
+    if (!Number.isSafeInteger(id)) throw new GitHubError("server", null, github.keeperAnswerNoGroup);
     return id as number;
   }
   override async groupRunners(_token: string, _groupId: number): Promise<GroupRunner[]> {
@@ -539,7 +540,7 @@ export class BrokerGitHub extends GitHub {
     const a = await this.ask({ ask: "jit-config", name, labels });
     if (!a.ok) raise(a);
     const r = a as { encoded?: unknown; runnerId?: unknown };
-    if (typeof r.encoded !== "string" || !Number.isSafeInteger(r.runnerId)) throw new GitHubError("server", null, "the GitHub key keeper's answer had no runner config");
+    if (typeof r.encoded !== "string" || !Number.isSafeInteger(r.runnerId)) throw new GitHubError("server", null, github.keeperAnswerNoRunnerConfig);
     return { encoded: r.encoded, runnerId: r.runnerId as number };
   }
   override async deleteRunner(_token: string, id: number): Promise<void> {
@@ -552,7 +553,7 @@ export const brokerSourceTokens = (ask: Asker) => async (repo: string): Promise<
   const a = await ask({ ask: "source-token", repo });
   if (!a.ok) throw new Error(a.why);
   const t = (a as { token?: unknown }).token;
-  if (typeof t !== "string" || !t) throw new Error("the GitHub key keeper's answer had no token");
+  if (typeof t !== "string" || !t) throw new Error(github.keeperAnswerNoToken);
   return t;
 };
 

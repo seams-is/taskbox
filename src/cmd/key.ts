@@ -1,4 +1,5 @@
 // taskbox key list, rotate, trust approver and reset approver (keycmd.ts). rotate comes signed or runs as an admin through sudo.
+import { github } from "../copy/index.ts";
 import type { CommandSpec } from "../command.ts";
 
 const WHICH = (v: string) => v === "runner" || v === "source" || v === "approver" || v === "tailscale";
@@ -6,7 +7,7 @@ const WHICH = (v: string) => v === "runner" || v === "source" || v === "approver
 export const commands: CommandSpec[] = [
   {
     path: ["key", "list"],
-    summary: "Each key: fingerprint, App, age, and a rotation in progress.",
+    summary: github.helpKeyList,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
@@ -14,7 +15,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "rotate"],
-    summary: "Rotates runner, source, approver or tailscale: the old key works until the new one is proved.",
+    summary: github.helpKeyRotate,
     who: ["owner", "admin"],
     flags: ["json", "timeout", "detach", "signed"],
     args: { name: "WHICH", min: 1, max: 1, check: WHICH },
@@ -28,7 +29,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "add"],
-    summary: "Approves the approver key a new controller offered this box. Each box then shows it at taskbox confirm.",
+    summary: github.helpKeyAdd,
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: "WHICH", min: 1, max: 1, check: (v) => v === "approver" },
@@ -38,7 +39,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "offer"],
-    summary: "Offers this controller's approver key to the box, for key trust approver at the box.",
+    summary: github.helpKeyOffer,
     who: ["anyone"],
     flags: ["json"],
     args: { name: "WHICH", min: 1, max: 1, check: (v) => v === "approver" },
@@ -49,7 +50,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "code"],
-    summary: "Gives the box the code GitHub sent the controller for a rotation's new App.",
+    summary: github.helpKeyCode,
     who: ["anyone"],
     flags: ["json"],
     args: { name: "OP", min: 1, max: 1, check: (v) => /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(v) },
@@ -63,7 +64,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "trust", "approver"],
-    summary: "Pins the first approver key a controller offered, after showing its fingerprint here. At the box only.",
+    summary: github.helpKeyTrustApprover,
     who: ["admin"],
     flags: ["json", "yes"],
     root: true,
@@ -72,7 +73,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "trust", "release"],
-    summary: "Pins the release keys in a file you checked, when every pinned release key is lost. At the box only.",
+    summary: github.helpKeyTrustRelease,
     who: ["admin"],
     flags: ["json", "yes"],
     args: { name: "FILE", min: 1, max: 1, check: (v) => /^\/[\x21-\x7e]{1,255}$/.test(v) && !v.includes("..") },
@@ -82,7 +83,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["key", "reset", "approver"],
-    summary: "Clears every approver key this box trusts, for a lost controller. At the box only.",
+    summary: github.helpKeyResetApprover,
     who: ["admin"],
     flags: ["json", "yes"],
     root: true,
