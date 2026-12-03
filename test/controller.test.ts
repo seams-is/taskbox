@@ -122,11 +122,12 @@ describe("one ssh function", () => {
       [fail(255, "ssh: connect to host 100.64.0.7 port 22: Operation timed out"), "offline"],
       [fail(null, "", { timedOut: true }), "timeout"],
       [fail(null, "", { tooBig: true }), "too-big"],
+      [fail(255, 'tailscale: failed to look up local user "taskbox-agent": user: unknown user taskbox-agent'), "no-account"],
       [fail(255, "something else"), "failed"],
     ];
     for (const [r, why] of cases) {
       w.sshFail = r;
-      expect(await boxCall({ run: w.run, path: SSH }, t, "hello", 1000)).toEqual({ ok: false, why: why as never, code: r.code });
+      expect(await boxCall({ run: w.run, path: SSH }, t, "hello", 1000)).toMatchObject({ ok: false, why: why as never, code: r.code });
     }
   }, CEILING);
 });
@@ -372,4 +373,10 @@ describe("taskbox self check", () => {
     const s = await check(d);
     expect(s.lines.some((l) => /^FAIL\s+Pairing:/.test(l))).toBe(true);
   }, CEILING);
+});
+
+test("an ssh failure says ssh's own reason, and a missing account names the way through", async () => {
+  const { sshStop } = await import("../src/controller/reach.ts");
+  expect(sshStop("taskbox-1", "failed", 0, "kex_exchange_identification: read: Connection reset").stop).toBe("ssh to taskbox-1 failed: kex_exchange_identification: read: Connection reset.");
+  expect(sshStop("taskbox-1", "no-account", 0).next).toContain("taskbox box add taskbox-1 --agent remote");
 });

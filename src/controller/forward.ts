@@ -213,7 +213,7 @@ async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): P
   } catch {
     return { stop: `${c.box.name} can't be asked that over ssh.`, next: "Run it at the box." };
   }
-  if (!r.ok) return { ...sshStop(c.box.name, r.why, limitMs), ...(r.why === "timeout" ? { timedOut: true } : {}) };
+  if (!r.ok) return { ...sshStop(c.box.name, r.why, limitMs, r.said), ...(r.why === "timeout" ? { timedOut: true } : {}) };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
   return e.ok ? e.envelopes : { stop: `${c.box.name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG };
 }
@@ -276,7 +276,7 @@ async function streamCall(d: Deps, c: Connected, line: string, each: (e: Envelop
   } catch {
     return { stop: `${c.box.name} can't be asked that over ssh.`, next: "Run it at the box." };
   }
-  if (!r.ok) return sshStop(c.box.name, r.why, 0);
+  if (!r.ok) return sshStop(c.box.name, r.why, 0, r.said);
   if (bad) return { stop: `${c.box.name}'s stream stopped with an answer taskbox doesn't read (${bad}).`, next: "Update taskbox on this controller and on the box." };
   if (!last?.final) return { stop: `${c.box.name}'s stream ended before its last line.`, next: "Type it again." };
   return { exit: last.exit };
@@ -326,7 +326,7 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
     if (!r.ok || a.spec.path.join(" ") !== "workspace request" || !r.stdout.includes('"stale-state"')) break;
   }
   if (!r) return { box: c.box, stop: { stop: `${name} wasn't asked.`, next: "Try again." }, exit: EXIT.failed };
-  if (!r.ok) return { box: c.box, stop: sshStop(name, r.why, ANSWER_MS), exit: EXIT.failed };
+  if (!r.ok) return { box: c.box, stop: sshStop(name, r.why, ANSWER_MS, r.said), exit: EXIT.failed };
   if (a.spec.raw) return { box: c.box, raw: r.stdout.split("\n").filter((l) => l !== "").slice(0, 1000).map(cleanLine), exit: r.code };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
   if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG }, exit: EXIT.failed };
