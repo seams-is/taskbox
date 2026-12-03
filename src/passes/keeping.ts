@@ -38,18 +38,20 @@ export const keepingPass: PlacedMaker = {
     return everyPass("keeping", "after", GUARD_FULL_MS, async () => {
       const problems: string[] = [];
       const now = c.sys.now();
+      // The keeper first, so it beats within the guard's first minute: an updater proving this release waits on its beat.
+      const k = await keeperBack({ sys: c.sys, p: c.p, rootUid: root, ...(c.chown ? { chown: c.chown } : {}) }, unloaded).catch((e: Error) => ({ problem: String(e?.message ?? e).slice(0, 160) }) as Awaited<ReturnType<typeof keeperBack>>);
+      unloaded = k.unloaded === true;
+      if (k.did) c.log.write(k.did);
+      if (k.problem) problems.push(k.problem);
+      // Taking the agent changes account records, so it waits until this release is proved, as the tidy does.
       const agent = c.cfg?.accounts?.agent;
-      if (agent !== undefined && (await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root })) === undefined) {
+      if (agent !== undefined && !unproved(c.p) && (await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root })) === undefined) {
         // By dynamic import: install.ts reaches the guard, which reaches this pass.
         const { keepAgent } = await import("../install.ts");
         const why = await keepAgent({ sys: c.sys, paths: c.p, chown: c.chown ?? lchownSync, rootUid: root }, agent);
         if (why) problems.push(why);
         else if ((await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root })) !== undefined) c.log.write(update.logKeepingAgentTaken(agent));
       }
-      const k = await keeperBack({ sys: c.sys, p: c.p, rootUid: root, ...(c.chown ? { chown: c.chown } : {}) }, unloaded).catch((e: Error) => ({ problem: String(e?.message ?? e).slice(0, 160) }) as Awaited<ReturnType<typeof keeperBack>>);
-      unloaded = k.unloaded === true;
-      if (k.did) c.log.write(k.did);
-      if (k.problem) problems.push(k.problem);
       // A tidy deletes, so it waits until this release is proved: while a rollback watch is placed and unproved,
       // the release it can go back to may still need what the tidy would take away.
       if (!tidied && !unproved(c.p)) {
