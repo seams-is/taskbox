@@ -29,7 +29,8 @@ type Acct = { uid?: number; guid?: string; attrs: Record<string, string>; admin?
 // failCreate and stuck make one step fail; deleteMissingExit is dscl's exit for a key that isn't there.
 class Dir {
   users: Record<string, Acct> = {};
-  groups: Record<string, { gid?: number }> = {};
+  // nogroup, as on every Mac: dscl lists its group ID as -1.
+  groups: Record<string, { gid?: number }> = { nogroup: { gid: -1 } };
   failCreate?: string;
   stuck?: string;
   fdesetupWorks = true;

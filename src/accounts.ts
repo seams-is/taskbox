@@ -644,7 +644,8 @@ export async function placePool(d: AccountDeps, p: PoolPaths, name: string, grou
   return uid;
 }
 
-async function sharing(sys: Sys, name: string, group: string, uid: number, gid: number): Promise<string[] | undefined> {
+// gid undefined: an account with no group of taskbox's own, so only its user ID is compared. Never -1: that is nogroup's.
+async function sharing(sys: Sys, name: string, group: string, uid: number, gid: number | undefined): Promise<string[] | undefined> {
   const list = async (kind: string, key: string) => {
     const r = await sys.run("/usr/bin/dscl", [".", "-list", kind, key], { timeoutMs: 10_000 });
     return r.code === 0 ? r.stdout.split("\n").map((l) => l.trim().split(/\s+/)).filter((x) => x.length === 2) : undefined;
@@ -653,8 +654,8 @@ async function sharing(sys: Sys, name: string, group: string, uid: number, gid: 
   if (!uids || !pgids || !gids) return undefined;
   return [
     ...uids.filter(([n, v]) => n !== name && Number(v) === uid).map(([n]) => setup.acctSharesUid(n, uid)),
-    ...pgids.filter(([n, v]) => n !== name && Number(v) === gid).map(([n]) => setup.acctSharesGid(n, gid)),
-    ...gids.filter(([n, v]) => n !== group && Number(v) === gid).map(([n]) => setup.acctGroupSharesGid(n, gid)),
+    ...(gid === undefined ? [] : pgids.filter(([n, v]) => n !== name && Number(v) === gid).map(([n]) => setup.acctSharesGid(n, gid))),
+    ...(gid === undefined ? [] : gids.filter(([n, v]) => n !== group && Number(v) === gid).map(([n]) => setup.acctGroupSharesGid(n, gid))),
   ];
 }
 
@@ -790,7 +791,7 @@ function sharedFix(shared: string[], name: string): string {
 
 // A daemon made with one of taskbox's IDs could read what the account reads.
 export async function idsShared(sys: Sys, name: string, uid: number, gid: number | undefined): Promise<string | undefined> {
-  const shared = await sharing(sys, name, name, uid, gid ?? -1);
+  const shared = await sharing(sys, name, name, uid, gid);
   if (!shared) return `${setup.acctCantListIds(name)} ${BUG}`;
   return shared.length ? sharedFix(shared, name) : undefined;
 }

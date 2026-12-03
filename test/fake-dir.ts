@@ -1,6 +1,7 @@
 // A fake macOS local directory: users, groups, and who is an admin. It answers dscl, id,
 // dseditgroup, sysadminctl, pgrep and pkill as macOS does, for the pool account's tests. nobody is
-// there, as on every Mac, in the groups every account is in: everyone and localaccounts.
+// there, as on every Mac, in the groups every account is in: everyone and localaccounts. So is nogroup, with
+// the group ID -1 dscl lists for it.
 import { FakeSys, type Responder } from "./fake.ts";
 
 const STAFF_GID = 20;
@@ -10,7 +11,7 @@ type Group = { gid?: number; members: string[]; attrs: Record<string, string> };
 // The box's local directory: users, groups and who is an admin.
 export class Dir {
   users: Record<string, User> = { nobody: { uid: 4294967294, attrs: { PrimaryGroupID: "4294967294" } } };
-  groups: Record<string, Group> = { staff: { gid: STAFF_GID, members: ["root"], attrs: {} }, nobody: { gid: 4294967294, members: [], attrs: {} }, everyone: { gid: 12, members: [], attrs: {} }, localaccounts: { gid: 61, members: [], attrs: {} } };
+  groups: Record<string, Group> = { staff: { gid: STAFF_GID, members: ["root"], attrs: {} }, nobody: { gid: 4294967294, members: [], attrs: {} }, everyone: { gid: 12, members: [], attrs: {} }, localaccounts: { gid: 61, members: [], attrs: {} }, nogroup: { gid: -1, members: [], attrs: {} } };
   // Each user ID's processes, for pgrep and pkill: how many signals each takes to stop.
   procs: Record<number, { left: number; signals: string[] }> = {};
   failCreate?: string;
