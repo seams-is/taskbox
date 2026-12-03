@@ -31,9 +31,10 @@ import { fresh } from "./workspace/model.ts";
 import { readStateFile } from "./workspace/pass.ts";
 import { spoolProblem } from "./core/spool.ts";
 import { rootStateOf } from "./core/paths.ts";
+import { isObj, plain, readOwnedJson, time, writeOwnedText } from "./core/rootfile.ts";
 import { socketDirProblem } from "./tssocket.ts";
 import { failMode } from "./workspace/store.ts";
-import { hhmm } from "./clock.ts";
+import { type Clock, hhmm, realClock } from "./clock.ts";
 import { status as words } from "./copy/index.ts";
 
 export type Status = "OK" | "FAIL" | "SKIP" | "WARN";
@@ -83,7 +84,7 @@ export function tcpListeners(out: string): { address: string; port: number }[] {
 export const SCREEN_SHARING_FIX = words.screenSharingFix;
 export async function sharingOff(c: CheckContext): Promise<Omit<Check, "name">> {
   const open: string[] = [];
-  const ns = await c.sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"]);
+  const ns = await c.sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"], { timeoutMs: 10_000 });
   if (ns.code !== 0 || !/^Proto\s/m.test(ns.stdout)) {
     // Over Tailscale SSH netstat prints nothing, not even its header, so only the service and root decide.
     if (c.uid !== 0 && c.uid !== c.serviceUid && ns.code === 0 && ns.stdout.trim() === "") return { status: "SKIP", detail: words.runAsToCheck(c.paths.service) };
@@ -176,7 +177,7 @@ export async function screenSharingExtras(c: CheckContext): Promise<string | und
 // macOS keeps the list in the com.apple.access_screensharing group; with no group, every user may.
 // A nested group, such as Administrators, counts as more than the list.
 export async function readScreenSharingList(c: CheckContext): Promise<ListView> {
-  const r = await c.sys.run("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "GroupMembership", "NestedGroups"]);
+  const r = await c.sys.run("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "GroupMembership", "NestedGroups"], { timeoutMs: 10_000 });
   if (r.code !== 0) return { members: [], every: true };
   const members = (/^GroupMembership:(.*)$/m.exec(r.stdout)?.[1] ?? "").trim().split(/\s+/).filter(Boolean).sort();
   const nested = /^NestedGroups:(.*)$/m.exec(r.stdout)?.[1]?.trim();
@@ -189,8 +190,8 @@ export const AIRPLAY_FIX = words.airplayFix;
 
 async function firewall(c: CheckContext): Promise<Omit<Check, "name">> {
   const fw = "/usr/libexec/ApplicationFirewall/socketfilterfw";
-  const g = await c.sys.run(fw, ["--getglobalstate"]);
-  const s = await c.sys.run(fw, ["--getstealthmode"]);
+  const g = await c.sys.run(fw, ["--getglobalstate"], { timeoutMs: 10_000 });
+  const s = await c.sys.run(fw, ["--getstealthmode"], { timeoutMs: 10_000 });
   const on = (t: string) => /(enabled|is on)/i.test(t) && !/(disabled|is off)/i.test(t);
   if (g.code !== 0 || !on(g.stdout)) return fail(words.firewallOff(FIREWALL_FIX));
   if (s.code !== 0 || !on(s.stdout)) return fail(words.stealthOff(FIREWALL_FIX));
@@ -199,7 +200,7 @@ async function firewall(c: CheckContext): Promise<Omit<Check, "name">> {
 
 export const FILEVAULT_FIX = words.fileVaultFix;
 async function fileVault(c: CheckContext): Promise<Omit<Check, "name">> {
-  const r = await c.sys.run("/usr/bin/fdesetup", ["isactive"]);
+  const r = await c.sys.run("/usr/bin/fdesetup", ["isactive"], { timeoutMs: 10_000 });
   if (r.stdout.trim() === "true") return ok(words.fileVaultOn);
   return awayOf(c.cfg).restartPlan === "filevault-off" ? ok(words.fileVaultOffByPlan) : fail(FILEVAULT_FIX);
 }
@@ -346,7 +347,7 @@ async function publicAddress(c: CheckContext): Promise<Omit<Check, "name">> {
 }
 
 export async function freeGB(sys: Sys): Promise<number | undefined> {
-  const r = await sys.run("/bin/df", ["-Pk", "/System/Volumes/Data"]);
+  const r = await sys.run("/bin/df", ["-Pk", "/System/Volumes/Data"], { timeoutMs: 10_000 });
   const kb = Number(r.stdout.trim().split("\n").pop()?.split(/\s+/)[3]);
   return r.code === 0 && Number.isFinite(kb) ? Math.floor((kb * 1024) / 1e9) : undefined;
 }
@@ -424,7 +425,7 @@ export async function otherLogins(sys: Sys, ...except: string[]): Promise<string
 
 // Fails closed: a table that can't be read counts as on.
 export async function screenSharingSeen(sys: Sys): Promise<boolean | null> {
-  const ns = await sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"]).catch(() => undefined);
+  const ns = await sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"], { timeoutMs: 10_000 }).catch(() => undefined);
   if (!ns || ns.code !== 0 || !/^Proto\s/m.test(ns.stdout)) return null;
   if (tcpListeners(ns.stdout).some((l) => l.port === SCREEN_SHARING_PORT)) return true;
   const probe = await sys.tcpProbe("127.0.0.1", SCREEN_SHARING_PORT, 1500).catch(() => "error" as const);
@@ -432,7 +433,7 @@ export async function screenSharingSeen(sys: Sys): Promise<boolean | null> {
 }
 
 export async function screenSharingOn(sys: Sys): Promise<boolean> {
-  const ns = await sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"]).catch(() => undefined);
+  const ns = await sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"], { timeoutMs: 10_000 }).catch(() => undefined);
   if (!ns || ns.code !== 0 || !/^Proto\s/m.test(ns.stdout)) return true;
   if (tcpListeners(ns.stdout).some((l) => l.port === SCREEN_SHARING_PORT)) return true;
   return (await sys.tcpProbe("127.0.0.1", SCREEN_SHARING_PORT, 1500)) !== "refused";
@@ -440,10 +441,10 @@ export async function screenSharingOn(sys: Sys): Promise<boolean> {
 
 // Only the service and root see the names. Anyone else sees counts.
 export async function otherUsers(c: CheckContext): Promise<Omit<Check, "name">> {
-  const list = await c.sys.run("/usr/bin/dscl", [".", "-list", "/Users", "UniqueID"]);
+  const list = await c.sys.run("/usr/bin/dscl", [".", "-list", "/Users", "UniqueID"], { timeoutMs: 10_000 });
   if (list.code !== 0) return fail(words.usersUnlisted);
   const users = list.stdout.split("\n").map((l) => l.trim().split(/\s+/)).filter(([n, id]) => n && Number(id) >= 501 && n !== c.paths.service).map(([n]) => n!.replace(/[^a-z0-9._-]/gi, "").slice(0, 32));
-  const adm = await c.sys.run("/usr/bin/dscl", [".", "-read", "/Groups/admin", "GroupMembership"]);
+  const adm = await c.sys.run("/usr/bin/dscl", [".", "-read", "/Groups/admin", "GroupMembership"], { timeoutMs: 10_000 });
   const admins = new Set(adm.stdout.replace(/^GroupMembership:/, "").trim().split(/\s+/));
   const on = await otherLogins(c.sys, c.paths.service);
   if (c.uid !== 0 && c.uid !== c.serviceUid) {
@@ -457,14 +458,14 @@ export async function otherUsers(c: CheckContext): Promise<Omit<Check, "name">> 
 export const unlockFix = (s: string) => words.unlockFix(s);
 
 export async function serviceUnlocksDisk(c: CheckContext): Promise<Omit<Check, "name">> {
-  const fv = await c.sys.run("/usr/bin/fdesetup", ["isactive"]);
+  const fv = await c.sys.run("/usr/bin/fdesetup", ["isactive"], { timeoutMs: 10_000 });
   if (fv.stdout.trim() !== "true") return { status: "SKIP", detail: words.unlockFileVaultOff };
   const s = c.paths.service;
   const UNLOCK_FIX = unlockFix(s);
-  const id = await c.sys.run("/usr/bin/dscl", [".", "-read", `/Users/${s}`, "GeneratedUID"]);
+  const id = await c.sys.run("/usr/bin/dscl", [".", "-read", `/Users/${s}`, "GeneratedUID"], { timeoutMs: 10_000 });
   const uuid = /GeneratedUID:\s*([0-9A-F-]{36})/i.exec(id.stdout)?.[1]?.toUpperCase();
   if (!uuid) return fail(words.unlockIdUnread(s, UNLOCK_FIX));
-  const users = await c.sys.run("/usr/sbin/diskutil", ["apfs", "listCryptoUsers", "/"]);
+  const users = await c.sys.run("/usr/sbin/diskutil", ["apfs", "listCryptoUsers", "/"], { timeoutMs: 10_000 });
   if (users.code !== 0) return fail(words.unlockUnknown(UNLOCK_UNKNOWN, UNLOCK_FIX));
   return users.stdout.toUpperCase().includes(uuid)
     ? ok(words.unlockOk(s))
@@ -549,7 +550,7 @@ export async function sourceAppRow(c: CheckContext): Promise<Omit<Check, "name">
 
 export async function serviceRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const u = c.paths.service;
-  const id = await c.sys.run("/usr/bin/id", ["-u", u]);
+  const id = await c.sys.run("/usr/bin/id", ["-u", u], { timeoutMs: 10_000 });
   if (id.code !== 0) return fail(words.serviceMissing(u));
   const a = await adminState(c.sys, u);
   if (a === "admin") return fail(words.serviceIsAdmin(u));
@@ -573,10 +574,53 @@ export async function peopleRow(c: CheckContext): Promise<Omit<Check, "name">> {
 }
 
 // A standard user with taskbox's shell and a read-only home, so a session can read the box and change nothing else.
+// What a user may read of the agent differs: dscl shows ShadowHashData to root alone, a folder in the home may be
+// another's to open, and diskutil's list of who unlocks the disk can fail for an account at no screen, as the agent
+// is under Tailscale SSH. So root's view is the answer: the guard writes it each few minutes (keeping pass), and every
+// other reader, the agent and an admin alike, reads that same answer.
+export const AGENT_ROW_EVERY_MS = 5 * 60_000;
+export const AGENT_ROW_FRESH_MS = 15 * 60_000;
+export const agentRowFile = (p: Pick<Paths, "installId">) => join(rootStateOf(p).dir, "agent-row.json");
+type AgentRowRecord = { v: 1; at: number; agent: string; status: Status; detail: string; fix?: string };
+const STATUSES: readonly Status[] = ["OK", "FAIL", "SKIP", "WARN"];
+const line = (v: unknown): v is string => typeof v === "string" && v.length <= 600 && !/[\x00-\x1f\x7f]/.test(v);
+
+function parseAgentRow(v: unknown): AgentRowRecord | string {
+  if (!isObj(v) || v.v !== 1 || !time(v.at) || !plain(v.agent, 32) || !STATUSES.includes(v.status as Status) || !line(v.detail) || (v.fix !== undefined && !line(v.fix))) return words.agentRowBad;
+  return { v: 1, at: v.at, agent: v.agent, status: v.status as Status, detail: v.detail, ...(typeof v.fix === "string" ? { fix: v.fix } : {}) };
+}
+
+export function readAgentRow(p: Pick<Paths, "installId">, rootUid = 0) {
+  return readOwnedJson(agentRowFile(p), { owner: rootUid, max: 4096 }, parseAgentRow);
+}
+
+// The guard's: root's view of the agent row, at 644 in root's state folder.
+export async function writeAgentRow(c: CheckContext, chown: (path: string, uid: number, gid: number) => void): Promise<void> {
+  const u = c.paths.agent;
+  if (u === undefined) return;
+  const r = await agentRowAsRoot({ ...c, uid: 0 });
+  const rec: AgentRowRecord = { v: 1, at: c.sys.now(), agent: u, status: r.status, detail: r.detail.slice(0, 600), ...(r.fix ? { fix: r.fix.slice(0, 600) } : {}) };
+  writeOwnedText(agentRowFile(c.paths), `${JSON.stringify(rec)}\n`, { mode: 0o644, owner: c.rootUid ?? 0, chown });
+}
+
 export async function agentRow(c: CheckContext): Promise<Omit<Check, "name">> {
   const u = c.paths.agent;
   if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: words.agentNotNamed };
-  const id = await c.sys.run("/usr/bin/id", ["-u", u]);
+  if (c.uid === 0) return agentRowAsRoot(c);
+  const r = readAgentRow(c.paths, c.rootUid ?? 0);
+  if (r.kind === "ok" && r.value.agent === u && c.sys.now() - r.value.at <= AGENT_ROW_FRESH_MS && r.value.at <= c.sys.now() + 60_000) {
+    const { status, detail, fix } = r.value;
+    return { status, detail, ...(fix ? { fix } : {}) };
+  }
+  // Before the guard's first look the account may not be there yet, which any reader sees alike.
+  if ((await uidOf(c.sys, u)) === undefined && !existsSync(c.paths.accountsRecord)) return { status: "SKIP", detail: words.agentNotMadeYet(u) };
+  return fail(words.agentRowStale(u, AGENT_ROW_FRESH_MS / 60_000), words.agentRowStaleFix(BUG_IF_STAYS));
+}
+
+async function agentRowAsRoot(c: CheckContext): Promise<Omit<Check, "name">> {
+  const u = c.paths.agent;
+  if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: words.agentNotNamed };
+  const id = await c.sys.run("/usr/bin/id", ["-u", u], { timeoutMs: 10_000 });
   if (id.code !== 0) {
     if (existsSync(c.paths.accountsRecord)) return fail(words.agentMissing(u), words.agentMissingFix(u));
     return { status: "SKIP", detail: words.agentNotMadeYet(u) };
@@ -850,18 +894,18 @@ export const PRESTART: [string, CheckFn][] = [
 ];
 
 export async function macos(c: CheckContext): Promise<Omit<Check, "name">> {
-  const r = await c.sys.run("/usr/bin/sw_vers", ["-productVersion"]);
+  const r = await c.sys.run("/usr/bin/sw_vers", ["-productVersion"], { timeoutMs: 10_000 });
   const v = r.stdout.trim();
   return Number(v.split(".")[0]) >= 26 ? ok(v) : fail(words.macosTooOld(v || words.macosUnknown));
 }
 
 async function sip(c: CheckContext): Promise<Omit<Check, "name">> {
-  const r = await c.sys.run("/usr/bin/csrutil", ["status"]);
+  const r = await c.sys.run("/usr/bin/csrutil", ["status"], { timeoutMs: 10_000 });
   return /enabled/.test(r.stdout) && !/disabled/.test(r.stdout) ? ok(words.sipOn) : fail(words.sipOff);
 }
 
 async function ssd(c: CheckContext): Promise<Omit<Check, "name">> {
-  const r = await c.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"]);
+  const r = await c.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"], { timeoutMs: 10_000 });
   const states = [...r.stdout.matchAll(/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/gi)].map((m) => m[1]!.trim());
   if (!states.length) return fail(words.ssdNone);
   return states.every((s) => s === "Verified") ? ok(states.join(", ")) : fail(words.ssdHealth(states.join(", ")));
@@ -877,17 +921,49 @@ export const INSTALL_PREFLIGHT: [string, CheckFn][] = [
   [words.rowFreeDisk, freeDisk],
 ];
 
-export async function runChecks(list: [string, CheckFn][], c: CheckContext, each?: (k: Check) => void): Promise<Check[]> {
+// taskbox check and check --away: each row has ROW_MS, all of them ROWS_MS, so the command ends within a minute.
+// A row still running after SLOW_MS is named, so a slow one never looks like a hang.
+export const ROW_MS = 15_000;
+export const ROWS_MS = 45_000;
+export const SLOW_MS = 2_000;
+
+export interface RunOpts {
+  rowMs?: number; // each row's limit; none when absent (the loop's and the install's rows run to their end)
+  totalMs?: number; // all rows' limit: a row past it isn't started
+  slowMs?: number;
+  onSlow?: (name: string) => void;
+  onRow?: (k: Check) => void;
+  clock?: Pick<Clock, "after" | "now">; // wall time, never a fake sleep's
+}
+
+const secs = (ms: number) => Math.max(1, Math.round(ms / 1000));
+
+async function oneRow(name: string, fn: CheckFn, c: CheckContext, ms: number | undefined, o: RunOpts, clock: Pick<Clock, "after" | "now">): Promise<Check> {
+  const stops: (() => void)[] = [];
+  if (o.onSlow) stops.push(clock.after(o.slowMs ?? SLOW_MS, () => o.onSlow!(name)));
+  const late = ms === undefined ? new Promise<never>(() => {}) : new Promise<"late">((r) => stops.push(clock.after(ms, () => r("late"))));
+  try {
+    const r = await Promise.race([fn(c).then((v) => ({ v }), (e: unknown) => ({ e })), late]);
+    if (r === "late") return { name, status: "FAIL", detail: words.rowNoAnswer(secs(ms!)), fix: words.rowNoAnswerFix(BUG_IF_STAYS) };
+    if ("e" in r) return { name, status: "FAIL", detail: words.checkErrored((r.e as Error)?.message ?? String(r.e)) };
+    return { name, ...r.v };
+  } finally {
+    for (const s of stops) s();
+  }
+}
+
+export async function runChecks(list: [string, CheckFn][], c: CheckContext, o: RunOpts = {}): Promise<Check[]> {
+  const clock = o.clock ?? realClock;
+  const end = o.totalMs === undefined ? undefined : clock.now() + o.totalMs;
   const out: Check[] = [];
   for (const [name, fn] of list) {
-    let k: Check;
-    try {
-      k = { name, ...(await fn(c)) };
-    } catch (e) {
-      k = { name, status: "FAIL", detail: words.checkErrored((e as Error).message) };
-    }
+    const left = end === undefined ? undefined : end - clock.now();
+    const k: Check =
+      left !== undefined && left <= 0
+        ? { name, status: "FAIL", detail: words.rowNotReached(secs(o.totalMs!)), fix: words.rowNoAnswerFix(BUG_IF_STAYS) }
+        : await oneRow(name, fn, c, left === undefined ? o.rowMs : Math.min(o.rowMs ?? left, left), o, clock);
     out.push(k);
-    each?.(k);
+    o.onRow?.(k);
   }
   return out;
 }
