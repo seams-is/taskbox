@@ -1,25 +1,26 @@
+import { workspaces } from "../copy/index.ts";
 // Keys are X keysyms, as the Screen Sharing protocol (RFC 6143) takes them.
 export type ScreenAct = { do: "shot" } | { do: "move"; x: number; y: number } | { do: "click"; x: number; y: number; double: boolean } | { do: "type"; text: string } | { do: "key"; combo: string };
-export const USAGE = "shot; move X Y; click X Y, with --double for two; type TEXT; key COMBO, such as cmd+s or return";
+export const USAGE = workspaces.screenUsage;
 export const TEXT_RE = /^[\x20-\x7e\t\n]{1,500}$/;
 const coord = (w: string | undefined) => (w !== undefined && /^(0|[1-9]\d{0,3})$/.test(w) ? Number(w) : undefined);
 
 export function parseAct(ws: readonly string[], double = false): ScreenAct | { why: string } {
   const [verb, a, b, ...more] = ws;
-  const no = { why: `The screen takes: ${USAGE}.` };
+  const no = { why: workspaces.screenTakes(USAGE) };
   if (more.length || (double && verb !== "click")) return no;
   if (verb === "shot") return a === undefined ? { do: "shot" } : no;
   if (verb === "move" || verb === "click") {
     const [x, y] = [coord(a), coord(b)];
-    if (x === undefined || y === undefined) return { why: `${verb} takes X and Y, whole numbers from 0, in the frame's pixels.` };
+    if (x === undefined || y === undefined) return { why: workspaces.screenVerbTakes(verb) };
     return verb === "move" ? { do: "move", x, y } : { do: "click", x, y, double };
   }
-  if (verb === "type") return a !== undefined && b === undefined && TEXT_RE.test(a) ? { do: "type", text: a } : { why: "type takes one TEXT: printable characters, tabs and new lines, at most 500." };
-  if (verb === "key") return a !== undefined && b === undefined && keysOf(a) ? { do: "key", combo: a } : { why: "key takes one COMBO: a key such as return, tab, escape, left, f5 or a, with cmd+, shift+, alt+ or ctrl+ before it." };
+  if (verb === "type") return a !== undefined && b === undefined && TEXT_RE.test(a) ? { do: "type", text: a } : { why: workspaces.screenTypeTakes };
+  if (verb === "key") return a !== undefined && b === undefined && keysOf(a) ? { do: "key", combo: a } : { why: workspaces.screenKeyTakes };
   return no;
 }
 
-export const actWords = (a: ScreenAct): string => (a.do === "shot" ? "a frame" : a.do === "move" ? `moved to ${a.x},${a.y}` : a.do === "click" ? `${a.double ? "double " : ""}click at ${a.x},${a.y}` : a.do === "type" ? `typed ${a.text.length} characters` : `pressed ${a.combo}`);
+export const actWords = (a: ScreenAct): string => (a.do === "shot" ? workspaces.screenFrame : a.do === "move" ? workspaces.screenMoved(a.x, a.y) : a.do === "click" ? workspaces.screenClicked(a.double ? workspaces.screenDouble : "", a.x, a.y) : a.do === "type" ? workspaces.screenTyped(a.text.length) : workspaces.screenPressed(a.combo));
 
 // Command is Meta and Option is Alt, as macOS Screen Sharing maps them.
 export const MOD: Record<string, number> = { shift: 0xffe1, ctrl: 0xffe3, alt: 0xffe9, cmd: 0xffe7 };

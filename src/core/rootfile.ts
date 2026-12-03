@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
+import { guard as guardText } from "../copy/index.ts";
 
 export type FileText = { kind: "missing" } | { kind: "ok"; text: string } | { kind: "bad"; why: string };
 
@@ -22,24 +23,24 @@ export function readOwnedText(path: string, r: ReadRules): FileText {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "bad", why: "it can't be opened as a plain file" };
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "bad", why: guardText.fileNotOpened };
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) return { kind: "bad", why: "it isn't a plain file" };
-    if (r.oneName && st.nlink !== 1) return { kind: "bad", why: "it has more than one name" };
-    if (st.uid !== r.owner) return { kind: "bad", why: "it isn't its writer's" };
-    if ((st.mode & (r.closed ?? 0o022)) !== 0) return { kind: "bad", why: "others can write it" };
-    if (st.size > r.max) return { kind: "bad", why: "it is too big" };
+    if (!st.isFile()) return { kind: "bad", why: guardText.fileNotPlain };
+    if (r.oneName && st.nlink !== 1) return { kind: "bad", why: guardText.fileManyNames };
+    if (st.uid !== r.owner) return { kind: "bad", why: guardText.fileNotWriters };
+    if ((st.mode & (r.closed ?? 0o022)) !== 0) return { kind: "bad", why: guardText.fileOthersWrite };
+    if (st.size > r.max) return { kind: "bad", why: guardText.fileTooBig };
     const bytes = readUpTo(fd, r.max + 1);
-    if (bytes.length > r.max) return { kind: "bad", why: "it is too big" };
+    if (bytes.length > r.max) return { kind: "bad", why: guardText.fileTooBig };
     try {
       return { kind: "ok", text: new TextDecoder("utf-8", { fatal: !r.lossy }).decode(bytes) };
     } catch {
-      return { kind: "bad", why: "it isn't UTF-8" };
+      return { kind: "bad", why: guardText.fileNotUtf8 };
     }
   } catch {
-    return { kind: "bad", why: "it can't be read" };
+    return { kind: "bad", why: guardText.fileUnreadable };
   } finally {
     closeSync(fd);
   }
@@ -89,7 +90,7 @@ export function writeOwnedText(path: string, text: string, w: WriteRules): void 
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export function safeParse(text: string): unknown {
   return JSON.parse(text, function (k, v) {
-    if (BAD_KEYS.has(k)) throw new Error(`the key ${k} isn't taken`);
+    if (BAD_KEYS.has(k)) throw new Error(guardText.lockKeyNotTaken(k));
     return v;
   });
 }
@@ -111,7 +112,7 @@ const lockKey = (path: string) => {
 export async function withLock<T>(path: string, f: () => Promise<T> | T): Promise<T> {
   const key = lockKey(path);
   const mine = held.getStore();
-  if (mine && !mine.released) throw new Error(`one lock at a time: ${mine.key} is held by this change, so ${key} can't be taken`);
+  if (mine && !mine.released) throw new Error(guardText.lockOneAtATime(mine.key, key));
   const before = locks.get(key) ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
@@ -155,7 +156,7 @@ export function sweepTemps(dir: string, alive: (pid: number) => boolean): string
 export async function updateOwnedJson<T, O>(path: string, r: ReadRules, parse: (v: unknown) => T | string, empty: () => T, change: (s: T) => Promise<{ state: T; out: O }> | { state: T; out: O }, w: WriteRules): Promise<O> {
   return withLock(path, async () => {
     const got = readOwnedJson(path, r, parse);
-    if (got.kind === "bad") throw new Error(`${path} can't be read: ${got.why}`);
+    if (got.kind === "bad") throw new Error(guardText.fileCantRead(path, got.why));
     const before = got.kind === "ok" ? got.value : empty();
     const { state, out } = await change(before);
     if (state !== before) writeOwnedText(path, `${JSON.stringify(state)}\n`, w);
@@ -180,7 +181,7 @@ export function readOwnedJson<T>(path: string, r: ReadRules, parse: (v: unknown)
   try {
     v = safeParse(f.text);
   } catch {
-    return { kind: "bad", why: "it doesn't parse" };
+    return { kind: "bad", why: guardText.fileNotParsed };
   }
   const out = parse(v);
   return typeof out === "string" ? { kind: "bad", why: out } : { kind: "ok", value: out };

@@ -5,13 +5,14 @@ import { overSsh } from "../cmdkit.ts";
 import { CLAIM, PROOF, REQUEST_PROOF } from "../workspace/claim.ts";
 import { AGENT, cleanWords, isSize, isState, NAME, PERSON } from "../workspace/model.ts";
 import { parseAct } from "../workspace/screenact.ts";
+import { workspaces, workspaces as workspacesText } from "../copy/index.ts";
 
 const ID = (v: string) => NAME.test(v);
 const words = (v: string) => cleanWords(v) === v.replace(/\s+/g, " ").trim() && cleanWords(v) !== undefined;
 const run = (name: "requestRun" | "listRun" | "statusRun" | "waitRun" | "progressRun" | "endRun" | "denyRun" | "connectRun") => async (c: BoxCtx) => (await import("../workspace/cmd.ts"))[name](c);
 
 const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
-  const line = `taskbox workspace ${verb} needs an approver key's signature: run it from the controller.`;
+  const line = workspaces.workspaceNeedsSignature(verb);
   c.say(line);
   return { exit: EXIT.failed, error: { code: "denied", message: line, fix: null, who: null } };
 };
@@ -19,181 +20,181 @@ const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
 export const commands: CommandSpec[] = [
   {
     path: ["workspace", "request"],
-    summary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why; --screen asks for a desktop session too. Your own Whole, signed: --size whole --why, no --as.",
+    summary: workspaces.requestSummary,
     who: ["agent", "owner"],
     flags: ["json", "signed"],
         // An agent's runs unsigned; the person's own Whole only signed (handlers/workspace.ts ownRequest).
     unsigned: true,
     options: [
-      { name: "--as", value: "AGENT", check: (v) => AGENT.test(v) },
-      { name: "--size", value: "SIZE", check: isSize },
-      { name: "--why", value: "TEXT", check: words },
-      { name: "--claim", value: "KEY", check: (v) => CLAIM.test(v) },
-      { name: "--proof", value: "PROOF", check: (v) => REQUEST_PROOF.test(v) },
-      { name: "--user", value: "ACCOUNT", check: (v) => PERSON.test(v) },
+      { name: "--as", value: workspacesText.valueAgent, check: (v) => AGENT.test(v) },
+      { name: "--size", value: workspacesText.valueSize, check: isSize },
+      { name: "--why", value: workspacesText.valueText, check: words },
+      { name: "--claim", value: workspacesText.valueKey, check: (v) => CLAIM.test(v) },
+      { name: "--proof", value: workspacesText.valueProof, check: (v) => REQUEST_PROOF.test(v) },
+      { name: "--user", value: workspacesText.valueAccount, check: (v) => PERSON.test(v) },
       { name: "--screen" },
     ],
     check: (p) =>
       p.opts.why === undefined
-        ? "workspace request needs --why TEXT"
+        ? workspaces.requestNeedsWhy
         : p.opts.as === undefined && p.opts.screen !== undefined
-          ? "--screen is for an agent's request, with --as"
+          ? workspaces.requestScreenNeedsAs
         : p.opts.as === undefined
           ? p.opts.size !== "whole" || p.opts.claim !== undefined || p.opts.proof !== undefined
-            ? "workspace request needs --as AGENT; the owner's own request, signed, is --size whole with no --as"
+            ? workspaces.requestNeedsAs
             : undefined
           : p.opts.user !== undefined
-            ? "--user is for the owner's own Whole, with no --as"
+            ? workspaces.requestUserNeedsOwn
             : undefined,
     shell: true,
     run: run("requestRun"),
   },
   {
     path: ["workspace", "list"],
-    summary: "Every workspace: agent, size, account, state and why.",
+    summary: workspaces.listSummary,
     who: ["anyone"],
     flags: ["json", "watch"],
-    options: [{ name: "--state", value: "STATE", check: isState }],
-    check: (p) => (p.flags.json && p.flags.watch ? "-w is for the text form; --json gives one answer" : undefined),
+    options: [{ name: "--state", value: workspacesText.valueState, check: isState }],
+    check: (p) => (p.flags.json && p.flags.watch ? workspaces.listWatchText : undefined),
     shell: true,
     run: run("listRun"),
   },
   {
     path: ["workspace", "status"],
-    summary: "One workspace: its state and why, the room it holds, and its agent's last words.",
+    summary: workspaces.showSummary,
     who: ["anyone"],
     flags: ["json", "watch"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    check: (p) => (p.flags.json && p.flags.watch ? "-w is for the text form; --json gives one answer" : undefined),
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
+    check: (p) => (p.flags.json && p.flags.watch ? workspaces.listWatchText : undefined),
     shell: true,
     run: run("statusRun"),
   },
   {
     path: ["workspace", "wait"],
-    summary: "Waits for a workspace to be ready, paused or ended, one line per change.",
+    summary: workspaces.watchSummary,
     who: ["agent"],
     flags: ["json", "timeout"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--for", value: "STATE", check: (v) => v === "ready" || v === "ended" || v === "paused" }],
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
+    options: [{ name: "--for", value: workspacesText.valueState, check: (v) => v === "ready" || v === "ended" || v === "paused" }],
     shell: true,
     run: run("waitRun"),
   },
   {
     path: ["workspace", "connect"],
-    summary: "The account a ready workspace runs as; the controller opens the shell there. With --screen: Screen Sharing to your own Whole, or a screen password for a coding tool's workspace.",
+    summary: workspaces.shellSummary,
     who: ["agent", "owner"],
     flags: ["json"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--proof", value: "PROOF", check: (v) => PROOF.test(v) }, { name: "--screen" }],
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
+    options: [{ name: "--proof", value: workspacesText.valueProof, check: (v) => PROOF.test(v) }, { name: "--screen" }],
     shell: true,
     run: run("connectRun"),
   },
   {
     path: ["workspace", "screen"],
-    summary: "Drives a workspace's screen from the controller, by Screen Sharing as its account: shot saves a frame; move X Y; click X Y (--double); type TEXT; key COMBO.",
+    summary: workspaces.screenSummary,
     who: ["agent"],
     flags: ["json"],
-    args: { name: "ID ACTION [ARG...]", min: 2, max: 4 },
+    args: { name: workspaces.screenArgs, min: 2, max: 4 },
     options: [{ name: "--double" }],
-    check: (p) => (!ID(p.args[0] ?? "") ? "the first word is the workspace's id, such as nova-3" : (parseAct(p.args.slice(1), p.opts.double === true) as { why?: string }).why),
+    check: (p) => (!ID(p.args[0] ?? "") ? workspaces.idFirstWord : (parseAct(p.args.slice(1), p.opts.double === true) as { why?: string }).why),
     shell: true,
     run: async (c: BoxCtx): Promise<Outcome> => {
-      const line = "taskbox workspace screen runs on the controller, which reaches the box's Screen Sharing over Tailscale.";
+      const line = workspaces.screenOnController;
       c.say(line);
       return { exit: EXIT.usage, error: { code: "usage", message: line, fix: null, who: null } };
     },
   },
   {
     path: ["workspace", "progress"],
-    summary: "The agent's words on its work; the answer says carry on, save or stop.",
+    summary: workspaces.saySummary,
     who: ["agent"],
     flags: ["json"],
-    args: { name: "ID TEXT", min: 2, max: 2 },
+    args: { name: workspaces.sayArgs, min: 2, max: 2 },
     options: [
       { name: "--step", value: "N/M", check: (v) => /^(0|[1-9]\d{0,9})\/[1-9]\d{0,9}$/.test(v) && Number(v.split("/")[0]) <= Number(v.split("/")[1]) },
       { name: "--saved" },
       { name: "--downsized" },
       { name: "--can-pause" },
       { name: "--busy" },
-      { name: "--proof", value: "PROOF", check: (v) => PROOF.test(v) },
+      { name: "--proof", value: workspacesText.valueProof, check: (v) => PROOF.test(v) },
     ],
-    check: (p) => (!ID(p.args[0] ?? "") ? "the first word is the workspace's id, such as nova-3" : !words(p.args[1] ?? "") ? "the words take letters, digits, spaces and plain punctuation, at most 100" : p.opts.downsized && !p.opts.saved ? "--downsized goes with --saved" : p.opts["can-pause"] && p.opts.busy ? "--can-pause and --busy don't go together" : undefined),
+    check: (p) => (!ID(p.args[0] ?? "") ? workspaces.idFirstWord : !words(p.args[1] ?? "") ? workspaces.sayWordsFormat : p.opts.downsized && !p.opts.saved ? workspaces.sayDownsizedNeedsSaved : p.opts["can-pause"] && p.opts.busy ? workspaces.sayCanPauseBusy : undefined),
     shell: true,
     run: run("progressRun"),
   },
   {
     path: ["workspace", "end"],
-    summary: "Ends a workspace: the agent its own, or any, signed from the controller. Its files stay.",
+    summary: workspaces.endSummary,
     who: ["agent", "owner"],
     flags: ["json", "force", "signed"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--proof", value: "PROOF", check: (v) => PROOF.test(v) }],
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
+    options: [{ name: "--proof", value: workspacesText.valueProof, check: (v) => PROOF.test(v) }],
     shell: true,
     unsigned: true,
     run: run("endRun"),
   },
   {
     path: ["workspace", "approve"],
-    summary: "Approves a request, at the size asked or a smaller one, and with --screen the screen it asked for. Signed from the controller.",
+    summary: workspaces.approveSummary,
     who: ["owner"],
     flags: ["json", "signed"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--size", value: "SIZE", check: isSize }, { name: "--screen" }],
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
+    options: [{ name: "--size", value: workspacesText.valueSize, check: isSize }, { name: "--screen" }],
     shell: true,
     run: signedOnly("approve"),
   },
   {
     path: ["workspace", "deny"],
-    summary: "Says no to a request. Unsigned: a denial gives nobody anything.",
+    summary: workspaces.denySummary,
     who: ["owner"],
     flags: ["json"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
-    options: [{ name: "--reason", value: "TEXT", check: words }],
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
+    options: [{ name: "--reason", value: workspacesText.valueText, check: words }],
     shell: true,
     run: run("denyRun"),
   },
   {
     path: ["workspace", "pause"],
-    summary: "Asks the agent to save and pause, or to drop to Light (--to light). --now stops it now. Signed.",
+    summary: workspaces.windDownSummary,
     who: ["owner"],
     flags: ["json", "signed", "yes"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
     options: [
-      { name: "--to", value: "SIZE", check: (v) => v === "light" },
+      { name: "--to", value: workspacesText.valueSize, check: (v) => v === "light" },
       { name: "--now" },
     ],
-    check: (p) => (p.opts.to !== undefined && p.opts.now !== undefined ? "--to light and --now don't go together" : undefined),
+    check: (p) => (p.opts.to !== undefined && p.opts.now !== undefined ? workspaces.windDownToNow : undefined),
     shell: true,
     run: signedOnly("pause"),
   },
   {
     path: ["workspace", "resume"],
-    summary: "Puts a paused workspace back in the queue at its size. Signed from the controller.",
+    summary: workspaces.resumeSummary,
     who: ["owner"],
     flags: ["json", "signed"],
-    args: { name: "ID", min: 1, max: 1, check: ID },
+    args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
     shell: true,
     run: signedOnly("resume"),
   },
   {
     path: ["workspace", "clear"],
-    summary: "Deletes the files of an agent's pool account, after a typed yes: at the box, or signed from the controller.",
+    summary: workspaces.clearSummary,
     who: ["admin", "owner"],
     flags: ["signed", "yes", "json"],
-    args: { name: "AGENT", min: 1, max: 1, check: (v) => AGENT.test(v) },
+    args: { name: workspacesText.valueAgent, min: 1, max: 1, check: (v) => AGENT.test(v) },
         // Signed, it comes through the agent shell; unsigned, an admin runs it through sudo (cli.ts), nobody else.
     shell: true,
     typed: true,
-    did: "Ran workspace clear.",
+    did: workspaces.clearDid,
     async run(c) {
       if (c.uid !== 0) {
-        c.say("taskbox workspace clear is an admin's at the box, or signed from the controller.");
+        c.say(workspaces.clearNeedsAdmin);
         return 1;
       }
       const { lchownSync } = await import("node:fs");
       const { clear } = await import("../workspace/clear.ts");
       if (await overSsh(c)) {
-        c.say("taskbox workspace clear works at the box itself. Over SSH it does nothing.");
+        c.say(workspaces.clearNeedsBox);
         return 1;
       }
       return clear({ sys: c.ops.sys, say: c.say, ask: c.ask, chown: (path, u, g) => lchownSync(path, u, g), state: c.p.workspaces, poolRecord: c.p.poolRecord, usersDir: "/Users" }, c.args[0]!);

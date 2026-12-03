@@ -5,6 +5,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } 
 import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT, NAME } from "./model.ts";
+import { workspaces } from "../copy/index.ts";
 
 // The raw 32 bytes of an Ed25519 public key, base64url.
 export const CLAIM = /^[A-Za-z0-9_-]{43}$/;
@@ -37,17 +38,17 @@ export function signRequest(pem: string, agent: string, size: string, nonce: str
 // stale: it names a nonce that moved on, so the asker may fetch it and sign again.
 export function checkRequest(pub: string, agent: string, size: string, nonce: string | undefined, word: unknown, now: number): { ok: true } | { ok: false; why: string; stale?: true } {
   const m = typeof word === "string" ? REQUEST_PROOF.exec(word) : null;
-  if (!m) return { ok: false, why: "a workspace request carries a proof by its claim key" };
+  if (!m) return { ok: false, why: workspaces.claimCarriesProof };
   const at = Number(m[1]);
-  if (!nonce || m[2] !== nonce) return { ok: false, why: "the request's proof names a nonce that moved on: ask again", stale: true };
-  if (!Number.isSafeInteger(at) || Math.abs(now - at) > PROOF_SKEW_MS) return { ok: false, why: "the request's proof is more than 5 minutes from the box's clock" };
+  if (!nonce || m[2] !== nonce) return { ok: false, why: workspaces.claimNonceMoved, stale: true };
+  if (!Number.isSafeInteger(at) || Math.abs(now - at) > PROOF_SKEW_MS) return { ok: false, why: workspaces.claimClock };
   let good = false;
   try {
     good = verify(null, Buffer.from(requestText(agent, size, nonce, at)), keyOf(pub), Buffer.from(m[3]!, "base64url"));
   } catch {
     good = false;
   }
-  return good ? { ok: true } : { ok: false, why: "the request's proof isn't by the claim key it carries" };
+  return good ? { ok: true } : { ok: false, why: workspaces.claimNotByKey };
 }
 
 const keyOf = (pub: string) => createPublicKey({ key: Buffer.concat([SPKI, Buffer.from(pub, "base64url")]), format: "der", type: "spki" });
@@ -76,29 +77,29 @@ export function signProof(pem: string, action: ClaimAction, workspace: string, n
 }
 
 export function checkProof(claim: { key: string; n: number }, action: ClaimAction, workspace: string, proof: Proof | undefined, now: number): { ok: true; n: number } | { ok: false; why: string } {
-  if (!proof) return { ok: false, why: `${workspace} is bound to its agent's claim key, and this came with no proof of it` };
-  if (proof.n <= claim.n) return { ok: false, why: `that proof for ${workspace} was used before` };
-  if (Math.abs(now - proof.at) > PROOF_SKEW_MS) return { ok: false, why: `that proof for ${workspace} is more than 5 minutes from the box's clock` };
+  if (!proof) return { ok: false, why: workspaces.claimNoProof(workspace) };
+  if (proof.n <= claim.n) return { ok: false, why: workspaces.claimProofUsed(workspace) };
+  if (Math.abs(now - proof.at) > PROOF_SKEW_MS) return { ok: false, why: workspaces.claimProofClock(workspace) };
   let good = false;
   try {
     good = verify(null, Buffer.from(claimText(action, workspace, proof.n, proof.at)), keyOf(claim.key), Buffer.from(proof.sig, "base64url"));
   } catch {
     good = false;
   }
-  return good ? { ok: true, n: proof.n } : { ok: false, why: `that proof isn't by ${workspace}'s claim key, for ${action}` };
+  return good ? { ok: true, n: proof.n } : { ok: false, why: workspaces.claimProofNotByKey(workspace, action) };
 }
 
 const BOX = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export function claimDir(home: string, box: string): string {
-  if (!BOX.test(box)) throw new Error("a box's name is a-z, 0-9 and dashes");
+  if (!BOX.test(box)) throw new Error(workspaces.claimBoxNameFormat);
   return join(home, ".taskbox", "claims", box);
 }
 
 function ownDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = lstatSync(dir);
-  if (!st.isDirectory() || st.isSymbolicLink()) throw new Error(`${dir} isn't a folder`);
-  if (process.getuid && st.uid !== process.getuid()) throw new Error(`${dir} isn't this user's`);
+  if (!st.isDirectory() || st.isSymbolicLink()) throw new Error(workspaces.claimFolderNotFolder(dir));
+  if (process.getuid && st.uid !== process.getuid()) throw new Error(workspaces.claimFolderNotUsers(dir));
   chmodSync(dir, 0o700);
 }
 
@@ -113,7 +114,7 @@ function readOwn(path: string): string | undefined {
 }
 
 export function claimFor(home: string, box: string, agent: string): { pub: string; pem: string } {
-  if (!AGENT.test(agent)) throw new Error("not an agent's name");
+  if (!AGENT.test(agent)) throw new Error(workspaces.claimNotAnAgent);
   const dir = claimDir(home, box);
   ownDir(dir);
   const path = join(dir, `${agent}.key`);

@@ -1,6 +1,7 @@
 // ULIDs (ulid/spec): 48 bits of milliseconds and 80 random bits, in Crockford's base32. They sort by
 // time as text, so ids from two writers merge in order.
 import { randomBytes } from "node:crypto";
+import { guard } from "../copy/index.ts";
 
 const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -9,7 +10,7 @@ export type Rand = (n: number) => Uint8Array;
 export const realRand: Rand = (n) => randomBytes(n);
 
 export function ulid(now: number, rand: Rand = realRand): string {
-  if (!Number.isSafeInteger(now) || now < 0 || now >= 2 ** 48) throw new Error("a ULID's time is out of range");
+  if (!Number.isSafeInteger(now) || now < 0 || now >= 2 ** 48) throw new Error(guard.ulidTimeRange);
   let t = now;
   let time = "";
   for (let i = 0; i < 10; i++) {
@@ -17,7 +18,7 @@ export function ulid(now: number, rand: Rand = realRand): string {
     t = Math.floor(t / 32);
   }
   const r = rand(10);
-  if (r.length !== 10) throw new Error("a ULID needs 10 random bytes");
+  if (r.length !== 10) throw new Error(guard.ulidNeedsBytes);
   let bits = 0n;
   for (const b of r) bits = (bits << 8n) | BigInt(b);
   let tail = "";
@@ -58,5 +59,5 @@ function increment(id: string): string {
     }
     chars[i] = "0";
   }
-  throw new Error("a ULID's random part ran out within one millisecond");
+  throw new Error(guard.ulidRanOut);
 }

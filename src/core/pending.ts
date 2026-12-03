@@ -7,6 +7,7 @@ import { canonical } from "./statement.ts";
 import { isBootId } from "./boot.ts";
 import { idOf, isId, type Rand, realRand } from "./ids.ts";
 import { isObj, plain, readOwnedJson, type Read, time, updateOwnedJson, type WriteRules } from "./rootfile.ts";
+import { guard } from "../copy/index.ts";
 
 export const PENDING_V = 1;
 export const LAPSE_MS = 24 * 3600_000;
@@ -61,22 +62,22 @@ const live = (p: { askedAt: number; lapsesAt: number; boot?: string; monoAt?: nu
 };
 
 function itemProblem(p: unknown): string | undefined {
-  if (!isObj(p)) return "an item isn't an object";
-  if (!isId("pc", p.id)) return "an item's id isn't one taskbox reads";
-  if (!(KINDS as readonly unknown[]).includes(p.kind)) return "an item's kind isn't one taskbox confirms";
-  if (!plain(p.subject, 80) || !plain(p.actor, 120)) return "an item's subject or actor isn't a short line";
-  if (!Array.isArray(p.shows) || p.shows.length < 1 || p.shows.length > SHOWS_MAX || !p.shows.every((l) => plain(l, LINE_MAX))) return "an item's lines aren't ones taskbox shows";
-  if (!time(p.askedAt) || !time(p.lapsesAt) || (p.lapsesAt as number) - (p.askedAt as number) !== LAPSE_MS) return "an item's times aren't ones taskbox reads";
-  if (p.op !== undefined && !isId("op", p.op)) return "an item's op isn't an op id";
-  if ((p.boot !== undefined && !isBootId(p.boot)) || (p.monoAt !== undefined && !Number.isSafeInteger(p.monoAt))) return "an item's boot or clock isn't one taskbox reads";
-  if (Buffer.byteLength(canon(p.payload ?? null)) > PAYLOAD_MAX) return "an item's payload is too big";
-  if (p.digest === "" || p.digest !== digestOf(p.kind as Kind, p.subject as string, p.payload)) return "an item's digest isn't its own";
-  if (looksSecret(canon(p))) return "an item holds something shaped like a secret";
+  if (!isObj(p)) return guard.pendingNotObject;
+  if (!isId("pc", p.id)) return guard.pendingIdBad;
+  if (!(KINDS as readonly unknown[]).includes(p.kind)) return guard.pendingKindBad;
+  if (!plain(p.subject, 80) || !plain(p.actor, 120)) return guard.pendingSubjectBad;
+  if (!Array.isArray(p.shows) || p.shows.length < 1 || p.shows.length > SHOWS_MAX || !p.shows.every((l) => plain(l, LINE_MAX))) return guard.pendingLinesBad;
+  if (!time(p.askedAt) || !time(p.lapsesAt) || (p.lapsesAt as number) - (p.askedAt as number) !== LAPSE_MS) return guard.pendingTimesBad;
+  if (p.op !== undefined && !isId("op", p.op)) return guard.pendingOpBad;
+  if ((p.boot !== undefined && !isBootId(p.boot)) || (p.monoAt !== undefined && !Number.isSafeInteger(p.monoAt))) return guard.pendingBootBad;
+  if (Buffer.byteLength(canon(p.payload ?? null)) > PAYLOAD_MAX) return guard.pendingPayloadBig;
+  if (p.digest === "" || p.digest !== digestOf(p.kind as Kind, p.subject as string, p.payload)) return guard.pendingDigestBad;
+  if (looksSecret(canon(p))) return guard.pendingSecret;
   return undefined;
 }
 
 export function parsePending(v: unknown): PendingState | string {
-  if (!isObj(v) || v.v !== PENDING_V || !Array.isArray(v.items) || v.items.length > PENDING_MAX) return "it isn't a pending file taskbox reads";
+  if (!isObj(v) || v.v !== PENDING_V || !Array.isArray(v.items) || v.items.length > PENDING_MAX) return guard.pendingNotAFile;
   // Standing rules aren't read, so an item of that kind is dropped.
   const items = v.items.filter((p) => !(isObj(p) && p.kind === "rule"));
   for (const p of items) {
@@ -84,7 +85,7 @@ export function parsePending(v: unknown): PendingState | string {
     if (why) return why;
   }
   const ids = items.map((p) => (p as Pending).id);
-  if (new Set(ids).size !== ids.length) return "an id is there twice";
+  if (new Set(ids).size !== ids.length) return guard.pendingIdTwice;
   return { ...v, items } as unknown as PendingState;
 }
 
@@ -112,15 +113,15 @@ export type Raised = { ok: true; state: PendingState; item: Pending; again: bool
 export function raise(s: PendingState, a: Ask, at: Moment, rand: Rand = realRand): Raised {
   const m = at;
   const now = m.wall;
-  if (m.mono === undefined || m.boot === undefined) return { ok: false, why: "The box's clock can't be read now, so nothing can wait for confirm. Ask again in a minute." };
+  if (m.mono === undefined || m.boot === undefined) return { ok: false, why: guard.pendingNoClock };
   const digest = digestOf(a.kind, a.subject, a.payload);
-  if (!digest) return { ok: false, why: "The change's payload isn't one taskbox keeps." };
+  if (!digest) return { ok: false, why: guard.pendingPayloadNotKept };
   const shows = showLines(a.shows);
-  if (shows.length < 1 || shows.length > SHOWS_MAX) return { ok: false, why: `The change takes ${shows.length} lines to show, and confirm shows at most ${SHOWS_MAX}, so it can't wait for confirm. Make it smaller.` };
+  if (shows.length < 1 || shows.length > SHOWS_MAX) return { ok: false, why: guard.pendingTooLong(shows.length, SHOWS_MAX) };
   const same = s.items.find((p) => live(p, at) && p.digest === digest);
   if (same) return { ok: true, state: s, item: same, again: true };
   // Lapsed items count too, until the keeping pass removes them.
-  if (s.items.length >= PENDING_MAX) return { ok: false, why: `${PENDING_MAX} changes are waiting or lapsed. Type taskbox confirm at the box, or wait a minute for the lapsed ones to go.` };
+  if (s.items.length >= PENDING_MAX) return { ok: false, why: guard.pendingFull(PENDING_MAX) };
   const item: Pending = { id: idOf("pc", now, rand), kind: a.kind, subject: a.subject, shows, actor: a.actor, askedAt: now, lapsesAt: now + LAPSE_MS, ...(a.op !== undefined ? { op: a.op } : {}), ...(m.boot !== undefined ? { boot: m.boot } : {}), ...(m.mono !== undefined ? { monoAt: m.mono } : {}), payload: a.payload, digest };
   const why = itemProblem(item);
   if (why) return { ok: false, why };
@@ -138,8 +139,8 @@ export type Taken = { ok: true; state: PendingState; item: Pending } | { ok: fal
 
 export function answer(s: PendingState, id: string, at: Moment): Taken {
   const item = s.items.find((p) => p.id === id);
-  if (!item) return { ok: false, why: "Nothing with that id waits for confirm." };
-  if (!live(item, at)) return { ok: false, why: "That change waited 24 hours and lapsed. Ask for it again from the controller." };
+  if (!item) return { ok: false, why: guard.pendingNothingWaits };
+  if (!live(item, at)) return { ok: false, why: guard.pendingLapsed };
   return { ok: true, state: { v: 1, items: s.items.filter((p) => p.id !== id) }, item };
 }
 
@@ -160,7 +161,7 @@ export function updatePending<O>(path: string, o: { rootUid?: number; chown?: Wr
     const r = await change(s);
     if (r.state !== s) {
       const back = parsePending(JSON.parse(JSON.stringify(r.state)));
-      if (typeof back === "string") throw new Error(`the pending changes would not read back: ${back}`);
+      if (typeof back === "string") throw new Error(guard.pendingReadBack(back));
     }
     return r;
   }, { mode: 0o644, owner, ...(o.chown ? { chown: o.chown } : {}) });

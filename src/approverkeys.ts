@@ -15,6 +15,7 @@ import { opType } from "./optypes/index.ts";
 import { ROTATE } from "./optypes/keys.ts";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
+import { guard, guard as guardText } from "./copy/index.ts";
 
 export const grouped = (fp: string) => `SHA256:${fp.replace(/^SHA256:/, "").match(/.{1,4}/g)!.join(" ")}`;
 export const KEY_TYPE = "sk-ecdsa-sha2-nistp256@openssh.com";
@@ -41,11 +42,11 @@ export async function momentOf(sys: Pick<Sys, "run" | "now">): Promise<Moment> {
 
 export type Offer = { v: 1; key: string; at: number };
 export function offerProblem(body: Record<string, unknown>): string | undefined {
-  if (Object.keys(body).join(",") !== "key" || typeof body.key !== "string" || !KEY_B64.test(body.key)) return "an approver offer is one key's base64";
+  if (Object.keys(body).join(",") !== "key" || typeof body.key !== "string" || !KEY_B64.test(body.key)) return guard.approverOfferShape;
   return approverKeyProblem(keyOf(body.key));
 }
 export function readOffer(s: Pick<RootState, "dir">, rootUid: number, now: number): Offer | undefined {
-  const r = readOwnedJson(offerPath(s), { owner: rootUid, max: 4096 }, (v) => (isObj(v) && v.v === 1 && typeof v.key === "string" && approverKeyProblem(v.key) === undefined && Number.isSafeInteger(v.at) ? (v as unknown as Offer) : "not an offer"));
+  const r = readOwnedJson(offerPath(s), { owner: rootUid, max: 4096 }, (v) => (isObj(v) && v.v === 1 && typeof v.key === "string" && approverKeyProblem(v.key) === undefined && Number.isSafeInteger(v.at) ? (v as unknown as Offer) : guard.approverOfferNotOne));
   if (r.kind !== "ok") return undefined;
   return now - r.value.at <= OFFER_FOR_MS && r.value.at <= now ? r.value : undefined;
 }
@@ -55,10 +56,10 @@ export const OFFER_HANDLER: UnsignedHandler = {
   async apply(c, r) {
     const key = keyOf(r.body.key as string);
     const a = readApprovers(c.state.approvers, c.rootUid);
-    if (a.kind === "ok" && a.value.cleared.includes(fingerprint(key))) return { ok: false, code: "denied", said: "That key was cleared at this box with key reset approver, so it is never pinned again. Make a new one." };
+    if (a.kind === "ok" && a.value.cleared.includes(fingerprint(key))) return { ok: false, code: "denied", said: guard.approverOfferKeyCleared };
     writeOwnedText(offerPath(c.state), `${JSON.stringify({ v: 1, key, at: c.now })}\n`, { mode: 0o644, owner: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) });
     const pinned = a.kind === "ok" && a.value.keys.length > 0;
-    return { ok: true, said: pinned ? `The box pins a key already. ${fingerprint(key)} waits for a rotation from a paired controller.` : `The box has ${fingerprint(key)}. At the box, as your admin user: taskbox key trust approver. Check its screen shows ${fingerprint(key)} before you type yes.` };
+    return { ok: true, said: pinned ? guard.approverOfferPinnedAlready(fingerprint(key)) : guard.approverOfferWaiting(fingerprint(key)) };
   },
 };
 
@@ -71,20 +72,20 @@ export interface AtBox extends KeysCtx {
 
 export async function trustApprover(d: AtBox): Promise<number> {
   const a = readApprovers(d.state.approvers, d.rootUid);
-  if (a.kind === "bad") return (d.say(`The box's approvers.json can't be read (${a.why}), so nothing is pinned over it. Type taskbox key reset approver first.`), 1);
-  if (a.kind === "ok" && a.value.keys.length) return (d.say(`This box pins ${a.value.keys.map((k) => k.fingerprint).join(", ")} already. A new key is rotated in from the controller that holds one, and confirmed here. A lost controller: taskbox key reset approver, then trust again.`), 1);
+  if (a.kind === "bad") return (d.say(guard.approverTrustUnreadable(a.why)), 1);
+  if (a.kind === "ok" && a.value.keys.length) return (d.say(guard.approverTrustAlreadyPinned(a.value.keys.map((k) => k.fingerprint).join(", "))), 1);
   const offer = readOffer(d.state, d.rootUid, d.sys.now());
-  if (!offer) return (d.say("No controller has offered its approver key in the last hour. On the controller: taskbox box add, then type this again."), 1);
+  if (!offer) return (d.say(guard.approverTrustNoOffer), 1);
   const fp = fingerprint(offer.key);
-  d.say(`The key a controller offered this box: ${fp}`);
+  d.say(guard.approverTrustOffered(fp));
   // Groups of four, as the controller shows it, so the two are compared group by group.
   d.say(`  ${grouped(fp)}`);
-  d.say("Pin it only if it is the fingerprint your controller shows. It then signs every signed request to this box.");
-  if (!d.yes && (await d.ask("Type yes to pin it: ")).trim().toLowerCase() !== "yes") return (d.say("Not pinned. Nothing changed."), 1);
+  d.say(guard.approverTrustCheck);
+  if (!d.yes && (await d.ask(guard.approverTrustAsk)).trim().toLowerCase() !== "yes") return (d.say(guard.notPinnedNothingChanged), 1);
   const r = await updateApprovers(d.state.approvers, w(d), (s) => trustFirst(s, offer.key, d.sys.now(), "screen"));
-  if (!r.ok) return (d.say(`Not pinned: ${r.why}`), 1);
+  if (!r.ok) return (d.say(guard.notPinned(r.why)), 1);
   rmSync(offerPath(d.state), { force: true });
-  d.events.write({ type: "key.trusted", actor: `admin ${d.admin}`, subject: "box", text: `Pinned approver key ${fp} at the box.`, data: { key: "approver", fingerprint: fp } });
+  d.events.write({ type: "key.trusted", actor: guardText.adminActor(d.admin), subject: "box", text: guard.approverPinnedEvent(fp), data: { key: "approver", fingerprint: fp } });
   d.say(r.said);
   return 0;
 }
@@ -92,31 +93,31 @@ export async function trustApprover(d: AtBox): Promise<number> {
 export async function resetApprover(d: AtBox): Promise<number> {
   const a = readApprovers(d.state.approvers, d.rootUid);
   const fps = a.kind === "ok" ? a.value.keys.map((k) => k.fingerprint) : [];
-  if (a.kind !== "bad" && !fps.length) return (d.say("No approver key is pinned on this box. Nothing changed."), 0);
-  d.say(a.kind === "bad" ? `The box's approvers.json can't be read (${a.why}); a reset writes it anew with no key.` : `This box pins ${fps.join(", ")}.`);
-  d.say("Clearing them stops every signed request and workspace until a new key is trusted here, and this box never takes these keys again. Clear them when the controller that holds one is lost.");
-  if (!d.yes && (await d.ask("Type yes to clear them: ")).trim().toLowerCase() !== "yes") return (d.say("Not cleared. Nothing changed."), 1);
+  if (a.kind !== "bad" && !fps.length) return (d.say(guard.approverResetNonePinned), 0);
+  d.say(a.kind === "bad" ? guard.approverResetUnreadable(a.why) : guard.approverResetPins(fps.join(", ")));
+  d.say(guard.approverResetWarning);
+  if (!d.yes && (await d.ask(guard.approverResetAsk)).trim().toLowerCase() !== "yes") return (d.say(guard.notClearedNothingChanged), 1);
   let r: Change;
   if (a.kind === "bad") {
     rmSync(d.state.approvers, { force: true });
-    r = { ok: true, state: { v: 1, gen: Math.floor(d.sys.now() / 1000), keys: [], cleared: [] }, said: "Cleared approvers.json." };
+    r = { ok: true, state: { v: 1, gen: Math.floor(d.sys.now() / 1000), keys: [], cleared: [] }, said: guard.approverResetCleared };
     await updateApprovers(d.state.approvers, w(d), () => r);
   } else r = await updateApprovers(d.state.approvers, w(d), resetKeys);
-  if (!r.ok) return (d.say(`Not cleared: ${r.why}`), 1);
+  if (!r.ok) return (d.say(guard.notCleared(r.why)), 1);
   // A rotation waiting for confirm can't pin a key into the cleared box.
   const dropped = await updatePending(d.state.pending, w(d), (s) => {
     const x = drop(s, (p) => p.kind === "approver-rotate" || p.kind === "approver-add");
     return { state: x.state, out: x.dropped };
   });
-  for (const p of dropped) endApproverOp(d, p.op, "failed", "the approver keys were reset at the box");
-  d.events.write({ type: "key.reset", actor: `admin ${d.admin}`, subject: "box", text: r.said, data: { key: "approver", cleared: fps } });
-  d.say(`${r.said} Next: on the controller, taskbox box add, then taskbox key trust approver here.`);
+  for (const p of dropped) endApproverOp(d, p.op, "failed", guard.approverResetOpEnd);
+  d.events.write({ type: "key.reset", actor: guardText.adminActor(d.admin), subject: "box", text: r.said, data: { key: "approver", cleared: fps } });
+  d.say(guard.approverResetNext(r.said));
   return 0;
 }
 
 export const NEW_KEY = /^[A-Za-z0-9+/]{100,400}={0,2}$/;
 export function newKeyProblem(b64: unknown): string | undefined {
-  if (typeof b64 !== "string" || !NEW_KEY.test(b64)) return "key rotate approver takes --new, the new key's base64";
+  if (typeof b64 !== "string" || !NEW_KEY.test(b64)) return guard.approverRotateNeedsNew;
   return approverKeyProblem(keyOf(b64));
 }
 
@@ -130,50 +131,50 @@ export const raiseApproverAdd = (c: RaiseCtx, newB64: string, actor: string) => 
 type RaiseCtx = Pick<HandlerCtx, "sys" | "state" | "rootUid" | "chown" | "events" | "now">;
 async function raiseApprover(c: RaiseCtx, how: "rotate" | "add", newB64: string, actor: string): Promise<Answer> {
   const from = signerFp(actor);
-  if (!from || !FINGERPRINT.test(from)) return { ok: false, code: "denied", said: "The change is signed by a key this box pins." };
+  if (!from || !FINGERPRINT.test(from)) return { ok: false, code: "denied", said: guard.approverRotateNotSigned };
   const key = keyOf(newB64);
   const fp = fingerprint(key);
   const a = readApprovers(c.state.approvers, c.rootUid);
-  if (a.kind !== "ok" || !a.value.keys.some((k) => k.fingerprint === from)) return { ok: false, code: "denied", said: `${from} isn't pinned on this box any more.` };
-  if (a.value.cleared.includes(fp)) return { ok: false, code: "denied", said: `${fp} was cleared at this box with key reset approver, so it is never pinned again.` };
-  if (a.value.keys.some((k) => k.fingerprint === fp)) return { ok: true, said: `${fp} is pinned on this box already. Nothing changed.` };
+  if (a.kind !== "ok" || !a.value.keys.some((k) => k.fingerprint === from)) return { ok: false, code: "denied", said: guard.approverRotateNotPinned(from) };
+  if (a.value.cleared.includes(fp)) return { ok: false, code: "denied", said: guard.approverRotateKeyCleared(fp) };
+  if (a.value.keys.some((k) => k.fingerprint === fp)) return { ok: true, said: guard.approverRotatePinnedAlready(fp) };
   if (how === "add") {
     const offer = readOffer(c.state, c.rootUid, c.now);
-    if (!offer || offer.key !== key) return { ok: false, code: "not-found", said: `No controller offered ${fp} to this box in the last hour. On the new controller: taskbox box add, then approve it again.` };
-    if (a.value.keys.length >= 3) return { ok: false, code: "failed", said: "The box pins 3 keys already. Rotate one out first." };
+    if (!offer || offer.key !== key) return { ok: false, code: "not-found", said: guard.approverAddNoOffer(fp) };
+    if (a.value.keys.length >= 3) return { ok: false, code: "failed", said: guard.approverAddFull };
   }
   const ops = opsOf(c);
   const m = await momentOf(c.sys);
   const b = begin(listOps(ops).ops, opType(ROTATE.approver), { subject: "box", params: { from, to: fp, how }, actor }, c.now);
   if (b.kind === "busy") return { ok: false, code: "busy", said: b.why, op: b.op.id };
   const shows = how === "rotate"
-    ? ["Rotate the approver key.", `From: ${from}`, `To:   ${fp}`, "Asked by the controller that holds the old key, signed with it.", "Check the new fingerprint is the one your controller shows."]
-    : ["Add a second controller's approver key.", `New:         ${fp}`, `Approved by: ${from}`, "Its controller offered it to this box; a paired controller signed it in.", "Check the new fingerprint is the one the new controller shows."];
+    ? [guard.approverRotateShowsTitle, guard.approverRotateShowsFrom(from), guard.approverRotateShowsTo(fp), guard.approverRotateShowsAsked, guard.approverRotateShowsCheck]
+    : [guard.approverAddShowsTitle, guard.approverAddShowsNew(fp), guard.approverAddShowsApprovedBy(from), guard.approverAddShowsOffered, guard.approverAddShowsCheck];
   const r = await updatePending<Raised | { busy: true }>(c.state.pending, w(c), (s) => {
     const x = raise(s, { kind: how === "rotate" ? "approver-rotate" : "approver-add", subject: how === "rotate" ? from : fp, shows, actor, op: b.op.id, payload: { from, key } }, m);
     // A different change already waiting is busy, so nothing waits that no op or event names.
     if (b.kind === "attach" && x.ok && !x.again) return { state: s, out: { busy: true } };
     return x.ok ? { state: x.state, out: x } : { state: s, out: x };
   });
-  if ("busy" in r) return { ok: false, code: "busy", said: `Another approver key change (${b.op.id}) waits for confirm at the box. Answer it there with taskbox confirm, or taskbox op cancel ${b.op.id}, then ask again.`, op: b.op.id };
+  if ("busy" in r) return { ok: false, code: "busy", said: guard.approverChangeBusy(b.op.id), op: b.op.id };
   if (!r.ok) return { ok: false, code: "failed", said: r.why };
   const opId = r.item.op ?? b.op.id;
   if (b.kind === "start" && !r.again) {
     writeOp(ops, b.op);
     const e = opEvent(undefined, b.op);
     if (e) c.events.write(e);
-    c.events.write({ type: `key.${how}-asked`, op: b.op.id, actor, subject: "box", text: how === "rotate" ? `A rotation of approver key ${from} to ${fp} waits for confirm at the box.` : `A second approver key ${fp}, approved by ${from}, waits for confirm at the box.`, data: { key: "approver", from, to: fp } });
+    c.events.write({ type: `key.${how}-asked`, op: b.op.id, actor, subject: "box", text: how === "rotate" ? guard.approverRotateAskedEvent(from, fp) : guard.approverAddAskedEvent(fp, from), data: { key: "approver", from, to: fp } });
   }
-  return { ok: false, code: "needs-confirm", said: `The box waits for confirm: at the box, as your admin user, taskbox confirm, and check it shows ${fp}.${how === "rotate" ? ` Until then the box keeps ${from}.` : ""}`, op: opId };
+  return { ok: false, code: "needs-confirm", said: guard.approverChangeNeedsConfirm(fp, how === "rotate" ? guard.approverChangeUntil(from) : ""), op: opId };
 }
 
 export async function applyApprover(c: KeysCtx & { actor: string }, p: Pending): Promise<{ ok: boolean; said: string }> {
   const pl = isObj(p.payload) ? p.payload : {};
   const key = typeof pl.key === "string" ? pl.key : "";
-  if (approverKeyProblem(key)) return { ok: false, said: "The change's key isn't an approver key. Nothing was pinned." };
+  if (approverKeyProblem(key)) return { ok: false, said: guard.approverChangeKeyNotApprover };
   if (p.op) {
     const op = readOp(opsOf(c), p.op);
-    if (op.kind === "ok" && op.value.state !== "running") return { ok: false, said: `Its op ${p.op} ended (${op.value.state}), so nothing was pinned.` };
+    if (op.kind === "ok" && op.value.state !== "running") return { ok: false, said: guard.approverChangeOpEnded(p.op, op.value.state) };
     if (op.kind === "ok") writeOp(opsOf(c), toPhase(op.value, "pinning"));
   }
   const now = c.sys.now();
@@ -218,24 +219,24 @@ export async function trustRelease(d: AtBox & { file: string; signersFile: strin
   let text: string;
   try {
     const st = lstatSync(d.file);
-    if (!st.isFile() || st.size > 4096) return (d.say(`${d.file} isn't a plain file of at most 4 KB.`), 1);
+    if (!st.isFile() || st.size > 4096) return (d.say(guard.releaseKeysFileNotPlain(d.file)), 1);
     text = read(d.file, "utf8");
   } catch {
-    return (d.say(`${d.file} can't be read.`), 1);
+    return (d.say(guard.releaseKeysFileUnreadable(d.file)), 1);
   }
   const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
   const signers = `${lines.map((l) => (l.startsWith("taskbox-release ") ? l : `taskbox-release namespaces="taskbox-release" ${l.split(/\s+/).slice(0, 2).join(" ")}`)).join("\n")}\n`;
   const why = signersProblem(signers);
-  if (why) return (d.say(`Not pinned: ${why}. The file holds a release key's public line, or a signers file.`), 1);
+  if (why) return (d.say(guard.releaseKeysNotPinned(why)), 1);
   const fps = signerPrints(signers);
-  d.say("The release keys in that file:");
+  d.say(guard.releaseKeysIn);
   for (const fp of fps) d.say(`  ${grouped(fp)}`);
-  d.say("Pin them only if they are the fingerprints the signing Mac shows. They replace every release key this box pins, and every update is checked against them.");
-  if (!d.yes && (await d.ask("Type yes to pin them: ")).trim().toLowerCase() !== "yes") return (d.say("Not pinned. Nothing changed."), 1);
+  d.say(guard.releaseKeysCheck);
+  if (!d.yes && (await d.ask(guard.releaseKeysAsk)).trim().toLowerCase() !== "yes") return (d.say(guardText.notPinnedNothingChanged), 1);
   const { readSigners } = await import("./update/box.ts");
   const was = readSigners(d.signersFile, signers, d.rootUid);
   writeOwnedText(d.signersFile, `${JSON.stringify({ v: 1, pinned: signers, ...(was.revoked ? { revoked: was.revoked } : {}) })}\n`, { mode: 0o644, owner: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) });
-  d.events.write({ type: "key.trusted", actor: `admin ${d.admin}`, subject: "box", text: `Pinned release ${fps.length === 1 ? "key" : "keys"} ${fps.join(", ")} at the box.`, data: { key: "release", fingerprints: fps } });
-  d.say(`Pinned ${fps.join(", ")}.`);
+  d.events.write({ type: "key.trusted", actor: guardText.adminActor(d.admin), subject: "box", text: guard.releaseKeysPinnedEvent(fps.length === 1 ? "key" : "keys", fps.join(", ")), data: { key: "release", fingerprints: fps } });
+  d.say(guard.releaseKeysPinned(fps.join(", ")));
   return 0;
 }

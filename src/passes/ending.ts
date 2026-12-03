@@ -8,6 +8,7 @@ import { rootStateOf } from "../core/paths.ts";
 import { GUARD_FULL_MS, GUARD_TICK_MS } from "../guard.ts";
 import { readOwnedJson, runningNow } from "../loopwatch.ts";
 import { loopFrom } from "../watch.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 export const ENDING_GRACE_MS = 5 * 60_000;
 export const ENDING_KILL_MS = 30_000;
@@ -53,7 +54,7 @@ export const endingPass: PlacedMaker = {
       await c.sys.sleep(ENDING_KILL_MS);
       const killed = (await pidOf()) === pid;
       if (killed) await c.sys.run("/bin/launchctl", ["kill", "SIGKILL", target], { timeoutMs: LAUNCHCTL_MS }).catch(() => undefined);
-      const text = `The loop was ending and hadn't ended ${Math.round((mono - firstSeen) / 60_000)} min after the guard first saw it, so the guard ended it${killed ? " with SIGKILL" : ""}: the loop was forced to end.`;
+      const text = guardText.loopForcedToEnd(Math.round((mono - firstSeen) / 60_000), killed ? guardText.loopKilled : "");
       c.log.write(text);
       try {
         events.write({ type: "guard.loop-forced-end", actor: "taskbox", text });

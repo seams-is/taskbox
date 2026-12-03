@@ -11,6 +11,7 @@ import { AGENT, type State } from "./model.ts";
 import { readStateFile } from "./read.ts";
 import { gb } from "./show.ts";
 import { realClock } from "../clock.ts";
+import { workspaces } from "../copy/index.ts";
 
 const BUSY: readonly State[] = ["starting", "ready", "saving", "ending"];
 
@@ -31,26 +32,26 @@ type Target = { agent: string; user: string; uid: number; gid: number; home: str
 
 async function target(d: ClearDeps, agent: string): Promise<Target | { no: string }> {
   const root = d.rootUid ?? 0;
-  if (!AGENT.test(agent)) return { no: "Type taskbox workspace clear and an agent's name, such as nova." };
+  if (!AGENT.test(agent)) return { no: workspaces.clearTypeAgent };
   const r = readStateFile(d.state, root);
-  if (r.kind === "missing") return { no: "This box has no workspaces, so no agent has an account to clear." };
-  if (r.kind !== "ok") return { no: `The workspaces state can't be read (${r.why}), so nothing was cleared.` };
+  if (r.kind === "missing") return { no: workspaces.clearNoWorkspaces };
+  if (r.kind !== "ok") return { no: workspaces.clearStateUnreadable(r.why) };
   const user = Object.entries(r.state.accounts).find(([, a]) => a.agent === agent)?.[0];
-  if (user === undefined) return { no: `${agent} has no workspace account on this box. Nothing was cleared.` };
+  if (user === undefined) return { no: workspaces.clearNoAccount(agent) };
   const rec = readPoolRecord(d.poolRecord, root);
-  if (rec === "bad") return { no: "taskbox's record of its workspace accounts can't be read, so nothing was cleared." };
+  if (rec === "bad") return { no: workspaces.clearRecordUnreadable };
   const made = rec.made[user];
-  if (!made) return { no: `${user} isn't an account taskbox made, so nothing was cleared.` };
+  if (!made) return { no: workspaces.clearNotMade(user) };
   // Each workspace account is in a group of its own, by its own name.
   const gid = rec.groups[user]?.gid;
-  if (gid === undefined) return { no: `taskbox's record has no group for ${user}, so nothing was cleared.` };
+  if (gid === undefined) return { no: workspaces.clearNoGroup(user) };
   const now = await uidOf(d.sys, user).catch(() => undefined);
-  if (now !== made.uid) return { no: `${user}'s user ID isn't the one taskbox recorded, so nothing was cleared.` };
+  if (now !== made.uid) return { no: workspaces.clearUidDiffers(user) };
   const busy = r.state.workspaces.find((w) => w.user === user && BUSY.includes(w.state));
-  if (busy) return { no: `${busy.name} is ${busy.state} in ${user}. End it or pause it first. Nothing was cleared.` };
+  if (busy) return { no: workspaces.clearBusy(busy.name, busy.state, user) };
   const procs = await d.sys.run("/usr/bin/pgrep", ["-U", String(made.uid)], { timeoutMs: 5_000 }).catch(() => ({ code: 2, stdout: "" }));
-  if (procs.code === 0) return { no: `${user} still has ${procs.stdout.trim().split("\n").filter(Boolean).length || "some"} processes. Nothing was cleared: the guard stops them within seconds once its workspace is closed.` };
-  if (procs.code !== 1) return { no: `taskbox can't tell whether ${user} has processes left, so nothing was cleared.` };
+  if (procs.code === 0) return { no: workspaces.clearProcesses(user, procs.stdout.trim().split("\n").filter(Boolean).length || "some") };
+  if (procs.code !== 1) return { no: workspaces.clearProcessesUnknown(user) };
   return { agent, user, uid: made.uid, gid, home: join(d.usersDir, user) };
 }
 
@@ -74,7 +75,7 @@ export async function clear(d: ClearDeps, agent: string): Promise<number> {
   try {
     const st = (d.lstat ?? lstatSync)(t.home);
     if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== t.uid) {
-      d.say(`${t.home} isn't ${t.user}'s own folder, so nothing was cleared. ${BUG}`);
+      d.say(workspaces.clearHomeNotOwn(t.home, t.user, BUG));
       return 1;
     }
   } catch {
@@ -86,31 +87,31 @@ export async function clear(d: ClearDeps, agent: string): Promise<number> {
     bytes = b === undefined || bytes === undefined ? undefined : bytes + b;
   }
   if (bytes === undefined) {
-    d.say(`The size of ${t.home} can't be read, so nothing was cleared.`);
+    d.say(workspaces.clearSizeUnreadable(t.home));
     return 1;
   }
   const size = gb(bytes);
-  d.say(`This deletes ${size} of ${t.agent}'s files in ${t.home}. They can't be got back.`);
-  if (typed(await d.ask(`Type yes ${size} to delete them: `)) !== typed(`yes ${size}`)) {
-    d.say("Nothing was cleared.");
+  d.say(workspaces.clearWarning(size, t.agent, t.home));
+  if (typed(await d.ask(workspaces.clearAsk(size))) !== typed(`yes ${size}`)) {
+    d.say(workspaces.clearNothingCleared);
     return 1;
   }
   // Again after the yes: the workspace may have been resumed meanwhile.
   const again = await target(d, agent);
   if ("no" in again || again.uid !== t.uid) {
-    d.say("no" in again ? again.no : "The account changed after the yes. Nothing was cleared.");
+    d.say("no" in again ? again.no : workspaces.clearAccountChanged);
     return 1;
   }
   const why = moveAside(h, { user: t.user, uid: t.uid, gid: t.gid });
   if (why) {
-    d.say(`${why}, so nothing was cleared. ${BUG}`);
+    d.say(workspaces.clearFailed(why, BUG));
     return 1;
   }
   const left = await deleteMoved(h, t.user);
   if (left.length) {
-    d.say(`${t.home} is empty again, at mode 700, but some of the old files couldn't be deleted yet: ${left.join(", ")}. Nobody but root can reach them. Type taskbox workspace clear ${t.agent} again to try once more.`);
+    d.say(workspaces.clearLeftOver(t.home, left.join(", "), t.agent));
     return 1;
   }
-  d.say(`Cleared ${size}. ${t.home} is empty, ${t.user}'s own, at mode 700.`);
+  d.say(workspaces.clearDone(size, t.home, t.user));
   return 0;
 }

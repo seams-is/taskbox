@@ -5,20 +5,21 @@ import { fresh, HOLDS, type Workspace } from "./model.ts";
 import { readStateFile } from "./read.ts";
 import { day } from "./show.ts";
 import type { StateRead } from "./store.ts";
+import { workspaces } from "../copy/index.ts";
 
 // bad: every slot is held. newer: nothing is held, since the guard stops every pool process anyway.
 // stale: the larger of the last good read and this one, so a stale read never frees a slot.
 export function workspacesNow(r: StateRead, now: number, last?: WorkspacesNow): WorkspacesNow {
   if (r.kind === "missing") return { views: [] };
-  if (r.kind === "bad") return { views: [], all: { kind: "bad", text: `CI is paused: the workspaces state can't be read (${r.why})` } };
-  if (r.kind === "newer") return { views: [], newer: { kind: "newer", text: `the workspaces state is from a newer taskbox (version ${r.v}), so every workspace stays closed` } };
+  if (r.kind === "bad") return { views: [], all: { kind: "bad", text: workspaces.holdStateUnreadable(r.why) } };
+  if (r.kind === "newer") return { views: [], newer: { kind: "newer", text: workspaces.holdStateNewer(r.v) } };
   const views = r.state.workspaces.filter((w) => HOLDS.includes(w.state) || w.state === "approved").map((w) => viewOf(w, now));
   if (fresh(r.state, now)) return { views };
   return { views: [...(last?.views ?? []), ...views], stale: true };
 }
 
 function viewOf(w: Workspace, now: number): WorkspaceView {
-  const ok = w.approvedAt === null ? "approved" : `approved ${day(w.approvedAt, now)}`;
+  const ok = w.approvedAt === null ? "approved" : workspaces.holdApproved(day(w.approvedAt, now));
   return { size: w.size, state: w.state, name: w.name, approvedAt: w.approvedAt, ok, hold: w.hold };
 }
 

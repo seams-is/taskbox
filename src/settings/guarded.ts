@@ -2,6 +2,7 @@
 // A merged commit that widens one waits for the signed settings apply, and a first-tier key then also for confirm at the box.
 // Narrowing applies at once. A change anywhere under a rule's path counts.
 import { REACH_KEYS } from "./accounts.ts";
+import { settings as settingsText } from "../copy/index.ts";
 
 export type Tier = 1 | 2;
 type Doc = Record<string, unknown>;
@@ -35,48 +36,48 @@ const fewerPool = (from: unknown, to: unknown) => {
 };
 
 const REACH_WHY: Record<(typeof REACH_KEYS)[number], string> = {
-  "accounts.service": "who runs the loop",
-  "accounts.agent": "who has taskbox's shell and the tailnet's accept rules",
-  "accounts.ssh": "who reaches the box by Tailscale SSH",
-  "accounts.people": "who reaches the box",
-  "accounts.workspaces": "how many pool accounts exist",
-  tailnetTag: "which of the tailnet's rules reach the box",
+  "accounts.service": settingsText.whyLoopRunner,
+  "accounts.agent": settingsText.whyAgentShell,
+  "accounts.ssh": settingsText.whySshReach,
+  "accounts.people": settingsText.whyBoxReach,
+  "accounts.workspaces": settingsText.whyPoolCount,
+  tailnetTag: settingsText.whyTailnetRules,
 };
 const REACH_NARROWS: Partial<Record<(typeof REACH_KEYS)[number], Rule["narrows"]>> = { "accounts.ssh": subset, "accounts.people": subset, "accounts.workspaces": fewerPool };
 
 export const RULES: readonly Rule[] = [
   ...REACH_KEYS.map((path): Rule => ({ path, tier: 1, why: REACH_WHY[path], ...(REACH_NARROWS[path] ? { narrows: REACH_NARROWS[path] } : {}) })),
-  { path: "adminSsh", tier: 1, why: "who reaches an admin user by Tailscale SSH", narrows: (f, t) => t === undefined || (!!f && typeof f === "object" && (f as Doc).login === (t as Doc).login && (f as Doc).user === (t as Doc).user && Date.parse(String((t as Doc).until)) <= Date.parse(String((f as Doc).until))) },
-  { path: "screenSharingUsers", tier: 1, why: "who reaches the box by Screen Sharing", narrows: subset },
-  { path: "runnerGroup", tier: 1, why: "which workflows reach the box's runners" },
-  { path: "jobsFrom", tier: 1, why: "whose jobs the box runs" },
-  { path: "org", tier: 1, why: "the organisation the box trusts" },
-  { path: "appId", tier: 1, why: "the App the box trusts" },
-  { path: "actionsAppId", tier: 1, why: "the App the box trusts" },
-  { path: "sources", tier: 1, why: "the App and repos the box reads jobs from" },
-  { path: "runnerApp", tier: 1, why: "the App the box trusts" },
-  { path: "settingsRepo", tier: 1, why: "where the box's settings come from" },
-  { path: "repo", tier: 1, why: "where the box's code comes from" },
-  { path: "releaseRepo", tier: 1, why: "where the box's code comes from" },
-  { path: "publicRepo", tier: 1, why: "where the box's code comes from" },
-  { path: "approverKey", tier: 1, why: "whose signature the box trusts" },
-  { path: "approverKeyChange", tier: 1, why: "whose signature the box trusts" },
+  { path: "adminSsh", tier: 1, why: settingsText.whyAdminSsh, narrows: (f, t) => t === undefined || (!!f && typeof f === "object" && (f as Doc).login === (t as Doc).login && (f as Doc).user === (t as Doc).user && Date.parse(String((t as Doc).until)) <= Date.parse(String((f as Doc).until))) },
+  { path: "screenSharingUsers", tier: 1, why: settingsText.whyScreenSharing, narrows: subset },
+  { path: "runnerGroup", tier: 1, why: settingsText.whyWorkflows },
+  { path: "jobsFrom", tier: 1, why: settingsText.whyJobsFrom },
+  { path: "org", tier: 1, why: settingsText.whyOrg },
+  { path: "appId", tier: 1, why: settingsText.whyApp },
+  { path: "actionsAppId", tier: 1, why: settingsText.whyApp },
+  { path: "sources", tier: 1, why: settingsText.whyJobSource },
+  { path: "runnerApp", tier: 1, why: settingsText.whyApp },
+  { path: "settingsRepo", tier: 1, why: settingsText.whySettingsFrom },
+  { path: "repo", tier: 1, why: settingsText.whyCodeFrom },
+  { path: "releaseRepo", tier: 1, why: settingsText.whyCodeFrom },
+  { path: "publicRepo", tier: 1, why: settingsText.whyCodeFrom },
+  { path: "approverKey", tier: 1, why: settingsText.whySignature },
+  { path: "approverKeyChange", tier: 1, why: settingsText.whySignature },
   // It lifts the closure of VM starts while Screen Sharing is on, which the box otherwise lifts only
   // by its own 100 clean starts or an admin's confirm. Taking it away narrows.
-  { path: "vmnetPfProven", tier: 1, why: "lets VMs start with Screen Sharing on whatever the guard's rules did", narrows: (_f, t) => t !== true },
-  { path: "update.channel", tier: 1, why: "what installs by itself", narrows: (_f, t) => t === undefined || t === "stable" },
-  { path: "workspaces", tier: 2, why: "gives workspaces more of the box" },
-  { path: "away", tier: 2, why: "could silence an alarm" },
-  { path: "update.auto", tier: 2, why: "times what installs by itself", narrows: (_f, t) => t === false },
-  { path: "update.window", tier: 2, why: "times what installs by itself" },
-  { path: "update.delayHours", tier: 2, why: "times what installs by itself", narrows: atLeast },
-  { path: "minFreeDiskGB", tier: 2, why: "the box's own room; at 0 the disk can fill", narrows: atLeast },
-  { path: "boxKeepsGB", tier: 2, why: "the box's own room", narrows: atLeast },
-  { path: "vmMaxHours", tier: 2, why: "how long a VM may live", narrows: atMost },
-  { path: "tools.entries", tier: 2, why: "what every job starts with", narrows: subset },
-  { path: "tools.enabled", tier: 2, why: "what every job starts with", narrows: (_f, t) => t === false },
-  { path: "image", tier: 2, why: "what every macOS job VM boots" },
-  { path: "linux.image", tier: 2, why: "what every Linux job VM boots" },
+  { path: "vmnetPfProven", tier: 1, why: settingsText.whyPfProven, narrows: (_f, t) => t !== true },
+  { path: "update.channel", tier: 1, why: settingsText.whyInstallsByItself, narrows: (_f, t) => t === undefined || t === "stable" },
+  { path: "workspaces", tier: 2, why: settingsText.whyWorkspacesMore },
+  { path: "away", tier: 2, why: settingsText.whyAlarm },
+  { path: "update.auto", tier: 2, why: settingsText.whyTimesInstall, narrows: (_f, t) => t === false },
+  { path: "update.window", tier: 2, why: settingsText.whyTimesInstall },
+  { path: "update.delayHours", tier: 2, why: settingsText.whyTimesInstall, narrows: atLeast },
+  { path: "minFreeDiskGB", tier: 2, why: settingsText.whyDiskFree, narrows: atLeast },
+  { path: "boxKeepsGB", tier: 2, why: settingsText.whyDiskRoom, narrows: atLeast },
+  { path: "vmMaxHours", tier: 2, why: settingsText.whyVmLife, narrows: atMost },
+  { path: "tools.entries", tier: 2, why: settingsText.whyJobStart, narrows: subset },
+  { path: "tools.enabled", tier: 2, why: settingsText.whyJobStart, narrows: (_f, t) => t === false },
+  { path: "image", tier: 2, why: settingsText.whyMacImage },
+  { path: "linux.image", tier: 2, why: settingsText.whyLinuxImage },
 ];
 
 const PART = /^[A-Za-z][A-Za-z0-9]{0,40}$/;
@@ -90,7 +91,7 @@ export function at(doc: unknown, path: string): unknown {
 }
 export function put(doc: Doc, path: string, value: unknown): Doc {
   const parts = path.split(".");
-  if (!parts.every((p) => PART.test(p))) throw new Error(`${path} isn't a settings path`);
+  if (!parts.every((p) => PART.test(p))) throw new Error(settingsText.notASettingsPath(path));
   const out = structuredClone(doc);
   let o: Doc = out;
   for (const k of parts.slice(0, -1)) {
@@ -117,8 +118,8 @@ export interface Change {
 // A change's words are never cut: confirm shows each one whole, wrapped to its lines. A change too
 // long to show whole, or a commit with more lines than confirm shows, is refused (core/pending.ts).
 export const WORDS_MAX = 2000;
-const shown = (v: unknown) => (v === undefined ? "nothing" : stable(v).replace(/[^\x20-\x7e]/g, " "));
-export const wordsOf = (path: string, from: unknown, to: unknown, why: string): string => `${path}: ${shown(from)} to ${shown(to)} (${why})`;
+const shown = (v: unknown) => (v === undefined ? settingsText.guardedNothing : stable(v).replace(/[^\x20-\x7e]/g, " "));
+export const wordsOf = (path: string, from: unknown, to: unknown, why: string): string => settingsText.guardedChange(path, shown(from), shown(to), why);
 
 export function guardedChanges(from: Doc, to: Doc): Change[] {
   const out: Change[] = [];

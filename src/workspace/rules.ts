@@ -1,5 +1,6 @@
 import { type Budget, type Config, workspacesOf } from "../config.ts";
 import { type Rules, type Size, SIZES } from "./model.ts";
+import { workspaces } from "../copy/index.ts";
 
 // At least 1, and 1 when the budget isn't known.
 export function fitsAtOnce(size: Size, memoryMB: number, budget: Budget): number {
@@ -38,7 +39,7 @@ export function overSet(cfg: Config, budget: Budget): string[] {
   for (const z of ["light", "heavy"] as const) {
     const set = w.sizes[z].maxAtOnce;
     const fits = fitsAtOnce(z, w.sizes[z].memoryGB * 1024, budget);
-    if (set !== undefined && budget.memoryMB !== undefined && set > fits) out.push(`${z}.maxAtOnce ${set} is more than the ${fits} that fit`);
+    if (set !== undefined && budget.memoryMB !== undefined && set > fits) out.push(workspaces.sizeMaxAtOnceOver(z, set, fits));
   }
   return out;
 }

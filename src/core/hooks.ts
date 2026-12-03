@@ -5,6 +5,7 @@ import type { Config, Kind, Paths } from "../config.ts";
 import type { Log } from "../log.ts";
 import type { RunResult, Sys } from "../sys.ts";
 import { badKey } from "./rootfile.ts";
+import { guard, guard as guardText } from "../copy/index.ts";
 
 // It runs in the job's cleanup.
 export const HOOK_MS = 30_000;
@@ -69,9 +70,9 @@ export async function beforeStart(hooks: readonly JobHook[], d: HookDeps, j: Job
     if (!h.beforeStart) continue;
     try {
       const r = await h.beforeStart(d, j);
-      if (r) return `${h.name}: ${r.hold.replace(/[^\x20-\x7e]/g, " ").slice(0, 160)}`;
+      if (r) return guard.hookHolds(h.name, r.hold.replace(/[^\x20-\x7e]/g, " ").slice(0, 160));
     } catch (e) {
-      return `${h.name} couldn't check the start: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)}`;
+      return guard.hookCantCheck(h.name, String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120));
     }
   }
   return undefined;
@@ -83,7 +84,7 @@ export function jobStarted(hooks: readonly JobHook[], d: HookDeps, j: JobRunning
     if (!h.jobStarted) continue;
     void Promise.resolve()
       .then(() => h.jobStarted!(d, j))
-      .catch((e) => d.log.write(`slot ${j.slot}: ${h.name} at the job's start: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)}`));
+      .catch((e) => d.log.write(guard.hookStartLog(j.slot, h.name, String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120))));
   }
 }
 
@@ -93,10 +94,10 @@ export async function runnerEnded(hooks: readonly JobHook[], d: HookDeps, j: Job
     if (!h.runnerEnded) continue;
     try {
       let cancel = () => {};
-      const limit = new Promise<never>((_, no) => (cancel = d.sys.after(HOOK_MS, () => no(new Error(`no answer in ${HOOK_MS / 1000} s`)))));
+      const limit = new Promise<never>((_, no) => (cancel = d.sys.after(HOOK_MS, () => no(new Error(guard.hookNoAnswer(HOOK_MS / 1000))))));
       await Promise.race([h.runnerEnded(d, j), limit]).finally(() => cancel());
     } catch (e) {
-      d.log.write(`slot ${j.slot}: ${h.name} at the runner's end: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)}`);
+      d.log.write(guard.hookRunnerEndLog(j.slot, h.name, String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)));
     }
   }
 }
@@ -108,11 +109,11 @@ export async function afterEnd(hooks: readonly JobHook[], d: HookDeps, j: JobEnd
     if (!h.afterEnd) continue;
     try {
       let cancel = () => {};
-      const limit = new Promise<never>((_, no) => (cancel = d.sys.after(HOOK_MS, () => no(new Error(`no answer in ${HOOK_MS / 1000} s`)))));
+      const limit = new Promise<never>((_, no) => (cancel = d.sys.after(HOOK_MS, () => no(new Error(guardText.hookNoAnswer(HOOK_MS / 1000))))));
       const r = await Promise.race([h.afterEnd(d, j), limit]).finally(() => cancel());
       for (const [k, v] of Object.entries(r ?? {})) if (!badKey(k) && !Object.hasOwn(out, k)) out[k] = v;
     } catch (e) {
-      d.log.write(`slot ${j.slot}: ${h.name} after the job: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)}`);
+      d.log.write(guard.hookAfterJobLog(j.slot, h.name, String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)));
     }
   }
   return out;

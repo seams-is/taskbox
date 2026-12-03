@@ -13,15 +13,16 @@ import { writeOwnedText } from "./core/rootfile.ts";
 import { signerFiles } from "./update/signerwatch.ts";
 import { mkdirSync } from "node:fs";
 import type { Sys } from "./sys.ts";
+import { settings } from "./copy/index.ts";
 
 export const CONFIRM = "confirm";
 const APPROVER: readonly Pending["kind"][] = ["approver-add", "approver-rotate"];
 
 export function confirmProblem(b: Record<string, unknown>): string | undefined {
-  if (Object.keys(b).sort().join(",") !== "admin,id,yes") return "a confirm names the change's id, the answer and the admin";
-  if (typeof b.id !== "string" || !/^pc_[0-9A-HJKMNP-TV-Z]{26}$/.test(b.id)) return "that isn't a waiting change's id";
-  if (typeof b.yes !== "boolean") return "the answer is yes or no";
-  if (typeof b.admin !== "string" || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(b.admin)) return "the admin's name isn't one taskbox reads";
+  if (Object.keys(b).sort().join(",") !== "admin,id,yes") return settings.confirmAnswerShape;
+  if (typeof b.id !== "string" || !/^pc_[0-9A-HJKMNP-TV-Z]{26}$/.test(b.id)) return settings.confirmNotWaitingId;
+  if (typeof b.yes !== "boolean") return settings.confirmAnswerYesNo;
+  if (typeof b.admin !== "string" || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(b.admin)) return settings.confirmAdminUnreadable;
   return undefined;
 }
 
@@ -43,58 +44,58 @@ export async function applyConfirm(d: ConfirmDeps, b: { id: string; yes: boolean
   const own = { rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) };
   const path = rootStateOf(d.p).pending;
   const read = readPending(path, d.rootUid);
-  const found = read.kind === "ok" ? answer(read.value, b.id, at) : { ok: false as const, why: read.kind === "bad" ? `The waiting changes can't be read (${read.why}).` : "Nothing with that id waits for confirm." };
+  const found = read.kind === "ok" ? answer(read.value, b.id, at) : { ok: false as const, why: read.kind === "bad" ? settings.confirmWaitingUnreadableIn(read.why) : settings.confirmNothingWithId };
   if (!found.ok) return { ok: false, said: found.why, code: "not-found" };
   const item = found.item;
   let r: Done;
   try {
     r = await effect(d, item, b.yes, at.wall, own);
   } catch (e) {
-    r = { ok: false, said: `It can't be written now (${why(e)}), so nothing changed. It waits for another yes.`, code: "failed", keep: true };
+    r = { ok: false, said: settings.confirmCantWrite(why(e)), code: "failed", keep: true };
   }
   if (r.keep) return r;
   try {
     await updatePending(path, own, (s) => ({ state: drop(s, (x) => x.id === item.id).state, out: undefined }));
   } catch (e) {
-    r = { ...r, said: `${r.said} It still shows in taskbox confirm (${why(e)}): refuse it there.` };
+    r = { ...r, said: settings.confirmStillShows(r.said, why(e)) };
   }
   // The admin's name goes only in root's private record. The event says "an admin".
   if (r.event) {
     const id = idOf("ev", d.sys.now());
     appendAdmin(rootStateOf(d.p).admins, { id, name: b.admin }, d.chown);
-    d.events.write({ id, actor: "an admin", subject: item.subject, ...(item.op ? { op: item.op } : {}), type: r.event.type, text: r.event.text.slice(0, 240) });
+    d.events.write({ id, actor: settings.confirmAdminWho, subject: item.subject, ...(item.op ? { op: item.op } : {}), type: r.event.type, text: r.event.text.slice(0, 240) });
   }
   return { ok: r.ok, said: r.said, ...(r.code ? { code: r.code } : {}) };
 }
 
 async function effect(d: ConfirmDeps, item: Pending, yes: boolean, now: number, own: { rootUid: number; chown?: ConfirmDeps["chown"] }): Promise<Done> {
-  const said = (text: string) => ({ type: yes ? "confirm.confirmed" : "confirm.refused", text: `An admin at the box ${yes ? "confirmed" : "said no to"}: ${text}` });
+  const said = (text: string) => ({ type: yes ? "confirm.confirmed" : "confirm.refused", text: settings.confirmAdminEvent(yes ? "confirmed" : settings.confirmSaidNo, text) });
   if (item.kind === "settings") {
     const sha = String((item.payload as { sha?: unknown } | null)?.sha);
-    if (!SHA.test(sha)) return { ok: false, said: "The waiting settings change names no commit, so nothing changed.", code: "failed" };
-    const entry = { pending: item.id, sha, by: "an admin", at: now, yes };
+    if (!SHA.test(sha)) return { ok: false, said: settings.confirmSettingsNoCommit, code: "failed" };
+    const entry = { pending: item.id, sha, by: settings.confirmAdminWho, at: now, yes };
     await updateState(settingsFiles(rootStateOf(d.p).dir), own, (x) => ({ state: { ...x, confirmed: [...(x.confirmed ?? []), entry].slice(-20) }, out: undefined }));
-    return { ok: true, said: yes ? "Confirmed: the guard applies it on its next tick." : "Refused: it won't apply, and the rest of that commit stays in force.", event: said(`settings commit ${sha.slice(0, 12)}.`) };
+    return { ok: true, said: yes ? settings.confirmSettingsConfirmed : settings.confirmSettingsRefused, event: said(settings.confirmSettingsCommit(sha.slice(0, 12))) };
   }
   if (item.kind === "signers") {
     const sha = (item.payload as { sha?: unknown } | null)?.sha;
     // Both answers go to the update pass: a yes lets the removal apply, a no drops the change.
-    if (typeof sha !== "string") return { ok: false, said: "The waiting signer change names nothing, so nothing changed.", code: "failed" };
+    if (typeof sha !== "string") return { ok: false, said: settings.confirmSignerNothing, code: "failed" };
     const f = signerFiles(rootStateOf(d.p));
     mkdirSync(f.work, { recursive: true, mode: 0o755 });
     writeOwnedText(f.yes, `${JSON.stringify({ sha, yes })}\n`, { mode: 0o644, owner: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) });
-    return { ok: true, said: yes ? "Confirmed: the guard settles the release signers on its next look." : "Refused: that change is dropped and never taken again, and the release signers stay as they are.", event: said(item.shows[0] ?? "a release signer change") };
+    return { ok: true, said: yes ? settings.confirmSignersConfirmed : settings.confirmSignersRefused, event: said(item.shows[0] ?? settings.confirmSignerChange) };
   }
   if (APPROVER.includes(item.kind)) {
     const k = { sys: d.sys, state: rootStateOf(d.p), rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}), events: d.events };
     if (!yes) {
-      endApproverOp(k, item.op, "failed", "refused at the box by an admin");
-      return { ok: true, said: "Refused: the approver keys stay as they were.", event: said(item.shows[0] ?? item.kind) };
+      endApproverOp(k, item.op, "failed", settings.confirmApproverRefusedEvent);
+      return { ok: true, said: settings.confirmApproverRefused, event: said(item.shows[0] ?? item.kind) };
     }
-    const r = await applyApprover({ ...k, actor: "an admin" }, item);
-    return r.ok ? { ok: true, said: r.said, event: said(item.shows[0] ?? item.kind) } : { ok: false, said: `Not applied: ${r.said}`, code: "failed" };
+    const r = await applyApprover({ ...k, actor: settings.confirmAdminWho }, item);
+    return r.ok ? { ok: true, said: r.said, event: said(item.shows[0] ?? item.kind) } : { ok: false, said: settings.confirmNotApplied(r.said), code: "failed" };
   }
-  return { ok: false, said: "That kind of change isn't one taskbox confirms, so nothing changed.", code: "failed" };
+  return { ok: false, said: settings.confirmNotConfirmable, code: "failed" };
 }
 
 // Lapses under pending.json's lock, so an answer at the same time is never undone.
@@ -106,8 +107,8 @@ export async function lapseWaiting(d: ConfirmDeps, at: Moment): Promise<Pending[
   const k = { sys: d.sys, state: rootStateOf(d.p), rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}), events: d.events };
   for (const p of lapsed) {
     try {
-      if (APPROVER.includes(p.kind)) endApproverOp(k, p.op, "failed", "it waited 24 hours for confirm and lapsed");
-      d.events.write({ type: "confirm.lapsed", subject: p.subject, actor: "taskbox", text: `A ${p.kind} waited 24 hours for confirm at the box and lapsed.`, ...(p.op ? { op: p.op } : {}) });
+      if (APPROVER.includes(p.kind)) endApproverOp(k, p.op, "failed", settings.confirmLapsedWhy);
+      d.events.write({ type: "confirm.lapsed", subject: p.subject, actor: "taskbox", text: settings.confirmLapsedEvent(p.kind), ...(p.op ? { op: p.op } : {}) });
     } catch {}
   }
   return lapsed;

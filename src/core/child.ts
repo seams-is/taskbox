@@ -16,6 +16,7 @@ import type { EventLog } from "./events.ts";
 import { end, listOps, type Op, readOp, opEvent, type OpFolder, type OpType, pastNoReturn, type Progress, toPhase, withProgress, writeOp } from "./ops.ts";
 import { isObj, plain, readOwnedText, safeParse, writeOwnedText } from "./rootfile.ts";
 import { canonical, type Json } from "./statement.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 export const REPORT = "taskbox-report ";
 export const REPORT_MAX = 4000;
@@ -30,7 +31,7 @@ export interface Report {
 
 export function reportLine(r: Report): string {
   const line = `${REPORT}${JSON.stringify(r)}`;
-  if (line.length > REPORT_MAX || parseReport(line) === undefined) throw new Error("that report isn't one the guard reads");
+  if (line.length > REPORT_MAX || parseReport(line) === undefined) throw new Error(guardText.reportNotRead);
   return line;
 }
 
@@ -40,21 +41,21 @@ export const leasePath = (f: Pick<OpFolder, "dir">, id: string) => join(f.dir, `
 const plistPath = (f: Pick<OpFolder, "dir">, id: string) => join(f.dir, `${id}.plist`);
 const logPath = (f: Pick<OpFolder, "dir">, id: string) => join(f.dir, `${id}.log`);
 export const jobLabel = (id: string) => {
-  if (!/^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) throw new Error("not an op's id");
+  if (!/^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) throw new Error(guardText.opIdBad);
   return `local.taskbox.op.${id}`;
 };
 export const REPORTS_MAX = 1024 * 1024;
 // Room kept for the end: an end line is at most REPORT_MAX, so it always fits.
 export const END_ROOM = 8 * 1024;
 export const KEEP_MAX = REPORTS_MAX - END_ROOM;
-export const FULL_WHY = "its reports filled the 1 MB handoff file, so it was stopped there";
+export const FULL_WHY = guardText.reportsFilled;
 export const FULL_EXIT = 70;
 
 // macOS's O_EXLOCK: open(2) takes an exclusive flock on the file, or fails with EAGAIN beside
 // O_NONBLOCK. The lock lives as long as the open file does, so it ends when its holder does.
 export const O_EXLOCK = 0x20;
 const darwin = () => {
-  if (process.platform !== "darwin") throw new Error("an op's lease needs macOS's O_EXLOCK");
+  if (process.platform !== "darwin") throw new Error(guardText.leaseNeedsExlock);
 };
 
 export function leaseHeld(path: string): boolean {
@@ -82,7 +83,7 @@ export function takeLease(path: string, o: { tries?: number; wait?: () => void }
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code !== "EAGAIN" && code !== "EWOULDBLOCK") throw e;
-      if (i >= (o.tries ?? 20)) throw new Error("another child holds this op's lease");
+      if (i >= (o.tries ?? 20)) throw new Error(guardText.leaseHeld);
       wait();
     }
   }
@@ -109,7 +110,7 @@ export function reporter(o: { op: string; reports: string; progress: string; lea
   };
   return {
     send(r: Report): void {
-      if (ended) throw new Error("this op's child has sent its end already");
+      if (ended) throw new Error(guardText.childEnded);
       if (Object.keys(r).every((k) => k === "progress")) {
         const tmp = `${o.progress}.new`;
         rmSync(tmp, { force: true });
@@ -134,7 +135,7 @@ export function reporter(o: { op: string; reports: string; progress: string; lea
 
 export const reporterFromEnv = (env: Record<string, string | undefined> = process.env) => {
   const { TASKBOX_OP: op, TASKBOX_OP_REPORTS: reports, TASKBOX_OP_PROGRESS: progress, TASKBOX_OP_LEASE: lease } = env;
-  if (!op || !reports || !progress || !lease) throw new Error("this isn't an op's child");
+  if (!op || !reports || !progress || !lease) throw new Error(guardText.notAChild);
   return reporter({ op, reports, progress, lease });
 };
 
@@ -213,7 +214,7 @@ export function applyReport(d: Pick<ChildDeps, "sys" | "ops" | "events" | "log">
     else if (r.progress !== undefined) next = withProgress(next, r.progress);
     if (r.end) next = end(next, r.end.state, d.sys.now(), { ...(r.end.result ? { result: r.end.result } : {}), ...(r.end.why ? { why: r.end.why } : {}) });
   } catch (e) {
-    d.log(`${op.id}: a report was dropped: ${(e as Error).message.slice(0, 120)}`);
+    d.log(guardText.childReportDropped(op.id, (e as Error).message.slice(0, 120)));
     next = op;
   }
   if (r.n !== undefined && c) next = { ...next, child: { ...c, applied: r.n } };
@@ -223,7 +224,7 @@ export function applyReport(d: Pick<ChildDeps, "sys" | "ops" | "events" | "log">
     if (ev) write(d, ev);
   }
   if (r.event && !events.some((t) => (t.endsWith(".") ? r.event!.type.startsWith(t) : r.event!.type === t))) {
-    d.log(`${op.id}: an event of type ${r.event.type.replace(/[^\x20-\x7e]/g, " ").slice(0, 40)} isn't one this op writes, so it was dropped`);
+    d.log(guardText.childEventDropped(op.id, r.event.type.replace(/[^\x20-\x7e]/g, " ").slice(0, 40)));
   } else if (r.event) write(d, { type: r.event.type, text: r.event.text, op: op.id, subject: op.subject, actor: op.actor, ...(r.event.data ? { data: r.event.data } : {}) });
   return next;
 }
@@ -232,7 +233,7 @@ function write(d: Pick<ChildDeps, "events" | "log">, draft: Parameters<EventLog[
   try {
     d.events.write(draft);
   } catch (e) {
-    d.log(`an event wasn't written: ${(e as Error).message.slice(0, 120)}`);
+    d.log(guardText.childEventNotWritten((e as Error).message.slice(0, 120)));
   }
 }
 
@@ -275,19 +276,19 @@ export async function runChild(d: ChildDeps, op: Op, cmd: string, args: string[]
   const refuse = (why: string): never => {
     if (readOp(d.ops, op.id).kind === "ok") {
       try {
-        applyReport(d, op, { end: { state: "failed", why: `its job couldn't be made: ${why}` } });
+        applyReport(d, op, { end: { state: "failed", why: guardText.jobNotMade(why) } });
       } catch {}
     }
     throw new Error(why);
   };
-  if (cmd !== CHILD_BUN || !APP_FILE.test(args[0] ?? "")) refuse("an op's child is taskbox's own Bun running a file of taskbox's app, and nothing else");
-  if (args.length !== 1) refuse("an op's child takes no arguments: it reads its op's record");
+  if (cmd !== CHILD_BUN || !APP_FILE.test(args[0] ?? "")) refuse(guardText.childIsBun);
+  if (args.length !== 1) refuse(guardText.childTakesNoArgs);
   try {
     rootFolder(plistPath(d.ops, op.id), d.ops.owner);
   } catch (e) {
     refuse((e as Error).message);
   }
-  if (!d.boot) refuse("an op's child needs this boot's time, so a later guard can tell a restart");
+  if (!d.boot) refuse(guardText.childNeedsBoot);
   const label = jobLabel(op.id);
   const env = {
     PATH: "/opt/taskbox/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -311,7 +312,7 @@ export async function runChild(d: ChildDeps, op: Op, cmd: string, args: string[]
   let cur: Op = { ...op, child };
   writeOp(d.ops, cur);
   const r = await d.sys.run("/bin/launchctl", ["bootstrap", "system", plistPath(d.ops, op.id)], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: -1 }));
-  if (r.code !== 0) cur = await settle(d, applyReport(d, cur, { end: { state: "failed", why: "launchd didn't take its job" } }));
+  if (r.code !== 0) cur = await settle(d, applyReport(d, cur, { end: { state: "failed", why: guardText.launchdRefused } }));
   return cur;
 }
 
@@ -322,7 +323,7 @@ async function settle(d: Pick<ChildDeps, "sys" | "ops" | "log">, op: Op): Promis
   const r = await d.sys.run("/bin/launchctl", ["bootout", `system/${jobLabel(op.id)}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: -1 }));
   // 3 and 113: launchd has no such job.
   if (r.code !== 0 && r.code !== 3 && r.code !== 113) {
-    d.log(`${op.id}: its job couldn't be booted out (launchctl exit ${r.code}); the guard tries again`);
+    d.log(guardText.childJobNotBootedOut(op.id, r.code));
     return op;
   }
   rmSync(plistPath(d.ops, op.id), { force: true });
@@ -349,7 +350,7 @@ export async function follow(d: ChildDeps): Promise<Op[]> {
           cur = { ...cur, child: { ...rest, boot: d.boot, ...left } };
           writeOp(d.ops, cur);
         } else {
-          cur = applyReport(d, cur, { end: { state: "failed", why: "the box restarted" } });
+          cur = applyReport(d, cur, { end: { state: "failed", why: guardText.opEndRestarted } });
           restarted = true;
         }
       }
@@ -358,7 +359,7 @@ export async function follow(d: ChildDeps): Promise<Op[]> {
         const held = leaseHeld(leasePath(d.ops, op.id));
         trimLog(logPath(d.ops, op.id));
         cur = takeReports(d, cur);
-        if (cur.state === "running" && !held && (childOf(cur)!.applied > 0 || d.sys.now() - c.spawnedAt > STARTUP_MS)) cur = applyReport(d, cur, { end: { state: "failed", why: "its process ended before it finished" } });
+        if (cur.state === "running" && !held && (childOf(cur)!.applied > 0 || d.sys.now() - c.spawnedAt > STARTUP_MS)) cur = applyReport(d, cur, { end: { state: "failed", why: guardText.opEndProcess } });
       }
       if (cur.state !== "running") ended.push(cur);
     }
@@ -383,12 +384,12 @@ async function overrun(d: ChildDeps, op: Op): Promise<Op> {
     c = childOf(op)!;
   }
   if (used <= c.limitMs!) return op;
-  if (op.cancellable && !pastNoReturn(op)) return applyReport(d, op, { end: { state: "failed", why: "it passed its deadline" } });
+  if (op.cancellable && !pastNoReturn(op)) return applyReport(d, op, { end: { state: "failed", why: guardText.opEndDeadline } });
   if (c.overrun) return op;
   const next: Op = { ...op, child: { ...c, overrun: true } };
   writeOp(d.ops, next);
   try {
-    d.events.write({ type: "op.overrun", op: op.id, subject: op.subject, actor: "taskbox", text: `The ${op.type} is past its deadline, and can't be ended now: it is past ${op.pointOfNoReturn ?? "the point where it can be cancelled"}.`.slice(0, 240) });
+    d.events.write({ type: "op.overrun", op: op.id, subject: op.subject, actor: "taskbox", text: guardText.opPastDeadline(op.type, op.pointOfNoReturn ?? guardText.opCancelPoint).slice(0, 240) });
   } catch {}
   return next;
 }
@@ -398,7 +399,7 @@ function takeReports(d: ChildDeps, op: Op): Op {
   const f = readOwnedText(reportsPath(d.ops, op.id), { owner: d.ops.owner, max: REPORTS_MAX });
   if (f.kind === "bad") {
     const key = `${op.id} ${f.why}`;
-    if (!d.said?.has(key)) d.log(`${op.id}: its child's reports can't be read: ${f.why}`);
+    if (!d.said?.has(key)) d.log(guardText.childReportsUnreadable(op.id, f.why));
     d.said?.add(key);
   } else if (f.kind === "ok") {
     const reports = f.text.split("\n").map(parseReport).filter((r): r is Report => r?.n !== undefined);
@@ -423,7 +424,7 @@ function trimLog(path: string): void {
     const st = lstatSync(path);
     if (!st.isFile() || st.size <= LOG_MAX) return;
     truncateSync(path, 0);
-    appendFileSync(path, `(taskbox cut this log at ${LOG_MAX} bytes)\n`);
+    appendFileSync(path, guardText.logCut(LOG_MAX));
   } catch {}
 }
 
@@ -439,7 +440,7 @@ export async function endOpJobs(d: Pick<ChildDeps, "sys" | "ops" | "events" | "l
 export async function bootOutListed(sys: Pick<Sys, "run">, skip: ReadonlySet<string> = new Set()): Promise<string[]> {
   const missed: string[] = [];
   const r = await sys.run("/bin/launchctl", ["list"], { timeoutMs: LAUNCHCTL_MS }).catch(() => undefined);
-  if (r?.code !== 0) return ["launchd's list of jobs couldn't be read, so op jobs no record names weren't looked for"];
+  if (r?.code !== 0) return [guardText.launchdListUnreadable];
   const labels = [...r.stdout.matchAll(/\t(local\.taskbox\.op\.op_[0-9A-HJKMNP-TV-Z]{26})$/gm)].map((m) => m[1]!);
   for (const label of labels.filter((l) => !skip.has(l))) {
     const b = await sys.run("/bin/launchctl", ["bootout", `system/${label}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: -1 }));
@@ -455,7 +456,7 @@ export async function stopChildren(d: Pick<ChildDeps, "sys" | "ops" | "events" |
     if (op.state !== "running" || !c || op.id === keep) continue;
     const next = applyReport(d, op, { end: { state: "cancelled", why } });
     const s = await settle(d, next);
-    if (!childOf(s)?.done) d.log(`${op.id}: its job ${c.label} couldn't be booted out, so its child may still run`);
+    if (!childOf(s)?.done) d.log(guardText.childJobStillRuns(op.id, c.label));
     out.push(s);
   }
   return out;
@@ -488,7 +489,7 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const q = (s: string) => `'${s.replace(/'/g, "")}'`;
 
 export function oneShotScript(o: OneShot): string {
-  if (!LABEL.test(o.job) || !LABEL.test(o.target)) throw new Error("not a launchd label");
+  if (!LABEL.test(o.job) || !LABEL.test(o.target)) throw new Error(guardText.notALabel);
   const end = `/bin/rm -f ${q(o.self)}; exec /bin/launchctl bootout system/${o.job}`;
   return [
     // No token: the asker's run ended, or this is a boot after one.
@@ -502,7 +503,7 @@ export function oneShotScript(o: OneShot): string {
 }
 
 export function oneShotPlist(job: string, script: string): string {
-  if (!LABEL.test(job)) throw new Error("not a launchd label");
+  if (!LABEL.test(job)) throw new Error(guardText.notALabel);
   const x = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -524,7 +525,7 @@ export function oneShotPlist(job: string, script: string): string {
 }
 
 export const oneShotLabel = (name: string) => {
-  if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) throw new Error("not a one-shot's name");
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) throw new Error(guardText.notAOneShot);
   return `local.taskbox.${name}-reload`;
 };
 
@@ -538,7 +539,7 @@ export interface OneShotDeps {
 // Root's and writable by nobody else, so nothing in it can be swapped for a link between check and write.
 function rootFolder(path: string, rootUid: number): void {
   const st = lstatSync(dirname(path));
-  if (!st.isDirectory() || st.uid !== rootUid || (st.mode & 0o022) !== 0) throw new Error(`${dirname(path)} isn't root's alone, so the one-shot isn't written there`);
+  if (!st.isDirectory() || st.uid !== rootUid || (st.mode & 0o022) !== 0) throw new Error(guardText.oneShotDirNotRoots(dirname(path)));
 }
 
 export async function reloadThroughLaunchd(d: OneShotDeps, o: OneShot): Promise<boolean> {

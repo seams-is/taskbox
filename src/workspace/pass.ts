@@ -28,6 +28,7 @@ import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
 import { failMode, type StateRead } from "./store.ts";
 import { change, current, moveBadState } from "./write.ts";
+import { workspaces as workspacesText } from "../copy/index.ts";
 
 export { readStateFile };
 export { writeStateFile, writeWithNotes, moveBadState } from "./write.ts";
@@ -102,33 +103,33 @@ export async function keepAnchor(sys: Sys, uids: readonly number[], on: boolean)
   let above: string[] = [];
   if (uids.length || on) {
     const ifc = await sys.run("/sbin/ifconfig", [], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
-    if (ifc.code !== 0) return unsure("the box's interfaces couldn't be read, so the workspaces' pf rules weren't checked");
+    if (ifc.code !== 0) return unsure(workspacesText.fenceNoInterfaces);
     prefixes = ownPrefixes(ifc.stdout);
     above = bridgesAbove(ifc.stdout);
   }
   const input = { uids, prefixes: prefixes.slice(0, PREFIX_MAX), on };
   const want = fenceExpected(input);
   const shown = await sys.run(PFCTL, ["-a", WS_ANCHOR, "-s", "rules"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
-  if (shown.code !== 0) return unsure("pf's workspaces rules couldn't be read");
+  if (shown.code !== 0) return unsure(workspacesText.fenceRulesUnread);
   if (!fenceMatches(shown.stdout, want)) {
     // -o none: pf's optimizer would merge the ranges into tables and reorder the rules, so the
     // read-back would never match and the anchor would load on every pass.
     const load = await sys.run(PFCTL, ["-o", "none", "-a", WS_ANCHOR, "-f", "-"], { stdin: fenceRules(input), timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
-    if (load.code !== 0) return sure(false, "the workspaces' pf rules didn't load");
+    if (load.code !== 0) return sure(false, workspacesText.fenceNotLoaded);
     const again = await sys.run(PFCTL, ["-a", WS_ANCHOR, "-s", "rules"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
-    if (again.code !== 0) return unsure("pf's workspaces rules couldn't be read back");
-    if (!fenceMatches(again.stdout, want)) return sure(false, "the workspaces' pf rules read back differently from the ones loaded");
+    if (again.code !== 0) return unsure(workspacesText.fenceUnreadBack);
+    if (!fenceMatches(again.stdout, want)) return sure(false, workspacesText.fenceReadBackDiffers);
   }
-  if (!uids.length) return sure(true, "no pool account to fence");
-  if (above.length) return sure(false, `${above.join(", ")} ${above.length === 1 ? "is" : "are"} above ${BRIDGES.at(-1)}, so the fence's bridge rules don't cover ${above.length === 1 ? "it" : "them"}`);
-  if (prefixes.length > PREFIX_MAX) return sure(false, `the box has ${prefixes.length} prefixes of its own, more than the ${PREFIX_MAX} the fence holds`);
+  if (!uids.length) return sure(true, workspacesText.fenceNoPool);
+  if (above.length) return sure(false, workspacesText.fenceBridgesAbove(above.join(", "), above.length === 1 ? "is" : "are", BRIDGES.at(-1), above.length === 1 ? "it" : "them"));
+  if (prefixes.length > PREFIX_MAX) return sure(false, workspacesText.fencePrefixes(prefixes.length, PREFIX_MAX));
   const info = await sys.run(PFCTL, ["-s", "info"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
-  if (info.code !== 0) return unsure("pf's status couldn't be read");
-  if (!/^Status:\s*Enabled/m.test(info.stdout)) return sure(false, "pf is off, so the workspaces' rules do nothing");
+  if (info.code !== 0) return unsure(workspacesText.fenceStatusUnread);
+  if (!/^Status:\s*Enabled/m.test(info.stdout)) return sure(false, workspacesText.fencePfOff);
   const anchors = await sys.run(PFCTL, ["-a", "com.apple", "-s", "Anchors"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
-  if (anchors.code !== 0) return unsure("pf's anchors couldn't be listed");
-  if (!anchorsInOrder(anchors.stdout, WS_ANCHOR, SCREEN_SHARING_ANCHOR)) return sure(false, "pf doesn't list the workspaces' anchor before the Screen Sharing anchor");
-  return sure(true, `pf fences ${uids.length === 1 ? "the pool account" : `${uids.length} pool accounts`} from the LAN, the tailnet and the box's service ports, read back as loaded`);
+  if (anchors.code !== 0) return unsure(workspacesText.fenceAnchorsUnlisted);
+  if (!anchorsInOrder(anchors.stdout, WS_ANCHOR, SCREEN_SHARING_ANCHOR)) return sure(false, workspacesText.fenceAnchorOrder);
+  return sure(true, workspacesText.fenceHolds(uids.length === 1 ? workspacesText.fencePoolOne : workspacesText.fencePoolMany(uids.length)));
 }
 
 // Its launchd domains go first, so nothing restarts it, then kill -9 -1 as the account, then STOP and
@@ -141,8 +142,8 @@ async function closeAccount(d: WsDeps, mem: WsMemory, a: PoolAccount, r: PassRep
   if (found) {
     await killAllAs(d.sys, a.name);
     left = (await stopAll(d.sys, a.uid)) === "left";
-    if (left) r.problems.push(`${a.name}'s processes didn't all stop`);
-    else r.did.push(`stopped ${a.name}'s processes`);
+    if (left) r.problems.push(workspacesText.processesNotStopped(a.name));
+    else r.did.push(workspacesText.processesStopped(a.name));
   }
   if (clear) {
     await removeCrontab(d.sys, a.name);
@@ -161,36 +162,36 @@ function jobsText(d: WsDeps, loop: ReturnType<typeof loopFrom>, now: number): st
   const jobs = runningJobs(loop)
     .slice(0, 6)
     .map((j) => {
-      const name = (j.job ?? "a job").replace(/[^\x20-\x7e]/g, "").slice(0, 60) || "a job";
+      const name = (j.job ?? workspacesText.aJob).replace(/[^\x20-\x7e]/g, "").slice(0, 60) || workspacesText.aJob;
       const left = typeof j.slotAt === "number" ? Math.max(1, Math.round(Math.max(0, j.slotAt + d.cfg.jobTimeoutMinutes * 60_000 - now) / 60_000)) : undefined;
-      return left === undefined ? name : `${name} (at most ${left} m)`;
+      return left === undefined ? name : workspacesText.jobLeft(name, left);
     });
-  return jobs.length ? `waiting for ${jobs.join(", ")}` : undefined;
+  return jobs.length ? workspacesText.waitingForJobs(jobs.join(", ")) : undefined;
 }
 
-const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+const gb = (mb: number) => workspacesText.gigabytes((mb / 1024).toFixed(1));
 
 // The loop's state file and pgrep's VM count must agree: a VM the loop doesn't list keeps every workspace starting.
 export async function roomWhy(d: WsDeps, s: WsState, w: Workspace, budget: Budget, now: number): Promise<string | undefined> {
   const service = await uidOf(d.sys, d.p.service).catch(() => undefined);
-  if (service === undefined) return "the service account's user ID can't be read";
+  if (service === undefined) return workspacesText.waitServiceUnread;
   const raw = readOwnedJson(d.p.loopState, service);
   const loop = loopFrom(raw);
   const listed = loopVMs(loop);
   const vms = await vmsOf(d.sys, service);
   const jobs = jobsText(d, loop, now);
-  if (vms > listed.length) return jobs ?? "a VM the loop doesn't list is still running";
+  if (vms > listed.length) return jobs ?? workspacesText.waitVmUnlisted;
   if (w.size === "whole" || budget.memoryMB === undefined) {
-    if (vms > 0 || listed.length > 0) return jobs ?? "the last VM to stop";
+    if (vms > 0 || listed.length > 0) return jobs ?? workspacesText.waitLastVm;
     if (w.size === "whole" && raw !== undefined) {
       const n = typeof (raw as { slotCount?: unknown }).slotCount === "number" ? ((raw as { slotCount: number }).slotCount) : 1;
-      if (!heldSlotsEmpty(loopSlots(raw), n)) return "the loop to say every slot is empty";
+      if (!heldSlotsEmpty(loopSlots(raw), n)) return workspacesText.waitSlots;
     }
     return undefined;
   }
   const used = listed.reduce((n, v) => n + sizeOf(d.cfg, v.kind as "macos" | "linux", v.size).vmMemoryMB, 0);
   const h = held(s).memoryMB;
-  if (used + h > budget.memoryMB) return `${jobs ?? "CI's VMs to stop"}: they use ${gb(used)}, and the box's ${gb(budget.memoryMB)} holds ${gb(h)} for workspaces`;
+  if (used + h > budget.memoryMB) return workspacesText.waitMemory(jobs ?? workspacesText.waitVmsStop, gb(used), gb(budget.memoryMB), gb(h));
   return undefined;
 }
 
@@ -232,10 +233,10 @@ export function afterReset(s: WsState, pool: readonly string[], now: number): Ws
 export const OWN_BUSY_CPU = 10;
 export async function ownActivity(sys: WsDeps["sys"], user: string): Promise<string | undefined> {
   const n = await sys.run("/usr/sbin/netstat", ["-an", "-p", "tcp"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
-  if (n.code === 0 && n.stdout.split("\n").some((l) => /\.5900\s+\S+\s+ESTABLISHED/.test(l))) return "Screen Sharing connected";
+  if (n.code === 0 && n.stdout.split("\n").some((l) => /\.5900\s+\S+\s+ESTABLISHED/.test(l))) return workspacesText.screenSharingConnected;
   const p = await sys.run("/bin/ps", ["-U", user, "-o", "%cpu="], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
   const cpu = p.stdout.split("\n").reduce((t, l) => t + (Number(l.trim()) || 0), 0);
-  return cpu >= OWN_BUSY_CPU ? `busy, ${Math.round(cpu)}% CPU` : undefined;
+  return cpu >= OWN_BUSY_CPU ? workspacesText.busyCpu(Math.round(cpu)) : undefined;
 }
 
 export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassReport> {
@@ -284,13 +285,13 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   if (read.kind === "bad" && read.torn) {
     const to = moveBadState(p.workspaces, now, root);
     if (to) {
-      r.did.push(`moved the workspaces state, which couldn't be read (${read.why}), to ${to}, and started again with every workspace closed`);
+      r.did.push(workspacesText.stateMovedAside(read.why, to));
       read = { kind: "missing" };
       // Who used each pool account is lost with it: every one is cleared before its next agent, and
       // ids go on past any the lost state could have given, so none is reused.
       await apply((x) => ({ state: afterReset(x, pool.list.map((a) => a.name), now), steps: [] }));
       try {
-        d.events?.write({ type: "workspace.state-reset", subject: "workspaces", actor: "taskbox", text: `The workspaces state couldn't be read, so it was moved aside and started again: every workspace is closed, and each pool account's files are cleared before its next agent.` });
+        d.events?.write({ type: "workspace.state-reset", subject: "workspaces", actor: "taskbox", text: workspacesText.stateMovedAsideEvent });
       } catch {}
       read = current(p.workspaces, root);
     }
@@ -308,7 +309,7 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
     await screens(undefined);
     const f = await keepAnchor(sys, uids, on.on);
     if (!f.ok) r.problems.push(f.why);
-    if (!boot) r.problems.push("the boot stamp can't be read, so every workspace stays closed");
+    if (!boot) r.problems.push(workspacesText.bootStampUnread);
     if (fm.check) r.problems.push(fm.check);
     if (!on.on && boot) r.problems.push(on.why);
     if (read.kind === "ok")
@@ -332,7 +333,7 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
   if (low) {
     await closeAll();
     await apply((s) => boxPause(s, "disk", now));
-    r.problems.push("free disk is below the box's floor, so no workspace opens");
+    r.problems.push(workspacesText.diskBelowFloorNoOpen);
   }
 
   const snap = (): WsState => {
@@ -397,7 +398,7 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
       return res.ok ? { state: res.state, steps: res.steps } : { state: s, steps: [] };
     });
   }
-  for (const w of snap().workspaces.filter((x) => x.state === "approved")) note(w.name, untrusted ?? whyNotStart(snap(), w, rules) ?? "starting on the next pass");
+  for (const w of snap().workspaces.filter((x) => x.state === "approved")) note(w.name, untrusted ?? whyNotStart(snap(), w, rules) ?? workspacesText.startingNextPass);
 
   for (const w of snap().workspaces.filter((x) => x.own && x.user && OPEN.includes(x.state))) {
     const text = await ownActivity(sys, w.user!);
@@ -415,31 +416,31 @@ export async function workspacePass(d: WsDeps, mem: WsMemory): Promise<PassRepor
 
 async function readyWhy(d: WsDeps, mem: WsMemory, s: WsState, w: Workspace, o: { boot: string; low: boolean; fence: FenceRead; emptyNow: Map<string, boolean>; budget: Budget; pool: readonly PoolAccount[]; now: number }): Promise<string | undefined> {
   if (w.own) {
-    if (!w.user || !d.cfg.accounts.people.includes(w.user)) return `${w.user ?? "its account"} isn't one of the box's people`;
-    if (o.low) return "free disk above the box's floor";
+    if (!w.user || !d.cfg.accounts.people.includes(w.user)) return workspacesText.notBoxPerson(w.user ?? workspacesText.itsAccount);
+    if (o.low) return workspacesText.waitDiskAbove;
     return roomWhy(d, s, w, o.budget, o.now);
   }
-  if (!w.user || !o.pool.some((a) => a.name === w.user)) return `${w.user ?? "its account"} isn't one of the box's pool accounts`;
-  if (w.clear) return `clearing ${w.user}'s last agent's files`;
-  if (o.low) return "free disk above the box's floor";
-  if (o.emptyNow.get(w.user) !== true) return `${w.user}'s processes to stop`;
+  if (!w.user || !o.pool.some((a) => a.name === w.user)) return workspacesText.notPoolAccount(w.user ?? workspacesText.itsAccount);
+  if (w.clear) return workspacesText.clearingFiles(w.user);
+  if (o.low) return workspacesText.waitDiskAbove;
+  if (o.emptyNow.get(w.user) !== true) return workspacesText.processesToStop(w.user);
   const room = await roomWhy(d, s, w, o.budget, o.now);
   if (room) return room;
-  if (!o.fence.ok) return `the fence: ${o.fence.why}`;
+  if (!o.fence.ok) return workspacesText.fenceWhy(o.fence.why);
   const last = s.proof?.user === w.user ? s.proof : undefined;
   const tried = mem.proofTriedAt.get(w.user);
-  if (last && !last.ok && tried !== undefined && o.now - tried < PROOF_RETRY_MS && o.now >= tried) return `the fence for ${w.user} isn't proved: ${last.why}`;
+  if (last && !last.ok && tried !== undefined && o.now - tried < PROOF_RETRY_MS && o.now >= tried) return workspacesText.fenceNotProved(w.user, last.why);
   mem.proofTriedAt.set(w.user, o.now);
   const ifc = await d.sys.run("/sbin/ifconfig", [], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "" }));
   let proof;
   try {
     proof = await proveFence(d.probe ?? realProbe(d), { user: w.user, lan: ifc.code === 0 ? lanAddresses(ifc.stdout) : {} });
   } catch {
-    proof = { ok: false as const, why: "the proof couldn't run" };
+    proof = { ok: false as const, why: workspacesText.proofCouldntRun };
   }
-  const note = { user: w.user, at: o.now, ok: proof.ok, why: (proof.ok ? "proved: the box's own addresses refused it, and the internet answered" : proof.why).slice(0, 240) };
+  const note = { user: w.user, at: o.now, ok: proof.ok, why: (proof.ok ? workspacesText.proofDone : proof.why).slice(0, 240) };
   await change({ rootUid: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}) }, d.p.workspaces, (st) => ({ state: { ...st, proof: note }, value: undefined }));
-  return proof.ok ? undefined : `the fence for ${w.user} isn't proved: ${proof.why}`;
+  return proof.ok ? undefined : workspacesText.fenceNotProved(w.user, proof.why);
 }
 
 // The old files are deleted beside the passes, as an op a restart carries on.
@@ -458,7 +459,7 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
     const a = pool.find((x) => x.name === w.user);
     const gid = rec !== "bad" ? rec.groups[w.user!]?.gid : undefined;
     if (!a || gid === undefined) continue;
-    if (!launchAgentsPlaceholder(h, { user: a.name, uid: a.uid, gid }, join(h.usersDir, a.name))) r.problems.push(`${a.name}'s ~/Library/LaunchAgents placeholder couldn't be made`);
+    if (!launchAgentsPlaceholder(h, { user: a.name, uid: a.uid, gid }, join(h.usersDir, a.name))) r.problems.push(workspacesText.placeholderNotMade(a.name));
   }
   for (const w of s.state.workspaces.filter((x) => x.state === "starting" && x.clear && x.user)) {
     const a = pool.find((x) => x.name === w.user);
@@ -473,7 +474,7 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
       mkdirSync(ops.dir, { recursive: true, mode: 0o755 });
       writeOp(ops, op);
     } catch (e) {
-      r.problems.push(`the clear of ${a.name} couldn't start: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+      r.problems.push(workspacesText.clearNotStarted(a.name, String((e as Error)?.message ?? e).slice(0, 120)));
       continue;
     }
     const why = moveAside(h, { user: a.name, uid: a.uid, gid });
@@ -481,14 +482,14 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
       try {
         writeOp(ops, endOp(op, "failed", now, { why }));
       } catch {}
-      await apply((st) => failed(st, w.name, `its account's files couldn't be cleared: ${why}`, now));
+      await apply((st) => failed(st, w.name, workspacesText.clearFiles(why), now));
       continue;
     }
     op = toPhase(op, "deleting");
     try {
       writeOp(ops, op);
     } catch {}
-    await apply((st) => ({ state: cleared(st, w.name), steps: [{ name: w.name, type: "cleared", text: `${a.name}'s last agent's files moved where only root reads them; ${w.name} may start` }] }));
+    await apply((st) => ({ state: cleared(st, w.name), steps: [{ name: w.name, type: "cleared", text: workspacesText.clearMoved(a.name, w.name) }] }));
     running.push(op);
   }
   for (const op of running) {
@@ -497,12 +498,12 @@ async function clearHanded(d: WsDeps, mem: WsMemory, pool: readonly PoolAccount[
     const job = (async () => {
       const left = await deleteMoved(h, user);
       const at = d.sys.now();
-      const done = left.length ? endOp(op, "failed", at, { why: `${left.length} folder${left.length === 1 ? "" : "s"} couldn't be deleted; the next clear tries again` }) : endOp(op, "succeeded", at, { result: { account: user } });
+      const done = left.length ? endOp(op, "failed", at, { why: workspacesText.clearFoldersLeft(left.length, left.length === 1 ? "" : "s") }) : endOp(op, "succeeded", at, { result: { account: user } });
       try {
         writeOp(ops, done);
       } catch {}
       try {
-        d.events?.write({ type: "workspace.cleared", subject: user, op: op.id, actor: "taskbox", text: left.length ? `${user}'s old files: ${left.length} folder(s) couldn't be deleted` : `${user}'s old files deleted` });
+        d.events?.write({ type: "workspace.cleared", subject: user, op: op.id, actor: "taskbox", text: left.length ? workspacesText.oldFilesLeft(user, left.length) : workspacesText.oldFilesDeleted(user) });
       } catch {}
     })().finally(() => mem.deleting.delete(user));
     mem.deleting.set(user, job);

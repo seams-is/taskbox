@@ -1,6 +1,7 @@
 // The approver key signs every workspace step. The box pins it in root's own file, so a PR can change
 // taskbox.json's key but never the trusted one. A new key needs a yes at the screen or the pinned key's statement.
 import { createHash } from "node:crypto";
+import { guard, settings } from "./copy/index.ts";
 
 // The only type whose signature carries the user-presence flag the box checks, so the only one
 // that can sign a step.
@@ -24,7 +25,7 @@ function sshStrings(blob: Buffer): Buffer[] | undefined {
 
 // The blob must parse whole as the named type, not only match the line's shape.
 export function approverKeyProblem(v: unknown): string | undefined {
-  const shape = "approverKey is one ssh public key line: its type (sk-ecdsa-sha2-nistp256@openssh.com, as taskbox approver makes) and its base64, with no comment";
+  const shape = settings.approverKeyShape;
   if (typeof v !== "string" || v.length > 1000) return shape;
   const m = /^([a-z0-9@.-]+) ([A-Za-z0-9+/]+={0,2})$/.exec(v);
   if (!m || !(APPROVER_KEY_TYPES as readonly string[]).includes(m[1]!)) return shape;
@@ -32,12 +33,12 @@ export function approverKeyProblem(v: unknown): string | undefined {
   const blob = Buffer.from(m[2]!, "base64");
   if (blob.toString("base64") !== m[2]) return shape;
   const s = sshStrings(blob);
-  if (!s || s[0]?.toString("latin1") !== type) return `${shape}. Its base64 isn't a ${type} key`;
+  if (!s || s[0]?.toString("latin1") !== type) return settings.approverKeyNotSkKey(shape, type);
   const point = (b: Buffer | undefined) => b !== undefined && b.length === 65 && b[0] === 4;
   const app = (b: Buffer | undefined) => b !== undefined && /^ssh:[\x21-\x7e]{0,60}$/.test(b.toString("latin1"));
   const curve = s[1]?.toString("latin1") === "nistp256";
   const ok = s.length === 4 && curve && point(s[2]) && app(s[3]);
-  return ok ? undefined : `${shape}. Its base64 isn't a ${type} key`;
+  return ok ? undefined : settings.approverKeyNotSkKey(shape, type);
 }
 
 export const FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}$/;
@@ -52,7 +53,7 @@ export type KeyChange = { statement: string; signature: string };
 const B64URL = /^[A-Za-z0-9_-]{1,8192}$/;
 
 export function keyChangeProblem(v: unknown): string | undefined {
-  const shape = 'approverKeyChange is { "statement": ..., "signature": ... }, each base64url, as taskbox approver on the controller writes them';
+  const shape = settings.approverKeyChangeShape;
   if (typeof v !== "object" || v === null || Array.isArray(v)) return shape;
   const o = v as Record<string, unknown>;
   if (Object.keys(o).sort().join(",") !== "signature,statement") return shape;
@@ -83,45 +84,45 @@ export type ApproverPlan =
   | { change: "off"; from: string }
   | { refuse: string };
 
-const RESET = "To change it without the old key, type taskbox key reset approver at the box, then taskbox update.";
+const RESET = guard.approverResetHint;
 
 export async function approverPlan(pin: Pin, next: string | undefined, change: KeyChange | undefined, box: string | undefined, verify: Verifier): Promise<ApproverPlan> {
-  if (pin.state === "bad") return next === undefined ? { change: "none" } : { refuse: `The box's pinned approver key can't be read, so taskbox can't tell whether the release's key is the one the box trusts. Nothing was installed. ${RESET}` };
+  if (pin.state === "bad") return next === undefined ? { change: "none" } : { refuse: guard.approverPinUnreadable(RESET) };
   if (pin.state === "none") return next === undefined ? { change: "none" } : { change: "first", key: next, fingerprint: fingerprint(next), gen: 1, cleared: [] };
   if (pin.state === "cleared") {
     if (next === undefined) return { change: "none" };
     // A cleared key stays out: whoever has the lost controller has it.
-    if (pin.cleared.includes(fingerprint(next))) return { refuse: `taskbox.json names the approver key ${fingerprint(next)}, which was cleared at this box with taskbox key reset approver. Nothing was installed. Make a new key on the controller, and put it in taskbox.json in a PR.` };
+    if (pin.cleared.includes(fingerprint(next))) return { refuse: guard.approverKeyWasCleared(fingerprint(next)) };
     return { change: "first", key: next, fingerprint: fingerprint(next), gen: pin.gen + 1, cleared: pin.cleared };
   }
   const from = fingerprint(pin.key);
   if (next === undefined) return { change: "off", from };
   if (next === pin.key) return { change: "same", key: next };
-  const refuse = (why: string): ApproverPlan => ({ refuse: `taskbox.json names a new approver key, ${fingerprint(next)}, ${why}. The box keeps ${from}. Nothing was installed. ${RESET}` });
-  if (change === undefined) return refuse("with no statement signed by the old key");
-  if (box === undefined) return refuse("and the box's install ID can't be read, so the old key's statement can't be checked");
+  const refuse = (why: string): ApproverPlan => ({ refuse: guard.approverKeyChangeRefused(fingerprint(next), why, from, RESET) });
+  if (change === undefined) return refuse(guard.approverChangeNoStatement);
+  if (box === undefined) return refuse(guard.approverChangeNoBoxId);
   const text = Buffer.from(change.statement, "base64url").toString("utf8");
-  if (text !== keyChangeText(box, pin.gen, from, next)) return refuse(`and the statement beside it doesn't name this box, generation ${pin.gen}, the old key and the new key`);
+  if (text !== keyChangeText(box, pin.gen, from, next)) return refuse(guard.approverChangeStatementWrong(pin.gen));
   const signature = Buffer.from(change.signature, "base64url").toString("utf8");
-  if (!/^-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+-----END SSH SIGNATURE-----\n?$/.test(signature)) return refuse("and its signature isn't an ssh signature");
+  if (!/^-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+-----END SSH SIGNATURE-----\n?$/.test(signature)) return refuse(guard.approverChangeNotSsh);
   let good = false;
   try {
     good = await verify({ key: pin.key, namespace: APPROVER_NAMESPACE, message: text, signature });
   } catch {
     good = false;
   }
-  return good ? { change: "rotate", key: next, fingerprint: fingerprint(next), from, gen: pin.gen + 1, cleared: pin.cleared } : refuse("and the old key's signature on it doesn't check");
+  return good ? { change: "rotate", key: next, fingerprint: fingerprint(next), from, gen: pin.gen + 1, cleared: pin.cleared } : refuse(guard.approverChangeSignatureBad);
 }
 
 export function approverLine(p: ApproverPlan): string | undefined {
   if ("refuse" in p) return undefined;
-  if (p.change === "first") return `Approver key: ${p.fingerprint}, new. It turns workspaces on and signs every workspace step. Check it is the fingerprint taskbox approver showed on the controller.`;
-  if (p.change === "rotate") return `Approver key: from ${p.from} to ${p.fingerprint}, signed by the old key. Check the new one is the fingerprint taskbox approver showed on the controller: the next question asks for its last 6 characters.`;
-  if (p.change === "off") return `Approver key: taskbox.json names none, so workspaces are off. The box keeps ${p.from}: taskbox key reset approver clears it.`;
+  if (p.change === "first") return guard.approverPlanFirst(p.fingerprint);
+  if (p.change === "rotate") return guard.approverPlanRotate(p.from, p.fingerprint);
+  if (p.change === "off") return guard.approverPlanOff(p.from);
   return undefined;
 }
 
-export const ROTATE_ASK = "Type the last 6 characters of the new approver key's fingerprint to trust it: ";
+export const ROTATE_ASK = guard.rotateAsk;
 export const rotateConfirmed = (fp: string, answer: string) => answer.trim() === fp.slice(-6);
 
 // The settings' key only while it is the pinned one. Every trust decision goes through here, and a

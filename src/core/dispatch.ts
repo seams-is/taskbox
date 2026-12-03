@@ -16,6 +16,7 @@ import { consumeSigned } from "./signed.ts";
 import { type Outcome, readOutcome, readRequest, recordOutcome, REQUEST_NAME, type SpoolFile } from "./spool.ts";
 import { ACTION, type Args, canonical, type Statement, Verified } from "./statement.ts";
 import { HANDLER_MS, isSignedWord, NONCE, SIGNED } from "./word.ts";
+import { guard } from "../copy/index.ts";
 
 export { HANDLER_MS, NONCE, SIGNED };
 
@@ -59,15 +60,15 @@ export interface Handlers {
 export function handlersProblem(h: Handlers): string | undefined {
   const actions = new Set<string>();
   for (const s of h.signed) {
-    if (!ACTION.test(s.action)) return `a signed handler's action isn't one a statement names: ${JSON.stringify(s.action).slice(0, 40)}`;
-    if (actions.has(s.action)) return `two signed handlers take ${s.action}`;
+    if (!ACTION.test(s.action)) return guard.handlerActionBad(JSON.stringify(s.action).slice(0, 40));
+    if (actions.has(s.action)) return guard.handlerSignedTwice(s.action);
     actions.add(s.action);
   }
   const kinds = new Set<string>();
   for (const u of h.unsigned) {
-    if (!KIND.test(u.kind)) return `a handler's kind isn't a request's: ${JSON.stringify(u.kind).slice(0, 40)}`;
-    if (u.kind === SIGNED || u.kind === NONCE) return `${u.kind} requests are the dispatcher's own`;
-    if (kinds.has(u.kind)) return `two handlers take ${u.kind} requests`;
+    if (!KIND.test(u.kind)) return guard.handlerKindBad(JSON.stringify(u.kind).slice(0, 40));
+    if (u.kind === SIGNED || u.kind === NONCE) return guard.handlerKindOwn(u.kind);
+    if (kinds.has(u.kind)) return guard.handlerKindTwice(u.kind);
     kinds.add(u.kind);
   }
   return undefined;
@@ -83,28 +84,28 @@ export function handlersFrom(files: readonly HandlerFile[]): Handlers {
   const unsigned: UnsignedHandler[] = [];
   for (const { file, handlers: h } of files) {
     const ok = isObj(h) && (h.signed !== undefined || h.unsigned !== undefined) && (h.signed === undefined || Array.isArray(h.signed)) && (h.unsigned === undefined || Array.isArray(h.unsigned));
-    if (!ok) throw new Error(`src/handlers/${file} exports no handlers`);
+    if (!ok) throw new Error(guard.handlerFileEmpty(file));
     signed.push(...((h.signed ?? []) as SignedHandler[]));
     unsigned.push(...((h.unsigned ?? []) as UnsignedHandler[]));
   }
   const out = { signed, unsigned };
   const why = handlersProblem(out);
-  if (why) throw new Error(`The request handlers: ${why}`);
+  if (why) throw new Error(guard.handlersProblem(why));
   return out;
 }
 let cached: Handlers | undefined;
 export const requestHandlers = (): Handlers => (cached ??= handlersFrom(handlerFiles));
 
 function signedBody(b: Record<string, unknown>): string | undefined {
-  if (Object.keys(b).join(",") !== "word,action,args") return "a signed request's fields aren't word, action and args";
-  if (!isSignedWord(b.word)) return "the signed word isn't one taskbox reads";
-  if (typeof b.action !== "string" || !ACTION.test(b.action)) return "the request's action isn't one taskbox reads";
-  if (!isObj(b.args) || canonical(b.args) === undefined) return "the request's args aren't JSON taskbox reads";
+  if (Object.keys(b).join(",") !== "word,action,args") return guard.signedFieldsBad;
+  if (!isSignedWord(b.word)) return guard.signedWordBad;
+  if (typeof b.action !== "string" || !ACTION.test(b.action)) return guard.signedActionBad;
+  if (!isObj(b.args) || canonical(b.args) === undefined) return guard.signedArgsBad;
   return undefined;
 }
 function nonceBody(b: Record<string, unknown>): string | undefined {
-  if (Object.keys(b).join(",") !== "subject") return "a nonce request's one field is subject";
-  return typeof b.subject === "string" && SUBJECT.test(b.subject) ? undefined : "that isn't a subject taskbox has nonces for";
+  if (Object.keys(b).join(",") !== "subject") return guard.nonceFieldBad;
+  return typeof b.subject === "string" && SUBJECT.test(b.subject) ? undefined : guard.nonceSubjectBad;
 }
 
 // Kinds nobody takes still rank, so their askers hear so.
@@ -126,7 +127,7 @@ type Refuse = (code: ErrorCode, said: string, by: Verified, data?: Record<string
 
 export class Late extends Error {
   constructor(readonly what: string) {
-    super(`the box's handler for ${what} took over ${HANDLER_MS / 1000} s`);
+    super(guard.handlerTookLong(what, HANDLER_MS / 1000));
   }
 }
 
@@ -138,7 +139,7 @@ export async function takeRequest(d: DispatchDeps, name: string, f: SpoolFile | 
   const kind = m[2]!;
   const root = d.ctx.rootUid;
   if (readOutcome(d.outcomes, id, root).kind !== "missing") {
-    d.ctx.log(`the agent spool's ${id} was answered before, so it wasn't applied again`);
+    d.ctx.log(guard.requestAnsweredBefore(id));
     return undefined;
   }
   const now = d.ctx.sys.now();
@@ -147,11 +148,11 @@ export async function takeRequest(d: DispatchDeps, name: string, f: SpoolFile | 
   try {
     done = await dispatch(d, c, id, kind, f);
   } catch (e) {
-    if (e instanceof Late) done = no("timeout", `${e.message[0]!.toUpperCase()}${e.message.slice(1)}, and may still finish. taskbox logs at the box says what it did.`);
+    if (e instanceof Late) done = no("timeout", guard.requestMayFinish(e.message[0]!.toUpperCase(), e.message.slice(1)));
     else {
       // The whole message stays at root: a handler's error may quote a file the asker mustn't read.
-      d.ctx.log(`the agent spool's ${kind} request ${id} failed: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 300)}`);
-      done = no("failed", `The ${kind} request failed on the box. taskbox logs at the box says why (${id}).`);
+      d.ctx.log(guard.requestFailedLog(kind, id, String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 300)));
+      done = no("failed", guard.requestFailed(kind, id));
     }
   }
   const mono = await d.mono?.().catch(() => undefined);
@@ -160,7 +161,7 @@ export async function takeRequest(d: DispatchDeps, name: string, f: SpoolFile | 
   try {
     recordOutcome(d.outcomes, o, { owner: root, ...(d.ctx.chown ? { chown: d.ctx.chown } : {}) });
   } catch (e) {
-    d.ctx.log(`the outcome of the agent spool's ${id} (${o.ok ? "applied" : (o.code ?? "refused")}) couldn't be written: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+    d.ctx.log(guard.outcomeNotWritten(id, o.ok ? "applied" : (o.code ?? "refused"), String((e as Error)?.message ?? e).slice(0, 120)));
   }
   return o;
 }
@@ -171,31 +172,31 @@ async function dispatch(d: DispatchDeps, c: HandlerCtx, id: string, kind: string
     return no(code, said);
   };
   const agent = AGENT();
-  if (!f) return refused("failed", "The request couldn't be read: it was gone, or not a plain file.", agent);
+  if (!f) return refused("failed", guard.requestUnreadable, agent);
   const own = d.handlers.unsigned.find((u) => u.kind === kind);
   const check = kind === SIGNED ? signedBody : kind === NONCE ? nonceBody : own ? (b: Record<string, unknown>) => own.check(b) : () => undefined;
   const rr = readRequest(`${id}.${kind}.json`, f, { owner: d.agent, now: c.now, kinds: { [kind]: check } });
-  if (!rr.ok) return refused(rr.expired ? "expired" : "usage", `The request was refused: ${rr.why}.`, agent);
+  if (!rr.ok) return refused(rr.expired ? "expired" : "usage", guard.requestRefused(rr.why), agent);
   const body = rr.request.body;
   if (kind === SIGNED) return signed(d, c, id, body as { word: string; action: string; args: Args }, refused);
   if (kind === NONCE) return nonce(d, c, body.subject as string, refused);
-  if (!own) return refused("not-found", `Nothing on this box takes a ${kind} request.`, agent);
+  if (!own) return refused("not-found", guard.requestNoHandler(kind), agent);
   return timed(c, kind, own.apply(c, { id, body, by: agent }));
 }
 
 async function signed(d: DispatchDeps, c: HandlerCtx, id: string, b: { word: string; action: string; args: Args }, refused: Refuse): Promise<Answer> {
   const agent = AGENT();
   const h = d.handlers.signed.find((x) => x.action === b.action);
-  if (!h) return refused("not-found", `Nothing on this box takes a signed ${b.action}.`, agent, { action: b.action });
+  if (!h) return refused("not-found", guard.requestNoSignedHandler(b.action), agent, { action: b.action });
   const args = canonical(b.args) as Args;
   const bad = h.check?.(args);
-  if (bad) return refused("usage", `The signed ${b.action} was refused: ${bad}.`, agent, { action: b.action });
+  if (bad) return refused("usage", guard.requestSignedRefused(b.action, bad), agent, { action: b.action });
   const subject = h.subject(args);
-  if (subject === undefined || !SUBJECT.test(subject)) return refused("usage", `The signed ${b.action} names nothing it acts on.`, agent, { action: b.action });
+  if (subject === undefined || !SUBJECT.test(subject)) return refused("usage", guard.requestSignedNamesNothing(b.action), agent, { action: b.action });
   const installId = d.installId();
-  if (!installId) return refused("failed", "The box's install ID can't be read, so no signed request applies.", agent, { action: b.action });
+  if (!installId) return refused("failed", guard.requestNoInstallId, agent, { action: b.action });
   const a = readApprovers(c.state.approvers, c.rootUid);
-  if (a.kind === "bad") c.log(`approvers.json can't be read (${a.why}), so no signature checks against it`);
+  if (a.kind === "bad") c.log(guard.requestApproversUnreadable(a.why));
   const keys = a.kind === "ok" ? pinnedKeys(a.value) : [];
   const r = await consumeSigned(d.verify, { word: b.word, keys, installId, now: c.now, want: { action: b.action, args, subject }, nonces: c.state.nonces, rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) });
   if (!r.ok) return refused(r.code, r.why, r.signer ?? agent, { action: b.action, subject });
@@ -205,14 +206,14 @@ async function signed(d: DispatchDeps, c: HandlerCtx, id: string, b: { word: str
 
 async function nonce(d: DispatchDeps, c: HandlerCtx, subject: string, refused: Refuse): Promise<Answer> {
   const exists = (s: string) => d.handlers.signed.some((h) => h.exists?.(s) === true);
-  if (!always(subject) && !exists(subject)) return refused("not-found", `${subject} isn't one this box has, so it has no nonce.`, AGENT());
+  if (!always(subject) && !exists(subject)) return refused("not-found", guard.nonceNotThisBox(subject), AGENT());
   try {
     await nonceFor(c.state.nonces, subject, { rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}), now: c.now, exists });
   } catch (e) {
-    c.log(`the nonce for ${subject} couldn't be made: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
-    return no("failed", `The nonce for ${subject} couldn't be made on the box. taskbox logs at the box says why.`);
+    c.log(guard.nonceNotMadeLog(subject, String((e as Error)?.message ?? e).slice(0, 120)));
+    return no("failed", guard.nonceNotMade(subject));
   }
-  return { ok: true, said: `The nonce for ${subject} is ready.` };
+  return { ok: true, said: guard.nonceReady(subject) };
 }
 
 async function timed(c: HandlerCtx, what: string, p: Promise<Answer>): Promise<Answer> {
@@ -223,14 +224,14 @@ async function timed(c: HandlerCtx, what: string, p: Promise<Answer>): Promise<A
   });
   const a = await Promise.race([p, late]).finally(() => cancel());
   if (a === "late") {
-    c.log(`the box's handler for ${what} took over ${HANDLER_MS / 1000} s, and was left running`);
+    c.log(guard.handlerLeftRunning(what, HANDLER_MS / 1000));
     throw new Late(what);
   }
   return answered(a);
 }
 
 function answered(a: Answer): Answer {
-  const said = String(a?.said ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, 240) || (a?.ok ? "Done." : "Refused.");
+  const said = String(a?.said ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, 240) || (a?.ok ? guard.answerDone : guard.answerRefused);
   const op = typeof a?.op === "string" && /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(a.op) ? a.op : undefined;
   if (a?.ok === true) return { ok: true, said, ...(op ? { op } : {}) };
   const code: ErrorCode = (ERROR_CODES as readonly unknown[]).includes((a as { code?: unknown })?.code) ? (a as { code: ErrorCode }).code : "failed";

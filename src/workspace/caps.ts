@@ -12,6 +12,7 @@ import { find, move, OPEN, put, SIZE_WORD, type Size, type Step, type Workspace,
 import { readStateFile } from "./read.ts";
 import { change } from "./write.ts";
 import { type Footprint, rusageFootprint } from "../measure.ts";
+import { workspaces } from "../copy/index.ts";
 
 export const OVER_MS = 60_000;
 export const SAVE_AT = 1.25;
@@ -32,15 +33,15 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
 
 export function capStep(m: CapMemory, o: { size: Size; capMB: number; usedMB: number; highest: boolean; saving: boolean; now: number }): { mem: CapMemory; act: CapDo } {
   if (o.size === "whole" || o.capMB <= 0) return { mem: {}, act: { do: "none" } };
-  const words = `memory ${gb(o.usedMB)} GB of ${SIZE_WORD[o.size]}'s ${gb(o.capMB)}`;
+  const words = workspaces.capWords(gb(o.usedMB), SIZE_WORD[o.size], gb(o.capMB));
   if (o.usedMB >= o.capMB * STOP_AT) return { mem: {}, act: { do: "stop", text: words } };
-  if (o.highest && o.usedMB > o.capMB) return { mem: {}, act: { do: "stop", text: `${words}, with macOS at its highest memory pressure` } };
+  if (o.highest && o.usedMB > o.capMB) return { mem: {}, act: { do: "stop", text: workspaces.capHighestPressure(words) } };
   if (o.usedMB <= o.capMB) return { mem: {}, act: { do: "none" } };
   const mem: CapMemory = { ...m, overSince: m.overSince ?? o.now };
   if (o.usedMB >= o.capMB * SAVE_AT) mem.saveSince = m.saveSince ?? o.now;
   else delete mem.saveSince;
-  if (mem.saveSince !== undefined && o.now - mem.saveSince >= OVER_MS && !o.saving) return { mem, act: { do: "save", text: `${words} for a minute` } };
-  if (o.now - mem.overSince! >= OVER_MS && !m.warned) return { mem: { ...mem, warned: true }, act: { do: "warn", text: `${words} for a minute` } };
+  if (mem.saveSince !== undefined && o.now - mem.saveSince >= OVER_MS && !o.saving) return { mem, act: { do: "save", text: workspaces.capForMinute(words) } };
+  if (o.now - mem.overSince! >= OVER_MS && !m.warned) return { mem: { ...mem, warned: true }, act: { do: "warn", text: workspaces.capForMinute(words) } };
   return { mem, act: { do: "none" } };
 }
 
@@ -152,7 +153,7 @@ export async function capsTick(d: CapsDeps, run: CapsRun): Promise<string[]> {
       continue;
     }
     if (act.do === "save") await apply((st) => askSave(st, w.name, act.text, now));
-    if (act.do === "warn") tell([{ name: w.name, type: "memory", text: `${w.name}: ${act.text}` }]);
+    if (act.do === "warn") tell([{ name: w.name, type: "memory", text: workspaces.capActText(w.name, act.text) }]);
     if (now - (run.usageAt.get(w.name) ?? 0) >= USAGE_EVERY_MS || act.do !== "none") {
       run.usageAt.set(w.name, now);
       await apply((st) => usageOf(st, w.name, { ...u, at: now }));
@@ -165,7 +166,7 @@ export async function capsTick(d: CapsDeps, run: CapsRun): Promise<string[]> {
 export function askSave(s: WsState, name: string, text: string, now: number): { state: WsState; steps: Step[] } {
   const w = find(s, name);
   if (!w || w.state !== "ready") return { state: s, steps: [] };
-  return { state: put(s, move(w, "saving", now, { saveAskedAt: now, pausedBy: "memory", to: null })), steps: [{ name, type: "saving", text: `${name} asked to save: ${text}` }] };
+  return { state: put(s, move(w, "saving", now, { saveAskedAt: now, pausedBy: "memory", to: null })), steps: [{ name, type: "saving", text: workspaces.capAskedToSave(name, text) }] };
 }
 
 export function usageOf(s: WsState, name: string, u: { memoryMB: number; cpu: number; at: number }): { state: WsState; steps: Step[] } {
@@ -183,7 +184,7 @@ export const capsPass: PlacedMaker = {
     const events = eventLog("guard", { dir: rootStateOf(c.p).events, owner: c.rootUid ?? 0 }, c.sys);
     const job = async () => {
       if (c.cfg.accounts.workspaces === undefined) return;
-      for (const l of await capsTick({ sys: c.sys, cfg: c.cfg, p: c.p, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}), events }, run)) c.log.write(`workspace caps: ${l}`);
+      for (const l of await capsTick({ sys: c.sys, cfg: c.cfg, p: c.p, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}), events }, run)) c.log.write(workspaces.capsLine(l));
     };
     return { name: "workspace-caps", at: "tick", next: () => job };
   },

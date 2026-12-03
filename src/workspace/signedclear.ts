@@ -4,19 +4,20 @@ import { readPoolRecord } from "../pin.ts";
 import type { PoolAccount } from "./box.ts";
 import { deleteMoved, type HandoverDeps, moveAside } from "./handover.ts";
 import { AGENT, KEEPS, own, type Step, type WsState } from "./model.ts";
+import { workspaces } from "../copy/index.ts";
 
 export const CLEARING_MAX = 8;
 
 export function askClear(s: WsState, agent: string): { ok: true; state: WsState; said: string; steps: Step[] } | { ok: false; why: string } {
-  if (!AGENT.test(agent)) return { ok: false, why: "clear takes an agent's name, such as nova." };
+  if (!AGENT.test(agent)) return { ok: false, why: workspaces.signedClearTakes };
   const users = Object.entries(s.accounts).filter(([, a]) => a.agent === agent).map(([u]) => u);
-  if (!users.length) return { ok: false, why: `${agent} has no workspace account on this box. Nothing to clear.` };
+  if (!users.length) return { ok: false, why: workspaces.signedClearNoAccount(agent) };
   const busy = s.workspaces.find((w) => w.agent === agent && w.user && KEEPS.includes(w.state));
-  if (busy) return { ok: false, why: `${busy.name} is ${busy.state} in ${busy.user}. End it first: its files are in use.` };
+  if (busy) return { ok: false, why: workspaces.signedClearBusy(busy.name, busy.state, busy.user) };
   const list = s.clearing ?? [];
-  if (list.includes(agent)) return { ok: true, state: s, said: `${agent}'s files are being cleared already.`, steps: [] };
-  if (list.length >= CLEARING_MAX) return { ok: false, why: "Too many clears wait already. Try again in a minute." };
-  return { ok: true, state: { ...s, clearing: [...list, agent] }, said: `${agent}'s files in ${users.join(", ")} are cleared on the guard's next pass.`, steps: [{ name: agent, type: "clear-asked", text: `${agent}'s files in ${users.join(", ")} to be cleared, by an approver` }] };
+  if (list.includes(agent)) return { ok: true, state: s, said: workspaces.signedClearAlready(agent), steps: [] };
+  if (list.length >= CLEARING_MAX) return { ok: false, why: workspaces.signedClearTooMany };
+  return { ok: true, state: { ...s, clearing: [...list, agent] }, said: workspaces.signedClearNext(agent, users.join(", ")), steps: [{ name: agent, type: "clear-asked", text: workspaces.signedClearEvent(agent, users.join(", ")) }] };
 }
 
 export async function clearAsked(o: { h: HandoverDeps; poolRecord: string; pool: readonly PoolAccount[]; emptyNow: Map<string, boolean>; state: WsState; apply: (fn: (s: WsState) => { state: WsState; steps: Step[] }) => Promise<unknown>; problems: string[] }): Promise<void> {
@@ -27,7 +28,7 @@ export async function clearAsked(o: { h: HandoverDeps; poolRecord: string; pool:
     const users = Object.entries(o.state.accounts).filter(([, a]) => a.agent === agent).map(([u]) => u);
     const busy = o.state.workspaces.some((w) => w.agent === agent && w.user && KEEPS.includes(w.state));
     if (busy) {
-      await o.apply((s) => ({ state: { ...s, clearing: (s.clearing ?? []).filter((x) => x !== agent) }, steps: [{ name: agent, type: "clear-dropped", text: `${agent}'s clear was dropped: it has a workspace again, so its files are in use` }] }));
+      await o.apply((s) => ({ state: { ...s, clearing: (s.clearing ?? []).filter((x) => x !== agent) }, steps: [{ name: agent, type: "clear-dropped", text: workspaces.signedClearDropped(agent) }] }));
       continue;
     }
     const done: string[] = [];
@@ -41,19 +42,19 @@ export async function clearAsked(o: { h: HandoverDeps; poolRecord: string; pool:
       }
       const why = moveAside(o.h, { user, uid: a.uid, gid });
       if (why) {
-        o.problems.push(`${agent}'s files in ${user} weren't cleared: ${why}`);
+        o.problems.push(workspaces.signedClearNotCleared(agent, user, why));
         wait = true;
         continue;
       }
       const left = await deleteMoved(o.h, user);
-      if (left.length) o.problems.push(`some of ${agent}'s old files in ${user} are left for the next pass: ${left.length} folders`);
+      if (left.length) o.problems.push(workspaces.signedClearLeft(agent, user, left.length));
       done.push(user);
     }
     await o.apply((s) => {
       const accounts = { ...s.accounts };
       for (const u of done) if (own(accounts, u)?.agent === agent) delete accounts[u];
       const still = wait && done.length < users.length;
-      const steps: Step[] = done.length ? [{ name: agent, type: "cleared", text: `${agent}'s files in ${done.join(", ")} cleared; ${done.length === 1 ? "the account is" : "the accounts are"} free` }] : [];
+      const steps: Step[] = done.length ? [{ name: agent, type: "cleared", text: workspaces.signedClearDone(agent, done.join(", "), done.length === 1 ? workspaces.theAccountIs : workspaces.theAccountsAre) }] : [];
       return { state: { ...s, accounts, clearing: still ? (s.clearing ?? []) : (s.clearing ?? []).filter((x) => x !== agent) }, steps };
     });
   }

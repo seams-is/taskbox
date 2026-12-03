@@ -9,6 +9,7 @@ import { readUpTo } from "./rootfile.ts";
 import { isBootId } from "./boot.ts";
 import { isId, type Rand, realRand, idOf } from "./ids.ts";
 import { isObj, plain, readOwnedJson, readOwnedText, type Read, safeParse, time, writeOwnedText, type WriteRules } from "./rootfile.ts";
+import { guard } from "../copy/index.ts";
 
 export const REQUEST_MAX = 4096;
 export const REQUEST_FOR_MS = 2 * 60_000;
@@ -25,22 +26,22 @@ export interface SpoolFile {
 }
 
 // Its parent must be root's alone, so the asker can't swap the spool itself.
-export function spoolProblem(spool: string, owner: number, rootUid = 0, whose = "the agent account"): string | undefined {
+export function spoolProblem(spool: string, owner: number, rootUid = 0, whose: string = guard.spoolWhoseAgent): string | undefined {
   try {
     const up = lstatSync(dirname(spool));
-    if (!up.isDirectory() || up.uid !== rootUid || (up.mode & 0o022) !== 0) return `${dirname(spool)} isn't root's alone`;
+    if (!up.isDirectory() || up.uid !== rootUid || (up.mode & 0o022) !== 0) return guard.spoolParentNotRoots(dirname(spool));
   } catch {
-    return `${dirname(spool)} is missing`;
+    return guard.spoolParentMissing(dirname(spool));
   }
   let st;
   try {
     st = lstatSync(spool);
   } catch {
-    return "the spool is missing";
+    return guard.spoolMissing;
   }
-  if (!st.isDirectory()) return "the spool isn't a folder";
-  if (st.uid !== owner) return `the spool isn't ${whose}'s`;
-  if ((st.mode & 0o7777) !== 0o700) return "the spool isn't mode 700";
+  if (!st.isDirectory()) return guard.spoolNotFolder;
+  if (st.uid !== owner) return guard.spoolNotWhose(whose);
+  if ((st.mode & 0o7777) !== 0o700) return guard.spoolNotMode700;
   return undefined;
 }
 
@@ -136,7 +137,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
   const forMs = r.forMs ?? REQUEST_FOR_MS;
   const why = spoolProblem(spool, r.owner, r.rootUid ?? 0, r.whose);
   if (why) {
-    report.problems.push(`${why}, so the spool is closed`);
+    report.problems.push(guard.spoolClosed(why));
     report.closed = why;
     return;
   }
@@ -146,16 +147,16 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
   for (const e of all.filter((x) => !x.plain)) {
     try {
       unlinkSync(join(spool, e.name));
-      report.did.push(`removed the spool's ${e.name}, which isn't a plain file`);
+      report.did.push(guard.spoolRemovedNotPlain(e.name));
     } catch {
       stuck++;
     }
   }
-  if (stuck) report.problems.push(`the spool holds ${stuck} name${stuck === 1 ? " that isn't a plain file" : "s that aren't plain files"} and can't be removed, such as a folder`);
+  if (stuck) report.problems.push(guard.spoolStuckNames(stuck, stuck === 1 ? guard.spoolStuckOne : guard.spoolStuckMany));
   // A name whose unlink failed (an immutable file) never takes a slot or counts toward the cap.
   const here = new Set(all.map((x) => x.name));
   for (const n of [...mem.stuck]) if (!here.has(n)) mem.stuck.delete(n);
-  if (mem.stuck.size) report.problems.push(`the spool holds ${mem.stuck.size} file${mem.stuck.size === 1 ? "" : "s"} that can't be removed, passed over`);
+  if (mem.stuck.size) report.problems.push(guard.spoolStuckFiles(mem.stuck.size, mem.stuck.size === 1 ? "" : "s"));
   let entries = all.filter((x) => x.plain && !mem.stuck.has(x.name));
   const kindOf = r.kindOf ?? ((n: string) => REQUEST_NAME.exec(n)?.[2]);
   const drops: Drops = {};
@@ -172,7 +173,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
       mem.stuck.add(e.name);
     }
   }
-  if (old.length) report.did.push(`removed ${old.length} of the spool's files that aren't requests it reads, over ${Math.round(forMs / 60_000)} minutes old`);
+  if (old.length) report.did.push(guard.spoolRemovedOld(old.length, Math.round(forMs / 60_000)));
   entries = entries.filter((x) => !old.includes(x));
   const kept = (mem.kept ??= new Set());
   for (const n of [...kept]) if (!here.has(n)) kept.delete(n);
@@ -229,13 +230,13 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
       }
     }
     entries = entries.slice(cut.length);
-    report.did.push(`dropped the ${cut.length} oldest of the spool's files, past ${max}`);
+    report.did.push(guard.spoolDroppedOldest(cut.length, max));
   }
   entries = [...apart, ...entries];
   const until = clock.now() + (r.budgetMs ?? BUDGET_MS);
   for (const name of r.order(entries.filter((e) => r.isRequest(e.name)), perPass)) {
     if (clock.now() >= until) {
-      report.did.push("left the rest of the spool for the next pass");
+      report.did.push(guard.spoolLeftRest);
       break;
     }
     const path = join(spool, name);
@@ -245,7 +246,7 @@ export async function drainSpool(r: SpoolRules, mem: SpoolMemory, clock: Pick<Cl
       unlinkSync(path);
     } catch {
       mem.stuck.add(name);
-      report.problems.push(`the spool's ${name} couldn't be removed, so it wasn't applied`);
+      report.problems.push(guard.spoolNameNotRemoved(name));
       continue;
     }
     await take(name, f);
@@ -282,7 +283,7 @@ export function sweepOutcomes(dir: string, max: number): string[] {
 
 export function dropsLine(d: Drops): string {
   return Object.entries(d)
-    .map(([k, v]) => `${k}: ${[v.flood && `${v.flood} past the spool's cap`, v.cap && `${v.cap} past its kind's cap`, v.screened && `${v.screened} that couldn't be taken`, v.expired && `${v.expired} expired`].filter(Boolean).join(", ")}`)
+    .map(([k, v]) => `${k}: ${[v.flood && guard.spoolDropFlood(v.flood), v.cap && guard.spoolDropCap(v.cap), v.screened && guard.spoolDropScreened(v.screened), v.expired && guard.spoolDropExpired(v.expired)].filter(Boolean).join(", ")}`)
     .join("; ");
 }
 
@@ -318,29 +319,29 @@ const refuse = (why: string): RequestRead => ({ ok: false, why });
 
 export function readRequest(file: string, f: SpoolFile, o: { owner: number; now: number; kinds: Record<string, (body: Record<string, unknown>) => string | undefined>; forMs?: number }): RequestRead {
   const n = parseRequestName(file, Object.keys(o.kinds));
-  if (!n) return refuse("the file isn't named as a request");
-  if (!f.isFile || f.nlink !== 1) return refuse("the request isn't a plain file");
-  if (f.uid !== o.owner) return refuse("the request isn't the spool's user's");
-  if (f.bytes.length > REQUEST_MAX) return refuse("the request is over 4 KB");
+  if (!n) return refuse(guard.requestFileNameBad);
+  if (!f.isFile || f.nlink !== 1) return refuse(guard.requestNotPlain);
+  if (f.uid !== o.owner) return refuse(guard.requestNotUsers);
+  if (f.bytes.length > REQUEST_MAX) return refuse(guard.requestOver4K);
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(f.bytes);
   } catch {
-    return refuse("the request isn't UTF-8");
+    return refuse(guard.requestNotUtf8);
   }
   let v: unknown;
   try {
     v = safeParse(text);
   } catch {
-    return refuse("the request doesn't parse");
+    return refuse(guard.requestNotParsed);
   }
-  if (!isObj(v) || Object.keys(v).join(",") !== "v,id,at,kind,body") return refuse("the request's fields aren't v, id, at, kind and body");
-  if (v.v !== 1) return refuse("the request's version isn't one taskbox reads");
-  if (v.id !== n.id) return refuse("the request's id isn't its file's");
-  if (v.kind !== n.kind) return refuse("the request's kind isn't its file's");
-  if (!time(v.at)) return refuse("the request's time isn't one taskbox reads");
-  if (Math.abs(o.now - (v.at as number)) > (o.forMs ?? REQUEST_FOR_MS)) return { ok: false, why: "the request is more than 2 minutes old, or from the future", expired: true };
-  if (!isObj(v.body)) return refuse("the request's body isn't an object");
+  if (!isObj(v) || Object.keys(v).join(",") !== "v,id,at,kind,body") return refuse(guard.requestFieldsBad);
+  if (v.v !== 1) return refuse(guard.requestVersionBad);
+  if (v.id !== n.id) return refuse(guard.requestIdBad);
+  if (v.kind !== n.kind) return refuse(guard.requestKindBad);
+  if (!time(v.at)) return refuse(guard.requestTimeBad);
+  if (Math.abs(o.now - (v.at as number)) > (o.forMs ?? REQUEST_FOR_MS)) return { ok: false, why: guard.requestStale, expired: true };
+  if (!isObj(v.body)) return refuse(guard.requestBodyBad);
   const bad = o.kinds[n.kind]!(v.body);
   if (bad) return refuse(bad);
   return { ok: true, request: v as unknown as Request };
@@ -351,7 +352,7 @@ export function writeSpoolFile(dir: string, kind: string, body: Record<string, u
   const now = clock.now();
   const id = idOf("rq", now, rand);
   const text = `${JSON.stringify({ v: 1, id, at: now, kind, body })}\n`;
-  if (Buffer.byteLength(text) > REQUEST_MAX) throw new Error("the request is over 4 KB");
+  if (Buffer.byteLength(text) > REQUEST_MAX) throw new Error(guard.requestOver4K);
   const file = requestFileName(id, kind);
   const tmp = join(dir, `.${id}.tmp`);
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -378,11 +379,11 @@ export interface Outcome {
 }
 export const OUTCOME_KEEP_MS = 60 * 60_000;
 const outcomeFile = (dir: string, id: string) => {
-  if (!isId("rq", id)) throw new Error("not a request's id");
+  if (!isId("rq", id)) throw new Error(guard.requestIdNot);
   return join(dir, `${id}.json`);
 };
 function outcomeProblem(o: unknown): string | undefined {
-  return isObj(o) && isId("rq", o.id) && time(o.at) && typeof o.ok === "boolean" && plain(o.said, 240) && (o.op === undefined || isId("op", o.op)) && (o.code === undefined || (ERROR_CODES as readonly unknown[]).includes(o.code)) && (o.mono === undefined || Number.isSafeInteger(o.mono)) && (o.boot === undefined || isBootId(o.boot)) ? undefined : "it isn't an outcome taskbox reads";
+  return isObj(o) && isId("rq", o.id) && time(o.at) && typeof o.ok === "boolean" && plain(o.said, 240) && (o.op === undefined || isId("op", o.op)) && (o.code === undefined || (ERROR_CODES as readonly unknown[]).includes(o.code)) && (o.mono === undefined || Number.isSafeInteger(o.mono)) && (o.boot === undefined || isBootId(o.boot)) ? undefined : guard.outcomeNotRead;
 }
 // A request's first outcome stands.
 export function recordOutcome(dir: string, o: Outcome, w: Omit<WriteRules, "mode"> = {}): boolean {
@@ -390,13 +391,13 @@ export function recordOutcome(dir: string, o: Outcome, w: Omit<WriteRules, "mode
   // The outcomes folder above each spool's must be root's alone too, or its spool folder could be swapped.
   try {
     const up = lstatSync(dirname(dir));
-    if (!up.isDirectory() || up.uid !== (w.owner ?? 0) || (up.mode & 0o022) !== 0) throw new Error(`${dirname(dir)} isn't root's alone`);
+    if (!up.isDirectory() || up.uid !== (w.owner ?? 0) || (up.mode & 0o022) !== 0) throw new Error(guard.spoolParentNotRoots(dirname(dir)));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   try {
     const st = lstatSync(dir);
-    if (!st.isDirectory() || st.uid !== (w.owner ?? 0) || (st.mode & 0o7777) !== 0o711) throw new Error(`${dir} isn't root's at 711`);
+    if (!st.isDirectory() || st.uid !== (w.owner ?? 0) || (st.mode & 0o7777) !== 0o711) throw new Error(guard.outcomesNotRoots711(dir));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     mkdirSync(dirname(dir), { recursive: true, mode: 0o755 });
@@ -406,7 +407,7 @@ export function recordOutcome(dir: string, o: Outcome, w: Omit<WriteRules, "mode
   }
   if (readOwnedText(path, { owner: w.owner ?? 0, max: 4096 }).kind !== "missing") return false;
   const out = { ...o, said: o.said.replace(/[^\x20-\x7e]/g, " ").slice(0, 240) };
-  if (outcomeProblem(out)) throw new Error("that outcome isn't one taskbox writes");
+  if (outcomeProblem(out)) throw new Error(guard.outcomeNotOneWritten);
   writeOwnedText(path, `${JSON.stringify(out)}\n`, { ...w, mode: 0o644 });
   return true;
 }
