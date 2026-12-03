@@ -1,16 +1,18 @@
 // The box's update env on a temp root with the real tar: stage, install, swap, prune.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { treeProblem } from "../src/checks.ts";
+import { hashTree, treeProblem } from "../src/checks.ts";
+import { settler } from "../src/guard.ts";
+import { judge, type BeatName } from "../src/update/prove.ts";
 import { rootStateOf } from "../src/core/paths.ts";
 import { tidyRetired } from "../src/retired.ts";
 import { TART_KIT } from "../src/tart.ts";
 import { paths } from "../src/config.ts";
 import { gitTreeSha } from "../src/hop.ts";
 import { prune } from "../src/layout.ts";
-import { statementText } from "../src/release.ts";
+import { type Statement, statementText } from "../src/release.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import type { SignerState } from "../src/release/signers.ts";
 import { changeControl, readControl } from "../src/availability.ts";
@@ -177,6 +179,58 @@ describe("the box's update env", () => {
     }
     expect(Bun.spawnSync(["/bin/ls", "-led", folder]).stdout.toString()).toContain(`user:${b.p.service} allow list,search`);
     expect(statSync(join(folder, "softnet")).mode & 0o7777).toBe(0o4755);
+  });
+
+  // taskbox-1 takes rc.8 through rc.5's updater, which is released and can't change. Its install, as v3.0.0-rc.5's
+  // src/update/box.ts has it: copy the running install's other entries, put the stage in as app/, own it as root, record.
+  async function rc5Install(b: ReturnType<typeof box>, stage: string, s: Statement): Promise<string> {
+    const version = s.version;
+    const cur = join(b.root, "opt", "taskbox-3.0.0-aaaaaa");
+    const dir = mkdtempSync(join(b.root, "opt", `taskbox-${version}-`));
+    for (const name of readdirSync(cur)) {
+      if (["app", "installed.json", "install.json"].includes(name)) continue;
+      cpSync(join(cur, name), join(dir, name), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    }
+    renameSync(stage, join(dir, "app"));
+    expect(realChmod("/bin/chmod", ["-R", "go-w", dir])!.code).toBe(0);
+    expect(realChmod("/bin/chmod", ["755", dir])!.code).toBe(0);
+    writeInstallRecord(dir, { v: 1, version, statement: statementText(s), signature: "s", sha256: s.sha256, settingsCommit: null, at: 1, by: "update", from: "3.0.0", ended: "installing" }, { rootUid: me });
+    writeFileSync(join(dir, "installed.json"), JSON.stringify({ commit: "d".repeat(40), tag: `v${version}`, pr: 3, title: `taskbox ${version}`, mergedAt: "2026-12-01T00:00:00Z", files: hashTree(dir), format: 2 }));
+    return dir;
+  }
+
+  test("rc.5's updater installs rc.8, rc.8's guard starts, and the files check and the proof pass", async () => {
+    const b = box();
+    const r = release(b.root, b.key.line);
+    const st = await b.env.stage(r.d, r.st);
+    if ("why" in st) throw new Error(st.why);
+    const dir = await rc5Install(b, st.dir, r.st);
+    await b.env.swap(dir);
+    const folder = join(dir, "softnet");
+    const files = (JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")) as { files: Record<string, string> }).files;
+    // As the service sees it: root's folder, entered by its ACL entry alone (this user's owner bits taken away).
+    const asService = () => {
+      chmodSync(folder, 0o000);
+      try {
+        return treeProblem(dir, files, me);
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+    };
+    expect(asService()).toBe("changed since install: softnet/softnet, softnet/");
+    // rc.8's first start: the guard's settle, then the keeping pass's retired tidy.
+    const said: string[] = [];
+    await settler(b.sys, b.p, { write: (l: string) => void said.push(l) })();
+    await tidyRetired({ sys: b.sys, paths: b.p, rootUid: me });
+    expect(said).toEqual([`put back Softnet's setuid bit and closed its folder to all but root and ${b.p.service}: the update that laid out this install had dropped them`]);
+    expect(statSync(join(folder, "softnet")).mode & 0o7777).toBe(0o4755);
+    expect(asService()).toBeUndefined();
+    // The proof: the row that passed before passes now. Until the guard has settled, it waits rather than fails.
+    const at = { swappedAt: 0, need: ["guard", "keeper", "loop"] as BeatName[], before: { "Installed files match": "OK" }, proveMs: 0, testJob: false };
+    const beats = { guard: true, keeper: true, loop: true };
+    expect(judge({ ...at, now: 60_000, s: { beats, rows: { "Installed files match": "FAIL" }, selftest: "none" } })).toMatchObject({ kind: "wait" });
+    expect(judge({ ...at, now: 60_000, s: { beats: { guard: true, loop: true }, selftest: "none" } })).toMatchObject({ kind: "wait" });
+    expect(judge({ ...at, now: 120_000, s: { beats, rows: { "Installed files match": asService() ? "FAIL" : "OK" }, selftest: "none" } })).toMatchObject({ kind: "pass" });
   });
 
   // taskbox-1 was left drained after its rc.7 update rolled back: the child that proved and went back was started

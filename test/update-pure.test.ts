@@ -73,10 +73,14 @@ describe("what proves a release", () => {
   test("the beats within 5 minutes, then check's rows that passed before, then the selftest", () => {
     expect(judge(base)).toMatchObject({ kind: "pass", text: "the jobs repo has no test job, so it passed on the selftest" });
     expect(judge({ ...base, s: { ...base.s, beats: { guard: true, loop: true } } })).toMatchObject({ kind: "wait" });
-    expect(judge({ ...base, now: 5 * 60_000, s: { ...base.s, beats: { guard: true, loop: true } } })).toMatchObject({ kind: "fail", why: "the GitHub key keeper didn't beat within 5 minutes of the swap" });
-    expect(judge({ ...base, s: { ...base.s, rows: { Guard: "FAIL" } } })).toMatchObject({ kind: "fail", why: "check's Guard row passed before the update and doesn't now: check gave no detail" });
+    expect(judge({ ...base, now: 5 * 60_000, s: { ...base.s, beats: { guard: true, keeper: true } } })).toMatchObject({ kind: "fail", why: "the loop didn't beat within 5 minutes of the swap" });
+    // The new guard repairs a key keeper that isn't running at its start, and a row the old release broke: they get 15 minutes.
+    expect(judge({ ...base, now: 5 * 60_000, s: { ...base.s, beats: { guard: true, loop: true } } })).toMatchObject({ kind: "wait" });
+    expect(judge({ ...base, now: 15 * 60_000, s: { ...base.s, beats: { guard: true, loop: true } } })).toMatchObject({ kind: "fail", why: "the GitHub key keeper didn't beat within 15 minutes of the swap" });
+    expect(judge({ ...base, s: { ...base.s, rows: { Guard: "FAIL" } } })).toMatchObject({ kind: "wait", text: "waiting for check's Guard row, which passed before the update, while the new guard repairs what it can" });
+    expect(judge({ ...base, now: 15 * 60_000, s: { ...base.s, rows: { Guard: "FAIL" } } })).toMatchObject({ kind: "fail", why: "check's Guard row passed before the update and doesn't now: check gave no detail" });
     // The row's detail names what failed, as taskbox-1's rc.7 proof didn't.
-    const files = { ...base, before: { "Installed files match": "OK" }, s: { ...base.s, rows: { "Installed files match": "FAIL" }, details: { "Installed files match": "changed since install: softnet/softnet, softnet/" } } };
+    const files = { ...base, now: 15 * 60_000, before: { "Installed files match": "OK" }, s: { ...base.s, rows: { "Installed files match": "FAIL" }, details: { "Installed files match": "changed since install: softnet/softnet, softnet/" } } };
     expect(judge(files)).toMatchObject({ kind: "fail", why: "check's Installed files match row passed before the update and doesn't now: changed since install: softnet/softnet, softnet/" });
     expect(judge({ ...base, s: { ...base.s, rows: undefined } })).toMatchObject({ kind: "wait", text: "running check" });
     expect(judge({ ...base, s: { ...base.s, selftest: "failed" } })).toMatchObject({ kind: "fail", why: "the selftest failed" });
@@ -94,7 +98,7 @@ describe("what proves a release", () => {
     expect(judge(paused)).toEqual({ kind: "pass", text: "the box is paused, so it passed on the beats and check. The selftest and the test job run once the box resumes", evidence: [], waived: ["the selftest", "the test job"] });
     // It never waits on a job VM while paused, and the beats and check still count.
     expect(judge({ ...paused, s: { ...paused.s, beats: { guard: true, loop: true } } })).toMatchObject({ kind: "wait", text: "waiting for the GitHub key keeper to beat" });
-    expect(judge({ ...paused, s: { ...paused.s, rows: { Guard: "FAIL" } } })).toMatchObject({ kind: "fail" });
+    expect(judge({ ...paused, now: 15 * 60_000, s: { ...paused.s, rows: { Guard: "FAIL" } } })).toMatchObject({ kind: "fail" });
     // A selftest that ran and failed, or a test job that ended badly, still fails it.
     expect(judge({ ...paused, s: { ...paused.s, selftest: "failed" } })).toMatchObject({ kind: "fail", why: "the selftest failed" });
     expect(judge({ ...paused, s: { ...paused.s, testJob: { conclusion: "failure" } } })).toMatchObject({ kind: "fail", why: "the test job ended failure" });
