@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { closest, expand, parse } from "../src/command.ts";
 import { controllerHelpSet } from "../src/controller/main.ts";
-import { emit, examplesOf, footerFilter, front, helpFor, redraws, screenDraw } from "../src/help.ts";
+import { emit, examplesOf, footerFilter, front, helpFor, jsonOnly, redraws, screenDraw } from "../src/help.ts";
 import { OPTION_HELP } from "../src/helptext.ts";
 import { registry } from "../src/registry.ts";
 import { readEnvelopes } from "../src/schema.ts";
@@ -33,8 +33,8 @@ const statusHelp: Want = (r) => {
 const version: Want = (r, where) => expect([r.code, r.out, r.err]).toEqual([0, [VERSION[where]], []]);
 const statusText: Want = (r) => {
   expect([r.code, r.err]).toEqual([0, []]);
-  expect(r.out.some((l) => l.startsWith("Now: "))).toBe(true);
-  expect(r.out).not.toContain("Did: Nothing changed.");
+  expect(r.out.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
+  expect(r.out.some((l) => l.startsWith("  Last job:"))).toBe(true);
 };
 const PROBES: [string[], Want][] = [
   [[], (r, where) => (where === "box" ? statusText(r, where) : expect([r.code, r.err]).toEqual([0, []]))],
@@ -209,20 +209,18 @@ describe("output", () => {
     const r = await atBox(["prune", "--no-input"]);
     expect([r.code, r.out, r.err, r.asked]).toEqual([2, [], ["taskbox prune asks for a typed yes, and there is no terminal here. Add --yes to answer it."], []]);
   });
-  test("-q leaves out the footer; the command's own lines stay", async () => {
-    const plain = await atBox(["status"]);
+  test("-q leaves out the next step; the command's own lines stay", async () => {
     const quiet = await atBox(["status", "-q"]);
-    expect(plain.out.some((l) => /^(Now|Next): /.test(l))).toBe(true);
     expect(quiet.out.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
     expect(quiet.out).toContain("  Last job:  none yet");
     const c = await atController(["status", "-q"]);
     expect([c.code, c.out.some((l) => /^(Now|Did|Next): /.test(l))]).toEqual([0, false]);
   }, CEILING * 2);
-  test("a failure's footer goes to stderr; the command's own line stays on stdout", async () => {
+  test("a failure's next step goes to stderr; the command's own line stays on stdout", async () => {
     const r = await atBox(["job", "show", "j_aaaaaaaa"]);
     expect(r.code).toBe(1);
     expect(r.out).toEqual(["No job j_aaaaaaaa on this box. taskbox job list shows the box's jobs."]);
-    expect(r.err.some((l) => l.startsWith("Now: "))).toBe(true);
+    expect(r.err.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
     const out: string[] = [];
     const err: string[] = [];
     emit(["It broke.", "", "Now: x.", "Did: y.", "Next: z."], 1, (l) => out.push(l), (l) => err.push(l));
@@ -240,16 +238,26 @@ describe("output", () => {
     expect(drawn({ tty: true, term: "dumb" })).toBe("a\n\nb\n");
     expect(drawn({ tty: false, term: "xterm-256color" })).toBe("a\n\nb\n");
   });
-  test("the footer filter drops a read's Did line in text, and the whole footer for -q", () => {
-    const run = (lines: string[], quiet: boolean) => {
+  test("text shows no Now / Did / Next labels: a specific next step is a plain line, a generic one goes", () => {
+    const run = (lines: string[], quiet = false) => {
       const out: string[] = [];
       const f = footerFilter((l) => out.push(l), { quiet });
       for (const l of lines) f(l);
       return out;
     };
-    const lines = ["Body.", "", "Now: Ready.", "Did: Nothing changed.", "Next: Nothing to do."];
-    expect(run(lines, false)).toEqual(["Body.", "", "Now: Ready.", "Next: Nothing to do."]);
-    expect(run(lines, true)).toEqual(["Body."]);
+    const record = (next: string, did = "Nothing changed.") => ["", "Now: Ready.", `Did: ${did}`, `Next: ${next}`];
+    expect(run(["Body.", ...record("Nothing to do.")])).toEqual(["Body."]);
+    expect(run(["Body.", ...record("Type taskbox check.")])).toEqual(["Body."]);
+    expect(run(["Body.", ...record("Type taskbox resume.")])).toEqual(["Body.", "", "Type taskbox resume."]);
+    expect(run(["Body.", ...record("Nothing to do: the box updates itself within a day.")])).toEqual(["Body.", "", "The box updates itself within a day."]);
+    expect(run(["Body.", ...record("Type taskbox resume.")], true)).toEqual(["Body."]);
+    // Did shows only when the command printed nothing of its own, and never a Nothing line.
+    expect(run(record("Nothing to do.", "Paused the box."))).toEqual(["Paused the box."]);
+    expect(run(record("Nothing to do."))).toEqual([]);
+    expect(run(["Body.", ...record("Nothing to do.", "Paused the box.")])).toEqual(["Body."]);
+    // The state's own next after another command is for --json only.
+    expect(run(["Body.", ...record(jsonOnly("It carries on by itself."))])).toEqual(["Body."]);
+    // The watch screen's own first line stays.
     expect(run(["Now: Ready. Next: wait.", "", "Body."], true)).toEqual(["Now: Ready. Next: wait.", "", "Body."]);
   });
   test("-w --json: stdout carries envelopes only; Stopped watching goes to stderr", async () => {

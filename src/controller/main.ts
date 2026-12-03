@@ -4,7 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { type CommandSpec, closest, didYouMean, EXIT, expand, type GlobalFlag, parse } from "../command.ts";
-import { answerFront, emit, footerFilter, front, type HelpSet, hintOf, redraws, screenDraw, withStatus } from "../help.ts";
+import { answerFront, emit, front, type HelpSet, hintOf, redraws, screenDraw, textSinks, withStatus } from "../help.ts";
 import { realClock } from "../clock.ts";
 import { envelope } from "../envelope.ts";
 import { registry } from "../registry.ts";
@@ -25,12 +25,12 @@ import { connectScreen, screenAct } from "./screenshare.ts";
 import { selfTrials } from "./trials.ts";
 import { configOrStop, connectBox, type Deps, isStop, tailnetOrStop } from "./reach.ts";
 import { ENV, realRun } from "./run.ts";
-import { footer, header, type Screen } from "./screens.ts";
+import { footer, header, isHeader, type Screen } from "./screens.ts";
 import { readSaved } from "./saved.ts";
 import { rollback, update, type UpdateDeps, updateNote } from "./update.ts";
 import { HOME_VAR as SIGN_HOME_VAR, SIGN_ROOT } from "../release/signroot.ts";
 import { SOURCE_TREE } from "../self.ts";
-import { controller } from "../copy/index.ts";
+import { common, controller } from "../copy/index.ts";
 
 // ssh-keygen for verifyRelease: full path, fixed environment, the statement as its whole input.
 export const keygen = {
@@ -170,8 +170,8 @@ export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio
     ...(io.rounds !== undefined ? { rounds: io.rounds } : {}),
   };
   const code = await flow(jio);
-  const last = lines.findLast((l) => l.trim() !== "" && !l.startsWith("Next: ")) ?? "";
-  io.out(asciiJson(envelope({ command, box: null, at: d.now(), exit: code, lines, result: { box: fromBox }, error: code ? { code: code === EXIT.usage ? "usage" : code === EXIT.denied ? "denied" : "failed", message: last.slice(0, 120) || controller.envelopeItStopped, fix: lines.find((l) => l.startsWith("Next: "))?.slice(6) ?? null, who: null } : null })));
+  const last = lines.findLast((l) => l.trim() !== "" && !l.startsWith(common.nextLabel)) ?? "";
+  io.out(asciiJson(envelope({ command, box: null, at: d.now(), exit: code, lines, result: { box: fromBox }, error: code ? { code: code === EXIT.usage ? "usage" : code === EXIT.denied ? "denied" : "failed", message: last.slice(0, 120) || controller.envelopeItStopped, fix: lines.find((l) => l.startsWith(common.nextLabel))?.slice(common.nextLabel.length) ?? null, who: null } : null })));
   return code;
 }
 
@@ -186,7 +186,8 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
   const flagWords = cutAt < 0 ? argv : argv.slice(0, cutAt);
   const jsonAsked = flagWords.includes("--json");
   if (flagWords.includes("--no-input")) d = { ...d, ask: async () => "", tty: false };
-  const io: Io = jsonAsked ? outer : { ...outer, out: footerFilter(outer.out, { quiet: flagWords.includes("-q") || flagWords.includes("--quiet") }) };
+  const sinks = textSinks(outer.out, outer.err ?? outer.out, { quiet: flagWords.includes("-q") || flagWords.includes("--quiet"), drop: isHeader });
+  const io: Io = jsonAsked ? outer : { ...outer, ...sinks };
   const errOut = io.err ?? io.out;
   const print = (s: Screen) => {
     if (s.code === EXIT.usage) for (const l of s.lines) errOut(l);

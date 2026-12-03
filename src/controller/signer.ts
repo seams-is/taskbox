@@ -161,7 +161,7 @@ export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
     ids = ids.filter((h) => h === mine);
   }
   if (!ids.length) {
-    d.say("Making this Mac's signing key in its Secure Enclave. Touch ID asks once now, and again each time you approve something.");
+    d.say(controller.signerMaking);
     const made = await d.run([SC_AUTH, "create-ctk-identity", "-l", LABEL, "-k", "p-256-ne", "-t", "bio"], { limitMs: SIGN_MS, maxBytes: 64_000 });
     if (made.code !== 0) return { why: controller.scAuthCantMake(scrub(made.stderr || made.stdout, 160) || controller.signExit(made.code)) };
     const after = (await list()) ?? [];

@@ -9,7 +9,8 @@ import type { Source } from "./home.ts";
 export const API = "https://api.github.com";
 import { RELEASE_TAG } from "../github.ts";
 import { type Channel, channelOf, compareVersions, onChannel, SIGNATURE, STATEMENT, tarballName } from "../release.ts";
-import { release } from "../copy/index.ts";
+import { controller, release } from "../copy/index.ts";
+import { BUG } from "../bug.ts";
 export { RELEASE_TAG, SIGNATURE, STATEMENT, tarballName };
 
 export type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal; redirect: "follow" | "error" }) => Promise<Response>;
@@ -112,5 +113,20 @@ export function releaseProblem(why: Exclude<Got<unknown>, { ok: true }>["why"], 
       return release.releaseTooBig(where);
     default:
       return release.releaseOdd(where, STATEMENT, SIGNATURE);
+  }
+}
+
+// The step after a release that couldn't be read. notFound: the step when there is no such release; again: the command to type again.
+export function releaseNext(why: Exclude<Got<unknown>, { ok: true }>["why"], notFound: string, again: string): string {
+  switch (why) {
+    case "offline":
+      return controller.releaseNextOnline(again);
+    case "refused":
+      return controller.releaseNextHour(again);
+    case "not-found":
+    case "off-channel":
+      return notFound;
+    default:
+      return BUG;
   }
 }

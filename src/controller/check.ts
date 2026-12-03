@@ -93,5 +93,9 @@ export async function check(d: Deps, setupDeps?: SetupDeps): Promise<Screen> {
     failed += b.lines.filter((l) => !l.ok).length;
   }
   const now = failed ? (failed === 1 ? controller.checkFailsOne(failed) : controller.checkFailsMany(failed)) : controller.checkEveryPasses;
-  return { lines: [...lines, ...footer(now, controller.checkDid, failed ? controller.checkNextFix : controller.checkNextNothing)], code: failed ? 1 : 0 };
+  // The end: the first failing line's fix in full, named with its box, or that all passed.
+  const all = [...r.lines.map((l) => ({ l, name: l.name })), ...r.boxes.flatMap((b) => b.lines.map((l) => ({ l, name: controller.checkOnBox(b.box.name, l.name) })))];
+  const first = all.find((x) => !x.l.ok);
+  const end = first ? [controller.checkSomeFailed(failed, all.length), controller.checkFixFirst(first.name, `${first.l.detail}${first.l.fix ? `. ${first.l.fix}` : ""}`.replace(/\.\. /g, ". "))] : [controller.checkAllPassed(all.length)];
+  return { lines: [...lines, "", ...end, ...footer(now, controller.checkDid, failed ? controller.checkNextFix : controller.checkNextNothing)], code: failed ? 1 : 0 };
 }

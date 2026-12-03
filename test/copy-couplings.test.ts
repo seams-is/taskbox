@@ -1,7 +1,7 @@
 // A few places in the code still recognise a line by its words. If an edit in src/copy/ breaks one of
 // these, change the words back here and in the code together, or ask for the code to stop matching text.
 import { expect, test } from "bun:test";
-import { jobs, setup, workspaces } from "../src/copy/index.ts";
+import { availability, jobs, setup, update, workspaces } from "../src/copy/index.ts";
 
 test("lines the code recognises by their words still carry those words", () => {
   // src/gate.ts cuts this prefix off.
@@ -14,4 +14,9 @@ test("lines the code recognises by their words still carry those words", () => {
   expect(setup.dirChangeable("x")).toMatch(/can be changed/);
   expect(setup.linkNotOurs("x")).toMatch(/isn't taskbox's link/);
   expect(setup.dirNotFolder("x")).toMatch(/isn't a folder/);
+  // src/help.ts text output: a Did line starting "Nothing" is left out; a next step starting "Nothing to do." or
+  // "Nothing to do:" shows without those words; a bare "taskbox ..." command gets "Type" in front.
+  expect(setup.didNothingChanged).toMatch(/^Nothing\b/);
+  expect(update.didNothingInstalled).toMatch(/^Nothing\b/);
+  expect(availability.nothingChanged).toMatch(/^Nothing\b/);
 });

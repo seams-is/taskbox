@@ -12,7 +12,7 @@ import { boxNames, PROJECT_NAME, paths, readJson } from "./config.ts";
 import { readRecord } from "./accounts.ts";
 import { readInstallId } from "./answers.ts";
 import { type BoxCtx, type CliDeps, type CommandSpec, type Ctx, type ErrorBody, EXIT, expand, type Outcome } from "./command.ts";
-import { answerFront, footerFilter, type HelpSet, hintOf, redraws, screenDraw, withStatus } from "./help.ts";
+import { answerFront, type HelpSet, hintOf, redraws, screenDraw, textSinks, withStatus } from "./help.ts";
 import { elevation, isAdmin } from "./elevate.ts";
 import { agree, type BoxId, cleanLine, envelope, errorFromV3, gapError, nextOf, resultOf, versionsOf } from "./envelope.ts";
 import { parseLine, pathOf, registry } from "./registry.ts";
@@ -342,7 +342,7 @@ async function watchUpgrade(c: Ctx, again: () => ReturnType<typeof namesFor>): P
 
 const exitOf = (o: Outcome) => (typeof o === "number" ? o : o.exit);
 
-// A footer a handler didn't write is added here, on stderr beside a file.
+// The record a handler didn't write is added here, on stderr beside a file.
 async function withFooter(c: BoxCtx, said: string[], o: Outcome, to: (l: string) => void, text = false): Promise<void> {
   if (c.spec.internal && c.spec.path[0] !== "hello") return;
   if (text && c.flags.quiet === true) return;
@@ -350,21 +350,20 @@ async function withFooter(c: BoxCtx, said: string[], o: Outcome, to: (l: string)
   const { stateNow } = await import("./ops.ts");
   const { footer } = await import("./state.ts");
   const out: { did?: string; next?: string } = typeof o === "number" ? {} : o;
-  const lines = footer(await stateNow({ ...c.ops, paths: c.view }), out.did ?? c.spec.did ?? common.nothingChanged, out.next);
-  for (const l of lines) if (!(text && l === `${common.didLabel}${common.nothingChanged}`)) to(l);
+  for (const l of footer(await stateNow({ ...c.ops, paths: c.view }), out.did ?? c.spec.did ?? common.nothingChanged, out.next)) to(l);
 }
 
 async function text(c: BoxCtx, say: (l: string) => void): Promise<number> {
   const said: string[] = [];
-  const sink = footerFilter(say, { quiet: c.flags.quiet === true });
+  const sink = textSinks(say, c.err, { quiet: c.flags.quiet === true });
   const tee = (l: string) => {
     said.push(l);
-    sink(l);
+    sink.out(l);
   };
   const t: BoxCtx = { ...c, say: tee, ops: { ...c.ops, say: tee } };
   const o = await c.spec.run!(t);
   const file = typeof c.spec.file === "function" ? c.spec.file(c) : c.spec.file === true;
-  await withFooter(t, said, o, file || exitOf(o) !== EXIT.ok ? c.err : tee, true);
+  await withFooter(t, said, o, file || exitOf(o) !== EXIT.ok ? sink.err : tee, true);
   return exitOf(o);
 }
 

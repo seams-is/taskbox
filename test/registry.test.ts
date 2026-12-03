@@ -335,42 +335,43 @@ describe("a lone guard steps down only for a working current guard", () => {
   });
 });
 
-describe("the footer on every command", () => {
-  // Anyone but the service account and root gets a footer from the copies every user may read.
-  test("a reader's footer is read from the shared copies, for every command", async () => {
+describe("the Now / Did / Next record on every command", () => {
+  const nowOf = (said: string[]) => (JSON.parse(said[0]!).lines as string[]).find((l) => l.startsWith("Now: "));
+  // Anyone but the service account and root gets a record from the copies every user may read.
+  test("a reader's record is read from the shared copies, for every command", async () => {
     const reader = { uid: 9503, user: "pat", env: { HOME: "/Users/pat" } };
     // The service account's own state says something only it may read.
     const prep = (p: ReturnType<typeof paths>) => {
       mkdirSync(dirname(p.loopState), { recursive: true });
       writeFileSync(p.loopState, JSON.stringify({ failing: "a private fault", failingWho: "agents" }));
     };
-    const status = (await run(["status"], reader, { prep })).said.find((l) => l.startsWith("Now: "));
+    const status = nowOf((await run(["hello", "--json"], reader, { prep })).said);
     expect(status).toBeDefined();
     expect(status).not.toContain("private");
+    expect((await run(["status"], reader, { prep })).said.join("\n")).not.toContain("private");
+    // Text shows no record's labels, and its next step is the reader's too.
     for (const argv of [["hello"], ["logs"]]) {
       const r = await run(argv, reader, { prep });
-      const line = [...r.said, ...r.errs].find((l) => l.startsWith("Now: "));
-      expect({ argv, line }).toEqual({ argv, line: status });
+      expect([...r.said, ...r.errs].filter((l) => /^(Now|Did|Next): /.test(l) || l.includes("private"))).toEqual([]);
     }
   });
 
 
-  test("a file's footer goes to stderr, so the file copies clean", async () => {
+  test("a file's text has no record on either stream, so the file copies clean", async () => {
     const admins = (sys: FakeSys) => sys.responders.push((cmd, args) => (cmd === "/usr/bin/dscl" && args[2] === "/Groups/admin" ? { code: 0, stdout: "GroupMembership: root\n", stderr: "" } : undefined));
     const r = await run(["policy", "show", "--whole"], CALLERS.ci, { setup: admins });
     expect(r.code).toBe(0);
-    expect(r.said.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
-    expect(r.errs.slice(-3).map((l) => l.split(":")[0])).toEqual(["Now", "Did", "Next"]);
+    expect([...r.said, ...r.errs].some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
   });
 
-  test("a command's own footer isn't doubled", async () => {
-    const r = await run(["status"]);
-    expect(r.said.filter((l) => l.startsWith("Next: ")).length).toBe(1);
+  test("a command's own record isn't doubled", async () => {
+    const r = await run(["status", "--json"]);
+    expect((JSON.parse(r.said[0]!).lines as string[]).filter((l) => l.startsWith("Next: ")).length).toBe(1);
   });
 });
 
 describe("--json: one envelope per command", () => {
-  test("job list's result is v3's fields; its lines are the text form's, footer and all", async () => {
+  test("job list's result is v3's fields; its lines are the text form's, with the Now / Did / Next record", async () => {
     const r = await run(["job", "list", "--json"]);
     expect(r.code).toBe(0);
     const read = readEnvelopes(r.said[0]!, { command: "job.list" });
@@ -378,7 +379,10 @@ describe("--json: one envelope per command", () => {
     const e = JSON.parse(r.said[0]!);
     expect([e.ok, e.changed, e.error, e.result]).toEqual([true, false, null, { jobs: [], live: [], queued: [], total: 0 }]);
     const text = await run(["job", "list"]);
-    expect(e.lines).toEqual(text.said);
+    expect(e.lines.slice(-3).map((l: string) => l.split(":")[0])).toEqual(["Now", "Did", "Next"]);
+    const body = e.lines.slice(0, -4);
+    expect(text.said.slice(0, body.length)).toEqual(body);
+    expect(text.said.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
   });
 
   // Check's exit 1 is its verdict, not a failure of the command: the envelope carries every row.

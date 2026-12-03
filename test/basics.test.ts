@@ -3,7 +3,7 @@
 // transcript: BASICS_TRANSCRIPT names the markdown file, which CI uploads (.github/workflows/ci.yml).
 //
 // What is checked, for every run: no line says "agents fix it", shows a stack trace, "undefined" or
-// "[object"; --version and help exit 0; and the exit is the one TABLE expects. TABLE is the only
+// "[object"; text shows no "Now:", "Did:" or "Next: Nothing to do"; --version and help exit 0; and the exit is the one TABLE expects. TABLE is the only
 // place to change when a command's words or exit change.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -76,6 +76,13 @@ const BAD: [RegExp, string][] = [
   [/^\s+at\s.+(\(|\s)\S+:\d+:\d+\)?$/m, "shows a stack trace"],
   [/\bundefined\b/, "says undefined"],
   [/\[object/, "says [object"],
+];
+
+// Lines of the Now / Did / Next record, which text never shows.
+const RECORD: [RegExp, string][] = [
+  [/Now:/, "shows a Now: line"],
+  [/Did:/, "shows a Did: line"],
+  [/Next: Nothing to do/, "says Next: Nothing to do"],
 ];
 
 const V2_DOC = {
@@ -289,6 +296,8 @@ function judge(r: Omit<Run, "problems">, row: Row): string[] {
   const want = pick(row.exit, r.state, r.caller);
   if (r.code !== want) problems.push(`exits ${r.code}, and the table says ${want}`);
   if (r.words.includes("--dry-run") && r.asked.length) problems.push("asks a question on a dry run");
+  // The Now / Did / Next record is for --json only.
+  if (!r.words.includes("--json")) for (const [re, what] of RECORD) if (re.test(text)) problems.push(`${what}: ${text.split("\n").find((l) => re.test(l))!.trim().slice(0, 160)}`);
   return problems;
 }
 
