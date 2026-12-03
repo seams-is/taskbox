@@ -22,7 +22,7 @@ import { boxLabels } from "./settings/kinds.ts";
 import { readActionsKey } from "./queue.ts";
 import { readGuard, SCREEN_SHARING_PORT, tunOf } from "./guard.ts";
 import { commandLinkFix, commandLinkProblem, linkTarget } from "./layout.ts";
-import { UPDATE_FIX } from "./state.ts";
+import { switchUserHow, UPDATE_FIX } from "./state.ts";
 import { readPull } from "./progress.ts";
 import { DEFAULT_ENGINE, kitFor } from "./vm.ts";
 import { MAX_HOLD_MS, rollbackWatchState } from "./hop.ts";
@@ -414,7 +414,7 @@ export async function serviceAway(sys: Sys, service: string): Promise<boolean> {
 
 // The update's proof needs the loop's beat, so with no session taskbox update refuses before its yes.
 export const updateAwayLine = (s: string) =>
-  `Nobody is logged in as ${s}, so nothing was installed. The update proves itself through the loop, which runs in ${s}'s login session. Without it the proof fails and the box goes back. Log in as ${s} at the box, then type taskbox update again. To keep the box free, type taskbox pause after you log in.`;
+  `Nobody is logged in as ${s}, so nothing was installed. The update proves itself through the loop, which runs in ${s}'s login session. Without it the proof fails and the box goes back. Log in as ${s} at the box, then type taskbox update again. To keep the box free, type taskbox pause after you log in.\n${switchUserHow(s).join("\n")}`;
 
 export async function otherLogins(sys: Sys, ...except: string[]): Promise<string[]> {
   return (await loginSessions(sys)).users.filter((u) => !except.includes(u));

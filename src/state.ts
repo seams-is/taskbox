@@ -54,7 +54,9 @@ function ago(ms: number): string {
 export const softnetFix = () => `As ${serviceName()}, type taskbox start to run jobs again. Every VM's start checks Softnet again. If it stops again, this is a bug in taskbox. ${REPORT} Add what taskbox logs says about the process`;
 
 export const serviceAwayLine = (s: string) => `nobody is logged in as ${s}, so the loop isn't running`;
-export const serviceAwayFix = (s: string) => `Log in as ${s} at the box. To keep the box free, type taskbox pause after.`;
+// Fast user switching keeps the one at the screen logged in, so the box stays theirs to use.
+export const switchUserHow = (s: string) => [`To log in as ${s} without logging out: System Settings, Control Centre, Fast User Switching, Show in Menu Bar, then pick ${s} from the menu.`, "Or the Apple menu, Lock Screen, Switch User."];
+export const serviceAwayFix = (s: string) => `Log in as ${s} at the box. To keep the box free, type taskbox pause after. ${switchUserHow(s).join(" ")}`;
 
 export function computeState(i: StateInputs): State {
   const s = stateOf(i);

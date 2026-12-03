@@ -101,7 +101,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     const { serviceAway, updateAwayLine } = await import("../checks.ts");
     if (await serviceAway(c.ops.sys, c.own.service)) {
       const line = updateAwayLine(c.own.service);
-      c.say(line);
+      for (const l of line.split("\n")) c.say(l);
       return { exit: EXIT.failed, error: err("failed", line, "at-the-box") };
     }
   }
