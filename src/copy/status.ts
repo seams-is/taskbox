@@ -332,6 +332,10 @@ export const status = {
   ssdNone: "no SSD health found",
   ssdHealth: (states: string) => `SSD health: ${states}`,
   checkErrored: (message: string) => `the check errored: ${message}`,
+  rowNoAnswer: (secs: number) => `didn't answer within ${secs} s`,
+  rowNotReached: (secs: number) => `not checked: the rows before it took the whole ${secs} s`,
+  rowNoAnswerFix: (bugIfStays: string) => `Type taskbox check again. ${bugIfStays}`,
+  checkingRow: (name: string) => `checking: ${name}`,
   // Check rows' names
   rowRestartPlan: "Restart plan",
   rowUps: "UPS",

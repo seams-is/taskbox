@@ -3,7 +3,7 @@
 import { BUG_ROW, isBug } from "./bug.ts";
 import { confirmRow, kvmRow, powerHistoryRow, restartPlanRow, sourceRow, tailnetRow } from "./awaychecks.ts";
 import { upsCheck } from "./ups.ts";
-import { type Check, type CheckContext, freeGB, otherLogins, runChecks, screenSharingOn } from "./checks.ts";
+import { type Check, type CheckContext, freeGB, otherLogins, ROW_MS, ROWS_MS, type RunOpts, runChecks, screenSharingOn } from "./checks.ts";
 import { rows } from "./rows/index.ts";
 import { forKind, KIND_WORD, kindsOf } from "./config.ts";
 import { footer, UPDATE_FIX } from "./state.ts";
@@ -145,8 +145,8 @@ export const AWAY_ONLY: [string, (c: CheckContext) => Promise<Row>][] = [
   [status.rowJobSource, sourceRow],
 ];
 
-export async function awayChecks(c: CheckContext): Promise<Check[]> {
-  return withGuard(await runChecks(rows("away", c), c));
+export async function awayChecks(c: CheckContext, o: RunOpts = { rowMs: ROW_MS, totalMs: ROWS_MS }): Promise<Check[]> {
+  return withGuard(await runChecks(rows("away", c), c, o));
 }
 export function withGuard(rows: Check[]): Check[] {
   const guard = rows.find((k) => k.name === status.rowScreenSharingGuard);
@@ -172,7 +172,7 @@ export function awayAnswer(checks: Check[], reader: CheckReader | boolean, servi
 }
 
 export async function away(c: CheckContext, d: OpsDeps, json = false): Promise<number> {
-  const checks = await awayChecks(c);
+  const checks = await awayChecks(c, { rowMs: ROW_MS, totalMs: ROWS_MS, ...(json ? {} : { onSlow: (n: string) => d.say(status.checkingRow(n)) }) });
   const failed = checks.filter((k) => k.status === "FAIL");
   if (json) {
     d.say(JSON.stringify(awayAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));

@@ -203,7 +203,7 @@ export function powerLosses(log: string, now: number): number[] {
   return out;
 }
 export async function powerHistoryRow(c: CheckContext): Promise<Row> {
-  const r = await c.sys.run("/usr/bin/pmset", ["-g", "log"], { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "" }));
+  const r = await c.sys.run("/usr/bin/pmset", ["-g", "log"], { timeoutMs: 12_000 }).catch(() => ({ code: 1, stdout: "" }));
   if (r.code !== 0) return skip(status.powerLogUnread);
   const lost = powerLosses(r.stdout, c.sys.now());
   if (!lost.length) return ok(status.noUnexpectedShutdown(POWER_DAYS));
