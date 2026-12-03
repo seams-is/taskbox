@@ -15,6 +15,7 @@ Everything taskbox prints lives in this folder, one file per part of taskbox:
 - `github.ts`: GitHub: connecting the Apps, the App keys and the key keeper.
 - `controller.ts`: The controller: pairing, boxes from away, notifications, setup.
 - `release.ts`: Signing and verifying releases.
+- `tui.ts`: The live screen a bare taskbox opens at a terminal.
 
 Each entry is a line of text, or a small function when the line shows a value, such as a version or a time. Edit the words freely. Keep each `${...}` part, since that is where taskbox puts the value.
 

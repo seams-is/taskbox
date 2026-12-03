@@ -19,4 +19,7 @@ test("lines the code recognises by their words still carry those words", () => {
   expect(setup.didNothingChanged).toMatch(/^Nothing\b/);
   expect(update.didNothingInstalled).toMatch(/^Nothing\b/);
   expect(availability.nothingChanged).toMatch(/^Nothing\b/);
+  // src/tui/view.ts reads a paused box from status's "Available: paused since" line.
+  expect(availability.lineState("paused", "11:00", "x", "", "", "")).toMatch(/^paused /);
+  expect(setup.statusAvailable("paused").trim()).toBe("Available: paused");
 });
