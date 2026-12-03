@@ -1,6 +1,6 @@
-// migrate-v3, the move from v2.6.1: journal order, crashes and restarts at each step, rollback, gate.
+// migrate-v3, the upgrade from v2.6.1: journal order, crashes and restarts at each step, rollback, gate.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { boxNames, checkConfig, loadConfig, paths } from "../src/config.ts";
 import type { Op } from "../src/core/ops.ts";
@@ -11,7 +11,7 @@ import { finished, type Journal, parseJournal, readJournal, STEPS, type Step, wr
 import { CAP_MS, clockDeadline, clockLine, type MigrateEnv, PAUSE_MS, type Proof, runMigration, TRIES, type V2Loop, type Watch } from "../src/migrate/run.ts";
 import { convertV2, hopSettings, readV2Copy, v2SettingsPath, writeV2Copy } from "../src/migrate/v2settings.ts";
 import { opDecls } from "../src/optypes/index.ts";
-import { nextMove, RESTARTS_PER_HOUR } from "../src/passes/migrate.ts";
+import { migratePass, nextMove, RESTARTS_PER_HOUR } from "../src/passes/migrate.ts";
 import { boxEnv } from "../src/update/box.ts";
 import { FakeSys } from "./fake.ts";
 import { tempRoot, testBox } from "./helpers.ts";
@@ -56,7 +56,7 @@ describe("v2.6.1's settings, converted", () => {
     expect(c.accounts).toEqual({ service: "ci", agent: "remote", people: ["pat"] });
     expect("remoteUser" in c || "screenSharingUsers" in c).toBe(false);
     expect(() => checkConfig(structuredClone(c) as never, () => {})).not.toThrow();
-    // Unconverted, v3 refuses it, which is why the move converts it.
+    // Unconverted, v3 refuses it, which is why the upgrade converts it.
     expect(() => checkConfig(structuredClone(V2_DOC) as never, () => {})).toThrow(/accounts.agent/);
   });
   test("a file that names accounts already keeps them", () => {
@@ -298,7 +298,7 @@ describe("migrate-v3's run", () => {
   test("the box went back meanwhile: the child ends and moves nothing more", async () => {
     const d = disk();
     d.here = false;
-    expect(await run(env(d))).toMatchObject({ state: "failed", why: "the box went back to v2.6.1, so the move ended" });
+    expect(await run(env(d))).toMatchObject({ state: "failed", why: "the box went back to v2.6.1, so the upgrade ended" });
     expect(d.calls.loop).toBeUndefined();
   });
 });
@@ -330,7 +330,7 @@ describe("the rollback clock", () => {
   test("a v2 job that may outlast the pause is said as needs-you before the wait", async () => {
     const d = disk();
     await run(env(d, { limit: 130 }));
-    expect(d.journal.notes?.some((n) => /may outlast the hop's rollback clock/.test(n))).toBe(true);
+    expect(d.journal.notes?.some((n) => /may outlast the upgrade's rollback clock/.test(n))).toBe(true);
   });
 });
 
@@ -522,21 +522,21 @@ describe("the box's env", () => {
   });
 });
 
-describe("status's lines for the move", () => {
+describe("status's lines for the upgrade", () => {
   test("the step, the clock from the watch file, and each needs-you; one line for a day once proved; nothing before or after", async () => {
     const { moveLines } = await import("../src/migrate/status.ts");
-    const { p } = hopBox();
+    const { p, v3 } = hopBox();
     const dir = rootStateOf(p).dir;
     expect(moveLines(dir, p, T0, me)).toEqual([]);
     mkdirSync(p.tailscaleState, { recursive: true });
     writeFileSync(join(p.tailscaleState, "..", "taskbox-rollback-watch.json"), JSON.stringify({ v: 1, tag: "v3.0.0-rc.1", to: "/a", back: "/b", placedAt: T0, deadline: T0 + 90 * M }), { mode: 0o644 });
-    writeJournal(dir, { ...disk().journal, done: { loop: T0, read: T0, keys: T0 }, v2Jobs: { seen: 1, since: T0 }, notes: ["needs-you: taskbox confirm, for the settings commit's guarded changes"] }, { owner: me });
+    writeJournal(dir, { ...disk().journal, to: v3, done: { loop: T0, read: T0, keys: T0 }, v2Jobs: { seen: 1, since: T0 }, notes: ["needs-you: taskbox confirm, for the settings commit's guarded changes"] }, { owner: me });
     const lines = moveLines(dir, p, T0, me);
-    expect(lines[0]).toBe("Move:      to v3.0.0-rc.1: v2.6.1's running jobs finish");
+    expect(lines[0]).toBe("Upgrade:   to v3.0.0-rc.1: v2.6.1's running jobs finish");
     expect(lines[1]).toMatch(/waiting for 1 job of v2\.6\.1 to end .*cap \d\d:\d\d\.$/);
     expect(lines[2]).toMatch(/needs-you: taskbox confirm/);
-    writeJournal(dir, { ...disk().journal, done: Object.fromEntries(STEPS.map((s) => [s, T0])) }, { owner: me });
-    expect(moveLines(dir, p, T0 + M, me)).toEqual(["Move:      proved: v3.0.0-rc.1"]);
+    writeJournal(dir, { ...disk().journal, to: v3, done: Object.fromEntries(STEPS.map((s) => [s, T0])) }, { owner: me });
+    expect(moveLines(dir, p, T0 + M, me)).toEqual(["Upgrade:   proved: v3.0.0-rc.1"]);
     expect(moveLines(dir, p, T0 + 25 * 60 * M, me)).toEqual([]);
   });
 });
@@ -622,5 +622,77 @@ describe("step 4 fetches a tool whose pin differs from v2.6.1's", () => {
     await expect(fetchTool(deps(files), dir, "bun", { version: "9.0.0", url: "http://example.com/bun.zip", sha256: sha(files["bun.zip"]!) })).rejects.toThrow(/https/);
     expect(readFileSync(join(dir, "bin/tart.app/Contents/MacOS/tart"), "utf8")).toBe("old tart");
     expect(readFileSync(join(dir, "bin/bun"), "utf8")).toBe("old bun");
+  });
+});
+
+describe("a new upgrade after a rolled-back one", () => {
+  // As taskbox-1 was: rc.1 rolled back to v2.6.1, its journal left in place, then rc.2 placed with a fresh watch.
+  function rolledBack() {
+    const b = hopBox();
+    const dir = rootStateOf(b.p).dir;
+    const old: Journal = { v: 1, tag: "v3.0.0-rc.1", to: join(b.root, "opt/taskbox-aaaaaaaaaaaa-OLDOLD"), back: b.v2, startedAt: T0 - 120 * M, done: { loop: T0 - 119 * M, read: T0 - 118 * M } };
+    writeJournal(dir, old, { owner: me });
+    mkdirSync(b.p.tailscaleState, { recursive: true });
+    writeFileSync(join(b.p.tailscaleState, "..", "taskbox-rollback-watch.json"), JSON.stringify({ v: 1, tag: "v3.0.0-rc.2", to: b.v3, back: b.v2, placedAt: T0, deadline: T0 + 70 * M }), { mode: 0o644 });
+    const sys = new FakeSys();
+    sys.clock = T0 + M;
+    // No boot time: the pass stops before it starts a child, after the journal.
+    sys.responders.push((cmd, args) => (cmd === "/usr/sbin/sysctl" && args[1] === "kern.bootsessionuuid" ? { code: 1, stdout: "", stderr: "" } : undefined));
+    const logged: string[] = [];
+    const job = migratePass.make({ sys, cfg: {} as never, p: b.p, log: { write: (l: string) => void logged.push(l) }, writer: true, rootUid: me })!.start!(sys.clock)!;
+    return { ...b, dir, old, sys, logged, job };
+  }
+
+  test("the pass keeps the old journal aside and starts one for rc.2; status names rc.2", async () => {
+    const { moveLines } = await import("../src/migrate/status.ts");
+    const b = rolledBack();
+    expect(moveLines(b.dir, b.p, b.sys.clock, me)).toEqual(["Upgrade:   to v3.0.0-rc.2: starting", expect.stringMatching(/^ {11}Rollback clock: deadline \d\d:\d\d\.$/)]);
+    expect(nextMove({ journal: b.old, here: b.v3, ops: [], boot: "B1", now: T0 })).toEqual({ kind: "none" });
+    await b.job();
+    const j = readJournal(b.dir, me);
+    expect(j).toMatchObject({ kind: "ok", value: { tag: "v3.0.0-rc.2", to: b.v3, back: b.v2, done: {} } });
+    const aside = join(b.dir, "migrate-v3.v3.0.0-rc.1.json");
+    expect(statSync(aside).mode & 0o777).toBe(0o644);
+    expect(JSON.parse(readFileSync(aside, "utf8"))).toEqual(b.old);
+    expect(b.logged.some((l) => l.includes(`its journal is kept at ${aside}`))).toBe(true);
+    expect(readdirSync(rootStateOf(b.p).events).map((f) => readFileSync(join(rootStateOf(b.p).events, f), "utf8")).join("")).toContain('"takeover.again"');
+    expect(moveLines(b.dir, b.p, b.sys.clock, me)[0]).toBe("Upgrade:   to v3.0.0-rc.2: checking the loop runs");
+    // The journal for the install in place is never touched again.
+    const kept = readFileSync(join(b.dir, "migrate-v3.json"), "utf8");
+    b.sys.clock += M;
+    await b.job();
+    expect(readFileSync(join(b.dir, "migrate-v3.json"), "utf8")).toBe(kept);
+  });
+
+  test("a failed or finished journal for another install is set aside the same way", async () => {
+    for (const was of [{ failed: "v3 failed its proof" }, { done: Object.fromEntries(STEPS.map((s) => [s, T0 - 60 * M])) }]) {
+      const b = rolledBack();
+      writeJournal(b.dir, { ...b.old, ...was }, { owner: me });
+      await b.job();
+      expect(readJournal(b.dir, me)).toMatchObject({ kind: "ok", value: { tag: "v3.0.0-rc.2", done: {} } });
+      expect(existsSync(join(b.dir, "migrate-v3.v3.0.0-rc.1.json"))).toBe(true);
+    }
+  });
+
+  test("with no live watch, a journal for another install is left as it is", async () => {
+    const b = rolledBack();
+    require("node:fs").rmSync(join(b.p.tailscaleState, "..", "taskbox-rollback-watch.json"));
+    await b.job();
+    expect(readJournal(b.dir, me)).toEqual({ kind: "ok", value: b.old });
+  });
+});
+
+describe("a stuck upgrade", () => {
+  test("past its step's bound, status says it is stuck, at which step, and when the box goes back", async () => {
+    const { upgradeView, START_MS, STEP_MS } = await import("../src/migrate/status.ts");
+    const { hhmm } = await import("../src/clock.ts");
+    const { p, v3 } = hopBox();
+    const dir = rootStateOf(p).dir;
+    mkdirSync(p.tailscaleState, { recursive: true });
+    writeFileSync(join(p.tailscaleState, "..", "taskbox-rollback-watch.json"), JSON.stringify({ v: 1, tag: "v3.0.0-rc.2", to: v3, back: "/b", placedAt: T0, deadline: T0 + 70 * M }), { mode: 0o644 });
+    expect(upgradeView(dir, p, T0 + START_MS + M, me)).toEqual({ lines: [`Upgrade:   to v3.0.0-rc.2: stuck since ${hhmm(T0)}, at its last step: starting.`, `           The box goes back to 2.6.1 by itself at ${hhmm(T0 + 70 * M)}.`], advancing: false });
+    writeJournal(dir, { ...disk().journal, tag: "v3.0.0-rc.2", to: v3, startedAt: T0, done: { loop: T0 + M } }, { owner: me });
+    expect(upgradeView(dir, p, T0 + 2 * M, me)).toMatchObject({ lines: ["Upgrade:   to v3.0.0-rc.2: reading v2.6.1's settings", expect.any(String)], advancing: true });
+    expect(upgradeView(dir, p, T0 + M + STEP_MS + M, me)).toEqual({ lines: [`Upgrade:   to v3.0.0-rc.2: stuck since ${hhmm(T0 + M)}, at its last step: reading v2.6.1's settings.`, `           The box goes back to 2.6.1 by itself at ${hhmm(T0 + 70 * M)}.`], advancing: false });
   });
 });

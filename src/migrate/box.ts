@@ -92,7 +92,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
   const events = eventLog("guard", { dir: d.state.events, owner: root, ...(d.chown ? { chown: d.chown } : {}) }, d.sys);
   const journal = (): Journal => {
     const r = readJournal(d.state.dir, root);
-    if (r.kind !== "ok") throw new Error(`the move's journal can't be read: ${r.kind === "bad" ? r.why : "it isn't there"}`);
+    if (r.kind !== "ok") throw new Error(`the upgrade's journal can't be read: ${r.kind === "bad" ? r.why : "it isn't there"}`);
     return r.value;
   };
   const serviceUid = () => uidOf(d.sys, d.p.service);
@@ -229,7 +229,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
     }),
     async events() {
       const j = journal();
-      events.write({ type: "takeover.migrated", actor: "taskbox", subject: "box", op: d.op, text: `The box's settings, accounts, keys and daemons moved to ${j.tag}.`.slice(0, 240), data: { tag: j.tag, v2Jobs: j.v2Jobs?.seen ?? 0 } });
+      events.write({ type: "takeover.migrated", actor: "taskbox", subject: "box", op: d.op, text: `The box's settings, accounts, keys and daemons are now ${j.tag}'s.`.slice(0, 240), data: { tag: j.tag, v2Jobs: j.v2Jobs?.seen ?? 0 } });
       return undefined;
     },
     async tidy() {

@@ -357,7 +357,7 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     return EXIT.ok;
   }
   const L = layout(e.root);
-  const installArgs = { root: e.root, uid: e.uid, elevate: e.elevate, ghPaths: e.ghPaths, fidoPaths: e.fidoPaths };
+  const installArgs = { root: e.root, uid: e.uid, elevate: e.elevate, ghPaths: e.ghPaths, fidoPaths: e.fidoPaths, here: e.here, ...(typeof opts.repo === "string" ? { repo: opts.repo } : {}) };
   if (opts.install === true) return installSigner({ ...d, out: io.out }, installArgs);
   if (e.here !== L.app) {
     if (!existsSync(L.wrapper)) {
@@ -365,7 +365,9 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
       const code = await installSigner({ ...d, out: io.out }, installArgs);
       if (code !== 0) return code;
     }
-    const words = opts["setup-key"] === true && typeof opts.into !== "string" && e.pwd ? [...e.argv, "--into", e.pwd] : e.argv;
+    // The install runs from /, so a key named from here is named in full.
+    const argv = e.argv.map((w, i) => (e.argv[i - 1] === "--key" && !w.startsWith("/") && e.pwd ? join(e.pwd, w) : w));
+    const words = opts["setup-key"] === true && typeof opts.into !== "string" && e.pwd ? [...argv, "--into", e.pwd] : argv;
     return e.handOver([L.wrapper, ...words]);
   }
   if (!version) return io.out("taskbox sign takes the release's version, such as 3.0.1."), EXIT.usage;

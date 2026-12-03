@@ -1,4 +1,4 @@
-// The move's journal in root's state, 0644 so the loop's gate and taskbox status read it. Every step is idempotent, so one whose effect landed before its line was written runs again harmlessly.
+// The upgrade's journal in root's state, 0644 so the loop's gate and taskbox status read it. Every step is idempotent, so one whose effect landed before its line was written runs again harmlessly.
 import { join } from "node:path";
 import { isObj, plain, readOwnedJson, time, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
 
@@ -26,7 +26,7 @@ export const journalPath = (stateDir: string) => join(stateDir, "migrate-v3.json
 const steps = new Set<string>(STEPS);
 export function parseJournal(v: unknown): Journal | string {
   if (!isObj(v) || v.v !== 1) return "it isn't a journal taskbox writes";
-  if (!plain(v.tag, 30) || !plain(v.to, 300) || !plain(v.back, 300) || !time(v.startedAt)) return "it names no move";
+  if (!plain(v.tag, 30) || !plain(v.to, 300) || !plain(v.back, 300) || !time(v.startedAt)) return "it names no upgrade";
   if (!isObj(v.done) || !Object.entries(v.done).every(([k, at]) => steps.has(k) && time(at))) return "its steps aren't ones taskbox writes";
   if (v.project !== undefined && !plain(v.project, 64)) return "its project isn't a name";
   if (v.lifted !== undefined && v.lifted !== true) return "its gate isn't one taskbox writes";
@@ -38,6 +38,12 @@ export function parseJournal(v: unknown): Journal | string {
 export type JournalRead = { kind: "missing" } | { kind: "ok"; value: Journal } | { kind: "bad"; why: string };
 export function readJournal(stateDir: string, rootUid = 0): JournalRead {
   return readOwnedJson(journalPath(stateDir), { owner: rootUid, max: JOURNAL_MAX }, parseJournal);
+}
+
+export function asideJournal(stateDir: string, j: Journal, w: Pick<WriteRules, "chown" | "owner">): string {
+  const path = join(stateDir, `migrate-v3.${j.tag.replace(/[^A-Za-z0-9.-]/g, "_")}.json`);
+  writeOwnedText(path, `${JSON.stringify(j)}\n`, { mode: 0o644, ...w });
+  return path;
 }
 
 export function writeJournal(stateDir: string, j: Journal, w: Pick<WriteRules, "chown" | "owner">): void {

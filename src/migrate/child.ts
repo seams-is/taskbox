@@ -40,8 +40,8 @@ export async function runMigrateChild(c: MigrateChildRun): Promise<number> {
     return end.state === "succeeded" ? 0 : 1;
   } catch (e) {
     const why = String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 200);
-    c.out(`the move to v3 stopped: ${why}`);
-    c.send({ end: { state: "failed", why: `the move to v3 stopped: ${why}` } });
+    c.out(`the upgrade to v3 stopped: ${why}`);
+    c.send({ end: { state: "failed", why: `the upgrade to v3 stopped: ${why}` } });
     return 1;
   }
 }

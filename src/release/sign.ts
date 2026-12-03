@@ -20,7 +20,7 @@ export interface KeySigner {
   key: string;
   touch: string;
 }
-export const enclaveSigner = (key: string): KeySigner => ({ argv: ["/usr/bin/env", `SSH_SK_PROVIDER=${SK_PROVIDER}`, KEYGEN], key, touch: "Touch ID asks next, for the release key." });
+export const enclaveSigner = (key: string): KeySigner => ({ argv: ["/usr/bin/env", `SSH_SK_PROVIDER=${SK_PROVIDER}`, KEYGEN], key, touch: "macOS asks for Touch ID next, in a sheet named ctkcardtoken: that is the service that holds the release key." });
 // The install's copy of OpenSSH: macOS's ssh-keygen takes no USB security key.
 export const fidoSigner = (o: { keygen: string; helper: string; lib: string }, key: string): KeySigner => ({ argv: ["/usr/bin/env", `DYLD_LIBRARY_PATH=${o.lib}`, `SSH_SK_HELPER=${o.helper}`, o.keygen], key, touch: "The security key asks for its PIN next, then a touch. Touch it once: a second request isn't taskbox's, so pull the key out." });
 

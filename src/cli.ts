@@ -11,7 +11,7 @@ import { boxNames, PROJECT_NAME, paths, readJson } from "./config.ts";
 import { readRecord } from "./accounts.ts";
 import { readInstallId } from "./answers.ts";
 import { type BoxCtx, type CliDeps, type CommandSpec, type Ctx, type ErrorBody, EXIT, expand, type Outcome } from "./command.ts";
-import { answerFront, footerFilter, type HelpSet, hintOf, redraws, withStatus } from "./help.ts";
+import { answerFront, footerFilter, type HelpSet, hintOf, redraws, screenDraw, withStatus } from "./help.ts";
 import { elevation, isAdmin } from "./elevate.ts";
 import { agree, type BoxId, cleanLine, envelope, errorFromV3, gapError, nextOf, resultOf, versionsOf } from "./envelope.ts";
 import { parseLine, pathOf, registry } from "./registry.ts";
@@ -71,7 +71,7 @@ function boxName(deps: CliDeps): string | null {
   return /^[a-z0-9][a-z0-9-]{0,62}$/.test(n) ? n : null;
 }
 
-// While the box moves, a reader who can't read the settings file reads the names the move leaves readable (migrate/status.ts).
+// While the box upgrades to v3, a reader who can't read the settings file reads the names the upgrade leaves readable (migrate/status.ts).
 function namesFor(spec: CommandSpec, dir: string, app: string, root: string): { project: string; service: string } | string {
   try {
     return boxNames(dir);
@@ -187,7 +187,15 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   }
   if (spec.early) return exitOf(await spec.early(base));
 
-  const names = namesFor(spec, spec.namesFrom?.(base) ?? APP, APP, deps.root);
+  const again = () => namesFor(spec, spec.namesFrom?.(base) ?? APP, APP, deps.root);
+  let names = again();
+  if (typeof names === "string" && moveUnderWay(deps.root) && spec.streams && parsed.flags.watch === true && !base.json) {
+    names = await watchUpgrade(base, again);
+    if (typeof names === "string") {
+      if (!moveUnderWay(deps.root)) say("The upgrade to v3 ended without proving, so the box goes back to v2.6.1. Type taskbox status in a minute.");
+      return EXIT.ok;
+    }
+  }
   if (typeof names === "string" && moveUnderWay(deps.root)) {
     // An admin's update and rollback run as root through sudo, and root reads the settings.
     const elevated = spec.root || ((spec.flags ?? []).includes("signed") && spec.who.includes("admin") && !spec.unsigned);
@@ -196,9 +204,11 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
       err(e.say);
       return e.argv ? deps.tty(e.argv) : EXIT.failed;
     }
-    const line = "The box is moving to v3, and its settings can be read once the move has read v2.6.1's.";
-    const fix = `Nothing to do: the move carries on by itself. Type taskbox ${spec.sharedReads ? pathOf(spec) : "status"} again in a minute.`;
-    const move = moveOnlyLines(deps.root, now(), deps.rootUid ?? 0);
+    const view = moveOnlyLines(deps.root, now(), deps.rootUid ?? 0);
+    const again = `Type taskbox ${spec.sharedReads ? pathOf(spec) : "status"} again in a minute.`;
+    const line = UPGRADING;
+    const fix = view.advancing ? `Nothing to do: the upgrade carries on by itself. ${again}` : again;
+    const move = view.lines;
     const exit = spec.sharedReads ? EXIT.ok : EXIT.failed;
     if (base.json && exit === EXIT.ok) {
       say(JSON.stringify(envelope({ command: spec.path.join("."), box: null, at: now(), exit, result: { moving: true, move: move.map((l) => l.trim()) }, lines: [line, ...move, fix] })));
@@ -292,6 +302,30 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if (spec.raw) return exitOf(await spec.run!(c));
   if (!c.json) return text(c, say);
   return answer(c, name);
+}
+
+const UPGRADING = "The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's.";
+
+// Before the settings can be read, status -w shows the upgrade alone, until it reads them or ends.
+async function watchUpgrade(c: Ctx, again: () => ReturnType<typeof namesFor>): Promise<ReturnType<typeof namesFor>> {
+  const { onInterrupt, WATCH_MS } = await import("./opcmd.ts");
+  const sys = c.deps.sys("/");
+  const draw = screenDraw(c.deps.redraws?.() ?? false, c.say);
+  const interrupt = onInterrupt();
+  let names = again();
+  let last = "";
+  try {
+    for (let i = 0; i < (c.deps.watchRounds ?? Infinity) && typeof names === "string" && moveUnderWay(c.root) && !interrupt.hit(); i++) {
+      const lines = [UPGRADING, ...moveOnlyLines(c.root, sys.now(), c.deps.rootUid ?? 0).lines.map((l) => `  ${l}`)];
+      if (lines.join("\n") !== last) draw(lines);
+      last = lines.join("\n");
+      await sys.sleep(WATCH_MS);
+      names = again();
+    }
+  } finally {
+    interrupt.off();
+  }
+  return names;
 }
 
 const exitOf = (o: Outcome) => (typeof o === "number" ? o : o.exit);

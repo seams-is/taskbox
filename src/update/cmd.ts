@@ -48,7 +48,7 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
     return { exit: EXIT.failed, error: err("failed", (e as Error).message) };
   }
   if (stillProving(c.own)) {
-    c.say(`This box runs ${installed}. ${moveUnderWay(c.deps.root) ? "A move to v3 is under way" : "The last update is still being proved"}. Type taskbox update --check again once it has proved.`);
+    c.say(`This box runs ${installed}. ${moveUnderWay(c.deps.root) ? "An upgrade to v3 is under way" : "The last update is still being proved"}. Type taskbox update --check again once it has proved.`);
     return { exit: EXIT.ok, result: { installed, channel: u.channel, available: null, proving: true }, did: "Nothing installed.", next: "taskbox status follows it." };
   }
   const l = await listed(c);
@@ -101,7 +101,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     const { serviceAway, updateAwayLine } = await import("../checks.ts");
     if (await serviceAway(c.ops.sys, c.own.service)) {
       const line = updateAwayLine(c.own.service);
-      c.say(line);
+      for (const l of line.split("\n")) c.say(l);
       return { exit: EXIT.failed, error: err("failed", line, "at-the-box") };
     }
   }
@@ -128,7 +128,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
     c.say(`This updates the box from ${installed} to ${p.version}: it checks the release's signature, waits for running jobs to finish, installs it, then proves it, and goes back by itself if the proof fails. taskbox op cancel cancels it before its swap.`);
   } else {
     const w = moveUnderWay(c.deps.root);
-    const moving = w && `the move to v3 is under way, and a rollback can run once it has proved. If it isn't proved by ${hhmm(w.deadline)}, the rollback watcher takes the box back to v2.6.1 by itself`;
+    const moving = w && `the upgrade to v3 is under way, and a rollback can run once it has proved. If it isn't proved by ${hhmm(w.deadline)}, the rollback watcher takes the box back to v2.6.1 by itself`;
     const t = moving || stillProving(c.own) || rollbackTarget(keptBesides(c.own, rootOf(c)), installed, typeof args.to === "string" ? args.to : undefined);
     if (typeof t === "string") {
       c.say(`No rollback from ${installed} now: ${t[0]!.toLowerCase()}${t.slice(1).replace(/\.?$/, ".")}`);

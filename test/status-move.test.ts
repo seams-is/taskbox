@@ -1,4 +1,4 @@
-// status as the admin before the move's step 1 ran: v3 has no taskbox.json and still shows the box.
+// status as the admin before the upgrade's step 1 ran: v3 has no taskbox.json and still shows the box.
 import { UPDATE_OR_BUG } from "../src/bug.ts";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -46,7 +46,7 @@ function trialBox(o: { shared?: boolean } = {}) {
   return { root, p };
 }
 
-async function asAdmin(argv: string[], root: string) {
+async function asAdmin(argv: string[], root: string, more: Partial<CliDeps> & { heard?: (l: string, sys: FakeSys) => void } = {}) {
   const sys = new FakeSys();
   sys.clock = T0 + 5 * M;
   quietBox(sys);
@@ -61,17 +61,21 @@ async function asAdmin(argv: string[], root: string) {
     tty: () => 0,
     user: () => "admin",
     ask: async () => "",
-    say: (l) => said.push(l),
+    say: (l) => {
+      said.push(l);
+      more.heard?.(l, sys);
+    },
     err: (l) => errs.push(l),
     root,
     chown: () => {},
     rootUid: me,
+    ...(more.watchRounds !== undefined ? { watchRounds: more.watchRounds } : {}),
   };
   return { code: await main(argv, deps), said, errs };
 }
 
-describe("status as the admin while the box moves to v3", () => {
-  test("before the guard begins: the box from v2.6.1's shared copies, and the move with its rollback deadline", async () => {
+describe("status as the admin while the box upgrades to v3", () => {
+  test("before the guard begins: the box from v2.6.1's shared copies, and the upgrade with its rollback deadline", async () => {
     const { root } = trialBox();
     const r = await asAdmin(["status"], root);
     const text = r.said.join("\n");
@@ -79,18 +83,18 @@ describe("status as the admin while the box moves to v3", () => {
     expect(text).not.toContain("can't run");
     expect(text).not.toContain("agents fix it");
     expect(text).toContain("Last job:  build #7, passed");
-    expect(text).toContain("Move:      to v3.0.0-rc.1: v3's guard starts the move");
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: starting");
     expect(text).toMatch(/Rollback clock: deadline \d\d:\d\d\./);
   });
 
-  test("once the guard has begun, before step 1: the step the move is on", async () => {
+  test("once the guard has begun, before step 1: the step the upgrade is on", async () => {
     const { root, p } = trialBox();
     writeJournal(rootStateOf(p).dir, { v: 1, tag: "v3.0.0-rc.1", to: join(root, "opt", PLACED), back: join(root, "opt", KEPT), startedAt: T0, done: { loop: T0 } }, { owner: me });
     const r = await asAdmin(["status"], root);
     const text = r.said.join("\n");
     expect(r.code).toBe(0);
     expect(text).not.toContain("agents fix it");
-    expect(text).toContain("Move:      to v3.0.0-rc.1: reading v2.6.1's settings");
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: reading v2.6.1's settings");
   });
 
   test("after step 1, the 0644 copy names the box, as before", async () => {
@@ -98,31 +102,70 @@ describe("status as the admin while the box moves to v3", () => {
     mkdirSync(join(rootStateOf(p).dir, "settings"), { recursive: true });
     writeV2Copy(p.app, convertV2(V2_DOC), { owner: me });
     const r = await asAdmin(["status"], root);
-    expect(r.said.join("\n")).toContain("Move:      to v3.0.0-rc.1");
+    expect(r.said.join("\n")).toContain("Upgrade:   to v3.0.0-rc.1");
     expect(r.said.join("\n")).not.toContain("agents fix it");
   });
 
-  test("with no shared folder to name the project, status still says the move is under way, and nothing for anyone to fix", async () => {
+  test("with no shared folder to name the project, status still says the upgrade is under way, and nothing for anyone to fix", async () => {
     const { root } = trialBox({ shared: false });
     const r = await asAdmin(["status"], root);
     const text = r.said.join("\n");
     expect(r.code).toBe(0);
-    expect(r.said[0]).toBe("The box is moving to v3, and its settings can be read once the move has read v2.6.1's.");
-    expect(text).toContain("Move:      to v3.0.0-rc.1: v3's guard starts the move");
+    expect(r.said[0]).toBe("The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's.");
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: starting");
     expect(text).toMatch(/Rollback clock: deadline \d\d:\d\d\./);
     expect(text).not.toContain("agents fix it");
-    // With --json it succeeds too, the move its result.
+    // With --json it succeeds too, the upgrade its result.
     const j = await asAdmin(["status", "--json"], root);
     const e = JSON.parse(j.said[0]!);
-    expect([j.code, e.ok, e.error, e.result.moving, e.lines[0]]).toEqual([0, true, null, true, "The box is moving to v3, and its settings can be read once the move has read v2.6.1's."]);
-    expect(e.result.move[0]).toBe("Move:      to v3.0.0-rc.1: v3's guard starts the move");
+    expect([j.code, e.ok, e.error, e.result.moving, e.lines[0]]).toEqual([0, true, null, true, "The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's."]);
+    expect(e.result.move[0]).toBe("Upgrade:   to v3.0.0-rc.1: starting");
   });
 
-  test("with no move under way, a settings file nobody can read says what to do", async () => {
+  test("with no upgrade under way, a settings file nobody can read says what to do", async () => {
     const { root } = trialBox({ shared: true });
     rmSync(join(root, "private/var/db/taskbox-rollback-watch.json"));
     const r = await asAdmin(["status"], root);
     // An error line: stderr, and nothing on stdout.
     expect([r.code, r.said, r.errs]).toEqual([1, [], [`taskbox.json can't be read, so taskbox can't run. ${UPDATE_OR_BUG}`]]);
+  });
+
+  test("status -w watches the upgrade until the settings can be read, then carries on into the box's own watch", async () => {
+    const { root, p } = trialBox({ shared: false });
+    const to = join(root, "opt", PLACED);
+    let draws = 0;
+    const r = await asAdmin(["status", "-w"], root, {
+      watchRounds: 3,
+      heard: (l, sys) => {
+        if (l !== "The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's.") return;
+        draws++;
+        // The guard begins between the first and second draw; step 1 has copied the settings by the third round.
+        if (draws === 1) writeJournal(rootStateOf(p).dir, { v: 1, tag: "v3.0.0-rc.1", to, back: join(root, "opt", KEPT), startedAt: sys.clock, done: {} }, { owner: me });
+        if (draws === 2) {
+          writeJournal(rootStateOf(p).dir, { v: 1, tag: "v3.0.0-rc.1", to, back: join(root, "opt", KEPT), startedAt: sys.clock, done: { loop: sys.clock } }, { owner: me });
+          mkdirSync(join(rootStateOf(p).dir, "settings"), { recursive: true });
+          writeV2Copy(p.app, convertV2(V2_DOC), { owner: me });
+        }
+      },
+    });
+    const text = r.said.join("\n");
+    expect(r.code).toBe(0);
+    expect(draws).toBe(2);
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: starting");
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: checking the loop runs");
+    // The box's own watch, with the upgrade's step.
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: reading v2.6.1's settings");
+    expect(text).not.toContain("carries on by itself");
+  });
+
+  test("status -w stops when the upgrade ends without proving", async () => {
+    const { root } = trialBox({ shared: false });
+    const r = await asAdmin(["status", "-w"], root, {
+      watchRounds: 5,
+      heard: (l) => {
+        if (l.startsWith("The box is upgrading")) rmSync(join(root, "private/var/db/taskbox-rollback-watch.json"), { force: true });
+      },
+    });
+    expect([r.code, r.said.at(-1)]).toEqual([0, "The upgrade to v3 ended without proving, so the box goes back to v2.6.1. Type taskbox status in a minute."]);
   });
 });

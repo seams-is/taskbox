@@ -80,7 +80,7 @@ async function giveUp(e: MigrateEnv, why: string): Promise<Ended> {
   mark(e, (j) => ({ ...j, failed: why.slice(0, 240) }));
   const w = e.watch();
   if (w && !w.proved) await e.setDeadline(Math.min(w.deadline, e.now()));
-  event(e, "takeover.gave-up", `The move to v3 stopped: ${why}. v2.6.1's rollback watcher takes the box back within a minute.`.slice(0, 240));
+  event(e, "takeover.gave-up", `The upgrade to v3 stopped: ${why}. v2.6.1's rollback watcher takes the box back within a minute.`.slice(0, 240));
   return { state: "failed", why: `${why}; v2.6.1's rollback watcher takes the box back`.slice(0, 240) };
 }
 
@@ -101,7 +101,7 @@ async function runStep(e: MigrateEnv, step: Exclude<Step, "v2-jobs" | "proof">):
 
 async function v2Jobs(e: MigrateEnv): Promise<void> {
   const limit = e.v2JobLimitMinutes();
-  if (limit !== undefined && limit > PAUSE_ROOM_MIN) mark(e, (j) => addNote(j, `needs-you: a v2 job may outlast the hop's rollback clock: v2.6.1's jobs may run ${limit} minutes, and the pause lasts at most ${PAUSE_ROOM_MIN}`));
+  if (limit !== undefined && limit > PAUSE_ROOM_MIN) mark(e, (j) => addNote(j, `needs-you: a v2 job may outlast the upgrade's rollback clock: v2.6.1's jobs may run ${limit} minutes, and the pause lasts at most ${PAUSE_ROOM_MIN}`));
   let said = "";
   for (;;) {
     if (!e.stillHere()) throw new Gone();
@@ -156,10 +156,10 @@ export async function runMigration(e: MigrateEnv): Promise<Ended> {
     e.report({ phase: "proved" });
     const took = j.done.proof! - j.startedAt;
     const v2 = j.v2Jobs;
-    event(e, "takeover.done", `The box moved to ${j.tag} in ${Math.round(took / 60_000)} minutes${v2?.seen ? `, after ${v2.seen} v2 job${v2.seen === 1 ? "" : "s"} ended` : ""}.`, { tookMs: took, v2Jobs: v2?.seen ?? 0, ...(v2?.endedAt !== undefined ? { v2EndedAt: v2.endedAt } : {}) });
+    event(e, "takeover.done", `The box upgraded to ${j.tag} in ${Math.round(took / 60_000)} minutes${v2?.seen ? `, after ${v2.seen} v2 job${v2.seen === 1 ? "" : "s"} ended` : ""}.`, { tookMs: took, v2Jobs: v2?.seen ?? 0, ...(v2?.endedAt !== undefined ? { v2EndedAt: v2.endedAt } : {}) });
     return { state: "succeeded", why: `proved: ${j.tag}`, result: { installed: j.tag, tookMs: took, v2Jobs: v2?.seen ?? 0, notes: j.notes ?? [] } };
   } catch (x) {
-    if (x instanceof Gone) return { state: "failed", why: "the box went back to v2.6.1, so the move ended" };
+    if (x instanceof Gone) return { state: "failed", why: "the box went back to v2.6.1, so the upgrade ended" };
     return giveUp(e, String((x as Error)?.message ?? x).slice(0, 200));
   }
 }
