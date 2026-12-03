@@ -1,5 +1,6 @@
 // taskbox.json's accounts block, each account named by its role.
 import { approverKeyProblem, keyChangeProblem } from "./approver.ts";
+import { settings } from "./copy/index.ts";
 
 export const USER_NAME = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 
@@ -51,17 +52,17 @@ export function named(a: Accounts): { name: string; role: "service" | "agent" | 
 }
 
 function nameProblem(field: string, v: unknown): string | undefined {
-  if (typeof v !== "string" || !USER_NAME.test(v)) return `accounts.${field} is one macOS short name: letters, digits, '.', '_' or '-', at most 32`;
+  if (typeof v !== "string" || !USER_NAME.test(v)) return settings.accountNameFormat(field);
   const l = v.toLowerCase();
-  if (RESERVED.has(l) || l.startsWith("_")) return `accounts.${field} names ${v}, which macOS keeps for itself; pick another name`;
+  if (RESERVED.has(l) || l.startsWith("_")) return settings.accountNameReserved(field, v);
   return undefined;
 }
 
 export function validateAccounts(raw: unknown): Accounts {
   const fail = (line: string): never => {
-    throw new Error(`taskbox.json: ${line}`);
+    throw new Error(settings.taskboxJsonProblem(line));
   };
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) fail("accounts is an object: { \"service\": ..., \"agent\": ..., \"people\": [...], \"ssh\": [...], \"workspaces\": {...} }");
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) fail(settings.accountsShape);
   const r = raw as Record<string, unknown>;
 
   const p = nameProblem("service", r.service);
@@ -75,19 +76,19 @@ export function validateAccounts(raw: unknown): Accounts {
   }
 
   const people: unknown = "people" in r ? r.people : [];
-  if (!Array.isArray(people)) fail("accounts.people is a list of names, or of { \"user\": ..., \"tailnet\": ... }, and may be empty");
+  if (!Array.isArray(people)) fail(settings.accountsPeopleShape);
   const ps = people as unknown[];
-  if (ps.length > MAX_PEOPLE) fail(`accounts.people has at most ${MAX_PEOPLE} names`);
+  if (ps.length > MAX_PEOPLE) fail(settings.accountsPeopleTooMany(MAX_PEOPLE));
   const tailnet: Record<string, string> = {};
   a.people = ps.map((n, i) => {
     if (typeof n === "object" && n !== null && !Array.isArray(n)) {
       const o = n as Record<string, unknown>;
       const extra = Object.keys(o).filter((k) => k !== "user" && k !== "tailnet");
-      if (extra.length) fail(`accounts.people[${i}] has only "user" and "tailnet"`);
+      if (extra.length) fail(settings.accountsPeopleEntryExtra(i));
       const q = nameProblem(`people[${i}].user`, o.user);
       if (q) fail(q);
       if ("tailnet" in o) {
-        if (typeof o.tailnet !== "string" || !TAILNET_LOGIN.test(o.tailnet)) fail(`accounts.people[${i}].tailnet is a Tailscale login, such as pat@example.com`);
+        if (typeof o.tailnet !== "string" || !TAILNET_LOGIN.test(o.tailnet)) fail(settings.accountsPeopleTailnet(i));
         tailnet[o.user as string] = o.tailnet as string;
       }
       return o.user as string;
@@ -99,25 +100,25 @@ export function validateAccounts(raw: unknown): Accounts {
   if (Object.keys(tailnet).length) a.tailnet = tailnet;
 
   const ssh: unknown = "ssh" in r ? r.ssh : [];
-  if (!Array.isArray(ssh)) fail("accounts.ssh is a list of names from accounts.people, and may be empty");
+  if (!Array.isArray(ssh)) fail(settings.accountsSshShape);
   const ss = ssh as unknown[];
   ss.forEach((n, i) => {
-    if (typeof n !== "string" || !a.people.includes(n)) fail(`accounts.ssh[${i}] is ${typeof n === "string" ? n.replace(/[^\x20-\x7e]/g, "").slice(0, 32) : "not a name"}, which isn't in accounts.people; name a person, spelled as in accounts.people`);
+    if (typeof n !== "string" || !a.people.includes(n)) fail(settings.accountsSshNotPerson(i, typeof n === "string" ? n.replace(/[^\x20-\x7e]/g, "").slice(0, 32) : settings.accountsSshNotAName));
   });
-  if (new Set(ss).size !== ss.length) fail("accounts.ssh names someone twice");
+  if (new Set(ss).size !== ss.length) fail(settings.accountsSshTwice);
   if (ss.length) a.ssh = ss as string[];
 
   if ("workspaces" in r) {
     const w = r.workspaces;
-    if (typeof w !== "object" || w === null || Array.isArray(w)) fail("accounts.workspaces is { \"pool\": ..., \"size\": ... }");
+    if (typeof w !== "object" || w === null || Array.isArray(w)) fail(settings.accountsWorkspacesShape);
     const o = w as Record<string, unknown>;
     const pool = "pool" in o ? o.pool : DEFAULT_POOL;
     const size = "size" in o ? o.size : 1;
     // Room for one digit, so the name with its number is still a short name.
-    if (typeof pool !== "string" || !/^[A-Za-z_][A-Za-z0-9._-]{0,30}$/.test(pool)) fail("accounts.workspaces.pool is the start of a macOS short name: letters, digits, '.', '_' or '-', at most 31");
+    if (typeof pool !== "string" || !/^[A-Za-z_][A-Za-z0-9._-]{0,30}$/.test(pool)) fail(settings.accountsWorkspacesPoolFormat);
     const q = nameProblem("workspaces.pool", pool);
     if (q) fail(q);
-    if (typeof size !== "number" || !Number.isInteger(size) || size < 1 || size > MAX_POOL) fail(`accounts.workspaces.size is a whole number from 1 to ${MAX_POOL}`);
+    if (typeof size !== "number" || !Number.isInteger(size) || size < 1 || size > MAX_POOL) fail(settings.accountsWorkspacesSize(MAX_POOL));
     a.workspaces = { pool: pool as string, size: size as number };
   }
 
@@ -126,12 +127,12 @@ export function validateAccounts(raw: unknown): Accounts {
   for (const { name } of named(a)) {
     const l = name.toLowerCase();
     const before = seen.get(l);
-    if (before !== undefined) fail(before === name ? `accounts names ${name} twice; each account has one role` : `accounts names ${before} and ${name}, which macOS counts as one account`);
+    if (before !== undefined) fail(before === name ? settings.accountsNameTwice(name) : settings.accountsNameSameAccount(before, name));
     seen.set(l, name);
   }
   for (const name of poolNames(a)) {
     const other = seen.get(name.toLowerCase());
-    if (other !== undefined) fail(`accounts names ${other}, which is a workspace account's name (${name}); pick another name, or another accounts.workspaces.pool`);
+    if (other !== undefined) fail(settings.accountsNameIsPoolName(other, name));
   }
   return a;
 }
@@ -140,29 +141,29 @@ export function validateAccounts(raw: unknown): Accounts {
 export function oldKeyProblem(c: Record<string, unknown>): string | undefined {
   const a = c.accounts as Record<string, unknown> | undefined;
   if ("remoteUser" in c) {
-    if (!a) return "taskbox.json: remoteUser is now accounts.agent";
-    if (c.remoteUser !== a.agent) return "taskbox.json: remoteUser and accounts.agent differ; keep accounts.agent and remove remoteUser";
+    if (!a) return settings.remoteUserRenamed;
+    if (c.remoteUser !== a.agent) return settings.remoteUserDiffers;
   }
   if ("screenSharingUsers" in c) {
-    if (!a) return "taskbox.json: screenSharingUsers is now accounts.people";
+    if (!a) return settings.screenSharingUsersRenamed;
     const ss = c.screenSharingUsers;
     const people = Array.isArray(a.people) ? (a.people as unknown[]).map((p) => (typeof p === "object" && p !== null ? (p as { user?: unknown }).user : p)) : [];
     const same = Array.isArray(ss) && ss.length === people.length && ss.every((n, i) => n === people[i]);
-    if (!same) return "taskbox.json: screenSharingUsers and accounts.people differ; keep accounts.people and remove screenSharingUsers";
+    if (!same) return settings.screenSharingUsersDiffers;
   }
   return undefined;
 }
 
 export function workspacesProblem(c: { approverKey?: unknown; approverKeyChange?: unknown; accounts: Accounts }): string | undefined {
   const key = c.approverKey; // shape, not trust
-  if (key === undefined) return c.approverKeyChange === undefined ? undefined : "taskbox.json: approverKeyChange names a new approver key, so approverKey is needed beside it";
+  if (key === undefined) return c.approverKeyChange === undefined ? undefined : settings.approverKeyChangeNeedsKey;
   const why = approverKeyProblem(key);
-  if (why) return `taskbox.json: ${why}`;
+  if (why) return settings.taskboxJsonProblem(why);
   if (c.approverKeyChange !== undefined) {
     const w = keyChangeProblem(c.approverKeyChange);
-    if (w) return `taskbox.json: ${w}`;
+    if (w) return settings.taskboxJsonProblem(w);
   }
-  if (c.accounts.agent === undefined) return "taskbox.json: approverKey turns workspaces on, and agents ask for a workspace as accounts.agent, so accounts.agent is needed too";
+  if (c.accounts.agent === undefined) return settings.approverKeyNeedsAgent;
   return undefined;
 }
 

@@ -3,6 +3,7 @@
 import { closeSync, constants, fstatSync, openSync, statfsSync } from "node:fs";
 import { readUpTo } from "../core/rootfile.ts";
 import { type FileRead, readState, STATE_MAX, type StateRead } from "./store.ts";
+import { workspaces as workspacesText } from "../copy/index.ts";
 
 // A link or anything that can't be opened reads as bad, never as missing.
 export function readStateFile(path: string, rootUid = 0): StateRead {
@@ -10,7 +11,7 @@ export function readStateFile(path: string, rootUid = 0): StateRead {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? readState(null, rootUid) : { kind: "bad", why: "the state can't be opened as a plain file" };
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? readState(null, rootUid) : { kind: "bad", why: workspacesText.stateNotOpened };
   }
   try {
     const st = fstatSync(fd);
@@ -19,7 +20,7 @@ export function readStateFile(path: string, rootUid = 0): StateRead {
     f.bytes = readUpTo(fd, Math.min(st.size, STATE_MAX + 1));
     return readState(f, rootUid);
   } catch {
-    return { kind: "bad", why: "the state can't be read" };
+    return { kind: "bad", why: workspacesText.stateNotRead };
   } finally {
     closeSync(fd);
   }

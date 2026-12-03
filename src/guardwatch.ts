@@ -6,6 +6,7 @@ import { GUARD_LABEL, LABEL_PREFIX } from "./config.ts";
 import { bootId, isBootId, monoNow } from "./core/boot.ts";
 import { isObj, readOwnedJson, writeOwnedText } from "./core/rootfile.ts";
 import type { Sys } from "./sys.ts";
+import { guard as guardText } from "./copy/index.ts";
 
 export const GUARDWATCH_LABEL = `${LABEL_PREFIX}.guardwatch`;
 export const BROKER_LABEL = `${LABEL_PREFIX}.broker`;
@@ -43,7 +44,7 @@ export function writeBeat(file: string, b: Omit<Beat, "v">, owner = 0): void {
   writeOwnedText(file, JSON.stringify({ v: 1, ...b }), { mode: 0o644, owner });
 }
 
-const beatOf = (b: unknown): Beat | string => (isObj(b) && b.v === 1 && isBootId(b.boot) && Number.isSafeInteger(b.mono) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && Number.isSafeInteger(b.at) ? { v: 1, boot: b.boot, mono: b.mono as number, pid: b.pid as number, at: b.at as number } : "out of shape");
+const beatOf = (b: unknown): Beat | string => (isObj(b) && b.v === 1 && isBootId(b.boot) && Number.isSafeInteger(b.mono) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && Number.isSafeInteger(b.at) ? { v: 1, boot: b.boot, mono: b.mono as number, pid: b.pid as number, at: b.at as number } : guardText.beatOutOfShape);
 export function readBeat(file: string, owner: number): Beat | undefined {
   const r = readOwnedJson(file, { owner, max: 1024 }, beatOf);
   return r.kind === "ok" ? r.value : undefined;
@@ -59,7 +60,7 @@ export interface WatchRecord {
   restarts: Record<string, number[]>;
   gaveUp: Record<string, boolean>;
 }
-const recordOf = (v: unknown): WatchRecord | string => (isObj(v) && isBootId(v.boot) && isObj(v.seen) && isObj(v.restarts) && isObj(v.gaveUp) ? (v as unknown as WatchRecord) : "out of shape");
+const recordOf = (v: unknown): WatchRecord | string => (isObj(v) && isBootId(v.boot) && isObj(v.seen) && isObj(v.restarts) && isObj(v.gaveUp) ? (v as unknown as WatchRecord) : guardText.beatOutOfShape);
 export function readRecord(file: string, owner: number, boot: string): WatchRecord {
   const r = readOwnedJson(file, { owner, max: 8192 }, recordOf);
   return r.kind === "ok" && r.value.boot === boot ? r.value : { boot, seen: {}, restarts: {}, gaveUp: {} };
@@ -79,9 +80,9 @@ export function judge(beat: Beat | undefined, now: { boot: string; mono: number 
   const age = mine ? now.mono - mine.mono : now.mono - firstSeen;
   const secs = Math.round(age / 1000);
   const limit = mine ? STALE_MS + RUN_MS : STALE_MS;
-  if (age <= limit) return age > STALE_MS ? { act: "none", why: `${what} hasn't moved for ${secs} s; if it still hasn't on the next run, it is restarted` } : { act: "none" };
-  const why = mine ? `${what} hasn't moved for ${secs} s, on two runs in a row` : `${what} has run for ${secs} s without writing a beat`;
-  if (restarts.filter((t) => now.mono - t < HOUR).length >= RESTARTS_PER_HOUR) return { act: "none", gaveUp: true, why: `${why}, but guardwatch has restarted it ${RESTARTS_PER_HOUR} times this hour, so it leaves it alone. At the box: as your admin user, type taskbox update` };
+  if (age <= limit) return age > STALE_MS ? { act: "none", why: guardText.guardwatchStill(what, secs) } : { act: "none" };
+  const why = mine ? guardText.guardwatchTwice(what, secs) : guardText.guardwatchNoBeat(what, secs);
+  if (restarts.filter((t) => now.mono - t < HOUR).length >= RESTARTS_PER_HOUR) return { act: "none", gaveUp: true, why: guardText.guardwatchLeftAlone(why, RESTARTS_PER_HOUR) };
   return { act: "restart", why };
 }
 
@@ -100,8 +101,8 @@ export async function guardwatchOnce(d: WatchDeps): Promise<string[]> {
   const rec = readRecord(w.record, owner, boot);
   const before = JSON.stringify(rec);
   const said: string[] = [];
-  const daemons: { label: string; what: string; beat: string; owner: () => Promise<number | undefined> }[] = [{ label: GUARD_LABEL, what: "the guard", beat: w.guardBeat, owner: async () => owner }];
-  if (isFile(w.brokerPlist)) daemons.push({ label: BROKER_LABEL, what: "the key broker", beat: w.brokerBeat, owner: () => uidOf(d.sys, BROKER_ACCOUNT) });
+  const daemons: { label: string; what: string; beat: string; owner: () => Promise<number | undefined> }[] = [{ label: GUARD_LABEL, what: guardText.guardWhat, beat: w.guardBeat, owner: async () => owner }];
+  if (isFile(w.brokerPlist)) daemons.push({ label: BROKER_LABEL, what: guardText.brokerWhat, beat: w.brokerBeat, owner: () => uidOf(d.sys, BROKER_ACCOUNT) });
   for (const x of daemons) {
     const print = await d.sys.run("/bin/launchctl", ["print", `system/${x.label}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
     const pid = print.code === 0 ? runningPid(print.stdout) : undefined;
@@ -113,13 +114,13 @@ export async function guardwatchOnce(d: WatchDeps): Promise<string[]> {
     rec.gaveUp[x.label] = v.act === "none" && v.gaveUp === true;
     rec.restarts[x.label] = restarts;
     if (v.act === "none") {
-      if (v.why) said.push(`guardwatch: ${v.why}.`);
+      if (v.why) said.push(guardText.guardwatchProblem(v.why));
       continue;
     }
     const k = await d.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${x.label}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
     restarts.push(mono);
     delete rec.seen[x.label];
-    said.push(`guardwatch: ${v.why}, so it was restarted${k.code === 0 ? "" : `, but launchctl refused (exit ${k.code})`}.`);
+    said.push(guardText.guardwatchRestarted(v.why, k.code === 0 ? "" : guardText.guardwatchRefused(k.code)));
   }
   if (JSON.stringify(rec) !== before) writeOwnedText(w.record, JSON.stringify(rec), { mode: 0o644, owner });
   // The guard's Log rotates the file.
@@ -154,10 +155,10 @@ export type BeatNow = { age: number; at: number; gaveUp: boolean } | { none: str
 export async function beatState(sys: Pick<Sys, "run">, file: string, owner: number | undefined, record: string, label: string, rootUid = 0): Promise<BeatNow> {
   const boot = await bootId(sys);
   const mono = await monoNow(sys);
-  if (!boot || mono === undefined) return { none: "this boot's clock can't be read", gaveUp: false };
+  if (!boot || mono === undefined) return { none: guardText.beatNoClock, gaveUp: false };
   const gaveUp = readRecord(record, rootUid, boot).gaveUp[label] === true;
   const b = owner === undefined ? undefined : readBeat(file, owner);
-  if (!b || b.boot !== boot) return { none: b ? "it hasn't written a beat since the box started" : "it has written no beat", gaveUp };
+  if (!b || b.boot !== boot) return { none: b ? guardText.beatNoneSinceBoot : guardText.beatNone, gaveUp };
   return { age: Math.max(0, mono - b.mono), at: b.at, gaveUp };
 }
 

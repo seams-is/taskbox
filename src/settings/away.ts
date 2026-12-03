@@ -1,6 +1,7 @@
 // publicAddress names sources taskbox knows, never URLs. restartPlan has no default: it is a
 // written choice, made once.
 import type { Config } from "./core.ts";
+import { settings } from "../copy/index.ts";
 
 export const PUBLIC_ADDRESS_SOURCES = ["cloudflare-trace", "ipify"] as const;
 export type PublicAddressSource = (typeof PUBLIC_ADDRESS_SOURCES)[number];
@@ -38,20 +39,20 @@ export function awayOf(cfg: Config | undefined): AwaySettings {
 export function checkAway(c: Config, warn: (line: string) => void = () => {}): void {
   if (!("away" in c)) return;
   const a = c.away as Record<string, unknown>;
-  if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error("taskbox.json: away is an object");
+  if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error(settings.awayObject);
   for (const [k, v] of Object.entries(a)) {
     if (k === "publicAddress") {
-      if (!Array.isArray(v) || v.length < 1 || v.length > 2 || new Set(v).size !== v.length || !v.every((x) => (PUBLIC_ADDRESS_SOURCES as readonly unknown[]).includes(x))) throw new Error(`taskbox.json: away.publicAddress is one or two of ${PUBLIC_ADDRESS_SOURCES.join(", ")}`);
+      if (!Array.isArray(v) || v.length < 1 || v.length > 2 || new Set(v).size !== v.length || !v.every((x) => (PUBLIC_ADDRESS_SOURCES as readonly unknown[]).includes(x))) throw new Error(settings.awayPublicAddress(PUBLIC_ADDRESS_SOURCES.join(", ")));
       continue;
     }
     if (k === "restartPlan") {
-      if (!(RESTART_PLANS as readonly unknown[]).includes(v)) throw new Error(`taskbox.json: away.restartPlan is one of ${RESTART_PLANS.join(", ")}`);
+      if (!(RESTART_PLANS as readonly unknown[]).includes(v)) throw new Error(settings.awayRestartPlan(RESTART_PLANS.join(", ")));
       continue;
     }
     if (k === "kvm") {
       const o = v as Record<string, unknown> | null;
       const keys = o && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).sort().join(",") : "";
-      if (keys !== "tag,tailnetName" || typeof o!.tailnetName !== "string" || !KVM_NAME.test(o!.tailnetName) || typeof o!.tag !== "string" || !KVM_TAG.test(o!.tag)) throw new Error('taskbox.json: away.kvm is { "tailnetName": the KVM\'s name in the tailnet, "tag": "tag:..." }');
+      if (keys !== "tag,tailnetName" || typeof o!.tailnetName !== "string" || !KVM_NAME.test(o!.tailnetName) || typeof o!.tag !== "string" || !KVM_TAG.test(o!.tag)) throw new Error(settings.awayKvm);
       continue;
     }
     if (RETIRED_AWAY.includes(k)) {
@@ -60,10 +61,10 @@ export function checkAway(c: Config, warn: (line: string) => void = () => {}): v
     }
     const b = AWAY_BOUNDS[k as AwayNumber];
     if (!b) {
-      warn(`taskbox.json: away has no setting ${k.replace(/[^\x20-\x7e]/g, "").slice(0, 30)} that this release reads, so it is passed over`);
+      warn(settings.awayNoSetting(k.replace(/[^\x20-\x7e]/g, "").slice(0, 30)));
       delete a[k];
       continue;
     }
-    if (!Number.isInteger(v) || (v as number) < b[0] || (v as number) > b[1]) throw new Error(`taskbox.json: away.${k} is ${b[0]} to ${b[1]}`);
+    if (!Number.isInteger(v) || (v as number) < b[0] || (v as number) > b[1]) throw new Error(settings.awayRange(k, b[0], b[1]));
   }
 }

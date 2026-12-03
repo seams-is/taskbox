@@ -6,6 +6,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { APPROVER_NAMESPACE, type Verifier } from "../approver.ts";
 import type { RunResult, Sys } from "../sys.ts";
+import { workspaces } from "../copy/index.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const PRINCIPAL = "taskbox-approve";
@@ -34,12 +35,12 @@ export interface VerifyDeps {
 export function tmpProblem(tmp: string, uid = process.getuid?.() ?? 0): string | undefined {
   try {
     const st = lstatSync(tmp);
-    if (!st.isDirectory()) return "isn't a folder";
-    if (st.uid !== uid) return "isn't the checker's own";
-    if ((st.mode & 0o022) !== 0) return "can be written by others";
+    if (!st.isDirectory()) return workspaces.checkerNotFolder;
+    if (st.uid !== uid) return workspaces.checkerNotOwn;
+    if ((st.mode & 0o022) !== 0) return workspaces.checkerWritable;
     return undefined;
   } catch {
-    return "is missing";
+    return workspaces.checkerMissing;
   }
 }
 
@@ -47,15 +48,15 @@ const ARMOUR = /^-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]{100,2000}-----E
 
 // Undefined when the signature is the key's, over message, in the namespace, with the user present.
 export async function verifySignature(d: VerifyDeps, o: { key: string; message: string; signature: string; namespace: typeof APPROVER_NAMESPACE | "taskbox-control" }): Promise<string | undefined> {
-  if (!APPROVER_KEY.test(o.key)) return "No approver key is pinned on this box yet, so nothing can be approved.";
-  if (!ARMOUR.test(o.signature)) return "The signature isn't one taskbox reads.";
+  if (!APPROVER_KEY.test(o.key)) return workspaces.approveNoKeyPinned;
+  if (!ARMOUR.test(o.signature)) return workspaces.signatureNotRead;
   const flags = skFlags(new TextEncoder().encode(o.signature), o.namespace);
-  if (flags === undefined || (flags & 0x01) === 0) return "The signature doesn't show its signer was present.";
+  if (flags === undefined || (flags & 0x01) === 0) return workspaces.signatureNotPresent;
   const bad = tmpProblem(d.tmp);
-  if (bad) return `taskbox's folder for checking signatures ${bad}.`;
+  if (bad) return workspaces.checkerFolderBad(bad);
   const signers = `${PRINCIPAL} namespaces="${o.namespace}" ${o.key}\n`;
   const r = await inVerifyFolder(d.tmp, { signers, signature: o.signature, readable: true }, (f) => d.run(SSH_KEYGEN, ["-Y", "verify", "-f", f.signers, "-I", PRINCIPAL, "-n", o.namespace, "-s", f.signature], { stdin: o.message, timeoutMs: 20_000 }));
-  return r.code !== 0 ? "The statement isn't signed by the approver key." : undefined;
+  return r.code !== 0 ? workspaces.statementNotSigned : undefined;
 }
 
 // Fails closed: any other namespace, a key that isn't a security key's P-256 key, no user presence,

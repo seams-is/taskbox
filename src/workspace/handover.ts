@@ -4,6 +4,7 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, type Stats, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sys } from "../sys.ts";
+import { workspaces } from "../copy/index.ts";
 
 // In /Users so the rename stays on one volume.
 export const CLEARED = ".taskbox-cleared";
@@ -110,25 +111,25 @@ export function remakeHome(d: HandoverDeps, a: Account, home: string): boolean {
 
 // The account must run nothing: the caller stopped it.
 export function moveAside(d: HandoverDeps, a: Account): string | undefined {
-  if (!usersOk(d)) return `${d.usersDir} isn't root's alone`;
+  if (!usersOk(d)) return workspaces.handoverUsersNotRoots(d.usersDir);
   const dir = clearedDir(d);
-  if (!dir) return `${join(d.usersDir, CLEARED)} isn't root's folder at mode 700`;
+  if (!dir) return workspaces.handoverClearedNotRoots(join(d.usersDir, CLEARED));
   const home = join(d.usersDir, a.user);
   let st;
   try {
     st = (d.lstat ?? lstatSync)(home);
   } catch {
-    return remakeHome(d, a, home) ? undefined : `${a.user}'s home couldn't be made`;
+    return remakeHome(d, a, home) ? undefined : workspaces.handoverHomeNotMade(a.user);
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== a.uid) return `${a.user}'s home isn't its own folder`;
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== a.uid) return workspaces.handoverHomeNotOwn(a.user);
   let at = d.now();
   while (existsIn(dir, `${a.user}-${at}`)) at++;
   try {
     renameSync(home, join(dir, `${a.user}-${at}`));
   } catch {
-    return `${a.user}'s home couldn't be moved aside`;
+    return workspaces.handoverHomeNotMoved(a.user);
   }
-  return remakeHome(d, a, home) ? undefined : `${a.user}'s home couldn't be made again at mode 700`;
+  return remakeHome(d, a, home) ? undefined : workspaces.handoverHomeNotAgain(a.user);
 }
 
 const existsIn = (dir: string, name: string) => {

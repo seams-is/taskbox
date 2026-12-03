@@ -6,6 +6,7 @@ import { POOL_USER, validateAccounts } from "./access.ts";
 import { LABEL_PREFIX, PROJECT_NAME } from "./settings/core.ts";
 import { readInForce, settingsFilesForApp } from "./settings/inforce.ts";
 import { hopSettings } from "./migrate/v2settings.ts";
+import { settings as settingsText } from "./copy/index.ts";
 
 export { type AwaySettings, awayOf, checkAway, DEFAULT_AWAY, PUBLIC_ADDRESS_SOURCES, type PublicAddressSource, RESTART_PLANS, type RestartPlan } from "./settings/away.ts";
 export { DEFAULT_WORKSPACES, type WorkspaceSettings, workspacesOf } from "./settings/workspaces.ts";
@@ -96,12 +97,12 @@ export function boxNames(dir: string, rootUid = 0): BoxNames {
       c = readJson<unknown>(join(dir, "taskbox.json"));
     } catch {
       c = existsSync(join(dir, "taskbox.json")) ? undefined : hopSettings(dir, rootUid);
-      if (!c) throw new Error("taskbox.json can't be read");
+      if (!c) throw new Error(settingsText.taskboxJsonUnreadable);
     }
   }
   const o = c && typeof c === "object" ? (c as { project?: unknown; accounts?: unknown }) : {};
-  if (typeof o.project !== "string" || !PROJECT_NAME.test(o.project)) throw new Error("taskbox.json has no project");
-  if (o.accounts === undefined) throw new Error("taskbox.json has no accounts.service");
+  if (typeof o.project !== "string" || !PROJECT_NAME.test(o.project)) throw new Error(settingsText.taskboxJsonNoProject);
+  if (o.accounts === undefined) throw new Error(settingsText.taskboxJsonNoService);
   const a = validateAccounts(o.accounts);
   return { project: o.project, service: a.service, ...(a.agent !== undefined ? { agent: a.agent } : {}) };
 }
@@ -187,7 +188,7 @@ export interface Paths {
 
 export function paths(root: string, box: BoxNames): Paths {
   const { project, service, agent } = box;
-  if (!PROJECT_NAME.test(project)) throw new Error(`not a project name: ${project.replace(/[^\x20-\x7e]/g, "").slice(0, 30)}`);
+  if (!PROJECT_NAME.test(project)) throw new Error(settingsText.projectNameBad(project.replace(/[^\x20-\x7e]/g, "").slice(0, 30)));
   validateAccounts({ service, ...(agent !== undefined ? { agent } : {}) });
   const opt = join(root, "opt/taskbox");
   const serviceHome = join(root, "Users", service);

@@ -1,5 +1,6 @@
 // Light and Heavy hold their CPUs and memory out of the VM budget; Whole holds all of it.
 import type { Config } from "./core.ts";
+import { settings } from "../copy/index.ts";
 
 export interface LightSize {
   cpus: number;
@@ -67,28 +68,28 @@ export function workspacesOf(cfg: Config | undefined): WorkspaceSettings {
 export function checkWorkspaces(c: Config): void {
   if (!("workspaces" in c)) return;
   const w = c.workspaces as unknown;
-  if (!isObj(w)) throw new Error("taskbox.json: workspaces is an object");
+  if (!isObj(w)) throw new Error(settings.workspacesObject);
   for (const [k, v] of Object.entries(w)) {
     if (k === "sizes") continue;
     const b = BOUNDS[k as keyof typeof BOUNDS];
-    if (!Object.hasOwn(BOUNDS, k) || !b) throw new Error(`taskbox.json: workspaces.${k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)} isn't a workspaces setting`);
-    if (!whole(v, b[0], b[1])) throw new Error(`taskbox.json: workspaces.${k} is a whole number, ${b[0]} to ${b[1]}`);
+    if (!Object.hasOwn(BOUNDS, k) || !b) throw new Error(settings.workspacesNotASetting(k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
+    if (!whole(v, b[0], b[1])) throw new Error(settings.workspacesWhole(k, b[0], b[1]));
   }
   if (!("sizes" in w)) return;
-  if (!isObj(w.sizes)) throw new Error("taskbox.json: workspaces.sizes is an object of light, heavy and whole");
+  if (!isObj(w.sizes)) throw new Error(settings.workspacesSizesObject);
   for (const [name, v] of Object.entries(w.sizes)) {
-    const at = `taskbox.json: workspaces.sizes.${name.replace(/[^\x20-\x7e]/g, "").slice(0, 20)}`;
-    if (name !== "light" && name !== "heavy" && name !== "whole") throw new Error(`${at} isn't a size: the sizes are light, heavy and whole`);
-    if (!isObj(v)) throw new Error(`${at} is an object`);
+    const at = settings.workspacesSizesAt(name.replace(/[^\x20-\x7e]/g, "").slice(0, 20));
+    if (name !== "light" && name !== "heavy" && name !== "whole") throw new Error(settings.sizeNotASize(at));
+    if (!isObj(v)) throw new Error(settings.sizeIsObject(at));
     const keys = name === "whole" ? ["maxAtOnce", "nice"] : ["cpus", "memoryGB", "nice", "maxAtOnce"];
     for (const [k, x] of Object.entries(v)) {
-      if (!keys.includes(k)) throw new Error(`${at}.${k.replace(/[^\x20-\x7e]/g, "").slice(0, 20)} isn't a setting of a ${name} size: it takes ${keys.join(", ")}`);
-      if (k === "cpus" && !whole(x, 1, 64)) throw new Error(`${at}.cpus is 1 to 64`);
-      if (k === "memoryGB" && !whole(x, 1, 512)) throw new Error(`${at}.memoryGB is whole GB, 1 to 512`);
-      if (k === "nice" && !whole(x, 0, 20)) throw new Error(`${at}.nice is 0 to 20`);
-      if (k === "maxAtOnce" && !whole(x, 1, name === "whole" ? 1 : 8)) throw new Error(`${at}.maxAtOnce is ${name === "whole" ? "1: a Whole never runs beside another workspace" : "1 to 8"}`);
+      if (!keys.includes(k)) throw new Error(settings.sizeNotASetting(at, k.replace(/[^\x20-\x7e]/g, "").slice(0, 20), name, keys.join(", ")));
+      if (k === "cpus" && !whole(x, 1, 64)) throw new Error(settings.sizeCpus(at));
+      if (k === "memoryGB" && !whole(x, 1, 512)) throw new Error(settings.sizeMemory(at));
+      if (k === "nice" && !whole(x, 0, 20)) throw new Error(settings.sizeNice(at));
+      if (k === "maxAtOnce" && !whole(x, 1, name === "whole" ? 1 : 8)) throw new Error(settings.workspaceSizeMaxAtOnce(at, name === "whole" ? settings.sizeMaxAtOnceWhole : settings.sizeMaxAtOnceRange));
     }
   }
   const s = workspacesOf(c).sizes;
-  if (s.heavy.memoryGB < s.light.memoryGB || s.heavy.cpus < s.light.cpus) throw new Error("taskbox.json: workspaces.sizes.heavy holds at least what light holds");
+  if (s.heavy.memoryGB < s.light.memoryGB || s.heavy.cpus < s.light.cpus) throw new Error(settings.sizeHeavyHoldsLight);
 }

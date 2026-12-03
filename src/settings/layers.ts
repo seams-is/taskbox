@@ -7,6 +7,7 @@ import { within } from "./classes.ts";
 import { checkConfig, type Config } from "./core.ts";
 import { readInForce, settingsFilesForApp } from "./inforce.ts";
 import { hopSettings } from "../migrate/v2settings.ts";
+import { settings as settingsText } from "../copy/index.ts";
 
 type Warn = (line: string) => void;
 const check = (s: Record<string, unknown>, warn: Warn) => checkConfig(structuredClone(s) as unknown as Config, warn);
@@ -21,7 +22,7 @@ export function layeredConfig(product: Record<string, unknown>, box?: BoxFile, w
   try {
     check(layered, () => {});
   } catch (e) {
-    return Object.assign(check(product, warn), said, { boxProblem: (e as Error).message.replace(/^taskbox\.json: /, "with box.json, ") });
+    return Object.assign(check(product, warn), said, { boxProblem: (e as Error).message.replace(/^taskbox\.json: /, settingsText.withBoxJson) });
   }
   return Object.assign(check(layered, warn), said, { boxKeys: kept.map(([k]) => k) });
 }
@@ -34,7 +35,7 @@ export function loadConfig(dir: string, boxFile?: string, rootUid = 0, warn: War
       const { sha, held, overlayKeys, overlayProblem, unknown } = f.value;
       return Object.assign(loadConfigFrom(f.value.doc, boxFile, rootUid, warn), { settingsIn: { sha, held, overlayKeys, unknown, ...(overlayProblem ? { overlayProblem } : {}) } });
     } catch {
-      if (!existsSync(join(dir, "taskbox.json"))) throw new Error(`the settings in force (${f.value.sha.slice(0, 12)}) don't pass this release's checks`);
+      if (!existsSync(join(dir, "taskbox.json"))) throw new Error(settingsText.inForceNotPassing(f.value.sha.slice(0, 12)));
     }
   }
   if (!existsSync(join(dir, "taskbox.json"))) {

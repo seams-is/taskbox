@@ -2,24 +2,25 @@
 import { BUG } from "../bug.ts";
 import { TAILNET_LOGIN as LOGIN } from "../access.ts";
 import type { CommandSpec } from "../command.ts";
+import { guard, guard as guardText } from "../copy/index.ts";
 
 const SHORT = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 
 export const commands: CommandSpec[] = [
   {
     path: ["policy", "show"],
-    summary: "The tailnet policy's entries for this box. --whole prints a whole policy file.",
+    summary: guard.policySummary,
     who: ["anyone"],
     flags: ["json"],
     options: [
-      { name: "--owner", value: "LOGIN", check: (v) => LOGIN.test(v) },
-      { name: "--admin", value: "NAME", check: (v) => SHORT.test(v), repeat: true },
+      { name: "--owner", value: guardText.valueLogin, check: (v) => LOGIN.test(v) },
+      { name: "--admin", value: guardText.valueName, check: (v) => SHORT.test(v), repeat: true },
       { name: "--whole" },
     ],
     file: (c) => c.opts.whole === true,
         // The controller reads --json, and its answer must name the real Tailscale login, never a placeholder.
-    check: ({ opts, flags }) => (flags.json !== undefined && typeof opts.owner !== "string" ? "policy show --json needs --owner with your Tailscale login, which the controller passes." : undefined),
-    did: "Printed the policy. Nothing changed.",
+    check: ({ opts, flags }) => (flags.json !== undefined && typeof opts.owner !== "string" ? guard.policyJsonNeedsOwner : undefined),
+    did: guard.policyPrinted,
     shell: true,
     async run(c) {
       const { loadConfig, tagOf } = await import("../config.ts");
@@ -34,7 +35,7 @@ export const commands: CommandSpec[] = [
       // The box's admins are always read here (--admin only adds names), each role checked on its own since a nested group hides an admin from the group's list.
       const listed = await adminsOf(c.ops.sys);
       if (listed === undefined) {
-        c.say(`The admin group can't be read, so no policy is printed: it could accept an admin. ${BUG}`);
+        c.say(guard.policyAdminGroupUnreadable(BUG));
         return 1;
       }
       const admins = new Set([...listed, ...extra]);
@@ -44,7 +45,7 @@ export const commands: CommandSpec[] = [
       // Only the accounts taskbox made get SSH accept: a settings name alone gives nothing.
       const own = await ownAccess(c.ops.sys, cfg.accounts.agent, named0, readRecord(c.p.accountsRecord), readPoolRecord(c.p.poolRecord));
       if ("refuse" in own) {
-        c.say(`${own.refuse}. Nothing printed. As your admin user, type taskbox update, and check what it says about that account.`);
+        c.say(guard.policyOwnerRefused(own.refuse));
         return 1;
       }
       const pool = own.pool;
@@ -55,7 +56,7 @@ export const commands: CommandSpec[] = [
         const a = await adminState(c.ops.sys, name);
         if (a === "admin") admins.add(name);
         if (a === "unknown") {
-          c.say(`taskbox can't tell whether ${name} is an admin, so no policy is printed. ${BUG}`);
+          c.say(guard.policyAdminUnknown(name, BUG));
           return 1;
         }
       }
@@ -65,7 +66,7 @@ export const commands: CommandSpec[] = [
         const temp = openWindow(cfg.adminSsh, c.ops.sys.now());
         pol = policyFor(accounts, { ...(owner !== undefined ? { owner } : {}), admins: [...admins], tag: tagOf(cfg), ...(temp ? { adminSsh: temp } : {}) }, pool);
       } catch (e) {
-        c.say(`${(e as Error).message}. Nothing printed.`);
+        c.say(guard.policyProblem((e as Error).message));
         return 1;
       }
       const print = (text: string) => {
@@ -73,19 +74,19 @@ export const commands: CommandSpec[] = [
       };
       if (c.opts.whole) print(policyText(pol));
       else {
-        c.say("The tailnet policy's entries for this box. Add each one to your policy file in the admin console, in the steps in docs/tailnet-policy.md. Keep what the file already has.");
+        c.say(guard.policyHeading);
         c.say("");
         print(policyEntries(pol));
       }
-      if (own.notYet.length) (c.opts.whole ? c.err : c.say)(`${own.notYet.join(" and ")} ${own.notYet.length === 1 ? "isn't" : "aren't"} made yet, so the policy leaves ${own.notYet.length === 1 ? "it" : "them"} out. Type this again after taskbox update.`);
-      if (owner === undefined) (c.opts.whole ? c.err : c.say)("Put your Tailscale login in place of YOUR_LOGIN, or type taskbox policy show --owner <your login>.");
+      if (own.notYet.length) (c.opts.whole ? c.err : c.say)(guard.policyNotYet(own.notYet.join(guard.policyAnd), own.notYet.length === 1 ? guard.policyIsnt : guard.policyArent, own.notYet.length === 1 ? "it" : "them"));
+      if (owner === undefined) (c.opts.whole ? c.err : c.say)(guard.policyLoginHint);
       const { readInstallId } = await import("../answers.ts");
       const installId = readInstallId(c.own.installId);
       if (!c.flags.json) return 0;
       try {
         return { exit: 0, result: policyAnswer(pol, installId) };
       } catch (e) {
-        c.say(`${(e as Error).message}. Nothing printed.`);
+        c.say(guard.policyProblem((e as Error).message));
         return 1;
       }
     },

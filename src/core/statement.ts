@@ -8,6 +8,7 @@ import { parseSshsig, rsOf, SK } from "./sshsig.ts";
 import { fromB64url, toB64url, verifySignature, type VerifyDeps } from "../workspace/approval.ts";
 import { badKey, isObj, safeParse } from "./rootfile.ts";
 import { NONCE, SUBJECT } from "./nonces.ts";
+import { guard } from "../copy/index.ts";
 
 export const CONTROL_NS = "taskbox-control";
 export const SIGNED_FOR_MS = 5 * 60_000;
@@ -65,13 +66,13 @@ export function canonical(v: unknown, depth = 4): Json | undefined {
 
 export function statementText(s: Statement): string {
   const args = canonical(s.args);
-  if (!isObj(args)) throw new Error("a statement's args are an object of JSON values");
+  if (!isObj(args)) throw new Error(guard.statementArgsBad);
   return JSON.stringify({ v: 1, ns: CONTROL_NS, box: s.box, action: s.action, args, subject: s.subject, nonce: s.nonce, at: s.at });
 }
 
 export function statementFor(o: { box: string; action: string; args: Args; subject: string; nonce: string; now: number }): Statement {
   const s: Statement = { v: 1, ns: CONTROL_NS, box: o.box, action: o.action, args: canonical(o.args) as Args, subject: o.subject, nonce: o.nonce, at: `${new Date(o.now).toISOString().slice(0, 19)}Z` };
-  if (parseStatement(statementText(s)) === undefined) throw new Error("that statement isn't one the box reads");
+  if (parseStatement(statementText(s)) === undefined) throw new Error(guard.statementNotRead);
   return s;
 }
 
@@ -123,11 +124,11 @@ export class Verified {
     Object.freeze(this);
   }
   static signer(fingerprint: string): Verified {
-    if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) throw new Error("not a key's fingerprint");
-    return new Verified(`key ${fingerprint}`, `approver (signed, key ${fingerprint})`);
+    if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) throw new Error(guard.fingerprintBad);
+    return new Verified(`key ${fingerprint}`, guard.signerActor(fingerprint));
   }
   static principal(name: string): Verified {
-    if (!/^[a-z][a-z0-9 _-]{0,40}$/.test(name)) throw new Error("not a principal's name");
+    if (!/^[a-z][a-z0-9 _-]{0,40}$/.test(name)) throw new Error(guard.principalBad);
     return new Verified(`principal ${name}`, name);
   }
 }
@@ -147,21 +148,21 @@ export interface Want {
 export const VERIFY_PER_MINUTE = 60;
 let budget = { from: 0, n: 0 };
 export async function checkSigned(d: VerifyDeps, o: { word: string; keys: readonly string[]; installId: string; now: number; nonce: (subject: string) => string | undefined; want: Want }): Promise<Checked> {
-  if (!o.keys.length) return refuse("denied", "No approver key is pinned on this box yet. Type taskbox key trust approver at the box.");
+  if (!o.keys.length) return refuse("denied", guard.statementNoKeyPinned);
   const parts = splitSigned(o.word);
-  if (!parts) return refuse("signature", "The signed request isn't one taskbox reads.");
+  if (!parts) return refuse("signature", guard.statementSignedNotRead);
   const s = parseStatement(parts.statement);
-  if (!s) return refuse("signature", "The statement isn't one taskbox reads.");
-  if (s.box !== o.installId) return refuse("denied", "The statement is for another box.");
-  if (Math.abs(o.now - Date.parse(s.at)) > SIGNED_FOR_MS) return refuse("expired", "The statement is more than 5 minutes from the box's clock.");
-  if (s.action !== o.want.action || s.subject !== o.want.subject) return refuse("denied", `The statement signs ${s.action} for ${s.subject}, which isn't this command.`);
+  if (!s) return refuse("signature", guard.statementNotReadBox);
+  if (s.box !== o.installId) return refuse("denied", guard.statementOtherBox);
+  if (Math.abs(o.now - Date.parse(s.at)) > SIGNED_FOR_MS) return refuse("expired", guard.statementClock);
+  if (s.action !== o.want.action || s.subject !== o.want.subject) return refuse("denied", guard.statementNotThisCommand(s.action, s.subject));
   const want = canonical(o.want.args);
-  if (want === undefined || JSON.stringify(want) !== JSON.stringify(s.args)) return refuse("denied", "The statement's arguments aren't this command's.");
+  if (want === undefined || JSON.stringify(want) !== JSON.stringify(s.args)) return refuse("denied", guard.statementArgsNotCommands);
   // The signature first, so a stale but signed word is told apart from junk. Past VERIFY_PER_MINUTE a
   // stale word is refused unchecked, so a flood can't make the box run ssh-keygen without end.
   const stale = o.nonce(s.subject) !== s.nonce;
   if (o.now - budget.from >= 60_000 || o.now < budget.from) budget = { from: o.now, n: 0 };
-  if (stale && budget.n >= VERIFY_PER_MINUTE) return refuse("stale-state", "The statement's nonce isn't the box's current one: another signed request applied first.");
+  if (stale && budget.n >= VERIFY_PER_MINUTE) return refuse("stale-state", guard.signedNonceMoved);
   budget.n++;
   let signer: string | undefined;
   // Only the key the signature names is tried, and only once it checks in process: a forged one costs
@@ -173,9 +174,9 @@ export async function checkSigned(d: VerifyDeps, o: { word: string; keys: readon
       break;
     }
   }
-  if (signer === undefined) return refuse("signature", "The statement isn't signed by an approver key this box pins, with its holder present.");
+  if (signer === undefined) return refuse("signature", guard.statementNotSigned);
   const current = o.nonce(s.subject);
-  if (current === undefined || current !== s.nonce) return { ...refuse("stale-state", "The statement's nonce isn't the box's current one: another signed request applied first."), signer: Verified.signer(signer) };
+  if (current === undefined || current !== s.nonce) return { ...refuse("stale-state", guard.signedNonceMoved), signer: Verified.signer(signer) };
   return { ok: true, statement: s, signer };
 }
 

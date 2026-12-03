@@ -6,6 +6,7 @@ import { type CommandSpec, parse } from "./command.ts";
 import { realClock } from "./clock.ts";
 import { envelope } from "./envelope.ts";
 import { firstWords, registry, shellCommands } from "./registry.ts";
+import { workspaces } from "./copy/index.ts";
 
 export const shellWords = (): string[] => firstWords(shellCommands());
 const TASKBOX = "/opt/taskbox/bin/taskbox";
@@ -27,15 +28,15 @@ export function words(line: string): string[] | undefined {
 
 export function commandFor(line: string, specs: readonly CommandSpec[] = registry()): { args: string[] } | { no: string } {
   const w = words(line.trim());
-  if (!w) return { no: "Only taskbox's own commands work here, with plain words and quotes." };
+  if (!w) return { no: workspaces.shellOnlyOwn };
   const args = w[0] === "taskbox" ? w.slice(1) : w;
   if (!args.length) return { args: ["status"] };
   const shell = specs.filter((s) => s.shell);
-  const here = `Here you can type: ${firstWords(shell).join(", ")}. Admin work is done at the box, as your admin user.`;
+  const here = workspaces.shellHere(firstWords(shell).join(", "));
   const p = parse(specs, args);
   if (!p.ok) {
     const mine = p.path && p.usage && shell.some((s) => s.path.join(" ") === p.path!.join(" "));
-    return mine ? { no: `${p.line} ${p.usage}` } : { no: here };
+    return mine ? { no: workspaces.shellUsageLine(p.line, p.usage) } : { no: here };
   }
   if (!p.spec.shell) return { no: here };
   // A raw command's words would reach taskbox unchecked by this parser, so the shell runs none.
@@ -69,12 +70,12 @@ if (import.meta.main) {
     const argv = process.argv.slice(2).filter((a) => !["-l", "--login", "-i"].includes(a));
     if (argv[0] === "-c") process.exit(await run(argv[1] ?? ""));
     if (argv.length) process.exit(await run(argv.join(" ")));
-    console.log(`taskbox. Type ${shellWords().join(", ")}, or exit.`);
-    process.stdout.write("taskbox> ");
+    console.log(workspaces.shellType(shellWords().join(", ")));
+    process.stdout.write(workspaces.shellPrompt);
     for await (const line of console) {
       if (/^\s*(exit|logout|quit)\s*$/.test(line)) break;
       if (line.trim()) await run(line);
-      process.stdout.write("taskbox> ");
+      process.stdout.write(workspaces.shellPrompt);
     }
     process.stdout.write("\n");
     process.exit(0);
