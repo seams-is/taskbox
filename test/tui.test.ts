@@ -442,7 +442,7 @@ describe("the box's name", () => {
     const root = tempRoot();
     mkdirSync(join(root, "opt/taskbox/app"), { recursive: true });
     writeFileSync(join(root, "opt/taskbox/app/taskbox.json"), JSON.stringify({ project: "app", accounts: { service: "taskbox" } }));
-    expect(await boxNameOf(sys({ dns: "taskbox-1.tail1234.ts.net.", computer: "iPhone" }), root)).toBe("taskbox-1");
+    expect(await boxNameOf(sys({ dns: "taskbox-1.example.ts.net.", computer: "iPhone" }), root)).toBe("taskbox-1");
     expect(await boxNameOf(sys({ computer: "Studio" }), "/nonexistent")).toBe("Studio");
     expect(await boxNameOf(sys({}), "/nonexistent")).toBe(tui.thisBox);
   });
