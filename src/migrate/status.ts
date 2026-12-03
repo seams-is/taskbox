@@ -28,6 +28,8 @@ const WORDS: Record<Step, string> = {
 // Past these with no step done, the upgrade is stuck: the guard begins it within a minute, and a step retries for a few.
 export const START_MS = 10 * 60_000;
 export const STEP_MS = 15 * 60_000;
+// Steps that wait on jobs, downloads or the proof take longer than the rest.
+const STEP_LIMIT_MS: Partial<Record<Step, number>> = { "v2-jobs": CAP_MS, tools: 120 * 60_000, proof: 75 * 60_000 };
 
 export interface UpgradeView {
   lines: string[];
@@ -54,7 +56,7 @@ export function upgradeView(stateDir: string, p: Pick<Paths, "opt" | "guardPlist
   if (j.failed) return { lines: [`Upgrade:   stopped: ${j.failed.slice(0, 160)}. v2.6.1's rollback watcher takes the box back.`], advancing: false };
   const step = nextStep(j)!;
   const last = Math.max(j.startedAt, ...Object.values(j.done));
-  if (now - last > (step === "v2-jobs" ? CAP_MS : STEP_MS)) return stuck(j.tag, WORDS[step], last, j.notes);
+  if (now - last > (STEP_LIMIT_MS[step] ?? STEP_MS)) return stuck(j.tag, WORDS[step], last, j.notes);
   const out = [`Upgrade:   to ${j.tag}: ${WORDS[step]}${j.tries ? ` (try ${j.tries.n}: ${j.tries.why.slice(0, 80)})` : ""}`];
   if (w) out.push(`           ${clockLine(w, step === "v2-jobs" ? { running: true, jobs: j.v2Jobs?.seen ?? 0, ...(j.v2Jobs?.since !== undefined ? { since: j.v2Jobs.since } : {}) } : undefined)}`);
   for (const n of j.notes ?? []) out.push(`           ${n}`);
