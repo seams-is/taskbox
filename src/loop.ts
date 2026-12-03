@@ -667,7 +667,7 @@ export async function autoTrial(d: LoopDeps, box: object): Promise<string | unde
   if (!repo || rec?.kind !== "ok") return undefined;
   const res = await d.sys.fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, { redirect: "error", signal: d.sys.timeout(30_000), headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox" } });
   if (!res.ok) throw new Error(jobs.releasesAnswered(res.status));
-  const p = pick({ listed: listedReleases(await res.json()), installed: rec.value.version, channel: updateOf(d.cfg).channel, marks: { v: 1, bad: [] } });
+  const p = pick({ listed: listedReleases(await res.json()), installed: rec.value.version, channel: updateOf(d.cfg, rec.value.version).channel, marks: { v: 1, bad: [] } });
   if (p.kind !== "take" || channelOf(p.version) !== "beta") return undefined;
   const ev = loopState(d.paths.state).events;
   if (trialOf({ dir: ev, owner: process.getuid?.() ?? 0 }, p.version) !== "none") return undefined;
@@ -738,7 +738,7 @@ function trialEnv(d: LoopDeps, progress: (t: string) => void, cancelled: () => b
       const keygen: VerifyDeps = { run: (cmd, args, o) => d.sys.run(cmd, args, o) };
       const workRoot = join(d.paths.projectState, "trial");
       mkdirSync(workRoot, { recursive: true, mode: 0o700 });
-      return verifyRelease(keygen, { statement: r.statement, signature: r.signature, workRoot, installed, want: version, channel: updateOf(d.cfg).channel, tarballSha256: createHash("sha256").update(r.tarball).digest("hex") });
+      return verifyRelease(keygen, { statement: r.statement, signature: r.signature, workRoot, installed, want: version, channel: updateOf(d.cfg, installed?.version).channel, tarballSha256: createHash("sha256").update(r.tarball).digest("hex") });
     },
     settings: { ...settings, repo: d.cfg.settingsRepo ?? "example-org/settings" },
     ready: (name, exited) => guestReady(d, name, `trying a release`, exited),

@@ -7,7 +7,7 @@ export const commands: CommandSpec[] = [
   {
     path: ["resume"],
     summary: cli.summaryResume,
-    who: ["owner", "service"],
+    who: ["owner", "service", "admin"],
     flags: ["json", "signed"],
     shell: true,
     run: async (c) => (await import("../availabilitycmd.ts")).availabilityRun(c, "resume"),

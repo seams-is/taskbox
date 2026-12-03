@@ -38,12 +38,13 @@ import { readJobs } from "./jobs.ts";
 import { computeState, footer, headline, NOTHING, type State, UPDATE_FIX } from "./state.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { availabilityLine, loopRunning, readControl, readStopped } from "./availability.ts";
+import { readBefore, restoreAvailability } from "./update/before.ts";
 import type { Sys } from "./sys.ts";
 import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
 import { commandList, firstWords, registry, shellCommands } from "./registry.ts";
 import { placeTailscaledLog } from "./tslog.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
-import { setup } from "./copy/index.ts";
+import { setup, update } from "./copy/index.ts";
 
 export interface OpsDeps {
   sys: Sys;
@@ -1215,7 +1216,7 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
       const said: string[] = [];
       const code = await undo({ ...d, say: (l) => said.push(l), ask: async () => "no" }, { yes: true, locked: true, floorFrom: join(at.back, "app") });
       for (const l of said) log(setup.logWatchSaid(noControl(l).slice(0, 300)));
-      if (code === 0) return "done" as const;
+      if (code === 0) return "back" as const;
       // What the guard wrote while undo ran is kept: a proof ends the watch, a later deadline stands.
       const fresh = readRollbackWatch(d.paths) ?? at;
       if (fresh.proved === true) {
@@ -1231,9 +1232,24 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
   );
   if (r === "busy" || r === "wait") return 0;
   if (r === "failed") return 1;
+  if (r === "back") await putBack(d, log);
   // Removed last, outside the lock: launchd's bootout of this job ends this process.
   await removeRollbackWatch(d.sys, d.paths);
   return 0;
 }
 
 const BLOCKED_AFTER_MS = 30 * 60_000;
+
+// The watcher went back for the update's child: the box's availability goes back to what it was before the update drained it.
+async function putBack(d: OpsDeps, log: (line: string) => void): Promise<void> {
+  const root = d.rootUid ?? 0;
+  const state = rootStateOf(d.paths);
+  const ctl = readControl(state.control, root);
+  const named = ctl.kind === "ok" ? /^(update|rollback) (op_[0-9A-Z]{26})$/.exec(ctl.value.actor) : null;
+  const b = readBefore(state, root);
+  const op = b ? { id: b.op, type: b.type } : named ? { id: named[2]!, type: named[1] as "update" | "rollback" } : undefined;
+  if (!op) return;
+  const events = eventLog("guard", { dir: state.events, owner: root }, d.sys);
+  const said = await restoreAvailability({ sys: d.sys, state, rootUid: root, events, log }, op).catch((e: Error) => update.logNotResumed(String(e?.message ?? e).slice(0, 160)));
+  if (said) log(said);
+}

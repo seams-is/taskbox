@@ -150,7 +150,7 @@ export async function followOp(c: Pick<BoxCtx, "say" | "ops" | "root" | "deps" |
       return { exit: EXIT.ok, result: { op: opJson(cur) } };
     }
     if (cur.state !== "running") {
-      const line = cli.opEndedState(what, cur.state, cur.why ? cli.opEndedWhy(clean(cur.why, 200)) : "");
+      const line = cli.opEndedState(what, cur.state, cur.why ? cli.opEndedWhy(clean(cur.why, 240)) : "");
       c.say(line);
       return { exit: EXIT.failed, result: { op: opJson(cur) }, error: err("failed", line) };
     }

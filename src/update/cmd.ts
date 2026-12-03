@@ -13,7 +13,7 @@ import { askGuard, followOp, onInterrupt, WATCH_MS } from "../opcmd.ts";
 import { bare, describeStatement, parseStatement, verifySigned } from "../release.ts";
 import { updateOf } from "../settings/update.ts";
 import { keptBesides, readSigners, runningOf, updateFiles } from "./box.ts";
-import { listedReleases, type Listed, pick } from "./pick.ts";
+import { listedReleases, type Listed, offChannel, pick } from "./pick.ts";
 import { frozenLine, isBad, keptInstalls, readMarks, statementOf } from "./records.ts";
 import { rollbackTarget } from "./run.ts";
 import { stillProving, type UpdateKind, updateArgsProblem } from "./start.ts";
@@ -40,7 +40,6 @@ const rootOf = (c: BoxCtx) => c.deps.rootUid ?? 0;
 
 async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
-  const u = updateOf(cfg);
   let installed: string;
   try {
     installed = runningOf(c.own, rootOf(c)).version;
@@ -48,6 +47,7 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
     c.say(`${clean((e as Error).message)}.`);
     return { exit: EXIT.failed, error: err("failed", (e as Error).message) };
   }
+  const u = updateOf(cfg, installed);
   if (stillProving(c.own)) {
     c.say(update.checkRunsProving(installed, moveUnderWay(c.deps.root) ? update.checkUpgradeUnderWay : update.checkLastUpdateProving));
     return { exit: EXIT.ok, result: { installed, channel: u.channel, available: null, proving: true }, did: update.didNothingInstalled, next: update.nextStatusFollows };
@@ -64,6 +64,7 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
   if (frozen) c.say(update.checkWarn(frozen));
   const next = p.kind === "take" ? p.version : null;
   c.say(p.kind === "take" ? update.checkWouldTake(p.version) : `${p.why[0]!.toUpperCase()}${p.why.slice(1)}.`);
+  if (p.kind === "take" && offChannel(p.version, u.channel)) c.say(update.offChannel(p.version));
   let settingsRead: boolean | undefined;
   if (c.uid === 0 || c.uid === rootOf(c)) {
     const { settingsFiles } = await import("../settings/inforce.ts");
@@ -120,12 +121,14 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
       return { exit: EXIT.failed, error: err("unreachable", l) };
     }
     const cfg = loadConfig(c.p.app, c.p.boxSettings);
-    const p = pick({ listed: l, installed, channel: updateOf(cfg).channel, marks: readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c)), ...(typeof args.to === "string" ? { to: args.to } : {}), ...(args.repair ? { repair: true } : {}) });
+    const channel = updateOf(cfg, installed).channel;
+    const p = pick({ listed: l, installed, channel, marks: readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c)), ...(typeof args.to === "string" ? { to: args.to } : {}), ...(args.repair ? { repair: true } : {}) });
     if (p.kind !== "take") {
       c.say(update.cmdUnreachableNothing(`${p.why[0]!.toUpperCase()}${p.why.slice(1)}`));
       return { exit: p.kind === "refuse" ? EXIT.failed : EXIT.ok, changed: false, did: update.didNothingInstalled };
     }
     args.to = p.version;
+    if (offChannel(p.version, channel)) c.say(update.offChannel(p.version));
     c.say(update.cmdWillUpdate(installed, p.version));
   } else {
     const w = moveUnderWay(c.deps.root);
@@ -162,16 +165,16 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
 
 export async function releaseList(c: BoxCtx): Promise<Outcome> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
-  const u = updateOf(cfg);
+  let installed: string | undefined;
+  try {
+    installed = runningOf(c.own, rootOf(c)).version;
+  } catch {}
+  const u = updateOf(cfg, installed);
   const l = await listed(c);
   if (typeof l === "string") {
     c.say(`${l}.`);
     return { exit: EXIT.ok, result: { releases: [] }, error: err("unreachable", l) };
   }
-  let installed: string | undefined;
-  try {
-    installed = runningOf(c.own, rootOf(c)).version;
-  } catch {}
   const kept = new Set(keptInstalls(dirname(c.own.opt), rootOf(c)).map((k) => k.record.version));
   const marks = readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c));
   const all = c.opts.all === true;

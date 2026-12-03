@@ -1,15 +1,24 @@
 // The box's update env on a temp root with the real tar: stage, install, swap, prune.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
+import { treeProblem } from "../src/checks.ts";
 import { rootStateOf } from "../src/core/paths.ts";
+import { tidyRetired } from "../src/retired.ts";
+import { TART_KIT } from "../src/tart.ts";
 import { paths } from "../src/config.ts";
 import { gitTreeSha } from "../src/hop.ts";
 import { prune } from "../src/layout.ts";
 import { statementText } from "../src/release.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import type { SignerState } from "../src/release/signers.ts";
+import { changeControl, readControl } from "../src/availability.ts";
+import { begin, writeOp } from "../src/core/ops.ts";
+import { opType } from "../src/optypes/index.ts";
+import { beforeFile } from "../src/update/before.ts";
 import { boxEnv, readSigners, runningOf, updateFiles } from "../src/update/box.ts";
+import { runUpdateChild } from "../src/update/child.ts";
 import { readInstallRecord, writeInstallRecord } from "../src/update/records.ts";
 import type { Downloaded } from "../src/update/run.ts";
 import { FakeSys } from "./fake.ts";
@@ -23,11 +32,18 @@ const realTar = (cmd: string, args: string[]) => {
   const r = Bun.spawnSync([cmd, ...args], { env: { PATH: "/usr/bin:/bin" } });
   return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 };
-const quiet = (cmd: string) => (["/usr/sbin/chown", "/bin/chmod", "/bin/launchctl"].includes(cmd) ? { code: 0, stdout: "", stderr: "" } : cmd === "/usr/bin/id" ? { code: 1, stdout: "", stderr: "no such user" } : undefined);
+const realChmod = (cmd: string, args: string[]) => {
+  if (cmd !== "/bin/chmod") return undefined;
+  const r = Bun.spawnSync([cmd, ...args], { env: { PATH: "/usr/bin:/bin" } });
+  return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+};
+const quiet = (cmd: string) => (["/usr/sbin/chown", "/bin/launchctl"].includes(cmd) ? { code: 0, stdout: "", stderr: "" } : cmd === "/usr/bin/id" ? { code: 1, stdout: "", stderr: "no such user" } : undefined);
 
+// The running install carries Softnet as install.ts and the guard's settle leave it: setuid, in a folder
+// closed to all but the service by an ACL entry. The service is this user, and chmod is the real one.
 function box() {
   const root = tempRoot();
-  const p = paths(root, testBox());
+  const p = { ...paths(root, testBox()), service: userInfo().username };
   const s = rootStateOf(p);
   mkdirSync(s.dir, { recursive: true, mode: 0o755 });
   chmodSync(s.dir, 0o755);
@@ -45,9 +61,12 @@ function box() {
   writeFileSync(join(cur, "app/signers/allowed_signers"), key.line);
   writeFileSync(join(cur, "app/taskbox.json"), JSON.stringify(CFG));
   writeFileSync(join(cur, "installed.json"), JSON.stringify({ commit: "c".repeat(40), tag: "v3.0.0", pr: 1, title: "taskbox 3.0.0", mergedAt: "2026-11-01T00:00:00Z", files: {} }));
+  mkdirSync(join(cur, "softnet"));
+  writeFileSync(join(cur, "softnet/softnet"), "softnet");
+  for (const args of [["4755", join(cur, "softnet/softnet")], ["700", join(cur, "softnet")], ["+a", `user:${p.service} allow list,search`, join(cur, "softnet")]]) expect(realChmod("/bin/chmod", args)!.code).toBe(0);
   symlinkSync("taskbox-3.0.0-aaaaaa", p.opt);
   const sys = new FakeSys();
-  sys.responders.push(realTar, quiet);
+  sys.responders.push(realTar, realChmod, quiet);
   const env = boxEnv({ sys, p, cfg: CFG, state: s, op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", type: "update", actor: "an admin", rootUid: me, chown: () => {}, report: () => {}, log: () => {} });
   return { root, p, s, sys, env, cur, key };
 }
@@ -130,6 +149,134 @@ describe("the box's update env", () => {
     expect(readlinkSync(b.p.prev)).toBe("taskbox-3.0.0-aaaaaa");
     // The guard's reload goes through launchd's one-shot.
     expect(b.sys.calls.some((c) => c.cmd === "/bin/launchctl" && c.args[0] === "bootstrap" && c.args[2]!.endsWith("local.taskbox.guard-update-reload.plist"))).toBe(true);
+  });
+
+  // taskbox-1, 3.0.0-rc.5 to rc.7: the proof failed on check's Installed files match row. The copy of the running
+  // install's entries kept neither Softnet's setuid bit nor its folder's ACL entry, so the service, which runs check,
+  // could no longer enter softnet/ and saw it as a closed folder, where root had recorded softnet/softnet.
+  test("install: the service sees the files root recorded, after everything the new release does at its first start", async () => {
+    const b = box();
+    const r = release(b.root, b.key.line);
+    const st = await b.env.stage(r.d, r.st);
+    if ("why" in st) throw new Error(st.why);
+    const dir = await b.env.install(st, r.st, r.d);
+    await b.env.swap(dir);
+    // The new release's first start: the guard's settle of Softnet, and the retired tidy of the keeping pass and the migrate tidy.
+    expect(await TART_KIT.settle(dir, b.p.service, async (cmd, args) => void expect(realChmod(cmd, args)!.code).toBe(0))).toBe(false);
+    await tidyRetired({ sys: b.sys, paths: b.p, rootUid: me });
+    const folder = join(dir, "softnet");
+    // In life softnet/ is root's, mode 700, and the service enters it by its ACL entry alone. Here this user owns it,
+    // so its owner bits are taken away to stand for root's, and the check reads it as the service does.
+    const files = (JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")) as { files: Record<string, string> }).files;
+    expect(files["softnet/softnet"]).toBeDefined();
+    chmodSync(folder, 0o000);
+    try {
+      expect(treeProblem(dir, files, me)).toBeUndefined();
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(Bun.spawnSync(["/bin/ls", "-led", folder]).stdout.toString()).toContain(`user:${b.p.service} allow list,search`);
+    expect(statSync(join(folder, "softnet")).mode & 0o7777).toBe(0o4755);
+  });
+
+  // taskbox-1 was left drained after its rc.7 update rolled back: the child that proved and went back was started
+  // again after the swap, and how the box was before lived only in the first child's memory.
+  describe("a failed update puts the box back as it was", () => {
+    const OP = "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ";
+    const ctl = (b: ReturnType<typeof box>) => ({ sys: b.sys, state: b.s, rootUid: me, events: { write: () => ({}) } as never, log: () => {} });
+    const control = (b: ReturnType<typeof box>) => {
+      const r = readControl(b.s.control, me);
+      return r.kind === "ok" ? { availability: r.value.availability, reason: r.value.reason, actor: r.value.actor } : r.kind;
+    };
+    // The update drains the box, and the guard reports it empty.
+    async function drained(b: ReturnType<typeof box>) {
+      expect(await b.env.drain({ force: false })).toBeUndefined();
+      const r = readControl(b.s.control, me);
+      if (r.kind !== "ok") throw new Error("no control");
+      await changeControl(ctl(b), { kind: "empty", gen: r.value.gen });
+      expect(control(b)).toMatchObject({ availability: "drained", actor: `update ${OP}` });
+    }
+    const again = (b: ReturnType<typeof box>) => boxEnv({ sys: b.sys, p: b.p, cfg: CFG, state: b.s, op: OP, type: "update", actor: "an admin", rootUid: me, chown: () => {}, report: () => {}, log: () => {} });
+
+    test("active before: the child started again after the swap resumes it", async () => {
+      const b = box();
+      await drained(b);
+      await again(b).resume();
+      expect(control(b)).toMatchObject({ availability: "active" });
+      expect(existsSync(beforeFile(b.s))).toBe(false);
+    });
+
+    test("paused before: it is paused again, with its own reason", async () => {
+      const b = box();
+      await changeControl(ctl(b), { kind: "pause", actor: "an admin", reason: "rendering" });
+      await drained(b);
+      expect(again(b).paused!()).toBe("the box is paused");
+      await again(b).resume();
+      expect(control(b)).toMatchObject({ availability: "paused", reason: "rendering" });
+    });
+
+    test("drained before, or changed by someone else since: it is left as it is", async () => {
+      const b = box();
+      await changeControl(ctl(b), { kind: "drain", actor: "an admin", reason: "maintenance" });
+      await changeControl(ctl(b), { kind: "empty", gen: (readControl(b.s.control, me) as { value: { gen: number } }).value.gen });
+      expect(await b.env.drain({ force: false })).toBeUndefined();
+      await again(b).resume();
+      expect(control(b)).toMatchObject({ availability: "drained", reason: "maintenance" });
+      const c = box();
+      await drained(c);
+      await changeControl(ctl(c), { kind: "resume", actor: `update ${OP}` });
+      await changeControl(ctl(c), { kind: "pause", actor: "the controller" });
+      await again(c).resume();
+      expect(control(c)).toMatchObject({ availability: "paused", actor: "the controller" });
+    });
+
+    test("drained by a release that kept no record: it stays drained and says so", async () => {
+      const b = box();
+      await drained(b);
+      rmSync(beforeFile(b.s));
+      const said: string[] = [];
+      await boxEnv({ sys: b.sys, p: b.p, cfg: CFG, state: b.s, op: OP, type: "update", actor: "an admin", rootUid: me, chown: () => {}, report: () => {}, log: (l) => said.push(l) }).resume();
+      expect(control(b)).toMatchObject({ availability: "drained" });
+      expect(said).toEqual([`the box stays drained: update ${OP} began under a release that kept no record of whether the box was paused before. taskbox resume at the box takes jobs again`]);
+    });
+
+    test("a child that stops on an error before its swap puts the box back", async () => {
+      const b = box();
+      // A kept install to go back to, so the rollback op drains, then stops at its swap.
+      const kept = join(b.root, "opt", "taskbox-2.9.0-cccccc");
+      mkdirSync(kept);
+      writeInstallRecord(kept, { v: 1, version: "2.9.0", statement: statementText(statementFor("2.9.0")), signature: "s", sha256: statementFor("2.9.0").sha256, settingsCommit: null, at: 1, by: "x", from: null, ended: "installed" }, { rootUid: me });
+      const ops = { dir: b.s.ops, owner: me };
+      const started = begin([], opType("rollback"), { subject: "box", params: {}, actor: "an admin" }, b.sys.now());
+      if (started.kind !== "start") throw new Error("no op");
+      writeOp(ops, started.op);
+      const id = started.op.id;
+      b.sys.sleep = async () => {
+        const r = readControl(b.s.control, me);
+        if (r.kind === "ok" && r.value.availability === "draining") await changeControl(ctl(b), { kind: "empty", gen: r.value.gen });
+      };
+      const ends: unknown[] = [];
+      const atSwap: unknown[] = [];
+      const code = await runUpdateChild({
+        sys: b.sys,
+        root: b.root,
+        op: id,
+        rootUid: me,
+        chown: () => {},
+        out: () => {},
+        send: (r) => {
+          if (r.phase === "swap") {
+            atSwap.push(control(b));
+            throw new Error("the report pipe closed");
+          }
+          if (r.end) ends.push(r.end);
+        },
+      });
+      expect(code).toBe(1);
+      expect(atSwap).toEqual([expect.objectContaining({ availability: "drained", actor: `rollback ${id}` })]);
+      expect(ends).toEqual([{ state: "failed", why: expect.stringContaining("the report pipe closed") }]);
+      expect(control(b)).toMatchObject({ availability: "active" });
+    });
   });
 
   test("the pin starts as the running release's signers file", () => {

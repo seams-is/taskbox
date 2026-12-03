@@ -370,7 +370,7 @@ describe("the owner's signed requests", () => {
 describe("the commands at the box", () => {
   // The cli as the service account, with the guard's pass run whenever the command waits, and its
   // beat fresh. after: what the fake loop does at each wait.
-  async function cli(argv: string[], o: { uid?: number; beat?: boolean; answer?: string; terminal?: boolean; after?: (b: Awaited<ReturnType<typeof box>>, n: number) => void; b?: Awaited<ReturnType<typeof box>> } = {}) {
+  async function cli(argv: string[], o: { uid?: number; serviceUid?: number; env?: Record<string, string>; beat?: boolean; answer?: string; terminal?: boolean; after?: (b: Awaited<ReturnType<typeof box>>, n: number) => void; b?: Awaited<ReturnType<typeof box>> } = {}) {
     const b = o.b ?? (await box());
     mkdirSync(b.p.app, { recursive: true });
     writeFileSync(join(b.p.app, "taskbox.json"), readFileSync(join(import.meta.dir, "./fixtures/box.json"), "utf8"));
@@ -391,7 +391,7 @@ describe("the commands at the box", () => {
     };
     const said: string[] = [];
     const asked: string[] = [];
-    const deps: CliDeps = { sys: () => b.sys, uid: o.uid ?? me, serviceUid: async () => me, env: { HOME: "/var/empty" }, tty: () => 0, user: () => "taskbox", ask: async (q) => (asked.push(q), o.answer ?? ""), say: (l) => void said.push(l), err: () => {}, terminal: () => o.terminal ?? true, hostname: () => "taskbox-1.local", root: b.root, chown: () => {}, rootUid: me };
+    const deps: CliDeps = { sys: () => b.sys, uid: o.uid ?? me, serviceUid: async () => o.serviceUid ?? me, env: o.env ?? { HOME: "/var/empty" }, tty: () => 0, user: () => "taskbox", ask: async (q) => (asked.push(q), o.answer ?? ""), say: (l) => void said.push(l), err: () => {}, terminal: () => o.terminal ?? true, hostname: () => "taskbox-1.local", root: b.root, chown: () => {}, rootUid: me };
     const code = await main(argv, deps);
     return { code, said, asked, b };
   }
@@ -405,6 +405,39 @@ describe("the commands at the box", () => {
     const r = await cli(["resume"], { b: p.b });
     expect(r.code).toBe(0);
     expect(readControl(p.b.s.control, me)).toMatchObject({ value: { availability: "active" } });
+  }, SLOW);
+
+  // taskbox-1 after its rc.7 update rolled back: drained by the update, and its admin couldn't resume it at its screen.
+  // Pause and resume are availability: an admin at the box runs them through sudo, unsigned. Over SSH they need a signature.
+  test("an admin at the box's screen pauses and resumes it through sudo; over SSH, or not an admin, it is refused", async () => {
+    const asRoot = { uid: 0, serviceUid: me + 1 };
+    const at = (b: Awaited<ReturnType<typeof box>>, o: { admin?: boolean; ssh?: boolean } = {}) => {
+      b.sys.responders.unshift((cmd, args) => (cmd === "/usr/sbin/dseditgroup" ? { code: o.admin === false ? 67 : 0, stdout: "", stderr: "" } : cmd === "/bin/ps" && args[0] === "-o" && args[1] === "ppid=,comm=" ? { code: 0, stdout: o.ssh ? "1 /usr/sbin/sshd\n" : "1 /sbin/launchd\n", stderr: "" } : undefined));
+      return b;
+    };
+    const b = at(await box());
+    const op = "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ";
+    const ctl = { sys: b.sys, state: b.s, rootUid: me, events: { write: () => ({}) } as never, log: () => {} };
+    await changeControl(ctl, { kind: "drain", actor: `update ${op}`, reason: `update ${op}` });
+    await changeControl(ctl, { kind: "empty", gen: (b.control() as Control).gen });
+    const env = { HOME: "/var/root", SUDO_USER: "admin" };
+    const r = await cli(["resume"], { ...asRoot, env, b });
+    expect(r.code).toBe(0);
+    expect(b.control()).toMatchObject({ availability: "active", actor: "an admin" });
+    const p = await cli(["pause", "--reason", "rendering"], { ...asRoot, env, b });
+    expect(p.code).toBe(0);
+    expect(b.control()).toMatchObject({ availability: "paused", reason: "rendering", actor: "an admin" });
+    // Drain, stop and start stay the service account's or the controller's.
+    expect((await cli(["drain"], { ...asRoot, env, b })).said.at(-1)).toContain("Run taskbox drain as");
+    const ssh = at(await box(), { ssh: true });
+    const s = await cli(["pause"], { ...asRoot, env, b: ssh });
+    expect([s.code, s.said.at(-1)]).toEqual([1, "Over SSH, taskbox pause needs an approver key's signature: run it from the controller, or at the box's own screen."]);
+    expect(ssh.control()).toBe("missing");
+    const sshEnv = await cli(["pause"], { ...asRoot, env: { ...env, SSH_CONNECTION: "x" }, b: at(await box()) });
+    expect(sshEnv.code).toBe(1);
+    const std = at(await box(), { admin: false });
+    expect((await cli(["resume"], { ...asRoot, env, b: std })).said.at(-1)).toContain("Run taskbox resume as");
+    expect((await cli(["resume"], { ...asRoot, env: { HOME: "/var/root" }, b: at(await box()) })).code).toBe(1);
   }, SLOW);
 
   test("drain watches its jobs finish, then exits 0 drained", async () => {

@@ -3,7 +3,7 @@
 import type { Report } from "../core/child.ts";
 import type { Json } from "../core/statement.ts";
 import { bare, type Channel, compareVersions, describeStatement, type Statement, type Verdict } from "../release.ts";
-import { type Listed, pick } from "./pick.ts";
+import { type Listed, offChannel, pick } from "./pick.ts";
 import { judge, type BeatName, type Proof, type Signals } from "./prove.ts";
 import { holdAfterRollback, type InstallRecord, markBad } from "./records.ts";
 import type { Marks } from "./records.ts";
@@ -60,7 +60,8 @@ export interface UpdateEnv {
   saveMarks(m: Marks): void;
   list(): Promise<Listed[]>;
   download(version: string, progress: (bytes: number) => void): Promise<Downloaded>;
-  verify(d: Downloaded, o: { want: string; repair: boolean }): Promise<Verdict>;
+  // named: the update names this version, so it is installed even off the box's channel.
+  verify(d: Downloaded, o: { want: string; repair: boolean; named: boolean }): Promise<Verdict>;
   stage(d: Downloaded, s: Statement): Promise<Stage | { why: string }>;
   plan(stage: Stage, s: Statement): Promise<{ lines: string[]; problem?: string }>;
   drain(o: { force: boolean; deadline?: number }): Promise<string | undefined>;
@@ -166,12 +167,13 @@ export async function runUpdate(e: UpdateEnv, p: UpdateParams, o: { proveMs: num
     if (picked.kind === "refuse") fail(picked.why);
     if (picked.kind === "none") return { state: "succeeded", why: picked.why, result: { installed: cur.version, took: null } };
     const version = (picked as { version: string }).version;
+    if (p.to !== undefined && offChannel(version, e.channel())) say(e, update.runOffChannel(version));
     await checkLive(e, false);
     phase(e, "downloading", update.runDownloading(version));
     const d = await e.download(version, (bytes) => say(e, update.runDownloadProgress(version, Math.round(bytes / 1e6)))).catch((x: Error) => fail(update.runDownloadFailed(version, String(x?.message ?? x).slice(0, 120))));
     await checkLive(e, false);
     phase(e, "verifying", update.runChecking(version));
-    const v = await e.verify(d, { want: version, repair: p.repair === true });
+    const v = await e.verify(d, { want: version, repair: p.repair === true, named: p.to !== undefined });
     if (!v.ok) fail(update.runNotInstalled(version, v.why));
     const s = (v as { statement: Statement }).statement;
     const st = await e.stage(d, s);

@@ -483,7 +483,7 @@ describe("an update from the last release", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     oldLayout(dir);
     const calls: string[] = [];
-    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(true);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe("moved");
     const folder = join(dir, "softnet");
     const from = join(dir, "bin/softnet");
     const to = join(folder, "softnet");
@@ -500,7 +500,7 @@ describe("an update from the last release", () => {
     oldLayout(dir);
     const link = join(mkdtempSync(join(tmpdir(), "taskbox-other-")), "softnet");
     linkSync(join(dir, "bin/softnet"), link);
-    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe(true);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe("moved");
     expect(statSync(link).mode & 0o4000).toBe(0);
     expect(statSync(join(dir, "softnet/softnet")).ino).not.toBe(statSync(link).ino);
     expect(statSync(join(dir, "softnet/softnet")).nlink).toBe(1);
@@ -511,7 +511,7 @@ describe("an update from the last release", () => {
     oldLayout(dir);
     await expect(TART_KIT.settle(dir, "taskbox", recorder([], failOn))).rejects.toThrow("chmod failed");
     expect(existsSync(join(dir, "bin/softnet"))).toBe(true);
-    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe(true);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe("moved");
     expect(existsSync(join(dir, "bin/softnet"))).toBe(false);
     expect(statSync(join(dir, "softnet/softnet")).mode & 0o7777).toBe(0o4755);
     expect(JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")).files).toEqual(hashTree(dir));
@@ -521,9 +521,26 @@ describe("an update from the last release", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     mkdirSync(join(dir, "softnet"));
     writeFileSync(join(dir, "softnet/softnet"), "softnet");
+    Bun.spawnSync(["/bin/chmod", "4755", join(dir, "softnet/softnet")]);
     const calls: string[] = [];
     expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(false);
     expect(calls).toEqual([]);
+  });
+
+  // An update by a release before 3.0.0-rc.8 copied softnet/ without its ACL entry and Softnet without its setuid bit.
+  test("an install in this layout that lost Softnet's setuid bit gets it back, with its folder closed again, and no file changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    mkdirSync(join(dir, "softnet"));
+    writeFileSync(join(dir, "softnet/softnet"), "softnet");
+    const files = hashTree(dir);
+    const calls: string[] = [];
+    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe("closed");
+    const folder = join(dir, "softnet");
+    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:taskbox allow list,search ${folder}`, `/bin/chmod 4755 ${folder}/softnet`]);
+    expect(statSync(join(folder, "softnet")).mode & 0o7777).toBe(0o4755);
+    expect(hashTree(dir)).toEqual(files);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(false);
+    expect(calls).toHaveLength(4);
   });
 
   function box() {

@@ -10,6 +10,7 @@ export const BEAT_WORDS: Record<BeatName, string> = { guard: update.beatGuard, k
 export interface Signals {
   beats: Partial<Record<BeatName, boolean>>;
   rows?: Record<string, string>;
+  details?: Record<string, string>;
   selftest: "passed" | "failed" | "running" | "none";
   testJob?: { conclusion: "success" | "failure" | "cancelled" | "other" };
   jobs?: { name: string; outcome: string }[];
@@ -41,7 +42,10 @@ export function judge(o: ProveInput): Proof {
   }
   if (!o.s.rows) return { kind: "wait", text: update.proveRunningCheck };
   const lost = Object.entries(o.before).filter(([name, was]) => was === "OK" && o.s.rows![name] !== "OK").map(([name]) => name);
-  if (lost.length) return { kind: "fail", why: update.proveRowLost(lost[0]!.replace(/[^\x20-\x7e]/g, " ").slice(0, 60)), evidence };
+  if (lost.length) {
+    const detail = o.s.details?.[lost[0]!]?.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 100);
+    return { kind: "fail", why: update.proveRowLost(lost[0]!.replace(/[^\x20-\x7e]/g, " ").slice(0, 60), detail || update.proveNoDetail), evidence };
+  }
   if (o.s.selftest === "failed") return { kind: "fail", why: update.proveSelftestFailed, evidence };
   if (o.paused) {
     if (o.s.testJob && o.s.testJob.conclusion !== "success") return { kind: "fail", why: update.proveTestJobEnded(o.s.testJob.conclusion), evidence };

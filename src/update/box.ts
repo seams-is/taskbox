@@ -26,7 +26,9 @@ import { listOf, listProblem, REVOKES, REVOKES_MAX, takeList } from "../release/
 import { meet, parseSignerState, type SignerState, TRANSITION, TRANSITION_SIG, waitingOf } from "../release/signers.ts";
 import { readInForce, settingsFiles } from "../settings/inforce.ts";
 import { updateOf } from "../settings/update.ts";
+import { kitFor } from "../vm.ts";
 import { rollbackSettings } from "./narrow.ts";
+import { readBefore, restoreAvailability, writeBefore } from "./before.ts";
 import type { Sys } from "../sys.ts";
 import { listedReleases } from "./pick.ts";
 import type { BeatName } from "./prove.ts";
@@ -77,10 +79,16 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
   const work = mkdtempSync(join(f.dir, `${d.op}-`));
   const repo = d.cfg.publicRepo;
   const actor = `${d.type} ${d.op}`;
-  const u = updateOf(d.cfg);
+  // The channel follows the release the box runs, unless the settings name one. It counts only before the swap.
+  const u = updateOf(d.cfg, (() => {
+    try {
+      return runningOf(d.p, root).version;
+    } catch {
+      return undefined;
+    }
+  })());
   const events = eventLog("guard", { dir: d.state.events, owner: root, ...own }, d.sys);
   const ctl = { sys: d.sys, state: d.state, rootUid: root, ...own, events, log: d.log };
-  let before: string | undefined;
   let verifiedBy: string | undefined;
   let beatsBefore: Record<string, number | undefined> = {};
   const runningNow = () => runningOf(d.p, root);
@@ -133,7 +141,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
     },
     async verify(dl, o) {
       const cur = runningNow();
-      const v = await verifyRelease(nobody(d.sys), { statement: dl.statement, signature: dl.signature, pinned: signers().pinned, workRoot: f.dir, installed: { version: cur.version, ...(cur.record ? { sha256: cur.record.sha256 } : {}) }, repair: o.repair, want: o.want, channel: u.channel, tarballSha256: dl.tarballSha256 });
+      const v = await verifyRelease(nobody(d.sys), { statement: dl.statement, signature: dl.signature, pinned: signers().pinned, workRoot: f.dir, installed: { version: cur.version, ...(cur.record ? { sha256: cur.record.sha256 } : {}) }, repair: o.repair, want: o.want, ...(o.named ? {} : { channel: u.channel }), tarballSha256: dl.tarballSha256 });
       verifiedBy = v.ok ? v.signer : undefined;
       return v;
     },
@@ -177,8 +185,9 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
     },
     async drain(o) {
       const c = readControl(d.state.control, root);
-      before = c.kind === "ok" ? c.value.availability : "active";
+      const before = c.kind === "ok" ? c.value.availability : "active";
       if (before === "stopped" || before === "drained") return undefined;
+      if (before === "active" || before === "paused") writeBefore(d.state, { v: 1, op: d.op, type: d.type, availability: before, ...(before === "paused" && c.kind === "ok" && c.value.reason ? { reason: c.value.reason } : {}) }, { rootUid: root, ...own });
       const r = await changeControl(ctl, requestOf("drain", { reason: `${d.type} ${d.op}`, ...(o.force && o.deadline ? { force: true, timeout: `${Math.max(1, Math.ceil((o.deadline - d.sys.now()) / 1000))}s` } : {}) }, actor));
       return r.ok ? undefined : r.said;
     },
@@ -189,11 +198,10 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       if (c.value.availability === "drained" || c.value.availability === "stopped") return "drained";
       return c.value.availability === "draining" ? "draining" : "gone";
     },
+    // From the record on disk, so a child started again after the swap puts the box back too.
     async resume() {
-      if (before === undefined || before === "drained" || before === "stopped") return;
-      const r = await changeControl({ ...ctl, kick }, { kind: "resume", actor });
-      if (!r.ok) d.log(update.logNotResumed(r.said));
-      if (before === "paused") await changeControl(ctl, { kind: "pause", actor, reason: update.reasonPausedBefore });
+      const said = await restoreAvailability({ ...ctl, kick }, { id: d.op, type: d.type }).catch((e: Error) => update.logNotResumed(String(e?.message ?? e).slice(0, 160)));
+      if (said) d.log(said);
     },
     async install(stage, s, dl) {
       const cur = runningNow();
@@ -208,6 +216,18 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       await run("/usr/sbin/chown", ["-R", `${root}:0`, dir]);
       await run("/bin/chmod", ["-R", "go-w", dir]);
       await run("/bin/chmod", ["755", dir]);
+      // The copy above keeps neither Softnet's setuid bit nor its folder's ACL entry for the service, so the install
+      // is finished as a fresh one is (install.ts), and only then recorded: the service hashes what root hashed.
+      await kitFor(d.cfg.engine).finish(
+        dir,
+        d.p.service,
+        async (path) => {
+          await run("/bin/chmod", ["4755", path]);
+          const st = lstatSync(path);
+          if (!st.isFile() || (st.mode & 0o7777) !== 0o4755 || st.uid !== root) throw new Error(update.installNotSetuid(path, (st.mode & 0o7777).toString(8)));
+        },
+        async (cmd, args) => void (await run(cmd, args)),
+      );
       writeInstallRecord(dir, rec, { rootUid: root, ...own });
       const v2: Installed = { commit: s.commit, pr: s.pr, title: `taskbox ${s.version}`, mergedAt: s.mergedAt, tag: s.tag, installedAt: new Date(d.sys.now()).toISOString(), files: hashTree(dir), format: 2, release: { repo: repo ?? "", statement: rec.statement, signature: rec.signature, signer: "" } };
       writeOwnedText(join(dir, "installed.json"), `${JSON.stringify(v2)}\n`, { mode: 0o644, owner: root, ...own });
@@ -246,7 +266,8 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
     paused() {
       const c = readControl(d.state.control, root);
       if (c.kind !== "ok" || c.value.availability === "active") return undefined;
-      if (before === "paused" || c.value.availability === "paused") return update.pausedBox;
+      const b = readBefore(d.state, root);
+      if ((b?.op === d.op && b.availability === "paused") || c.value.availability === "paused") return update.pausedBox;
       if (c.value.reason === actor) return update.pausedDrained;
       return update.proveBoxIs(c.value.availability === "draining" && c.value.stop ? update.proveStopping : c.value.availability);
     },
@@ -278,7 +299,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
       const t = since.find(isTestJob);
       const testJob = t ? { conclusion: t.result === "passed" ? ("success" as const) : t.result === "cancelled" ? ("cancelled" as const) : t.result === "failed" || t.result === "box failure" ? ("failure" as const) : ("other" as const) } : undefined;
       const jobs = since.filter((j) => !isTestJob(j)).map((j) => ({ name: j.workflow ?? j.job ?? update.jobFallbackName, outcome: j.result === "passed" ? "succeeded" : j.result }));
-      return { beats, ...(all ? { rows: await checkRows(d) } : {}), selftest, ...(testJob ? { testJob } : {}), jobs };
+      return { beats, ...(all ? await checkRead(d) : {}), selftest, ...(testJob ? { testJob } : {}), jobs };
     },
     // The watch file's deadline is wall time; put it on clock()'s scale.
     watchDeadline: () => {
@@ -353,15 +374,25 @@ function extendWatch(d: BoxEnvDeps, to: number): void {
 }
 
 export async function checkRows(d: BoxEnvDeps): Promise<Record<string, string>> {
+  return (await checkRead(d)).rows;
+}
+
+// Each row's status, and its detail, so a proof that fails names what failed as well as the row.
+export async function checkRead(d: BoxEnvDeps): Promise<{ rows: Record<string, string>; details: Record<string, string> }> {
   const r = await d.sys.run(SUDO, ["-n", "-u", d.p.service, "--", join(d.p.bin, "taskbox"), "check", "--json"], { timeoutMs: 300_000 });
   for (const line of r.stdout.split("\n")) {
     try {
-      const v = JSON.parse(line) as { result?: { checks?: { name?: unknown; status?: unknown }[] } };
+      const v = JSON.parse(line) as { result?: { checks?: { name?: unknown; status?: unknown; detail?: unknown }[] } };
       const rows = v?.result?.checks;
-      if (Array.isArray(rows)) return Object.fromEntries(rows.filter((k) => typeof k.name === "string" && typeof k.status === "string").map((k) => [k.name as string, k.status as string]));
+      if (!Array.isArray(rows)) continue;
+      const named = rows.filter((k) => typeof k.name === "string" && typeof k.status === "string");
+      return {
+        rows: Object.fromEntries(named.map((k) => [k.name as string, k.status as string])),
+        details: Object.fromEntries(named.filter((k) => typeof k.detail === "string" && k.detail).map((k) => [k.name as string, (k.detail as string).replace(/[^\x20-\x7e]/g, " ").slice(0, 160)])),
+      };
     } catch {}
   }
-  return {};
+  return { rows: {}, details: {} };
 }
 
 // The loop needs no reload: it exits 75 once /opt/taskbox names another install and launchd starts it again.

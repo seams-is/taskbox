@@ -73,6 +73,21 @@ describe("the update op", () => {
     expect(x.events()).toEqual(["update.verified", "update.swapped", "update.proved"]);
   });
 
+  test("a release candidate named on a stable box is installed, the op says it is a release candidate, and the signature check skips the channel", async () => {
+    const x = env({ listed: ["3.1.0-rc.1", "3.0.1", "3.0.0"] });
+    const asked: unknown[] = [];
+    const verify = x.e.verify;
+    x.e.verify = async (d, o) => (asked.push(o), verify(d, o));
+    expect(await runUpdate(x.e, { to: "3.1.0-rc.1" }, { proveMs: 0 })).toMatchObject({ state: "succeeded" });
+    expect(x.did[0]).toBe("download 3.1.0-rc.1");
+    expect(asked).toEqual([{ want: "3.1.0-rc.1", repair: false, named: true }]);
+    expect(x.reports.some((r) => r.progress?.text === "3.1.0-rc.1 is a release candidate, off this box's stable channel: installing it because the update names it")).toBe(true);
+    // Unnamed, the stable box passes it over.
+    const y = env({ listed: ["3.1.0-rc.1", "3.0.1", "3.0.0"] });
+    await runUpdate(y.e, {}, { proveMs: 0 });
+    expect(y.did[0]).toBe("download 3.0.1");
+  });
+
   test("nothing newer: it ends at once, having downloaded nothing", async () => {
     const x = env({ listed: ["3.0.0"] });
     expect(await runUpdate(x.e, {}, { proveMs: 0 })).toMatchObject({ state: "succeeded", why: "3.0.0 is the newest release on stable" });
