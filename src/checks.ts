@@ -31,6 +31,7 @@ import { fresh } from "./workspace/model.ts";
 import { readStateFile } from "./workspace/pass.ts";
 import { spoolProblem } from "./core/spool.ts";
 import { rootStateOf } from "./core/paths.ts";
+import { isObj, plain, readOwnedJson, time, writeOwnedText } from "./core/rootfile.ts";
 import { socketDirProblem } from "./tssocket.ts";
 import { failMode } from "./workspace/store.ts";
 import { type Clock, hhmm, realClock } from "./clock.ts";
@@ -573,7 +574,50 @@ export async function peopleRow(c: CheckContext): Promise<Omit<Check, "name">> {
 }
 
 // A standard user with taskbox's shell and a read-only home, so a session can read the box and change nothing else.
+// What a user may read of the agent differs: dscl shows ShadowHashData to root alone, a folder in the home may be
+// another's to open, and diskutil's list of who unlocks the disk can fail for an account at no screen, as the agent
+// is under Tailscale SSH. So root's view is the answer: the guard writes it each few minutes (keeping pass), and every
+// other reader, the agent and an admin alike, reads that same answer.
+export const AGENT_ROW_EVERY_MS = 5 * 60_000;
+export const AGENT_ROW_FRESH_MS = 15 * 60_000;
+export const agentRowFile = (p: Pick<Paths, "installId">) => join(rootStateOf(p).dir, "agent-row.json");
+type AgentRowRecord = { v: 1; at: number; agent: string; status: Status; detail: string; fix?: string };
+const STATUSES: readonly Status[] = ["OK", "FAIL", "SKIP", "WARN"];
+const line = (v: unknown): v is string => typeof v === "string" && v.length <= 600 && !/[\x00-\x1f\x7f]/.test(v);
+
+function parseAgentRow(v: unknown): AgentRowRecord | string {
+  if (!isObj(v) || v.v !== 1 || !time(v.at) || !plain(v.agent, 32) || !STATUSES.includes(v.status as Status) || !line(v.detail) || (v.fix !== undefined && !line(v.fix))) return words.agentRowBad;
+  return { v: 1, at: v.at, agent: v.agent, status: v.status as Status, detail: v.detail, ...(typeof v.fix === "string" ? { fix: v.fix } : {}) };
+}
+
+export function readAgentRow(p: Pick<Paths, "installId">, rootUid = 0) {
+  return readOwnedJson(agentRowFile(p), { owner: rootUid, max: 4096 }, parseAgentRow);
+}
+
+// The guard's: root's view of the agent row, at 644 in root's state folder.
+export async function writeAgentRow(c: CheckContext, chown: (path: string, uid: number, gid: number) => void): Promise<void> {
+  const u = c.paths.agent;
+  if (u === undefined) return;
+  const r = await agentRowAsRoot({ ...c, uid: 0 });
+  const rec: AgentRowRecord = { v: 1, at: c.sys.now(), agent: u, status: r.status, detail: r.detail.slice(0, 600), ...(r.fix ? { fix: r.fix.slice(0, 600) } : {}) };
+  writeOwnedText(agentRowFile(c.paths), `${JSON.stringify(rec)}\n`, { mode: 0o644, owner: c.rootUid ?? 0, chown });
+}
+
 export async function agentRow(c: CheckContext): Promise<Omit<Check, "name">> {
+  const u = c.paths.agent;
+  if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: words.agentNotNamed };
+  if (c.uid === 0) return agentRowAsRoot(c);
+  const r = readAgentRow(c.paths, c.rootUid ?? 0);
+  if (r.kind === "ok" && r.value.agent === u && c.sys.now() - r.value.at <= AGENT_ROW_FRESH_MS && r.value.at <= c.sys.now() + 60_000) {
+    const { status, detail, fix } = r.value;
+    return { status, detail, ...(fix ? { fix } : {}) };
+  }
+  // Before the guard's first look the account may not be there yet, which any reader sees alike.
+  if ((await uidOf(c.sys, u)) === undefined && !existsSync(c.paths.accountsRecord)) return { status: "SKIP", detail: words.agentNotMadeYet(u) };
+  return fail(words.agentRowStale(u, AGENT_ROW_FRESH_MS / 60_000), words.agentRowStaleFix(BUG_IF_STAYS));
+}
+
+async function agentRowAsRoot(c: CheckContext): Promise<Omit<Check, "name">> {
   const u = c.paths.agent;
   if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: words.agentNotNamed };
   const id = await c.sys.run("/usr/bin/id", ["-u", u], { timeoutMs: 10_000 });

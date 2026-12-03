@@ -36,6 +36,7 @@ export const keepingPass: PlacedMaker = {
     let boot: string | undefined;
     let tidied = false;
     let unloaded = false;
+    let agentRowAt = -Infinity;
     return everyPass("keeping", "after", GUARD_FULL_MS, async () => {
       const problems: string[] = [];
       const now = c.sys.now();
@@ -52,6 +53,18 @@ export const keepingPass: PlacedMaker = {
         const why = await keepAgent({ sys: c.sys, paths: c.p, chown: c.chown ?? lchownSync, rootUid: root }, agent);
         if (why) problems.push(why);
         else if ((await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root })) !== undefined) c.log.write(update.logKeepingAgentTaken(agent));
+      }
+      // Root's view of the agent row, which every other reader of taskbox check reads (checks.ts agentRow).
+      // By dynamic import: checks.ts reaches the guard, which reaches this pass.
+      const rowNow = agent === undefined ? undefined : await import("../checks.ts");
+      if (rowNow && now - agentRowAt >= rowNow.AGENT_ROW_EVERY_MS) {
+        agentRowAt = now;
+        try {
+          const { writeAgentRow } = rowNow;
+          await writeAgentRow({ sys: c.sys, cfg: c.cfg, paths: c.p, uid: 0, serviceUid: undefined, rootUid: root }, c.chown ?? lchownSync);
+        } catch (e) {
+          problems.push(update.keepingAgentRowNotWritten(String((e as Error)?.message ?? e).slice(0, 160)));
+        }
       }
       // A tidy deletes, so it waits until this release is proved: while a rollback watch is placed and unproved,
       // the release it can go back to may still need what the tidy would take away.
