@@ -647,3 +647,24 @@ describe("the install's Tailscale sign-in", () => {
     expect(sys.spawned).toEqual([]);
   });
 });
+
+describe("the guard's log", () => {
+  test("anyone reads it: 0644 in a 0755 folder, put back on each start and after each rotation", async () => {
+    const { guardLog } = await import("../src/log.ts");
+    const { statSync } = await import("node:fs");
+    const p = paths(tempRoot(), testBox());
+    mkdirSync(dirname(p.guardLog), { recursive: true, mode: 0o700 });
+    chmodSync(dirname(p.guardLog), 0o700);
+    // As an older guard left them: 600, as Log made every file.
+    writeFileSync(p.guardLog, "x\n", { mode: 0o600 });
+    writeFileSync(`${p.guardLog}.1`, "x\n", { mode: 0o600 });
+    const log = guardLog(p.guardLog);
+    const mode = (f: string) => statSync(f).mode & 0o777;
+    expect([mode(dirname(p.guardLog)), mode(p.guardLog), mode(`${p.guardLog}.1`)]).toEqual([0o755, 0o644, 0o644]);
+    rmSync(p.guardLog);
+    rmSync(`${p.guardLog}.1`);
+    log.write("a".repeat(1_000_001));
+    log.write("after the rotation");
+    expect([mode(p.guardLog), mode(`${p.guardLog}.1`)]).toEqual([0o644, 0o644]);
+  });
+});

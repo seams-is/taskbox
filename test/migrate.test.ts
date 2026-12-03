@@ -313,9 +313,9 @@ describe("the rollback clock", () => {
     expect(clockDeadline(w, T0 + 30 * M, false)).toBe(w.deadline);
   });
   test("one status line, both times from the watch file", () => {
-    expect(clockLine(w, { running: true, jobs: 1, since: T0 })).toMatch(/^waiting for 1 job of v2\.6\.1 to end \(started \d\d:\d\d\)\. Rollback clock paused: deadline \d\d:\d\d \(moves while paused\), cap \d\d:\d\d\.$/);
+    expect(clockLine(w, { running: true, jobs: 1, since: T0 })).toMatch(/^waiting for 1 job of v2\.6\.1 to end \(started \d\d:\d\d\)\. If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\. That time moves on while the wait lasts, up to \d\d:\d\d\.$/);
     expect(clockLine(w, { running: true, jobs: 2 })).toMatch(/^waiting for 2 jobs of v2\.6\.1 to end\. /);
-    expect(clockLine(w, { running: false, jobs: 0 })).toMatch(/^Rollback clock: deadline \d\d:\d\d\.$/);
+    expect(clockLine(w, { running: false, jobs: 0 })).toMatch(/^If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\.$/);
   });
   test("take-over 3: the deadline moves while v2.6.1's job runs and stops once its loop ends; the jobs are counted", async () => {
     const d = disk();
@@ -412,10 +412,10 @@ describe("the loop's gate", () => {
 
 describe("the guard's migrate pass", () => {
   const j = disk().journal;
-  const op = (o: Partial<Op>): Op => ({ v: 1, id: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", type: "migrate-v3", subject: "box", state: "running", phase: "reading", actor: "taskbox", params: {}, startedAt: T0, endedAt: null, deadline: null, cancellable: false, pointOfNoReturn: null, phases: [], progress: null, result: null, child: { boot: "B1" }, ...o });
+  const op = (o: Partial<Op>): Op => ({ v: 1, id: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", type: "migrate-v3", subject: "box", state: "running", phase: "reading", actor: "taskbox", params: { tag: j.tag }, startedAt: T0, endedAt: null, deadline: null, cancellable: false, pointOfNoReturn: null, phases: [], progress: null, result: null, child: { boot: "B1" }, ...o });
   test("a hop with no op starts one; one running on this boot is left; one from before a restart is started again", () => {
     expect(nextMove({ journal: j, here: j.to, ops: [], boot: "B1", now: T0 })).toEqual({ kind: "start" });
-    expect(nextMove({ journal: j, here: j.to, ops: [op({})], boot: "B1", now: T0 })).toEqual({ kind: "none" });
+    expect(nextMove({ journal: j, here: j.to, ops: [op({})], boot: "B1", now: T0 })).toMatchObject({ kind: "runs" });
     expect(nextMove({ journal: j, here: j.to, ops: [op({})], boot: "B2", now: T0 })).toMatchObject({ kind: "restart" });
   });
   test("a child that died (its op failed) is started again, at most a few times an hour", () => {
@@ -532,8 +532,8 @@ describe("status's lines for the upgrade", () => {
     writeFileSync(join(p.tailscaleState, "..", "taskbox-rollback-watch.json"), JSON.stringify({ v: 1, tag: "v3.0.0-rc.1", to: "/a", back: "/b", placedAt: T0, deadline: T0 + 90 * M }), { mode: 0o644 });
     writeJournal(dir, { ...disk().journal, to: v3, done: { loop: T0, read: T0, keys: T0 }, v2Jobs: { seen: 1, since: T0 }, notes: ["needs-you: taskbox confirm, for the settings commit's guarded changes"] }, { owner: me });
     const lines = moveLines(dir, p, T0, me);
-    expect(lines[0]).toBe("Upgrade:   to v3.0.0-rc.1: v2.6.1's running jobs finish");
-    expect(lines[1]).toMatch(/waiting for 1 job of v2\.6\.1 to end .*cap \d\d:\d\d\.$/);
+    expect(lines[0]).toBe("Upgrade:   to v3.0.0-rc.1: waiting for 2.6.1's running jobs");
+    expect(lines[1]).toMatch(/waiting for 1 job of v2\.6\.1 to end .*up to \d\d:\d\d\.$/);
     expect(lines[2]).toMatch(/needs-you: taskbox confirm/);
     writeJournal(dir, { ...disk().journal, to: v3, done: Object.fromEntries(STEPS.map((s) => [s, T0])) }, { owner: me });
     expect(moveLines(dir, p, T0 + M, me)).toEqual(["Upgrade:   proved: v3.0.0-rc.1"]);
@@ -646,7 +646,7 @@ describe("a new upgrade after a rolled-back one", () => {
   test("the pass keeps the old journal aside and starts one for rc.2; status names rc.2", async () => {
     const { moveLines } = await import("../src/migrate/status.ts");
     const b = rolledBack();
-    expect(moveLines(b.dir, b.p, b.sys.clock, me)).toEqual(["Upgrade:   to v3.0.0-rc.2: starting", expect.stringMatching(/^ {11}Rollback clock: deadline \d\d:\d\d\.$/)]);
+    expect(moveLines(b.dir, b.p, b.sys.clock, me)).toEqual(["Upgrade:   to v3.0.0-rc.2: starting", expect.stringMatching(/^ {11}If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\.$/)]);
     expect(nextMove({ journal: b.old, here: b.v3, ops: [], boot: "B1", now: T0 })).toEqual({ kind: "none" });
     await b.job();
     const j = readJournal(b.dir, me);
@@ -656,7 +656,7 @@ describe("a new upgrade after a rolled-back one", () => {
     expect(JSON.parse(readFileSync(aside, "utf8"))).toEqual(b.old);
     expect(b.logged.some((l) => l.includes(`its journal is kept at ${aside}`))).toBe(true);
     expect(readdirSync(rootStateOf(b.p).events).map((f) => readFileSync(join(rootStateOf(b.p).events, f), "utf8")).join("")).toContain('"takeover.again"');
-    expect(moveLines(b.dir, b.p, b.sys.clock, me)[0]).toBe("Upgrade:   to v3.0.0-rc.2: checking the loop runs");
+    expect(moveLines(b.dir, b.p, b.sys.clock, me)[0]).toBe("Upgrade:   to v3.0.0-rc.2: waiting: this boot's time can't be read, so the upgrade waits");
     // The journal for the install in place is never touched again.
     const kept = readFileSync(join(b.dir, "migrate-v3.json"), "utf8");
     b.sys.clock += M;
@@ -692,7 +692,134 @@ describe("a stuck upgrade", () => {
     writeFileSync(join(p.tailscaleState, "..", "taskbox-rollback-watch.json"), JSON.stringify({ v: 1, tag: "v3.0.0-rc.2", to: v3, back: "/b", placedAt: T0, deadline: T0 + 70 * M }), { mode: 0o644 });
     expect(upgradeView(dir, p, T0 + START_MS + M, me)).toEqual({ lines: [`Upgrade:   to v3.0.0-rc.2: stuck since ${hhmm(T0)}, at its last step: starting.`, `           The box goes back to 2.6.1 by itself at ${hhmm(T0 + 70 * M)}.`], advancing: false });
     writeJournal(dir, { ...disk().journal, tag: "v3.0.0-rc.2", to: v3, startedAt: T0, done: { loop: T0 + M } }, { owner: me });
-    expect(upgradeView(dir, p, T0 + 2 * M, me)).toMatchObject({ lines: ["Upgrade:   to v3.0.0-rc.2: reading v2.6.1's settings", expect.any(String)], advancing: true });
-    expect(upgradeView(dir, p, T0 + M + STEP_MS + M, me)).toEqual({ lines: [`Upgrade:   to v3.0.0-rc.2: stuck since ${hhmm(T0 + M)}, at its last step: reading v2.6.1's settings.`, `           The box goes back to 2.6.1 by itself at ${hhmm(T0 + 70 * M)}.`], advancing: false });
+    expect(upgradeView(dir, p, T0 + 2 * M, me)).toMatchObject({ lines: ["Upgrade:   to v3.0.0-rc.2: reading your 2.6.1 settings", expect.any(String)], advancing: true });
+    expect(upgradeView(dir, p, T0 + M + STEP_MS + M, me)).toEqual({ lines: [`Upgrade:   to v3.0.0-rc.2: stuck since ${hhmm(T0 + M)}, at its last step: reading your 2.6.1 settings.`, `           The box goes back to 2.6.1 by itself at ${hhmm(T0 + 70 * M)}.`], advancing: false });
+  });
+});
+
+describe("taskbox-1's history: rc.1's op left running on this boot, then rc.4 placed", () => {
+  const BOOT = "0B1C2D3E-4F50-6172-8394-A5B6C7D8E9F0";
+  async function history(o: { oldOp: boolean }) {
+    const b = hopBox();
+    const s = rootStateOf(b.p);
+    // A box that ran v2.6.1 has a state folder with no ops folder in it.
+    expect(existsSync(s.ops)).toBe(false);
+    writeJournal(s.dir, { v: 1, tag: "v3.0.0-rc.1", to: join(b.root, "opt/taskbox-aaaaaaaaaaaa-OLDOLD"), back: b.v2, startedAt: T0 - 120 * M, done: {} }, { owner: me });
+    const old: Op = { v: 1, id: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", type: "migrate-v3", subject: "box", state: "running", phase: "taking-over", actor: "taskbox", params: { tag: "v3.0.0-rc.1" }, startedAt: T0 - 120 * M, endedAt: null, deadline: null, cancellable: false, pointOfNoReturn: null, phases: ["taking-over"], progress: null, result: null, child: { label: "x", boot: BOOT, spawnedAt: T0 - 120 * M, applied: 0, events: [] } };
+    if (o.oldOp) {
+      const { writeOp } = await import("../src/core/ops.ts");
+      writeOp({ dir: s.ops, owner: me }, old);
+    }
+    mkdirSync(b.p.tailscaleState, { recursive: true });
+    writeFileSync(join(b.p.tailscaleState, "..", "taskbox-rollback-watch.json"), JSON.stringify({ v: 1, tag: "v3.0.0-rc.4", to: b.v3, back: b.v2, placedAt: T0, deadline: T0 + 70 * M }), { mode: 0o644 });
+    const sys = new FakeSys();
+    sys.clock = T0 + M;
+    sys.responders.push((cmd, args) => {
+      if (cmd === "/usr/sbin/sysctl" && args[1] === "kern.bootsessionuuid") return { code: 0, stdout: `${BOOT}\n`, stderr: "" };
+      if (cmd === "/usr/bin/id") return { code: 0, stdout: `${me}\n`, stderr: "" };
+      if (cmd === "/bin/launchctl") return { code: 0, stdout: "", stderr: "" };
+      // The steps after step 1 aren't this test's: they fail, and the child gives up.
+      return { code: 1, stdout: "", stderr: "not in this test" };
+    });
+    const logged: string[] = [];
+    const job = migratePass.make({ sys, cfg: {} as never, p: b.p, log: { write: (l: string) => void logged.push(l) }, writer: true, rootUid: me })!.start!(sys.clock)!;
+    return { ...b, s, sys, logged, job, old };
+  }
+
+  test("the pass ends rc.1's op as superseded, starts rc.4's, and its child runs step 1", async () => {
+    const { listOps, readOp } = await import("../src/core/ops.ts");
+    const { runMigrateChild } = await import("../src/migrate/child.ts");
+    const b = await history({ oldOp: true });
+    await b.job();
+    const ops = { dir: b.s.ops, owner: me };
+    expect(readOp(ops, b.old.id)).toMatchObject({ kind: "ok", value: { state: "failed", why: "superseded by the upgrade to v3.0.0-rc.4" } });
+    const mine = listOps(ops).ops.find((x) => x.params.tag === "v3.0.0-rc.4")!;
+    expect(mine).toMatchObject({ state: "running", child: { boot: BOOT } });
+    expect(readdirSync(b.s.events).map((f) => readFileSync(join(b.s.events, f), "utf8")).join("")).toContain(b.old.id);
+    const reports: unknown[] = [];
+    await runMigrateChild({ sys: b.sys, root: b.root, op: mine.id, send: (r) => void reports.push(r), out: () => {}, rootUid: me, clock: () => b.sys.clock });
+    expect(readJournal(b.s.dir, me)).toMatchObject({ kind: "ok", value: { tag: "v3.0.0-rc.4", done: { loop: expect.any(Number) } } });
+    expect(JSON.stringify(reports)).not.toContain("ENOENT");
+    // A child whose op is another upgrade's never runs this journal.
+    const before = readFileSync(join(b.s.dir, "migrate-v3.json"), "utf8");
+    const other: unknown[] = [];
+    const { writeOp } = await import("../src/core/ops.ts");
+    writeOp(ops, { ...b.old, id: "op_01JD8Q4YYYYYYYYYYYYYYYYYYY", state: "running", why: undefined });
+    expect(await runMigrateChild({ sys: b.sys, root: b.root, op: "op_01JD8Q4YYYYYYYYYYYYYYYYYYY", send: (r) => void other.push(r), out: () => {}, rootUid: me })).toBe(1);
+    expect(other).toEqual([{ end: { state: "failed", why: "the child's op is for another upgrade than the journal's" } }]);
+    expect(readFileSync(join(b.s.dir, "migrate-v3.json"), "utf8")).toBe(before);
+  });
+
+  test("from a bare v2.6.1 state tree: the pass makes the ops folder at 755 and the op starts", async () => {
+    const { listOps } = await import("../src/core/ops.ts");
+    const b = await history({ oldOp: false });
+    await b.job();
+    expect(statSync(b.s.ops).mode & 0o777).toBe(0o755);
+    expect(listOps({ dir: b.s.ops, owner: me }).ops).toMatchObject([{ type: "migrate-v3", state: "running", params: { tag: "v3.0.0-rc.4" } }]);
+    expect(b.logged.join("\n")).not.toContain("couldn't start");
+  });
+
+  test("a pass that throws shows on status's Upgrade row, and the reason goes once the op starts", async () => {
+    const { moveLines, upgradeView } = await import("../src/migrate/status.ts");
+    const b = await history({ oldOp: false });
+    writeFileSync(b.s.ops, "not a folder");
+    await expect(b.job()).rejects.toThrow(/isn't a folder/);
+    expect(moveLines(b.s.dir, b.p, b.sys.clock, me)[0]).toMatch(/^Upgrade: {3}to v3\.0\.0-rc\.4: waiting: the upgrade couldn't start: /);
+    // Stuck, the line ends with the guard's last reason.
+    expect(upgradeView(b.s.dir, b.p, b.sys.clock + 20 * M, me).lines[0]).toMatch(/stuck since \d\d:\d\d, at its last step: starting the job loop\. The guard says: the upgrade couldn't start: .*\.$/);
+    require("node:fs").rmSync(b.s.ops);
+    await b.job();
+    expect(moveLines(b.s.dir, b.p, b.sys.clock, me)[0]).toBe("Upgrade:   to v3.0.0-rc.4: starting the job loop");
+  });
+});
+
+describe("following the upgrade, as taskbox update does", () => {
+  test("a line per step as it changes, each wait's reason, then proved; Ctrl-C stops only the watching", async () => {
+    const { followUpgrade, stepView } = await import("../src/migrate/status.ts");
+    const { writeHeld } = await import("../src/migrate/journal.ts");
+    const { p, v3, v2 } = hopBox();
+    const dir = rootStateOf(p).dir;
+    mkdirSync(p.tailscaleState, { recursive: true });
+    const watchFile = join(p.tailscaleState, "..", "taskbox-rollback-watch.json");
+    writeFileSync(watchFile, JSON.stringify({ v: 1, tag: "v3.0.0-rc.4", to: v3, back: v2, placedAt: T0, deadline: T0 + 70 * M }), { mode: 0o644 });
+    const j: Journal = { v: 1, tag: "v3.0.0-rc.4", to: v3, back: v2, startedAt: T0, done: {} };
+    // What the guard writes at each poll, in fake time.
+    const script: (() => void)[] = [
+      () => writeJournal(dir, j, { owner: me }),
+      () => writeJournal(dir, { ...j, done: { loop: T0 + 3_000 } }, { owner: me }),
+      () => writeJournal(dir, { ...j, done: { loop: T0 + 3_000, read: T0 + 2 * M, keys: T0 + 2 * M }, v2Jobs: { seen: 1, since: T0 - 10 * M } }, { owner: me }),
+      () => writeHeld(dir, { tag: j.tag, why: "another op runs first", waits: true }, { owner: me }),
+      () => {
+        writeHeld(dir, undefined, { owner: me });
+        writeJournal(dir, { ...j, done: Object.fromEntries(STEPS.map((s) => [s, T0 + 30 * M])) }, { owner: me });
+      },
+    ];
+    const clock = { t: T0 };
+    const said: string[] = [];
+    let n = 0;
+    const sys = { now: () => clock.t, sleep: async (ms: number) => void (clock.t += ms) };
+    const out = await followUpgrade({ stateDir: dir, p, sys, say: (l) => said.push(l), stop: () => (script[n] ? (script[n++]!(), false) : false), pollMs: M, rootUid: me, rounds: 10 });
+    expect(out).toBe("proved");
+    expect(said.slice(0, 2)).toEqual(["Upgrading to v3.0.0-rc.4", expect.stringMatching(/^If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\.$/)]);
+    expect(said).toContain("[1/12] starting the job loop");
+    expect(said).toContain("[1/12] starting the job loop ... done (3 s)");
+    expect(said).toContain("[4/12] waiting for 2.6.1's running jobs: 1 job of 2.6.1, running 12 min");
+    expect(said).toContain("[4/12] waiting for 2.6.1's running jobs: waiting: another op runs first");
+    expect(said).toContain("[12/12] proving v3 works ... done (0 s)");
+    expect(said.at(-1)).toBe("Upgraded to v3.0.0-rc.4: proved");
+    expect(said.filter((l) => l === "[1/12] starting the job loop ... done (3 s)")).toHaveLength(1);
+    // status -w draws the same rows.
+    expect(stepView(dir, p, clock.t, me)).toContain("[2/12] reading your 2.6.1 settings ... done (0 s)");
+
+    writeJournal(dir, { ...j, done: { loop: T0 }, failed: "v3 failed its proof: no beat" }, { owner: me });
+    const failed: string[] = [];
+    let polls = 0;
+    expect(await followUpgrade({ stateDir: dir, p, sys, say: (l) => failed.push(l), stop: () => (polls++ === 1 && (require("node:fs").rmSync(p.opt), symlinkSync(v2, p.opt), false)), pollMs: M, rootUid: me, rounds: 5 })).toBe("back");
+    expect(failed).toContain("[2/12] reading your 2.6.1 settings ... failed: v3 failed its proof: no beat. The box goes back to 2.6.1 by itself at " + require("../src/clock.ts").hhmm(T0 + 70 * M) + ". taskbox logs --from guard says more.");
+    expect(failed.at(-1)).toBe("Went back to 2.6.1: v3 failed its proof: no beat");
+
+    const stopped: string[] = [];
+    expect(await followUpgrade({ stateDir: dir, p, sys, say: (l) => stopped.push(l), stop: () => true, pollMs: M, rootUid: me })).toBe("stopped");
+    expect(stopped).toEqual(["Stopped watching. The upgrade carries on. taskbox status -w watches it again."]);
   });
 });

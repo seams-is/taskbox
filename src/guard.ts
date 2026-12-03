@@ -9,10 +9,11 @@ import { vmStarting } from "./loopwatch.ts";
 import { makePasses, type PassMaker, Passes } from "./core/passes.ts";
 import { type EventLog, eventLog, flushEvents, installTermFlush } from "./core/events.ts";
 import { bootId, monoNow } from "./core/boot.ts";
+import { opsFolder } from "./core/ops.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { writeOwnedText } from "./core/rootfile.ts";
 import { passMakers } from "./passes/index.ts";
-import { Log } from "./log.ts";
+import { guardLog, type Log } from "./log.ts";
 import { DEFAULT_ENGINE, kitFor } from "./vm.ts";
 import { SCREEN_SHARING_ANCHOR } from "./workspace/fence.ts";
 import { fencePass, newWsMemory, type WsDeps, workspacePass } from "./workspace/pass.ts";
@@ -217,11 +218,18 @@ export async function rulesInPlace(sys: Sys, tun: string): Promise<boolean> {
 
 // Other passes run beside the tick and are never awaited, so a slow or failing pass never holds up pf.
 export async function guardWatch(sys: Sys, cfg: Config, p: Paths, keepGoing: () => boolean = () => true, ws?: () => Promise<unknown>, makers: PassMaker[] = passMakers()): Promise<void> {
-  const log = new Log(p.guardLog, undefined, 1_000_000);
+  const log = guardLog(p.guardLog);
   // Only the guard under its current label writes root's shared state.
   const writer = labelProblem(process.env.XPC_SERVICE_NAME) === undefined;
   const ctx = { sys, cfg, p, log, writer, ...(ws ? { ws } : {}) };
   const say = (l: string) => log.write(l);
+  if (writer) {
+    try {
+      opsFolder({ dir: rootStateOf(p).ops, owner: 0 });
+    } catch (e) {
+      say(`root's ops folder can't be made: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    }
+  }
   const tellPasses = passTeller(writer ? eventLog("guard", { dir: rootStateOf(p).events, owner: 0 }, sys) : undefined);
   const problems = new Map<string, string>();
   const passes = new Passes(makePasses(makers, ctx, say, problems), sys, say, problems);
