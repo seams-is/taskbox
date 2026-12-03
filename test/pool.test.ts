@@ -294,7 +294,7 @@ describe("remove and the pool account", () => {
       const asked: string[] = [];
       const queue = [...answers];
       const d: OpsDeps = { sys: s.sys, paths: s.p, uid: 0, serviceUid: 502, rootUid: ME, say: (l) => said.push(l), ask: async (q) => (asked.push(q), queue.shift() ?? "no") };
-      await remove(d, { serviceUid: 502, ...(o.people ? { people: o.people } : {}) });
+      await remove(d, { serviceUid: 502, chown: () => {}, ...(o.people ? { people: o.people } : {}) });
       return { said, asked };
     } };
   }

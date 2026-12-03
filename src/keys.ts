@@ -127,11 +127,11 @@ export function keysDirProblem(dir: string, ownerUid: number): string | undefine
   try {
     st = lstatSync(dir);
   } catch {
-    return `${dir} isn't there`;
+    return `the folder for the GitHub App keys (${dir}) is missing`;
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) return `${dir} isn't a folder`;
-  if (st.uid !== ownerUid) return `${dir} isn't the GitHub key keeper's`;
-  if ((st.mode & 0o777) !== 0o700) return `${dir} isn't 700`;
+  if (st.isSymbolicLink() || !st.isDirectory()) return `the folder for the GitHub App keys (${dir}) isn't a plain folder`;
+  if (st.uid !== ownerUid) return `the folder for the GitHub App keys (${dir}) belongs to the wrong account, so the keys weren't moved`;
+  if ((st.mode & 0o777) !== 0o700) return `the folder for the GitHub App keys (${dir}) can be read by other accounts, so the keys weren't moved`;
   return undefined;
 }
 

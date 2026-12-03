@@ -48,7 +48,7 @@ function box() {
   symlinkSync("taskbox-3.0.0-aaaaaa", p.opt);
   const sys = new FakeSys();
   sys.responders.push(realTar, quiet);
-  const env = boxEnv({ sys, p, cfg: CFG, state: s, op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", type: "update", actor: "an admin", rootUid: me, report: () => {}, log: () => {} });
+  const env = boxEnv({ sys, p, cfg: CFG, state: s, op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", type: "update", actor: "an admin", rootUid: me, chown: () => {}, report: () => {}, log: () => {} });
   return { root, p, s, sys, env, cur, key };
 }
 

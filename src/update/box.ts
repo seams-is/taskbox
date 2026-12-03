@@ -1,6 +1,6 @@
 // The box's UpdateEnv: every effect of an update or rollback, run as root under the op child's rules (core/child.ts).
 // ssh-keygen -Y verify runs as nobody with PATH only, tar never restores ownership, and the tree must match the statement.
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { chownSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { uidOf } from "../accounts.ts";
 import { monotonicMs } from "../clock.ts";
@@ -215,7 +215,7 @@ export function boxEnv(d: BoxEnvDeps): RollbackEnv {
     async placeWatch(o) {
       const now = d.sys.now();
       const [mono, boot] = [await monoNow(d.sys), await bootId(d.sys)];
-      await placeRollbackWatch(d.sys, d.p, { v: 1, tag: `v${o.version}`, to: o.to, back: o.back, placedAt: now, deadline: now + ROLLBACK_AFTER_MS, ...(mono !== undefined && boot ? { placedMono: mono, boot } : {}) }, d.chown ?? (() => {}));
+      await placeRollbackWatch(d.sys, d.p, { v: 1, tag: `v${o.version}`, to: o.to, back: o.back, placedAt: now, deadline: now + ROLLBACK_AFTER_MS, ...(mono !== undefined && boot ? { placedMono: mono, boot } : {}) }, d.chown ?? chownSync);
     },
     async swap(to) {
       const cur = runningNow();
@@ -378,7 +378,7 @@ async function reloadDaemons(d: BoxEnvDeps, to: string): Promise<void> {
     const job = oneShotLabel(`${x.name}-update`);
     const ok = await (async () => {
       if (existsSync(fresh)) writeOwnedText(x.plist, readFileSync(fresh, "utf8"), { mode: 0o644, owner: root, ...(d.chown ? { chown: d.chown } : {}) });
-      return reloadThroughLaunchd({ sys: d.sys, chown: d.chown ?? (() => {}), timeoutMs: 20_000, rootUid: root }, { job, target: x.label, plist: x.plist, token: join(updateFiles(d.state).dir, `${x.name}.token`), self: join(dirname(d.p.guardPlist), `${job}.plist`), waitS: 20 });
+      return reloadThroughLaunchd({ sys: d.sys, chown: d.chown ?? chownSync, timeoutMs: 20_000, rootUid: root }, { job, target: x.label, plist: x.plist, token: join(updateFiles(d.state).dir, `${x.name}.token`), self: join(dirname(d.p.guardPlist), `${job}.plist`), waitS: 20 });
     })().catch((e: Error) => (d.log(`${x.label}: ${String(e?.message ?? e).slice(0, 120)}`), false));
     if (!ok) d.log(`launchd didn't take the one-shot that reloads ${x.label}; the rollback watcher acts if it never starts`);
   }

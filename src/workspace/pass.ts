@@ -1,7 +1,7 @@
 // Runs beside the pf tick, which never waits for it. It and the request handlers change the state only
 // through write.ts's lock, and every step re-checks the state it is given.
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, statfsSync } from "node:fs";
+import { chownSync, lstatSync, mkdirSync, statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isAgentRole, readRecord, uidOf } from "../accounts.ts";
 import { type Budget, budgetOf, type Config, type Paths, sizeOf } from "../config.ts";
@@ -221,7 +221,7 @@ async function budgetNow(d: WsDeps): Promise<Budget> {
   return budgetOf(d.cfg, m.totalGB, await readLogicalCpus(d.sys).catch(() => undefined));
 }
 
-const handoverDeps = (d: WsDeps, now: number): HandoverDeps => ({ sys: d.sys, usersDir: d.usersDir ?? "/Users", rootUid: d.rootUid ?? 0, chown: d.chown ?? (() => {}), now: () => now });
+const handoverDeps = (d: WsDeps, now: number): HandoverDeps => ({ sys: d.sys, usersDir: d.usersDir ?? "/Users", rootUid: d.rootUid ?? 0, chown: d.chown ?? chownSync, now: () => now });
 
 export const RESET_AGENT = "taskbox";
 export function afterReset(s: WsState, pool: readonly string[], now: number): WsState {

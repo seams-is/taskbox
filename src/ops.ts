@@ -2,7 +2,7 @@
 import { BUG, BUG_ROW } from "./bug.ts";
 import { workspacesBlock } from "./workspace/show.ts";
 import { createHash } from "node:crypto";
-import { existsSync, lchownSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chownSync, existsSync, lchownSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ANCHOR, PFCTL } from "./guard.ts";
 import { BOOTOUT_WAIT_S, dropReloadJob, keepInert, RELOAD_JOB, reloadPlistPath, setSetuid } from "./install.ts";
@@ -916,7 +916,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
 // One taskbox didn't make is never deleted. The agent's shell is set back, so no Tailscale SSH login reaches a taskbox that is gone.
 async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown?: (path: string, uid: number, gid: number) => void }, done: string[], missed: string[]): Promise<{ kept: boolean; keptNames: string[]; byHand: string[] }> {
   const rec = readRecord(d.paths.accountsRecord);
-  const w = { chown: o.chown ?? (() => {}), rootUid: d.rootUid ?? 0 };
+  const w = { chown: o.chown ?? chownSync, rootUid: d.rootUid ?? 0 };
   const save = () => {
     try {
       writeRecord(w, d.paths.accountsRecord, rec);
@@ -1009,7 +1009,7 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
 // Offered only while its ID and GeneratedUID are taskbox's, a standard user, nobody's person account and logged out,
 // or for a record macOS has that never got its ID.
 async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (path: string, uid: number, gid: number) => void }, logged: { users: string[]; known: boolean }, done: string[], missed: string[]): Promise<{ kept: string[] }> {
-  const w = { chown: o.chown ?? (() => {}), rootUid: d.rootUid ?? 0 };
+  const w = { chown: o.chown ?? chownSync, rootUid: d.rootUid ?? 0 };
   const read = readPoolRecord(d.paths.poolRecord, w.rootUid);
   if (read === "bad") {
     missed.push(`${d.paths.poolRecord}, which isn't root's plain file, so no workspace account is deleted`);
