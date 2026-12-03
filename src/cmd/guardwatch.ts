@@ -1,11 +1,11 @@
 // guardwatch: launchd runs it every minute as root and it restarts the guard or key broker when its beat stands still. It reads no settings, so a broken settings file never stops it.
 import type { CommandSpec } from "../command.ts";
-import { guard } from "../copy/index.ts";
+import { cli, guard } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["guardwatch"],
-    summary: guard.guardwatchSummary,
+    summary: cli.summaryGuardwatch,
     who: ["launchd"],
     internal: true,
     async early(c) {

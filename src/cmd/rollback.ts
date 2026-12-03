@@ -1,11 +1,11 @@
 import type { CommandSpec } from "../command.ts";
 import { VERSION_WORD } from "./update.ts";
-import { update } from "../copy/index.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["rollback"],
-    summary: update.helpRollback,
+    summary: cli.summaryRollback,
     who: ["owner", "admin"],
     flags: ["json", "timeout", "force", "detach", "yes", "dryRun", "signed"],
     options: [{ name: "--to", value: "VERSION", check: VERSION_WORD }],

@@ -19,3 +19,7 @@ Everything taskbox prints lives in this folder, one file per part of taskbox:
 Each entry is a line of text, or a small function when the line shows a value, such as a version or a time. Edit the words freely. Keep each `${...}` part, since that is where taskbox puts the value.
 
 The name of each entry says when it shows. Lines grouped under a comment show in the same place.
+
+## Words the code still reads
+
+A few lines are also recognised by their words. `test/copy-couplings.test.ts` names them, and CI fails if an edit breaks one. One more: in `taskbox check`, a failing row whose fix contains "Nothing to do" or "Waits by itself" is listed under waits, not under things to do (`src/away.ts`).

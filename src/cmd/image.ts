@@ -1,6 +1,6 @@
 import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec, ErrorBody, Outcome } from "../command.ts";
-import { jobs } from "../copy/index.ts";
+import { cli, jobs } from "../copy/index.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
   const { forKind, kindsOf, KIND_WORD, loadConfig, pathsForKind, readStateJson } = await import("../config.ts");
@@ -75,7 +75,7 @@ async function pull(c: BoxCtx): Promise<Outcome> {
 export const commands: CommandSpec[] = [
   {
     path: ["image", "list"],
-    summary: jobs.imageListSummary,
+    summary: cli.summaryImageList,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
@@ -88,7 +88,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["image", "pull"],
-    summary: jobs.imagePullSummary,
+    summary: cli.summaryImagePull,
     who: ["service"],
     flags: ["json", "timeout", "detach"],
     args: { name: "KIND", min: 1, max: 1, check: (v) => v === "linux" || v === "macos" },

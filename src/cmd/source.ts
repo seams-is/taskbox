@@ -1,10 +1,10 @@
 import type { CommandSpec } from "../command.ts";
-import { jobs } from "../copy/index.ts";
+import { cli, jobs } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["connect", "status"],
-    summary: jobs.connectStatusSummary,
+    summary: cli.summaryConnectStatus,
     who: ["anyone"],
     flags: ["json"],
     shell: true,

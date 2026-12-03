@@ -1,4 +1,5 @@
 // taskbox connect github and disconnect github at the box, as root through sudo, never over SSH. The listener and browser run as the admin; root never parses HTTP.
+import { cli } from "../copy/index.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
 
@@ -115,7 +116,7 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
 export const commands: CommandSpec[] = [
   {
     path: ["connect", "github"],
-    summary: "Makes the box's two GitHub Apps true: makes, asks for rights or repos, installs, proves, keeps.",
+    summary: cli.summaryConnectGithub,
     who: ["owner", "admin"],
     root: true,
     did: "Ran connect github.",
@@ -127,14 +128,14 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["connect", "listen"],
-    summary: "connect github's listener on 127.0.0.1, as the person at the browser.",
+    summary: cli.summaryConnectListen,
     who: ["admin", "owner"],
     internal: true,
     run: async () => (await import("../listen.ts")).listenMain(),
   },
   {
     path: ["connect", "begin"],
-    summary: "Starts a connect github the controller's browser runs.",
+    summary: cli.summaryConnectBegin,
     who: ["owner"],
     flags: ["json", "signed"],
     options: [
@@ -151,7 +152,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["connect", "code"],
-    summary: "Gives the box the code GitHub sent the controller for a connect's App.",
+    summary: cli.summaryConnectCode,
     who: ["anyone"],
     flags: ["json"],
     args: { name: "OP", min: 1, max: 1, check: (v) => /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(v) },
@@ -172,5 +173,5 @@ export const commands: CommandSpec[] = [
       return r.outcome.ok ? { exit: 0, changed: true, result: { request: r.id } } : 1;
     },
   },
-  { path: ["disconnect", "github"], summary: "Uninstalls the job source App, keeps none as the source, and deletes its key, after a typed yes.", who: ["owner", "admin"], root: true, typed: true, flags: ["yes", "json"], did: "Ran disconnect github.", run: (c) => connect(c, "disconnect") },
+  { path: ["disconnect", "github"], summary: cli.summaryDisconnectGithub, who: ["owner", "admin"], root: true, typed: true, flags: ["yes", "json"], did: "Ran disconnect github.", run: (c) => connect(c, "disconnect") },
 ];

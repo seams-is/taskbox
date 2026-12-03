@@ -1,5 +1,5 @@
 import type { BoxCtx, CommandSpec, ErrorBody, Outcome } from "../command.ts";
-import { jobs } from "../copy/index.ts";
+import { cli, jobs } from "../copy/index.ts";
 
 const VERSION = (v: string) => /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(v);
 const err = (code: ErrorBody["code"], message: string, fix: string | null, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix, who });
@@ -91,7 +91,7 @@ async function list(c: BoxCtx): Promise<Outcome> {
 export const commands: CommandSpec[] = [
   {
     path: ["selftest", "run"],
-    summary: jobs.selftestRunSummary,
+    summary: cli.summarySelftestRun,
     who: ["service"],
     flags: ["json", "timeout", "detach"],
     options: [{ name: "--release", value: "VERSION", check: VERSION }],
@@ -99,7 +99,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["selftest", "list"],
-    summary: jobs.selftestListSummary,
+    summary: cli.summarySelftestList,
     who: ["anyone"],
     flags: ["json", "tail"],
     shell: true,

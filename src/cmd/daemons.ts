@@ -7,7 +7,7 @@ import { boxNames, type Paths } from "../config.ts";
 import { INSTALL_NAME } from "../layout.ts";
 import type { OpsDeps } from "../ops.ts";
 import { SOURCE_TREE } from "../self.ts";
-import { update } from "../copy/index.ts";
+import { cli, update } from "../copy/index.ts";
 
 let ownInstall: string | null | undefined;
 function own(): string | undefined {
@@ -138,7 +138,7 @@ export const PROOF_WAIT_TICKS = 5;
 export const commands: CommandSpec[] = [
   {
     path: ["guard"],
-    summary: update.helpGuard,
+    summary: cli.summaryGuard,
     who: ["launchd"],
     internal: true,
     async run(c) {
@@ -193,7 +193,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["loop"],
-    summary: update.helpLoop,
+    summary: cli.summaryLoop,
     who: ["launchd"],
     internal: true,
     // Only the service account's LaunchAgent runs the loop, and only from the install /opt/taskbox names; others exit for launchd to start that one.

@@ -1,6 +1,6 @@
 // taskbox settings show, apply, repo and withdraw (settings/op.ts). apply and withdraw are signed; settings repo is an admin's at the box, or signed while none is named.
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
-import { settings as settingsText } from "../copy/index.ts";
+import { cli, settings as settingsText } from "../copy/index.ts";
 
 const SHA = (v: string) => /^[0-9a-f]{40}$/.test(v);
 const REPO = (v: string) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(v);
@@ -73,7 +73,7 @@ async function repo(c: BoxCtx): Promise<Outcome> {
 export const commands: CommandSpec[] = [
   {
     path: ["settings", "show"],
-    summary: settingsText.settingsShowSummary,
+    summary: cli.summarySettingsShow,
     who: ["anyone"],
     flags: ["json"],
     options: [{ name: "--pending" }, { name: "--origin" }],
@@ -82,7 +82,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["settings", "apply"],
-    summary: settingsText.settingsApplySummary,
+    summary: cli.summarySettingsApply,
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: settingsText.valueCommit, min: 1, max: 1, check: SHA },
@@ -91,7 +91,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["settings", "repo"],
-    summary: settingsText.settingsRepoSummary,
+    summary: cli.summarySettingsRepo,
     who: ["admin", "owner"],
     flags: ["json", "signed"],
     args: { name: "ORG/REPO", min: 1, max: 1, check: REPO },
@@ -100,7 +100,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["withdraw"],
-    summary: settingsText.settingsCancelSummary,
+    summary: cli.summaryWithdraw,
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: settingsText.valueId, min: 1, max: 1, check: (v) => /^pc_[0-9A-HJKMNP-TV-Z]{26}$/.test(v) },

@@ -6,27 +6,21 @@ export const workspaces = {
   workspaceNeedsSignature: (verb: string) => `taskbox workspace ${verb} needs an approver key's signature: run it from the controller.`,
 
   // taskbox workspace request
-  requestSummary: "Asks for a workspace: --as AGENT, --size light, heavy or whole, and --why; --screen asks for a desktop session too. Your own Whole, signed: --size whole --why, no --as.",
   requestNeedsWhy: "workspace request needs --why TEXT",
   requestScreenNeedsAs: "--screen is for an agent's request, with --as",
   requestNeedsAs: "workspace request needs --as AGENT; the owner's own request, signed, is --size whole with no --as",
   requestUserNeedsOwn: "--user is for the owner's own Whole, with no --as",
 
   // taskbox workspace list
-  listSummary: "Every workspace: agent, size, account, state and why.",
   listWatchText: "-w is for the text form; --json gives one answer",
 
   // taskbox workspace show
-  showSummary: "One workspace: its state and why, the room it holds, and its agent's last words.",
 
   // taskbox workspace watch
-  watchSummary: "Waits for a workspace to be ready, paused or ended, one line per change.",
 
   // taskbox workspace shell
-  shellSummary: "The account a ready workspace runs as; the controller opens the shell there. With --screen: Screen Sharing to your own Whole, or a screen password for a coding tool's workspace.",
 
   // taskbox workspace screen
-  screenSummary: "Drives a workspace's screen from the controller, by Screen Sharing as its account: shot saves a frame; move X Y; click X Y (--double); type TEXT; key COMBO.",
   screenArgs: "ID ACTION [ARG...]",
   idFirstWord: "the first word is the workspace's id, such as nova-3",
   screenOnController: "taskbox workspace screen runs on the controller, which reaches the box's Screen Sharing over Tailscale.",
@@ -43,14 +37,12 @@ export const workspaces = {
   screenPressed: (combo: string) => `pressed ${combo}`,
 
   // taskbox workspace say
-  saySummary: "The agent's words on its work; the answer says carry on, save or stop.",
   sayArgs: "ID TEXT",
   sayWordsFormat: "the words take letters, digits, spaces and plain punctuation, at most 100",
   sayDownsizedNeedsSaved: "--downsized goes with --saved",
   sayCanPauseBusy: "--can-pause and --busy don't go together",
 
   // taskbox workspace end
-  endSummary: "Ends a workspace: the agent its own, or any, signed from the controller. Its files stay.",
   endedAlready: (name: string, state: string) => `${name} is ${state} already.`,
   endingAlready: (name: string) => `${name} is ending already: its processes are stopping.`,
   anApprover: "an approver",
@@ -63,7 +55,6 @@ export const workspaces = {
   endingEvent: (name: string, who: string) => `${name} ending, by ${who}`,
 
   // taskbox workspace approve
-  approveSummary: "Approves a request, at the size asked or a smaller one, and with --screen the screen it asked for. Signed from the controller.",
   nothingToApprove: (name: string, state: string) => `${name} is ${state}, so there is nothing to approve.`,
   expiredNobody: (name: string, hours: number) => `${name} expired: nobody approved it within ${hours} h.`,
   approveAtAsked: (name: string, size: string) => `${name} asked for ${size}: it can be approved at that size or a smaller one.`,
@@ -81,24 +72,20 @@ export const workspaces = {
   approvedEvent: (name: string, smaller: string, by: string) => `${name} approved${smaller} by ${by}`,
 
   // taskbox workspace deny
-  denySummary: "Says no to a request. Unsigned: a denial gives nobody anything.",
   denyNotRequest: (name: string, state: string) => `${name} is ${state}. Deny is for a request.`,
   reasonFormat: (max: number) => `A reason takes letters, digits, spaces and plain punctuation, at most ${max} characters.`,
   deniedText: (name: string, reason: string) => `${name} denied (unsigned)${reason}.`,
   deniedEvent: (name: string, reason: string) => `${name} denied, unsigned${reason}`,
 
   // taskbox workspace wind-down
-  windDownSummary: "Asks the agent to save and pause, or to drop to Light (--to light). --now stops it now. Signed.",
   windDownToNow: "--to light and --now don't go together",
 
   // taskbox workspace resume
-  resumeSummary: "Puts a paused workspace back in the queue at its size. Signed from the controller.",
   resumeNotPaused: (name: string, state: string) => `${name} is ${state}. Resume is for a paused workspace.`,
   resumesWhenFree: (name: string) => `${name} resumes when its room is free.`,
   resumedEvent: (name: string, by: string) => `${name} resumed by ${by}`,
 
   // taskbox workspace clear
-  clearSummary: "Deletes the files of an agent's pool account, after a typed yes: at the box, or signed from the controller.",
   clearDid: "Ran workspace clear.",
   clearNeedsAdmin: "taskbox workspace clear is an admin's at the box, or signed from the controller.",
   clearNeedsBox: "taskbox workspace clear works at the box itself. Over SSH it does nothing.",

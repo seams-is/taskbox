@@ -1,6 +1,6 @@
 import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
-import { jobs } from "../copy/index.ts";
+import { cli, jobs } from "../copy/index.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
   const { loadConfig } = await import("../config.ts");
@@ -33,7 +33,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
 export const commands: CommandSpec[] = [
   {
     path: ["size", "list"],
-    summary: jobs.sizeListSummary,
+    summary: cli.summarySizeList,
     who: ["anyone"],
     flags: ["json"],
     shell: true,

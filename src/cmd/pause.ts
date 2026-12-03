@@ -1,11 +1,11 @@
 import type { CommandSpec } from "../command.ts";
 import { REASON } from "./resume.ts";
-import { availability } from "../copy/index.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["pause"],
-    summary: availability.pauseSummary,
+    summary: cli.summaryPause,
     who: ["owner", "service"],
     flags: ["json", "signed"],
     options: [REASON],

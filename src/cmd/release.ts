@@ -1,11 +1,11 @@
 import type { CommandSpec } from "../command.ts";
 import { VERSION_WORD } from "./update.ts";
-import { update } from "../copy/index.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["release", "list"],
-    summary: update.helpReleaseList,
+    summary: cli.summaryReleaseList,
     who: ["anyone"],
     flags: ["json"],
     options: [{ name: "--all" }],
@@ -14,7 +14,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["release", "show"],
-    summary: update.helpReleaseShow,
+    summary: cli.summaryReleaseShow,
     who: ["anyone"],
     flags: ["json"],
     args: { name: "VERSION", min: 1, max: 1, check: VERSION_WORD },

@@ -1,7 +1,7 @@
 // taskbox confirm: what waits for an admin's yes at the box's own screen, each with a typed yes. Refused over SSH, mosh, tmux and any terminal that isn't the screen's.
 // Answers go to the guard through root's admin spool.
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
-import { settings as text, settings as settingsText } from "../copy/index.ts";
+import { cli, settings as text, settings as settingsText } from "../copy/index.ts";
 
 const PENDING_ID = /^pc_[0-9A-HJKMNP-TV-Z]{26}$/;
 const PAGE = 20;
@@ -147,7 +147,7 @@ async function confirm(c: BoxCtx): Promise<Outcome> {
 export const commands: CommandSpec[] = [
   {
     path: ["confirm"],
-    summary: text.confirmListHeading,
+    summary: cli.summaryConfirm,
     who: ["admin"],
     root: true,
     typed: true,

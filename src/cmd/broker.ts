@@ -1,10 +1,11 @@
 // The GitHub key keeper's daemon (broker.ts), run by its LaunchDaemon as _taskboxgh.
+import { cli } from "../copy/index.ts";
 import type { CommandSpec } from "../command.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["broker"],
-    summary: "The GitHub key keeper: holds both Apps' keys and answers a closed set of asks.",
+    summary: cli.summaryBroker,
     who: ["launchd"],
     internal: true,
     async run(c) {

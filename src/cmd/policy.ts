@@ -2,14 +2,14 @@
 import { BUG } from "../bug.ts";
 import { TAILNET_LOGIN as LOGIN } from "../access.ts";
 import type { CommandSpec } from "../command.ts";
-import { guard, guard as guardText } from "../copy/index.ts";
+import { cli, guard, guard as guardText } from "../copy/index.ts";
 
 const SHORT = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 
 export const commands: CommandSpec[] = [
   {
     path: ["policy", "show"],
-    summary: guard.policySummary,
+    summary: cli.summaryPolicyShow,
     who: ["anyone"],
     flags: ["json"],
     options: [

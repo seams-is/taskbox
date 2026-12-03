@@ -86,11 +86,9 @@ export const guard = {
   releaseKeysPinned: (fps: string) => `Pinned ${fps}.`,
 
   // guardwatch
-  guardwatchSummary: "Restarts the guard or the key broker when its beat has stood still.",
   guardwatchByItself: "guardwatch runs by itself, as root. Type taskbox check to see the guard's beat.",
 
   // taskbox policy show
-  policySummary: "The tailnet policy's entries for this box. --whole prints a whole policy file.",
   policyJsonNeedsOwner: "policy show --json needs --owner with your Tailscale login, which the controller passes.",
   policyPrinted: "Printed the policy. Nothing changed.",
   policyAdminGroupUnreadable: (bug: string) => `The admin group can't be read, so no policy is printed: it could accept an admin. ${bug}`,

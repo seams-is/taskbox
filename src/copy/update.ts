@@ -3,10 +3,6 @@
 
 export const update = {
   // Command help
-  helpUpdate: "Installs the newest signed release on the box's channel, or the one named, then proves it. --check says what it would take.",
-  helpRollback: "Goes back to the install before, or to a kept one with --to. --dry-run says where it would go, or why it can't.",
-  helpReleaseList: "Signed releases on the box's channel, marked installed, kept or bad. --all shows every channel.",
-  helpReleaseShow: "A release's signed statement: version, channel, tarball SHA-256, PR, merge date, commit and notes.",
   nameReleaseOnce: "Name the release once: taskbox update --to 3.0.1.",
   // Checking for a release
   pickNotAVersion: (to: string) => `${to} isn't a release version`,
@@ -423,8 +419,6 @@ export const update = {
   heldEvent: (what: string, hours: number) => `${what}, for at most ${hours} hours from its approval or last resume.`,
   trialFailedEvent: (version: string) => `${version} failed its trial in taskbox's own VM, so the box won't install it by itself. taskbox selftest list says why.`,
   // Also shown for: the guard and the loop, at an upgrade
-  helpGuard: "The guard: keeps Screen Sharing to Tailscale and runs root's passes.",
-  helpLoop: "The loop: takes jobs and runs their VMs, in the service account's session.",
   helpRollbackWatch: "The rollback watcher the upgrade to v3 leaves, as root.",
   guardRunsByItself: "The guard runs by itself. Type taskbox check to see it.",
   guardOldUnder: (label: string) => `under ${label}`,

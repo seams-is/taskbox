@@ -1,6 +1,6 @@
 import { BUG, isBug } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
-import { setup } from "../copy/index.ts";
+import { cli, setup } from "../copy/index.ts";
 
 export const REPO_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
@@ -40,7 +40,7 @@ export async function install(c: BoxCtx): Promise<number> {
 export const commands: CommandSpec[] = [
   {
     path: ["install"],
-    summary: setup.helpInstall,
+    summary: cli.summaryInstall,
     who: ["admin"],
     internal: true,
     options: [{ name: "--bootstrap", value: "FOLDER" }, { name: "--settings", value: "ORG/REPO", check: (v) => REPO_SHAPE.test(v) }, { name: "--guest-test" }],

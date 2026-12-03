@@ -3,9 +3,6 @@
 
 export const availability = {
   // Pause, resume and start
-  startSummary: "Starts the loop, and takes new jobs. Cancels a stop in progress.",
-  pauseSummary: "Takes no new jobs. Running jobs carry on. taskbox resume undoes it.",
-  resumeSummary: "Takes new jobs again. Cancels a pause or a drain.",
   didPause: "Paused the box.",
   didResume: "Resumed the box.",
   didStart: "Started the box.",
@@ -21,8 +18,6 @@ export const availability = {
   // Drain and stop
   drainWayBack: "taskbox resume ends it.",
   stopWayBack: "taskbox start ends it.",
-  stopSummary: "Drains, then stops the loop. --force stops running jobs. taskbox start cancels it.",
-  drainSummary: "Takes no new jobs, and watches running jobs finish. taskbox resume cancels it.",
   stopFirstLine: "stop now drains first; stop --force ends running jobs now.",
   didDrain: "Started a drain.",
   didStop: "Started a stop.",

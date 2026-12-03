@@ -5,7 +5,7 @@ import { overSsh } from "../cmdkit.ts";
 import { CLAIM, PROOF, REQUEST_PROOF } from "../workspace/claim.ts";
 import { AGENT, cleanWords, isSize, isState, NAME, PERSON } from "../workspace/model.ts";
 import { parseAct } from "../workspace/screenact.ts";
-import { workspaces, workspaces as workspacesText } from "../copy/index.ts";
+import { cli, workspaces, workspaces as workspacesText } from "../copy/index.ts";
 
 const ID = (v: string) => NAME.test(v);
 const words = (v: string) => cleanWords(v) === v.replace(/\s+/g, " ").trim() && cleanWords(v) !== undefined;
@@ -20,7 +20,7 @@ const signedOnly = (verb: string) => async (c: BoxCtx): Promise<Outcome> => {
 export const commands: CommandSpec[] = [
   {
     path: ["workspace", "request"],
-    summary: workspaces.requestSummary,
+    summary: cli.summaryWorkspaceRequest,
     who: ["agent", "owner"],
     flags: ["json", "signed"],
         // An agent's runs unsigned; the person's own Whole only signed (handlers/workspace.ts ownRequest).
@@ -51,7 +51,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "list"],
-    summary: workspaces.listSummary,
+    summary: cli.summaryWorkspaceList,
     who: ["anyone"],
     flags: ["json", "watch"],
     options: [{ name: "--state", value: workspacesText.valueState, check: isState }],
@@ -61,7 +61,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "status"],
-    summary: workspaces.showSummary,
+    summary: cli.summaryWorkspaceStatus,
     who: ["anyone"],
     flags: ["json", "watch"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -71,7 +71,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "wait"],
-    summary: workspaces.watchSummary,
+    summary: cli.summaryWorkspaceWait,
     who: ["agent"],
     flags: ["json", "timeout"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -81,7 +81,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "connect"],
-    summary: workspaces.shellSummary,
+    summary: cli.summaryWorkspaceConnect,
     who: ["agent", "owner"],
     flags: ["json"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -91,7 +91,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "screen"],
-    summary: workspaces.screenSummary,
+    summary: cli.summaryWorkspaceScreen,
     who: ["agent"],
     flags: ["json"],
     args: { name: workspaces.screenArgs, min: 2, max: 4 },
@@ -106,7 +106,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "progress"],
-    summary: workspaces.saySummary,
+    summary: cli.summaryWorkspaceProgress,
     who: ["agent"],
     flags: ["json"],
     args: { name: workspaces.sayArgs, min: 2, max: 2 },
@@ -124,7 +124,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "end"],
-    summary: workspaces.endSummary,
+    summary: cli.summaryWorkspaceEnd,
     who: ["agent", "owner"],
     flags: ["json", "force", "signed"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -135,7 +135,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "approve"],
-    summary: workspaces.approveSummary,
+    summary: cli.summaryWorkspaceApprove,
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -145,7 +145,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "deny"],
-    summary: workspaces.denySummary,
+    summary: cli.summaryWorkspaceDeny,
     who: ["owner"],
     flags: ["json"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -155,7 +155,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "pause"],
-    summary: workspaces.windDownSummary,
+    summary: cli.summaryWorkspacePause,
     who: ["owner"],
     flags: ["json", "signed", "yes"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -169,7 +169,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "resume"],
-    summary: workspaces.resumeSummary,
+    summary: cli.summaryWorkspaceResume,
     who: ["owner"],
     flags: ["json", "signed"],
     args: { name: workspacesText.valueId, min: 1, max: 1, check: ID },
@@ -178,7 +178,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["workspace", "clear"],
-    summary: workspaces.clearSummary,
+    summary: cli.summaryWorkspaceClear,
     who: ["admin", "owner"],
     flags: ["signed", "yes", "json"],
     args: { name: workspacesText.valueAgent, min: 1, max: 1, check: (v) => AGENT.test(v) },

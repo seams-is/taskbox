@@ -1,5 +1,5 @@
 import type { BoxCtx, CommandSpec, ErrorBody } from "../command.ts";
-import { jobs } from "../copy/index.ts";
+import { cli, jobs } from "../copy/index.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
   const { readStateJson } = await import("../config.ts");
@@ -67,7 +67,7 @@ async function refresh(c: BoxCtx): Promise<{ exit: number; result?: Record<strin
 export const commands: CommandSpec[] = [
   {
     path: ["tool", "list"],
-    summary: jobs.toolListSummary,
+    summary: cli.summaryToolList,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
@@ -80,7 +80,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["tool", "refresh"],
-    summary: jobs.toolRefreshSummary,
+    summary: cli.summaryToolRefresh,
     who: ["service"],
     flags: ["json", "timeout", "detach"],
     run: async (c) => {

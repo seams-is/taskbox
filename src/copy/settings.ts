@@ -84,7 +84,6 @@ export const settings = {
   confirmGuardNotYet: "The guard hasn't taken it yet: it applies once the guard runs. taskbox check says if it is down.",
   confirmRefusedOne: "Refused one change.",
   confirmConfirmed: (done: number, plural: string) => `Confirmed ${done} change${plural}.`,
-  confirmListHeading: "What waits for your yes at the box's screen, each shown as the box sees it.",
 
   // taskbox settings: needs the controller
   settingsNeedsSignature: (what: string) => `taskbox ${what} needs an approver key's signature: run it from the controller, which signs it with Touch ID.`,
@@ -113,20 +112,16 @@ export const settings = {
   settingsRead: "Read the settings.",
   settingsNextConfirmCommand: "taskbox confirm",
   settingsNextApplyCommand: "taskbox settings apply",
-  settingsShowSummary: "The settings in force, each key with where it came from, and a commit that waits.",
 
   // taskbox settings repo
   settingsRepoNeedsAdmin: "taskbox settings repo runs at the box as your admin user, or from the controller, signed.",
   settingsRepoNeedsAdminOrController: "taskbox settings repo runs at the box as your admin user, or from the controller while the box names none.",
   settingsRepoNamed: "Named the settings repo.",
   settingsNextShow: "taskbox settings show",
-  settingsRepoSummary: "Names this box's settings repo, and proves the read.",
 
   // taskbox settings apply
-  settingsApplySummary: "Applies a merged settings commit's guarded keys, signed with Touch ID; the first tier then waits for confirm.",
 
   // taskbox settings cancel
-  settingsCancelSummary: "Drops a lasting change you asked for that waits for confirm at the box.",
 
   // taskbox.json: reading it
   taskboxJsonUnreadable: "taskbox.json can't be read",

@@ -1,11 +1,11 @@
 // taskbox unlock: gives the service account the disk unlock after a restart. fdesetup asks at the terminal, so it runs only at one.
 import type { CommandSpec } from "../command.ts";
-import { setup } from "../copy/index.ts";
+import { cli, setup } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["unlock"],
-    summary: setup.helpUnlock,
+    summary: cli.summaryUnlock,
     who: ["admin"],
     root: true,
     typed: true,

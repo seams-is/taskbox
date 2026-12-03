@@ -3,9 +3,6 @@
 
 export const setup = {
   // Command help
-  helpInstall: "The first install, from install.sh: a signed release and the settings repo's taskbox.json.",
-  helpRemove: "Takes taskbox off this box, in phases, after its name is typed. At the box's terminal only.",
-  helpUnlock: "Lets the service account unlock the disk after a restart (fdesetup asks).",
   unlockDid: "Asked fdesetup.",
   // Install: started the wrong way
   installNeedsScript: "Type sh taskbox/install.sh --settings ORG/REPO, in the folder the release is in.",

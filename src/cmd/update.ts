@@ -1,12 +1,12 @@
 import type { CommandSpec } from "../command.ts";
-import { update } from "../copy/index.ts";
+import { cli, update } from "../copy/index.ts";
 
 export const VERSION_WORD = (v: string) => /^v?(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})(?:-rc\.([1-9]\d{0,3}))?$/.test(v);
 
 export const commands: CommandSpec[] = [
   {
     path: ["update"],
-    summary: update.helpUpdate,
+    summary: cli.summaryUpdate,
     who: ["owner", "admin"],
     flags: ["json", "timeout", "force", "detach", "yes", "dryRun", "signed"],
     options: [{ name: "--to", value: "VERSION", check: VERSION_WORD }, { name: "--repair" }, { name: "--check" }],

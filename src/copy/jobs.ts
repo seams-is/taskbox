@@ -3,7 +3,6 @@
 
 export const jobs = {
   // Sizes
-  sizeListSummary: "Every VM size, what fits now, the mixes that fit, and suggestions from recorded usage.",
   sizesSettingsUnreadable: (updateOrBug: string) => `taskbox.json can't be read, so the sizes can't be shown. ${updateOrBug}`,
   sizesListed: (n: number) => `Listed ${n} sizes.`,
   sizeNameDefault: (kind: string) => `${kind} default`,
@@ -42,8 +41,6 @@ export const jobs = {
 
   // Selftest
   selftestRunWayBack: "taskbox selftest run starts it again.",
-  selftestRunSummary: "Runs the Linux selftest now: a Linux VM under a job's network rules tries the box and its networks. --release tries a signed release in a macOS VM of taskbox's own first.",
-  selftestListSummary: "The selftest's history: each run's result, why it ran, and how long it took.",
   selftestNotYours: "taskbox selftest run is the service account's, at the box. The loop runs the selftest by itself every 6 hours and after each install.",
   selftestFix: "taskbox selftest run as the service account",
   selftestNoLinux: "This box runs no Linux VMs, so it has no selftest to run.",
@@ -85,8 +82,6 @@ export const jobs = {
   toolRefreshWayBack: "taskbox tool refresh starts it again; the pins never change.",
   toolCacheGeneration: (id: string) => `generation ${id}`,
   toolCacheBlob: (name: string) => `blob ${name}`,
-  toolListSummary: "Each pinned tool: state, size, hash, and the base VM each kind's jobs clone.",
-  toolRefreshSummary: "Re-checks every pinned tool, fetches what is missing, and bakes each kind's base VM. Never changes pins.",
   toolsListed: (n: number) => `Listed ${n} pinned tools.`,
   toolsNothing: "Nothing.",
   toolRefreshNotYours: "taskbox tool refresh is the service account's, at the box. The loop refreshes the tools by itself after a settings change and at its start.",
@@ -266,8 +261,6 @@ export const jobs = {
 
   // Images
   imagePullWayBack: "taskbox image pull starts it again, from the bytes already fetched.",
-  imageListSummary: "Each kind's pinned image: held, its download, its digest, and the base VM its jobs clone.",
-  imagePullSummary: "Pulls a kind's pinned image now, with bytes, rate and time left. op cancel stops it; bytes fetched stay.",
   imagesSettingsUnreadable: (updateOrBug: string) => `taskbox.json can't be read, so the images can't be shown. ${updateOrBug}`,
   imageNotHeld: "not held",
   imageListGb: (gb: number | undefined) => `, ${gb} GB`,
@@ -344,11 +337,6 @@ export const jobs = {
   usageLabelClass: (first: string, className: string) => `${first} (${className})`,
 
   // Jobs: list, show, logs and cancel
-  jobListSummary: "One line per job, newest first: 20, or -n N, or --all.",
-  jobShowSummary: "Every field of one job, by the box's id or GitHub's.",
-  jobLogsSummary: "The box's lines for one job, then its log from GitHub (service account and root). -f follows to the end.",
-  jobCancelSummary: "Stops a running job's VM on this box. GitHub then ends the job as lost.",
-  jobTimingsSummary: "How long each phase takes, per kind, beside the timing settings.",
   jobNoStream: "-w and -f are for the text form; --json gives one answer",
   jobCancelJsonNeedsYes: "--json needs -y, since it can't ask",
   cancelledBy: "job cancel, at the box",
@@ -404,7 +392,6 @@ export const jobs = {
   jobBoxLine: (at: string, text: string) => `${at}  ${text}`,
 
   // Leftover VMs and images
-  pruneSummary: "Removes leftover VMs and images that aren't the pin, after a typed yes. --dry-run lists them.",
   leakNotRemoved: (vm: string, why: string) => `could not remove a VM left from a job: ${vm}: ${why}`,
   leakRemoved: (vm: string) => `removed a VM left from a job: ${vm}`,
   leakCleanFailed: (why: string) => `could not clean leaked VMs: ${why}`,
@@ -557,7 +544,6 @@ export const jobs = {
   noKindCanStart: "no kind of VM can start now",
 
   // Job source
-  connectStatusSummary: "Both GitHub Apps, their keys' ages, and an unfinished connect.",
   connectStatusDid: "Showed the GitHub Apps.",
   // Also shown for: GitHub (taskbox connect status)
   connectAppNone: (name: string) => `${name}: none. Type taskbox connect github.`,

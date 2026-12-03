@@ -1,10 +1,10 @@
 import type { CommandSpec } from "../command.ts";
-import { jobs } from "../copy/index.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["prune"],
-    summary: jobs.pruneSummary,
+    summary: cli.summaryPrune,
     who: ["service"],
     flags: ["dryRun", "yes", "json"],
     typed: true,

@@ -3,7 +3,7 @@ import { BUG, UPDATE_OR_BUG } from "../bug.ts";
 import { overSsh } from "../cmdkit.ts";
 import { type BoxCtx, type CommandSpec, duration, type ErrorBody, type Outcome } from "../command.ts";
 import { JOB_REF, JOB_STATES, type JobFilter, type JobView, RESULT_WORDS } from "../jobs.ts";
-import { jobs } from "../copy/index.ts";
+import { cli, jobs } from "../copy/index.ts";
 export const WATCH_MS = 2_000;
 export const CANCEL_WAIT_MS = 60_000;
 export const LOG_WAIT_MS = 160_000;
@@ -378,7 +378,7 @@ const noStream = (p: { flags: Partial<Record<string, string | true>> }) => (p.fl
 export const commands: CommandSpec[] = [
   {
     path: ["job", "list"],
-    summary: jobs.jobListSummary,
+    summary: cli.summaryJobList,
     who: ["anyone"],
     flags: ["json", "tail", "since", "watch"],
     options: [
@@ -397,7 +397,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "show"],
-    summary: jobs.jobShowSummary,
+    summary: cli.summaryJobShow,
     who: ["anyone"],
     flags: ["json", "watch"],
     args: ID_ARG,
@@ -408,7 +408,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "logs"],
-    summary: jobs.jobLogsSummary,
+    summary: cli.summaryJobLogs,
     who: ["anyone"],
     flags: ["json", "follow", "tail"],
     args: ID_ARG,
@@ -419,7 +419,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "cancel"],
-    summary: jobs.jobCancelSummary,
+    summary: cli.summaryJobCancel,
     who: ["service"],
     flags: ["json", "yes"],
     args: ID_ARG,
@@ -429,7 +429,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "timings"],
-    summary: jobs.jobTimingsSummary,
+    summary: cli.summaryJobTimings,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
