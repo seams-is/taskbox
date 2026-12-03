@@ -25,7 +25,7 @@ export interface RunOptions {
 
 export const STREAM_LINE_MAX = 1_100_000;
 
-export const EXTRA = ["SSH_SK_PROVIDER", "HOME", "GH_TOKEN", "GH_CONFIG_DIR"] as const;
+export const EXTRA = ["SSH_SK_PROVIDER", "HOME", "GH_TOKEN", "GH_CONFIG_DIR", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"] as const;
 
 export type Runner = (argv: string[], o: RunOptions) => Promise<RunResult>;
 

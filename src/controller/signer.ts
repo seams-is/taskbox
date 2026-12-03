@@ -160,7 +160,7 @@ export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
     ids = ids.filter((h) => h === mine);
   }
   if (!ids.length) {
-    d.say("macOS makes the approver key in the Secure Enclave, with Touch ID on each use. Touch ID may ask.");
+    d.say("Making this Mac's signing key in its Secure Enclave. Touch ID asks once now, and again each time you approve something.");
     const made = await d.run([SC_AUTH, "create-ctk-identity", "-l", LABEL, "-k", "p-256-ne", "-t", "bio"], { limitMs: SIGN_MS, maxBytes: 64_000 });
     if (made.code !== 0) return { why: `sc_auth couldn't make the key: ${scrub(made.stderr || made.stdout, 160) || `exit ${made.code}`}` };
     const after = (await list()) ?? [];
@@ -176,7 +176,9 @@ export async function makeKey(d: SignerDeps): Promise<Key | { why: string }> {
   const tmp = mkdtempSync(join(d.home.approver, "export-"));
   chmodSync(tmp, 0o700);
   try {
-    const got = await d.run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: SIGN_MS, maxBytes: 64_000, cwd: tmp, env: { SSH_SK_PROVIDER: SK_PROVIDER } });
+    // -K asks for a security key's PIN, which the Secure Enclave doesn't have: an askpass that answers
+    // nothing gives it the empty PIN, so no prompt reaches the terminal.
+    const got = await d.run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: SIGN_MS, maxBytes: 64_000, cwd: tmp, env: { SSH_SK_PROVIDER: SK_PROVIDER, SSH_ASKPASS: "/usr/bin/true", SSH_ASKPASS_REQUIRE: "force" } });
     if (got.code !== 0) return { why: `ssh-keygen couldn't read the key from the Secure Enclave: ${scrub(got.stderr || got.stdout, 160) || `exit ${got.code}`}` };
     const found = readdirSync(tmp)
       .filter((f) => f.endsWith(".pub"))
