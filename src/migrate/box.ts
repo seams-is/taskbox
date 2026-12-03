@@ -1,5 +1,5 @@
 // The box's MigrateEnv: every effect of the move, run as root under the op child's rules (core/child.ts), values from the box's own files only. Each step is idempotent and the old release's files are only read.
-import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { chownSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { GATE_SHELL, REMOTE_SHELL, type Config, LAUNCHCTL_MS, type Paths, readStateJson } from "../config.ts";
 import { poolOf } from "../access.ts";
@@ -74,7 +74,7 @@ async function placeDaemon(d: MigrateBoxDeps, label: string, plist: string): Pro
   if (boot.code !== 0) throw new Error(`${label} didn't load (${boot.stderr.trim().slice(0, 100) || `launchctl exit ${boot.code}`})`);
 }
 
-const accountDeps = (d: MigrateBoxDeps) => ({ sys: d.sys, say: (l: string) => d.log(l), ask: async () => "", tty: () => 1, chown: d.chown ?? (() => {}), rootUid: d.rootUid ?? 0 });
+const accountDeps = (d: MigrateBoxDeps) => ({ sys: d.sys, say: (l: string) => d.log(l), ask: async () => "", tty: () => 1, chown: d.chown ?? chownSync, rootUid: d.rootUid ?? 0 });
 
 // An App's slug, by GET /app with its own key: the proof that the key is the App's.
 async function slugWith(d: MigrateBoxDeps, id: number, pem: string): Promise<string | undefined> {
@@ -136,7 +136,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const rec = readRecord(d.p.accountsRecord);
       const uid = await serviceUid();
       if (rec.inUse?.service !== V2_SERVICE || (uid !== undefined && !rec.made[V2_SERVICE])) {
-        writeRecord(own.chown ? { chown: own.chown, rootUid: root } : { chown: () => {}, rootUid: root }, d.p.accountsRecord, { ...rec, inUse: { service: V2_SERVICE }, made: { ...rec.made, ...(uid !== undefined && !rec.made[V2_SERVICE] ? { [V2_SERVICE]: { role: "service" as const, uid } } : {}) } });
+        writeRecord({ chown: d.chown ?? chownSync, rootUid: root }, d.p.accountsRecord, { ...rec, inUse: { service: V2_SERVICE }, made: { ...rec.made, ...(uid !== undefined && !rec.made[V2_SERVICE] ? { [V2_SERVICE]: { role: "service" as const, uid } } : {}) } });
       }
       return undefined;
     },
@@ -146,7 +146,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const gid = await d.sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
       if (!Number.isSafeInteger(gid)) throw new Error(`${BROKER_ACCOUNT}'s group can't be read`);
       const b = brokerPathsOf(d.p);
-      const why = await brokerFoldersProblem({ sys: d.sys, chown: d.chown ?? (() => {}), rootUid: root }, b, { brokerUid: made, brokerGid: gid, brokerName: BROKER_ACCOUNT, serviceName: d.p.service });
+      const why = await brokerFoldersProblem({ sys: d.sys, chown: d.chown ?? chownSync, rootUid: root }, b, { brokerUid: made, brokerGid: gid, brokerName: BROKER_ACCOUNT, serviceName: d.p.service });
       if (why) throw new Error(why);
       const su = await serviceUid();
       if (su === undefined) throw new Error(`the service account ${d.p.service} isn't on this Mac`);

@@ -466,7 +466,7 @@ describe("the box's env", () => {
       writeFileSync(loopStartPath(b.p.serviceHome), JSON.stringify({ v: 1, pid: o.startPid, install: b.v3, at: T0 }), { mode: 0o644 });
     }
     const cfg = loadConfig(b.p.app, b.p.boxSettings, me);
-    const e = migrateEnv({ sys, p: b.p, cfg, state: s, op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", rootUid: me, report: () => {}, log: () => {}, clock: () => sys.clock });
+    const e = migrateEnv({ sys, p: b.p, cfg, state: s, op: "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", rootUid: me, chown: () => {}, report: () => {}, log: () => {}, clock: () => sys.clock });
     return { ...b, e, s, sys };
   }
   test("step 1 keeps v2.6.1's file converted, records ci as the service in use, and names the project for the gate; run twice it is the same", async () => {

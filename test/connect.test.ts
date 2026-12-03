@@ -591,9 +591,9 @@ describe("the keeper's folder", () => {
     expect(readFileSync(outside, "utf8")).toBe("x");
     const loose = folder();
     chmodSync(loose.dir, 0o755);
-    expect(keysDirProblem(loose.dir, me)).toMatch(/isn't 700/);
-    expect(placePending(loose, "source", 9, PEMS[0]!)).toMatch(/isn't 700/);
-    expect(keysDirProblem(f.dir, me + 1)).toMatch(/isn't the GitHub key keeper's/);
+    expect(keysDirProblem(loose.dir, me)).toMatch(/can be read by other accounts/);
+    expect(placePending(loose, "source", 9, PEMS[0]!)).toMatch(/can be read by other accounts/);
+    expect(keysDirProblem(f.dir, me + 1)).toMatch(/belongs to the wrong account/);
   });
 
   test("a key file others can read, or with two names, isn't read", () => {
