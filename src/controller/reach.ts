@@ -63,8 +63,10 @@ export function peerOrStop(box: Paired, s: TailnetState): { peer: Peer; address:
   return { peer, address: peer.address };
 }
 
-export function sshStop(name: string, why: SshFailure, limitMs: number): Stop {
+export function sshStop(name: string, why: SshFailure, limitMs: number, said?: string): Stop {
   switch (why) {
+    case "no-account":
+      return { stop: `${name} has no account for this controller to reach${said ? ` (${said})` : ""}.`, next: `At ${name}, taskbox status shows the right account on its Controller line. Then type taskbox box add ${name} --agent ACCOUNT.` };
     case "host-key":
       return { stop: `${name}'s host key doesn't match the one paired.`, next: "This may be another machine: check the box yourself before pairing it again." };
     case "refused":
@@ -76,7 +78,7 @@ export function sshStop(name: string, why: SshFailure, limitMs: number): Stop {
     case "too-big":
       return { stop: `${name} sent more than taskbox reads, so the command stopped.`, next: BUG };
     default:
-      return { stop: `ssh to ${name} failed.`, next: "Type taskbox check." };
+      return { stop: `ssh to ${name} failed${said ? `: ${said}` : ""}.`, next: "Check Tailscale is connected on this Mac and on the box, then try again." };
   }
 }
 
@@ -111,7 +113,7 @@ type Got<K extends Kind> = Answer<K> | Stop | { usage: true };
 
 async function read<K extends Kind>(d: Deps, t: Target, name: string, kind: K, line: string, limitMs: number, o: { installId?: string | null; version?: number }): Promise<Got<K>> {
   const r = await boxCall(sshDeps(d), t, line, limitMs);
-  if (!r.ok) return sshStop(name, r.why, limitMs);
+  if (!r.ok) return sshStop(name, r.why, limitMs, r.said);
   const a = readAnswer(kind, r.stdout, o.installId, o.version);
   if (a.ok) return a.answer;
   if (a.why === "version") return versionStop(name, a.theirs);

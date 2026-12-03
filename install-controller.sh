@@ -42,7 +42,7 @@ if [ "$got" != "$BUN_SHA256" ]; then
 fi
 /usr/bin/ditto -x -k "$work/bun.zip" "$work"
 
-/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" TMPDIR="$work" \
+/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" TMPDIR="$work" TASKBOX_USER_PATH="$PATH" \
   BUN_INSTALL_CACHE_DIR="$work/cache" \
   "$work/bun-darwin-aarch64/bun" --no-install --no-env-file --cwd=/ --config="$here/bunfig.run.toml" \
   "$here/src/controller/main.ts" install --from "$1" --bootstrap "$here"

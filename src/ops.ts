@@ -157,6 +157,7 @@ export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] 
   const running = asService(d) ? await loopRunning(d.sys, d.uid) : undefined;
   d.say(`${d.paths.project}: ${headline(s)}`);
   d.say(`  Installed: ${installedLine(d.paths)}`);
+  if (d.paths.agent) d.say(`  Controller: pairs with this box as ${d.paths.agent}. On the controller: taskbox box add NAME --agent ${d.paths.agent}`);
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
   if (avail) d.say(`  Available: ${avail}`);
   const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);

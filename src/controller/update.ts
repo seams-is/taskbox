@@ -1,7 +1,7 @@
 // The controller's install, self update and self rollback. verifyRelease checks each release before anything is unpacked; the person says yes.
 import { BUG, BUG_IF_STAYS } from "../bug.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { relink } from "../layout.ts";
 import { compareVersions, describeStatement, parseStatement, signerLines, signerPrints as releaseSignerPrints, signersProblem, type Statement, type Verdict, verifyRelease } from "../release.ts";
@@ -33,6 +33,35 @@ export const signersIn = (app: string) => join(app, "signers", "allowed_signers"
 export { pinFile };
 
 export const describe = (s: Statement): string[] => describeStatement(s).filter((l) => !/^(Tarball|Asset):/.test(l.trimStart()));
+
+// The taskbox command in a folder on the person's PATH, so typing taskbox works in their next Terminal tab.
+export function linkCommand(userHome: string, target: string, userPath: string): string[] {
+  const onPath = new Set(userPath.split(":").filter(Boolean));
+  const dirs = [join(userHome, ".local", "bin"), join(userHome, "bin")];
+  const dir = dirs.find((x) => onPath.has(x)) ?? dirs[0]!;
+  const link = join(dir, "taskbox");
+  const out: string[] = [];
+  try {
+    if (isLink(link) && readlinkSync(link) === target) return out;
+    if (existsSync(link) || isLink(link)) return [`${link} is there already and isn't taskbox's, so it was left alone. Type "${target}", or remove ${link} and install again.`];
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    symlinkSync(target, link);
+  } catch (e) {
+    return [`The taskbox command couldn't be linked into ${dir} (${(e as Error).message.slice(0, 80)}). Type "${target}" instead.`];
+  }
+  out.push(`Linked the taskbox command into ${dir}.`);
+  if (!onPath.has(dir)) {
+    const profile = join(userHome, ".zprofile");
+    const line = `export PATH="${dir}:$PATH" # added by taskbox`;
+    let text = "";
+    try {
+      text = readFileSync(profile, "utf8");
+    } catch {}
+    if (!text.includes(line)) appendFileSync(profile, `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`);
+    out.push(`Added ${dir} to your PATH in ${profile}. Open a new Terminal tab to type taskbox.`);
+  }
+  return out;
+}
 
 export function wrapper(h: Home): string {
   const q = `'${h.dir.replace(/'/g, `'\\''`)}'`;
@@ -122,7 +151,7 @@ export interface UpdateAsk {
   // --auto: the daily run, with no terminal. It installs only when self.auto is on, and the
   // signature is the consent, as an auto-update on a box.
   auto?: boolean;
-  first?: { from: Source; bootstrap: string };
+  first?: { from: Source; bootstrap: string; path?: string };
 }
 
 export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> {
@@ -250,6 +279,8 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     prune(d.home, [tag, ...(inUse ? [inUse] : [])]);
     writePrivateFile(d.home.updateCheck, JSON.stringify({ checkedAt: d.now(), latest: tag }));
     savePin(d.home, pin);
+    const linked = a.first ? linkCommand(d.userHome, join(d.home.bin, "taskbox"), a.first.path ?? "") : [];
+    for (const l of linked) d.out(l);
     const did = `Installed taskbox ${tag}, from #${v.statement.pr}, commit ${v.statement.commit.slice(0, 7)}.`;
     appendEvent(d.home, d.now(), "self.updated", did, { tag, from: inUse ?? null });
     return { lines: [header(null, tag), did, ...footer(`taskbox ${tag} on this controller.`, did, a.first ? "Type taskbox box add." : "Nothing to do.")], code: 0 };

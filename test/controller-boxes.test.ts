@@ -141,10 +141,10 @@ describe("box add with several", () => {
     w.byAddress[ADDRESS2] = { hello: JSON.stringify(helloAnswer(INSTALLED, INSTALL_ID2)) };
     const d = deps(w, ["2", "yes", "1"]);
     writeConfig(d.home, controllerConfig([ONE]));
-    expect(await pair(d)).toMatchObject({ fresh: true, box: { node: NODE2 } });
+    expect(await pair(d, { agent: "taskbox-agent" })).toMatchObject({ fresh: true, box: { node: NODE2 } });
     expect(readConfig(d.home)).toMatchObject({ ok: true, config: { boxes: [{ node: NODE }, { node: NODE2, installId: INSTALL_ID2, hostKey: KEY2, agent: "taskbox-agent" }] } });
     expect(existsSync(join(d.home.knownHostsDir, NODE2))).toBe(true);
-    expect(await pair(d)).toMatchObject({ fresh: false, box: { node: NODE } });
+    expect(await pair(d, { agent: "taskbox-agent" })).toMatchObject({ fresh: false, box: { node: NODE } });
     expect(d.asked).toHaveLength(3);
   }, CEILING);
 
@@ -162,7 +162,7 @@ describe("box add with several", () => {
     w.peers = [peer(), peer2({ DNSName: "taskbox-1.example-tailnet.ts.net." })];
     const d = deps(w, ["2", "yes"]);
     writeConfig(d.home, controllerConfig([ONE]));
-    const s = await pair(d);
+    const s = await pair(d, { agent: "taskbox-agent" });
     expect(s).toMatchObject({ code: 1 });
     expect(w.sshCalls()).toEqual([]);
     const c = readConfig(d.home);
@@ -223,7 +223,7 @@ describe("the box list's limits and pairing's edges", () => {
     const d = deps(w, ["1", "yes"]);
     const many = Array.from({ length: MAX_BOXES }, (_, i) => ({ ...ONE, name: `box-${i}`, node: `nNode${i}CNTRL` }));
     writeConfig(d.home, controllerConfig(many));
-    const s = await pair(d);
+    const s = await pair(d, { agent: "taskbox-agent" });
     expect(s).toMatchObject({ code: 1 });
     expect(d.asked).toHaveLength(1);
     expect(w.sshCalls()).toEqual([]);
@@ -244,7 +244,7 @@ describe("the box list's limits and pairing's edges", () => {
       if (p.startsWith("Add")) writeConfig(d.home, controllerConfig([ONE]));
       return answers.shift() ?? "";
     };
-    expect(await pair(d)).toMatchObject({ fresh: true });
+    expect(await pair(d, { agent: "taskbox-agent" })).toMatchObject({ fresh: true });
     const c = readConfig(d.home);
     expect(c.ok && c.config.boxes.map((b) => b.node).sort()).toEqual([NODE, NODE2].sort());
   }, CEILING);
@@ -255,7 +255,7 @@ describe("the box list's limits and pairing's edges", () => {
     // Sorted by name, the box named after a Tailscale ID comes first.
     const p = deps(w, ["1", "yes"]);
     writeConfig(p.home, controllerConfig([ONE]));
-    const s = await pair(p);
+    const s = await pair(p, { agent: "taskbox-agent" });
     expect(s).toMatchObject({ code: 1 });
     expect(w.sshCalls()).toEqual([]);
   }, CEILING);

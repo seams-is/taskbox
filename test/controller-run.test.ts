@@ -68,7 +68,7 @@ describe("ssh and Tailscale as real processes", () => {
 
   test("ssh's exit 255 is its own failure, named from its words", async () => {
     const f = fake(`echo "Host key verification failed." >&2; exit 255`);
-    expect(await boxCall({ run: realRun, path: f.path }, { address: ADDRESS, node: NODE, knownHosts: "/k", user: "taskbox-agent" }, "hello", 3_000)).toEqual({ ok: false, why: "host-key", code: 255 });
+    expect(await boxCall({ run: realRun, path: f.path }, { address: ADDRESS, node: NODE, knownHosts: "/k", user: "taskbox-agent" }, "hello", 3_000)).toEqual({ ok: false, why: "host-key", code: 255, said: "Host key verification failed." });
   }, CEILING);
 
   test("the Tailscale CLI is run from inside the app with status --json", async () => {

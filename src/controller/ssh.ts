@@ -6,7 +6,6 @@ import type { RunResult, Runner } from "./run.ts";
 import { isTailscaleAddress } from "./tailscale.ts";
 
 export const SSH = "/usr/bin/ssh";
-export const AGENT_DEFAULT = "taskbox-agent";
 
 const V261 = /^(?:hello|status --json|jobs [1-9]\d{0,3} --json|log --json|check --json)$/;
 
@@ -46,8 +45,8 @@ export function sshOptions(t: Target, connectTimeoutS = 10): string[] {
   ];
 }
 
-export type SshFailure = "host-key" | "refused" | "offline" | "timeout" | "too-big" | "failed";
-export type SshResult = { ok: true; stdout: string; code: number } | { ok: false; why: SshFailure; code: number | null };
+export type SshFailure = "host-key" | "refused" | "no-account" | "offline" | "timeout" | "too-big" | "failed";
+export type SshResult = { ok: true; stdout: string; code: number } | { ok: false; why: SshFailure; code: number | null; said?: string };
 
 // ssh's words on stderr (exit 255) name the cause; the rest of stderr is the box's and is never shown.
 function cause(r: RunResult): SshFailure {
@@ -55,6 +54,7 @@ function cause(r: RunResult): SshFailure {
   if (r.tooBig) return "too-big";
   const e = r.stderr;
   if (/host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|No ED25519 host key is known|Host key for .* has changed/i.test(e)) return "host-key";
+  if (/unknown user|look up local user|no such user|user .* does not exist/i.test(e)) return "no-account";
   if (/Permission denied|Too many authentication failures|tailnet policy does not permit/i.test(e)) return "refused";
   if (/timed out|No route to host|Network is unreachable|Connection refused|Connection reset|Connection closed/i.test(e)) return "offline";
   return "failed";
@@ -75,6 +75,10 @@ export async function boxCall(d: Ssh, t: Target, line: string, limitMs: number, 
   if (!limitMs && !onLine) throw new Error("only a stream runs with no time limit");
   const connect = limitMs ? Math.max(1, Math.min(10, Math.floor(limitMs / 2000))) : 10;
   const r = await d.run([d.path ?? SSH, ...sshOptions(t, connect), "--", t.address, line], { limitMs, maxBytes, ...(onLine ? { onLine } : {}) });
-  if (r.timedOut || r.tooBig || r.code === 255 || r.code === null) return { ok: false, why: cause(r), code: r.code };
+  if (r.timedOut || r.tooBig || r.code === 255 || r.code === null) {
+    // With exit 255 the last stderr line is ssh's or Tailscale's own, so it is shown, cleaned and cut.
+    const said = r.code === 255 ? r.stderr.trim().split("\n").at(-1)?.replace(/[^\x20-\x7e]/g, "").slice(0, 160) : undefined;
+    return { ok: false, why: cause(r), code: r.code, ...(said ? { said } : {}) };
+  }
   return { ok: true, stdout: r.stdout, code: r.code };
 }
