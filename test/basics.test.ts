@@ -29,12 +29,12 @@ const ADMIN_UID = me === 600 ? 601 : 600;
 const VERSIONS = await Bun.file(join(import.meta.dir, "../versions.json")).text();
 const EXAMPLE = await Bun.file(join(import.meta.dir, "./fixtures/box.json")).text();
 
-type State = "fresh" | "mid-move" | "moved" | "paused" | "ci-away" | "rolled-back";
+type State = "fresh" | "mid-upgrade" | "upgraded" | "paused" | "ci-away" | "rolled-back";
 type Caller = "admin" | "root";
 const STATES: Record<State, string> = {
   fresh: "Fresh install of v3.0.0",
-  "mid-move": "Mid-move from v2.6.1, its settings still root-only",
-  moved: "Moved from v2.6.1 and proved",
+  "mid-upgrade": "Mid-upgrade from v2.6.1, its settings still root-only",
+  upgraded: "Upgraded from v2.6.1 and proved",
   paused: "Paused",
   "ci-away": "Nobody logged in as the service account",
   "rolled-back": "After a rollback from 3.0.1 to 3.0.0",
@@ -56,11 +56,11 @@ const TABLE: Row[] = [
   { words: ["help"], exit: 0 },
   { words: ["status"], exit: 0 },
   { words: ["status", "--json"], exit: 0 },
-  { words: ["check"], exit: { "*": 1, "mid-move/admin": 0 }, note: "the fake box has no Tart, Tailscale or guard, so rows fail; an admin mid-move runs no row until the move has read the settings, so none fails" },
+  { words: ["check"], exit: { "*": 1, "mid-upgrade/admin": 0 }, note: "the fake box has no Tart, Tailscale or guard, so rows fail; an admin mid-upgrade runs no row until the upgrade has read the settings, so none fails" },
   { words: ["pause"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
   { words: ["resume"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
   { words: ["update", "--check"], exit: 0, note: "an admin's runs again through sudo, and gets root's answer" },
-  { words: ["rollback", "--dry-run"], exit: { "*": 1, moved: 0 }, note: "says where it would go back to, or why it can't, and changes nothing: only the moved box keeps an install to go back to; after a rollback, 3.0.1 is kept but the box rolled back from it" },
+  { words: ["rollback", "--dry-run"], exit: { "*": 1, upgraded: 0 }, note: "says where it would go back to, or why it can't, and changes nothing: only the upgraded box keeps an install to go back to; after a rollback, 3.0.1 is kept but the box rolled back from it" },
   { words: ["rollback"], exit: 1, note: "with nowhere to go it refuses; else it asks its typed yes, answered no, and exits 1 as every typed yes answered no does; an admin's runs again through sudo" },
 ];
 
@@ -122,7 +122,7 @@ function stateDir(root: string): string {
 const control = (root: string, availability: string) =>
   writeFileSync(join(stateDir(root), "control.json"), `${JSON.stringify({ v: 1, availability, gen: 2, since: NOW - 3600_000, actor: "taskbox", ...(availability === "paused" ? { reason: "the person's own work" } : {}) })}\n`, { mode: 0o644 });
 
-// v2.6.1 kept beside v3, as the hop leaves it, and the move's journal with the steps done.
+// v2.6.1 kept beside v3, as the hop leaves it, and the upgrade's journal with the steps done.
 function hop(done: readonly string[], proved: boolean): Box {
   const root = tempRoot();
   const p = paths(root, testBox());
@@ -160,8 +160,8 @@ const BOXES: Record<State, () => Box> = {
     stateDir(root);
     return { root, service: "taskbox", ciIn: true };
   },
-  "mid-move": () => hop(["loop", "read", "keys"], false),
-  moved: () => hop(STEPS, true),
+  "mid-upgrade": () => hop(["loop", "read", "keys"], false),
+  upgraded: () => hop(STEPS, true),
   paused: () => {
     const root = tempRoot();
     v3(root, "3.0.0");

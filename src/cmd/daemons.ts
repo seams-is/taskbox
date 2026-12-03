@@ -285,13 +285,13 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["rollback-watch"],
-    summary: "The rollback watcher the hop to v3 leaves, as root.",
+    summary: "The rollback watcher the upgrade to v3 leaves, as root.",
     who: ["launchd"],
     internal: true,
     // Runs as root from its own install folder and reads that folder's settings, never /opt/taskbox's.
     async early(c) {
       if (c.uid !== 0) {
-        c.say("taskbox rollback-watch is launchd's, run as root after the hop to v3. Nothing to do.");
+        c.say("taskbox rollback-watch is launchd's, run as root after the upgrade to v3. Nothing to do.");
         return 1;
       }
       const { boxNames, paths } = await import("../config.ts");

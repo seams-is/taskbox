@@ -6,7 +6,7 @@ import { writeOwnedText } from "../core/rootfile.ts";
 import { readJournal } from "./journal.ts";
 
 export const GATE_POLL_MS = 5_000;
-export const WAITING = "waiting for the move to v3";
+export const WAITING = "waiting for the upgrade to v3";
 
 export interface GateDeps {
   root: string;

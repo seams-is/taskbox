@@ -290,7 +290,7 @@ async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Pr
   let replacing: number | undefined;
   if (!target && kept) {
     const pem = heldKey(d, role, kept.appId);
-    if (!pem && !kept.inBox && d.v2Keys?.length) return void d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) is v2's, and the move to v3 adopts it with its key: as your admin user, type taskbox update. connect github makes no App beside it.`);
+    if (!pem && !kept.inBox && d.v2Keys?.length) return void d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) is v2's, and the upgrade to v3 adopts it with its key: as your admin user, type taskbox update. connect github makes no App beside it.`);
     if (pem) {
       const app = clientFor(d, kept.appId, pem);
       const p = await proveApp(d, role, app, repoWants(d, role, w));
