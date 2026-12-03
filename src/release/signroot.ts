@@ -209,6 +209,9 @@ export interface InstallOptions {
   elevate: string[];
   ghPaths: string[];
   fidoPaths: string[];
+  repo?: string;
+  // The running code's own tree. Outside a controller's releases, it is the checkout the install is built from.
+  here?: string;
 }
 
 class Stop extends Error {}
@@ -228,18 +231,39 @@ const SCRIPT = [
 ].join("\n");
 
 export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<number> {
+  mkdirSync(d.home.dir, { recursive: true, mode: 0o700 });
   const stage = mkdtempSync(join(d.home.dir, "sign-stage-"));
   try {
     if (!d.tty) throw new Stop("taskbox sign --install asks for your password and a typed yes, so it runs only in your own terminal.");
     const c = readConfig(d.home);
-    const src = c.ok ? c.config.source : null;
-    if (!src) throw new Stop("This controller doesn't know its public repo. Install taskbox for a controller again.");
+    const own = c.ok ? c.config.source : null;
+    const named = o.repo?.split("/");
+    const src = own ?? (named ? { owner: named[0]!, repo: named[1]! } : null);
+    if (!src) throw new Stop("This Mac has no controller that names its public repo. Type taskbox sign --install --repo OWNER/NAME, from a checkout of a signed release.");
     const repo = `${src.owner}/${src.repo}`;
-    const tag = currentTag(d.home);
-    if (!tag) throw new Stop("This controller has no release in use taskbox can read.");
-    // The install before's keys, which no user process can change, or this controller's pin.
     const before = ownRecord(o.root, o.uid);
-    const pin = readPin(d.home);
+    if (o.repo && o.repo !== repo) throw new Stop(`This controller's public repo is ${repo}, not ${o.repo}`);
+    if (before && before.repo !== repo) throw new Stop(`${o.root} signs for ${before.repo} only, not ${repo}`);
+    const checkout = o.here && !o.here.startsWith(`${d.home.releases}/`) ? o.here : undefined;
+    const at = checkout ? await d.run(["/usr/bin/git", "-C", checkout, "describe", "--exact-match", "--tags", "HEAD"], { limitMs: 30_000, maxBytes: 4_000 }) : undefined;
+    const tag = at ? (at.code === 0 && /^v\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(at.stdout.trim()) ? at.stdout.trim() : undefined) : currentTag(d.home);
+    if (!tag) throw new Stop(checkout ? `${checkout} isn't at a release tag. Check one out: git worktree add --detach DIR TAG` : "This controller has no release in use taskbox can read.");
+    const L = layout(stage);
+    // Only the checkout's tracked files, so its tree is the one a clean checkout of the tag has.
+    const listed = checkout ? await d.run(["/usr/bin/git", "-C", checkout, "ls-files", "-z"], { limitMs: 60_000, maxBytes: 4_000_000 }) : undefined;
+    if (listed && listed.code !== 0) throw new Stop(`git couldn't list ${checkout}'s files`);
+    try {
+      for (const f of listed?.stdout.split("\0").filter(Boolean) ?? []) {
+        mkdirSync(dirname(join(L.app, f)), { recursive: true });
+        copyFileSync(join(checkout!, f), join(L.app, f));
+      }
+    } catch {
+      throw new Stop(`${checkout}'s files can't be read: it has changes`);
+    }
+    if (!listed) cpSync(join(d.home.releases, tag, "app"), L.app, { recursive: true });
+    // The install before's keys, which no user process can change; then this controller's pin, or the keys
+    // the checkout pins, which hold only if the signed statement names this very tree.
+    const pin = checkout ? (existsSync(join(L.app, "signers", "allowed_signers")) ? { pinned: readFileSync(join(L.app, "signers", "allowed_signers"), "utf8") } : `${tag} pins no release key`) : readPin(d.home);
     const pinned = before?.pinned ?? (typeof pin === "string" ? undefined : pin.pinned);
     if (!pinned) throw new Stop(typeof pin === "string" ? pin : "No release key is pinned.");
     const found = await findRelease(d.fetch, src, tag, 15_000, "beta");
@@ -254,9 +278,7 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     if (!v.ok) throw new Stop(`${tag}'s statement: ${v.why}`);
     const s = parseStatement(new TextDecoder().decode(files[STATEMENT]!));
     if (!s || tagOf(s.version) !== tag) throw new Stop(`${tag}'s statement isn't one taskbox reads, for ${tag}`);
-    const L = layout(stage);
-    cpSync(join(d.home.releases, tag, "app"), L.app, { recursive: true });
-    if (gitTreeSha(L.app) !== s.tree) throw new Stop(`this controller's copy of ${tag} isn't the tree its statement names`);
+    if (gitTreeSha(L.app) !== s.tree) throw new Stop(checkout ? `${checkout} isn't the tree ${tag}'s statement names: it has changes` : `this controller's copy of ${tag} isn't the tree its statement names`);
     const pinBun = bunPin(L.app);
     if (!pinBun) throw new Stop(`${tag}'s versions.json pins no bun taskbox takes`);
     const zip = await get(d.fetch, pinBun.url, 150_000_000, 300_000);
