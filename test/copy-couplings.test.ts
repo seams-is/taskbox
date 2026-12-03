@@ -1,7 +1,7 @@
 // A few places in the code still recognise a line by its words. If an edit in src/copy/ breaks one of
 // these, change the words back here and in the code together, or ask for the code to stop matching text.
 import { expect, test } from "bun:test";
-import { jobs, setup, workspaces } from "../src/copy/index.ts";
+import { availability, jobs, setup, workspaces } from "../src/copy/index.ts";
 
 test("lines the code recognises by their words still carry those words", () => {
   // src/gate.ts cuts this prefix off.
@@ -14,4 +14,7 @@ test("lines the code recognises by their words still carry those words", () => {
   expect(setup.dirChangeable("x")).toMatch(/can be changed/);
   expect(setup.linkNotOurs("x")).toMatch(/isn't taskbox's link/);
   expect(setup.dirNotFolder("x")).toMatch(/isn't a folder/);
+  // src/tui/view.ts reads a paused box from status's "Available: paused since" line.
+  expect(availability.lineState("paused", "11:00", "x", "", "", "")).toMatch(/^paused /);
+  expect(setup.statusAvailable("paused").trim()).toBe("Available: paused");
 });

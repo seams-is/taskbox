@@ -31,6 +31,7 @@ import { rollback, update, type UpdateDeps, updateNote } from "./update.ts";
 import { HOME_VAR as SIGN_HOME_VAR, SIGN_ROOT } from "../release/signroot.ts";
 import { SOURCE_TREE } from "../self.ts";
 import { controller } from "../copy/index.ts";
+import { controllerTui, opens } from "../tui/sources.ts";
 
 // ssh-keygen for verifyRelease: full path, fixed environment, the statement as its whole input.
 export const keygen = {
@@ -513,6 +514,7 @@ export async function controllerMain(argv: string[]): Promise<number> {
     exists: (p) => existsSync(p),
     term: async (a) => await Bun.spawn(a, { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: { ...ENV, HOME: d.userHome } }).exited,
   };
+  if (opens(argv)) return controllerTui({ ...d, ...more });
   const keys = !argv.length && process.stdin.isTTY ? rawKeys() : undefined;
   const code = await dispatch({ ...d, ...more }, argv, { out: (l) => console.log(l), draw, err: (l) => console.error(l), ...(keys ? { keys } : {}) });
   const n = await note;
