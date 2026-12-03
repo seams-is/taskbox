@@ -2,9 +2,10 @@
 import type { Check, CheckContext } from "../checks.ts";
 import type { Row } from "../core/rows.ts";
 import { readRules, rulesFile, rulesRow } from "../net/agree.ts";
+import { jobs } from "../copy/index.ts";
 
 export async function netRulesCheck(c: CheckContext): Promise<Omit<Check, "name">> {
   return rulesRow(readRules(rulesFile(c.paths)));
 }
 
-export const NET_ROWS: Row[] = [{ name: "Network rules", fn: netRulesCheck, order: 8080, in: ["check"] }];
+export const NET_ROWS: Row[] = [{ name: jobs.rowNetworkRules, fn: netRulesCheck, order: 8080, in: ["check"] }];

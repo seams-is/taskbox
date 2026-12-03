@@ -2,6 +2,7 @@
 // without the source, check --away's "Job source" row fails, and job.source-failing is written once; a read that sees the queue clears it. Kept in the loop's state.
 import type { Snapshot, SourceKind } from "./source.ts";
 import { hhmm } from "./clock.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface SourceCount {
   sourceReadAt?: number;
@@ -22,20 +23,20 @@ export function sourceStep(was: SourceCount, snap: Snapshot, threshold: number):
 
 export function sourceWords(c: SourceCount): string | undefined {
   if (c.sourceFailingSince === undefined) return undefined;
-  return `choosing without the job source since ${hhmm(c.sourceFailingSince)} (${c.sourceWhy ?? "no reason given"})`;
+  return jobs.sourceChoosingWithout(hhmm(c.sourceFailingSince), c.sourceWhy ?? jobs.sourceNoReason);
 }
 
 export function sourceNext(c: SourceCount): string {
   switch (c.sourceKind) {
     case "rate":
-      return `Waits by itself: GitHub's rate limit lets it read again${c.sourceRetryAt ? ` at ${hhmm(c.sourceRetryAt)}` : " soon"}`;
+      return jobs.sourceNextRate(c.sourceRetryAt ? jobs.sourceNextRateAt(hhmm(c.sourceRetryAt)) : jobs.sourceNextRateSoon);
     case "key":
     case "gone":
     case "refused":
-      return "From away: type taskbox connect status, then taskbox connect github to put the App right";
+      return jobs.sourceNextApp;
     case "clock":
-      return "At the box: as your admin user, type taskbox update, which turns on automatic time";
+      return jobs.sourceNextClock;
     default:
-      return "Waits by itself: the loop reads it again each minute. If it stays, from away: type taskbox connect status";
+      return jobs.sourceNextOther;
   }
 }

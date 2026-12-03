@@ -2,6 +2,7 @@
 import { type Config, sourceOf } from "./config.ts";
 import { RATE_WAIT_MAX_MS } from "./ghfail.ts";
 import { QueueError, queueWhy } from "./queue.ts";
+import { jobs } from "./copy/index.ts";
 
 export type SourceKind = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server";
 export function failureOf(e: unknown): { kind: SourceKind; waitMs?: number } {
@@ -33,7 +34,7 @@ export interface ItemReader {
 
 export class NoSource implements JobSource {
   readonly id = "none";
-  constructor(private why = "no job source is set") {}
+  constructor(private why: string = jobs.noJobSource) {}
   async read(now: number): Promise<Snapshot> {
     return { known: false, at: now, why: this.why };
   }
@@ -66,7 +67,7 @@ export class GitHubActionsSource implements JobSource {
 }
 
 export function sourceFor(cfg: Config, reader: ItemReader | string | undefined, pollMs: number): JobSource {
-  if (sourceOf(cfg).type === "none") return new NoSource("the job source is none");
+  if (sourceOf(cfg).type === "none") return new NoSource(jobs.jobSourceIsNone);
   if (reader === undefined) return new NoSource();
   if (typeof reader === "string") return new NoSource(reader);
   return new GitHubActionsSource(reader, pollMs);

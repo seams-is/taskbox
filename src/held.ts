@@ -1,6 +1,7 @@
 // What workspaces hold of the box, as the loop needs it: a small view of root's workspaces state, never the full model.
 // A Whole holds slots from the top, so CI drains for it. A Light or Heavy holds memory and CPUs out of the VM budget.
 import { HOLDS, type Hold, type Size, type State } from "./workspace/model.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface WorkspaceView {
   size: Size;
@@ -39,14 +40,14 @@ export function lessHeld(b: { memoryMB?: number; cpus?: number }, h: { memoryMB:
 }
 
 export type HoldKind = "workspace" | "bad" | "newer" | "stale";
-export const STALE_TEXT = "the guard hasn't made a pass for 3 minutes, so the workspaces state is stale and no workspace opens";
+export const STALE_TEXT = jobs.workspacesStale;
 
 export function holdReason(w: WorkspacesNow): { kind: HoldKind; text: string } | undefined {
   if (w.all) return w.all;
   if (w.stale) return { kind: "stale", text: STALE_TEXT };
   const first = w.views.filter((v) => v.size === "whole" && HOLDS.includes(v.state)).sort((a, b) => (a.approvedAt ?? 0) - (b.approvedAt ?? 0))[0];
   if (!first) return w.newer;
-  return { kind: "workspace", text: `CI paused for ${first.name} (Whole), ${first.ok}` };
+  return { kind: "workspace", text: jobs.ciPausedForWhole(first.name, first.ok) };
 }
 
 export function held(state: readonly WorkspaceView[], n: number): number {

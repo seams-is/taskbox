@@ -7,6 +7,7 @@ import type { Json } from "./core/statement.ts";
 import { begin, end, listOps, type Op, type OpFolder, readOp, toPhase, withProgress, writeOp } from "./core/ops.ts";
 import { writeOwnedText } from "./core/rootfile.ts";
 import { opType } from "./optypes/index.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface LoopAsk {
   v: 1;
@@ -110,11 +111,11 @@ export async function watchAsk(c: { say(l: string): void; sys: { now(): number; 
     const r = readOp(f, id);
     if (r.kind !== "ok") return { exit: 1 };
     const op = r.value;
-    const line = `${op.phase}${op.progress?.text ? `: ${op.progress.text}` : ""}`;
+    const line = jobs.watchPhase(op.phase, op.progress?.text ? jobs.watchProgress(op.progress.text) : "");
     if (line !== shown && op.state === "running") c.say((shown = line));
     if (op.state !== "running") return { exit: op.state === "succeeded" ? 0 : 1, op };
     if (c.sys.now() >= until) {
-      c.say(`Stopped watching. The ${what} carries on. taskbox op show ${id} -w watches it again; taskbox op cancel ${id} cancels it.`);
+      c.say(jobs.watchStopped(what, id));
       return { exit: 3, op };
     }
     await c.sys.sleep(2_000);

@@ -9,6 +9,7 @@ import { AGENT_LABEL, type Paths, readStateJson } from "./config.ts";
 import type { Sys } from "./sys.ts";
 import { loopFrom } from "./watch.ts";
 import { readOwnedText } from "./core/rootfile.ts";
+import { jobs } from "./copy/index.ts";
 
 export const LOOP_WATCH_EXTRA_MS = 3 * 60_000;
 export const LOOP_KICK_GAP_MS = 15 * 60_000;
@@ -104,7 +105,7 @@ export async function watchLoop(sys: Sys, p: Paths, w: LoopWatch): Promise<strin
   w.kickedAt = mono;
   const rec: KickRecord = { at: now, slot: st.slot, phase: st.beat.phase, beatAt: st.beat.at, ok: kick.code === 0 };
   writeKick(p, rec);
-  return `restarted the loop: slot ${rec.slot} hadn't moved since its beat (${rec.phase})${rec.ok ? "" : ", but launchctl refused"}`;
+  return jobs.loopWatchRestarted(rec.slot, rec.phase, rec.ok ? "" : jobs.loopWatchRefused);
 }
 
 const STARTING = ["waiting for the start gate", "starting a VM", "proving Linux"];

@@ -2,6 +2,7 @@
 import { bootId } from "../core/boot.ts";
 import type { PlacedMaker } from "../core/passes.ts";
 import { beatNow, watchPaths, writeBeat } from "../guardwatch.ts";
+import { jobs } from "../copy/index.ts";
 
 export const BEAT_TICKS = 5;
 
@@ -17,7 +18,7 @@ export const beatPass: PlacedMaker = {
       boot ??= await bootId(c.sys);
       const b = await beatNow(c.sys, process.pid, boot);
             // Without this boot's clock there is no beat to write: guardwatch then does nothing, and the pass fails.
-      if (!b) throw new Error("this boot's clock can't be read, so the guard writes no beat");
+      if (!b) throw new Error(jobs.beatNoClock);
       writeBeat(file, b, c.rootUid ?? 0);
     };
     return {

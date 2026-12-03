@@ -3,6 +3,7 @@
 // The box's own numbers (the VM process's footprint, the VM folder, the box's swap, the GPU) are in `box`, from the measure hook (hooks/measure.ts). CPU is read over the one second each sample watches.
 
 import { bySize } from "./config.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface UsageSample {
   memUsedMB: number; // in use: macOS anonymous less purgeable, wired and compressed pages; Linux MemTotal less MemAvailable
@@ -253,29 +254,29 @@ export function validUsage(v: unknown): v is JobUsage {
   );
 }
 
-const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+const gb = (mb: number) => jobs.usageGb((mb / 1024).toFixed(1));
 const cpu = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1));
 
 export function usageLine(u: JobUsage): string {
-  return `Used: memory ${gb(u.memPeakMB)} at peak, 90% of the time under ${gb(u.memP90MB)}, of ${gb(u.memTotalMB)}; CPUs ${cpu(u.cpuPeak)} at peak, 90% under ${cpu(u.cpuP90)}, of ${u.cpus}. ${u.samples} ${u.samples === 1 ? "sample" : "samples"}.`;
+  return jobs.usageUsed(gb(u.memPeakMB), gb(u.memP90MB), gb(u.memTotalMB), cpu(u.cpuPeak), cpu(u.cpuP90), u.cpus, u.samples, u.samples === 1 ? jobs.usageSample : jobs.usageSamples);
 }
 
 export function usageLines(u: JobUsage): string[] {
   const out = [usageLine(u)];
   const g: string[] = [];
-  if (u.memSpikeMB !== undefined) g.push(`peak each second ${gb(u.memSpikeMB)}`);
-  if (u.diskReadMB !== undefined || u.diskWrittenMB !== undefined) g.push(`disk read ${gb(u.diskReadMB ?? 0)}, written ${gb(u.diskWrittenMB ?? 0)}`);
-  if (u.netInMB !== undefined || u.netOutMB !== undefined) g.push(`network in ${gb(u.netInMB ?? 0)}, out ${gb(u.netOutMB ?? 0)}`);
-  if (u.swapInMB !== undefined || u.swapOutMB !== undefined) g.push(`swap in ${gb(u.swapInMB ?? 0)}, out ${gb(u.swapOutMB ?? 0)}`);
-  if (u.stealPeak !== undefined) g.push(`steal ${cpu(u.stealPeak)} CPUs at peak, 90% under ${cpu(u.stealP90 ?? u.stealPeak)}`);
-  if (g.length) out.push(`The guest's word: ${g.join("; ")}.`);
+  if (u.memSpikeMB !== undefined) g.push(jobs.usagePeakEachSecond(gb(u.memSpikeMB)));
+  if (u.diskReadMB !== undefined || u.diskWrittenMB !== undefined) g.push(jobs.usageDisk(gb(u.diskReadMB ?? 0), gb(u.diskWrittenMB ?? 0)));
+  if (u.netInMB !== undefined || u.netOutMB !== undefined) g.push(jobs.usageNetwork(gb(u.netInMB ?? 0), gb(u.netOutMB ?? 0)));
+  if (u.swapInMB !== undefined || u.swapOutMB !== undefined) g.push(jobs.usageSwap(gb(u.swapInMB ?? 0), gb(u.swapOutMB ?? 0)));
+  if (u.stealPeak !== undefined) g.push(jobs.usageSteal(cpu(u.stealPeak), cpu(u.stealP90 ?? u.stealPeak)));
+  if (g.length) out.push(jobs.usageGuestWord(g.join("; ")));
   const b = u.box;
   const h: string[] = [];
-  if (b?.footprintPeakMB !== undefined) h.push(`the VM's process ${gb(b.footprintPeakMB)} at peak, 90% under ${gb(b.footprintP90MB ?? b.footprintPeakMB)}`);
-  if (b?.folderStartMB !== undefined && b.folderEndMB !== undefined) h.push(`the VM folder ${gb(b.folderStartMB)}, then ${gb(b.folderEndMB)}`);
-  if (b?.swapBeforeMB !== undefined && b.swapAfterMB !== undefined) h.push(`swap in use ${gb(b.swapBeforeMB)}, then ${gb(b.swapAfterMB)}`);
-  if (b?.gpuBusy !== undefined) h.push(`GPU ${Math.round(b.gpuBusy)}% busy, box-wide`);
-  if (h.length) out.push(`The box's: ${h.join("; ")}.`);
+  if (b?.footprintPeakMB !== undefined) h.push(jobs.usageVmProcess(gb(b.footprintPeakMB), gb(b.footprintP90MB ?? b.footprintPeakMB)));
+  if (b?.folderStartMB !== undefined && b.folderEndMB !== undefined) h.push(jobs.usageVmFolder(gb(b.folderStartMB), gb(b.folderEndMB)));
+  if (b?.swapBeforeMB !== undefined && b.swapAfterMB !== undefined) h.push(jobs.usageSwapInUse(gb(b.swapBeforeMB), gb(b.swapAfterMB)));
+  if (b?.gpuBusy !== undefined) h.push(jobs.usageGpu(Math.round(b.gpuBusy)));
+  if (h.length) out.push(jobs.usageBoxWord(h.join("; ")));
   return out;
 }
 
@@ -287,12 +288,12 @@ export interface LabelUsage {
   memTotalMB: number;
   cpus: number;
 }
-export function labelUsage(jobs: { labels?: string[]; className?: string; usage?: JobUsage }[], last = 50): LabelUsage[] {
+export function labelUsage(runs: { labels?: string[]; className?: string; usage?: JobUsage }[], last = 50): LabelUsage[] {
   const by = new Map<string, { label: string; us: JobUsage[] }>();
-  for (const j of jobs) {
+  for (const j of runs) {
     const first = j.labels?.[0];
     if (!first || !j.usage) continue;
-    const label = j.className ? `${first} (${j.className})` : first;
+    const label = j.className ? jobs.usageLabelClass(first, j.className) : first;
     const key = `${label} ${j.usage.cpus} ${Math.round(j.usage.memTotalMB / 1024)}`;
     const g = by.get(key) ?? { label, us: [] };
     if (g.us.length < last) g.us.push(j.usage);
@@ -321,8 +322,8 @@ export function plausible(u: UsageSample, vmCpus: number, vmMemoryMB: number): b
 }
 
 export function labelUsageLines(all: LabelUsage[]): string[] {
-  if (!all.length) return ["  No job has a use record yet: jobs from v2.5.0 on have one."];
-  return all.map((l) => `  ${l.label}: ${l.jobs} ${l.jobs === 1 ? "job" : "jobs"}. Peak memory median ${gb(l.memPeak.median)}, 90% under ${gb(l.memPeak.p90)}, of ${gb(l.memTotalMB)}. Peak CPUs median ${cpu(l.cpuPeak.median)}, 90% under ${cpu(l.cpuPeak.p90)}, of ${l.cpus}.`);
+  if (!all.length) return [jobs.usageNoRecord];
+  return all.map((l) => jobs.usageLabelLine(l.label, l.jobs, l.jobs === 1 ? jobs.usageJob : jobs.usageJobs, gb(l.memPeak.median), gb(l.memPeak.p90), gb(l.memTotalMB), cpu(l.cpuPeak.median), cpu(l.cpuPeak.p90), l.cpus));
 }
 
 // Size suggestions for taskbox size list, over a job's last 20 runs with a record, once it has 10. Peak memory is the
@@ -437,19 +438,19 @@ export function jobUsage(runs: UsageRun[], sizes: SizeShape[], last = SUGGEST_RU
   return { jobs, sizes: out };
 }
 
-const shape = (z: SizeShape) => `${z.labels[0]} (${z.vmCpus} CPUs, ${Math.round(z.vmMemoryMB / 1024)} GB)`;
-const WHY: Record<string, string> = { memory: "peak memory passed 85% of its size", pressure: "memory pressure was high", oom: "the guest said it ran out of memory" };
+const shape = (z: SizeShape) => jobs.usageShape(z.labels[0]!, z.vmCpus, Math.round(z.vmMemoryMB / 1024));
+const WHY: Record<string, string> = { memory: jobs.usageWhyMemory, pressure: jobs.usageWhyPressure, oom: jobs.usageWhyOom };
 export function jobUsageLines(a: ReturnType<typeof jobUsage>, sizes: SizeShape[]): string[] {
   const lines = a.jobs.map((j) => {
-    const head = `${j.job} (${j.label}): ${j.runs} runs, peak memory 90% under ${gb(j.memP90MB)}, CPUs median ${cpu(j.cpuMedian)}`;
-    if (j.verdict === "smaller") return `${head}: suits ${shape(j.to!)}`;
+    const head = jobs.usageHead(j.job, j.label, j.runs, gb(j.memP90MB), cpu(j.cpuMedian));
+    if (j.verdict === "smaller") return jobs.usageSuits(head, shape(j.to!));
     const why = (j.why ?? []).map((w) => WHY[w]).join(", ");
-    return j.to ? `${head}: needs ${shape(j.to)}: ${why}` : `${head}: needs a bigger size than any here: ${why}`;
+    return j.to ? jobs.usageNeeds(head, shape(j.to), why) : jobs.usageNeedsBigger(head, why);
   });
   for (const z of a.sizes) {
     const s = sizes.find((x) => x.kind === z.kind && x.name === z.size);
     const name = s ? shape(s) : z.size;
-    lines.push(z.verdict === "grow" ? `${name}: ${z.over} of its last ${z.runs} runs passed 85% of its memory, so it may be too small` : `${name}: ${z.fitDown} of its last ${z.runs} runs fit the next size down, so it may be too big`);
+    lines.push(z.verdict === "grow" ? jobs.usageTooSmall(name, z.over, z.runs) : jobs.usageTooBig(name, z.fitDown, z.runs));
   }
   return lines;
 }

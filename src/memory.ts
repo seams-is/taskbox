@@ -1,5 +1,6 @@
 // macOS keeps free pages near zero, so the kernel's pressure level is the signal, with the pages macOS can give back at once.
 import type { Sys } from "./sys.ts";
+import { jobs } from "./copy/index.ts";
 
 // kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 the top level, shown as very high.
 export type Pressure = 1 | 2 | 4;
@@ -43,22 +44,22 @@ export const MEMORY_SPARE_GB = 4;
 
 // Fails closed: memory that can't be read counts as short. A VM's memory isn't all in use as it starts, so the running VMs' sizes together, and what the box keeps, must fit.
 export function memoryShort(m: Memory, vmMemoryMB: number, othersMB: number, keepsGB: number): string | undefined {
-  if (m.pressure === undefined || m.availableGB === undefined) return "the box can't read its memory";
-  if (m.pressure !== 1) return `memory pressure is ${m.pressure === 2 ? "high" : "very high"}`;
+  if (m.pressure === undefined || m.availableGB === undefined) return jobs.memoryUnreadable;
+  if (m.pressure !== 1) return jobs.memoryPressure(m.pressure === 2 ? jobs.pressureHigh : jobs.pressureVeryHigh);
   const need = vmMemoryMB / 1000 + MEMORY_SPARE_GB;
-  if (m.availableGB < need) return `${m.availableGB.toFixed(1)} GB of memory is free, and a VM needs ${need.toFixed(1)} GB`;
+  if (m.availableGB < need) return jobs.memoryFreeNeed(m.availableGB.toFixed(1), need.toFixed(1));
   if (othersMB > 0) {
-    if (m.totalGB === undefined) return "the box can't read its memory";
+    if (m.totalGB === undefined) return jobs.memoryUnreadable;
     const all = (othersMB + vmMemoryMB) / 1000;
-    if (all + keepsGB > m.totalGB) return `one more VM would give the VMs ${all.toFixed(1)} GB of the box's ${m.totalGB.toFixed(1)} GB, and the box keeps ${keepsGB} GB for itself and its users`;
+    if (all + keepsGB > m.totalGB) return jobs.memoryOneMoreVm(all.toFixed(1), m.totalGB.toFixed(1), keepsGB);
   }
   return undefined;
 }
 
 export function memoryShortWhileUp(m: Memory): string | undefined {
-  if (m.pressure === undefined || m.availableGB === undefined) return "the box can't read its memory";
-  if (m.pressure !== 1) return `memory pressure is ${m.pressure === 2 ? "high" : "very high"}`;
-  if (m.availableGB < MEMORY_SPARE_GB) return `${m.availableGB.toFixed(1)} GB of memory is free, under the ${MEMORY_SPARE_GB} GB the box keeps for its users`;
+  if (m.pressure === undefined || m.availableGB === undefined) return jobs.memoryUnreadable;
+  if (m.pressure !== 1) return jobs.memoryPressure(m.pressure === 2 ? jobs.pressureHigh : jobs.pressureVeryHigh);
+  if (m.availableGB < MEMORY_SPARE_GB) return jobs.memoryFreeUnderSpare(m.availableGB.toFixed(1), MEMORY_SPARE_GB);
   return undefined;
 }
 

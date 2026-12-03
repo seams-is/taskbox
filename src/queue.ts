@@ -8,6 +8,7 @@ import { type Config, sourceAppId, sourceOf } from "./config.ts";
 import type { WaitingItem } from "./source.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
+import { jobs } from "./copy/index.ts";
 
 const API = "https://api.github.com";
 export const TOKEN_KEEP_MS = 55 * 60_000;
@@ -26,9 +27,9 @@ export class QueueError extends Error {
 }
 
 export function queueWhy(e: unknown): string {
-  if (e instanceof QueueError && (e.status === 403 || e.status === 404)) return "the second App can't read the jobs repo's Actions (no permission, or not installed there)";
-  if (e instanceof QueueError && e.status === 401) return "GitHub refused the second App's key";
-  return "GitHub's queued jobs couldn't be read";
+  if (e instanceof QueueError && (e.status === 403 || e.status === 404)) return jobs.queueCantRead;
+  if (e instanceof QueueError && e.status === 401) return jobs.queueKeyRefused;
+  return jobs.queueUnreadable;
 }
 
 // Why the second App's key can't be used, or undefined. It sits in root's own folder, outside every install and the service's home, so the
@@ -38,22 +39,22 @@ export function actionsKeyProblem(dir: string, file: string, serviceUid: number 
   try {
     d = lstatSync(dir);
   } catch {
-    return "the second App's key isn't on the box";
+    return jobs.queueKeyNotOnBox;
   }
-  if (d.isSymbolicLink() || !d.isDirectory()) return `${dir} isn't a folder`;
-  if (d.uid !== rootUid) return `${dir} isn't root's`;
-  if ((d.mode & 0o077) !== 0) return `${dir} is open to other users`;
+  if (d.isSymbolicLink() || !d.isDirectory()) return jobs.queueNotFolder(dir);
+  if (d.uid !== rootUid) return jobs.queueNotRoots(dir);
+  if ((d.mode & 0o077) !== 0) return jobs.queueOpen(dir);
   let f;
   try {
     f = lstatSync(file);
   } catch {
-    return "the second App's key isn't on the box";
+    return jobs.queueKeyNotOnBox;
   }
-  if (f.isSymbolicLink() || !f.isFile()) return "the second App's key isn't a plain file";
-  if (serviceUid === undefined || f.uid !== serviceUid) return `the second App's key isn't ${serviceName()}'s`;
-  if ((f.mode & 0o7777) !== 0o600) return "the second App's key isn't mode 600";
-  if (f.nlink !== 1) return "the second App's key has more than one name";
-  if (f.size === 0 || f.size > 20_000) return "the second App's key is the wrong size";
+  if (f.isSymbolicLink() || !f.isFile()) return jobs.queueKeyNotPlain;
+  if (serviceUid === undefined || f.uid !== serviceUid) return jobs.queueKeyNotService(serviceName());
+  if ((f.mode & 0o7777) !== 0o600) return jobs.queueKeyMode;
+  if (f.nlink !== 1) return jobs.queueKeyLinks;
+  if (f.size === 0 || f.size > 20_000) return jobs.queueKeySize;
   return undefined;
 }
 
@@ -97,7 +98,7 @@ export class QueueReader {
     private deadlineMs = READ_DEADLINE_MS,
   ) {
     const [o, r] = jobsFrom.split("/");
-    if (!o || !r) throw new Error("jobsFrom is org/repo");
+    if (!o || !r) throw new Error(jobs.queueJobsFromShape);
     this.owner = o;
     this.repo = r;
   }
@@ -132,14 +133,14 @@ export class QueueReader {
     const jwt = appJwt(this.appId, this.pem, now);
     this.log.secret(jwt);
     const inst = await this.call("GET", `/repos/${this.owner}/${this.repo}/installation`, jwt);
-    if (!inst.ok) throw new QueueError(`GitHub answered ${inst.status} for the second App's installation`, inst.status, classify(inst, now, "the installation"));
+    if (!inst.ok) throw new QueueError(jobs.queueAnsweredInstallation(inst.status), inst.status, classify(inst, now, jobs.queueTheInstallation));
     const { id } = (await inst.json()) as { id?: unknown };
-    if (!Number.isInteger(id)) throw new QueueError("GitHub's answer for the second App's installation had no ID");
+    if (!Number.isInteger(id)) throw new QueueError(jobs.queueInstallationNoId);
     const repositories = [this.repo];
     const res = await this.call("POST", `/app/installations/${id}/access_tokens`, jwt, { repositories, permissions: { actions: "read" } });
-    if (!res.ok) throw new QueueError(`GitHub answered ${res.status} for the second App's token`, res.status, classify(res, now, "the token"));
+    if (!res.ok) throw new QueueError(jobs.queueAnsweredToken(res.status), res.status, classify(res, now, jobs.queueTheToken));
     const { token } = (await res.json()) as { token?: unknown };
-    if (typeof token !== "string" || !token) throw new QueueError("GitHub's answer for the second App's token had none");
+    if (typeof token !== "string" || !token) throw new QueueError(jobs.queueTokenNone);
     this.log.secret(token);
     this.token = { value: token, at: now };
     return token;
@@ -147,7 +148,7 @@ export class QueueReader {
 
   async actionsRead(repo: string): Promise<string> {
     if (repo === `${this.owner}/${this.repo}`) return this.tokenNow();
-    throw new Error("a token was asked for a repo the job source doesn't read");
+    throw new Error(jobs.queueTokenWrongRepo);
   }
 
   private async get<T>(path: string): Promise<T> {
@@ -162,7 +163,7 @@ export class QueueReader {
       return seen.body as T;
     }
     if (res.status === 401) this.token = undefined;
-    if (!res.ok) throw new QueueError(`GitHub answered ${res.status} for ${path.split("?")[0]}`, res.status, classify(res, this.sys.now(), "the queue"));
+    if (!res.ok) throw new QueueError(jobs.queueAnswered(res.status, path.split("?")[0]!), res.status, classify(res, this.sys.now(), jobs.queueTheQueue));
     const body = (await res.json()) as T;
     const etag = res.headers.get("etag");
     if (etag) this.etags.set(path, { etag, body });
@@ -243,7 +244,7 @@ export class QueueReader {
 
 export function brokerQueueReader(sys: Sys, cfg: Config, log: Log, tokens: (repo: string) => Promise<string>): QueueReader | string {
   const appId = sourceAppId(cfg);
-  if (!appId) return (cfg.base ?? cfg).sources?.[0]?.type === "none" ? "the job source is none" : "there is no job source App yet";
+  if (!appId) return (cfg.base ?? cfg).sources?.[0]?.type === "none" ? jobs.jobSourceIsNone : jobs.queueNoApp;
   const events = [...new Set(((cfg.base ?? cfg).classes ?? []).flatMap((r) => r.when.event ?? []))].slice(0, 4);
   const r = new QueueReader(sys, appId, "", cfg.jobsFrom, log, events);
   r.tokens = tokens;
@@ -252,25 +253,25 @@ export function brokerQueueReader(sys: Sys, cfg: Config, log: Log, tokens: (repo
 
 export function queueReaderFor(sys: Sys, cfg: Config, keyDir: string, keyPath: string, serviceUid: number | undefined, log: Log, rootUid = 0): QueueReader | string {
   const appId = sourceAppId(cfg);
-  if (!appId) return (cfg.base ?? cfg).sources?.[0]?.type === "none" ? "the job source is none" : "there is no job source App yet";
+  if (!appId) return (cfg.base ?? cfg).sources?.[0]?.type === "none" ? jobs.jobSourceIsNone : jobs.queueNoApp;
   const why = actionsKeyProblem(keyDir, keyPath, serviceUid, rootUid);
   if (why) return why;
   const pem = readActionsKey(keyDir, keyPath, serviceUid, rootUid);
-  if (!pem) return "the second App's key couldn't be read";
+  if (!pem) return jobs.queueKeyUnreadable;
   log.secret(pem);
   const events = [...new Set(((cfg.base ?? cfg).classes ?? []).flatMap((r) => r.when.event ?? []))].slice(0, 4);
   return new QueueReader(sys, appId, pem, cfg.jobsFrom, log, events);
 }
 
-export const SECOND_KEY_ROW = "Job source App key";
+export const SECOND_KEY_ROW = jobs.rowJobSourceKey;
 export async function secondKeyRow(c: { cfg: Config; paths: { actionsKeyDir: string; actionsKey: string }; uid: number; serviceUid: number | undefined; rootUid?: number }): Promise<{ status: "OK" | "FAIL" | "SKIP"; detail: string }> {
   const appId = sourceAppId(c.cfg);
-  if (!appId) return { status: "SKIP", detail: "no job source App, so the box follows the jobs its VMs take. To connect one, as your admin user type taskbox connect github" };
-  if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: `run as ${serviceName()} to check` };
+  if (!appId) return { status: "SKIP", detail: jobs.queueRowNoApp };
+  if (c.uid !== (c.rootUid ?? 0) && c.uid !== c.serviceUid) return { status: "SKIP", detail: jobs.queueRowRunAs(serviceName()) };
   const why = actionsKeyProblem(c.paths.actionsKeyDir, c.paths.actionsKey, c.serviceUid, c.rootUid ?? 0);
-  if (why) return { status: "FAIL", detail: `${why}, so the box follows the jobs its VMs take. As your admin user, type taskbox connect github` };
+  if (why) return { status: "FAIL", detail: jobs.queueRowFail(why) };
   const src = sourceOf(c.cfg);
-  const name = src.type === "github-actions" && src.app ? `${src.app} (App ${appId})` : `App ${appId}`;
-  const from = c.cfg.boxKeys?.includes("sources") ? "this box's settings" : "the release's taskbox.json, until the next update keeps it on the box";
-  return { status: "OK", detail: `in root's folder, ${serviceName()}'s, mode 600, for ${name}, from ${from}` };
+  const name = src.type === "github-actions" && src.app ? jobs.queueAppNamed(src.app, appId) : jobs.connectAppId(appId);
+  const from = c.cfg.boxKeys?.includes("sources") ? jobs.queueFromBox : jobs.queueFromRelease;
+  return { status: "OK", detail: jobs.queueRowOk(serviceName(), name, from) };
 }

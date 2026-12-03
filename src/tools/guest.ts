@@ -3,6 +3,7 @@
 import type { Kind } from "../settings/kinds.ts";
 import { ARCH, archiveOf, NAME, TOOL, VERSION } from "./settings.ts";
 import type { Manifest } from "./store.ts";
+import { jobs } from "../copy/index.ts";
 
 export const GUEST_TOOLS = "/opt/taskbox-tools";
 export const SHARE_TAG = "taskbox-tools";
@@ -14,7 +15,7 @@ const PATH = /^\/[A-Za-z0-9._\/-]{1,200}$/;
 const USER = /^[a-z_][a-z0-9_-]{0,31}$/;
 
 const fail = (what: string, v: unknown): never => {
-  throw new Error(`not a value the bake takes: ${what} ${String(v).replace(/[^\x20-\x7e]/g, "").slice(0, 40)}`);
+  throw new Error(jobs.bakeBadValue(what, String(v).replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
 };
 const part = (v: string, re: RegExp, what: string): string => (typeof v === "string" && re.test(v) && !v.includes("/") && v !== "." && v !== ".." ? `'${v}'` : fail(what, v));
 const hex = (v: string) => part(v, HEX, "hash");
@@ -96,7 +97,7 @@ export function bakeScript(kind: Kind, genId: string, m: Manifest, toolCache: st
     if (!e.toolcache) continue;
     const t = e.toolcache;
     const arc = archiveOf(e.name);
-    if (!arc) throw new Error(`${e.name} isn't an archive the bake unpacks`);
+    if (!arc) throw new Error(jobs.bakeNotArchive(e.name));
     const strip = t.strip ?? 0;
     if (!Number.isInteger(strip) || strip < 0 || strip > 3) fail("strip", strip);
     const tool = `"$TC/"${part(t.tool, TOOL, "tool")}`;

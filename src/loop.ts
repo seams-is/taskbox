@@ -52,6 +52,7 @@ import { readBeat, watchPaths } from "./guardwatch.ts";
 import type { Sys } from "./sys.ts";
 import { engineFor, IMAGE_GONE, type NetPolicy, type VmEngine } from "./vm.ts";
 import { cloneSource, runnerEnvScript, type ToolsDeps, toolsOn, toolsStep } from "./tools/inloop.ts";
+import { jobs } from "./copy/index.ts";
 
 export const RESTART = 75;
 export { GUEST_IMAGE_PASSWORD } from "./guest.ts";
@@ -112,7 +113,7 @@ export function checkSelf(d: Pick<LoopDeps, "paths" | "sys" | "log" | "onStale">
   const loop = readLoop(d.paths.loopState);
   const st = staleBeat(loop, now, w ? (w.started ? [...w.live].map(String) : ["1"]) : undefined);
   if (!st) return false;
-  d.log.write(`the loop stopped moving (slot ${st.slot}, ${st.beat.phase}), so it restarts itself`);
+  d.log.write(jobs.loopStoppedMoving(st.slot, st.beat.phase));
   countRestart(d.paths, now);
   (d.onStale ?? (() => process.exit(STALE_EXIT)))();
   return true;
@@ -128,11 +129,11 @@ export function noteGuardRestart(d: Pick<LoopDeps, "paths" | "log"> & { rootUid?
   const k = readKick(d.paths, d.rootUid ?? 0);
   if (!k || k.at <= (readLoop(d.paths.loopState).watchKickSeen ?? 0)) return;
   if (!k.ok) {
-    d.log.write(`the guard tried to restart the loop at ${hhmm(k.at)}, and launchctl refused`);
+    d.log.write(jobs.guardTriedRestart(hhmm(k.at)));
     writeLoopState(d.paths, { watchKickSeen: k.at });
     return;
   }
-  d.log.write(`the guard restarted the loop at ${hhmm(k.at)}: slot ${k.slot} hadn't moved since ${hhmm(k.beatAt)} (${k.phase})`);
+  d.log.write(jobs.guardRestarted(hhmm(k.at), k.slot, hhmm(k.beatAt), k.phase));
   countRestart(d.paths, now, { watchKickSeen: k.at });
 }
 
@@ -142,7 +143,7 @@ function noteSource(d: Pick<LoopDeps, "paths" | "sys" | "cfg">, s: Snapshot): vo
   writeLoopState(d.paths, { ...step.patch });
   if (step.failing)
     try {
-      eventLog("loop", { dir: loopState(d.paths.state).events, owner: process.getuid?.() ?? 0 }, d.sys).write({ type: "job.source-failing", actor: "taskbox", text: `The job source couldn't be read ${awayOf(d.cfg).sourceFailures} times in a row (${step.patch.sourceWhy}), so the box chooses without it.` });
+      eventLog("loop", { dir: loopState(d.paths.state).events, owner: process.getuid?.() ?? 0 }, d.sys).write({ type: "job.source-failing", actor: "taskbox", text: jobs.eventSourceFailing(awayOf(d.cfg).sourceFailures, step.patch.sourceWhy) });
     } catch {}
 }
 
@@ -295,14 +296,14 @@ export async function cleanLeakedVms(d: LoopDeps & { box: Slots }): Promise<stri
       await t.stop(vm.name, 10);
       const del = await t.delete(vm.name);
       if (del.code !== 0) {
-        d.log.write(`could not remove a VM left from a job: ${vm.name}: ${del.stderr.trim().slice(0, 200)}`);
+        d.log.write(jobs.leakNotRemoved(vm.name, del.stderr.trim().slice(0, 200)));
         continue;
       }
-      d.log.write(`removed a VM left from a job: ${vm.name}`);
+      d.log.write(jobs.leakRemoved(vm.name));
       gone.push(vm.name);
     }
   } catch (e) {
-    d.log.write(`could not clean leaked VMs: ${(e as Error).message}`);
+    d.log.write(jobs.leakCleanFailed((e as Error).message));
   } finally {
     box.leakChecking = false;
   }
@@ -325,10 +326,10 @@ export async function cleanLeftovers(d: Pick<LoopDeps, "sys" | "paths" | "log"> 
     await t.stop(vm.name, 10);
     const del = await t.delete(vm.name);
     if (del.code === 0) {
-      d.log.write(`removed leftover VM ${vm.name}`);
+      d.log.write(jobs.leftoverRemoved(vm.name));
       done.removed++;
     } else {
-      d.log.write(`could not remove leftover VM ${vm.name}: ${del.stderr.trim().slice(0, 200)}`);
+      d.log.write(jobs.leftoverNotRemoved(vm.name, del.stderr.trim().slice(0, 200)));
       done.failed++;
     }
   }
@@ -362,15 +363,15 @@ export async function removeOldImages(d: LoopDeps, dry = false): Promise<string[
   const names = readNames(d);
   for (const vm of vms) {
     if (!vm.image || kindsOf(d.cfg).some((k) => forKind(d.cfg, k).image === vm.name)) continue;
-    const name = clean(names[vm.name] ?? `${vm.name.replace(/@sha256:.*/, "").replace(/^ghcr\.io\/cirruslabs\//, "")}, an older image`);
-    const gb = vm.sizeGB ? `, about ${vm.sizeGB} GB` : "";
+    const name = clean(names[vm.name] ?? jobs.imageAnOlder(vm.name.replace(/@sha256:.*/, "").replace(/^ghcr\.io\/cirruslabs\//, "")));
+    const gb = vm.sizeGB ? jobs.imageAbout(vm.sizeGB) : "";
     if (dry) {
-      notes.push(`Old image ${name}${gb}.`);
+      notes.push(jobs.imageOld(name, gb));
       continue;
     }
     const del = await t.delete(vm.name);
     if (del.code !== 0) continue;
-    notes.push(`Removed old image ${name}${gb ? `${gb} freed` : ""}.`);
+    notes.push(jobs.imageRemovedOld(name, gb ? jobs.imageFreed(gb) : ""));
   }
   if (notes.length && !dry) {
     writeState(d, { cleanup: notes.join(" "), cleanupAt: d.sys.now() });
@@ -406,12 +407,12 @@ export async function pullImage(
     if (stop) {
       p.kill();
       await within(sys, done, 30_000);
-      const why = typeof stop === "string" ? stop : "an update was installed";
+      const why = typeof stop === "string" ? stop : jobs.bakeStopUpdated;
       rec.finish(false, why, false);
-      return { ok: false, updated: true, error: typeof stop === "string" ? `stopped: ${why}` : "stopped for an update" };
+      return { ok: false, updated: true, error: typeof stop === "string" ? jobs.stoppedBecause(why) : jobs.pullStoppedForUpdate };
     }
     if (sys.now() - startedAt > PULL_CEILING_MS) {
-      stopped = "the download ran for 6 hours, so it was stopped to start again";
+      stopped = jobs.pullSixHours;
       p.kill();
       break;
     }
@@ -423,7 +424,7 @@ export async function pullImage(
     rec.finish(true);
     return { ok: true };
   }
-  const error = stopped || last.slice(0, 200) || `Tart stopped without a message (exit code ${code})`;
+  const error = stopped || last.slice(0, 200) || jobs.tartNoMessage(code);
   rec.finish(false, error);
   return { ok: false, error };
 }
@@ -439,16 +440,16 @@ export async function ensureImage(d: LoopDeps, stopIf: () => boolean | string = 
   // Room on top of the floor, so a pull never fills a disk other users share. A disk it can't read counts as full.
   const free = await freeGB(d.sys);
   const { needGB } = diskNeed({ ...d.checks, cfg: d.cfg, paths: d.paths }, 0, true);
-  if (free === undefined || free < needGB) throw new Error(free === undefined ? "no room to download: could not read free disk" : `no room to download: ${free} GB free, ${needGB} GB needed`);
-  d.log.write(`pulling ${name}`);
+  if (free === undefined || free < needGB) throw new Error(free === undefined ? jobs.pullNoRoomUnread : jobs.pullNoRoom(free, needGB));
+  d.log.write(jobs.pulling(name));
   writeState(d, { beat: beatFor("downloading", d.sys.now(), PULL_CEILING_MS + 10 * 60_000) });
   const res = await pullImage(d.sys, engineOf(d), d.cfg.image, name, d.paths.pull, stopIf);
   if (res.updated) {
-    d.log.write(`stopped pulling ${name} ${res.error?.startsWith("stopped: ") ? `because ${res.error.slice(9)}` : "for an update"}`);
+    d.log.write(jobs.pullStopped(name, res.error?.startsWith(jobs.stoppedBecause("")) ? jobs.pullBecause(res.error.slice(jobs.stoppedBecause("").length)) : jobs.pullForUpdate));
     return "stopped";
   }
-  if (!res.ok) throw new Error(`tart pull failed: ${res.error}`);
-  d.log.write(`pulled ${name}`);
+  if (!res.ok) throw new Error(jobs.tartPullFailed(res.error));
+  d.log.write(jobs.pulled(name));
   return "ready";
 }
 
@@ -495,12 +496,12 @@ export function writeLoopState(p: Paths, patch: Record<string, unknown>, slot?: 
 // launchd sends the loop's output nowhere, so the log and the state are the only trace.
 export const LOOP_RESTART_S = 30; // the loop plist's ThrottleInterval
 export function loopStopped(p: Paths, log: Log, e: unknown): number {
-  const why = clean(log.redact(e instanceof Error ? e.message : String(e))).slice(0, 160) || "an error with no message";
+  const why = clean(log.redact(e instanceof Error ? e.message : String(e))).slice(0, 160) || jobs.loopNoMessage;
   try {
-    log.write(`loop stopped: ${why}`);
+    log.write(jobs.loopStoppedLog(why));
   } catch {}
   try {
-    writeLoopState(p, { failing: `the loop stopped: ${why}. It starts again in ${LOOP_RESTART_S} s` });
+    writeLoopState(p, { failing: jobs.loopStoppedFailing(why, LOOP_RESTART_S) });
   } catch {}
   return 1;
 }
@@ -532,17 +533,17 @@ export const HOLD_CHECK_MS = 30_000;
 // GitHub may have given the runner a job a moment ago. After this many asks the VM goes anyway.
 export const DRAIN_REFUSALS = 4;
 
-export const SETUP_REFUSED = "the guest refused setup step";
+export const SETUP_REFUSED = jobs.setupRefused;
 export async function sealGuest(d: LoopDeps, vm: string): Promise<string> {
   const t = engineOf(d);
   const pw = randomBytes(24).toString("base64url");
   const guest = guestOf(d.cfg.kind);
   for (const [i, step] of guest.seal(pw).entries()) {
     const r = await t.exec(vm, step.cmd, step.stdin, 30_000);
-    if (r.code !== 0 && !step.alsoOk?.includes(r.code)) return `${SETUP_REFUSED} ${i + 1} (exit ${r.code})`;
+    if (r.code !== 0 && !step.alsoOk?.includes(r.code)) return jobs.setupRefusedStep(SETUP_REFUSED, i + 1, r.code);
   }
   const ip = await t.ip(vm);
-  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return "the VM's address could not be read";
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return jobs.vmAddressUnread;
   const tries = await Promise.all(guest.probePorts.map(async (port) => ({ port, r: await d.sys.tcpProbe(ip, port, 2000) })));
   const got = tries.filter((t) => t.r !== "timeout");
   return got.length ? got.map((t) => `${t.port} ${t.r}`).join(", ") : "blocked";
@@ -562,9 +563,9 @@ function clockUnread(d: LoopDeps, misses: number): void {
   const was = readState(d).clockUnread as { since?: number } | undefined;
   writeState(d, { clockUnread: { since: was?.since ?? d.sys.now(), misses } });
   if (misses !== MONO_MISSES_ALARM) return;
-  d.log.write("the loop can't read the box's monotonic clock, so a job's ceilings wait until it reads again; type taskbox check");
+  d.log.write(jobs.clockUnreadLog);
   try {
-    eventLog("loop", { dir: loopState(d.paths.state).events, owner: process.getuid?.() ?? 0 }, d.sys).write({ type: "job.clock-unread", actor: "taskbox", text: "The loop can't read the box's monotonic clock, so job ceilings wait until it reads again." });
+    eventLog("loop", { dir: loopState(d.paths.state).events, owner: process.getuid?.() ?? 0 }, d.sys).write({ type: "job.clock-unread", actor: "taskbox", text: jobs.clockUnreadEvent });
   } catch {}
 }
 
@@ -605,7 +606,7 @@ function roomWait(d: LoopDeps): { key: string; text: string } | undefined {
   const me = d.box.held.get(d.slot);
   const mine = me ? (me.memoryMB ?? sizeOf(d.cfg, me.kind, me.size).vmMemoryMB) : 0;
   if (othersMB(d) + mine + room.memoryMB <= b.memoryMB) return undefined;
-  return { key: "workspace", text: `workspaces hold ${(room.memoryMB / 1024).toFixed(1)} GB of the VM budget, so this waiting VM gives them room` };
+  return { key: "workspace", text: jobs.waitWorkspacesHold((room.memoryMB / 1024).toFixed(1)) };
 }
 
 // A break-glass start counts while its note was written this boot with the guard down and no guard beat since.
@@ -631,18 +632,18 @@ export async function whyWait(d: LoopDeps, up = false): Promise<{ key: string; t
   if (room) return room;
   if (readState(d).guardClosed === true && v2Seen(d.paths, d.checks.rootUid ?? 0)) writeState(d, { guardClosed: undefined });
   if (!d.cfg.vmnetPfProven && closedNow(d.paths, d.checks.rootUid ?? 0, process.getuid?.() ?? 0, d.cfg, readGuard(d.paths, d.sys.now(), d.checks.rootUid ?? 0)) && (await screenSharingOn(d.sys))) {
-    return { key: "guard", text: "the guard's rules went missing when a VM started, so no VM starts while Screen Sharing is on" };
+    return { key: "guard", text: jobs.waitGuardRules };
   }
   const mem = await (d.memory ?? (() => readMemory(d.sys)))();
   if (d.box && mem.totalGB !== undefined) d.box.totalGB = mem.totalGB;
   const short = up ? memoryShortWhileUp(mem) : memoryShort(mem, d.cfg.vmMemoryMB, othersMB(d), keepsOf(d.cfg, mem.totalGB ?? 0));
-  if (short) return { key: "memory", text: `${short}, so the box starts no new VM` };
+  if (short) return { key: "memory", text: jobs.waitShort(short) };
   return undefined;
 }
 
 // A Linux VM under a job's Softnet rules tries the box and its networks from inside. No runner, nothing from GitHub.
 export function infraProofLine(held: boolean, detail: string, nextAt: number): { linuxProof?: string } {
-  return held ? {} : { linuxProof: `couldn't run: ${detail}. It tries again at ${hhmm(nextAt)}` };
+  return held ? {} : { linuxProof: jobs.proofCouldntRun(detail, hhmm(nextAt)) };
 }
 
 export const PROOF_INFRA_FAST = 4;
@@ -665,14 +666,14 @@ export async function autoTrial(d: LoopDeps, box: object): Promise<string | unde
   const rec = dir ? readInstallRecord(dir, d.checks.rootUid ?? 0) : undefined;
   if (!repo || rec?.kind !== "ok") return undefined;
   const res = await d.sys.fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, { redirect: "error", signal: d.sys.timeout(30_000), headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox" } });
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  if (!res.ok) throw new Error(jobs.releasesAnswered(res.status));
   const p = pick({ listed: listedReleases(await res.json()), installed: rec.value.version, channel: updateOf(d.cfg).channel, marks: { v: 1, bad: [] } });
   if (p.kind !== "take" || channelOf(p.version) !== "beta") return undefined;
   const ev = loopState(d.paths.state).events;
   if (trialOf({ dir: ev, owner: process.getuid?.() ?? 0 }, p.version) !== "none") return undefined;
   const asked = askLoop(loopAsks(d), "selftest-run", "release", { release: p.version }, now, "taskbox");
   if ("busy" in asked) return undefined;
-  d.log.write(`release ${p.version} is new on this box's channel: trying it in taskbox's own VM before it installs (${asked.op.id})`);
+  d.log.write(jobs.trialAutoLog(p.version, asked.op.id));
   return p.version;
 }
 
@@ -681,17 +682,17 @@ export async function releaseTrialStep(d: LoopDeps): Promise<void> {
   if (!asked) return;
   const version = typeof asked.op.params.release === "string" ? asked.op.params.release : "";
   const began = d.sys.now();
-  asked.phase("proving", `trying ${version} in a macOS VM`);
-  writeState(d, { slot: `trying ${version}`, slotAt: d.sys.now(), vmKind: "macos" });
+  asked.phase("proving", jobs.trialTrying(version));
+  writeState(d, { slot: jobs.slotTrying(version), slotAt: d.sys.now(), vmKind: "macos" });
   let r: TrialResult;
   try {
     r = await (d.tryRelease ?? ((v: string) => tryRelease(trialEnv(d, (t) => asked.progress(t), () => asked.cancelled()), v)))(version);
   } catch (e) {
-    r = { ok: false, notRun: true, detail: `the trial errored: ${String((e as Error)?.message ?? e).slice(0, 120)}` };
+    r = { ok: false, notRun: true, detail: jobs.trialErrored(String((e as Error)?.message ?? e).slice(0, 120)) };
   }
   const result = r.ok ? "passed" : r.notRun ? "not-run" : "failed";
-  d.log.write(`release trial of ${version}: ${result}: ${r.detail}`);
-  selftestEvent(d, result, `The trial of ${version} ${r.ok ? "passed" : r.notRun ? "didn't run" : "failed"}: ${r.detail}.`, { why: "release", ms: d.sys.now() - began, version }, asked.op.id);
+  d.log.write(jobs.trialLog(version, result, r.detail));
+  selftestEvent(d, result, jobs.trialEvent(version, r.ok ? jobs.trialWordPassed : r.notRun ? jobs.trialWordNotRun : jobs.trialWordFailed, r.detail), { why: "release", ms: d.sys.now() - began, version }, asked.op.id);
   if (r.ok) asked.done({ detail: r.detail.slice(0, 200), version });
   else asked.fail(r.detail, { detail: r.detail.slice(0, 200), version });
   writeState(d, { slot: "idle", slotAt: d.sys.now(), vmKind: undefined });
@@ -725,7 +726,7 @@ function trialEnv(d: LoopDeps, progress: (t: string) => void, cancelled: () => b
     },
     vm,
     async fetch(version) {
-      if (!repo) throw new Error("taskbox.json names no publicRepo");
+      if (!repo) throw new Error(jobs.trialNoPublicRepo);
       net = netFor((await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses);
       const rel = await publicRelease(d.sys, repo, `v${version}`);
       return { statement: rel.statement, signature: rel.signature, tarball: await rel.asset(`taskbox-v${version}.tar.gz`, TARBALL_LIMIT) };
@@ -751,14 +752,14 @@ export async function proveLinux(d0: LoopDeps): Promise<ProofRun> {
   const t = engineOf(d);
   const pubs = (await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses;
   const pub = pubs[0];
-  if (!pub) return { ok: false, detail: "the box's public address couldn't be read", infra: true };
+  if (!pub) return { ok: false, detail: jobs.proveNoPublicAddress, infra: true };
   const net = netFor(pubs);
   const vm = vmName(d.sys);
   const occ = d.box?.held.get(d.slot);
   if (occ) occ.name = vm;
   let proc: { exited: Promise<number>; kill(): void } | undefined;
   const leave = d.box ? await d.box.enter(d.slot, d.sys, () => d.box!.halt !== undefined) : () => {};
-  if (!leave) return { ok: false, detail: "another VM's start held the gate too long", notRun: true };
+  if (!leave) return { ok: false, detail: jobs.bakeGateTooLong, notRun: true };
   if (d0.box) writeState(d0, { beat: beatFor("proving Linux", d0.sys.now()) });
   const why = drainOrHold(d0);
   if (why) {
@@ -768,17 +769,17 @@ export async function proveLinux(d0: LoopDeps): Promise<ProofRun> {
   let startDone: ((now: number) => void) | undefined;
   let stopDone: ((now: number) => void) | undefined;
   try {
-    if ((await t.clone(d.cfg.image, vm)).code !== 0) return { ok: false, detail: "tart clone failed", infra: true };
-    if ((await t.size(vm, d.cfg.vmCpus, d.cfg.vmMemoryMB)).code !== 0) return { ok: false, detail: "tart set failed", infra: true };
+    if ((await t.clone(d.cfg.image, vm)).code !== 0) return { ok: false, detail: jobs.bakeCloneFailed, infra: true };
+    if ((await t.size(vm, d.cfg.vmCpus, d.cfg.vmMemoryMB)).code !== 0) return { ok: false, detail: jobs.bakeSetFailed, infra: true };
     startDone = d.box?.window(d.slot, "start", d.sys.now());
     proc = t.start(vm, net);
     const up = await guestReady(d0, vm, "proving Linux", proc.exited);
     startDone?.(d.sys.now());
     leave();
-    if (!up) return { ok: false, detail: "the Linux guest never answered", infra: true };
+    if (!up) return { ok: false, detail: jobs.proveGuestNeverAnswered, infra: true };
     const sealed = await sealGuest(d, vm);
-    if (sealed.startsWith(SETUP_REFUSED)) return { ok: false, detail: `the Linux VM's setup failed: ${sealed}` };
-    if (sealed !== "blocked") return { ok: false, detail: `the box could reach the Linux VM (${sealed})` };
+    if (sealed.startsWith(SETUP_REFUSED)) return { ok: false, detail: jobs.proveSetupFailed(sealed) };
+    if (sealed !== "blocked") return { ok: false, detail: jobs.proveBoxCouldReach(sealed) };
     // Only a problem that halts the box says something about Softnet; any other couldn't tell.
     const engineWhy = await t.runtimeProblem();
     if (engineWhy) return { ok: false, detail: engineWhy.why, ...(engineWhy.halt ? {} : { infra: true }) };
@@ -787,11 +788,11 @@ export async function proveLinux(d0: LoopDeps): Promise<ProofRun> {
     const peerList = peerTargets(peers);
     const targets = [...(await proofTargets(d.sys, pubs)), ...peerList];
     const r = await t.exec(vm, ["/bin/bash", "-s"], proofScript(targets), 600_000);
-    if (r.code !== 0) return { ok: false, detail: `the proof script ended with exit ${r.code}` };
+    if (r.code !== 0) return { ok: false, detail: jobs.proveScriptExit(r.code) };
     const res = proofResult(targets, r.stdout);
     recordAgreement(d, t.evaluator(net), verdictWords(net), targets, r.stdout);
-    const none = d.box && d.box.count > 1 && !peerList.length && res.ok ? "; no other job VM was up to try" : "";
-    return { ...res, detail: `${res.detail}${none}`, peers: peerList.length };
+    const none = d.box && d.box.count > 1 && !peerList.length && res.ok ? jobs.proveNoPeer : "";
+    return { ...res, detail: jobs.proveDetail(res.detail, none), peers: peerList.length };
   } finally {
     startDone?.(d.sys.now());
     leave();
@@ -804,7 +805,7 @@ export async function proveLinux(d0: LoopDeps): Promise<ProofRun> {
       }
       await t.delete(vm);
     } catch (e) {
-      d.log.write(`cleaning up ${vm} failed: ${(e as Error).message}`);
+      d.log.write(jobs.cleaningUpFailed(vm, (e as Error).message));
     }
     stopDone?.(d.sys.now());
   }
@@ -814,7 +815,7 @@ export async function oneJob(d0: LoopDeps, installedCommit: () => string, startC
   if (d0.box) writeState(d0, { beat: beatFor("waiting for the start gate", d0.sys.now(), GATE_CEILING_MS + 60_000) });
   const leave = d0.box ? await d0.box.enter(d0.slot, d0.sys, () => installedCommit() !== startCommit || d0.box!.halt !== undefined) : () => {};
   if (!leave) {
-    d0.log.write(`slot ${d0.slot}: no VM started: another VM's start held the gate too long, or the loop is stopping`);
+    d0.log.write(jobs.noVmGateLong(d0.slot));
     return "held-back";
   }
   try {
@@ -834,7 +835,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
   const guest = guestOf(kind);
   // Inside the gate, so exact: never a third macOS VM, whatever chose this one.
   if (kind === "macos" && others.filter((o) => o.kind === "macos").length >= MACOS_MAX) {
-    d.log.write(`slot ${d.slot}: no VM started: ${MACOS_MAX} macOS VMs run already`);
+    d.log.write(jobs.noVmMacosMax(d.slot, MACOS_MAX));
     return "held-back";
   }
   if (d.box?.halt !== undefined) return "halted";
@@ -845,41 +846,41 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     const ctx = { ...d.checks, vmsRunning: others.length, downloadGB: d.box?.downloadGB ?? 0 };
     checks = d.prestart ? await d.prestart(ctx) : await runChecks(rows("prestart", ctx), ctx);
   } catch (e) {
-    checks = [{ name: "Pre-start check", status: "FAIL", detail: `errored: ${(e as Error).message}` }];
+    checks = [{ name: jobs.preStartCheckName, status: "FAIL", detail: jobs.preStartCheckErroredWhy((e as Error).message) }];
   }
   if (!allOk(checks)) {
     const failed = checks.filter((c) => c.status === "FAIL").map((c) => c.name);
     // Room for one VM but not one more: a wait, never a FAIL.
     if (others.length && failed.length === 1 && failed[0] === "Free disk") {
       const detail = checks.find((c) => c.name === "Free disk")!.detail.split(". ")[0];
-      d.log.write(`slot ${d.slot}: no VM started: no room for one more VM (${detail})`);
-      writeState(d, { slot: "waiting", waitingFor: `no room on disk for one more VM: ${detail}`, slotAt: d.sys.now() });
+      d.log.write(jobs.noVmNoRoom(d.slot, detail));
+      writeState(d, { slot: "waiting", waitingFor: jobs.waitingNoRoom(detail), slotAt: d.sys.now() });
       return "held-back";
     }
-    d.log.write(`pre-start check failed: ${failed.join(", ")}`);
+    d.log.write(jobs.preStartFailed(failed.join(", ")));
     writeState(d, { lastCheck: "FAIL", failed, slot: "checks failed", slotAt: d.sys.now() });
     return "prestart-failed";
   }
   const first = await whyWait(d);
   if (first) {
-    d.log.write(`no VM started: ${first.text}`);
+    d.log.write(jobs.noVmStarted(first.text));
     return "held-back";
   }
   const imageWhy = (d.imageCheck ?? (() => engineOf(d).imageProblem(d.cfg.image)))();
   if (imageWhy === IMAGE_GONE && d.box) {
     d.box.missing.add(kind);
-    d.log.write(`no VM started: the ${KIND_WORD[kind]} image went missing, so it is downloaded again`);
+    d.log.write(jobs.noVmImageMissing(KIND_WORD[kind]));
     writeState(d, { slot: "idle", slotAt: d.sys.now() });
     return "prestart-failed";
   }
   if (imageWhy) {
-    d.log.write(`no VM started: ${imageWhy}`);
-    writeState(d, { failing: `${imageWhy}, so the loop starts no VM` });
+    d.log.write(jobs.noVmStarted(imageWhy));
+    writeState(d, { failing: jobs.failingNoVm(imageWhy) });
     return "failed";
   }
   const pubs = (await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses;
   if (!pubs.length) {
-    d.log.write("no VM started: could not read the box's public address");
+    d.log.write(jobs.noVmNoPublicAddress);
     writeState(d, { slot: "no public address", slotAt: d.sys.now() });
     return "prestart-failed";
   }
@@ -896,7 +897,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     mainHead = (await d.gh.head(t, await d.gh.mainCommit(t))).sha;
   } catch (e) {
     // Until a repo has the releaseRepo name, GitHub refuses the token. The job goes on.
-    d.log.write(step === "token" && repoMissing(e, "token") ? `the release repo ${d.cfg.org}/${releaseRepoOf(d.cfg)} isn't there yet, so the head of taskbox main isn't read` : `could not read the head of taskbox main: ${(e as Error).message}`);
+    d.log.write(step === "token" && repoMissing(e, "token") ? jobs.releaseRepoMissing(d.cfg.org, releaseRepoOf(d.cfg)) : jobs.headUnread((e as Error).message));
   }
   const vm = vmName(d.sys);
   const own = d.box?.held.get(d.slot);
@@ -942,7 +943,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
   try {
     const hold = await beforeStart(hooks, d, hookJob);
     if (hold) {
-      d.log.write(`slot ${d.slot}: no VM started: ${hold}`);
+      d.log.write(jobs.noVmStartedSlot(d.slot, hold));
       outcome = "held-back";
       return outcome;
     }
@@ -954,7 +955,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     if (toolsOn(d.cfg, kind)) from = await cloneSource(d, kind);
     let clone = await t.clone(from.source, vm);
     if (clone.code !== 0 && from.base) {
-      d.log.write(`could not clone ${from.source}, so the VM clones the image`);
+      d.log.write(jobs.cloneFallback(from.source));
       from = { source: d.cfg.image };
       clone = await t.clone(d.cfg.image, vm);
     }
@@ -962,10 +963,10 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     writeState(d, { beat: beatFor("starting a VM", d.sys.now()) });
     if (clone.code !== 0) {
       if (d.box && (d.imageCheck ?? (() => engineOf(d).imageProblem(d.cfg.image)))() === IMAGE_GONE) d.box.missing.add(kind);
-      throw new Error("tart clone failed");
+      throw new Error(jobs.bakeCloneFailed);
     }
     const sized = await t.size(vm, d.cfg.vmCpus, d.cfg.vmMemoryMB);
-    if (sized.code !== 0) throw new Error("tart set failed on the VM's size");
+    if (sized.code !== 0) throw new Error(jobs.tartSetSizeFailed);
     const logins = await loginSessions(d.sys).catch(() => undefined);
     beside = logins?.known ? logins.users.filter((u) => u !== d.cfg.accounts.service) : undefined;
     const sharingAtStart = await screenSharingSeen(d.sys).catch(() => null);
@@ -992,18 +993,18 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     try {
       recordStart(d.paths, { at: vmStartedAt, vm, sharing: sharingAtStart, ...(guardAtStart.rulesWentMissing ? { lost: true as const } : {}) });
     } catch (e) {
-      d.log.write(`could not record the VM's start for the guard: ${(e as Error).message}`);
+      d.log.write(jobs.startNotRecorded((e as Error).message));
     }
     if (guardAtStart.rulesWentMissing) {
       d.log.write(
         guardAtStart.shared
-          ? "the guard's pf rules went missing while this VM started and another VM started or stopped; the box can't tell which, so it counts as this start; the guard put them back"
-          : "the guard's pf rules went missing while this VM started; the guard put them back",
+          ? jobs.pfMissingShared
+          : jobs.pfMissing,
       );
       // Until a box-check job shows VM starts leave the rules alone, fail closed: no VM while Screen Sharing is on.
       if (!d.cfg.vmnetPfProven) {
         if (await screenSharingOn(d.sys)) {
-          d.log.write("VM deleted: the guard's rules went missing at its start while Screen Sharing is on");
+          d.log.write(jobs.vmDeletedGuardClosed);
           outcome = "guard-closed";
           return outcome;
         }
@@ -1018,30 +1019,30 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     // A setup step the guest refused is this VM's failure, never a sign the box could reach it.
     if (sealed.startsWith(SETUP_REFUSED)) {
       outcome = "failed";
-      d.log.write(`the VM was deleted before its runner started: ${sealed}`);
+      d.log.write(jobs.vmDeletedBeforeRunner(sealed));
       return outcome;
     }
     if (sealed !== "blocked") {
       outcome = "failed";
-      d.log.write(`FAIL: the box could reach the VM (${sealed}), so it was deleted before its runner started`);
-      writeState(d, { failing: `The box could reach the VM (${sealed}), so the loop starts no VM` });
+      d.log.write(jobs.failBoxReachedVm(sealed));
+      writeState(d, { failing: jobs.failingBoxReachedVm(sealed) });
       return outcome;
     }
     const engineWhy = await t.runtimeProblem();
     if (engineWhy?.halt) {
       outcome = "softnet-root";
-      d.log.write(`FAIL: ${engineWhy.why.toLowerCase()}`);
-      writeState(d, { failing: `${engineWhy.why}, so the loop stopped and starts no VM` });
+      d.log.write(jobs.failLog(engineWhy.why.toLowerCase()));
+      writeState(d, { failing: jobs.failingLoopStopped(engineWhy.why) });
       return outcome;
     }
     if (engineWhy) {
       outcome = "failed";
-      d.log.write(`the VM was deleted before its runner started: ${engineWhy.why}`);
+      d.log.write(jobs.vmDeletedBeforeRunner(engineWhy.why));
       return outcome;
     }
     // Only once the guest is sealed, so the wait never runs with the image's SSH and password in place.
     if (guest.ready && !(await guestReady(d, vm, "starting a VM", vmProc.exited, guest.ready))) {
-      d.log.write(`the ${KIND_WORD[kind]} guest never got ready (${guest.ready[0]})`);
+      d.log.write(jobs.guestNeverReady(KIND_WORD[kind], guest.ready[0]));
       outcome = "no-guest";
       return outcome;
     }
@@ -1063,8 +1064,8 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     await t.exec(vm, ["/bin/sh", "-c", `cat > ${STATUS_FILE}`], JSON.stringify(status));
     const tarball = new Uint8Array(readFileSync(d.paths.runnerTarball));
     const copy = await t.exec(vm, ["/bin/sh", "-c", `mkdir -p ${RUNNER_DIR} && tar -xzf - -C ${RUNNER_DIR}`], tarball);
-    if (copy.code !== 0) throw new Error("copying the runner into the VM failed");
-    if (from.base && (await t.exec(vm, ["/bin/sh", "-s"], runnerEnvScript(RUNNER_DIR)).catch(() => ({ code: -1 }))).code !== 0) d.log.write(`the runner wasn't told about the tools in ${from.source}; its job runs without TASKBOX_TOOLS`);
+    if (copy.code !== 0) throw new Error(jobs.copyRunnerFailed);
+    if (from.base && (await t.exec(vm, ["/bin/sh", "-s"], runnerEnvScript(RUNNER_DIR)).catch(() => ({ code: -1 }))).code !== 0) d.log.write(jobs.runnerNoTools(from.source));
 
     if (d.box?.halt !== undefined) {
       outcome = "halted";
@@ -1072,7 +1073,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     }
     const beforeRunner = await whyWait(d, true);
     if (beforeRunner) {
-      d.log.write(`VM deleted before its runner started: ${beforeRunner.text}`);
+      d.log.write(jobs.vmDeletedBeforeRunnerStarted(beforeRunner.text));
       outcome = "held-back";
       return outcome;
     }
@@ -1100,7 +1101,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
         jobStarted(hooks, d, { ...hookJob, at: started, name: jobName, ...(guestUp ? { guest: guestUp } : {}) });
         const me = d.box?.held.get(d.slot);
         if (me) me.job = true;
-        writeState(d, { why: undefined, slot: "running a job", job: clean(m[1]!).slice(0, 120), slotAt: started, vmSize: `${sizeWord(kind, turn.size)}, ${d.cfg.vmCpus} CPUs, ${d.cfg.vmMemoryMB / 1024} GB`, beside });
+        writeState(d, { why: undefined, slot: "running a job", job: clean(m[1]!).slice(0, 120), slotAt: started, vmSize: jobs.vmSizeLine(sizeWord(kind, turn.size), d.cfg.vmCpus, d.cfg.vmMemoryMB / 1024), beside });
       }
     });
     writeState(d, { slot: "waiting for a job", slotAt: d.sys.now() });
@@ -1127,8 +1128,8 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
         if (by) {
           forced = true;
           const id = jobOfVm(vm);
-          const r = id ? await stopJob({ paths: d.paths, engine: t, now: () => d.sys.now() }, { id, vm }, by) : await t.stop(vm, 10).then((x) => ({ stopped: x.code === 0, why: clean(x.stderr).slice(0, 160) || `tart stop answered ${x.code}` }), (e: Error) => ({ stopped: false, why: clean(e.message).slice(0, 160) }));
-          d.log.write(r.stopped ? `${by} stopped the job's VM${id ? "" : ` ${vm}, which has no job id`}` : `${by} couldn't stop the job's VM: ${r.why}`);
+          const r = id ? await stopJob({ paths: d.paths, engine: t, now: () => d.sys.now() }, { id, vm }, by) : await t.stop(vm, 10).then((x) => ({ stopped: x.code === 0, why: clean(x.stderr).slice(0, 160) || jobs.tartStopAnswered(x.code) }), (e: Error) => ({ stopped: false, why: clean(e.message).slice(0, 160) }));
+          d.log.write(r.stopped ? jobs.stoppedJobVm(by, id ? "" : jobs.noJobId(vm)) : jobs.couldntStopJobVm(by, r.why));
         }
       }
       if (started === undefined && d.sys.now() - beatAt >= 60_000) {
@@ -1185,7 +1186,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
           .then((tk) => d.gh.deleteRunner(tk, jit.runnerId))
           .then(
             () => true,
-            (e: Error) => (d.log.write(`the VM kept waiting: GitHub didn't delete its runner (${e.message})`), false),
+            (e: Error) => (d.log.write(jobs.vmKeptWaiting(e.message)), false),
           );
         if (freed && started === undefined) {
           outcome = "gave-way";
@@ -1208,7 +1209,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
       const mem = await (d.memory ?? (() => readMemory(d.sys)))();
       if (mem.pressure !== undefined && (highest === undefined || mem.pressure > highest)) highest = mem.pressure;
       if (mem.pressure === 4) {
-        d.log.write("memory pressure is very high, so the box ended the VM");
+        d.log.write(jobs.pressureEndedVm);
         outcome = "pressure";
         runner.kill();
         break;
@@ -1225,20 +1226,20 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
             .then((tk) => d.gh.deleteRunner(tk, jit.runnerId))
             .then(
               () => true,
-              (e: Error) => (d.log.write(`the VM kept waiting through the ${w?.key === "workspace" ? "hold for a workspace" : "pause"}: GitHub didn't delete its runner (${e.message})`), false),
+              (e: Error) => (d.log.write(jobs.vmKeptWaitingThrough(w?.key === "workspace" ? jobs.holdForWorkspace : jobs.wordPause, e.message)), false),
             );
           if (!freed) drainRefusals++;
           keepForDrain = !freed && drainRefusals < DRAIN_REFUSALS;
         }
         if (w && started === undefined && !keepForDrain) {
-          d.log.write(`VM deleted while it waited for a job: ${w.text}`);
+          d.log.write(jobs.vmDeletedWaiting(w.text));
           outcome = "held-back";
           runner.kill();
           break;
         }
-        const sharing = d.sharing ? await d.sharing() : await sharingOff(d.checks).catch((e: Error) => ({ status: "FAIL", detail: `errored: ${e.message}` }));
+        const sharing = d.sharing ? await d.sharing() : await sharingOff(d.checks).catch((e: Error) => ({ status: "FAIL", detail: jobs.preStartCheckErroredWhy(e.message) }));
         if (sharing.status === "FAIL" && started === undefined) {
-          d.log.write("VM deleted while it waited for a job: the sharing check failed");
+          d.log.write(jobs.vmDeletedSharing);
           writeState(d, { lastCheck: "FAIL", failed: ["Sharing services off"], slot: "checks failed", slotAt: d.sys.now() });
           outcome = "prestart-failed";
           runner.kill();
@@ -1249,7 +1250,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
     // No job and no result: GitHub refused the runner, or its pin is too old.
     if (started === undefined && result === undefined && outcome === "done") {
       outcome = "failed";
-      d.log.write("the runner exited before it took a job");
+      d.log.write(jobs.runnerExitedEarly);
     }
     if (started !== undefined) {
       mark("jobDone");
@@ -1259,7 +1260,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
   } catch (e) {
     outcome = "failed";
     if (!cloned) throw e;
-    d.log.write(`error: ${(e as Error).message}`);
+    d.log.write(jobs.errorLog((e as Error).message));
     return outcome;
   } finally {
     startDone?.(d.sys.now());
@@ -1279,7 +1280,7 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
       deleted = await t.delete(vm);
       if (deleted.code === 0) mark("deleted");
     } catch (e) {
-      d.log.write(`cleaning up ${vm} failed: ${(e as Error).message}`);
+      d.log.write(jobs.cleaningUpFailed(vm, (e as Error).message));
     } finally {
       stopDone?.(d.sys.now());
     }
@@ -1318,16 +1319,16 @@ async function startAndRun(d0: LoopDeps, installedCommit: () => string, startCom
       try {
         appendJob(d.paths, withHookFields(line, extra));
       } catch (e) {
-        d.log.write(`could not record the job for taskbox job list: ${(e as Error).message}`);
+        d.log.write(jobs.jobNotRecorded((e as Error).message));
       }
     }
     if (outcome !== "done") {
       await d.gh
         .token("runners")
         .then((t) => d.gh.deleteRunner(t, jit.runnerId))
-        .catch((e) => d.log.write(`could not delete runner ${jit.runnerId}: ${(e as Error).message}`));
+        .catch((e) => d.log.write(jobs.runnerNotDeleted(jit.runnerId, (e as Error).message)));
     }
-    d.log.write(`job ${vm} ${outcome}`);
+    d.log.write(jobs.jobOutcomeLog(vm, outcome));
     writeState(d, { slot: "idle", slotAt: d.sys.now(), vmKind: undefined, size: undefined, job: undefined, runner: undefined, registeredAt: undefined, labels: undefined });
   }
 }
@@ -1383,24 +1384,24 @@ export async function runLoop(d: LoopDeps): Promise<number> {
   const updated = () => commitNow() !== startCommit || (d.relabel?.() ?? false);
   const proven = () => proofHolds(readProof(d.paths.projectState), forKind(d.cfg, "linux").image, installedCommit(d.paths.installed));
   const kept = readProof(d.paths.projectState);
-  writeLoopState(d.paths, { linuxProof: kept ? `${proven() ? "passed" : kept.ok ? "passed for an older image or install, so it runs again" : "FAIL"}: ${kept.detail}` : undefined });
-  if (kindsOf(d.cfg).length > servedKinds(d).length) d.log.write("Linux jobs wait for the Linux runner: type taskbox update once more as your admin user");
+  writeLoopState(d.paths, { linuxProof: kept ? jobs.linuxProofKept(proven() ? jobs.proofPassed1 : kept.ok ? jobs.proofPassedOlder : jobs.proofFail, kept.detail) : undefined });
+  if (kindsOf(d.cfg).length > servedKinds(d).length) d.log.write(jobs.linuxWaitRunner);
   let how = "";
   const ev = {
     now: () => d.sys.now(),
     mode: (m: string) => {
       if (m === how) return;
       how = m;
-      d.log.write(m === "source" ? "choosing by the job source's waiting jobs" : m.startsWith("follow: ") ? `following the jobs the VMs take: ${m.slice(8)}` : `taking turns: ${m.replace(/^turns: /, "")}`);
+      d.log.write(m === "source" ? jobs.modeSource : m.startsWith(jobs.kindsFollow("")) ? jobs.modeFollow(m.slice(jobs.kindsFollow("").length)) : jobs.modeTurns(m.slice(m.startsWith(jobs.kindsTurns("")) ? jobs.kindsTurns("").length : 0)));
       writeLoopState(d.paths, { kindChoice: m });
     },
     why: (slot: number, why: string) => writeState({ ...d, slot }, { why: clean(why).slice(0, 200) }),
     paused: (k: Kind, until: number, why: string) => {
-      d.log.write(`FAIL: ${why}, so the box starts none until ${new Date(until).toISOString()}`);
-      writeLoopState(d.paths, { kindPaused: `${why}, so the box starts no ${KIND_WORD[k]} VM for an hour` });
+      d.log.write(jobs.kindPausedLog(why, new Date(until).toISOString()));
+      writeLoopState(d.paths, { kindPaused: jobs.kindPaused(why, KIND_WORD[k]) });
     },
     resumed: (k: Kind) => {
-      d.log.write(`${KIND_WORD[k]} VMs run jobs again`);
+      d.log.write(jobs.kindResumed(KIND_WORD[k]));
       writeLoopState(d.paths, { kindPaused: undefined });
     },
   };
@@ -1514,7 +1515,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
           writeLoopState(d.paths, { controlEmpty: g.gen });
         }
         if (g.stopped) {
-          d.log.write("stopped: every job finished, so the loop stops until taskbox start");
+          d.log.write(jobs.stoppedEveryJobFinished);
           markEnding(d);
           c.box.halt = 0;
           return 0;
@@ -1525,7 +1526,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
       if (waiting?.key !== w.key) {
         if (waiting) waits.push({ why: waiting.key, minutes: Math.round((d.sys.now() - waiting.since) / 60_000) });
         waiting = { key: w.key, since: d.sys.now() };
-        if (d.slot === 1 || w.key === "memory" || w.key === "workspace") d.log.write(`${multi ? `slot ${d.slot}: ` : ""}no new VM: ${w.text}`);
+        if (d.slot === 1 || w.key === "memory" || w.key === "workspace") d.log.write(jobs.noNewVm(multi ? jobs.slotPrefix(d.slot) : "", w.text));
       }
       writeState(d, { slot: "waiting", waitingFor: w.text, slotAt: waiting.since });
       await d.sys.sleep(HOLD_CHECK_MS);
@@ -1533,7 +1534,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
     }
     if (waiting) {
       waits.push({ why: waiting.key, minutes: Math.round((d.sys.now() - waiting.since) / 60_000) });
-      if (d.slot === 1 || waiting.key === "memory" || waiting.key === "workspace") d.log.write(`${multi ? `slot ${d.slot}: ` : ""}starting VMs again`);
+      if (d.slot === 1 || waiting.key === "memory" || waiting.key === "workspace") d.log.write(jobs.startingAgain(multi ? jobs.slotPrefix(d.slot) : ""));
       writeState(d, { slot: "idle", waitingFor: undefined, slotAt: d.sys.now() });
       waiting = undefined;
     }
@@ -1544,7 +1545,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
       c.refetch.add(k);
     }
     const askedPull = (k: Kind) => readAsk(loopAsks(d), `image-${k}`) !== undefined;
-    for (const k of kindsOf(d.cfg)) if (c.held.has(k) && askedPull(k)) takeAsk(loopAsks(d), `image-${k}`, () => d.sys.now())?.done({ text: "it was held already" });
+    for (const k of kindsOf(d.cfg)) if (c.held.has(k) && askedPull(k)) takeAsk(loopAsks(d), `image-${k}`, () => d.sys.now())?.done({ text: jobs.pullHeldAlready });
     const due = kindsOf(d.cfg).filter((k) => !c.held.has(k) && ((c.nextPull.get(k) ?? 0) <= d.sys.now() || askedPull(k)));
     let stoppedToWait = false;
     if (due.length && !c.pulling) {
@@ -1555,25 +1556,25 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
         for (const k of due.sort((a, b) => onDisk(a) - onDisk(b))) {
           c.box.downloadGB = forKind(d.cfg, k).imageGB ?? 0;
           const asked: AskSteps | undefined = takeAsk(loopAsks(d), `image-${k}`, () => d.sys.now());
-          asked?.phase("downloading", "starting");
+          asked?.phase("downloading", jobs.pullStarting);
           let cancelled = false;
           let said = "";
           const onPull = () => {
             if (!asked) return false;
-            if (asked.cancelled()) return (cancelled = true), "the pull was cancelled";
+            if (asked.cancelled()) return (cancelled = true), jobs.pullWasCancelled;
             const line = pullLine(readPull(kindDeps(d, k).paths.pull), d.sys.now()).slice(0, 120);
             if (line !== said) asked.progress((said = line));
             return false;
           };
-          const got = await ensureImage(kindDeps({ ...d, checks: { ...d.checks, vmsRunning: c.box.othersUp(d.slot).length } }, k), () => c.updated() || c.box.halt !== undefined || (gateOf(d).wait && "the box isn't active (taskbox pause, drain or stop); it starts again after") || (slotHeld(d) && "a workspace holds the box; it starts again after") || onPull())
+          const got = await ensureImage(kindDeps({ ...d, checks: { ...d.checks, vmsRunning: c.box.othersUp(d.slot).length } }, k), () => c.updated() || c.box.halt !== undefined || (gateOf(d).wait && jobs.pullStopNotActive) || (slotHeld(d) && jobs.pullStopWorkspace) || onPull())
             .finally(() => (c.box.downloadGB = 0))
             .catch((e: Error) => {
-              const why = `the ${KIND_WORD[k]} image: ${e.message}`;
+              const why = jobs.imageFailed(KIND_WORD[k], e.message);
               d.log.write(why);
               c.pullWhy.set(k, why);
               return "failed" as const;
             });
-          if (got === "failed") asked?.fail(c.pullWhy.get(k) ?? "the download failed");
+          if (got === "failed") asked?.fail(c.pullWhy.get(k) ?? jobs.pullDownloadFailed);
           if (got === "stopped" && cancelled) {
             c.nextPull.set(k, d.sys.now() + 10 * 60_000);
             continue;
@@ -1588,8 +1589,8 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
             c.refetch.delete(k);
             const kd = kindDeps(d, k);
             if ((kd.imageCheck ?? (() => engineOf(kd).imageProblem(kd.cfg.image)))() === IMAGE_GONE) {
-              d.log.write(`the ${KIND_WORD[k]} image is listed, but its files are missing`);
-              writeState(d, { imageBroken: `the ${KIND_WORD[k]} image is listed, but its files are missing, so the loop starts none of its VMs` });
+              d.log.write(jobs.imageListedMissing(KIND_WORD[k]));
+              writeState(d, { imageBroken: jobs.imageBroken(KIND_WORD[k]) });
               c.nextPull.set(k, d.sys.now() + 3600_000);
               continue;
             }
@@ -1608,7 +1609,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
     }
     if (stoppedToWait) continue;
     if (toolsOn(d.cfg) && (await toolsStep(d, c))) continue;
-    if (!c.proving && c.held.has("macos")) await autoTrial(d, c.box).catch((e: Error) => d.log.write(`the release trial check failed: ${String(e?.message ?? e).slice(0, 120)}`));
+    if (!c.proving && c.held.has("macos")) await autoTrial(d, c.box).catch((e: Error) => d.log.write(jobs.trialCheckFailed(String(e?.message ?? e).slice(0, 120))));
     if (!c.proving && readAsk(loopAsks(d), "release") !== undefined && !gateOf(d).wait && heldNow({ ...d, box: c.box }) === 0 && c.held.has("macos")) {
       c.proving = true;
       const mac = forKind(d.cfg, "macos");
@@ -1627,27 +1628,27 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
       const why = asked ? "asked" : "scheduled";
       const began = d.sys.now();
       const ms = () => d.sys.now() - began;
-      asked?.phase("proving", "starting a Linux VM under a job's network rules");
+      asked?.phase("proving", jobs.proofStartingVm);
       const small = smallestSize(d.cfg, "linux");
       c.box.held.set(d.slot, { slot: d.slot, kind: "linux", labels: [], job: true, up: true, size: small.name, memoryMB: small.vmMemoryMB, cpus: small.vmCpus });
       try {
         const dl = kindDeps(d, "linux", small.name);
         const ctx = { ...dl.checks, vmsRunning: c.box.others(d.slot).length };
-        const pre = await (dl.prestart ? dl.prestart(ctx) : runChecks(rows("prestart", ctx), ctx)).catch(() => [{ name: "Pre-start check", status: "FAIL" as const, detail: "errored" }]);
+        const pre = await (dl.prestart ? dl.prestart(ctx) : runChecks(rows("prestart", ctx), ctx)).catch(() => [{ name: jobs.preStartCheckName, status: "FAIL" as const, detail: jobs.preStartCheckErrored }]);
         if (!allOk(pre)) {
-          d.log.write(`no Linux proof: a check failed (${pre.filter((x) => x.status === "FAIL").map((x) => x.name).join(", ")})`);
-          asked?.fail(`a check failed before the VM started: ${pre.filter((x) => x.status === "FAIL").map((x) => x.name).join(", ")}`);
+          d.log.write(jobs.noProofCheckFailed(pre.filter((x) => x.status === "FAIL").map((x) => x.name).join(", ")));
+          asked?.fail(jobs.proofCheckFailedBeforeVm(pre.filter((x) => x.status === "FAIL").map((x) => x.name).join(", ")));
           c.nextProof = d.sys.now() + 10 * 60_000;
           await d.sys.sleep(60_000);
           continue;
         }
-        d.log.write("proving a Linux VM under Softnet reaches nothing on the box or the LAN");
+        d.log.write(jobs.proofProvingLog);
         writeState(d, { slot: "proving Linux", slotAt: d.sys.now(), vmKind: "linux" });
-        const r: ProofRun = await (d.proveLinux ?? (() => proveLinux(d)))().catch((e: Error) => ({ ok: false, detail: `the proof errored: ${e.message}`, infra: true }));
+        const r: ProofRun = await (d.proveLinux ?? (() => proveLinux(d)))().catch((e: Error) => ({ ok: false, detail: jobs.proofErrored(e.message), infra: true }));
         if (r.notRun) {
-          d.log.write(`no Linux proof yet: ${r.detail}`);
-          selftestEvent(d, "not-run", `The selftest didn't run: ${r.detail}.`, { why, ms: ms() }, asked?.op.id);
-          asked?.fail(`it didn't run: ${r.detail}`);
+          d.log.write(jobs.noProofYet(r.detail));
+          selftestEvent(d, "not-run", jobs.selftestDidntRunEvent(r.detail), { why, ms: ms() }, asked?.op.id);
+          asked?.fail(jobs.proofItDidntRun(r.detail));
           writeState(d, { slot: "idle", slotAt: d.sys.now(), vmKind: undefined });
           c.nextProof = d.sys.now() + 10 * 60_000;
           continue;
@@ -1657,9 +1658,9 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
           c.proofInfra++;
           const wait = c.proofInfra > PROOF_INFRA_FAST ? 3600_000 : awayOf(d.cfg).proofRetryMinutes * 60_000;
           c.nextProof = d.sys.now() + wait;
-          d.log.write(`the Linux proof couldn't run: ${r.detail}`);
-          selftestEvent(d, "not-run", `The selftest couldn't run: ${r.detail}.`, { why, ms: ms() }, asked?.op.id);
-          asked?.fail(`it couldn't run: ${r.detail}`);
+          d.log.write(jobs.proofCouldntRunLog(r.detail));
+          selftestEvent(d, "not-run", jobs.selftestCouldntRunEvent(r.detail), { why, ms: ms() }, asked?.op.id);
+          asked?.fail(jobs.proofItCouldntRun(r.detail));
           const held = proofHolds(readProof(d.paths.projectState), forKind(d.cfg, "linux").image, installedCommit(d.paths.installed));
           writeState(d, { ...infraProofLine(held, r.detail, c.nextProof), slot: "idle", slotAt: d.sys.now(), vmKind: undefined });
           continue;
@@ -1667,17 +1668,17 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
         c.proofInfra = 0;
         const image = forKind(d.cfg, "linux").image;
         writeProof(d.paths.projectState, { v: 1, at: d.sys.now(), ok: r.ok, image, commit: installedCommit(d.paths.installed), detail: r.detail, ...(r.peers !== undefined ? { peers: r.peers } : {}) });
-        d.log.write(`${r.ok ? "Linux proof passed" : "FAIL: Linux proof"}: ${r.detail}`);
-        selftestEvent(d, r.ok ? "passed" : "failed", `The selftest ${r.ok ? "passed" : "failed"}: ${r.detail}.`, { why, ms: ms() }, asked?.op.id);
+        d.log.write(jobs.proofResultLog(r.ok ? jobs.proofLogPassed : jobs.proofLogFail, r.detail));
+        selftestEvent(d, r.ok ? "passed" : "failed", jobs.selftestResultEvent(r.ok ? jobs.trialWordPassed : jobs.trialWordFailed, r.detail), { why, ms: ms() }, asked?.op.id);
         if (asked) {
           if (r.ok) asked.done({ detail: r.detail.slice(0, 200) });
           else asked.fail(r.detail, { detail: r.detail.slice(0, 200) });
         }
-        writeState(d, { linuxProof: `${r.ok ? "passed" : "FAIL"}: ${r.detail}`, slot: "idle", slotAt: d.sys.now(), vmKind: undefined });
+        writeState(d, { linuxProof: jobs.linuxProofKept(r.ok ? jobs.proofPassed1 : jobs.proofFail, r.detail), slot: "idle", slotAt: d.sys.now(), vmKind: undefined });
         if (!r.ok) c.nextProof = d.sys.now() + PROOF_RETRY_MS;
         else if (c.box.count > 1 && !r.peers) {
           c.nextProof = d.sys.now() + PEER_WAIT_MS;
-          if (++c.peerTries >= PEER_TRIES) d.log.write(`the Linux proof tried no other job VM ${PEER_TRIES} times, so it stops trying until the loop restarts`);
+          if (++c.peerTries >= PEER_TRIES) d.log.write(jobs.proofNoPeers(PEER_TRIES));
         }
         continue;
       } finally {
@@ -1708,7 +1709,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
       };
     if (!turn) {
       if (multi && c.served().length) writeState(d, { slot: "idle", waitingFor: undefined, slotAt: d.sys.now(), vmKind: undefined });
-      else writeState(d, { slot: "waiting", waitingFor: (!c.served().length && [...c.pullWhy.values()].join("; ")) || "no kind of VM can start now", slotAt: d.sys.now() });
+      else writeState(d, { slot: "waiting", waitingFor: (!c.served().length && [...c.pullWhy.values()].join("; ")) || jobs.noKindCanStart, slotAt: d.sys.now() });
       await d.sys.sleep(multi ? QUEUE_POLL_MS : 60_000);
       continue;
     }
@@ -1718,7 +1719,7 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
     try {
       outcome = await oneJob(d, c.commitNow, c.startCommit, waits.slice(-10), turn);
     } catch (e) {
-      d.log.write(`error: ${(e as Error).message}`);
+      d.log.write(jobs.errorLog((e as Error).message));
       outcome = "prestart-failed";
     } finally {
       c.box.release(d.slot, d.sys.now());

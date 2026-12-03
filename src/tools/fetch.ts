@@ -6,6 +6,7 @@ import { isIP } from "node:net";
 import { join } from "node:path";
 import { MAX_REDIRECTS, type ToolEntry, urlProblem } from "./settings.ts";
 import { blobPath, type Store } from "./store.ts";
+import { jobs } from "../copy/index.ts";
 
 export type Resolve = (host: string) => Promise<string[]>;
 
@@ -80,27 +81,30 @@ export type Fetched = { ok: true; bytes: number } | { ok: false; why: string };
 // A name is checked by every address it resolves to, and the first is the one used.
 export async function hostAddress(host: string, resolve: Resolve): Promise<{ address: string; family: 4 | 6 } | { why: string }> {
   const h = host.replace(/^\[|\]$/g, "");
-  if (isIP(h)) return privateAddress(h) ? { why: `${h} is on the box's side of the internet` } : { address: h, family: isIP(h) as 4 | 6 };
+  if (isIP(h)) return privateAddress(h) ? { why: jobs.fetchPrivateHost(h) } : { address: h, family: isIP(h) as 4 | 6 };
   let addrs: string[];
   try {
     addrs = await resolve(h);
   } catch {
-    return { why: `${h.slice(0, 80)} couldn't be resolved` };
+    return { why: jobs.fetchNotResolved(h.slice(0, 80)) };
   }
-  if (!addrs.length) return { why: `${h.slice(0, 80)} resolves to no address` };
+  if (!addrs.length) return { why: jobs.fetchNoAddress(h.slice(0, 80)) };
   const bad = addrs.find(privateAddress);
-  if (bad) return { why: `${h.slice(0, 80)} resolves to ${bad}, on the box's side of the internet` };
+  if (bad) return { why: jobs.fetchResolvesPrivate(h.slice(0, 80), bad) };
   return { address: addrs[0]!, family: isIP(addrs[0]!) as 4 | 6 };
 }
+
+// A refusal with its own words, which is the download's reason as it stands.
+class Rejected extends Error {}
 
 export async function fetchBlob(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: number, onProgress: (bytes: number) => void = () => {}, ceilingMs = FETCH_CEILING_MS): Promise<Fetched> {
   const ctl = new AbortController();
   let cut = "";
-  const stopCeiling = d.after(ceilingMs, () => ((cut = `it took longer than ${ceilingMs >= 60_000 ? `${Math.round(ceilingMs / 60_000)} minutes` : `${Math.round(ceilingMs / 1000)} s`}`), ctl.abort()));
+  const stopCeiling = d.after(ceilingMs, () => ((cut = jobs.fetchTookLonger(ceilingMs >= 60_000 ? jobs.fetchMinutes(Math.round(ceilingMs / 60_000)) : jobs.fetchSeconds(Math.round(ceilingMs / 1000)))), ctl.abort()));
   let stopStall = () => {};
   const stall = () => {
     stopStall();
-    stopStall = d.after(STALL_MS, () => ((cut = `nothing came for ${STALL_MS / 1000} s`), ctl.abort()));
+    stopStall = d.after(STALL_MS, () => ((cut = jobs.fetchStalled(STALL_MS / 1000)), ctl.abort()));
   };
   try {
     return await fetchWithin(d, s, e, maxBytes, onProgress, ctl.signal, stall, () => cut);
@@ -113,10 +117,10 @@ export async function fetchBlob(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: 
 async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: number, onProgress: (bytes: number) => void, signal: AbortSignal, stall: () => void, cut: () => string): Promise<Fetched> {
   let url = e.url;
   let res: Got | undefined;
-  const failed = (err: unknown): Fetched => ({ ok: false, why: cut() ? `the download was cut off: ${cut()}` : `the download failed: ${(err as Error).message.slice(0, 120)}` });
+  const failed = (err: unknown): Fetched => ({ ok: false, why: cut() ? jobs.fetchCutOff(cut()) : jobs.fetchFailed((err as Error).message.slice(0, 120)) });
   for (let hop = 0; ; hop++) {
     const why = urlProblem(url);
-    if (why) return { ok: false, why: hop ? `a redirect went to a URL that ${why}` : `the URL ${why}` };
+    if (why) return { ok: false, why: hop ? jobs.fetchRedirectUrl(why) : jobs.fetchUrl(why) };
     const at = await hostAddress(new URL(url).hostname, d.resolve);
     if ("why" in at) return { ok: false, why: at.why };
     stall();
@@ -128,12 +132,12 @@ async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: numbe
     if (res.status >= 300 && res.status < 400) {
       const loc = res.header("location");
       res.cancel();
-      if (!loc) return { ok: false, why: `a redirect (${res.status}) named no place` };
-      if (hop >= MAX_REDIRECTS) return { ok: false, why: `more than ${MAX_REDIRECTS} redirects` };
+      if (!loc) return { ok: false, why: jobs.fetchRedirectNoPlace(res.status) };
+      if (hop >= MAX_REDIRECTS) return { ok: false, why: jobs.fetchTooManyRedirects(MAX_REDIRECTS) };
       try {
         url = new URL(loc, url).toString();
       } catch {
-        return { ok: false, why: "a redirect named no URL" };
+        return { ok: false, why: jobs.fetchRedirectNoUrl };
       }
       continue;
     }
@@ -141,12 +145,12 @@ async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: numbe
   }
   if (res.status !== 200) {
     res.cancel();
-    return { ok: false, why: `the server answered ${res.status}` };
+    return { ok: false, why: jobs.fetchServerAnswered(res.status) };
   }
   const told = Number(res.header("content-length"));
   if (Number.isFinite(told) && told > maxBytes) {
     res.cancel();
-    return { ok: false, why: `it is ${told} bytes, more than the ${maxBytes} the cache has room for` };
+    return { ok: false, why: jobs.fetchTooBigTold(told, maxBytes) };
   }
   const part = join(s.staging, `${e.sha256}.${randomBytes(6).toString("hex")}`);
   const fd = openSync(part, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -162,7 +166,7 @@ async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: numbe
       if (signal.aborted) throw new Error("aborted");
       stall();
       bytes += chunk.byteLength;
-      if (bytes > maxBytes) throw new Error(`it is more than the ${maxBytes} bytes the cache has room for`);
+      if (bytes > maxBytes) throw new Rejected(jobs.fetchTooBig(maxBytes));
       h.update(chunk);
       for (let off = 0; off < chunk.byteLength; ) off += writeSync(fd, chunk, off);
       onProgress(bytes);
@@ -171,7 +175,7 @@ async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: numbe
     fsyncSync(fd);
     close();
     const got = h.digest("hex");
-    if (got !== e.sha256) throw new Error(`its SHA-256 is ${got.slice(0, 12)}... and the pin's is ${e.sha256.slice(0, 12)}...`);
+    if (got !== e.sha256) throw new Rejected(jobs.fetchShaMismatch(got.slice(0, 12), e.sha256.slice(0, 12)));
     chmodSync(part, 0o444);
     renameSync(part, blobPath(s, e.sha256));
     return { ok: true, bytes };
@@ -180,8 +184,8 @@ async function fetchWithin(d: FetchDeps, s: Store, e: ToolEntry, maxBytes: numbe
     rmSync(part, { force: true });
     res.cancel();
     const m = (err as Error).message;
-    if (/^it is |^its SHA-256/.test(m)) return { ok: false, why: m };
-    return { ok: false, why: cut() ? `the download was cut off: ${cut()}` : `the download stopped: ${m.slice(0, 120)}` };
+    if (err instanceof Rejected) return { ok: false, why: m };
+    return { ok: false, why: cut() ? jobs.fetchCutOff(cut()) : jobs.fetchStopped(m.slice(0, 120)) };
   }
 }
 

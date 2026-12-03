@@ -2,6 +2,7 @@
 import { type Budget, budgetOf, capOf, type Config, type Kind, kindCapOf as kindCap, KIND_WORD, kindsOf, type Size, sizeOf, sizesOf, vmsAtMostOf } from "./config.ts";
 import type { SizeShape, UsageRun } from "./usage.ts";
 import { jobUsage, jobUsageLines } from "./usage.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface SizeRow {
   kind: Kind;
@@ -24,7 +25,7 @@ export interface SizesView {
 
 const gb = (mb: number) => (mb / 1024).toFixed(1);
 const gib = (mb: number) => Math.round(mb / 1024);
-export const sizeName = (r: { kind: Kind; name: string }) => (r.name === "default" ? `${KIND_WORD[r.kind]} default` : `${KIND_WORD[r.kind]} ${r.name}`);
+export const sizeName = (r: { kind: Kind; name: string }) => (r.name === "default" ? jobs.sizeNameDefault(KIND_WORD[r.kind]) : jobs.sizeNamed(KIND_WORD[r.kind], r.name));
 const all = (cfg: Config): { kind: Kind; s: Size }[] => kindsOf(cfg).flatMap((k) => sizesOf(cfg, k).map((s) => ({ kind: k, s })));
 
 export function sizesView(cfg: Config, totalGB: number | undefined, logicalCpus: number | undefined, up: { kind: Kind; size: string }[] = []): SizesView {
@@ -74,38 +75,38 @@ export function mixes(rows: SizeRow[], budget: Budget, n: number, most = 8): { k
 }
 
 export function budgetLine(v: SizesView): string {
-  if (v.budget.memoryMB === undefined) return `The box can't read its memory, so no VM starts beside another. At most ${v.vmsAtMost} at once.`;
-  return `VMs get ${gb(v.budget.memoryMB)} GB${v.budget.cpus !== undefined ? ` and ${v.budget.cpus} CPUs` : ""}, at most ${v.vmsAtMost} at once.`;
+  if (v.budget.memoryMB === undefined) return jobs.budgetUnreadable(v.vmsAtMost);
+  return jobs.budgetLine(gb(v.budget.memoryMB), v.budget.cpus !== undefined ? jobs.budgetCpus(v.budget.cpus) : "", v.vmsAtMost);
 }
 
 export function sizesRow(v: SizesView): { status: "OK" | "SKIP" | "FAIL"; detail: string } {
   const byKind = (["linux", "macos"] as Kind[])
     .map((k) => v.sizes.filter((r) => r.kind === k))
     .filter((rs) => rs.length)
-    .map((rs) => `${KIND_WORD[rs[0]!.kind]} ${[...rs].sort((a, b) => a.memoryMB - b.memoryMB).map((r) => `${r.name} ${r.cpus}/${gib(r.memoryMB)} GB`).join(", ")}`)
+    .map((rs) => jobs.sizesRowKind(KIND_WORD[rs[0]!.kind], [...rs].sort((a, b) => a.memoryMB - b.memoryMB).map((r) => jobs.sizesRowSize(r.name, r.cpus, gib(r.memoryMB))).join(", ")))
     .join("; ");
-  if (v.budget.memoryMB === undefined) return { status: "SKIP", detail: `${byKind}. ${budgetLine(v)}` };
+  if (v.budget.memoryMB === undefined) return { status: "SKIP", detail: jobs.sizesRowDetail(byKind, budgetLine(v)) };
   const big = v.sizes.filter((r) => !r.fits);
-  if (big.length) return { status: "FAIL", detail: `${big.map((r) => `${sizeName(r)} needs ${gb(r.memoryMB)} GB and ${r.cpus} CPUs`).join("; ")}, more than the VMs get of this Mac's ${((v.totalGB ?? 0) * 1e9 / 1024 ** 3).toFixed(0)} GB, so its jobs wait for a size that can't fit. ${budgetLine(v)} Fix: a settings PR makes the size smaller, or lowers boxKeepsGB` };
-  return { status: "OK", detail: `${byKind}. ${budgetLine(v)}` };
+  if (big.length) return { status: "FAIL", detail: jobs.sizesRowTooBig(big.map((r) => jobs.sizesRowNeeds(sizeName(r), gb(r.memoryMB), r.cpus)).join("; "), ((v.totalGB ?? 0) * 1e9 / 1024 ** 3).toFixed(0), budgetLine(v)) };
+  return { status: "OK", detail: jobs.sizesRowDetail(byKind, budgetLine(v)) };
 }
 
 export function sizesScreen(v: SizesView, runs: UsageRun[], cfg: Config): string[] {
-  const out = ["Sizes:"];
+  const out: string[] = [jobs.sizesHeading];
   for (const r of v.sizes) {
-    const now = r.fitsNow === undefined ? "" : r.fitsNow ? " One more fits now." : " No more fits now.";
-    out.push(`  ${sizeName(r)}: ${r.cpus} CPUs, ${gib(r.memoryMB)} GB, at most ${r.cap} at once. Labels: ${r.labels.join(", ")}.${r.fits ? "" : " It can never fit."}${now}`);
+    const now = r.fitsNow === undefined ? "" : r.fitsNow ? jobs.sizesOneMoreFits : jobs.sizesNoMoreFits;
+    out.push(jobs.sizesScreenSize(sizeName(r), r.cpus, gib(r.memoryMB), r.cap, r.labels.join(", "), r.fits ? "" : jobs.sizesNeverFits, now));
   }
   out.push("", budgetLine(v));
-  if (v.up.length) out.push(`Up now: ${v.up.map((u) => sizeName({ kind: u.kind, name: u.size })).join(", ")}.`);
+  if (v.up.length) out.push(jobs.sizesUpNow(v.up.map((u) => sizeName({ kind: u.kind, name: u.size })).join(", ")));
   if (v.mixes.length) {
-    out.push("", "Mixes that fit, with no room for one more:");
-    for (const m of v.mixes) out.push(`  ${m.map((x) => `${x.n} ${sizeName({ kind: x.kind, name: x.size })}`).join(", ")}`);
+    out.push("", jobs.sizesMixesHeading);
+    for (const m of v.mixes) out.push(jobs.sizesMix(m.map((x) => jobs.sizesMixOne(x.n, sizeName({ kind: x.kind, name: x.size }))).join(", ")));
   }
   const shapes = shapesOf(cfg);
   const lines = jobUsageLines(jobUsage(runs, shapes), shapes);
-  out.push("", "Suggestions, from each job's last 20 runs with a record, from 10 runs:");
-  out.push(...(lines.length ? lines.map((l) => `  ${l}`) : ["  None yet."]));
+  out.push("", jobs.sizesSuggestionsHeading);
+  out.push(...(lines.length ? lines.map((l) => jobs.sizesSuggestion(l)) : [jobs.sizesSuggestionsNone]));
   return out;
 }
 
@@ -116,8 +117,8 @@ export function upFromLoop(slots: Record<string, { slot?: unknown; vmKind?: unkn
 }
 
 export function holdsLine(budget: Budget, held: { memoryMB?: number; cpus?: number }[]): string {
-  if (budget.memoryMB === undefined) return "The box can't read its memory, so no VM starts beside another.";
+  if (budget.memoryMB === undefined) return jobs.holdsUnreadable;
   const mem = held.reduce((n, h) => n + (h.memoryMB ?? 0), 0);
   const cpus = held.reduce((n, h) => n + (h.cpus ?? 0), 0);
-  return `VMs hold ${gb(mem)} of ${gb(budget.memoryMB)} GB${budget.cpus !== undefined ? ` and ${cpus} of ${budget.cpus} CPUs` : ""}.`;
+  return jobs.holdsLine(gb(mem), gb(budget.memoryMB), budget.cpus !== undefined ? jobs.holdsCpus(cpus, budget.cpus) : "");
 }
