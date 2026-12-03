@@ -351,6 +351,7 @@ export const update = {
   rollbackBackOnBut: (version: string, why: string) => `back on ${version}, but ${why}`,
   // Also shown for: the guard's housekeeping of its state
   keepingConfirmUnreadable: (why: string) => `the changes waiting for confirm can't be read: ${why}`,
+  keepingAgentRowNotWritten: (why: string) => `the agent row's answer wasn't written: ${why}`,
   // Also shown for: signing and verifying releases
   notAReleaseVersion: "not a release version",
   signersNoKey: "no release key is pinned yet",

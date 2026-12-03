@@ -252,6 +252,9 @@ export const status = {
   agentHomeFix: (agent: string) => `At the box, as your admin user, type taskbox update: it gives ${agent} taskbox's home.`,
   agentHomeProblem: (problem: string, agent: string) => `${problem}, so whoever logs in as ${agent} could change what runs there`,
   agentHomeProblemFix: "At the box, as your admin user, type taskbox update: it makes the home root's alone.",
+  agentRowBad: "the guard's answer for the agent account can't be read",
+  agentRowStale: (agent: string, minutes: number) => `the guard hasn't checked ${agent} in the last ${minutes} minutes, and the agent row is the guard's answer`,
+  agentRowStaleFix: (bugIfStays: string) => `Wait a minute and type taskbox check again: the guard checks it every 5 minutes. If the Guard row fails too, at the box, as your admin user, type taskbox update. ${bugIfStays}`,
   agentOk: (agent: string) => `${agent}, a hidden standard user with no password, taskbox's shell and a read-only home. Controllers pair with the name ${agent}`,
   // Check: the approver key, the workspace account and the workspaces fence
   approverNotNamed: "taskbox.json names no approver key, so workspaces are off",
@@ -332,6 +335,10 @@ export const status = {
   ssdNone: "no SSD health found",
   ssdHealth: (states: string) => `SSD health: ${states}`,
   checkErrored: (message: string) => `the check errored: ${message}`,
+  rowNoAnswer: (secs: number) => `didn't answer within ${secs} s`,
+  rowNotReached: (secs: number) => `not checked: the rows before it took the whole ${secs} s`,
+  rowNoAnswerFix: (bugIfStays: string) => `Type taskbox check again. ${bugIfStays}`,
+  checkingRow: (name: string) => `checking: ${name}`,
   // Check rows' names
   rowRestartPlan: "Restart plan",
   rowUps: "UPS",

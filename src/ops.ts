@@ -8,13 +8,13 @@ import { ANCHOR, PFCTL } from "./guard.ts";
 import { BOOTOUT_WAIT_S, dropReloadJob, keepInert, RELOAD_JOB, reloadPlistPath, setSetuid } from "./install.ts";
 export { RELOAD_JOB, reloadPlistPath };
 import { INSTALL_NAME, linkTarget, prune, relink, updateUnfinished, withUpdateLock } from "./layout.ts";
-import { allOk, type Check, type CheckContext, serviceUnlocksDisk, loginSessions, otherLogins, runChecks, screenSharingOn, treeProblem } from "./checks.ts";
+import { allOk, type Check, type CheckContext, serviceUnlocksDisk, loginSessions, otherLogins, ROW_MS, ROWS_MS, type RunOpts, runChecks, screenSharingOn, treeProblem } from "./checks.ts";
 import { GUARDWATCH_LABEL, guardStaleSince, watchPaths } from "./guardwatch.ts";
 import { moveLines } from "./migrate/status.ts";
 import { tidyRetired } from "./retired.ts";
 import { sourceWords } from "./sourcefail.ts";
 import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
-import { checkAnswer, logAnswer, statusAnswer } from "./answers.ts";
+import { checkAnswer, type CheckReader, logAnswer, statusAnswer } from "./answers.ts";
 import { cleanLeftovers, engineOf, isJobVm, type LoopDeps, removeOldImages } from "./loop.ts";
 import { kitFor } from "./vm.ts";
 import { rows } from "./rows/index.ts";
@@ -221,15 +221,26 @@ export async function statusJson(d: OpsDeps, me: string): Promise<number> {
   return 0;
 }
 
-export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false): Promise<number> {
-  const checks: Check[] = await runChecks(rows("check", c), c);
-  if (json) {
-    d.say(JSON.stringify(checkAnswer(checks, asService(d) || d.uid === 0)));
-    return checks.some((k) => k.status === "FAIL") ? 1 : 0;
-  }
-  for (const k of checks) {
+// Root and the service account read every detail. The box's own agent account, as accounts.json records it, is how
+// a paired controller reads the box: it gets each detail and fix, with secrets out (answers.ts secretsOut).
+export async function checkReader(c: Pick<CheckContext, "sys" | "cfg" | "paths" | "rootUid">, d: Pick<OpsDeps, "uid" | "serviceUid">): Promise<CheckReader> {
+  if (d.uid === 0 || d.uid === d.serviceUid) return "all";
+  const { agentUid } = await import("./workspace/pass.ts");
+  const agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.paths, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}) }).catch(() => undefined);
+  return agent !== undefined && agent === d.uid ? "agent" : "names";
+}
+
+// Each row prints as it ends, a row still running after SLOW_MS is named first, and every row has its limit (checks.ts ROW_MS).
+export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false, o: Pick<RunOpts, "rowMs" | "totalMs" | "slowMs"> = {}): Promise<number> {
+  const bounds = { rowMs: o.rowMs ?? ROW_MS, totalMs: o.totalMs ?? ROWS_MS, ...(o.slowMs !== undefined ? { slowMs: o.slowMs } : {}) };
+  const row = (k: Check) => {
     d.say(`${k.status.padEnd(4)} ${k.name}${k.detail ? `: ${k.detail}` : ""}`);
     if (k.fix && k.status === "FAIL") d.say(setup.checkFixLine(k.fix));
+  };
+  const checks: Check[] = await runChecks(rows("check", c), c, json ? bounds : { ...bounds, onSlow: (n) => d.say(statusText.checkingRow(n)), onRow: row });
+  if (json) {
+    d.say(JSON.stringify(checkAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));
+    return checks.some((k) => k.status === "FAIL") ? 1 : 0;
   }
   if (!asService(d)) d.say(setup.checkNeedsService(d.paths.service));
   d.say("");
@@ -246,10 +257,10 @@ export async function check(c: CheckContext, d: OpsDeps, versions: Versions, jso
   const choosing = choiceLine(readLoopState(d.paths.loopState), kindsOf(c.cfg).length);
   if (choosing) d.say(setup.checkChoosing(choosing, loopChoiceFix(readLoopState(d.paths.loopState).kindChoice)));
   for (const [name, pin] of Object.entries(versions)) if (!name.startsWith("$")) d.say(`${name.padEnd(11)} ${pin.version}`);
-  const pm = await d.sys.run("/usr/bin/pmset", ["-g"]);
+  const pm = await d.sys.run("/usr/bin/pmset", ["-g"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
   const sleep = /^\s*sleep\s+(\d+)/m.exec(pm.stdout)?.[1];
   d.say(setup.checkSleep(sleep === undefined ? setup.checkUnknown : sleep === "0" ? setup.checkSleepNever : setup.checkSleepAfter(sleep, UPDATE_FIX)));
-  const ssd = await d.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"]);
+  const ssd = await d.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
   d.say(setup.checkSsd(/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/i.exec(ssd.stdout)?.[1] ?? setup.checkUnknown));
   const failed = checks.filter((k) => k.status === "FAIL");
   const s = await stateNow(d);
