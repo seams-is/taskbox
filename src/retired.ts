@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { NET_USER } from "./access.ts";
 import { LABEL_PREFIX } from "./settings/core.ts";
 import type { Sys } from "./sys.ts";
+import { update } from "./copy/index.ts";
 
 export const NETWATCH_LABEL = `${LABEL_PREFIX}.netwatch`;
 const BRIDGE_JOB = /^(local\.[a-z0-9.-]+\.netwatch\.bridge[0-9]{1,4}(\.capture)?)\.plist$/;
@@ -45,7 +46,7 @@ export async function tidyRetired(d: TidyDeps): Promise<string[]> {
   if (existsSync(r.plist)) {
     await bootout(NETWATCH_LABEL);
     rmSync(r.plist, { force: true });
-    done.push("network capture's daemon");
+    done.push(update.retiredDaemon);
   }
   if (isDir(r.jobs)) {
     let names: string[] = [];
@@ -57,19 +58,19 @@ export async function tidyRetired(d: TidyDeps): Promise<string[]> {
       if (label) await bootout(label);
     }
     rmSync(r.jobs, { recursive: true, force: true });
-    done.push("network capture's bridge jobs");
+    done.push(update.retiredBridgeJobs);
   }
   if (existsSync(r.record)) {
     rmSync(r.record, { force: true });
-    done.push("network capture's record");
+    done.push(update.retiredRecord);
   }
   if (r.logins.some((f) => existsSync(f))) {
     for (const f of r.logins) rmSync(f, { force: true });
-    done.push("the record of Tailscale SSH logins");
+    done.push(update.retiredLogins);
   }
   for (const [dir, user, what] of [
-    [r.rings, NET_USER, "network capture's rings"],
-    [r.details, d.paths.service, "jobs' network records"],
+    [r.rings, NET_USER, update.retiredRings],
+    [r.details, d.paths.service, update.retiredDetails],
   ] as const) {
     if (!isDir(dir)) continue;
     await d.sys.run(SUDO, ["-n", "-u", user, "--", "/usr/bin/find", dir, "-mindepth", "1", "-delete"], { timeoutMs: 60_000 }).catch(() => undefined);
@@ -101,7 +102,7 @@ async function dropNetAccount(d: TidyDeps): Promise<string[]> {
       if (!(await a.stillMade(d.sys, NET_USER, m))) return [];
       await d.sys.run("/usr/bin/dscl", [".", "-delete", `/Users/${NET_USER}`], { timeoutMs: 10_000 }).catch(() => undefined);
       if ((await a.lookup(d.sys, NET_USER)) !== "gone") return [];
-      done.push(`the account ${NET_USER}`);
+      done.push(update.retiredAccount(NET_USER));
     }
     delete rec.made[NET_USER];
     changed = true;
@@ -109,7 +110,7 @@ async function dropNetAccount(d: TidyDeps): Promise<string[]> {
   if (g && !(await a.removeGroup(d.sys, { made: {}, groups: { [NET_USER]: g } }, NET_USER))) {
     delete rec.groups![NET_USER];
     changed = true;
-    done.push(`the group ${NET_USER}`);
+    done.push(update.retiredGroup(NET_USER));
   }
   const chown = d.chown ?? ((p: string, u: number, gid: number) => void (process.getuid?.() === 0 && chownSync(p, u, gid)));
   if (changed) a.writeRecord({ chown, ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) }, d.paths.accountsRecord, rec);

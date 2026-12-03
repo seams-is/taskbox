@@ -4,6 +4,7 @@ import type { Report } from "../core/child.ts";
 import type { Json } from "../core/statement.ts";
 import { addNote, finished, type Journal, nextStep, type Step } from "./journal.ts";
 import { hhmm } from "../clock.ts";
+import { update } from "../copy/index.ts";
 
 export const MIGRATE_PHASES = ["taking-over", "reading", "waiting-v2", "migrating", "proving", "proved"];
 const PHASE: Record<Step, string> = { loop: "taking-over", read: "reading", keys: "reading", "v2-jobs": "waiting-v2", "v3-loop": "migrating", settings: "migrating", tools: "migrating", accounts: "migrating", daemons: "migrating", events: "migrating", tidy: "migrating", proof: "proving" };
@@ -58,11 +59,11 @@ export function clockDeadline(w: Watch, now: number, v2Running: boolean): number
 export function clockLine(w: Watch, v2: V2Loop | undefined): string {
   const cap = hhmm(w.placedAt + CAP_MS);
   if (v2?.running && v2.jobs > 0) {
-    const n = v2.jobs === 1 ? "1 job" : `${v2.jobs} jobs`;
-    return `waiting for ${n} of v2.6.1 to end${v2.since ? ` (started ${hhmm(v2.since)})` : ""}. If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself. That time moves on while the wait lasts, up to ${cap}.`;
+    const n = v2.jobs === 1 ? update.jobOne : update.jobMany(v2.jobs);
+    return update.clockWaitingJobs(n, v2.since ? update.clockStarted(hhmm(v2.since)) : "", hhmm(w.deadline), cap);
   }
-  if (v2?.running) return `waiting for v2.6.1's loop to end. If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself. That time moves on while the wait lasts, up to ${cap}.`;
-  return `If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself.`;
+  if (v2?.running) return update.clockWaitingLoop(hhmm(w.deadline), cap);
+  return update.deadline(hhmm(w.deadline));
 }
 
 const say = (e: MigrateEnv, text: string) => e.report({ progress: { text: text.replace(/[^\x20-\x7e]/g, " ").slice(0, 120) } });
@@ -80,8 +81,8 @@ async function giveUp(e: MigrateEnv, why: string): Promise<Ended> {
   mark(e, (j) => ({ ...j, failed: why.slice(0, 240) }));
   const w = e.watch();
   if (w && !w.proved) await e.setDeadline(Math.min(w.deadline, e.now()));
-  event(e, "takeover.gave-up", `The upgrade to v3 stopped: ${why}. v2.6.1's rollback watcher takes the box back within a minute.`.slice(0, 240));
-  return { state: "failed", why: `${why}; v2.6.1's rollback watcher takes the box back`.slice(0, 240) };
+  event(e, "takeover.gave-up", update.gaveUpEvent(why).slice(0, 240));
+  return { state: "failed", why: update.gaveUpWhy(why).slice(0, 240) };
 }
 
 async function runStep(e: MigrateEnv, step: Exclude<Step, "v2-jobs" | "proof">): Promise<string | undefined> {
@@ -91,9 +92,9 @@ async function runStep(e: MigrateEnv, step: Exclude<Step, "v2-jobs" | "proof">):
       return await e.steps[step]();
     } catch (x) {
       const why = String((x as Error)?.message ?? x).replace(/[^\x20-\x7e]/g, " ").slice(0, 160);
-      e.log(`step ${step} failed (try ${n} of ${TRIES}): ${why}`);
+      e.log(update.logStepFailed(step, n, TRIES, why));
       mark(e, (j) => ({ ...j, tries: { step, n, why } }));
-      if (n >= TRIES) throw new Error(`step ${step} failed ${TRIES} times: ${why}`);
+      if (n >= TRIES) throw new Error(update.stepFailedTimes(step, TRIES, why));
       await e.sleep(RETRY_MS);
     }
   }
@@ -101,7 +102,7 @@ async function runStep(e: MigrateEnv, step: Exclude<Step, "v2-jobs" | "proof">):
 
 async function v2Jobs(e: MigrateEnv): Promise<void> {
   const limit = e.v2JobLimitMinutes();
-  if (limit !== undefined && limit > PAUSE_ROOM_MIN) mark(e, (j) => addNote(j, `needs-you: a v2 job may outlast the upgrade's rollback clock: v2.6.1's jobs may run ${limit} minutes, and the pause lasts at most ${PAUSE_ROOM_MIN}`));
+  if (limit !== undefined && limit > PAUSE_ROOM_MIN) mark(e, (j) => addNote(j, update.needsYouJobClock(limit, PAUSE_ROOM_MIN)));
   let said = "";
   for (;;) {
     if (!e.stillHere()) throw new Gone();
@@ -139,9 +140,9 @@ export async function runMigration(e: MigrateEnv): Promise<Ended> {
       if (step === "v2-jobs") await v2Jobs(e);
       else if (step === "proof") {
         const p = await e.prove();
-        if (p.kind === "fail") return giveUp(e, `v3 failed its proof: ${p.why}`);
+        if (p.kind === "fail") return giveUp(e, update.proofFailed(p.why));
         await e.endWatch();
-        event(e, "takeover.proved", `v3 is proved: ${p.text}. v2.6.1's watch has ended; v2.6.1 stays kept for taskbox rollback --to 2.6.1.`, { evidence: p.evidence, ...(p.waived?.length ? { waived: p.waived } : {}) });
+        event(e, "takeover.proved", update.provedEvent(p.text), { evidence: p.evidence, ...(p.waived?.length ? { waived: p.waived } : {}) });
       } else {
         const note = await runStep(e, step);
         if (note) mark(e, (x) => addNote(x, note));
@@ -156,10 +157,10 @@ export async function runMigration(e: MigrateEnv): Promise<Ended> {
     e.report({ phase: "proved" });
     const took = j.done.proof! - j.startedAt;
     const v2 = j.v2Jobs;
-    event(e, "takeover.done", `The box upgraded to ${j.tag} in ${Math.round(took / 60_000)} minutes${v2?.seen ? `, after ${v2.seen} v2 job${v2.seen === 1 ? "" : "s"} ended` : ""}.`, { tookMs: took, v2Jobs: v2?.seen ?? 0, ...(v2?.endedAt !== undefined ? { v2EndedAt: v2.endedAt } : {}) });
-    return { state: "succeeded", why: `proved: ${j.tag}`, result: { installed: j.tag, tookMs: took, v2Jobs: v2?.seen ?? 0, notes: j.notes ?? [] } };
+    event(e, "takeover.done", update.doneEvent(j.tag, Math.round(took / 60_000), v2?.seen ? update.doneAfterV2(v2.seen, v2.seen === 1 ? "" : "s") : ""), { tookMs: took, v2Jobs: v2?.seen ?? 0, ...(v2?.endedAt !== undefined ? { v2EndedAt: v2.endedAt } : {}) });
+    return { state: "succeeded", why: update.doneWhy(j.tag), result: { installed: j.tag, tookMs: took, v2Jobs: v2?.seen ?? 0, notes: j.notes ?? [] } };
   } catch (x) {
-    if (x instanceof Gone) return { state: "failed", why: "the box went back to v2.6.1, so the upgrade ended" };
+    if (x instanceof Gone) return { state: "failed", why: update.wentBackEnded };
     return giveUp(e, String((x as Error)?.message ?? x).slice(0, 200));
   }
 }

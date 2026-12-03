@@ -43,6 +43,7 @@ import { readLoopState, runningJobs, slotsShown } from "./watch.ts";
 import { commandList, firstWords, registry, shellCommands } from "./registry.ts";
 import { placeTailscaledLog } from "./tslog.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
+import { setup } from "./copy/index.ts";
 
 export interface OpsDeps {
   sys: Sys;
@@ -61,7 +62,7 @@ export async function stateNow(d: OpsDeps): Promise<State> {
   try {
     return await stateFrom(d);
   } catch (e) {
-    return { word: "Needs you", detail: `the box's state could not be read (${noControl((e as Error).message).slice(0, 80)})`, next: "Type taskbox check.", notify: true };
+    return { word: setup.statusWordNeedsYou, detail: setup.statusStateUnread(noControl((e as Error).message).slice(0, 80)), next: setup.statusNextCheck, notify: true };
   }
 }
 
@@ -72,43 +73,43 @@ export function typist(): string {
 export function choiceLine(loop: { kindChoice?: string }, kinds: number): string | undefined {
   if (kinds < 2) return undefined;
   const c = loop.kindChoice;
-  if (c === "source" || c === "queue") return "by the job source's waiting jobs: the best class first, then the oldest";
-  if (c?.startsWith("turns: ")) return `taking turns, since ${noControl(c.slice(7)).slice(0, 120)}`;
-  if (c?.startsWith("follow: ")) return `following the jobs the VMs take, since ${noControl(c.slice(8)).slice(0, 120)}`;
-  if (c?.startsWith("each: ")) return `a VM of each kind waits for a job, since ${noControl(c.slice(6)).slice(0, 120)}`;
-  return "not read yet: the loop says once it starts a VM";
+  if (c === "source" || c === "queue") return setup.choiceSource;
+  if (c?.startsWith("turns: ")) return setup.choiceTurns(noControl(c.slice(7)).slice(0, 120));
+  if (c?.startsWith("follow: ")) return setup.choiceFollow(noControl(c.slice(8)).slice(0, 120));
+  if (c?.startsWith("each: ")) return setup.choiceEach(noControl(c.slice(6)).slice(0, 120));
+  return setup.choiceNotRead;
 }
 
 // A pass is 217 characters with one LAN address; 500 leaves room for several.
 const PROOF_LINE_MAX = 500;
 export function linuxProofLine(p: string | undefined): string {
-  if (!p) return "not run yet. Linux jobs wait for it. The loop runs it once the Linux image and runner are in place";
-  if (p.startsWith("passed: ")) return `OK, ${noControl(p.slice(8)).slice(0, PROOF_LINE_MAX)}`;
-  if (p.startsWith("FAIL: ")) return `FAIL, ${noControl(p.slice(6)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait. It runs again in 6 hours. ${BUG_ROW}`;
-  if (p.startsWith("couldn't run: ")) return `didn't finish, ${noControl(p.slice(14)).slice(0, PROOF_LINE_MAX)}. Linux jobs wait for it. Nothing to do: it tries again by itself`;
-  return `${noControl(p).slice(0, PROOF_LINE_MAX)}. Linux jobs wait for it`;
+  if (!p) return setup.proofNotRun;
+  if (p.startsWith("passed: ")) return setup.proofOk(noControl(p.slice(8)).slice(0, PROOF_LINE_MAX));
+  if (p.startsWith("FAIL: ")) return setup.proofFail(noControl(p.slice(6)).slice(0, PROOF_LINE_MAX), BUG_ROW);
+  if (p.startsWith("couldn't run: ")) return setup.proofDidntFinish(noControl(p.slice(14)).slice(0, PROOF_LINE_MAX));
+  return setup.proofOther(noControl(p).slice(0, PROOF_LINE_MAX));
 }
 
 function loopChoiceFix(c: string | undefined): string {
   if (!c?.startsWith("turns: ") && !c?.startsWith("each: ") && !c?.startsWith("follow: ")) return "";
   if (/job source is none/.test(c)) return "";
-  if (/no job source|no second App|key isn't on the box|can't read the jobs repo's Actions/.test(c)) return ". To let the box see the queue, connect a job source (taskbox connect github)";
-  return ". It reads the queue again before every VM";
+  if (/no job source|no second App|key isn't on the box|can't read the jobs repo's Actions/.test(c)) return setup.choiceFixConnect;
+  return setup.choiceFixReads;
 }
 
 export function sourceLine(cfg: Config): string {
   const s = sourceOf(cfg);
   const classes = (cfg.classes ?? []).map((r) => r.name);
-  const cl = classes.length ? `. Classes: ${[...classes, LAST_CLASS].join(", then ")}` : "";
-  if (s.type === "none") return `none: the box follows the jobs its VMs take${classes.length ? `. The classes (${classes.join(", ")}) wait for a source` : ""}`;
-  return `github-actions, App ${s.appId}, ${s.repos.length} repo${s.repos.length > 1 ? "s" : ""}${cl}`;
+  const cl = classes.length ? setup.sourceClasses([...classes, LAST_CLASS].join(", then ")) : "";
+  if (s.type === "none") return setup.sourceNone(classes.length ? setup.sourceNoneClasses(classes.join(", ")) : "");
+  return setup.sourceGithub(s.appId, s.repos.length, s.repos.length > 1 ? "s" : "", cl);
 }
 
 export function slotsLine(cfg: Config): string {
   const n = vmsAtMostOf(cfg);
-  if (n <= 1) return `one VM at a time. Before it starts: memory for it, and ${cfg.minFreeDiskGB} GB free disk`;
+  if (n <= 1) return setup.slotsOne(cfg.minFreeDiskGB);
   const merge = kindsOf(cfg).flatMap((k) => forKind(cfg, k).mergeLabel ?? []);
-  return `${n} VMs at once, macOS at most ${Math.min(MACOS_MAX, n)} (Apple's licence). Before each start: memory for one more VM, and ${cfg.minFreeDiskGB} GB free disk for it and for each VM running, so ${cfg.minFreeDiskGB * n} GB with ${n}${merge.length ? `. Merge jobs first: ${merge.join(", ")}` : ""}`;
+  return setup.slotsMany(n, Math.min(MACOS_MAX, n), cfg.minFreeDiskGB, cfg.minFreeDiskGB * n, merge.length ? setup.slotsMerge(merge.join(", ")) : "");
 }
 
 export interface Reader {
@@ -118,10 +119,10 @@ export interface Reader {
 
 export function commandsFor(d: OpsDeps, who?: Reader): string {
   if (!who || asService(d)) return commandList();
-  if (who.remote) return `Commands: ${firstWords(shellCommands()).join(", ")}.`;
+  if (who.remote) return setup.commandsRemote(firstWords(shellCommands()).join(", "));
   const shown = registry().filter((s) => !s.internal);
   const reads = firstWords(shown.filter((s) => s.who.includes("anyone") && !s.root)).join(", ");
-  return who.admin ? `Commands: ${reads}, and ${firstWords(shown.filter((s) => s.root)).join(", ")}.` : `Commands: ${reads}.`;
+  return who.admin ? setup.commandsAdmin(reads, firstWords(shown.filter((s) => s.root)).join(", ")) : setup.commandsAnyone(reads);
 }
 
 async function stateFrom(d: OpsDeps): Promise<State> {
@@ -146,7 +147,7 @@ async function stateFrom(d: OpsDeps): Promise<State> {
 
 function installedLine(p: Paths): string {
   const i = existsSync(p.installed) ? readJson<Installed>(p.installed) : undefined;
-  if (!i?.commit) return "nothing";
+  if (!i?.commit) return setup.installedNothing;
   const tag = typeof i.tag === "string" ? `${noControl(i.tag).slice(0, 20)}, ` : "";
   return i.pr ? `${tag}#${i.pr} ${noControl(i.title ?? "")} (${i.commit.slice(0, 7)})` : i.commit.slice(0, 7);
 }
@@ -155,33 +156,33 @@ export async function status(d: OpsDeps, who?: Reader, extra: readonly string[] 
   const s = await stateNow(d);
   const loop = readLoopState(d.paths.loopState);
   const running = asService(d) ? await loopRunning(d.sys, d.uid) : undefined;
-  d.say(`${d.paths.project}: ${headline(s)}`);
-  d.say(`  Installed: ${installedLine(d.paths)}`);
+  d.say(setup.statusHeadline(d.paths.project, headline(s)));
+  d.say(setup.statusInstalled(installedLine(d.paths)));
   const avail = availabilityLine(rootStateOf(d.paths).control, d.rootUid ?? 0);
-  if (avail) d.say(`  Available: ${avail}`);
+  if (avail) d.say(setup.statusAvailable(avail));
   const ctl = readControl(rootStateOf(d.paths).control, d.rootUid ?? 0);
   const waits = ctl.kind === "ok" && ctl.value.availability !== "active" ? selftestWaits(d, loop) : undefined;
-  if (waits) d.say(`  Selftest:  ${waits}`);
+  if (waits) d.say(setup.statusSelftest(waits));
   for (const l of workspacesBlock(d.paths.workspaces, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
-  d.say(`  Download:  ${pullLine(readPull(d.paths.pull), d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)}`);
+  d.say(setup.statusDownload(pullLine(readPull(d.paths.pull), d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)));
   const linux = readPull(d.paths.pullLinux);
-  if (linux) d.say(`  Linux:     ${pullLine(linux, d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)}`);
+  if (linux) d.say(setup.statusLinux(pullLine(linux, d.sys.now(), running, readStopped(d.paths, d.rootUid ?? 0)?.at)));
   const choosing = choiceLine(loop, existsSync(d.paths.runnerTarballLinux) ? 2 : 1);
-  if (choosing) d.say(`  Choosing:  ${choosing}`);
+  if (choosing) d.say(setup.statusChoosing(choosing));
   try {
     const pf = pfLine(d.paths, d.rootUid ?? 0, loadConfig(d.paths.app, d.paths.boxSettings), await screenSharingOn(d.sys));
-    if (pf.shown) d.say(`  VM starts: ${pf.line}`);
+    if (pf.shown) d.say(setup.statusVmStarts(pf.line));
   } catch {}
   const shown = slotsShown(loop);
   if (shown.length) {
-    for (const [k, v] of shown) d.say(`  ${`VM ${k}:`.padEnd(11)}${v.vmKind && v.slot && v.slot !== "idle" ? `a ${KIND_WORD[v.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(v.slot)}${v.slot === "running a job" && v.job ? `: ${noControl(v.job).slice(0, 120)}` : ""}` : noControl(v.slot ?? "idle")}`);
-  } else if (loop.vmKind && loop.slot && loop.slot !== "idle") d.say(`  VM:        a ${KIND_WORD[loop.vmKind === "linux" ? "linux" : "macos"]} VM, ${noControl(loop.slot)}`);
-  d.say(`  Last job:  ${loop.lastJob ? `${noControl(loop.lastJob)}${loop.lastJobResult ? `, ${noControl(loop.lastJobResult)}` : ""}` : "none yet"}`);
+    for (const [k, v] of shown) d.say(`  ${setup.statusVmLabel(k).padEnd(11)}${v.vmKind && v.slot && v.slot !== "idle" ? setup.statusVmKind(KIND_WORD[v.vmKind === "linux" ? "linux" : "macos"], noControl(v.slot), v.slot === "running a job" && v.job ? setup.statusVmJob(noControl(v.job).slice(0, 120)) : "") : noControl(v.slot ?? setup.statusIdle)}`);
+  } else if (loop.vmKind && loop.slot && loop.slot !== "idle") d.say(setup.statusVmSingle(KIND_WORD[loop.vmKind === "linux" ? "linux" : "macos"], noControl(loop.slot)));
+  d.say(setup.statusLastJob(loop.lastJob ? `${noControl(loop.lastJob)}${loop.lastJobResult ? setup.statusLastJobResult(noControl(loop.lastJobResult)) : ""}` : setup.statusLastJobNone));
   for (const l of moveLines(rootStateOf(d.paths).dir, d.paths, d.sys.now(), d.rootUid ?? 0)) d.say(`  ${l}`);
   for (const l of extra) d.say(`  ${l}`);
   d.say("");
   d.say(commandsFor(d, who));
-  for (const l of footer(s, "Nothing changed.")) d.say(l);
+  for (const l of footer(s, setup.didNothingChanged)) d.say(l);
   return 0;
 }
 
@@ -194,7 +195,7 @@ function selftestWaits(d: OpsDeps, loop: ReturnType<typeof readLoopState>): stri
   }
   if (!kindsOf(cfg).includes("linux")) return undefined;
   const held = asService(d) || d.uid === 0 ? proofHolds(readProof(d.paths.projectState), forKind(cfg, "linux").image, installedCommit(d.paths.installed)) : loop.linuxProof?.startsWith("passed: ") === true;
-  return held ? undefined : "it hasn't run for this install. It runs once the box resumes, before any Linux job";
+  return held ? undefined : setup.selftestWaits;
 }
 
 export async function statusJson(d: OpsDeps, me: string): Promise<number> {
@@ -223,37 +224,37 @@ export async function check(c: CheckContext, d: OpsDeps, versions: Versions, jso
     return checks.some((k) => k.status === "FAIL") ? 1 : 0;
   }
   for (const k of checks) d.say(`${k.status.padEnd(4)} ${k.name}${k.detail ? `: ${k.detail}` : ""}`);
-  if (!asService(d)) d.say(`(Some checks need ${d.paths.service}: run taskbox check as ${d.paths.service} for all of them.)`);
+  if (!asService(d)) d.say(setup.checkNeedsService(d.paths.service));
   d.say("");
-  d.say(`Installed:  ${installedLine(d.paths)}`);
+  d.say(setup.checkInstalled(installedLine(d.paths)));
   for (const k of kindsOf(c.cfg)) {
     const kc = forKind(c.cfg, k);
-    const runner = k === "linux" && !existsSync(d.paths.runnerTarballLinux) ? ". Its runner isn't installed yet: as your admin user, type taskbox update once more" : "";
-    d.say(`${`${KIND_WORD[k]} VMs:`.padEnd(11)} label ${kc.label}, ${noControl(kc.imageName ?? kc.image.split("@")[0]!)}, ${kc.vmCpus} CPUs, ${kc.vmMemoryMB / 1024} GB${runner}`);
+    const runner = k === "linux" && !existsSync(d.paths.runnerTarballLinux) ? setup.checkRunnerMissing : "";
+    d.say(`${setup.checkVmsLabel(KIND_WORD[k]).padEnd(11)} ${setup.checkVmRow(kc.label, noControl(kc.imageName ?? kc.image.split("@")[0]!), kc.vmCpus, kc.vmMemoryMB / 1024, runner)}`);
   }
-  d.say(`Slots:      ${slotsLine(c.cfg)}`);
-  d.say(`Job source: ${sourceLine(c.cfg)}`);
-  d.say(`Timings:    ${timingsLine(c.cfg, readJobs(d.paths, c.serviceUid) ?? [], c.serviceUid === undefined ? [] : readRate(d.paths, c.serviceUid))}`);
-  if (kindsOf(c.cfg).length > 1) d.say(`Linux proof: ${linuxProofLine(readLoopState(d.paths.loopState).linuxProof)}`);
+  d.say(setup.checkSlots(slotsLine(c.cfg)));
+  d.say(setup.checkJobSource(sourceLine(c.cfg)));
+  d.say(setup.checkTimings(timingsLine(c.cfg, readJobs(d.paths, c.serviceUid) ?? [], c.serviceUid === undefined ? [] : readRate(d.paths, c.serviceUid))));
+  if (kindsOf(c.cfg).length > 1) d.say(setup.checkLinuxProof(linuxProofLine(readLoopState(d.paths.loopState).linuxProof)));
   const choosing = choiceLine(readLoopState(d.paths.loopState), kindsOf(c.cfg).length);
-  if (choosing) d.say(`Choosing:   ${choosing}${loopChoiceFix(readLoopState(d.paths.loopState).kindChoice)}`);
+  if (choosing) d.say(setup.checkChoosing(choosing, loopChoiceFix(readLoopState(d.paths.loopState).kindChoice)));
   for (const [name, pin] of Object.entries(versions)) if (!name.startsWith("$")) d.say(`${name.padEnd(11)} ${pin.version}`);
   const pm = await d.sys.run("/usr/bin/pmset", ["-g"]);
   const sleep = /^\s*sleep\s+(\d+)/m.exec(pm.stdout)?.[1];
-  d.say(`Sleep:      ${sleep === undefined ? "unknown" : sleep === "0" ? "never, good" : `after ${sleep} minutes. ${UPDATE_FIX}`}`);
+  d.say(setup.checkSleep(sleep === undefined ? setup.checkUnknown : sleep === "0" ? setup.checkSleepNever : setup.checkSleepAfter(sleep, UPDATE_FIX)));
   const ssd = await d.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"]);
-  d.say(`SSD health: ${/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/i.exec(ssd.stdout)?.[1] ?? "unknown"}`);
+  d.say(setup.checkSsd(/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/i.exec(ssd.stdout)?.[1] ?? setup.checkUnknown));
   const failed = checks.filter((k) => k.status === "FAIL");
   const s = await stateNow(d);
-  const did = allOk(checks) ? `Ran ${checks.length} checks: all OK.` : `Ran ${checks.length} checks: ${failed.length} failed (${failed.map((k) => k.name).join(", ")}).`;
-  const next = failed.length ? `The fix on the ${failed[0]!.name} line above.` : s.next;
+  const did = allOk(checks) ? setup.checkRanAllOk(checks.length) : setup.checkRanFailed(checks.length, failed.length, failed.map((k) => k.name).join(", "));
+  const next = failed.length ? setup.checkNextFix(failed[0]!.name) : s.next;
   for (const l of footer(s, did, next)) d.say(l);
   return failed.length ? 1 : 0;
 }
 
 export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean; yes?: boolean } = {}): Promise<number> {
   if (!asService(d)) {
-    d.say(`Run taskbox prune as ${d.paths.service}: the images and VMs are ${d.paths.service}'s.`);
+    d.say(setup.pruneAsService(d.paths.service));
     return 1;
   }
   const df = async () => Number((await d.sys.run("/bin/df", ["-Pk", "/System/Volumes/Data"])).stdout.trim().split("\n").pop()?.split(/\s+/)[3]) * 1024;
@@ -262,27 +263,27 @@ export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean
   // A loop that is exiting or waiting for its restart has no VM in use.
   const running = await loopRunning(d.sys, d.uid);
   const downloading = running && [d.paths.pull, d.paths.pullLinux].some((f) => readPull(f)?.state === "downloading");
-  const plan = [...(downloading ? [] : await removeOldImages(loop, true)), ...(leftovers && !running ? [`${leftovers} leftover VM${leftovers > 1 ? "s" : ""}.`] : [])];
+  const plan = [...(downloading ? [] : await removeOldImages(loop, true)), ...(leftovers && !running ? [setup.pruneLeftovers(leftovers, leftovers > 1 ? "s" : "")] : [])];
   if (plan.length && (o.dryRun || !o.yes)) {
-    d.say(o.dryRun ? "taskbox prune would remove:" : "taskbox prune removes:");
+    d.say(o.dryRun ? setup.pruneWouldRemove : setup.pruneRemoves);
     for (const l of plan) d.say(`  ${l}`);
-    const go = !o.dryRun && (await d.ask("Type yes to remove them: ")).trim().toLowerCase() === "yes";
+    const go = !o.dryRun && (await d.ask(setup.pruneAskYes)).trim().toLowerCase() === "yes";
     if (!go) {
-      for (const l of footer(await stateNow(d), "Nothing changed.")) d.say(l);
+      for (const l of footer(await stateNow(d), setup.didNothingChanged)) d.say(l);
       return o.dryRun ? 0 : 1;
     }
   }
   const cleaned = leftovers && !running ? await cleanLeftovers(loop) : { removed: 0, failed: 0 };
   const notes = downloading ? [] : await removeOldImages(loop);
-  if (downloading) d.say("Old images left alone: the loop is downloading. Type taskbox prune again once it's done.");
+  if (downloading) d.say(setup.pruneImagesLeft);
   const freed = (await df()) - before;
   const lines = [...notes];
-  if (cleaned.removed) lines.push(`Removed ${cleaned.removed} leftover VM${cleaned.removed > 1 ? "s" : ""}.`);
-  if (cleaned.failed) lines.push(`${cleaned.failed} leftover VM${cleaned.failed > 1 ? "s" : ""} couldn't be removed. taskbox logs says why.`);
-  if (leftovers && running) lines.push(`${leftovers} VM${leftovers > 1 ? "s" : ""} left alone: the loop is running and may be using them. Type taskbox stop: it cleans them once the loop has ended.`);
+  if (cleaned.removed) lines.push(setup.pruneRemoved(cleaned.removed, cleaned.removed > 1 ? "s" : ""));
+  if (cleaned.failed) lines.push(setup.pruneFailed(cleaned.failed, cleaned.failed > 1 ? "s" : ""));
+  if (leftovers && running) lines.push(setup.pruneVmsLeft(leftovers, leftovers > 1 ? "s" : ""));
   for (const l of lines) d.say(l);
   const s = await stateNow(d);
-  const did = notes.length || cleaned.removed ? `Cleaned up; about ${(Math.max(0, freed) / 1e9).toFixed(1)} GB freed.` : "Nothing to clean.";
+  const did = notes.length || cleaned.removed ? setup.pruneDid((Math.max(0, freed) / 1e9).toFixed(1)) : setup.pruneNothing;
   for (const l of footer(s, did)) d.say(l);
   return 0;
 }
@@ -298,27 +299,27 @@ export function plainLogEntries(lines: string[], since: number): { at: number; t
     const job = /^job (\S+) (\S+)$/.exec(msg);
     if (job?.[2] === "gave-way") continue;
     let s = msg;
-    if (job) s = { done: "A job ran and finished.", ceiling: "A job ran past its time limit and was stopped.", update: "A new taskbox install was picked up between jobs.", "no-guest": "A VM didn't start, so it was deleted and tried again.", failed: "A job couldn't start, so its VM was deleted.", "softnet-root": "Softnet ran as root, so the loop stopped." }[job[2]!] ?? `A job ended: ${job[2]}.`;
-    else if (msg.startsWith("pulling ")) s = `Started downloading ${msg.slice(8)}.`;
-    else if (msg.startsWith("pulled ")) s = `Finished downloading ${msg.slice(7)}.`;
-    else if (msg.startsWith("pull failed")) s = `The download stopped: ${msg.replace(/^pull failed:\s*/, "")}.`;
-    else if (msg.startsWith("pre-start check failed")) s = `No VM started: a check failed (${msg.replace(/^pre-start check failed:\s*/, "")}).`;
-    else if (msg.startsWith("removed leftover VM")) s = "Removed a VM left from before.";
-    else if (msg.startsWith("loop stopped")) s = `The loop stopped: ${msg.replace(/^loop stopped:\s*/, "")}.`;
+    if (job) s = { done: setup.logsJobDone, ceiling: setup.logsJobCeiling, update: setup.logsJobUpdate, "no-guest": setup.logsJobNoGuest, failed: setup.logsJobFailed, "softnet-root": setup.logsJobSoftnet }[job[2]!] ?? setup.logsJobEnded(job[2]!);
+    else if (msg.startsWith("pulling ")) s = setup.logsPulling(msg.slice(8));
+    else if (msg.startsWith("pulled ")) s = setup.logsPulled(msg.slice(7));
+    else if (msg.startsWith("pull failed")) s = setup.logsPullFailed(msg.replace(/^pull failed:\s*/, ""));
+    else if (msg.startsWith("pre-start check failed")) s = setup.logsPreStart(msg.replace(/^pre-start check failed:\s*/, ""));
+    else if (msg.startsWith("removed leftover VM")) s = setup.logsLeftover;
+    else if (msg.startsWith("loop stopped")) s = setup.logsLoopStopped(msg.replace(/^loop stopped:\s*/, ""));
     out.push({ at: t, text: s });
   }
   return out;
 }
 
 // Only fixed sentences, so a line with a user's name, an error's text or a path never reaches a controller.
-const JOB_SENTENCES: Record<string, string> = { done: "A job ran and finished.", ceiling: "A job ran past its time limit and was stopped.", update: "A new taskbox install was picked up between jobs.", "no-guest": "A VM didn't start, so it was deleted and tried again.", failed: "A job couldn't start, so its VM was deleted.", "softnet-root": "Softnet ran as root, so the loop stopped." };
+const JOB_SENTENCES: Record<string, string> = { done: setup.logsJobDone, ceiling: setup.logsJobCeiling, update: setup.logsJobUpdate, "no-guest": setup.logsJobNoGuest, failed: setup.logsJobFailed, "softnet-root": setup.logsJobSoftnet };
 const FIXED: [RegExp, string][] = [
-  [/^pulling /, "Started downloading the image."],
-  [/^pulled /, "Finished downloading the image."],
-  [/^pull failed/, "The download stopped."],
-  [/^pre-start check failed/, "No VM started: a check failed."],
-  [/^removed leftover VM/, "Removed a VM left from before."],
-  [/^loop stopped/, "The loop stopped."],
+  [/^pulling /, setup.logsFixedPulling],
+  [/^pulled /, setup.logsFixedPulled],
+  [/^pull failed/, setup.logsFixedPullFailed],
+  [/^pre-start check failed/, setup.logsFixedPreStart],
+  [/^removed leftover VM/, setup.logsLeftover],
+  [/^loop stopped/, setup.logsFixedLoopStopped],
 ];
 export function jsonLogEntries(lines: string[], since: number): { at: number; text: string }[] {
   const out: { at: number; text: string }[] = [];
@@ -349,7 +350,7 @@ export interface LogRead {
 export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<number> {
   const file = !o.from || o.from === "loop" ? d.paths.log : o.from === "guard" ? d.paths.guardLog : undefined;
   if (!file) {
-    d.say(json ? JSON.stringify(logAnswer([])) : `The ${o.from} daemon keeps no log file on this box. taskbox logs --from loop or --from guard reads the two that do.`);
+    d.say(json ? JSON.stringify(logAnswer([])) : setup.logsNoFile(o.from));
     return 0;
   }
   const now = d.sys.now();
@@ -366,7 +367,7 @@ export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<nu
     d.say(JSON.stringify(logAnswer(first.fixed)));
     return 0;
   }
-  if (!first.plain.length) d.say(o.since === undefined && !o.grep ? "No log yet for the last day." : "No log lines match.");
+  if (!first.plain.length) d.say(o.since === undefined && !o.grep ? setup.logsNoneYet : setup.logsNoMatch);
   for (const l of plainLines(first.plain)) d.say(l);
   if (o.follow) {
     let last = Math.max(since - 1, ...first.plain.map((e) => e.at));
@@ -379,11 +380,11 @@ export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<nu
       o.follow.stream?.(lines, { lines: logAnswer(next.fixed).lines });
       last = Math.max(last, ...next.plain.map((e) => e.at));
     }
-    d.say("Stopped following. taskbox logs -f follows again.");
+    d.say(setup.logsStoppedFollowing);
   }
   if (json) return 0;
   const s = await stateNow(d);
-  for (const l of footer(s, "Nothing changed.")) d.say(l);
+  for (const l of footer(s, setup.didNothingChanged)) d.say(l);
   return 0;
 }
 
@@ -392,24 +393,24 @@ export async function log(d: OpsDeps, json = false, o: LogRead = {}): Promise<nu
 export function undoProblem(p: Paths, rootUid = 0, floorFrom = p.app): string | undefined {
   const optDir = dirname(p.opt);
   const o = lstatSync(optDir);
-  if (o.isSymbolicLink() || o.uid !== rootUid || (o.mode & 0o022) !== 0) return `${optDir} is not root's alone`;
+  if (o.isSymbolicLink() || o.uid !== rootUid || (o.mode & 0o022) !== 0) return setup.undoOptNotRoots(optDir);
   const kl = lstatSync(p.prev);
   const prev = linkTarget(p.prev);
-  if (!prev || kl.uid !== rootUid) return "the kept install is not root's link to an install folder";
+  if (!prev || kl.uid !== rootUid) return setup.undoKeptLinkNotRoots;
   const k = lstatSync(prev);
-  if (k.isSymbolicLink() || !k.isDirectory() || k.uid !== rootUid) return "the kept install is not a root-owned folder";
-  if (!linkTarget(p.opt)) return `${p.opt} is not taskbox's link to an install folder`;
-  if (linkTarget(p.opt) === prev) return "the kept install is the one running";
+  if (k.isSymbolicLink() || !k.isDirectory() || k.uid !== rootUid) return setup.undoKeptNotRootOwned;
+  if (!linkTarget(p.opt)) return setup.undoOptNotLink(p.opt);
+  if (linkTarget(p.opt) === prev) return setup.undoKeptIsRunning;
   const rec = readJson<Installed>(join(prev, "installed.json"));
-  if ((rec.format ?? 1) < 2) return "the kept install was made by an installer from before undo, so it may lack undo and read state from the old place";
+  if ((rec.format ?? 1) < 2) return setup.undoKeptOld;
   const tree = treeProblem(prev, rec.files ?? {}, rootUid);
-  if (tree) return `the kept install has ${tree}`;
+  if (tree) return setup.undoKeptHas(tree);
   const floorFile = join(floorFrom, "versions.json");
   const floor = (existsSync(floorFile) ? (readJson<Record<string, unknown>>(floorFile)["$undoFloor"] ?? {}) : {}) as Record<string, string>;
   const kept = readJson<Record<string, { version?: string }>>(join(prev, "app", "versions.json"));
   for (const [name, min] of Object.entries(floor)) {
     const v = kept[name]?.version;
-    if (!v || olderThan(v, min)) return `the kept install has ${name} ${v ?? "unknown"}, older than ${min}, which was retired for a flaw`;
+    if (!v || olderThan(v, min)) return setup.undoKeptOlder(name, v ?? setup.undoUnknown, min);
   }
   return undefined;
 }
@@ -446,7 +447,7 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
     const r = await d.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${label}`], { timeoutMs: LAUNCHCTL_MS });
     if (r.code !== 0) missed.push(what);
   };
-  await restart(await loadedLabel(d, GUARD_LABEL), "the guard");
+  await restart(await loadedLabel(d, GUARD_LABEL), setup.installNameGuard);
   const label = await loadedLabel(d, TAILSCALED_LABEL);
   let movedSocket = false;
   const want = readText(join(now, "app/launchd", `${TAILSCALED_LABEL}.plist`));
@@ -455,7 +456,7 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
       try {
         placeTailscaledLog(d.paths, chown, d.rootUid ?? 0);
       } catch (e) {
-        said.push(`tailscaled's log couldn't be made first (${noControl((e as Error).message).slice(0, 80)}), so launchd makes it, and the guard puts its mode right within a minute.`);
+        said.push(setup.undoLogNotMade(noControl((e as Error).message).slice(0, 80)));
       }
     }
     try {
@@ -464,17 +465,17 @@ export async function restartServices(d: OpsDeps, now: string, was: string, chow
         { sys: d.sys, chown, timeoutMs: LAUNCHCTL_MS, rootUid: d.rootUid ?? 0 },
         { job: RELOAD_JOB, target: TAILSCALED_LABEL, plist: d.paths.tailscaledPlist, token: reloadToken(d.paths), self: reloadPlistPath(d.paths), waitS: BOOTOUT_WAIT_S },
       );
-      if (!loaded) missed.push("tailscaled");
+      if (!loaded) missed.push(setup.installNameTailscaled);
       else {
         movedSocket = true;
-        said.push("tailscaled loads again from this install's plist within a minute, by a launchd job of its own, so a session over Tailscale drops for a few seconds.");
+        said.push(setup.undoTailscaledReloads);
       }
     } catch {
-      missed.push("tailscaled");
+      missed.push(setup.installNameTailscaled);
     }
-  } else if (fileHash(join(now, "bin/tailscaled")) !== fileHash(join(was, "bin/tailscaled"))) await restart(label, "tailscaled");
-  if (missed.length) said.push(`${missed.join(" and ")} didn't restart, so it runs the newer code until the Mac restarts.`);
-  if (movedSocket && lstatExists(d.paths.poolRecord)) said.push(`The older install puts tailscaled's socket back at its old path, ${OLD_TAILSCALE_SOCKET}, where other accounts on the box, the workspace account included, can reach it. Type taskbox update to move it back.`);
+  } else if (fileHash(join(now, "bin/tailscaled")) !== fileHash(join(was, "bin/tailscaled"))) await restart(label, setup.installNameTailscaled);
+  if (missed.length) said.push(setup.undoDidntRestart(missed.join(" and ")));
+  if (movedSocket && lstatExists(d.paths.poolRecord)) said.push(setup.undoSocketOld(OLD_TAILSCALE_SOCKET));
   return said.length ? said.join(" ") : undefined;
 }
 
@@ -499,7 +500,7 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
       d.paths,
       () => d.sys.now(),
       () => {
-        d.say("An update, undo or rollback is running. Type taskbox rollback again once it ends.");
+        d.say(setup.undoLockRunning);
         return 1;
       },
       () => undo(d, { ...o, locked: true }),
@@ -507,49 +508,49 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
   }
   const before = linkTarget(d.paths.prev);
   if (!before || !existsSync(join(before, "installed.json"))) {
-    d.say("No previous install is kept, so there's nothing to go back to.");
-    for (const l of footer(await stateNow(d), "Nothing changed.", "Type taskbox check.")) d.say(l);
+    d.say(setup.undoNoPrevious);
+    for (const l of footer(await stateNow(d), setup.didNothingChanged, setup.statusNextCheck)) d.say(l);
     return 1;
   }
   let problem: string | undefined;
   try {
     problem = undoProblem(d.paths, d.rootUid, o.floorFrom);
   } catch (e) {
-    problem = `the kept install could not be read (${noControl((e as Error).message).slice(0, 80)})`;
+    problem = setup.undoKeptUnreadable(noControl((e as Error).message).slice(0, 80));
   }
   if (problem) {
-    d.say(`Can't go back: ${problem}.`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", "The box keeps running the install it runs now. To install another release, type taskbox update as your admin user.")) d.say(l);
+    d.say(setup.undoCantGoBack(problem));
+    for (const l of footer(await stateNow(d), setup.didNothingChanged, setup.undoNextKeeps)) d.say(l);
     return 1;
   }
   const prev = readJson<Installed>(join(before, "installed.json"));
   const current = linkTarget(d.paths.opt)!;
-  d.say(`This goes back to #${prev.pr} ${noControl(prev.title)} (${prev.commit.slice(0, 7)}), from ${installedLine(d.paths)}.`);
+  d.say(setup.undoGoesBack(prev.pr, noControl(prev.title), prev.commit.slice(0, 7), installedLine(d.paths)));
   const boxSource = readBoxFile(d.paths.boxSettings, d.rootUid ?? 0).settings?.sources;
-  if (boxSource && !existsSync(join(before, "app/src/boxsettings.ts"))) d.say("  That release doesn't read this box's own settings, so its job source is the one in its own taskbox.json. The box's own comes back with the next update.");
-  if (!o.yes && (await d.ask("Type yes to go back: ")).trim().toLowerCase() !== "yes") {
-    for (const l of footer(await stateNow(d), "Nothing changed.", NOTHING)) d.say(l);
+  if (boxSource && !existsSync(join(before, "app/src/boxsettings.ts"))) d.say(setup.undoOldSettings);
+  if (!o.yes && (await d.ask(setup.undoAskYes)).trim().toLowerCase() !== "yes") {
+    for (const l of footer(await stateNow(d), setup.didNothingChanged, NOTHING)) d.say(l);
     return 1;
   }
   // Checked first, so a failure changes nothing.
   try {
     const run = async (cmd: string, args: string[]) => {
       const r = await d.sys.run(cmd, args);
-      if (r.code !== 0) throw new Error(`${cmd.split("/").pop()} failed on ${before}: ${r.stderr.trim().slice(0, 80)}`);
+      if (r.code !== 0) throw new Error(setup.undoCmdFailed(cmd.split("/").pop()!, before, r.stderr.trim().slice(0, 80)));
     };
     await kitFor(undefined).finish(before, d.paths.service, (path) => setSetuid(d.sys, path, d.rootUid === undefined || d.rootUid === 0), run);
     const opened = await d.sys.run("/bin/chmod", ["755", before]);
-    if (opened.code !== 0) throw new Error(`chmod failed on ${before}: ${opened.stderr.trim().slice(0, 80)}`);
+    if (opened.code !== 0) throw new Error(setup.undoChmodFailed(before, opened.stderr.trim().slice(0, 80)));
   } catch (e) {
-    d.say(`Can't go back: ${noControl((e as Error).message).slice(0, 200)}`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", BUG)) d.say(l);
+    d.say(setup.undoCantGoBackErr(noControl((e as Error).message).slice(0, 200)));
+    for (const l of footer(await stateNow(d), setup.didNothingChanged, BUG)) d.say(l);
     return 1;
   }
   // Every op job first: its child runs this release's code, which the swap takes away (core/child.ts).
   const opsDir = rootStateOf(d.paths).ops;
   if (existsSync(opsDir)) {
-    const ended = await endOpJobs({ sys: d.sys, ops: { dir: opsDir, owner: d.rootUid ?? 0 }, events: eventLog("guard", { dir: rootStateOf(d.paths).events, owner: d.rootUid ?? 0 }, d.sys), log: () => {} }, "undone", o.selfOp).catch(() => ({ cancelled: [], missed: ["the op jobs couldn't be read"] }));
-    if (ended.cancelled.length) d.say(`  Stopped ${ended.cancelled.length} operation${ended.cancelled.length === 1 ? "" : "s"} that ${ended.cancelled.length === 1 ? "was" : "were"} running.`);
+    const ended = await endOpJobs({ sys: d.sys, ops: { dir: opsDir, owner: d.rootUid ?? 0 }, events: eventLog("guard", { dir: rootStateOf(d.paths).events, owner: d.rootUid ?? 0 }, d.sys), log: () => {} }, "undone", o.selfOp).catch(() => ({ cancelled: [], missed: [setup.undoOpJobsUnread] }));
+    if (ended.cancelled.length) d.say(setup.undoStoppedOps(ended.cancelled.length, ended.cancelled.length === 1 ? "" : "s", ended.cancelled.length === 1 ? setup.wasWord : setup.wereWord));
     for (const m of ended.missed) d.say(`  ${noControl(m).slice(0, 160)}`);
   }
   // Stopping between the two renames leaves both links on the same install, which runs.
@@ -557,17 +558,17 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     relink(d.paths.opt, basename(before));
   } catch (e) {
     await keepInert(d.sys, before).catch(() => {});
-    d.say(`Can't go back: ${noControl((e as Error).message).slice(0, 200)}`);
-    for (const l of footer(await stateNow(d), "Nothing changed.", BUG)) d.say(l);
+    d.say(setup.undoCantGoBackErr(noControl((e as Error).message).slice(0, 200)));
+    for (const l of footer(await stateNow(d), setup.didNothingChanged, BUG)) d.say(l);
     return 1;
   }
-  let did = `Back to #${prev.pr} ${noControl(prev.title)}. The loop moves to it once the current job or download ends.`;
+  let did = setup.undoBackTo(prev.pr, noControl(prev.title));
   // A later release's daemons go, so they don't run against an install that can't answer them.
   const notEnded: string[] = [];
   const ships = laterDaemons(readStateJson<Installed>(d.paths.installed)?.tag);
   const gone = await bootOutUnknown(d.sys, d.paths, o.keep ?? [...KNOWN_DAEMONS, ...ships], d.serviceUid, notEnded, o.selfOp).catch(() => [] as string[]);
-  for (const m of notEnded) d.say(`  An op job couldn't be ended: ${noControl(m).slice(0, 120)}.`);
-  if (gone.length) did += ` Stopped ${gone.join(", ")}, which this install doesn't run.`;
+  for (const m of notEnded) d.say(setup.undoOpJobNotEnded(noControl(m).slice(0, 120)));
+  if (gone.length) did += ` ${setup.undoStoppedDaemons(gone.join(", "))}`;
   // Root services run the code they started with until a restart.
   {
     const put = await restorePlists(d, before);
@@ -580,10 +581,10 @@ export async function undo(d: OpsDeps, o: { yes?: boolean; keep?: string[]; lock
     await keepInert(d.sys, current);
   } catch (e) {
     rmSync(d.paths.prev, { force: true });
-    did += ` The newer install wasn't kept: ${noControl((e as Error).message).slice(0, 80)}.`;
+    did += ` ${setup.undoNewerNotKept(noControl((e as Error).message).slice(0, 80))}`;
   }
   prune(d.paths);
-  for (const l of footer(await stateNow(d), did, "Type taskbox check.")) d.say(l);
+  for (const l of footer(await stateNow(d), did, setup.statusNextCheck)) d.say(l);
   return 0;
 }
 
@@ -597,9 +598,9 @@ function lstatExists(p: string): boolean {
 }
 
 async function runAsService(sys: Sys, serviceUid: number | undefined, cmd: string[]): Promise<string | undefined> {
-  if (serviceUid === undefined) return "there is no service account";
+  if (serviceUid === undefined) return setup.removeNoService;
   const r = await sys.run("/usr/bin/sudo", ["-n", "-u", `#${serviceUid}`, "--", ...cmd]);
-  return r.code === 0 ? undefined : noControl(r.stderr).trim().slice(0, 80) || `exit ${r.code}`;
+  return r.code === 0 ? undefined : noControl(r.stderr).trim().slice(0, 80) || setup.removeExit(r.code);
 }
 
 // sudo clears the environment, so the process tree is read. A tree that can't be read counts as over SSH,
@@ -620,16 +621,16 @@ export async function cameOverSsh(sys: Sys, pid: number = process.pid): Promise<
 // Its terminal must be local (the console or a Terminal window `who` lists with no remote host; tmux and
 // screen aren't), and the one logged in at the screen must be the admin who ran sudo.
 export async function atBoxScreen(sys: Sys, env: Record<string, string | undefined>, pid: number = process.pid): Promise<string | undefined> {
-  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return "it came over SSH";
-  if (await cameOverSsh(sys, pid)) return "it came over SSH, mosh or Tailscale SSH";
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return setup.screenOverSsh;
+  if (await cameOverSsh(sys, pid)) return setup.screenOverSshMosh;
   const t = await sys.run("/bin/ps", ["-o", "tty=", "-p", String(pid)], { timeoutMs: 5_000 }).catch(() => ({ code: -1, stdout: "" }));
   const tty = t.stdout.trim();
-  if (t.code !== 0 || !/^(console|ttys?\d{1,4})$/.test(tty)) return "it has no terminal at the box's screen";
+  if (t.code !== 0 || !/^(console|ttys?\d{1,4})$/.test(tty)) return setup.screenNoTerminal;
   const c = await sys.run("/usr/bin/stat", ["-f", "%Su", "/dev/console"], { timeoutMs: 5_000 }).catch(() => ({ code: -1, stdout: "" }));
-  if (c.code !== 0 || !env.SUDO_USER || c.stdout.trim() !== env.SUDO_USER) return "the admin who typed it isn't the one logged in at the box's screen";
+  if (c.code !== 0 || !env.SUDO_USER || c.stdout.trim() !== env.SUDO_USER) return setup.screenNotAdmin;
   const w = await sys.run("/usr/bin/who", [], { timeoutMs: 5_000 }).catch(() => ({ code: -1, stdout: "" }));
   const line = w.code === 0 ? w.stdout.split("\n").find((l) => l.trim().split(/\s+/)[1] === tty) : undefined;
-  if (!line || line.includes("(")) return "its terminal isn't one at the box's screen: tmux, screen or a remote session";
+  if (!line || line.includes("(")) return setup.screenNotLocal;
   return undefined;
 }
 
@@ -639,7 +640,7 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   const isLoaded = async (label: string) => (await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: 5_000 }).catch(() => ({ code: -1 }))).code === 0;
   const loaded = () => isLoaded(TAILSCALED_LABEL);
   const ts = (args: string[], timeoutMs: number) => d.sys.run(p.tailscale, [`--socket=${p.tailscaleSocket}`, ...args], { timeoutMs }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
-  d.say("Signing the box out of your tailnet and stopping taskbox's Tailscale. This takes up to a minute.");
+  d.say(setup.removeTsSigningOut);
   let name = "";
   let state = "";
   const running = await loaded();
@@ -653,8 +654,8 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
   const never = state === "NeedsLogin" || state === "NoState";
   const out = running && existsSync(p.tailscale) && !never ? await ts(["logout"], 20_000) : { code: -1 };
   if (out.code === 0) {
-    if (state === "Running") done.push("signed the box out of your tailnet");
-  } else if (!never) missed.push(`signing out of your tailnet: remove ${name ? `${name} ` : "this box "}in Tailscale's admin console, under Machines`);
+    if (state === "Running") done.push(setup.removeTsSignedOut);
+  } else if (!never) missed.push(setup.removeTsSignOutMissed(name ? `${name} ` : setup.removeThisBox));
   await d.sys.run("/bin/launchctl", ["bootout", `system/${TAILSCALED_LABEL}`], { timeoutMs: 10_000 }).catch(() => undefined);
   let gone = false;
   for (let i = 0; i < TAILSCALED_STOP_TRIES; i++) {
@@ -665,23 +666,23 @@ async function removeTailscale(d: OpsDeps, done: string[], missed: string[]): Pr
     await d.sys.sleep(1000);
   }
   if (!gone) {
-    missed.push("taskbox's Tailscale, which didn't stop, and the taskbox command, kept to finish it");
+    missed.push(setup.removeTsNotStopped);
     return { stuck: true };
   }
-  done.push("stopped taskbox's Tailscale");
+  done.push(setup.removeTsStopped);
   for (const [path, what] of [
-    [p.tailscaledPlist, "Tailscale's LaunchDaemon"],
-    [p.tailscaleState, "Tailscale's state"],
-    [p.tailscaleSocketDir, "Tailscale's socket"],
-    [p.oldTailscaleSocket, "Tailscale's socket under its old name"],
+    [p.tailscaledPlist, setup.removeWhatTsDaemon],
+    [p.tailscaleState, setup.removeWhatTsState],
+    [p.tailscaleSocketDir, setup.removeWhatTsSocket],
+    [p.oldTailscaleSocket, setup.removeWhatTsSocketOld],
   ] as const) {
     try {
       if (lstatExists(path)) {
         rmSync(path, { recursive: true, force: true });
-        done.push(`removed ${what}`);
+        done.push(setup.removeDone(what));
       }
     } catch (e) {
-      missed.push(`${what} (${noControl((e as Error).message).slice(0, 80)})`);
+      missed.push(setup.removeMissedWhy(what, noControl((e as Error).message).slice(0, 80)));
     }
   }
   return { stuck: false };
@@ -691,7 +692,7 @@ export const TAILSCALED_STOP_TRIES = 20;
 
 // Never detached: it boots out every op's job. Past confirm, a half-removed box only goes forward.
 const REMOVE_OP = () => opType("remove");
-const REMOVE_PHASE: Record<string, string> = { services: "Stopping taskbox's services.", images: "The downloaded images.", tailscale: "Taking the box off the tailnet.", files: "Removing taskbox's files.", accounts: "The accounts taskbox made." };
+const REMOVE_PHASE: Record<string, string> = { services: setup.removePhaseServices, images: setup.removePhaseImages, tailscale: setup.removePhaseTailscale, files: setup.removePhaseFiles, accounts: setup.removePhaseAccounts };
 
 export type Stoppable = { on(sig: "SIGINT" | "SIGTERM", f: () => void): void; off(sig: "SIGINT" | "SIGTERM", f: () => void): void; exit(code: number): void; pid: number };
 
@@ -703,7 +704,7 @@ async function staleRemoves(f: OpFolder, sys: Sys, alive: (pid: number) => boole
     const gone = pid === undefined || !alive(pid) || (typeof op.boot === "string" && boot !== undefined && op.boot !== boot);
     if (!gone) continue;
     try {
-      writeOp(f, end(op, "failed", sys.now(), { why: `it stopped part way, in ${op.phase}` }));
+      writeOp(f, end(op, "failed", sys.now(), { why: setup.removeStoppedPartWay(op.phase) }));
     } catch {}
   }
 }
@@ -716,7 +717,7 @@ export async function remove(d: OpsDeps, o: RemoveOpts): Promise<number> {
     d.paths,
     () => d.sys.now(),
     () => {
-      for (const l of ["An update, a rollback or another remove is running, and remove never runs beside one.", "", "Now: unchanged.", "Did: Nothing changed.", "Next: Wait for it to end, then type taskbox remove again."]) d.say(l);
+      for (const l of [setup.removeBusy, "", setup.removeNowUnchanged, setup.removeDidNothing, setup.removeNextWait]) d.say(l);
       return 1;
     },
     () => removeLocked(d, o),
@@ -726,7 +727,7 @@ export async function remove(d: OpsDeps, o: RemoveOpts): Promise<number> {
 async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   // Removing taskbox's Tailscale ends a session that came in over it, with remove half done and no way back in.
   if (o.overSsh) {
-    for (const l of ["taskbox remove runs at the box only: it takes the box off your tailnet, which would end this session halfway.", "", "Now: unchanged.", "Did: Nothing changed.", "Next: At the box, log in as your admin user and type taskbox remove."]) d.say(l);
+    for (const l of [setup.removeAtBoxOnly, "", setup.removeNowUnchanged, setup.removeDidNothing, setup.removeNextAtBox]) d.say(l);
     return 1;
   }
   const opsDir: OpFolder = { dir: rootStateOf(d.paths).ops, owner: d.rootUid ?? 0, ...(o.chown ? { chown: o.chown } : {}) };
@@ -735,7 +736,7 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   await staleRemoves(opsDir, d.sys, o.alive ?? pidAlive);
   const begun = begin(listOps(opsDir).ops, REMOVE_OP(), { subject: "box", params: { keepImages: o.keepImages === true }, actor: "admin" }, d.sys.now());
   if (begun.kind !== "start") {
-    for (const l of [begun.kind === "busy" ? begun.why : `A remove (${begun.op.id}) is running already. taskbox op show ${begun.op.id} -w follows it.`, "", "Now: unchanged.", "Did: Nothing changed.", "Next: Wait for it to end, then type taskbox remove again."]) d.say(l);
+    for (const l of [begun.kind === "busy" ? begun.why : setup.removeRunningAlready(begun.op.id), "", setup.removeNowUnchanged, setup.removeDidNothing, setup.removeNextWait]) d.say(l);
     return 1;
   }
   let op: Op = { ...begun.op, pid: proc?.pid ?? process.pid, ...((await bootId(d.sys).catch(() => undefined)) ? { boot: await bootId(d.sys) } : {}) };
@@ -760,21 +761,21 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
     if (op.state === "running") save(end(op, op.phase === "confirm" ? "cancelled" : "failed", d.sys.now(), { why }));
   };
   const onSig = () => {
-    stopEnd(`stopped by a signal in ${op.phase}`);
+    stopEnd(setup.removeStoppedSignal(op.phase));
     proc?.exit(130);
   };
   proc?.on("SIGINT", onSig);
   proc?.on("SIGTERM", onSig);
   try {
-  d.say(`This removes taskbox from this box: the loop, the guard that keeps Screen Sharing to Tailscale, taskbox's Tailscale, /opt/taskbox and its kept copy, the App key, and each project's state. Jobs stop running here. The box leaves your tailnet, so Tailscale SSH and Screen Sharing over Tailscale stop: run this at the box. A Tailscale app of your own is untouched. Turn Screen Sharing off first, and log ${d.paths.service} out, so remove can offer to delete the accounts taskbox made.`);
+  d.say(setup.removeIntro(d.paths.service));
   // No flag stands in for the box's own name typed at its terminal.
   const word = o.boxName ?? "yes";
   {
-    const typed = (await d.ask(o.boxName ? `Type this box's name, ${o.boxName}, to remove it: ` : "Type yes to remove it: ")).trim();
+    const typed = (await d.ask(o.boxName ? setup.removeAskName(o.boxName) : setup.removeAskYes)).trim();
     // LocalHostName is often mixed case: the name is compared in lower case.
     if (typed.toLowerCase() !== word.toLowerCase()) {
-      save(end(op, "cancelled", d.sys.now(), { why: "the confirmation wasn't typed" }));
-      for (const l of ["", "Now: unchanged.", "Did: Nothing changed.", "Next: Nothing to do."]) d.say(l);
+      save(end(op, "cancelled", d.sys.now(), { why: setup.removeNotTyped }));
+      for (const l of ["", setup.removeNowUnchanged, setup.removeDidNothing, setup.removeNextNothing]) d.say(l);
       return 1;
     }
   }
@@ -782,41 +783,41 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   const done: string[] = [];
   const missed: string[] = [];
   const pending = readStateJson<{ slug?: unknown }>(join(dirname(d.paths.boxSettings), "connect-pending.json"));
-  const unfinished = typeof pending?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(pending.slug) ? ` taskbox connect github made the App ${pending.slug} and didn't finish: delete it on GitHub, org Settings, Developer settings, GitHub Apps, ${pending.slug}, Advanced.` : "";
+  const unfinished = typeof pending?.slug === "string" && /^[a-z0-9-]{1,64}$/.test(pending.slug) ? setup.removeUnfinishedApp(pending.slug) : "";
   if (o.serviceUid !== undefined) {
     await d.sys.run("/bin/launchctl", ["bootout", `gui/${o.serviceUid}/${AGENT_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
-    done.push("stopped the loop");
+    done.push(setup.removeDoneLoop);
   }
   // Remove never reads ci's key as root. With the loop stopped, any JIT runner left is offline and takes no job.
-  done.push("left this box's runners for GitHub to drop within a day");
+  done.push(setup.removeDoneRunners);
   // guardwatch first, so it never restarts the guard. With the pf rules gone, Screen Sharing reaches every network again.
   const watchPlist = watchPaths(d.paths).plist;
   if (existsSync(watchPlist)) {
     await d.sys.run("/bin/launchctl", ["bootout", `system/${GUARDWATCH_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
     rmSync(watchPlist, { force: true });
-    done.push("removed guardwatch, which restarted a stuck guard");
+    done.push(setup.removeDoneGuardwatch);
   }
-  for (const what of await tidyRetired(d).catch(() => [] as string[])) done.push(`removed ${what}`);
+  for (const what of await tidyRetired(d).catch(() => [] as string[])) done.push(setup.removeDone(what));
   await d.sys.run("/bin/launchctl", ["bootout", `system/${GUARD_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
   // launchd owns them, so no pid is signalled.
   const notStopped: string[] = [];
   const stopped = await stopChildren({ sys: d.sys, ops: { dir: rootStateOf(d.paths).ops, owner: d.rootUid ?? 0 }, events: eventLog("guard", { dir: rootStateOf(d.paths).events, owner: d.rootUid ?? 0 }, d.sys), log: (l) => notStopped.push(l) }, "taskbox is being removed").catch(() => []);
-  if (stopped.length) done.push(`stopped ${stopped.length} operation${stopped.length === 1 ? "" : "s"} that ${stopped.length === 1 ? "was" : "were"} running`);
-  if (notStopped.length) missed.push(`${notStopped.length} operation${notStopped.length === 1 ? "'s job" : "s' jobs"}, which launchd couldn't end`);
-  if (await dropReloadJob(d.sys, d.paths)) done.push("removed undo's LaunchDaemon that loads tailscaled again");
+  if (stopped.length) done.push(setup.removeDoneOps(stopped.length, stopped.length === 1 ? "" : "s", stopped.length === 1 ? setup.wasWord : setup.wereWord));
+  if (notStopped.length) missed.push(setup.removeOpsNotStopped(notStopped.length, notStopped.length === 1 ? setup.removeOneJob : setup.removeManyJobs));
+  if (await dropReloadJob(d.sys, d.paths)) done.push(setup.removeDoneUndoDaemon);
   const flushed = await d.sys.run(PFCTL, ["-a", ANCHOR, "-F", "rules"]);
-  if (flushed.code === 0) done.push("removed the guard's pf rules");
-  else missed.push("the guard's pf rules");
+  if (flushed.code === 0) done.push(setup.removeDonePf);
+  else missed.push(setup.removeMissedPf);
   phase("images");
   const tart = join(d.paths.serviceHome, ".tart");
-  if (existsSync(tart) && o.keepImages) done.push("kept the images");
+  if (existsSync(tart) && o.keepImages) done.push(setup.removeKeptImages);
   else if (existsSync(tart)) {
     const kb = Number((await d.sys.run("/usr/bin/du", ["-sk", tart])).stdout.trim().split(/\s+/)[0]) || 0;
-    if ((await d.ask(`Also delete the downloaded images, about ${(kb / 1024 / 1024).toFixed(0)} GB? Type yes to delete them: `)).trim().toLowerCase() === "yes") {
+    if ((await d.ask(setup.removeAskImages((kb / 1024 / 1024).toFixed(0)))).trim().toLowerCase() === "yes") {
       const r = await runAsService(d.sys, o.serviceUid, ["/bin/rm", "-rf", "--", tart]);
-      if (r) missed.push(`the images (${r})`);
-      else done.push(`deleted the images, about ${(kb / 1024 / 1024).toFixed(0)} GB`);
-    } else done.push("kept the images");
+      if (r) missed.push(setup.removeMissedImages(r));
+      else done.push(setup.removeDoneImages((kb / 1024 / 1024).toFixed(0)));
+    } else done.push(setup.removeKeptImages);
   }
   // Before /opt/taskbox, whose tailscale command signs the box out.
   phase("tailscale");
@@ -833,79 +834,79 @@ async function removeLocked(d: OpsDeps, o: RemoveOpts): Promise<number> {
   })();
   const keepInstall = ts.stuck;
   for (const [path, what] of [
-    ...(ours && !keepInstall ? [[d.paths.commandLink, "the taskbox command"] as const] : []),
-    ...(keepInstall ? [] : ([[d.paths.opt, "/opt/taskbox"], [d.paths.prev, "the kept install's link"], ...installs.map((i) => [i, `the install folder ${basename(i)}`] as const)] as const)),
-    [d.paths.pathsD, "the PATH entry"],
-    [d.paths.agentPlist, "the loop's LaunchAgent"],
-    [d.paths.guardPlist, "the guard's LaunchDaemon"],
-    [d.paths.guardState, "the guard's record"],
+    ...(ours && !keepInstall ? [[d.paths.commandLink, setup.removeWhatCommand] as const] : []),
+    ...(keepInstall ? [] : ([[d.paths.opt, setup.removeWhatOpt], [d.paths.prev, setup.removeWhatKeptLink], ...installs.map((i) => [i, setup.removeWhatInstallFolder(basename(i))] as const)] as const)),
+    [d.paths.pathsD, setup.removeWhatPath],
+    [d.paths.agentPlist, setup.removeWhatAgentPlist],
+    [d.paths.guardPlist, setup.removeWhatGuardPlist],
+    [d.paths.guardState, setup.removeWhatGuardRecord],
     // The log stays while tailscaled runs, since it writes there.
     ...(keepInstall
       ? []
       : ([
-          [d.paths.tailscaledLog, "tailscaled's log"],
-          [`${d.paths.tailscaledLog}.0`, "tailscaled's older log"],
-          [`${d.paths.tailscaledLog}.0.new`, "tailscaled's older log, half written"],
-          [`${d.paths.tailscaledLog}.old`, "the log moved aside"],
+          [d.paths.tailscaledLog, setup.removeWhatTsLog],
+          [`${d.paths.tailscaledLog}.0`, setup.removeWhatTsLogOlder],
+          [`${d.paths.tailscaledLog}.0.new`, setup.removeWhatTsLogHalf],
+          [`${d.paths.tailscaledLog}.old`, setup.removeWhatLogAside],
         ] as const)),
-    [reloadToken(d.paths), "undo's token to load tailscaled again"],
-    [d.paths.installId, "the install ID"],
-    [d.paths.approverPin, "the pinned approver key"],
-    ...pfFiles(d.paths).map((f) => [f, "the guard's record of VM starts"] as const),
-    [d.paths.actionsKeyDir, "the Apps' keys"],
-    [d.paths.boxSettings, "the box's own settings"],
-    [join(dirname(d.paths.boxSettings), "connect-pending.json"), "the job source App connect hadn't finished"],
+    [reloadToken(d.paths), setup.removeWhatToken],
+    [d.paths.installId, setup.removeWhatInstallId],
+    [d.paths.approverPin, setup.removeWhatApproverPin],
+    ...pfFiles(d.paths).map((f) => [f, setup.removeWhatVmStarts] as const),
+    [d.paths.actionsKeyDir, setup.removeWhatAppKeys],
+    [d.paths.boxSettings, setup.removeWhatBoxSettings],
+    [join(dirname(d.paths.boxSettings), "connect-pending.json"), setup.removeWhatPending],
   ] as const) {
     try {
       if (lstatExists(path)) {
         rmSync(path, { recursive: true, force: true });
-        done.push(`removed ${what}`);
+        done.push(setup.removeDone(what));
       }
     } catch (e) {
-      missed.push(`${what} (${noControl((e as Error).message).slice(0, 80)})`);
+      missed.push(setup.removeMissedWhy(what, noControl((e as Error).message).slice(0, 80)));
     }
   }
-  // The service can't remove its folder from root's parent, so it empties it as itself. rmSync never follows a link.
+  // The service can' remove its folder from root's parent, so it empties it as itself. rmSync never follows a link.
   if (lstatExists(d.paths.shared)) {
     const r = await runAsService(d.sys, o.serviceUid, ["/usr/bin/find", d.paths.shared, "-mindepth", "1", "-delete"]);
     try {
       if (r) throw new Error(r);
       const st = lstatSync(d.paths.shared);
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error("it isn't a folder");
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(setup.removeNotFolder);
       rmdirSync(d.paths.shared);
-      done.push("removed the job history");
+      done.push(setup.removeDoneHistory);
     } catch (e) {
-      missed.push(`the job history (${noControl((e as Error).message).slice(0, 80)})`);
+      missed.push(setup.removeMissedHistory(noControl((e as Error).message).slice(0, 80)));
     }
   }
   // The service's own folder is deleted as the service, so a link it swaps in mid-delete can only reach its own files.
   if (lstatExists(d.paths.state)) {
     const r = await runAsService(d.sys, o.serviceUid, ["/bin/rm", "-rf", "--", d.paths.state]);
-    if (r) missed.push(`the App key and the projects' state (${r})`);
-    else done.push("removed the App key and the projects' state");
+    if (r) missed.push(setup.removeMissedState(r));
+    else done.push(setup.removeDoneState);
   }
   phase("accounts");
   const accounts = await removeAccounts(d, o, done, missed);
-  save(end(op, missed.length ? "failed" : "succeeded", d.sys.now(), { result: { done: done.length, missed: missed.length }, ...(missed.length ? { why: `${missed.length} thing${missed.length === 1 ? "" : "s"} weren't removed` } : {}) }));
+  save(end(op, missed.length ? "failed" : "succeeded", d.sys.now(), { result: { done: done.length, missed: missed.length }, ...(missed.length ? { why: setup.removeWhy(missed.length, missed.length === 1 ? "" : "s") } : {}) }));
   try {
     if (!accounts.kept) for (const dir of [rootStateOf(d.paths).ops, rootStateOf(d.paths).events]) if (lstatExists(dir)) rmSync(dir, { recursive: true, force: true });
     if (lstatExists(dirname(d.paths.shared)) && !accounts.kept) rmdirSync(dirname(d.paths.shared));
   } catch (e) {
-    missed.push(`${dirname(d.paths.shared)} (${noControl((e as Error).message).slice(0, 80)})`);
+    missed.push(setup.removeMissedWhy(dirname(d.paths.shared), noControl((e as Error).message).slice(0, 80)));
   }
   d.say("");
-  d.say(`Now: removed${missed.length ? ", except what's listed below" : ""}. taskbox isn't installed.`);
-  d.say(`Did: ${done.join("; ")}.`);
-  if (missed.length) d.say(`Not removed: ${missed.join("; ")}.`);
+  d.say(setup.removeNowDone(missed.length ? setup.removeExcept : ""));
+  d.say(setup.removeDid(done.join("; ")));
+  if (missed.length) d.say(setup.removeNotRemoved(missed.join("; ")));
   // GitHub won't delete an App's only key, so the cut-off is uninstalling the App.
-  if (ts.stuck) d.say("taskbox's Tailscale didn't stop, so the taskbox command was kept to finish the job: restart the Mac, then type taskbox remove again.");
-  const byHand = accounts.byHand.length ? ` In System Settings, Users & Groups, delete ${accounts.byHand.join(" and ")} if you no longer need ${accounts.byHand.length === 1 ? "it" : "them"}.` : "";
+  if (ts.stuck) d.say(setup.removeTsStuck);
+  const byHand = accounts.byHand.length ? setup.removeByHand(accounts.byHand.join(" and "), accounts.byHand.length === 1 ? setup.removeIt : setup.removeThem) : "";
   const state = dirname(d.paths.shared);
-  const folder = !accounts.kept ? "" : accounts.keptNames.length ? ` Once you delete ${accounts.keptNames.join(" and ")}, delete the folder ${state} too, in Finder (Go, Go to Folder), with your admin password.` : ` Once Screen Sharing's list is as you want it, delete the folder ${state}, in Finder (Go, Go to Folder), with your admin password.`;
-  d.say(`Next: Turn Screen Sharing off in System Settings, General, Sharing, since nothing keeps it to Tailscale now.${byHand}${folder} Then, if no other box uses the App, uninstall it on GitHub: org Settings, Third-party Access, GitHub Apps, the box's App, Configure, Uninstall. GitHub also keeps the job source App, if the box had one, until you delete it: org Settings, Developer settings, GitHub Apps.${unfinished}`);
+  const folder = !accounts.kept ? "" : accounts.keptNames.length ? setup.removeFolderNames(accounts.keptNames.join(" and "), state) : setup.removeFolderList(state);
+  d.say(setup.removeNext(byHand, folder, unfinished));
   return missed.length ? 1 : 0;
   } catch (e) {
-    stopEnd(`it failed in ${op.phase}: ${String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)}`);
+    stopEnd(setup.removeFailedIn(op.phase, String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120)));
     throw e;
   } finally {
     proc?.off("SIGINT", onSig);
@@ -925,42 +926,42 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
   // Only on "no such user", never on a lookup that failed.
   for (const name of Object.keys(rec.made)) if ((await lookup(d.sys, name)) === "gone") delete rec.made[name];
   const ss = await undoScreenSharing(d.sys, rec);
-  if (ss.removed.length) done.push(`took ${ss.removed.join(" and ")} off Screen Sharing's list`);
-  for (const n of ss.failed) missed.push(`${n} on Screen Sharing's list`);
+  if (ss.removed.length) done.push(setup.removeTookOffList(ss.removed.join(" and ")));
+  for (const n of ss.failed) missed.push(setup.removeOnList(n));
   // With the settings unreadable, taskbox can't tell who is a person, so it deletes no account.
-  const { delete: offer, left } = o.people ? await removable(d.sys, rec, o.people) : { delete: [], left: Object.keys(rec.made).map((n) => `${n} (taskbox.json can't be read, so no account is deleted)`) };
+  const { delete: offer, left } = o.people ? await removable(d.sys, rec, o.people) : { delete: [], left: Object.keys(rec.made).map((n) => setup.removeNoSettings(n)) };
   const byHand: string[] = [];
   const logged = await loginSessions(d.sys).catch(() => ({ users: [] as string[], known: false }));
   for (const { name, role } of offer) {
     if (!logged.known || logged.users.includes(name)) {
-      missed.push(`the account ${name} (${logged.known ? "it is logged in" : "taskbox can't tell whether it is logged in"}: log it out, then delete it in System Settings, Users & Groups)`);
+      missed.push(setup.removeLoggedIn(name, logged.known ? setup.removeItLoggedIn : setup.removeCantTellLoggedIn));
       continue;
     }
     // taskbox's own two have no home of their own: /var/empty is the system's, so only their record goes.
     const homeless = role === "net" || role === "gh";
-    const what = role === "service" ? "the account that ran jobs, and its home folder" : role === "agent" ? "the account agents reached over Tailscale SSH, and its home folder" : role === "net" ? "taskbox's account for network capture" : role === "gh" ? "taskbox's account for the GitHub key keeper" : "an account taskbox made";
-    if ((await d.ask(`Delete ${name}, ${what}? Type yes to delete it: `)).trim().toLowerCase() !== "yes") {
-      done.push(`kept the account ${name}`);
+    const what = role === "service" ? setup.removeRoleService : role === "agent" ? setup.removeRoleAgent : role === "net" ? setup.removeRoleNet : role === "gh" ? setup.removeRoleGh : setup.removeRoleOther;
+    if ((await d.ask(setup.removeAskDelete(name, what))).trim().toLowerCase() !== "yes") {
+      done.push(setup.removeKeptAccount(name));
       continue;
     }
     // Checked again at the moment of the delete: the same uid and GeneratedUID it was made with.
     const m = rec.made[name];
     if (!m || !(await stillMade(d.sys, name, m))) {
-      missed.push(`the account ${name} (its ID changed since it was offered), left as it is`);
+      missed.push(setup.removeIdChanged(name));
       continue;
     }
     const r = homeless ? await d.sys.run("/usr/bin/dscl", [".", "-delete", `/Users/${name}`], { timeoutMs: 10_000 }) : await d.sys.run("/usr/sbin/sysadminctl", ["-deleteUser", name], { timeoutMs: 120_000 });
     if (r.code === 0 && (await uidOf(d.sys, name)) === undefined) {
       delete rec.made[name];
       save();
-      done.push(`deleted the account ${name}`);
-    } else missed.push(`the account ${name} (${homeless ? "dscl" : "sysadminctl"} exit ${r.code})`);
+      done.push(setup.removeDeletedAccount(name));
+    } else missed.push(setup.removeAccountExit(name, homeless ? "dscl" : "sysadminctl", r.code));
   }
-  for (const l of left) missed.push(`the account ${l}, left as it is`);
+  for (const l of left) missed.push(setup.removeAccountLeft(l));
   for (const [group, g] of Object.entries(rec.groups ?? {})) {
     if (rec.made[group] || rec.unknown?.[group]) continue;
     const why = await removeGroup(d.sys, { made: {}, groups: { [group]: g } }, group);
-    if (why) missed.push(`the group ${why}, left as it is`);
+    if (why) missed.push(setup.removeGroupLeft(why));
     else {
       delete rec.groups![group];
       save();
@@ -970,7 +971,7 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
   // Set back only while it is a standard account with taskbox's shell, and nobody's person account.
   const agent = d.paths.agent;
   const agentNow = agent === undefined ? "gone" : await lookup(d.sys, agent);
-  if (agentNow === "unknown") missed.push(`${agent}'s home (taskbox can't tell whether ${agent} is there), left as it is`);
+  if (agentNow === "unknown") missed.push(setup.removeAgentHomeUnknown(agent!));
   let agentGone = agentNow === "gone";
   if (agent !== undefined && typeof agentNow === "number" && rec.made[agent]?.role !== "agent") {
     const shell = /UserShell:\s*(\S+)/.exec((await d.sys.run("/usr/bin/dscl", [".", "-read", `/Users/${agent}`, "UserShell"], { timeoutMs: 5_000 })).stdout)?.[1];
@@ -979,20 +980,20 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
       const r = await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${agent}`, "UserShell", "/usr/bin/false"], { timeoutMs: 10_000 });
       if (r.code === 0) {
         const h = await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${agent}`, "NFSHomeDirectory", `/Users/${agent}`], { timeoutMs: 10_000 });
-        done.push(`set ${agent}'s shell back to none${h.code === 0 ? `, and its home back to /Users/${agent}` : ""}`);
+        done.push(setup.removeAgentShellBack(agent, h.code === 0 ? setup.removeAgentHomeBack(agent) : ""));
         if (rec.made[agent]?.role === "placed") delete rec.made[agent];
-        if (h.code !== 0) missed.push(`${agent}'s home, still taskbox's folder`);
+        if (h.code !== 0) missed.push(setup.removeAgentHomeStill(agent));
         agentGone = h.code === 0;
-      } else missed.push(`${agent}'s shell, still taskbox's`);
-    } else if (shell === REMOTE_SHELL) missed.push(`${agent}'s shell, still taskbox's: it isn't a standard account taskbox placed`);
+      } else missed.push(setup.removeAgentShellStill(agent));
+    } else if (shell === REMOTE_SHELL) missed.push(setup.removeAgentShellNotPlaced(agent));
     byHand.push(agent);
   }
   if (agentGone && d.paths.agentHome && lstatExists(d.paths.agentHome)) {
     try {
       rmSync(d.paths.agentHome, { recursive: true, force: true });
-      done.push("removed the agent's empty home");
+      done.push(setup.removeAgentHomeRemoved);
     } catch (e) {
-      missed.push(`the agent's home (${noControl((e as Error).message).slice(0, 80)})`);
+      missed.push(setup.removeAgentHomeMissed(noControl((e as Error).message).slice(0, 80)));
     }
   }
   if (!rec.made[d.paths.service] && !offer.some((x) => x.name === d.paths.service)) byHand.unshift(d.paths.service);
@@ -1001,7 +1002,7 @@ async function removeAccounts(d: OpsDeps, o: { people?: readonly string[]; chown
     if (kept) writeRecord(w, d.paths.accountsRecord, { made: rec.made, ...(rec.groups && Object.keys(rec.groups).length ? { groups: rec.groups } : {}), ...(ss.failed.length ? { screenSharing: { added: ss.failed } } : {}), ...(rec.unknown ? { unknown: rec.unknown } : {}) });
     else if (lstatExists(d.paths.accountsRecord)) rmSync(d.paths.accountsRecord, { force: true });
   } catch (e) {
-    missed.push(`the accounts record (${noControl((e as Error).message).slice(0, 80)})`);
+    missed.push(setup.removeRecordMissed(noControl((e as Error).message).slice(0, 80)));
   }
   return { kept, keptNames: [...Object.keys(rec.made), ...pool.kept], byHand };
 }
@@ -1012,13 +1013,13 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
   const w = { chown: o.chown ?? chownSync, rootUid: d.rootUid ?? 0 };
   const read = readPoolRecord(d.paths.poolRecord, w.rootUid);
   if (read === "bad") {
-    missed.push(`${d.paths.poolRecord}, which isn't root's plain file, so no workspace account is deleted`);
+    missed.push(setup.removePoolRecordBad(d.paths.poolRecord));
     return { kept: [d.paths.poolRecord] };
   }
   const rec: PoolRecord = { made: { ...read.made }, groups: { ...read.groups } };
   if (!o.people) {
-    for (const name of Object.keys(rec.made)) missed.push(`the account ${name} (taskbox.json can't be read, so no account is deleted)`);
-    return { kept: [...Object.keys(rec.made), ...Object.keys(rec.groups).map((g) => `the group ${g}`)] };
+    for (const name of Object.keys(rec.made)) missed.push(setup.removePoolNoSettings(name));
+    return { kept: [...Object.keys(rec.made), ...Object.keys(rec.groups).map((g) => setup.removeTheGroup(g))] };
   }
   for (const [name, m] of Object.entries(rec.made)) {
     const now = await lookup(d.sys, name);
@@ -1026,7 +1027,7 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
     const person = (o.people ?? []).some((p) => p.toLowerCase() === name.toLowerCase());
     // Never a delete on missing evidence.
     if (now === "unknown") {
-      missed.push(`the account ${name} (taskbox can't tell whether it is there), left as it is`);
+      missed.push(setup.removePoolUnknown(name));
       continue;
     }
     if (uid === undefined) {
@@ -1036,68 +1037,68 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
         continue;
       }
       if (state === "unknown") {
-        missed.push(`the account ${name} (taskbox can't read its record), left as it is`);
+        missed.push(setup.removePoolRecordUnread(name));
         continue;
       }
-      if (person || (await d.ask(`Delete ${name}, a workspace account taskbox started to make and didn't finish? Type yes to delete it: `)).trim().toLowerCase() !== "yes") {
-        done.push(`kept the account ${name}`);
+      if (person || (await d.ask(setup.removeAskHalfMade(name))).trim().toLowerCase() !== "yes") {
+        done.push(setup.removeKeptAccount(name));
         continue;
       }
       const r = await d.sys.run("/usr/bin/dscl", [".", "-delete", `/Users/${name}`], { timeoutMs: 10_000 });
       if (r.code === 0) {
         delete rec.made[name];
-        done.push(`deleted the half-made account ${name}`);
-      } else missed.push(`the half-made account ${name} (dscl exit ${r.code})`);
+        done.push(setup.removeDeletedHalfMade(name));
+      } else missed.push(setup.removeHalfMadeExit(name, r.code));
       continue;
     }
     if (!(await stillMade(d.sys, name, { role: "pool", ...m }))) {
-      missed.push(`the account ${name} (its ID isn't the one taskbox made), left as it is`);
+      missed.push(setup.removePoolIdChanged(name));
       continue;
     }
     if (person || (await adminState(d.sys, name)) !== "standard") {
-      missed.push(`the account ${name} (${person ? "a person's account" : "not a standard user"}), left as it is`);
+      missed.push(setup.removePoolNotOffered(name, person ? setup.removePersonsAccount : setup.removeNotStandard));
       continue;
     }
     if (!logged.known || logged.users.includes(name)) {
-      missed.push(`the account ${name} (${logged.known ? "it is logged in" : "taskbox can't tell whether it is logged in"}: log it out, then delete it in System Settings, Users & Groups)`);
+      missed.push(setup.removeLoggedIn(name, logged.known ? setup.removeItLoggedIn : setup.removeCantTellLoggedIn));
       continue;
     }
-    if ((await d.ask(`Delete ${name}, the account workspaces ran in, and its home folder, with the files agents saved there? Type yes to delete it: `)).trim().toLowerCase() !== "yes") {
-      done.push(`kept the account ${name}`);
+    if ((await d.ask(setup.removeAskPool(name))).trim().toLowerCase() !== "yes") {
+      done.push(setup.removeKeptAccount(name));
       continue;
     }
     // Its processes first: an account with a process left can't be deleted cleanly.
     if (!(await stopProcesses(d.sys, uid))) {
-      missed.push(`the account ${name} (its processes didn't stop: restart the Mac, then type taskbox remove again)`);
+      missed.push(setup.removePoolProcesses(name));
       continue;
     }
     const r = await d.sys.run("/usr/sbin/sysadminctl", ["-deleteUser", name], { timeoutMs: 120_000 });
     if (r.code !== 0 || (await uidOf(d.sys, name)) !== undefined) {
-      missed.push(`the account ${name} (sysadminctl exit ${r.code})`);
+      missed.push(setup.removeAccountExit(name, "sysadminctl", r.code));
       continue;
     }
     delete rec.made[name];
-    done.push(`deleted the account ${name}`);
+    done.push(setup.removeDeletedAccount(name));
     for (const f of [d.paths.cronDeny, d.paths.atDeny]) {
       const why = undenyIn(w, f, name);
-      if (why) missed.push(`${name}'s line in ${f} (${why})`);
+      if (why) missed.push(setup.removeLineIn(name, f, why));
     }
   }
   for (const group of Object.keys(rec.groups)) {
     if (rec.made[group]) continue;
     const why = await removeGroup(d.sys, rec, group);
-    if (why) missed.push(`the group ${why}, left as it is`);
+    if (why) missed.push(setup.removeGroupLeft(why));
     else {
       delete rec.groups[group];
-      done.push(`deleted the group ${group}`);
+      done.push(setup.removeDeletedGroup(group));
     }
   }
-  const kept = [...Object.keys(rec.made), ...Object.keys(rec.groups).map((g) => `the group ${g}`)];
+  const kept = [...Object.keys(rec.made), ...Object.keys(rec.groups).map((g) => setup.removeTheGroup(g))];
   try {
     if (kept.length) writePoolRecord(w, d.paths.poolRecord, rec);
     else if (lstatExists(d.paths.poolRecord)) rmSync(d.paths.poolRecord, { force: true });
   } catch (e) {
-    missed.push(`the workspace account's record (${noControl((e as Error).message).slice(0, 80)})`);
+    missed.push(setup.removePoolRecordMissed(noControl((e as Error).message).slice(0, 80)));
   }
   return { kept };
 }
@@ -1105,13 +1106,13 @@ async function removePool(d: OpsDeps, o: { people?: readonly string[]; chown?: (
 export async function unlock(d: OpsDeps, c: CheckContext, tty: (argv: string[]) => number): Promise<number> {
   const now = await serviceUnlocksDisk(c);
   if (now.status !== "FAIL") {
-    d.say(now.status === "OK" ? `${d.paths.service} can already unlock the disk.` : "FileVault is off, so a restart asks for no password.");
-    for (const l of footer(await stateNow(d), "Nothing changed.")) d.say(l);
+    d.say(now.status === "OK" ? setup.unlockAlready(d.paths.service) : setup.unlockFileVaultOff);
+    for (const l of footer(await stateNow(d), setup.didNothingChanged)) d.say(l);
     return 0;
   }
   // An unlock list that can't be read is never read as "can't unlock": fdesetup isn't asked.
   if ((await canUnlock(d.sys, d.paths.service)) === "unknown") {
-    for (const l of footer(await stateNow(d), `Nothing changed: ${UNLOCK_UNKNOWN}.`, "Type taskbox unlock again. If it stays so, restart the Mac.")) d.say(l);
+    for (const l of footer(await stateNow(d), setup.unlockDidUnknown(UNLOCK_UNKNOWN), setup.unlockNextAgainRestart)) d.say(l);
     return 1;
   }
   d.say(unlockAsks(d.paths.service));
@@ -1119,12 +1120,12 @@ export async function unlock(d: OpsDeps, c: CheckContext, tty: (argv: string[]) 
   const after = await serviceUnlocksDisk(c);
   const done = after.status === "OK";
   const s = d.paths.service;
-  const did = done ? `${s} can now unlock the disk. After the next restart, type ${s}'s password once at the FileVault screen.` : `${s} still can't unlock the disk (fdesetup ended with ${code}).`;
-  for (const l of footer(await stateNow(d), did, done ? NOTHING : "Type taskbox unlock again.")) d.say(l);
+  const did = done ? setup.unlockDone(s) : setup.unlockStill(s, code);
+  for (const l of footer(await stateNow(d), did, done ? NOTHING : setup.unlockNextAgain)) d.say(l);
   return done ? 0 : 1;
 }
 
-export const unlockAsks = (service: string) => `macOS asks for an admin's name and password, then for ${service}'s password.`;
+export const unlockAsks = (service: string) => setup.unlockAsks(service);
 
 async function restorePlists(d: OpsDeps, kept: string): Promise<string | undefined> {
   const agent = readText(join(kept, "app/launchd", `${AGENT_LABEL}.plist`));
@@ -1138,7 +1139,7 @@ async function restorePlists(d: OpsDeps, kept: string): Promise<string | undefin
     if (i) await d.sys.sleep(2000);
     boot = await d.sys.run("/bin/launchctl", ["bootstrap", "system", d.paths.guardPlist], { timeoutMs: LAUNCHCTL_MS });
   }
-  return boot.code === 0 ? undefined : `The guard didn't start again (${noControl(boot.stderr).trim().slice(0, 80) || `launchctl exit ${boot.code}`}). Keep Screen Sharing off, and type taskbox check.`;
+  return boot.code === 0 ? undefined : setup.undoGuardNotAgain(noControl(boot.stderr).trim().slice(0, 80) || setup.installLaunchctlExit(boot.code));
 }
 
 // It takes the box back with undo past its deadline, which is at most MAX_HOLD_MS after placing. Time used is on
@@ -1172,7 +1173,7 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
       last = Number(readFileSync(mark, "utf8")) || 0;
     } catch {}
     if (d.sys.now() - last >= 60 * 60_000) {
-      log("rollback watcher: its file can't be read, so it keeps watching and moves nothing. Type taskbox check");
+      log(setup.logWatchUnreadable);
       writeFileSync(mark, String(d.sys.now()), { mode: 0o600 });
     }
     return 1;
@@ -1192,10 +1193,10 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
     (h) => {
       // Another update or undo: the next minute tries again.
       if (h.since === undefined || now - h.since < BLOCKED_AFTER_MS) return "busy" as const;
-      const blocked = `process ${h.pid} has held the update lock since ${new Date(h.since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      const blocked = setup.watchLockHeld(h.pid, new Date(h.since).toISOString().slice(0, 16).replace("T", " "));
       const fresh = readRollbackWatch(d.paths) ?? w;
       if (fresh.blocked !== blocked || now - (fresh.blockedLogAt ?? 0) >= 60 * 60_000) {
-        log(`rollback watcher: ${tag} can't be checked: ${blocked}. If no update or undo is running, restart the box`);
+        log(setup.logWatchBlocked(tag, blocked));
         writeRollbackWatch(d.paths, { ...fresh, blocked, blockedLogAt: now });
       }
       return "busy" as const;
@@ -1206,24 +1207,24 @@ export async function rollbackWatch(d: OpsDeps, log: (line: string) => void): Pr
       if (!at || at.proved === true) return "done" as const;
       if (!decideWatch(at, clocks, watchUsed(d, at, clocks))) return "wait" as const;
       if (linkTarget(d.paths.opt) !== at.to || linkTarget(d.paths.prev) !== at.back) {
-        log(`rollback watcher: ${tag} wasn't proved by its deadline, but the box no longer runs it, so nothing was moved`);
+        log(setup.logWatchNotRunning(tag));
         return "done" as const;
       }
-      log(`rollback watcher: ${tag} wasn't proved by its deadline, so the box goes back to the install before`);
+      log(setup.logWatchGoesBack(tag));
       const said: string[] = [];
       const code = await undo({ ...d, say: (l) => said.push(l), ask: async () => "no" }, { yes: true, locked: true, floorFrom: join(at.back, "app") });
-      for (const l of said) log(`rollback watcher: ${noControl(l).slice(0, 300)}`);
+      for (const l of said) log(setup.logWatchSaid(noControl(l).slice(0, 300)));
       if (code === 0) return "done" as const;
       // What the guard wrote while undo ran is kept: a proof ends the watch, a later deadline stands.
       const fresh = readRollbackWatch(d.paths) ?? at;
       if (fresh.proved === true) {
-        log(`rollback watcher: ${tag} was proved while going back failed, so nothing was moved`);
+        log(setup.logWatchProved(tag));
         return "done" as const;
       }
       const failures = (fresh.failures ?? 0) + 1;
-      const why = noControl(said.find((l) => l.startsWith("Can't go back")) ?? said[0] ?? "undo stopped").slice(0, 200);
+      const why = noControl(said.find((l) => l.startsWith("Can't go back")) ?? said[0] ?? setup.undoStoppedWhy).slice(0, 200);
       writeRollbackWatch(d.paths, { ...fresh, failures, lastError: why, nextTry: now + retryAfterMs(failures), blocked: undefined });
-      log(`rollback watcher: going back failed (${why}). It tries again in ${retryAfterMs(failures) / 60_000} minutes`);
+      log(setup.logWatchFailed(why, retryAfterMs(failures) / 60_000));
       return "failed" as const;
     },
   );

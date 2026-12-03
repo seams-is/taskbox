@@ -4,6 +4,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { basename, dirname, join } from "node:path";
 import { type Installed, type Paths, readJson } from "./config.ts";
 import { keptInstalls } from "./update/records.ts";
+import { setup } from "./copy/index.ts";
 
 // The last six characters come from mkdtemp, so an install never builds over the one running.
 export const INSTALL_NAME = /^taskbox-(?:[0-9a-f]{7,40}|(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})(?:-rc\.[1-9]\d{0,3})?)-[A-Za-z0-9]{6}$/;
@@ -47,11 +48,11 @@ export function swapIn(p: Paths, dir: string): string | undefined {
   }
   if (st.isSymbolicLink()) {
     const old = linkTarget(p.opt);
-    if (!old) throw new Error(`${p.opt} links somewhere that isn't an install folder`);
+    if (!old) throw new Error(setup.optLinksElsewhere(p.opt));
     relink(p.opt, basename(dir));
     return old;
   }
-  if (!st.isDirectory()) throw new Error(`${p.opt} is neither a folder nor taskbox's link`);
+  if (!st.isDirectory()) throw new Error(setup.optNeither(p.opt));
   let commit = "0000000";
   try {
     const c = readJson<Installed>(join(p.opt, "installed.json")).commit;
@@ -100,30 +101,30 @@ export function commandLinkProblem(p: Paths, rootUid = 0, need = true): string |
     try {
       st = lstatSync(dir);
     } catch {
-      if (need) return `${dir} is missing`;
+      if (need) return setup.dirMissing(dir);
       continue;
     }
-    if (st.isSymbolicLink() || !st.isDirectory()) return `${dir} isn't a folder`;
-    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return `${dir} can be changed by someone other than root`;
+    if (st.isSymbolicLink() || !st.isDirectory()) return setup.dirNotFolder(dir);
+    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return setup.dirChangeable(dir);
   }
   let l;
   try {
     l = lstatSync(p.commandLink);
   } catch {
-    return need ? `${p.commandLink} is missing` : undefined;
+    return need ? setup.linkMissing(p.commandLink) : undefined;
   }
-  if (!l.isSymbolicLink()) return `${p.commandLink} is there, and it isn't taskbox's link`;
+  if (!l.isSymbolicLink()) return setup.linkNotOurs(p.commandLink);
   if (!need) return undefined;
-  if (l.uid !== rootUid) return `${p.commandLink} isn't root's`;
-  if (readlinkSync(p.commandLink) !== join(p.bin, "taskbox")) return `${p.commandLink} doesn't point at ${join(p.bin, "taskbox")}`;
+  if (l.uid !== rootUid) return setup.linkNotRoots(p.commandLink);
+  if (readlinkSync(p.commandLink) !== join(p.bin, "taskbox")) return setup.linkWrongTarget(p.commandLink, join(p.bin, "taskbox"));
   return undefined;
 }
 
 export function commandLinkFix(why: string): string {
   const path = why.split(" ")[0];
-  if (/can be changed/.test(why)) return `As your admin user, make ${path} root's, writable by root only (chown root:wheel, then chmod go-w).`;
-  if (/isn't a folder/.test(why)) return `taskbox puts its command in ${path}, so it must be a real folder that only root can change. As your admin user, make it one.`;
-  if (/isn't taskbox's link/.test(why)) return `If nothing on this Mac needs it, delete it as your admin user.`;
+  if (/can be changed/.test(why)) return setup.linkFixChangeable(path!);
+  if (/isn't a folder/.test(why)) return setup.linkFixNotFolder(path!);
+  if (/isn't taskbox's link/.test(why)) return setup.linkFixNotOurs;
   return "";
 }
 

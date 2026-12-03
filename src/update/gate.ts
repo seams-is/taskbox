@@ -8,6 +8,7 @@ import { loadConfig, type Paths } from "../config.ts";
 import type { SettingsHold } from "../settings/op.ts";
 import { DEFAULT_UPDATE, inWindow, updateOf, type UpdateSettings } from "../settings/update.ts";
 import type { Sys } from "../sys.ts";
+import { update } from "../copy/index.ts";
 
 export const DRAIN_KEYS = ["image", "imageName", "imageGB", "linux", "sizes", "maxAtOnce", "warmSize", "label", "labels", "mergeLabel", "accounts", "tools", "vmCpus", "vmMemoryMB", "vmsAtOnce", "vmsAtMost", "cpuBudget"];
 
@@ -16,7 +17,7 @@ export type Gate = { phase: "applying" } | { phase: "waiting"; until: string } |
 export function settingsGate(o: { keys: string[]; u: UpdateSettings; now: number; offsetMin: number; drained: boolean }): Gate {
   const needs = o.keys.filter((k) => DRAIN_KEYS.includes(k.split(".")[0]!));
   if (!needs.length) return { phase: "applying" };
-  if (o.u.auto && !inWindow(o.u.window, o.now, o.offsetMin).open) return { phase: "waiting", until: `the update window, ${o.u.window}` };
+  if (o.u.auto && !inWindow(o.u.window, o.now, o.offsetMin).open) return { phase: "waiting", until: update.gateUntilWindow(o.u.window) };
   return o.drained ? { phase: "applying" } : { phase: "draining" };
 }
 
@@ -47,7 +48,7 @@ export function settingsHold(c: HoldCtx): SettingsHold {
     drained: () => ["drained", "stopped"].includes(availability()),
     async drain(op) {
       if (availability() !== "active") return undefined;
-      const r = await changeControl(ctl(), requestOf("drain", { reason: `settings ${op}` }, `settings ${op}`));
+      const r = await changeControl(ctl(), requestOf("drain", { reason: update.settingsDrainReason(op) }, `settings ${op}`));
       return r.ok ? undefined : r.said;
     },
     async resume(op) {

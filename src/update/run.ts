@@ -7,6 +7,7 @@ import { type Listed, pick } from "./pick.ts";
 import { judge, type BeatName, type Proof, type Signals } from "./prove.ts";
 import { holdAfterRollback, type InstallRecord, markBad } from "./records.ts";
 import type { Marks } from "./records.ts";
+import { update } from "../copy/index.ts";
 
 export const UPDATE_PHASES = ["resolving", "downloading", "verifying", "planning", "draining", "installing", "swap", "proving", "installed"];
 export const ROLLBACK_PHASES = ["draining", "swap", "proving", "rolled-back"];
@@ -101,7 +102,7 @@ function checkLive(e: UpdateEnv, resumeAfter: boolean): Promise<void> | void {
   if (e.live()) return;
   return (async () => {
     if (resumeAfter) await e.resume();
-    throw new Stop({ state: "cancelled", why: "cancelled" });
+    throw new Stop({ state: "cancelled", why: update.runCancelled });
   })();
 }
 
@@ -111,11 +112,11 @@ export const HELD_MS = 60 * 60_000;
 async function heldPast(e: UpdateEnv, what: string, until: number, paused: boolean): Promise<boolean> {
   const held = e.hold();
   if (!held) return false;
-  say(e, `${what} held by ${held}`);
+  say(e, update.runHeldBy(what, held));
   if (e.clock() < until) return true;
   if (paused) await e.resume();
   const ws = /^workspace ([A-Za-z0-9-]+)/.exec(held)?.[1];
-  return fail(`${what} held by ${held} past its deadline, so nothing changed.${ws ? ` taskbox workspace end ${ws} gives the box back.` : ""}`);
+  return fail(update.runHeldPast(what, held, ws ? update.runWorkspaceEnd(ws) : ""));
 }
 
 // With --force the box stops what is left at the deadline; an auto-update gives up, resumes and tries next window, never stopping a running job.
@@ -127,18 +128,18 @@ async function drainPhase(e: UpdateEnv, what: string, o: { force?: boolean; time
     await e.sleep(DRAIN_POLL_MS);
   }
   const why = await e.drain({ force: o.force === true, ...(deadline !== undefined ? { deadline } : {}) });
-  if (why) fail(`the box couldn't drain: ${why}`);
+  if (why) fail(update.runDrainFailed(why));
   for (;;) {
     await checkLive(e, true);
     const d = e.drained();
     const held = await heldPast(e, what, until, true);
     if (d === "drained" && !held) return;
     if (d === "gone") {
-      throw new Stop({ state: "cancelled", why: "the box was resumed during the update's drain" });
+      throw new Stop({ state: "cancelled", why: update.runDrainResumed });
     }
     if (deadline !== undefined && o.giveUp && e.clock() >= deadline) {
       await e.resume();
-      fail("running jobs didn't finish by the deadline, so nothing was installed");
+      fail(update.runDrainNoFinish);
     }
     await e.sleep(DRAIN_POLL_MS);
   }
@@ -159,45 +160,45 @@ export async function runUpdate(e: UpdateEnv, p: UpdateParams, o: { proveMs: num
   try {
     if (o.resumeAt) return await afterSwap(e, { ...o.resumeAt, proveMs: o.proveMs, before: await e.baseline() });
     const cur = e.running();
-    phase(e, "resolving", "reading the public repo's releases");
-    const listed = await e.list().catch((x: Error) => fail(`the public repo's releases couldn't be read: ${String(x?.message ?? x).slice(0, 120)}`));
+    phase(e, "resolving", update.runReadingReleases);
+    const listed = await e.list().catch((x: Error) => fail(update.runReleasesUnreadable(String(x?.message ?? x).slice(0, 120))));
     const picked = pick({ listed, installed: cur.version, channel: e.channel(), marks: e.marks(), ...(p.to !== undefined ? { to: p.to } : {}), ...(p.repair ? { repair: true } : {}), ...(p.auto ? { auto: { now: e.clock(), delayHours: o.delayHours ?? 0 } } : {}) });
     if (picked.kind === "refuse") fail(picked.why);
     if (picked.kind === "none") return { state: "succeeded", why: picked.why, result: { installed: cur.version, took: null } };
     const version = (picked as { version: string }).version;
     await checkLive(e, false);
-    phase(e, "downloading", `downloading ${version}`);
-    const d = await e.download(version, (bytes) => say(e, `downloading ${version}: ${Math.round(bytes / 1e6)} MB`)).catch((x: Error) => fail(`${version} couldn't be downloaded: ${String(x?.message ?? x).slice(0, 120)}`));
+    phase(e, "downloading", update.runDownloading(version));
+    const d = await e.download(version, (bytes) => say(e, update.runDownloadProgress(version, Math.round(bytes / 1e6)))).catch((x: Error) => fail(update.runDownloadFailed(version, String(x?.message ?? x).slice(0, 120))));
     await checkLive(e, false);
-    phase(e, "verifying", `checking ${version}'s signature`);
+    phase(e, "verifying", update.runChecking(version));
     const v = await e.verify(d, { want: version, repair: p.repair === true });
-    if (!v.ok) fail(`${version} wasn't installed: ${v.why}`);
+    if (!v.ok) fail(update.runNotInstalled(version, v.why));
     const s = (v as { statement: Statement }).statement;
     const st = await e.stage(d, s);
-    if ("why" in st) fail(`${version} wasn't installed: ${st.why}`);
+    if ("why" in st) fail(update.runNotInstalled(version, st.why));
     const stage = st as Stage;
-    event(e, "update.verified", `${version} is signed by ${(v as { signer?: string }).signer ?? "a pinned release key"} and is the tree its statement names.`, { version, sha256: s.sha256 });
+    event(e, "update.verified", update.runVerifiedEvent(version, (v as { signer?: string }).signer ?? update.runPinnedKey), { version, sha256: s.sha256 });
     await checkLive(e, false);
-    phase(e, "planning", "checking the settings with its rules");
+    phase(e, "planning", update.runPlanning);
     const plan = await e.plan(stage, s);
-    if (plan.problem) fail(`${version} can't run on this box's settings: ${plan.problem}`);
+    if (plan.problem) fail(update.runSettingsCantRun(version, plan.problem));
     for (const l of [...describeStatement(s), ...plan.lines].slice(0, 20)) e.log(l);
     await checkLive(e, false);
-    phase(e, "draining", "pausing, then waiting for running jobs");
+    phase(e, "draining", update.runDraining);
     const timeout = p.timeout !== undefined ? durationMs(p.timeout) : undefined;
-    await drainPhase(e, `update ${version}`, { ...(p.force ? { force: true } : {}), ...(timeout !== undefined ? { timeout } : {}), ...(p.auto ? { giveUp: true } : {}) });
+    await drainPhase(e, update.runUpdateWhat(version), { ...(p.force ? { force: true } : {}), ...(timeout !== undefined ? { timeout } : {}), ...(p.auto ? { giveUp: true } : {}) });
     await checkLive(e, true);
-    phase(e, "installing", `installing ${version}`);
+    phase(e, "installing", update.runInstalling(version));
     let dir: string;
     try {
       dir = await e.install(stage, s, d);
       await e.placeWatch({ version, to: dir, back: cur.dir });
     } catch (x) {
       await e.resume();
-      return fail(`${version} couldn't be installed: ${String((x as Error)?.message ?? x).slice(0, 160)}`);
+      return fail(update.runCouldntInstall(version, String((x as Error)?.message ?? x).slice(0, 160)));
     }
     await checkLive(e, true);
-    phase(e, "swap", `moving the box to ${version}`);
+    phase(e, "swap", update.runSwapping(version));
     const swappedAt = e.clock();
     const before = await e.baseline();
     try {
@@ -206,9 +207,9 @@ export async function runUpdate(e: UpdateEnv, p: UpdateParams, o: { proveMs: num
       // The link didn't move: the box runs what it ran. The watcher, placed for nothing, goes.
       await e.endWatch().catch(() => {});
       await e.resume();
-      return fail(`the swap to ${version} failed, so the box runs ${cur.version}: ${String((x as Error)?.message ?? x).slice(0, 120)}`);
+      return fail(update.runSwapFailed(version, cur.version, String((x as Error)?.message ?? x).slice(0, 120)));
     }
-    event(e, "update.swapped", `The box runs ${version} now, from ${cur.version}. Proving it.`, { version, from: cur.version });
+    event(e, "update.swapped", update.runSwappedEvent(version, cur.version), { version, from: cur.version });
     return await afterSwap(e, { version, to: dir, back: cur.dir, swappedAt, before, proveMs: o.proveMs, from: cur.version });
   } catch (x) {
     if (x instanceof Stop) return x.end;
@@ -217,7 +218,7 @@ export async function runUpdate(e: UpdateEnv, p: UpdateParams, o: { proveMs: num
 }
 
 async function afterSwap(e: UpdateEnv, o: { version: string; to: string; back: string; swappedAt: number; before: Record<string, string>; proveMs: number; from?: string }): Promise<Ended> {
-  phase(e, "proving", "waiting for the guard, the key keeper and the loop to beat");
+  phase(e, "proving", update.runProving);
   const proof = await provePhase(e, o);
   if (proof.kind === "pass") {
     await e.endWatch();
@@ -225,17 +226,17 @@ async function afterSwap(e: UpdateEnv, o: { version: string; to: string; back: s
     phase(e, "installed", proof.text);
     await e.resume();
     const waived: Record<string, Json> = proof.waived?.length ? { waived: proof.waived } : {};
-    event(e, "update.proved", `${o.version} is proved: ${proof.text}.`, { version: o.version, evidence: proof.evidence, ...waived });
-    return { state: "succeeded", why: `proved: ${proof.text}`, result: { installed: o.version, ...(o.from ? { from: o.from } : {}), evidence: proof.evidence, ...waived } };
+    event(e, "update.proved", update.runProvedEvent(o.version, proof.text), { version: o.version, evidence: proof.evidence, ...waived });
+    return { state: "succeeded", why: update.runProvedWhy(proof.text), result: { installed: o.version, ...(o.from ? { from: o.from } : {}), evidence: proof.evidence, ...waived } };
   }
   const why = (proof as { why: string }).why;
-  event(e, "update.proof-failed", `${o.version} failed its proof: ${why}. The box goes back.`, { version: o.version, evidence: (proof as { evidence: string[] }).evidence });
+  event(e, "update.proof-failed", update.runProofFailedEvent(o.version, why), { version: o.version, evidence: (proof as { evidence: string[] }).evidence });
   const back = await e.goBack({ to: o.back, why });
   e.saveMarks(markBad(e.marks(), o.version, why, e.clock()));
   e.ended(o.to, "failed", why);
-  if (back) return { state: "failed", why: `${o.version} failed its proof (${why}), and going back failed: ${back}. The rollback watcher tries again`.slice(0, 240) };
+  if (back) return { state: "failed", why: update.runGoBackFailed(o.version, why, back).slice(0, 240) };
   await e.resume();
-  return { state: "failed", why: `rolled back to ${o.from ?? "the install before"}: ${why}`.slice(0, 240), result: { installed: o.from ?? null, bad: o.version } };
+  return { state: "failed", why: update.runRolledBackWhy(o.from ?? update.runInstallBefore, why).slice(0, 240), result: { installed: o.from ?? null, bad: o.version } };
 }
 
 export interface RollbackEnv extends UpdateEnv {
@@ -244,12 +245,12 @@ export interface RollbackEnv extends UpdateEnv {
 
 // The kept install a rollback goes back to: the one named, else the newest older than the running one, never one the box rolled back from.
 export function rollbackTarget<K extends { version: string; record?: { ended: string } }>(kept: K[], running: string, to?: string): K | string {
-  if (to !== undefined) return kept.find((k) => k.version === bare(to)) ?? `${bare(to)} isn't a kept install. taskbox release list shows the kept ones`;
+  if (to !== undefined) return kept.find((k) => k.version === bare(to)) ?? update.rollbackNotKept(bare(to));
   const left = kept.filter((k) => k.record?.ended !== "rolled-back" && k.record?.ended !== "failed");
   const t = left.find((k) => compareVersions(k.version, running) < 0) ?? left[0];
   if (t) return t;
   const from = kept.map((k) => k.version);
-  return from.length ? `the box rolled back from ${from.join(" and ")}, and no other install is kept, so there's nothing to go back to` : "no other install is kept, so there's nothing to go back to";
+  return from.length ? update.rollbackNothingAfter(from.join(" and ")) : update.rollbackNothing;
 }
 
 export async function runRollback(e: RollbackEnv, p: RollbackParams): Promise<Ended> {
@@ -258,32 +259,32 @@ export async function runRollback(e: RollbackEnv, p: RollbackParams): Promise<En
     const target = rollbackTarget(e.kept(), cur.version, p.to);
     if (typeof target === "string") fail(target);
     const t = target as Exclude<typeof target, string>;
-    phase(e, "draining", `pausing, then waiting for running jobs, to go back to ${t.version}`);
+    phase(e, "draining", update.rollbackDraining(t.version));
     const timeout = p.timeout !== undefined ? durationMs(p.timeout) : undefined;
-    await drainPhase(e, `rollback to ${t.version}`, { ...(p.force ? { force: true } : {}), ...(timeout !== undefined ? { timeout } : {}) });
+    await drainPhase(e, update.runRollbackWhat(t.version), { ...(p.force ? { force: true } : {}), ...(timeout !== undefined ? { timeout } : {}) });
     await checkLive(e, true);
-    phase(e, "swap", `moving the box back to ${t.version}`);
+    phase(e, "swap", update.rollbackSwapping(t.version));
     const settled = await e.rollbackSettings(t.record);
     if (settled) {
       await e.resume();
-      fail(`the settings ${t.version} was installed with can't be put back: ${settled}`);
+      fail(update.rollbackSettingsFailed(t.version, settled));
     }
-    const back = await e.goBack({ to: t.dir, why: `taskbox rollback to ${t.version}` });
+    const back = await e.goBack({ to: t.dir, why: update.rollbackReason(t.version) });
     if (back) {
       await e.resume();
-      fail(`going back to ${t.version} failed: ${back}`);
+      fail(update.rollbackFailed(t.version, back));
     }
     // An admin's rollback at the box holds auto-update below the release left; a signed one doesn't,
     // so the next window goes forward again.
     if (!p.signed) e.saveMarks(holdAfterRollback(e.marks(), cur.version));
-    if (cur.record) e.ended(cur.dir, "rolled-back", `rolled back to ${t.version}`);
-    phase(e, "proving", `waiting for ${t.version}'s guard and loop to beat`);
+    if (cur.record) e.ended(cur.dir, "rolled-back", update.rollbackEnded(t.version));
+    phase(e, "proving", update.rollbackProving(t.version));
     const swappedAt = e.clock();
     const proof = await provePhase(e, { swappedAt, before: {}, proveMs: 0 });
-    phase(e, "rolled-back", proof.kind === "pass" ? `${t.version} runs` : `${t.version} runs, but ${(proof as { why: string }).why}`);
+    phase(e, "rolled-back", proof.kind === "pass" ? update.rollbackRuns(t.version) : update.rollbackRunsBut(t.version, (proof as { why: string }).why));
     await e.resume();
-    event(e, "update.rolled-back", `The box went back from ${cur.version} to ${t.version}. ${p.signed ? "Auto-update takes the newest release again in its next window." : `Auto-update holds it until a release newer than ${cur.version}.`}`, { from: cur.version, to: t.version });
-    return { state: proof.kind === "pass" ? "succeeded" : "failed", ...(proof.kind === "pass" ? {} : { why: `back on ${t.version}, but ${(proof as { why: string }).why}` }), result: { installed: t.version, from: cur.version } };
+    event(e, "update.rolled-back", update.rollbackEvent(cur.version, t.version, p.signed ? update.rollbackTailSigned : update.rollbackTailHeld(cur.version)), { from: cur.version, to: t.version });
+    return { state: proof.kind === "pass" ? "succeeded" : "failed", ...(proof.kind === "pass" ? {} : { why: update.rollbackBackOnBut(t.version, (proof as { why: string }).why) }), result: { installed: t.version, from: cur.version } };
   } catch (x) {
     if (x instanceof Stop) return x.end;
     throw x;

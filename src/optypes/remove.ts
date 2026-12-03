@@ -1,5 +1,6 @@
 // remove: an admin at the box starts it, and it can't be cancelled.
 import type { OpDecl } from "./decl.ts";
+import { setup } from "../copy/index.ts";
 
 export const optypes: OpDecl[] = [
   {
@@ -9,6 +10,6 @@ export const optypes: OpDecl[] = [
     cancellable: false,
     onBoot: () => "fail",
     who: ["admin"],
-    wayBack: "It can only finish: taskbox remove again carries on from where it stopped.",
+    wayBack: setup.wayBackRemove,
   },
 ];

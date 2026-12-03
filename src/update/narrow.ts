@@ -2,6 +2,7 @@
 // A rollback never brings back access that was taken away.
 import { guardedChanges, holdBack } from "../settings/guarded.ts";
 import { type InForce, readInForce, readValidated, type SettingsFiles, updateState, type Writer, writeInForce } from "../settings/inforce.ts";
+import { update } from "../copy/index.ts";
 
 type Doc = Record<string, unknown>;
 
@@ -15,7 +16,7 @@ export async function rollbackSettings(f: SettingsFiles, sha: string | null, w: 
   const cur = readInForce(f, w.rootUid ?? 0);
   if (cur.kind === "ok" && cur.value.sha === sha) return undefined;
   const v = readValidated(f, sha, w.rootUid ?? 0);
-  if (v.kind !== "ok") return `the settings commit ${sha.slice(0, 12)} it was installed with isn't kept on the box`;
+  if (v.kind !== "ok") return update.rollbackCommitNotKept(sha.slice(0, 12));
   const now = cur.kind === "ok" ? cur.value.doc : {};
   const n = narrowed(v.value.doc, now);
   const doc: InForce = { v: 1, sha, at: w.now, held: n.held, doc: n.doc, overlayKeys: v.value.overlay ? Object.keys(v.value.overlay) : [], overlayIgnored: v.value.overlayIgnored, ...(v.value.overlayProblem ? { overlayProblem: v.value.overlayProblem } : {}), unknown: v.value.unknown };

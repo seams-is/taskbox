@@ -7,6 +7,7 @@ import { DOWNLOAD_LIMIT_MS } from "../ghfail.ts";
 import { SAFE_UNTAR } from "../hop.ts";
 import { readBodyCapped } from "../sys.ts";
 import type { Sys } from "../sys.ts";
+import { update } from "../copy/index.ts";
 
 export const TOOL_MAX = 256 * 1024 * 1024;
 export type Pin = { version?: string; url?: string; sha256?: string };
@@ -19,17 +20,17 @@ export interface FetchDeps {
 
 async function must(d: FetchDeps, cmd: string, args: string[]): Promise<void> {
   const r = await d.sys.run(cmd, args, { timeoutMs: 300_000 });
-  if (r.code !== 0) throw new Error(`${cmd.split("/").pop()} failed: ${r.stderr.trim().slice(0, 120) || `exit ${r.code}`}`);
+  if (r.code !== 0) throw new Error(update.toolCommandFailed(cmd.split("/").pop()!, r.stderr.trim().slice(0, 120) || update.toolExit(r.code)));
 }
 
 async function download(d: FetchDeps, name: string, pin: Pin, file: string): Promise<void> {
-  if (!pin.url?.startsWith("https://") || !pin.sha256 || !/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(`${name}'s pin has no https URL and SHA-256`);
+  if (!pin.url?.startsWith("https://") || !pin.sha256 || !/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(update.toolPinIncomplete(name));
   const res = await d.sys.fetch(pin.url, { redirect: "follow", signal: d.sys.timeout(DOWNLOAD_LIMIT_MS) });
-  if (!res.ok) throw new Error(`${name} ${pin.version} couldn't be downloaded (${res.status})`);
+  if (!res.ok) throw new Error(update.toolNotDownloaded(name, pin.version, res.status));
   const parts: Uint8Array[] = [];
-  await readBodyCapped(res, TOOL_MAX, (b) => parts.push(b), () => new Error(`${name} ${pin.version} is larger than taskbox takes`));
+  await readBodyCapped(res, TOOL_MAX, (b) => parts.push(b), () => new Error(update.toolTooLarge(name, pin.version)));
   const data = Buffer.concat(parts);
-  if (createHash("sha256").update(data).digest("hex") !== pin.sha256) throw new Error(`${name} ${pin.version} doesn't match its pin`);
+  if (createHash("sha256").update(data).digest("hex") !== pin.sha256) throw new Error(update.toolPinMismatch(name, pin.version));
   writeFileSync(file, data, { mode: 0o600 });
 }
 

@@ -3,6 +3,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isObj, readOwnedJson, safeParse, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
+import { update } from "../copy/index.ts";
 
 export const V2_SERVICE = "ci";
 export const V2_AGENT = "remote";
@@ -47,7 +48,7 @@ export function readKeptV2(app: string): Record<string, unknown> | undefined {
 }
 
 export function readV2Copy(app: string, rootUid = 0): Record<string, unknown> | undefined {
-  const r = readOwnedJson(v2SettingsPath(app), { owner: rootUid, max: V2_SETTINGS_MAX }, (v) => (isObj(v) ? v : "not an object"));
+  const r = readOwnedJson(v2SettingsPath(app), { owner: rootUid, max: V2_SETTINGS_MAX }, (v) => (isObj(v) ? v : update.stateNotObject));
   return r.kind === "ok" ? r.value : undefined;
 }
 

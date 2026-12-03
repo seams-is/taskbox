@@ -2,6 +2,7 @@
 // this only chooses which to download and check. --to passes over bad marks and the hold after a rollback.
 import { bare, channelOf, type Channel, compareVersions, onChannel, parseVersion, tagOf } from "../release.ts";
 import { isBad, type Marks } from "./records.ts";
+import { update } from "../copy/index.ts";
 
 export interface Listed {
   version: string;
@@ -38,15 +39,15 @@ export function pick(o: PickInput): Picked {
   const inst = bare(o.installed);
   if (o.to !== undefined) {
     const to = bare(o.to);
-    if (!parseVersion(to)) return { kind: "refuse", why: `${to} isn't a release version` };
-    if (!o.listed.some((l) => l.version === to)) return { kind: "refuse", why: `the public repo has no published release ${to}` };
-    if (!onChannel(to, o.channel)) return { kind: "refuse", why: `${to} is a beta release, and this box is on stable` };
+    if (!parseVersion(to)) return { kind: "refuse", why: update.pickNotAVersion(to) };
+    if (!o.listed.some((l) => l.version === to)) return { kind: "refuse", why: update.pickNotPublished(to) };
+    if (!onChannel(to, o.channel)) return { kind: "refuse", why: update.betaOnStable(to) };
     const c = compareVersions(to, inst);
-    if (c < 0) return { kind: "refuse", why: `${to} is older than the installed ${inst}. taskbox rollback --to goes back to a kept install` };
-    if (c === 0 && !o.repair) return { kind: "refuse", why: `${to} is installed already. taskbox update --repair installs it again` };
+    if (c < 0) return { kind: "refuse", why: update.pickOlder(to, inst) };
+    if (c === 0 && !o.repair) return { kind: "refuse", why: update.releaseInstalledAlready(to) };
     return { kind: "take", version: to };
   }
-  if (o.repair) return o.listed.some((l) => l.version === inst) ? { kind: "take", version: inst } : { kind: "refuse", why: `the public repo no longer lists ${inst}, so it can't be repaired` };
+  if (o.repair) return o.listed.some((l) => l.version === inst) ? { kind: "take", version: inst } : { kind: "refuse", why: update.pickRepairGone(inst) };
   const held = o.marks.heldBelow;
   for (const l of o.listed) {
     if (!onChannel(l.version, o.channel) || compareVersions(l.version, inst) <= 0) continue;
@@ -55,6 +56,6 @@ export function pick(o: PickInput): Picked {
     if (o.auto && o.auto.now - l.publishedAt < o.auto.delayHours * 3_600_000) continue;
     return { kind: "take", version: l.version };
   }
-  const why = held && compareVersions(held, inst) > 0 ? `${inst} is held after the rollback from ${held}, until a newer release` : `${inst} is the newest release on ${o.channel}`;
+  const why = held && compareVersions(held, inst) > 0 ? update.pickHeldAfterRollback(inst, held) : update.pickNewest(inst, o.channel);
   return { kind: "none", why };
 }
