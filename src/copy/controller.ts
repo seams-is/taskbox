@@ -529,6 +529,7 @@ export const controller = {
   logLine: (time: string, text: string) => `${time}  ${text}`,
   boxCheckNoStatus: "?",
   boxCheckDetail: (detail: string) => `: ${detail}`,
+  boxCheckFix: (fix: string) => `      Fix: ${fix}`,
   boxCheckLine: (status: string, name: string, detail: string) => `${status}  ${name}${detail}`,
 
   // workspace connect --screen: opening Screen Sharing

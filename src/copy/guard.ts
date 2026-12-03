@@ -473,7 +473,10 @@ export const guard = {
   // Check rows: the guard's passes
   passesRecordUnreadable: "the guard's record can't be read; the Screen Sharing guard row says why",
   passesAllRun: "every guard pass runs",
-  passesFailing: (bad: string) => `${bad}. If a restart of the box doesn't clear it, type taskbox update`,
+  passesFailing: (bad: string) => bad,
+  passesFixAgent: (agent: string) => `At the box, as your admin user, type taskbox update, and type ${agent} if it asks for the agent.`,
+  passesFixKeeping: "At the box, as your admin user, type taskbox logs --from guard --grep keeping, and do what its last line says.",
+  passesFixOther: (pass: string) => `At the box, as your admin user, type taskbox logs --from guard --grep "${pass} pass", then taskbox update.`,
   passesRow: "Guard passes",
 
   // Check rows: op deadlines

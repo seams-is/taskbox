@@ -45,8 +45,11 @@ export const commands: CommandSpec[] = [
       return { v3, exit: r.exit, result: c.opts.away ? { away: true, ...fields } : fields };
     },
     linesFrom: (result) => {
-      const rows = Array.isArray(result.checks) ? (result.checks as { name?: unknown; status?: unknown; detail?: unknown }[]) : [];
-      const lines = rows.map((k) => status.checkRow(String(k.status ?? "").padEnd(4), String(k.name ?? ""), typeof k.detail === "string" && k.detail ? status.checkDetail(k.detail) : ""));
+      const rows = Array.isArray(result.checks) ? (result.checks as { name?: unknown; status?: unknown; detail?: unknown; fix?: unknown }[]) : [];
+      const lines = rows.flatMap((k) => [
+        status.checkRow(String(k.status ?? "").padEnd(4), String(k.name ?? ""), typeof k.detail === "string" && k.detail ? status.checkDetail(k.detail) : ""),
+        ...(k.status === "FAIL" && typeof k.fix === "string" && k.fix ? [status.checkFix(k.fix)] : []),
+      ]);
       const failed = rows.filter((k) => k.status === "FAIL").length;
       lines.push("", failed ? status.checksFailed(failed, rows.length) : status.checksPass(rows.length));
       return lines;

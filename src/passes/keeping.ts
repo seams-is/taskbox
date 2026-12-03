@@ -13,9 +13,15 @@ import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { GUARD_FULL_MS } from "../guard.ts";
 import { tidyRetired } from "../retired.ts";
+import { rollbackWatchState } from "../hop.ts";
 import { agentUid } from "../workspace/pass.ts";
 import { keeperBack } from "../keeperback.ts";
 import { update } from "../copy/index.ts";
+
+export function unproved(p: Parameters<typeof rollbackWatchState>[0]): boolean {
+  const s = rollbackWatchState(p);
+  return s.kind === "unreadable" || (s.kind === "read" && s.w.proved !== true);
+}
 
 export const keepingPass: PlacedMaker = {
   name: "keeping",
@@ -44,7 +50,9 @@ export const keepingPass: PlacedMaker = {
       unloaded = k.unloaded === true;
       if (k.did) c.log.write(k.did);
       if (k.problem) problems.push(k.problem);
-      if (!tidied) {
+      // A tidy deletes, so it waits until this release is proved: while a rollback watch is placed and unproved,
+      // the release it can go back to may still need what the tidy would take away.
+      if (!tidied && !unproved(c.p)) {
         tidied = true;
         for (const what of await tidyRetired({ sys: c.sys, paths: c.p, rootUid: root }).catch(() => [] as string[])) c.log.write(update.logKeepingRemoved(what));
       }

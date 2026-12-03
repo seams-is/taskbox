@@ -7,7 +7,8 @@ import { uidOf } from "./accounts.ts";
 import { LAUNCHCTL_MS, type Paths } from "./config.ts";
 import { writeOwnedText } from "./core/rootfile.ts";
 import { type Asker, askerFor, brokerHere } from "./broker.ts";
-import { BROKER_ACCOUNT, BROKER_LABEL, GUARDWATCH_LABEL, watchPaths } from "./guardwatch.ts";
+import { BROKER_ACCOUNT, BROKER_LABEL, GUARDWATCH_LABEL, runningPid, watchPaths } from "./guardwatch.ts";
+import { readBoxFile } from "./boxsettings.ts";
 import { brokerPathsOf } from "./keys.ts";
 import { BUG } from "./bug.ts";
 import type { Sys } from "./sys.ts";
@@ -122,3 +123,15 @@ export async function githubReach(d: ReachDeps): Promise<{ ok: true } | { ok: fa
     await d.sys.sleep(REACH_EVERY_MS);
   }
 }
+
+// What is wrong with the key keeper, as any user can see it, or undefined. A box with no runner App in its
+// settings has no keeper. Another user's launchctl print may not read the daemon, so only root's counts there.
+export async function keeperDown(c: { sys: Sys; paths: Paths; uid: number; rootUid?: number }): Promise<string | undefined> {
+  const box = readBoxFile(c.paths.boxSettings, c.rootUid ?? 0).settings;
+  if (box?.runnerApp === undefined) return undefined;
+  if (!isFile(watchPaths(c.paths).brokerPlist)) return words.keeperDaemonGone;
+  const print = await c.sys.run("/bin/launchctl", ["print", `system/${BROKER_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
+  if (print.code === 0 ? runningPid(print.stdout) === undefined : c.uid === 0) return words.keeperStopped;
+  return undefined;
+}
+export const KEEPER_FIX = words.keeperDownFix;

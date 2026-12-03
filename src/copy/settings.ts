@@ -205,11 +205,14 @@ export const settings = {
   sshTailnetPolicyRow: "Tailnet policy",
 
   // Check rows: settings in force
-  settingsOpUnreadable: (why: string) => `the settings op's state can't be read (${why}). As your admin user, type taskbox update`,
-  settingsInForceUnreadable: (why: string) => `the settings in force can't be read (${why}). As your admin user, type taskbox update`,
+  settingsOpUnreadable: (why: string) => `the settings op's state can't be read (${why})`,
+  settingsInForceUnreadable: (why: string) => `the settings in force can't be read (${why})`,
+  settingsFixUpdate: "At the box, as your admin user, type taskbox update.",
+  settingsFixPr: "Put it right in a settings PR. The box reads the repo again by itself.",
+  settingsFixRead: "At the box, as your admin user, type taskbox logs --from guard --grep settings to see why.",
   settingsRowCommit: (sha: string, of: string) => `commit ${sha}${of} is in force`,
   settingsRowNoCommit: "no settings commit is in force yet",
-  settingsRowNotUsed: (sha: string, why: string, first: string, rest: string) => `settings commit ${sha} isn't used: ${why}. ${first}${rest}. A settings PR puts it right`,
+  settingsRowNotUsed: (sha: string, why: string, first: string, rest: string) => `settings commit ${sha} isn't used: ${why}. ${first}${rest}`,
   settingsRowProblem: (why: string, first: string, rest: string) => `${why}. ${first}${rest}`,
   settingsRowNextConfirm: "taskbox confirm at the box",
   settingsRowNextApply: (sha: string) => `from the controller, taskbox settings apply ${sha}`,

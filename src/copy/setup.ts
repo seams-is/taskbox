@@ -520,6 +520,7 @@ export const setup = {
   slotsOne: (gb: number) => `one VM at a time. Before it starts: memory for it, and ${gb} GB free disk`,
   slotsMany: (n: number, macos: number, gb: number, total: number, merge: string) => `${n} VMs at once, macOS at most ${macos} (Apple's licence). Before each start: memory for one more VM, and ${gb} GB free disk for it and for each VM running, so ${total} GB with ${n}${merge}`,
   slotsMerge: (list: string) => `. Merge jobs first: ${list}`,
+  checkFixLine: (fix: string) => `     Fix: ${fix}`,
   checkNeedsService: (service: string) => `(Some checks need ${service}: run taskbox check as ${service} for all of them.)`,
   checkInstalled: (what: string) => `Installed:  ${what}`,
   checkRunnerMissing: ". Its runner isn't installed yet: as your admin user, type taskbox update once more",

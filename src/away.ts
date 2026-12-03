@@ -7,7 +7,8 @@ import { type Check, type CheckContext, freeGB, otherLogins, runChecks, screenSh
 import { rows } from "./rows/index.ts";
 import { forKind, KIND_WORD, kindsOf } from "./config.ts";
 import { footer, UPDATE_FIX } from "./state.ts";
-import { type OpsDeps, stateNow } from "./ops.ts";
+import { checkReader, type OpsDeps, stateNow } from "./ops.ts";
+import { type CheckReader, secretsOut } from "./answers.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { readPull } from "./progress.ts";
 import { readLoopState } from "./watch.ts";
@@ -151,7 +152,7 @@ export function withGuard(rows: Check[]): Check[] {
   return rows.map((k) => (k.name === status.rowScreenSharing && k.status === "FAIL" && guard?.status === "OK" ? { ...k, status: "OK", detail: status.screenSharingGuarded } : k));
 }
 
-export const waits = (k: Check) => k.status === "FAIL" && (/Nothing to do|Waits by itself/.test(k.detail) || isBug(k.detail));
+export const waits = (k: Check) => k.status === "FAIL" && (/Nothing to do|Waits by itself/.test(`${k.detail} ${k.fix ?? ""}`) || isBug(k.detail));
 export function verdict(checks: Check[]): string {
   const todo = checks.filter((k) => k.status === "FAIL" && !waits(k)).length;
   const wait = checks.filter(waits).map((k) => k.name);
@@ -162,18 +163,24 @@ export function verdict(checks: Check[]): string {
   return (wait.length ? status.readyOnceFinished(wait.join(", ")) : status.readyToLeave) + warnLine;
 }
 
-export function awayAnswer(checks: Check[], details: boolean) {
-  return { answers: AWAY_ANSWERS, kind: "away", ready: !checks.some((k) => k.status === "FAIL"), checks: checks.map((k) => ({ name: k.name, status: k.status, ...(details ? { detail: k.detail } : {}) })) };
+// Who reads what is answers.ts checkAnswer's rule.
+export function awayAnswer(checks: Check[], reader: CheckReader | boolean, serviceHome = "") {
+  const r: CheckReader = reader === true ? "all" : reader === false ? "names" : reader;
+  const t = (v: string) => (r === "agent" ? secretsOut(v, serviceHome) : v);
+  return { answers: AWAY_ANSWERS, kind: "away", ready: !checks.some((k) => k.status === "FAIL"), checks: checks.map((k) => ({ name: k.name, status: k.status, ...(r !== "names" ? { detail: t(k.detail), ...(k.fix ? { fix: t(k.fix) } : {}) } : {}) })) };
 }
 
 export async function away(c: CheckContext, d: OpsDeps, json = false): Promise<number> {
   const checks = await awayChecks(c);
   const failed = checks.filter((k) => k.status === "FAIL");
   if (json) {
-    d.say(JSON.stringify(awayAnswer(checks, d.uid === 0 || d.uid === d.serviceUid)));
+    d.say(JSON.stringify(awayAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));
     return failed.length ? 1 : 0;
   }
-  for (const k of checks) d.say(status.checkRow(k.status.padEnd(4), k.name, k.detail ? status.checkDetail(k.detail) : ""));
+  for (const k of checks) {
+    d.say(status.checkRow(k.status.padEnd(4), k.name, k.detail ? status.checkDetail(k.detail) : ""));
+    if (k.fix && k.status === "FAIL") d.say(status.checkFix(k.fix));
+  }
   d.say("");
   d.say(verdict(checks));
   const s = await stateNow(d);

@@ -18,6 +18,8 @@ export function sharedPaths(p: Paths): Paths {
 export function scrubText(s: string, serviceHome: string): string {
   return clean(s.split(serviceHome).join(common.serviceFolder))
     .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, common.redacted)
+    .replace(/github_pat_[A-Za-z0-9_]{20,}/g, common.redacted)
+    .replace(/tskey-[A-Za-z0-9-]{10,}/g, common.redacted)
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, common.redacted)
     .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, common.redacted);
 }

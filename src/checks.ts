@@ -10,7 +10,7 @@ import { granted } from "./workspace/screenkey.ts";
 import { awayOf, type Config, DEFAULT_AWAY, GATE_SHELL, type PublicAddressSource, REMOTE_SHELL, tagOf, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, sourceKeyPath, sourceOf, vmsAtMostOf } from "./config.ts";
 import { readInstallId, text } from "./answers.ts";
 import { adminState } from "./elevate.ts";
-import { canUnlock, poolProblem, readRecord, recordName, UNLOCK_UNKNOWN, uidOf, userKey } from "./accounts.ts";
+import { canUnlock, isAgentRole, poolProblem, readRecord, recordName, UNLOCK_UNKNOWN, uidOf, userKey } from "./accounts.ts";
 import { poolNames } from "./access.ts";
 import { fingerprint, trustedKey } from "./approver.ts";
 import { readPin, readPoolRecord } from "./pin.ts";
@@ -41,7 +41,8 @@ export type Status = "OK" | "FAIL" | "SKIP" | "WARN";
 export interface Check {
   name: string;
   status: Status;
-  detail: string;
+  detail: string; // what is so, or what is wrong
+  fix?: string; // on a FAIL: the exact step that puts it right, apart from the detail
 }
 
 export const SHARING_PORTS = [22, 445, 548, 3283, 5000, 5900, 7000];
@@ -60,7 +61,7 @@ export interface CheckContext {
 type CheckFn = (c: CheckContext) => Promise<Omit<Check, "name">>;
 
 const ok = (detail = ""): Omit<Check, "name"> => ({ status: "OK", detail });
-const fail = (detail: string): Omit<Check, "name"> => ({ status: "FAIL", detail });
+const fail = (detail: string, fix?: string): Omit<Check, "name"> => ({ status: "FAIL", detail, ...(fix ? { fix } : {}) });
 
 /** The listening TCP sockets in `netstat -an -p tcp` output, as "address port". */
 export function tcpListeners(out: string): { address: string; port: number }[] {
@@ -577,26 +578,29 @@ export async function agentRow(c: CheckContext): Promise<Omit<Check, "name">> {
   if (u === undefined || c.paths.agentHome === undefined) return { status: "SKIP", detail: words.agentNotNamed };
   const id = await c.sys.run("/usr/bin/id", ["-u", u]);
   if (id.code !== 0) {
-    if (existsSync(c.paths.accountsRecord)) return fail(words.agentMissing(u));
+    if (existsSync(c.paths.accountsRecord)) return fail(words.agentMissing(u), words.agentMissingFix(u));
     return { status: "SKIP", detail: words.agentNotMadeYet(u) };
   }
   const a = await adminState(c.sys, u);
-  if (a === "admin") return fail(words.agentIsAdmin(u));
+  if (a === "admin") return fail(words.agentIsAdmin(u), words.agentIsAdminFix(u));
   if (a === "unknown") return fail(words.adminUnknown(u, BUG));
+  // An account taskbox hasn't taken, as v2's agent before v3.0.0-rc.8: every other step waits on that one.
+  const m = existsSync(c.paths.accountsRecord) ? readRecord(c.paths.accountsRecord).made[u] : undefined;
+  if (existsSync(c.paths.accountsRecord) && !(m && isAgentRole(m.role) && String(m.uid) === id.stdout.trim())) return fail(words.agentNotTaken(u), words.agentNotTakenFix(u));
   const read = (key: string) => userKey(c.sys, u, key);
   // No way in but Tailscale SSH: off the login window, no password, and off the disk's unlock list.
   // ShadowHashData reads as there only to root, so another user's check reads AuthenticationAuthority alone.
-  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return fail(words.agentShowsOnLogin(u));
-  if (typeof (await read("AuthenticationAuthority")) === "string" || (c.uid === 0 && (await read("ShadowHashData")) !== undefined)) return fail(words.agentHasPassword(u));
+  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return fail(words.agentShowsOnLogin(u), words.agentShowsOnLoginFix(u));
+  if (typeof (await read("AuthenticationAuthority")) === "string" || (c.uid === 0 && (await read("ShadowHashData")) !== undefined)) return fail(words.agentHasPassword(u), words.agentHasPasswordFix(u));
   const unlock = await canUnlock(c.sys, u);
   if (unlock === "unknown") return fail(words.agentUnlockUnknown(UNLOCK_UNKNOWN, u, BUG));
-  if (unlock === "yes") return fail(words.agentCanUnlock(u));
+  if (unlock === "yes") return fail(words.agentCanUnlock(u), words.agentCanUnlockFix(u));
   const shell = await read("UserShell");
-  if (shell !== REMOTE_SHELL) return fail(words.agentShell(u));
+  if (shell !== REMOTE_SHELL) return fail(words.agentShell(u), words.agentShellFix(u));
   const home = await read("NFSHomeDirectory");
-  if (home !== c.paths.agentHome) return fail(words.agentHome(u, c.paths.agentHome));
+  if (home !== c.paths.agentHome) return fail(words.agentHome(u, c.paths.agentHome), words.agentHomeFix(u));
   const why = homeProblem(home, c.rootUid ?? 0);
-  if (why) return fail(words.agentHomeProblem(why, u));
+  if (why) return fail(words.agentHomeProblem(why, u), words.agentHomeProblemFix);
   return ok(words.agentOk(u));
 }
 

@@ -5,6 +5,7 @@ import type { Row, RowFn } from "../core/rows.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { brokerPathsOf } from "../keys.ts";
 import { readInForce, readState, type SettingsFiles, settingsFiles } from "../settings/inforce.ts";
+import { KEEPER_FIX, keeperDown } from "../keeperback.ts";
 import { settings as settingsText } from "../copy/index.ts";
 
 type Out = Omit<Check, "name">;
@@ -18,12 +19,16 @@ export async function settingsRow(c: CheckContext): Promise<Out> {
   const root = c.rootUid ?? 0;
   const st = readState(f, root);
   const inf = readInForce(f, root);
-  if (st.kind === "bad") return { status: "FAIL", detail: settingsText.settingsOpUnreadable(st.why) };
-  if (inf.kind === "bad") return { status: "FAIL", detail: settingsText.settingsInForceUnreadable(inf.why) };
+  if (st.kind === "bad") return { status: "FAIL", detail: settingsText.settingsOpUnreadable(st.why), fix: settingsText.settingsFixUpdate };
+  if (inf.kind === "bad") return { status: "FAIL", detail: settingsText.settingsInForceUnreadable(inf.why), fix: settingsText.settingsFixUpdate };
   const s = st.kind === "ok" ? st.value : { v: 1 as const };
   const now = inf.kind === "ok" ? settingsText.settingsRowCommit(short(inf.value.sha), s.repo ? settingsText.settingsCommitOfRepo(s.repo) : "") : settingsText.settingsRowNoCommit;
-  if (s.problem?.sha) return { status: "FAIL", detail: settingsText.settingsRowNotUsed(short(s.problem.sha), s.problem.why, now[0]!.toUpperCase(), now.slice(1)) };
-  if (s.problem) return { status: "FAIL", detail: settingsText.settingsRowProblem(s.problem.why, now[0]!.toUpperCase(), now.slice(1)) };
+  if (s.problem?.sha) return { status: "FAIL", detail: settingsText.settingsRowNotUsed(short(s.problem.sha), s.problem.why, now[0]!.toUpperCase(), now.slice(1)), fix: settingsText.settingsFixPr };
+  // The repo is read through the GitHub key keeper: with it gone or stopped, its fix comes first.
+  if (s.problem) {
+    const keeper = await keeperDown(c).catch(() => undefined);
+    return { status: "FAIL", detail: settingsText.settingsRowProblem(keeper ?? s.problem.why, now[0]!.toUpperCase(), now.slice(1)), fix: keeper ? KEEPER_FIX : settingsText.settingsFixRead };
+  }
   if (s.waiting) {
     const n = s.waiting.changes.length;
     const next = s.waiting.phase === "needs-confirm" ? settingsText.settingsRowNextConfirm : settingsText.settingsRowNextApply(s.waiting.sha);

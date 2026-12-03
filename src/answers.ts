@@ -8,6 +8,7 @@ import type { State } from "./state.ts";
 import { type LabelUsage, validUsage } from "./usage.ts";
 import { KINDS, OUTCOMES, RESULTS, STATUSES, WORDS } from "./schema.ts";
 import { readOwnedText } from "./core/rootfile.ts";
+import { scrubText } from "./shared.ts";
 
 export const ANSWERS = 3;
 export const TEXT_MAX = 120;
@@ -117,10 +118,24 @@ export function logAnswer(lines: { at: number; text: string }[]) {
 }
 
 
-// For anyone but the service and root, a check's detail is left out: the screen's own text can name the
-// box's users. The names and results are taskbox's own.
-export function checkAnswer(checks: Check[], details: boolean) {
-  return { answers: ANSWERS, kind: "check", checks: checks.map((c) => ({ name: text(c.name, 60), status: oneOf(c.status, STATUSES), ...(details ? { detail: text(c.detail) } : {}) })) };
+// Who reads a check's detail and fix. "all": root and the service account. "agent": the box's own agent
+// account, which paired controllers reach: detail and fix, with secrets taken out (secretsOut). "names": anyone
+// else, names and results only, since a detail can name the box's users. The names and results are taskbox's own.
+export type CheckReader = "all" | "agent" | "names";
+export function checkAnswer(checks: Check[], reader: CheckReader | boolean, serviceHome = "") {
+  const r: CheckReader = reader === true ? "all" : reader === false ? "names" : reader;
+  const t = (v: string) => text(r === "agent" ? secretsOut(v, serviceHome) : v);
+  return {
+    answers: ANSWERS,
+    kind: "check",
+    checks: checks.map((c) => ({ name: text(c.name, 60), status: oneOf(c.status, STATUSES), ...(r !== "names" ? { detail: t(c.detail), ...(c.fix ? { fix: t(c.fix) } : {}) } : {}) })),
+  };
+}
+
+// No key, token or other secret reaches the agent account: tokens GitHub and Tailscale give out, private key
+// blocks, JWTs, and the service account's folder, where the loop keeps its runner config.
+export function secretsOut(s: string, serviceHome: string): string {
+  return scrubText(s, serviceHome || "/nonexistent-service-home");
 }
 
 // The install ID: 32 hex characters, root's, read-only, made once by the install. A file that is a

@@ -15,11 +15,12 @@ import { Log } from "./log.ts";
 import { UPDATE_FIX } from "./state.ts";
 import { readLoop } from "./watch.ts";
 import { hhmm } from "./clock.ts";
+import { KEEPER_FIX, keeperDown } from "./keeperback.ts";
 import { status } from "./copy/index.ts";
 
 type Row = Omit<Check, "name">;
 const ok = (detail = ""): Row => ({ status: "OK", detail });
-const fail = (detail: string): Row => ({ status: "FAIL", detail });
+const fail = (detail: string, fix?: string): Row => ({ status: "FAIL", detail, ...(fix ? { fix } : {}) });
 const skip = (detail: string): Row => ({ status: "SKIP", detail });
 
 const ago = (ms: number) => {
@@ -28,17 +29,22 @@ const ago = (ms: number) => {
 };
 
 // Anyone else, who can't read the key, gets the loop's last recorded runner request and its age.
+// A key keeper that is gone or stopped is said first: every GitHub call goes through it, and fails as network without it.
+const unanswered = (kind: string | null | undefined) => kind === "network" || kind === "timeout";
 export async function githubRow(c: CheckContext, gh?: GitHub): Promise<Row> {
   const mayReadKey = c.uid === 0 || (c.serviceUid !== undefined && c.uid === c.serviceUid);
+  const keeper = await keeperDown(c).catch(() => undefined);
   if (!mayReadKey) {
     const loop = readLoop(c.paths.loopState);
     const r = loop.github;
+    if (keeper) return fail(keeper, KEEPER_FIX);
     if (!r) return skip(status.githubNotAsked);
     const st = githubState(r, c.sys.now());
-    if (st?.word === "Failing") return fail(status.detailThenNext(st.detail, st.next));
+    if (st?.word === "Failing") return fail(st.detail, unanswered(r.last) && !r.keeper ? status.githubUnansweredFix : st.next);
     if (r.failures > 0) return ok(status.githubRequestFailed(r.last, ago(c.sys.now() - r.at)));
     return ok(status.githubRequestWorked(ago(c.sys.now() - r.at)));
   }
+  if (keeper) return fail(keeper, KEEPER_FIX);
   try {
     let client = gh;
     if (!client) {
@@ -54,7 +60,7 @@ export async function githubRow(c: CheckContext, gh?: GitHub): Promise<Row> {
   } catch (e) {
     if (!(e instanceof GitHubError)) return fail(status.githubKeyUnread);
     const line = githubLine(e.kind, e.status, e.offsetS);
-    return fail(status.detailThenNext(line.detail, line.next));
+    return fail(line.detail, unanswered(e.kind) ? status.githubUnansweredFix : line.next);
   }
 }
 

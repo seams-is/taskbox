@@ -77,5 +77,8 @@ export function logBody(l: Log): string[] {
 }
 
 export function boxChecksBody(checks: BoxCheck[]): string[] {
-  return checks.map((c) => controller.boxCheckLine((c.status ?? controller.boxCheckNoStatus).padEnd(4), scrub(c.name, 60), c.detail ? controller.boxCheckDetail(scrub(c.detail, 120)) : ""));
+  return checks.flatMap((c) => [
+    controller.boxCheckLine((c.status ?? controller.boxCheckNoStatus).padEnd(4), scrub(c.name, 60), c.detail ? controller.boxCheckDetail(scrub(c.detail, 120)) : ""),
+    ...(c.status === "FAIL" && c.fix ? [controller.boxCheckFix(scrub(c.fix, 120))] : []),
+  ]);
 }

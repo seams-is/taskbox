@@ -27,7 +27,7 @@ export const GUARD_ONLY: ReadonlySet<AskName> = new Set(["org-runners", "group-w
 export const PER_HOUR: Partial<Record<AskName, number>> = { "jit-config": 120, "remove-runner": 240, "source-token": 240 };
 
 export type Ask = { ask: AskName } & Record<string, unknown>;
-export type Answer = ({ ok: true } & Record<string, unknown>) | { ok: false; why: string; class: FailClass };
+export type Answer = ({ ok: true } & Record<string, unknown>) | { ok: false; why: string; class: FailClass; down?: true };
 export type FailClass = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server" | "ask";
 
 export interface BrokerDeps {
@@ -483,7 +483,7 @@ export async function askBroker(socket: string, ask: Ask, timeoutMs = ASK_MS, cl
         finish(no("the GitHub key keeper's answer isn't one", "server"));
       }
     });
-    s.on("error", () => finish(no("the GitHub key keeper isn't running", "network")));
+    s.on("error", () => finish({ ...no("the GitHub key keeper isn't running", "network"), down: true } as Answer));
   });
 }
 
@@ -491,7 +491,7 @@ export type Asker = (ask: Ask) => Promise<Answer>;
 export const askerFor = (socket: string): Asker => (ask) => askBroker(socket, ask);
 
 const raise = (a: Extract<Answer, { ok: false }>): never => {
-  throw new GitHubError(a.class === "ask" ? "refused" : a.class, null, a.why);
+  throw new GitHubError(a.class === "ask" ? "refused" : a.class, null, a.why, null, null, a.down === true);
 };
 
 // token("runners") hands back no token: the asks need none, and the loop holds none.
