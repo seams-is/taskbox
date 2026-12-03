@@ -10,7 +10,7 @@ import type { Runner } from "../src/controller/run.ts";
 import { update } from "../src/controller/update.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { gitTreeSha } from "../src/hop.ts";
-import { NAMESPACE, statementText, verifyRelease, verifySigned } from "../src/release.ts";
+import { NAMESPACE, RELEASE_APP, statementText, verifyRelease, verifySigned } from "../src/release.ts";
 import { installProblem, installSigner, layout, ownedProblem, parseRecord, wrapperText } from "../src/release/signroot.ts";
 import { realKeygen, sha, statementFor } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
@@ -28,12 +28,12 @@ export const realRunner: Runner = async (argv, o) => {
 // A controller made the way a real one is: the release is git archive's tarball of a tagged commit
 // (as release/tarball.sh makes it), with a dotfile and an executable file, installed by update.ts's
 // first install from a fake GitHub, checked by the real verifyRelease.
-export async function signWorld(o: { signer?: ReturnType<typeof keyPair>; fido?: boolean; answer?: string } = {}) {
+export async function signWorld(o: { signer?: ReturnType<typeof keyPair>; fido?: boolean; answer?: string; app?: string } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "taskbox-signroot-")));
   const userHome = join(base, "user");
   mkdirSync(join(userHome, "Library"), { recursive: true });
   const h = home(userHome);
-  const key = keyPair();
+  const key = keyPair(o.app ? { app: o.app } : {});
   // bun's zip, as its release carries it.
   const z = join(base, "zip");
   mkdirSync(join(z, "bun-darwin-aarch64"), { recursive: true });
@@ -173,9 +173,22 @@ describe("taskbox sign --install", () => {
   }, 30_000);
 
   test("with no OpenSSH for the security key it installs, and says what to install", async () => {
-    const w = await signWorld({ fido: false });
+    const w = await signWorld({ fido: false, app: RELEASE_APP });
     expect(await installSigner(w.d, w.opts)).toBe(0);
     expect(w.said).toContain("  OpenSSH: none (no OpenSSH with security key support is installed). The security key needs it: brew install openssh, then taskbox sign --install again.");
+    expect(existsSync(layout(w.root).keygen)).toBe(false);
+  }, 30_000);
+
+  test("with a Secure Enclave key and no OpenSSH it installs, and asks for no OpenSSH", async () => {
+    const w = await signWorld({ fido: false });
+    // The copy as root (sudo, which asks for the password at the terminal) runs with the terminal handed over.
+    let handed = false;
+    const asRoot: boolean[] = [];
+    const d = { ...w.d, run: ((a, o) => (a[0] === "/bin/sh" && asRoot.push(handed), w.d.run(a, o))) as Runner, hand: async <T>(f: () => Promise<T>) => ((handed = true), await f().finally(() => (handed = false))) };
+    expect(await installSigner(d, w.opts)).toBe(0);
+    expect(asRoot).toEqual([true]);
+    expect(w.said).toContain("  OpenSSH: not needed for the Secure Enclave key");
+    expect(w.said.some((l) => l.includes("brew install openssh"))).toBe(false);
     expect(existsSync(layout(w.root).keygen)).toBe(false);
   }, 30_000);
 

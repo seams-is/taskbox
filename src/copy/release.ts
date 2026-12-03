@@ -220,6 +220,7 @@ export const release = {
   installRowKey: (fingerprint: string) => `  Checked against release key ${fingerprint}`,
   installRowGh: (path: string) => `  gh:      a copy of ${path}`,
   installRowOpensshNone: (why: string) => `  OpenSSH: none (${why}). The security key needs it: brew install openssh, then taskbox sign --install again.`,
+  installRowOpensshNotNeeded: "  OpenSSH: not needed for the Secure Enclave key",
   installRowOpensshCopy: (path: string, libraries: number) => `  OpenSSH: a copy of ${path}, with ${libraries} libraries`,
   installAsk: "Type yes to install it (macOS then asks for your password): ",
   installNoYes: "Not installed: you didn't type yes.",

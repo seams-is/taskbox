@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gitTreeSha } from "../hop.ts";
-import { parseStatement, signerPrints, signersProblem, tagOf } from "../release.ts";
+import { parseStatement, pinsSecurityKey, signerPrints, signersProblem, tagOf } from "../release.ts";
 import type { Runner } from "../controller/run.ts";
 import type { Home } from "../controller/home.ts";
 import { readConfig } from "../controller/home.ts";
@@ -202,6 +202,7 @@ export interface InstallDeps {
   home: Home;
   signed: SignedCheck;
   ask(prompt: string): Promise<string>;
+  hand?: <T>(child: () => Promise<T>) => Promise<T>;
   out(line: string): void;
   tty: boolean;
 }
@@ -329,9 +330,12 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     d.out(release.installRowTree(s.tree, tag));
     for (const f of signerPrints(pinned)) d.out(release.installRowKey(f));
     d.out(release.installRowGh(realpathSync(gh)));
-    d.out(sshWhy ? release.installRowOpensshNone(sshWhy) : release.installRowOpensshCopy(realpathSync(fido!), Object.keys(tools).filter((t) => t.includes("/lib/")).length));
+    // Homebrew's OpenSSH matters only when a pinned key is on a security key.
+    d.out(!sshWhy ? release.installRowOpensshCopy(realpathSync(fido!), Object.keys(tools).filter((t) => t.includes("/lib/")).length) : pinsSecurityKey(next) ? release.installRowOpensshNone(sshWhy) : release.installRowOpensshNotNeeded);
     if ((await d.ask(release.installAsk)).trim().toLowerCase() !== "yes") throw new Stop(release.installNoYes);
-    const r = await d.run([...o.elevate, "/bin/sh", "-c", SCRIPT, "sh", stage, o.root, o.uid === 0 ? "root:wheel" : String(o.uid)], { limitMs: 600_000, maxBytes: 64_000 });
+    // sudo reads the password from the terminal: this process lets go of it while sudo runs.
+    const asRoot = () => d.run([...o.elevate, "/bin/sh", "-c", SCRIPT, "sh", stage, o.root, o.uid === 0 ? "root:wheel" : String(o.uid)], { limitMs: 600_000, maxBytes: 64_000 });
+    const r = await (d.hand ? d.hand(asRoot) : asRoot());
     if (r.code !== 0) throw new Stop(release.installRootCopyFailed(r.stderr.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120) || release.exitCode(r.code)));
     // Checked again now that no user process can change it.
     const got = ownRecord(o.root, o.uid);

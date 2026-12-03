@@ -7,7 +7,6 @@ import { setServiceName } from "./names.ts";
 import { lchownSync, lstatSync, readdirSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { boxNames, PROJECT_NAME, paths, readJson } from "./config.ts";
 import { readRecord } from "./accounts.ts";
 import { readInstallId } from "./answers.ts";
@@ -18,6 +17,7 @@ import { agree, type BoxId, cleanLine, envelope, errorFromV3, gapError, nextOf, 
 import { parseLine, pathOf, registry } from "./registry.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
+import { processTerminal } from "./terminal.ts";
 import { Stop } from "./install.ts";
 import { boxNameOf, boxTui, opens } from "./tui/sources.ts";
 import { followUpgradeAt, moveOnlyLines, movingNames, moveUnderWay, stepViewAt } from "./migrate/status.ts";
@@ -30,15 +30,7 @@ async function serviceUid(service: string): Promise<number | undefined> {
   return p.exitCode === 0 ? Number(p.stdout.toString().trim()) : undefined;
 }
 
-// Once input has ended, each question gets "", which every caller reads as no.
-let lines: AsyncIterator<string> | undefined;
-async function ask(prompt: string): Promise<string> {
-  process.stdout.write(prompt);
-  lines ??= createInterface({ input: process.stdin, terminal: false })[Symbol.asyncIterator]();
-  const next = await lines.next();
-  if (next.done) process.stdout.write("\n");
-  return next.done ? "" : next.value;
-}
+const ask = (prompt: string) => processTerminal().ask(prompt);
 
 function chownReal(path: string, uid: number, gid: number, recursive = false): void {
   if (recursive) {
@@ -47,9 +39,9 @@ function chownReal(path: string, uid: number, gid: number, recursive = false): v
   } else lchownSync(path, uid, gid);
 }
 
-// A command that reads the terminal itself: sudo's and fdesetup's password prompts. No environment.
+// A command that reads the terminal itself: sudo's and fdesetup's password prompts. No environment. This process lets go of the terminal while it runs.
 function tty(argv: string[]): number {
-  return Bun.spawnSync(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: {} }).exitCode ?? 1;
+  return processTerminal().handSync(() => Bun.spawnSync(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: {} }).exitCode ?? 1);
 }
 
 const realDeps = (): CliDeps => ({

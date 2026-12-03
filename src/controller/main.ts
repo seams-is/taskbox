@@ -2,7 +2,6 @@
 import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { type CommandSpec, closest, didYouMean, EXIT, expand, type GlobalFlag, parse } from "../command.ts";
 import { answerFront, emit, front, type HelpSet, hintOf, redraws, screenDraw, textSinks, withStatus } from "../help.ts";
 import { realClock } from "../clock.ts";
@@ -24,12 +23,13 @@ import { boxInstall, HOST } from "./boxinstall.ts";
 import { connectScreen, screenAct } from "./screenshare.ts";
 import { selfTrials } from "./trials.ts";
 import { configOrStop, connectBox, type Deps, isStop, tailnetOrStop } from "./reach.ts";
-import { ENV, realRun } from "./run.ts";
+import { ENV, realRun, type Runner } from "./run.ts";
 import { footer, header, isHeader, type Screen } from "./screens.ts";
 import { readSaved } from "./saved.ts";
 import { rollback, update, type UpdateDeps, updateNote } from "./update.ts";
 import { HOME_VAR as SIGN_HOME_VAR, SIGN_ROOT } from "../release/signroot.ts";
 import { SOURCE_TREE } from "../self.ts";
+import { processTerminal } from "../terminal.ts";
 import { common, controller } from "../copy/index.ts";
 import { controllerTui, opens } from "../tui/sources.ts";
 
@@ -374,7 +374,7 @@ export async function realSignEnv(): Promise<SignEnv> {
     elevate: ["/usr/bin/sudo"],
     ghPaths: GH,
     fidoPaths: FIDO_KEYGEN,
-    handOver: (argv) => Bun.spawn(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited,
+    handOver: (argv) => processTerminal().hand(() => Bun.spawn(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited),
   };
 }
 
@@ -423,13 +423,15 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     const b = /^\S+ ([A-Za-z0-9+/]+={0,2})/.exec(existsSync(pubFile) ? readFileSync(pubFile, "utf8") : "")?.[1];
     return b ? { app: blobApplication(Buffer.from(b, "base64")), line: `taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2-nistp256@openssh.com ${b}` } : undefined;
   };
+  // ssh-keygen may ask for a security key's PIN at the terminal.
+  const run: Runner = (a, o) => (d.hand ? d.hand(() => d.run(a, o)) : d.run(a, o));
   if (opts["setup-key"] === true) {
     if (!fido) return io.out(controller.signSecurityKeyNeedsOpenssh), EXIT.failed;
     if (typeof pin === "string") return io.out(pin), EXIT.failed;
     if (typeof opts.into !== "string") return io.out(controller.signSetupKeyNeedsInto), EXIT.usage;
     const today = new Date(d.now()).toISOString().slice(0, 10);
     mkdirSync(keyDir, { recursive: true, mode: 0o700 });
-    return setupKey({ run: d.run, keygen: fido(join(keyDir, FIDO_HANDLE)).argv, keyDir, oldSigner: enclaveSigner(join(keyDir, "id_ecdsa_sk_rk")), newSigner: fido(join(keyDir, FIDO_HANDLE)), pinned, into: opts.into, version: version.replace(/^v/, ""), force: opts.force === true, work, ask: d.ask, out: io.out, tty: d.tty, signed: d.signed, today });
+    return setupKey({ run, keygen: fido(join(keyDir, FIDO_HANDLE)).argv, keyDir, oldSigner: enclaveSigner(join(keyDir, "id_ecdsa_sk_rk")), newSigner: fido(join(keyDir, FIDO_HANDLE)), pinned, into: opts.into, version: version.replace(/^v/, ""), force: opts.force === true, work, ask: d.ask, out: io.out, tty: d.tty, signed: d.signed, today });
   }
   const ykPinned = (() => {
     const k = appOf(join(keyDir, `${FIDO_HANDLE}.pub`));
@@ -457,7 +459,7 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
   if (t.code !== 0 || !/^[A-Za-z0-9_]{20,255}$/.test(token)) return io.out(controller.signNoGhSession), EXIT.failed;
   const ghDir = mkdtempSync(join(work, "gh-"));
   try {
-    const sd = { run: d.run, gh: L.gh, ghEnv: { GH_TOKEN: token, GH_CONFIG_DIR: ghDir, HOME: ghDir }, signer, repo, work, ask: d.ask, out: io.out, tty: d.tty };
+    const sd = { run, gh: L.gh, ghEnv: { GH_TOKEN: token, GH_CONFIG_DIR: ghDir, HOME: ghDir }, signer, repo, work, ask: d.ask, out: io.out, tty: d.tty };
     const code = opts.revoke === true ? await revokeTransition(sd, version) : await sign(sd, version.replace(/^v/, ""));
     if (code === 0 && key !== made && key !== kept) writePrivateFile(keptAt, `${key}\n`);
     return code;
@@ -471,7 +473,7 @@ export function realDeps(): UpdateDeps {
   const signHome = process.env[SIGN_HOME_VAR];
   const userHome = APP_HERE === join(SIGN_ROOT, "app") && signHome?.startsWith("/") ? signHome : homedir();
   const h = home(userHome);
-  let lines: AsyncIterator<string> | undefined;
+  const t = processTerminal();
   return {
     run: realRun,
     home: h,
@@ -479,13 +481,8 @@ export function realDeps(): UpdateDeps {
     now: () => realClock.now(),
     sleep: (ms) => realClock.sleep(ms),
     out: (l) => console.log(l),
-    ask: async (prompt) => {
-      process.stdout.write(prompt);
-      lines ??= createInterface({ input: process.stdin, terminal: false })[Symbol.asyncIterator]();
-      const next = await lines.next();
-      if (next.done) process.stdout.write("\n");
-      return next.done ? "" : next.value;
-    },
+    ask: (prompt) => t.ask(prompt),
+    hand: (child) => t.hand(child),
     userHome,
     tty: process.stdin.isTTY === true,
     fetch: (url, init) => fetch(url, init),
@@ -527,15 +524,6 @@ export function interrupted(argv: readonly string[]): { line: string; exit: numb
   return { line: controller.stoppedWatching(what, again, undo), exit: EXIT.interrupted };
 }
 
-async function* rawKeys(): AsyncGenerator<string> {
-  process.stdin.setRawMode(true);
-  try {
-    for await (const chunk of process.stdin) yield String(chunk);
-  } finally {
-    process.stdin.setRawMode(false);
-  }
-}
-
 export async function controllerMain(argv: string[]): Promise<number> {
   if (process.getuid?.() === 0) {
     console.log(controller.neverRoot);
@@ -562,10 +550,10 @@ export async function controllerMain(argv: string[]): Promise<number> {
   const more: More = {
     user: userInfo().username,
     exists: (p) => existsSync(p),
-    term: async (a) => await Bun.spawn(a, { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: { ...ENV, HOME: d.userHome } }).exited,
+    term: (a) => processTerminal().hand(() => Bun.spawn(a, { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: { ...ENV, HOME: d.userHome } }).exited),
   };
   if (opens(argv)) return controllerTui({ ...d, ...more });
-  const keys = !argv.length && process.stdin.isTTY ? rawKeys() : undefined;
+  const keys = !argv.length && process.stdin.isTTY ? processTerminal().keys() : undefined;
   const code = await dispatch({ ...d, ...more }, argv, { out: (l) => console.log(l), draw, err: (l) => console.error(l), ...(keys ? { keys } : {}) });
   const n = await note;
   if (n) console.error(n);

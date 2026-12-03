@@ -166,6 +166,11 @@ export function blobApplication(blob: Buffer): string | undefined {
   }
 }
 export const needsPin = (blob: Buffer) => blobApplication(blob) === RELEASE_APP;
+// A signers file pins a key on a security key, which only Homebrew's OpenSSH can use; a Secure Enclave key needs macOS's own.
+export const pinsSecurityKey = (text: string) => signerLines(text).some((l) => {
+  const b = / sk-ecdsa-sha2-nistp256@openssh\.com ([A-Za-z0-9+/]+={0,2})(\s|$)/.exec(l)?.[1];
+  return !!b && needsPin(Buffer.from(b, "base64"));
+});
 
 export function goodSignature(out: string): string | undefined {
   return /^Good "taskbox-release" signature for taskbox-release with [A-Z0-9-]{2,20} key (SHA256:[A-Za-z0-9+/]{43})\s*$/m.exec(out)?.[1];

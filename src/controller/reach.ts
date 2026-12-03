@@ -17,6 +17,8 @@ export interface Deps {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   ask: (prompt: string) => Promise<string>;
+  // Runs a child that reads the terminal itself (sudo's password, a security key's PIN) with this process's reader let go (../terminal.ts).
+  hand?: <T>(child: () => Promise<T>) => Promise<T>;
   tty: boolean;
   out: (line: string) => void;
   userHome: string;
