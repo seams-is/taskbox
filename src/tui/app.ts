@@ -31,7 +31,7 @@ export interface Opts {
 
 export const TICK_MS = 2_000;
 const STATUS_EVERY_MS = 3_000;
-const WAIT_MS: Record<Kind | "logs", number> = { status: 20_000, ops: 20_000, releases: 30_000, checks: 90_000, logs: 30_000 };
+export const WAIT_MS: Record<Kind | "logs", number> = { status: 20_000, ops: 20_000, releases: 30_000, checks: 90_000, logs: 30_000 };
 
 export interface Tui {
   done: Promise<number>;

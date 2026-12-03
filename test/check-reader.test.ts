@@ -4,13 +4,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkAnswer } from "../src/answers.ts";
+import { checkReader } from "../src/ops.ts";
 import { writeRecord } from "../src/accounts.ts";
 import { type Check, type CheckContext } from "../src/checks.ts";
 import { passFix } from "../src/rows/guard.ts";
 import { githubRow } from "../src/awaychecks.ts";
 import { KEEPER_FIX } from "../src/keeperback.ts";
 import { paths } from "../src/config.ts";
-import { checkReader } from "../src/ops.ts";
 import { readAnswerOf } from "../src/schema.ts";
 import { boxChecksBody } from "../src/controller/screens.ts";
 import { FakeSys } from "./fake.ts";
@@ -66,14 +66,13 @@ describe("what each reader gets", () => {
     mkdirSync(dirname(p.accountsRecord), { recursive: true });
     const sys = new FakeSys();
     sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u remote" ? { code: 0, stdout: `${me}\n`, stderr: "" } : undefined));
-    // The caller is a standard user here, not an admin (who reads as the agent does).
-    sys.responders.unshift((cmd) => (cmd === "/usr/sbin/dseditgroup" ? { code: 67, stdout: "", stderr: "" } : undefined));
+    const other = { uid: -1, username: "nobody" }; // not an admin at the box
     const c = { sys, cfg: { ...CFG, accounts: { ...CFG.accounts, agent: "remote" } }, paths: p, rootUid: me };
-    expect(await checkReader(c, { uid: me, serviceUid: me + 1 }, { uid: me, username: "jo" })).toBe("names");
+    expect(await checkReader(c, { uid: me, serviceUid: me + 1 }, other)).toBe("names");
     writeRecord({ chown: () => {}, rootUid: me }, p.accountsRecord, { made: { remote: { role: "placed", uid: me } } });
-    expect(await checkReader(c, { uid: me, serviceUid: me + 1 })).toBe("agent");
-    expect(await checkReader(c, { uid: me + 7, serviceUid: me + 1 })).toBe("names");
-    expect(await checkReader(c, { uid: 0, serviceUid: me + 1 })).toBe("all");
+    expect(await checkReader(c, { uid: me, serviceUid: me + 1 }, other)).toBe("agent");
+    expect(await checkReader(c, { uid: me + 7, serviceUid: me + 1 }, other)).toBe("names");
+    expect(await checkReader(c, { uid: 0, serviceUid: me + 1 }, other)).toBe("all");
   });
 });
 

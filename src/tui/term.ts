@@ -1,28 +1,7 @@
 // The terminal under the live screen: a frame is styled text cut to the width, written once; keys come in raw.
-export type Tone = "ok" | "wait" | "bad" | "dim" | "bold" | "pick" | "";
-export type Seg = [text: string, tone?: Tone];
-export type Line = Seg[];
+import { colours, type Line, paint } from "../ui/print.ts";
 
-const SGR: Record<Exclude<Tone, "">, string> = { ok: "32", wait: "33", bad: "31", dim: "2", bold: "1", pick: "7" };
-
-// NO_COLOR set to anything but "" turns colour off, as does TERM=dumb.
-export const colours = (env: Record<string, string | undefined>) => !env.NO_COLOR && env.TERM !== "dumb";
-
-// Cut to the width by characters, never wrapped. Styles go on after the cut, so a cut never splits one.
-export function paint(line: Line, width: number, colour: boolean): string {
-  let left = Math.max(0, width);
-  let out = "";
-  for (const [text, tone] of line) {
-    if (left <= 0) break;
-    const chars = [...text.replace(/[\x00-\x1f\x7f]/g, " ")];
-    const cut = chars.length > left ? [...chars.slice(0, Math.max(0, left - 1)), "…"].join("") : chars.join("");
-    left -= Math.min(chars.length, left);
-    out += colour && tone ? `\x1b[${SGR[tone]}m${cut}\x1b[0m` : cut;
-  }
-  return out;
-}
-
-export const plain = (line: Line) => line.map((s) => s[0]).join("");
+export { colours, type Line, paint, plain, type Seg, type Tone } from "../ui/print.ts";
 
 // The whole frame in one write: home, each line cleared to its end, then the rest of the screen cleared.
 export function frameText(lines: Line[], width: number, height: number, colour: boolean): string {

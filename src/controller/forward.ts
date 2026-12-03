@@ -1,5 +1,7 @@
 // Every box command on the controller: sent over ssh as the pairing's agent account with --json, read by the shared schema.
-import { controller } from "../copy/index.ts";
+import { common, controller } from "../copy/index.ts";
+import { checkText } from "../ui/checks.ts";
+import { colourOn, paint } from "../ui/print.ts";
 import { SAME_RELEASE_BUG } from "../bug.ts";
 import { type CommandSpec, EXIT, type Parsed, parse } from "../command.ts";
 import { POLL_MS, POLLS } from "../core/asker.ts";
@@ -9,7 +11,7 @@ import { argsOf, signedWord, type Statement, statementFor, statementText } from 
 import { NONCE } from "../core/nonces.ts";
 import { handlersFrom } from "../core/dispatch.ts";
 import { handlerFiles } from "../handlers/index.ts";
-import { commandHelp, emit, hintOf } from "../help.ts";
+import { commandHelp, emit, hintOf, redraws } from "../help.ts";
 import { expand } from "../command.ts";
 import { commandFor } from "../shell.ts";
 import { readEnvelopes } from "../schema.ts";
@@ -339,6 +341,13 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
   return { box: c.box, envelopes: e.envelopes, exit: last.exit };
 }
 
+// A box's check in ui/checks.ts's look, as the box prints it, from its answer; its Now / Did / Next record after.
+const RECORD = [common.nowLabel, common.didLabel, common.nextLabel];
+function checkShown(e: Envelope): string[] {
+  const colour = colourOn(redraws(process.stdout.isTTY, process.env.TERM), process.env);
+  return [...checkText(e.result!).map((l) => paint(l, Infinity, colour).trimEnd()), "", ...e.lines.map(cleanLine).filter((l) => RECORD.some((r) => l.startsWith(r)))];
+}
+
 export function show(d: Deps, a: Ask, list: One[]): Shown {
   const command = a.spec.path.join(".");
   const lines: string[] = [];
@@ -347,7 +356,7 @@ export function show(d: Deps, a: Ask, list: One[]): Shown {
   for (const o of list) {
     const body: string[] = [];
     for (const e of o.envelopes ?? []) {
-      body.push(...e.lines.map(cleanLine));
+      body.push(...(command === "check" && !a.json && Array.isArray(e.result?.checks) && e.result?.away !== true ? checkShown(e) : e.lines.map(cleanLine)));
       json.push(rebuilt(e));
     }
     if (o.raw) {

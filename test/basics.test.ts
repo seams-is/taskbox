@@ -47,16 +47,19 @@ interface Row {
   words: string[];
   exit: By<number>;
   note?: string;
+  // A pattern a line of stdout must match; "" for none. Mid-upgrade, status is the detailed layout, which names each step.
+  shows?: By<string>;
 }
 
 // The expectations: what each command should do. Exits: 0 ok, 1 failed or refused, 2 usage.
 const TABLE: Row[] = [
-  { words: [], exit: 0, note: "taskbox alone is status" },
+  { words: [], exit: 0, note: "taskbox alone is status", shows: { "*": "● ", "mid-upgrade": "" } },
   { words: ["--version"], exit: 0 },
   { words: ["help"], exit: 0 },
-  { words: ["status"], exit: 0 },
+  { words: ["status"], exit: 0, note: "the live screen's view, printed once", shows: { "*": "● ", "mid-upgrade": "" } },
+  { words: ["status", "--detail"], exit: 0, note: "the detailed layout", shows: { "*": "Last job:", "mid-upgrade/admin": "" } },
   { words: ["status", "--json"], exit: 0 },
-  { words: ["check"], exit: { "*": 1, "mid-upgrade/admin": 0 }, note: "the fake box has no Tart, Tailscale or guard, so rows fail; an admin mid-upgrade runs no row until the upgrade has read the settings, so none fails" },
+  { words: ["check"], shows: { "*": "^(All \\d+ checks passed|\\d+ of \\d+ failed)$", "mid-upgrade/admin": "" }, exit: { "*": 1, "mid-upgrade/admin": 0 }, note: "the fake box has no Tart, Tailscale or guard, so rows fail; an admin mid-upgrade runs no row until the upgrade has read the settings, so none fails" },
   { words: ["pause"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
   { words: ["resume"], exit: 1, note: "the service account's, at the box; an admin and root are told so" },
   { words: ["update", "--check"], exit: 0, note: "an admin's runs again through sudo, and gets root's answer" },
@@ -295,6 +298,8 @@ function judge(r: Omit<Run, "problems">, row: Row): string[] {
   for (const [re, what] of BAD) if (re.test(text)) problems.push(`${what}: ${text.split("\n").find((l) => re.test(l))!.trim().slice(0, 160)}`);
   const want = pick(row.exit, r.state, r.caller);
   if (r.code !== want) problems.push(`exits ${r.code}, and the table says ${want}`);
+  const shows = pick(row.shows, r.state, r.caller);
+  if (shows && !r.out.some((l) => new RegExp(shows).test(l))) problems.push(`no line matches ${shows}`);
   if (r.words.includes("--dry-run") && r.asked.length) problems.push("asks a question on a dry run");
   // The Now / Did / Next record is for --json only.
   if (!r.words.includes("--json")) for (const [re, what] of RECORD) if (re.test(text)) problems.push(`${what}: ${text.split("\n").find((l) => re.test(l))!.trim().slice(0, 160)}`);

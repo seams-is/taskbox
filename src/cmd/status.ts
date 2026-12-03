@@ -1,5 +1,5 @@
 import type { CommandSpec } from "../command.ts";
-import { cli } from "../copy/index.ts";
+import { cli, status } from "../copy/index.ts";
 import { v3Answer } from "../cmdkit.ts";
 
 export const commands: CommandSpec[] = [
@@ -8,11 +8,14 @@ export const commands: CommandSpec[] = [
     summary: cli.summaryStatus,
     who: ["anyone"],
     flags: ["json", "watch"],
+    options: [{ name: "--detail" }],
     shell: true,
     sharedReads: true,
     streams: true,
     async run(c) {
       if (c.flags.watch && c.stream) return streamBox(c, c.stream);
+      // --json's lines, which the live screen and the controller read, stay the detailed layout.
+      if (!c.opts.detail && !c.flags.json && !(await moving(c))) return statusView(c);
       if (c.flags.watch) return watchBox(c);
       return statusText(c);
     },
@@ -21,6 +24,25 @@ export const commands: CommandSpec[] = [
 ];
 
 type C = Parameters<NonNullable<CommandSpec["run"]>>[0];
+
+// While the box moves to v3 its status is the detailed layout, which names each step of the move.
+async function moving(c: C): Promise<boolean> {
+  const { moveUnderWay } = await import("../migrate/status.ts");
+  return moveUnderWay(c.root) !== undefined;
+}
+
+// The live screen's view of this box, printed once, or redrawn with -w.
+async function statusView(c: C): Promise<number> {
+  const { main } = await import("../cli.ts");
+  const { boxNameOf, boxSource, printStatus } = await import("../tui/sources.ts");
+  const { colourOn } = await import("../ui/print.ts");
+  const { screenDraw } = await import("../help.ts");
+  const { WATCH_MS } = await import("../controller/forward.ts");
+  const src = boxSource((argv, io) => main(argv, io ? { ...c.deps, ...io } : c.deps), await boxNameOf(c.ops.sys, c.root));
+  const redraw = c.deps.redraws?.() ?? false;
+  const draw = { lines: screenDraw(redraw, c.say), footer: status.statusWatchFooter, everyMs: WATCH_MS, sleep: (ms: number) => c.ops.sys.sleep(ms), ...(c.deps.watchRounds !== undefined ? { rounds: c.deps.watchRounds } : {}) };
+  return printStatus(src, { colour: colourOn(redraw, c.env), say: c.say, now: () => c.ops.sys.now(), ...(c.flags.watch ? { draw } : {}) });
+}
 
 async function statusText(c: C) {
   const { loadConfig } = await import("../config.ts");

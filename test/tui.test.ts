@@ -31,8 +31,7 @@ describe("frames", () => {
     const f = text(frame(screen({ pick: 1 }), 80, 30));
     expect(f).toContain("The service account isn't logged in.");
     expect(f).toContain("Checks: 1 of 2 fail");
-    expect(f).toContain("  ✗ Service account logged in");
-    expect(f).toContain("    log in as the service account at the box");
+    expect(f).toContain("  ✗ Service account logged in: log in as the service account at the box");
     expect(f).toContain("    Fix: type taskbox setup at the box");
     expect(f).toContain("Next: Log in as the service account at the box.");
   });
@@ -51,8 +50,7 @@ describe("frames", () => {
     const f = text(frame(screen({ machines: [m, machine("taskbox-1", ANSWERS["taskbox-1"]!)] }), 80, 40));
     expect(f).toContain("Checks: 1 of 3 fail");
     expect(f).toContain(tui.checksAsker(1));
-    expect(f).toContain("  ? GitHub");
-    expect(f).toContain("    token unread as this account");
+    expect(f).toContain("  ? GitHub: token unread as this account");
   });
   test("failing rows with no reason say where to read them", () => {
     const m = machine("taskbox-2", { ...ANSWERS["taskbox-2"]!, check: { ok: true, result: { checks: [{ name: "Settings", status: "FAIL" }] }, lines: [] } });

@@ -51,8 +51,8 @@ describe("taskbox check, with a command that never answers", () => {
     expect(code).toBe(1);
     const late = said.findIndex((l) => l.includes(status.rowNoAnswer(1)));
     expect(late).toBeGreaterThan(0);
-    const name = said[late]!.slice(5).split(":")[0]!;
-    expect(said.slice(0, late)).toContain(status.checkingRow(name));
+    const name = said[late]!.slice(2).split(":")[0]!;
+    expect(said.slice(0, late)).toContain(`${status.checkingRow(name)}…`);
     expect(said[late + 1]).toContain("taskbox check again");
   });
 });

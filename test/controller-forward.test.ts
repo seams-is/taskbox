@@ -66,7 +66,7 @@ describe("every command the agent shell runs", () => {
     w.sshFailAt[ADDRESS2] = fail(null, "", { timedOut: true });
     const d = deps(w);
     writeConfig(d.home, controllerConfig([pairing(), pairing({ name: "taskbox-2", node: NODE2, installId: INSTALL_ID2, hostKey: KEY2 })]));
-    const r = await runLine(d, ["status", "--box", "all"]);
+    const r = await runLine(d, ["status", "--detail", "--box", "all"]);
     expect(r.code).toBe(1);
     expect(r.lines).toContain("  taskbox-2 didn't answer within 20 s.");
     expect(r.lines.filter((l) => l.startsWith("  Now: ")).length).toBe(1);

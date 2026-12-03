@@ -178,6 +178,23 @@ export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio
 
 const own = (d: Deps, command: string, s: Screen & { result?: Record<string, unknown> }) => asciiJson(envelope({ command, box: null, at: d.now(), exit: s.code, lines: s.lines, result: s.result ?? {} }));
 
+// taskbox status as the live screen shows it: every machine, or the one named by NAME or --box. --json, --detail
+// and anything else go to the box as typed.
+export function statusWords(argv: readonly string[]): { only?: string; watch: boolean } | undefined {
+  if (argv[0] !== "status") return undefined;
+  let only: string | undefined;
+  let watch = false;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "-w" || a === "--watch") watch = true;
+    else if (a === "-q" || a === "--quiet" || a === "--no-input") continue;
+    else if (only === undefined && a === "--box" && argv[i + 1] !== undefined && NAME.test(argv[i + 1]!)) only = argv[++i];
+    else if (only === undefined && !a.startsWith("-") && NAME.test(a)) only = a;
+    else return undefined;
+  }
+  return { ...(only !== undefined && only !== "all" ? { only } : {}), watch };
+}
+
 export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], outer: Io): Promise<number> {
   const answered = answerFront(typed, controllerHelpSet, () => d.version, d.now(), outer.out, outer.err ?? outer.out);
   if (answered !== undefined) return answered;
@@ -229,6 +246,20 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     const box = typeof p.flags.box === "string" ? p.flags.box : undefined;
     const run = (o: (l: string) => void) => screenAct(d, p.args[0]!, p.args.slice(1), p.opts.double === true, box, o);
     return argv.includes("--json") ? asOneEnvelope(d, "workspace.screen", io, (jio) => run(jio.out)) : run(io.out);
+  }
+  const view = statusWords(argv);
+  if (view) {
+    const { controllerSource, printStatus } = await import("../tui/sources.ts");
+    const { colourOn } = await import("../ui/print.ts");
+    const { WATCH_MS } = await import("./forward.ts");
+    const quiet = { ...d, out: () => {}, ask: async () => "" };
+    const draw = { lines: outer.draw, footer: controller.forwardWatchFooter, everyMs: WATCH_MS, sleep: (ms: number) => d.sleep(ms), ...(outer.rounds !== undefined ? { rounds: outer.rounds } : {}) };
+    // A box by its name or its Tailscale ID.
+    const { readConfig } = await import("./home.ts");
+    const c = view.only === undefined ? undefined : readConfig(d.home);
+    const only = view.only === undefined ? undefined : ((c?.ok ? findBox(c.config, view.only)?.name : undefined) ?? view.only);
+    const o = { colour: colourOn(redraws(process.stdout.isTTY, process.env.TERM), process.env), say: io.out, now: () => d.now(), ...(only !== undefined ? { only } : {}), ...(view.watch ? { draw } : {}) };
+    return printStatus(await controllerSource(quiet), o);
   }
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));
   if (!mine && argv[0] === "diagnose" && !argv.includes("--help") && !argv.includes("-h")) {

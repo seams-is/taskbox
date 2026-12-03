@@ -338,7 +338,7 @@ export const status = {
   rowNoAnswer: (secs: number) => `didn't answer within ${secs} s`,
   rowNotReached: (secs: number) => `not checked: the rows before it took the whole ${secs} s`,
   rowNoAnswerFix: (bugIfStays: string) => `Type taskbox check again. ${bugIfStays}`,
-  checkingRow: (name: string) => `checking: ${name}`,
+  checkingRow: (name: string) => `still checking ${name}`,
   // Check rows' names
   rowRestartPlan: "Restart plan",
   rowUps: "UPS",
@@ -557,6 +557,19 @@ export const status = {
   // Check: the summary line
   checksFailed: (failed: number, total: number) => `${failed} of ${total} checks failed.`,
   checksPass: (total: number) => `All ${total} checks pass.`,
+  // taskbox check's last line
+  checksSomeFailed: (failed: number, total: number) => `${failed} of ${total} failed`,
+  checksAllPassed: (total: number) => `All ${total} checks passed`,
+  // taskbox check: the line at the top, and the skipped rows in one line at the end
+  checkingAside: "checking…",
+  checksSkipped: (n: number, names: string) => `${n} skipped: ${names}`,
+  // taskbox status NAME, when no machine has that name
+  noMachineNamed: (name: string, names: string) => `No machine named ${name}. The machines here: ${names}.`,
+  statusWatchFooter: "Ctrl-C stops watching.",
+  // taskbox status: the last full check the guard ran, and how old it is
+  cachedChecksBad: "the last check's record is out of shape",
+  cachedChecksNone: "No full check yet: the guard runs one within a few minutes. Type taskbox check to run it now.",
+  checksFrom: (ago: string) => `checks from ${ago} ago`,
   // Also shown for: job timings (taskbox job timings and the status line)
   timeNotKnown: "not known",
   timeSeconds: (seconds: number) => `${seconds} s`,
