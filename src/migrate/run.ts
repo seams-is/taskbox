@@ -59,10 +59,10 @@ export function clockLine(w: Watch, v2: V2Loop | undefined): string {
   const cap = hhmm(w.placedAt + CAP_MS);
   if (v2?.running && v2.jobs > 0) {
     const n = v2.jobs === 1 ? "1 job" : `${v2.jobs} jobs`;
-    return `waiting for ${n} of v2.6.1 to end${v2.since ? ` (started ${hhmm(v2.since)})` : ""}. Rollback clock paused: deadline ${hhmm(w.deadline)} (moves while paused), cap ${cap}.`;
+    return `waiting for ${n} of v2.6.1 to end${v2.since ? ` (started ${hhmm(v2.since)})` : ""}. If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself. That time moves on while the wait lasts, up to ${cap}.`;
   }
-  if (v2?.running) return `waiting for v2.6.1's loop to end. Rollback clock paused: deadline ${hhmm(w.deadline)} (moves while paused), cap ${cap}.`;
-  return `Rollback clock: deadline ${hhmm(w.deadline)}.`;
+  if (v2?.running) return `waiting for v2.6.1's loop to end. If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself. That time moves on while the wait lasts, up to ${cap}.`;
+  return `If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself.`;
 }
 
 const say = (e: MigrateEnv, text: string) => e.report({ progress: { text: text.replace(/[^\x20-\x7e]/g, " ").slice(0, 120) } });

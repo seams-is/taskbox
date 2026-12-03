@@ -1,4 +1,5 @@
 // The upgrade's journal in root's state, 0644 so the loop's gate and taskbox status read it. Every step is idempotent, so one whose effect landed before its line was written runs again harmlessly.
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { isObj, plain, readOwnedJson, time, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
 
@@ -53,3 +54,19 @@ export function writeJournal(stateDir: string, j: Journal, w: Pick<WriteRules, "
 export const nextStep = (j: Pick<Journal, "done">): Step | undefined => STEPS.find((s) => j.done[s] === undefined);
 export const finished = (j: Pick<Journal, "done">) => j.done.proof !== undefined;
 export const addNote = (j: Journal, line: string): Journal => ({ ...j, notes: [...(j.notes ?? []).filter((n) => n !== line), line.replace(/[^\x20-\x7e]/g, " ").slice(0, 240)].slice(-20) });
+
+// Why the guard holds the upgrade, beside the journal at 0644 so status reads it. waits is false while a child runs.
+export interface Held {
+  tag: string;
+  why: string;
+  waits: boolean;
+}
+const heldPath = (stateDir: string) => join(stateDir, "migrate-v3.held.json");
+export function writeHeld(stateDir: string, h: Held | undefined, w: Pick<WriteRules, "chown" | "owner">): void {
+  if (!h) return rmSync(heldPath(stateDir), { force: true });
+  writeOwnedText(heldPath(stateDir), `${JSON.stringify({ ...h, why: h.why.replace(/[^\x20-\x7e]/g, " ").slice(0, 240) })}\n`, { mode: 0o644, ...w });
+}
+export function readHeld(stateDir: string, rootUid = 0): Held | undefined {
+  const r = readOwnedJson(heldPath(stateDir), { owner: rootUid, max: 4096 }, (v) => (isObj(v) && plain(v.tag, 30) && plain(v.why, 240) && typeof v.waits === "boolean" ? (v as unknown as Held) : "it isn't a reason taskbox writes"));
+  return r.kind === "ok" ? r.value : undefined;
+}

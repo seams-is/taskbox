@@ -18,7 +18,7 @@ import { parseLine, pathOf, registry } from "./registry.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
 import { Stop } from "./install.ts";
-import { moveOnlyLines, movingNames, moveUnderWay } from "./migrate/status.ts";
+import { followUpgradeAt, moveOnlyLines, movingNames, moveUnderWay, stepViewAt } from "./migrate/status.ts";
 
 export type { CliDeps } from "./command.ts";
 export { watcherOps } from "./cmd/daemons.ts";
@@ -188,6 +188,17 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if (spec.early) return exitOf(await spec.early(base));
 
   const again = () => namesFor(spec, spec.namesFrom?.(base) ?? APP, APP, deps.root);
+  // An update while the upgrade from v2.6.1 runs follows it: there is nothing else to install.
+  if (spec.path[0] === "update" && !base.json && parsed.opts.check !== true && parsed.flags.dryRun === undefined && moveUnderWay(deps.root)) {
+    const { onInterrupt, WATCH_MS } = await import("./opcmd.ts");
+    const interrupt = onInterrupt();
+    try {
+      const f = await followUpgradeAt(deps.root, { sys: deps.sys("/"), say, stop: interrupt.hit, pollMs: WATCH_MS, rootUid: deps.rootUid ?? 0, ...(deps.watchRounds !== undefined ? { rounds: deps.watchRounds } : {}) });
+      return f === "back" ? EXIT.failed : EXIT.ok;
+    } finally {
+      interrupt.off();
+    }
+  }
   let names = again();
   if (typeof names === "string" && moveUnderWay(deps.root) && spec.streams && parsed.flags.watch === true && !base.json) {
     names = await watchUpgrade(base, again);
@@ -206,7 +217,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
     }
     const view = moveOnlyLines(deps.root, now(), deps.rootUid ?? 0);
     const again = `Type taskbox ${spec.sharedReads ? pathOf(spec) : "status"} again in a minute.`;
-    const line = UPGRADING;
+    const line = upgrading(deps.root);
     const fix = view.advancing ? `Nothing to do: the upgrade carries on by itself. ${again}` : again;
     const move = view.lines;
     const exit = spec.sharedReads ? EXIT.ok : EXIT.failed;
@@ -304,7 +315,7 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   return answer(c, name);
 }
 
-const UPGRADING = "The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's.";
+const upgrading = (root: string) => `Upgrading to ${moveUnderWay(root)?.tag ?? "v3"}.`;
 
 // Before the settings can be read, status -w shows the upgrade alone, until it reads them or ends.
 async function watchUpgrade(c: Ctx, again: () => ReturnType<typeof namesFor>): Promise<ReturnType<typeof namesFor>> {
@@ -316,7 +327,7 @@ async function watchUpgrade(c: Ctx, again: () => ReturnType<typeof namesFor>): P
   let last = "";
   try {
     for (let i = 0; i < (c.deps.watchRounds ?? Infinity) && typeof names === "string" && moveUnderWay(c.root) && !interrupt.hit(); i++) {
-      const lines = [UPGRADING, ...moveOnlyLines(c.root, sys.now(), c.deps.rootUid ?? 0).lines.map((l) => `  ${l}`)];
+      const lines = stepViewAt(c.root, sys.now(), c.deps.rootUid ?? 0);
       if (lines.join("\n") !== last) draw(lines);
       last = lines.join("\n");
       await sys.sleep(WATCH_MS);

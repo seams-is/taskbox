@@ -118,7 +118,7 @@ async function watchBox(c: C): Promise<number> {
   const { updateUnfinished } = await import("../layout.ts");
   const { loopRunning, readStopped } = await import("../availability.ts");
   const { watch } = await import("../watch.ts");
-  const { moveLines } = await import("../migrate/status.ts");
+  const { stepView } = await import("../migrate/status.ts");
   const { rootStateOf } = await import("../core/paths.ts");
   const { screenDraw } = await import("../help.ts");
   const p = c.p;
@@ -132,7 +132,7 @@ async function watchBox(c: C): Promise<number> {
     others: async () => otherLogins(c.ops.sys, c.S, typist()),
     unfinished: () => updateUnfinished(p),
     loopRunning: async () => (c.uid !== c.cu ? undefined : loopRunning(c.ops.sys, c.uid)),
-    extra: () => moveLines(rootStateOf(p).dir, p, c.ops.sys.now(), c.deps.rootUid ?? 0),
+    extra: () => stepView(rootStateOf(p).dir, p, c.ops.sys.now(), c.deps.rootUid ?? 0),
     clock: c.ops.sys,
   });
   return 0;

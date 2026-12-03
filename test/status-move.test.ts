@@ -84,7 +84,7 @@ describe("status as the admin while the box upgrades to v3", () => {
     expect(text).not.toContain("agents fix it");
     expect(text).toContain("Last job:  build #7, passed");
     expect(text).toContain("Upgrade:   to v3.0.0-rc.1: starting");
-    expect(text).toMatch(/Rollback clock: deadline \d\d:\d\d\./);
+    expect(text).toMatch(/If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\./);
   });
 
   test("once the guard has begun, before step 1: the step the upgrade is on", async () => {
@@ -94,7 +94,7 @@ describe("status as the admin while the box upgrades to v3", () => {
     const text = r.said.join("\n");
     expect(r.code).toBe(0);
     expect(text).not.toContain("agents fix it");
-    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: reading v2.6.1's settings");
+    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: reading your 2.6.1 settings");
   });
 
   test("after step 1, the 0644 copy names the box, as before", async () => {
@@ -111,14 +111,14 @@ describe("status as the admin while the box upgrades to v3", () => {
     const r = await asAdmin(["status"], root);
     const text = r.said.join("\n");
     expect(r.code).toBe(0);
-    expect(r.said[0]).toBe("The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's.");
+    expect(r.said[0]).toBe("Upgrading to v3.0.0-rc.1.");
     expect(text).toContain("Upgrade:   to v3.0.0-rc.1: starting");
-    expect(text).toMatch(/Rollback clock: deadline \d\d:\d\d\./);
+    expect(text).toMatch(/If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\./);
     expect(text).not.toContain("agents fix it");
     // With --json it succeeds too, the upgrade its result.
     const j = await asAdmin(["status", "--json"], root);
     const e = JSON.parse(j.said[0]!);
-    expect([j.code, e.ok, e.error, e.result.moving, e.lines[0]]).toEqual([0, true, null, true, "The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's."]);
+    expect([j.code, e.ok, e.error, e.result.moving, e.lines[0]]).toEqual([0, true, null, true, "Upgrading to v3.0.0-rc.1."]);
     expect(e.result.move[0]).toBe("Upgrade:   to v3.0.0-rc.1: starting");
   });
 
@@ -137,7 +137,7 @@ describe("status as the admin while the box upgrades to v3", () => {
     const r = await asAdmin(["status", "-w"], root, {
       watchRounds: 3,
       heard: (l, sys) => {
-        if (l !== "The box is upgrading to v3, and its settings can be read once the upgrade has read v2.6.1's.") return;
+        if (l !== "Upgrading to v3.0.0-rc.1") return;
         draws++;
         // The guard begins between the first and second draw; step 1 has copied the settings by the third round.
         if (draws === 1) writeJournal(rootStateOf(p).dir, { v: 1, tag: "v3.0.0-rc.1", to, back: join(root, "opt", KEPT), startedAt: sys.clock, done: {} }, { owner: me });
@@ -151,10 +151,10 @@ describe("status as the admin while the box upgrades to v3", () => {
     const text = r.said.join("\n");
     expect(r.code).toBe(0);
     expect(draws).toBe(2);
-    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: starting");
-    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: checking the loop runs");
-    // The box's own watch, with the upgrade's step.
-    expect(text).toContain("Upgrade:   to v3.0.0-rc.1: reading v2.6.1's settings");
+    expect(text).toContain("[1/12] starting the job loop");
+    // The box's own watch, with the same step list.
+    expect(text).toContain("[1/12] starting the job loop ... done (0 s)");
+    expect(text).toContain("[2/12] reading your 2.6.1 settings");
     expect(text).not.toContain("carries on by itself");
   });
 
@@ -163,9 +163,18 @@ describe("status as the admin while the box upgrades to v3", () => {
     const r = await asAdmin(["status", "-w"], root, {
       watchRounds: 5,
       heard: (l) => {
-        if (l.startsWith("The box is upgrading")) rmSync(join(root, "private/var/db/taskbox-rollback-watch.json"), { force: true });
+        if (l.startsWith("Upgrading to")) rmSync(join(root, "private/var/db/taskbox-rollback-watch.json"), { force: true });
       },
     });
     expect([r.code, r.said.at(-1)]).toEqual([0, "The upgrade to v3 ended without proving, so the box goes back to v2.6.1. Type taskbox status in a minute."]);
+  });
+
+  test("taskbox update follows the upgrade instead of installing, one row per step", async () => {
+    const { root, p } = trialBox({ shared: false });
+    writeJournal(rootStateOf(p).dir, { v: 1, tag: "v3.0.0-rc.1", to: join(root, "opt", PLACED), back: join(root, "opt", KEPT), startedAt: T0, done: { loop: T0 + 5_000 } }, { owner: me });
+    const r = await asAdmin(["update"], root, { watchRounds: 2 });
+    expect(r.code).toBe(0);
+    expect(r.said.slice(0, 4)).toEqual(["Upgrading to v3.0.0-rc.1", expect.stringMatching(/^If it isn't done by \d\d:\d\d, the box goes back to 2\.6\.1 by itself\.$/), "[1/12] starting the job loop ... done (5 s)", "[2/12] reading your 2.6.1 settings"]);
+    expect(r.errs).toEqual([]);
   });
 });

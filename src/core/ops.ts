@@ -1,6 +1,6 @@
 // Each op is one file with one writer, at 644 so every account can follow it. One runs at a time per
 // type and subject; past its point of no return an op can't be cancelled.
-import { lstatSync, readdirSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { looksSecret } from "./events.ts";
 import { idOf, isId, type Rand, realRand } from "./ids.ts";
@@ -172,8 +172,23 @@ export interface OpFolder {
 }
 const FILE = /^(op_[0-9A-HJKMNP-TV-Z]{26})\.json$/;
 
+// A box upgrading from v2.6.1 has no ops folder: it is made before the first record.
+export function opsFolder(f: OpFolder): void {
+  try {
+    const st = lstatSync(f.dir);
+    if (st.isDirectory() && !st.isSymbolicLink()) return;
+    throw new Error(`${f.dir} isn't a folder`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  mkdirSync(f.dir, { mode: 0o755 });
+  f.chown?.(f.dir, f.owner, 0);
+  chmodSync(f.dir, 0o755);
+}
+
 // Retention and listing order go by seq, never by the clock.
 export function writeOp(f: OpFolder, op: Op): void {
+  opsFolder(f);
   if (!Number.isSafeInteger(op.seq)) {
     const was = readOp(f, op.id);
     const seq = was.kind === "ok" && Number.isSafeInteger(was.value.seq) ? (was.value.seq as number) : Math.max(0, ...allOps(f).ops.map(order)) + 1;

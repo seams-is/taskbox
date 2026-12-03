@@ -146,12 +146,12 @@ export const commands: CommandSpec[] = [
         return 1;
       }
       const { GUARD_LABEL, loadConfig } = await import("../config.ts");
-      const { Log } = await import("../log.ts");
+      const { guardLog } = await import("../log.ts");
       const { guardWatch, labelProblem, workspaceRunner } = await import("../guard.ts");
       const { guardAgent } = await import("../install.ts");
       const p = c.p;
       const chown = c.chown;
-      const glog = new Log(p.guardLog, undefined, 1_000_000);
+      const glog = guardLog(p.guardLog);
       const sys = c.deps.sys("/var/root");
       const keepGoing = c.deps.guardTicks ?? (() => true);
       const xpc = c.env.XPC_SERVICE_NAME;
@@ -295,7 +295,7 @@ export const commands: CommandSpec[] = [
         return 1;
       }
       const { boxNames, paths } = await import("../config.ts");
-      const { Log } = await import("../log.ts");
+      const { guardLog } = await import("../log.ts");
       const { rollbackWatch } = await import("../ops.ts");
       let n: ReturnType<typeof boxNames>;
       try {
@@ -306,7 +306,7 @@ export const commands: CommandSpec[] = [
         return 1;
       }
       const wp = paths(c.root, n);
-      const log = new Log(wp.guardLog, undefined, 1_000_000);
+      const log = guardLog(wp.guardLog);
       return rollbackWatch(await watcherOps(c.deps, wp), (l) => log.write(l));
     },
   },
