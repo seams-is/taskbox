@@ -10,7 +10,7 @@ import { changeLine, confirm, meet, removalShows, type SignerState, TRANSITION, 
 import { clockNow, pinFile, readCarrying, readPin, savePin, type SignedCheck, settled } from "./signers.ts";
 import type { Deps } from "./reach.ts";
 import { appendEvent } from "./events.ts";
-import { type Home, readConfig, readSmall, setUpController, type Source, writePrivateFile } from "./home.ts";
+import { type Home, readConfig, readSmall, setUpController, type Source, writeConfig, writePrivateFile } from "./home.ts";
 import { type Fetch, findRelease, get, MAX, newer, RELEASE_TAG, releaseProblem, SIGNATURE, STATEMENT, tarballName } from "./releases.ts";
 import { footer, header, type Screen } from "./screens.ts";
 import { Refused, refuseOdd, unpack } from "./unpack.ts";
@@ -164,8 +164,18 @@ export async function update(d: UpdateDeps, a: UpdateAsk = {}): Promise<Screen> 
     pin = await signerSteps(d, a, source, r);
   }
 
-  const found = await findRelease(d.fetch, source, a.tag, 15_000, channel);
-  if (!found.ok) return screen(releaseProblem(found.why, source, a.tag), "Try again later.");
+  let found = await findRelease(d.fetch, source, a.tag, 15_000, channel);
+  // Until the first stable release, a first install takes the newest release candidate and follows that channel.
+  if (a.first && !a.tag && !found.ok && found.why === "not-found") {
+    found = await findRelease(d.fetch, source, undefined, 15_000, "beta");
+    if (found.ok) {
+      channel = "beta";
+      const c = readConfig(d.home);
+      if (c.ok) writeConfig(d.home, { ...c.config, channel });
+      d.out(`${source.owner}/${source.repo} has no stable release yet, so this installs the release candidate ${found.value.tag} and follows release candidates.`);
+    }
+  }
+  if (!found.ok) return screen(releaseProblem(found.why, source, a.tag), found.why === "not-found" ? "Nothing to install yet." : "Try again in a few minutes.");
   const tag = found.value.tag;
   const inUse = currentTag(d.home);
   if (!a.first && !a.tag && inUse && !newer(tag, inUse)) return screen(`taskbox ${inUse} is the newest release.`, "Nothing to do.", "Nothing to install.", 0);
