@@ -456,7 +456,10 @@ export function runBroker(d: BrokerDeps, o: { socket: string; guardSocket: strin
 }
 
 
+const keeperDown = (): Answer => ({ ...no("the GitHub key keeper isn't running", "network"), down: true }) as Answer;
 export async function askBroker(socket: string, ask: Ask, timeoutMs = ASK_MS, clock: Pick<Clock, "after"> = realClock): Promise<Answer> {
+  // No socket at all: the keeper isn't running, said without a connect.
+  if (!brokerHere(socket)) return keeperDown();
   return new Promise<Answer>((resolve) => {
     let buf = "";
     let done = false;
@@ -483,7 +486,7 @@ export async function askBroker(socket: string, ask: Ask, timeoutMs = ASK_MS, cl
         finish(no("the GitHub key keeper's answer isn't one", "server"));
       }
     });
-    s.on("error", () => finish({ ...no("the GitHub key keeper isn't running", "network"), down: true } as Answer));
+    s.on("error", () => finish(keeperDown()));
   });
 }
 

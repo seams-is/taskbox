@@ -46,7 +46,10 @@ export async function keeperBack(d: KeeperDeps, unloaded = false): Promise<{ did
   const plist = watchPaths(d.p).brokerPlist;
   const loaded = (await d.sys.run("/bin/launchctl", ["print", `system/${BROKER_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1 }))).code === 0;
   if (loaded && isFile(plist)) return {};
-  if (!loaded && isFile(plist) && !unloaded) return { unloaded: true };
+  // A disabled label never loads, at boot or by bootstrap: it is enabled first, at once.
+  const off = await d.sys.run("/bin/launchctl", ["print-disabled", "system"], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1, stdout: "" }));
+  const disabled = new RegExp(`"${BROKER_LABEL.replace(/\./g, "\\.")}" => (disabled|true)`).test(off.stdout);
+  if (!loaded && isFile(plist) && !unloaded && !disabled) return { unloaded: true };
   if ((await uidOf(d.sys, BROKER_ACCOUNT).catch(() => undefined)) === undefined) return { problem: words.keeperBackNoAccount(BROKER_ACCOUNT) };
   let text: string;
   try {
@@ -55,6 +58,7 @@ export async function keeperBack(d: KeeperDeps, unloaded = false): Promise<{ did
     return { problem: words.keeperBackNoPlist(BUG) };
   }
   writeOwnedText(plist, text, { mode: 0o644, owner: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}) });
+  if (disabled) await d.sys.run("/bin/launchctl", ["enable", `system/${BROKER_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => undefined);
   if (loaded) await d.sys.run("/bin/launchctl", ["bootout", `system/${BROKER_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => undefined);
   let boot = { code: -1, stderr: "" };
   for (let i = 0; i < 3 && boot.code !== 0; i++) {

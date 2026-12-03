@@ -1,7 +1,8 @@
 // Housekeeping of root's shared state, one writer: lasting changes past 24 hours lapse with confirm.lapsed; event log and op records keep within caps by write order, never the clock; outcomes keep an hour; crash temporaries are swept.
 // It also keeps what an upgrade or a rollback can leave undone: the agent account the settings name, taken as v3's with its spool,
 // and the GitHub key keeper's daemon while the box holds App keys.
-import { lchownSync, readdirSync } from "node:fs";
+import { lchownSync, lstatSync, readdirSync, rmSync } from "node:fs";
+import { bundleDir, listBundles } from "../diagnose.ts";
 import { join } from "node:path";
 import { pidAlive } from "../core/child.ts";
 import { bootId, monoNow } from "../core/boot.ts";
@@ -78,6 +79,13 @@ export const keepingPass: PlacedMaker = {
         if (!/^(agent|service|admin|pool-[1-9][0-9]?)$/.test(sp)) continue;
         keepOutcomes(s.outcomes(sp), at);
         sweepTemps(s.outcomes(sp), pidAlive);
+      }
+      // A diagnose bundle its asker never read goes after an hour: it carries the guard log.
+      for (const n of listBundles(c.p)) {
+        const f = join(bundleDir(c.p), n);
+        try {
+          if (now - lstatSync(f).mtimeMs > 3_600_000) rmSync(f, { force: true });
+        } catch {}
       }
       sweepTemps(s.dir, pidAlive);
       sweepTemps(s.ops, pidAlive);

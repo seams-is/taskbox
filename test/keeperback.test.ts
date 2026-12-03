@@ -24,6 +24,7 @@ function box(o: { keys?: boolean; account?: boolean } = {}) {
   }
   const sys = new FakeSys();
   const loaded = fakeLaunchd(sys);
+  sys.responders.push((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "print-disabled" ? { code: 0, stdout: "disabled services = {\n}\n", stderr: "" } : undefined));
   sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u _taskboxgh" ? (o.account === false ? { code: 1, stdout: "", stderr: "id: _taskboxgh: no such user\n" } : { code: 0, stdout: "480\n", stderr: "" }) : undefined));
   return { p, sys, loaded, plist: watchPaths(p).brokerPlist };
 }
@@ -104,5 +105,41 @@ describe("the keeper's absence has its own reason", () => {
     expect(st.detail).toStartWith("the GitHub key keeper isn't running");
     expect(st.detail).not.toContain("network");
     expect(st.next).toContain("The guard puts the key keeper back");
+  });
+});
+
+describe("the guard's start, as on taskbox-1 after the restart", () => {
+  test("the keeper's plist removed and its label disabled: the first keeping pass enables, writes and bootstraps it", async () => {
+    const b = box();
+    let disabled = true;
+    const order: string[] = [];
+    b.sys.responders.unshift((cmd, args) => {
+      if (cmd !== "/bin/launchctl") return undefined;
+      if (args[0] === "print-disabled") return { code: 0, stdout: `disabled services = {\n\t"${BROKER_LABEL}" => disabled\n}\n`.replace("disabled\n}", disabled ? "disabled\n}" : "enabled\n}"), stderr: "" };
+      if (args[0] === "enable") return (order.push("enable"), (disabled = false), { code: 0, stdout: "", stderr: "" });
+      if (args[0] === "bootstrap") {
+        order.push("bootstrap");
+        if (disabled) return { code: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error\n" };
+      }
+      return undefined;
+    });
+    b.sys.responders.push((cmd) => (cmd === "/usr/sbin/sysctl" ? { code: 1, stdout: "", stderr: "" } : undefined));
+    const lines: string[] = [];
+    await import("../src/passes/index.ts");
+    const { keepingPass } = await import("../src/passes/keeping.ts");
+    await keepingPass.make({ sys: b.sys, cfg: {}, p: b.p, log: { write: (l: string) => void lines.push(l) }, writer: true, rootUid: me } as never)!.start!(b.sys.now())!();
+    expect(order).toEqual(["enable", "bootstrap"]);
+    expect(b.loaded.has(BROKER_LABEL)).toBe(true);
+    expect(existsSync(b.plist)).toBe(true);
+    expect(lines).toContain("keeping: put the GitHub key keeper's daemon back, so GitHub calls go through it again");
+  });
+
+  test("its plist there but the label disabled: not left for a pass, enabled and loaded at once", async () => {
+    const b = box();
+    writeFileSync(b.plist, readFileSync(join(b.p.app, "launchd", `${BROKER_LABEL}.plist`), "utf8"));
+    b.sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "print-disabled" ? { code: 0, stdout: `\t"${BROKER_LABEL}" => true\n`, stderr: "" } : cmd === "/bin/launchctl" && args[0] === "enable" ? { code: 0, stdout: "", stderr: "" } : undefined));
+    expect((await keeperBack({ sys: b.sys, p: b.p, rootUid: me })).did).toBeDefined();
+    expect(b.sys.calls.some((c) => c.args.join(" ") === `enable system/${BROKER_LABEL}`)).toBe(true);
+    expect(b.loaded.has(BROKER_LABEL)).toBe(true);
   });
 });
