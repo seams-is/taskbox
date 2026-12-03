@@ -10,6 +10,21 @@ export const tui = {
   updated: (time: string) => `updated ${time}`,
   refreshing: "refreshing...",
   thisBox: "this box",
+  thisMac: "this Mac",
+  thisMacName: (name: string) => `${name} (this Mac)`,
+  // The keys that act on the picked machine
+  actions: (name: string, keys: string) => `${name}: ${keys}`,
+  actionsBox: "p pause · u update · c check · l log",
+  actionsSelf: "u update · c check · l log",
+  // This Mac on the controller
+  noJobsYet: "No jobs yet",
+  offersNoJobs: "This Mac offers no jobs yet.",
+  selfNoPause: "This Mac offers no jobs yet, so there is nothing to pause.",
+  selfEventsHeading: "This Mac's own events",
+  // Jobs across every machine, from fresh reads
+  noAnswerFor: (seconds: number) => `No answer ${seconds} s`,
+  jobsRunningOn: (jobs: number, machines: number) => `${jobs} job${jobs === 1 ? "" : "s"} running on ${machines} machine${machines === 1 ? "" : "s"}`,
+  noJobsRunning: "no jobs running",
   // A machine's state word
   reading: "reading...",
   ready: "Ready",

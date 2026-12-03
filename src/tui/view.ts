@@ -1,17 +1,10 @@
 // What the live screen shows, from the answers the commands give with --json. Pure: the same data and width make the same frame.
-import { availability, common, setup, status, tui } from "../copy/index.ts";
+import { common, status, tui } from "../copy/index.ts";
 import { plainNext } from "../help.ts";
-import { WORDS } from "../schema.ts";
+import { isPaused, jobsSummary, type Light, PAUSED, type PeerState, peerState, type Read, tag } from "../peers.ts";
 import type { Line, Seg, Tone } from "./term.ts";
 
-// One command's answer for one machine: its envelope, or why there is none.
-export interface Read {
-  ok: boolean;
-  offline?: boolean;
-  result: Record<string, unknown> | null;
-  lines: string[];
-  fix?: string | null;
-}
+export { isPaused, type Read };
 
 export type Kind = "status" | "ops" | "releases" | "checks";
 export const READS: Record<Kind, string[]> = {
@@ -23,6 +16,10 @@ export const READS: Record<Kind, string[]> = {
 
 export interface Machine {
   name: string;
+  // This Mac itself, listed first on the controller: its own release, check and events.
+  self?: boolean;
+  // When the last status answer from the machine itself came: not a timeout's.
+  okAt?: number;
   got: Partial<Record<Kind, Read>>;
   busy: Set<Kind>;
   at: Partial<Record<Kind, number>>;
@@ -53,11 +50,6 @@ export interface Screen {
 type Obj = Record<string, unknown>;
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter((x): x is Obj => !!x && typeof x === "object") : []);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
-const tag = (v: string) => (v ? `v${v.replace(/^v/, "")}` : "");
-
-// The line status prints when the box is paused: "Available: paused since ...".
-const PAUSED = setup.statusAvailable(availability.lineState("paused", "", "", "", "", "").split(" ")[0]!).trim();
-export const isPaused = (r: Read | undefined) => !!r?.lines.some((l) => l.trim().startsWith(`${PAUSED} `));
 
 // The update or rollback under way, with its step.
 export function stepOf(m: Machine): { n: number; of: number; op: Obj } | undefined {
@@ -67,32 +59,17 @@ export function stepOf(m: Machine): { n: number; of: number; op: Obj } | undefin
   return { n: Math.max(1, phases.indexOf(op.phase) + 1), of: Math.max(1, phases.length), op };
 }
 
-export function wordOf(m: Machine): [string, Tone] {
-  const r = m.got.status;
-  if (!r) return [tui.reading, "dim"];
-  if (r.offline) return [tui.offline, "bad"];
-  const s = r.result ?? {};
-  switch (r.ok ? s.state : "Needs you") {
-    case "Ready":
-      return [tui.ready, "ok"];
-    case "Running":
-      return [tui.running(list(s.jobs).length || Number((s.slots as Obj | undefined)?.busy) || 1), "ok"];
-    case "Updating": {
-      const st = stepOf(m);
-      return [st ? tui.updatingStep(st.n, st.of) : tui.updating, "wait"];
-    }
-    case "Waiting":
-      return [isPaused(r) ? tui.paused : tui.waiting, "wait"];
-    case "Downloading":
-      return [tui.downloading, "wait"];
-    case "Stopped":
-      return [tui.stopped, "wait"];
-    case "Needs you":
-    case "Failing":
-      return [tui.needsYou, "bad"];
-    default:
-      return [tui.unknown, "dim"];
-  }
+// The machine as every screen shows it (peers.ts).
+export const peerOf = (m: Machine, now: number): PeerState => {
+  const st = stepOf(m);
+  const f = freshOf(m);
+  return peerState({ name: m.name, thisMac: m.self === true, status: m.got.status, checkedAt: m.okAt, now, ...(st ? { step: { n: st.n, of: st.of } } : {}), ...(f ? { fresh: f } : {}) });
+};
+export const TONE: Record<Light, Tone> = { green: "ok", amber: "wait", red: "bad", grey: "dim" };
+
+export function wordOf(m: Machine, now: number): [string, Tone] {
+  const p = peerOf(m, now);
+  return [p.word, TONE[p.light]];
 }
 
 // Releases as x.y.z with an rc after its final.
@@ -122,14 +99,20 @@ const ago = (ms: number) => {
 };
 
 // One machine's line: its name, state word, version and whether a newer one waits. The marker only in a list of two or more.
-function row(m: Machine, picked: boolean | undefined, nameW: number): Line {
-  const [word, tone] = wordOf(m);
+// The light, then the word beside it, so it reads without colour too.
+const lit = (p: PeerState, w = 0): Line => [["● ", TONE[p.light]], [p.word.padEnd(w), TONE[p.light]]];
+export const shownName = (m: Machine) => (m.self ? tui.thisMacName(m.name) : m.name);
+
+function row(m: Machine, picked: boolean | undefined, nameW: number, now: number): Line {
+  const p = peerOf(m, now);
   const f = freshOf(m);
-  const version = f?.installed || tag(str(m.got.status?.result?.release));
   const fresh: Line = !f ? [] : f.newest === f.installed ? [[tui.upToDate, "dim"]] : [[tui.available(f.newest), "wait"]];
   const mark: Line = picked === undefined ? [] : [[picked ? "› " : "  ", "bold"]];
-  return [...mark, [m.name.padEnd(nameW), picked ? "bold" : ""], ["  "], [word.padEnd(16), tone], ["  "], [version.padEnd(13), "dim"], ["  "], ...fresh, ...(m.asked !== undefined ? ([["  "], [tui.refreshing, "dim"]] as Line) : [])];
+  return [...mark, [shownName(m).padEnd(nameW), picked ? "bold" : ""], ["  "], ...lit(p, 16), ["  "], [p.version.padEnd(13), "dim"], ["  "], ...(m.asked !== undefined ? ([[tui.refreshing, "dim"]] as Line) : fresh)];
 }
+
+// The keys that act on the picked machine, named with it.
+export const actionsOf = (m: Machine) => tui.actions(shownName(m), m.self ? tui.actionsSelf : tui.actionsBox);
 
 // Each failing check: its name, then its reason and its fix under it.
 function failing(k: Obj, mark: Seg): Line[] {
@@ -139,24 +122,21 @@ function failing(k: Obj, mark: Seg): Line[] {
 }
 
 // The picked machine: its state, jobs, an update step by step, failing checks with their fixes.
-// status's first line, "project: Word. Detail.", without the parts the screen already shows.
-const HEAD = new RegExp(`^[^:]*: (?:(?:${WORDS.join("|")})\\. )?`);
-
 export function detail(m: Machine, now: number, named = true): Line[] {
   const out: Line[] = [];
   const r = m.got.status;
-  const [word, tone] = wordOf(m);
-  out.push([...(named ? ([[m.name, "bold"], ["  "]] as Line) : []), [word, tone]]);
+  const p = peerOf(m, now);
+  const tone = TONE[p.light];
+  out.push([...(named ? ([[shownName(m), "bold"], ["  "]] as Line) : []), ...lit(p)]);
   if (!r) return out;
-  const head = r.lines.find((l) => l.trim() !== "");
-  if (head) out.push([[r.offline ? head : head.replace(HEAD, ""), r.offline ? "bad" : ""]]);
+  if (p.detail) out.push([[p.detail, r.offline ? "bad" : ""]]);
   const paused = r.lines.find((l) => l.trim().startsWith(`${PAUSED} `));
   if (paused) out.push([[paused.trim(), "wait"]]);
-  const jobs = list(r.result?.jobs);
-  if (jobs.length) {
+  // From a fresh read only: a stale one lists none.
+  if (p.jobs.length) {
     out.push([], [[tui.jobsHeading, "bold"]]);
-    const w = Math.max(...jobs.map((j) => (str(j.name) || status.aJob).length));
-    for (const j of jobs) out.push([["  "], [tui.jobRow((str(j.name) || status.aJob).padEnd(w), str(j.kind) === "linux" ? "Linux" : "macOS", typeof j.since === "number" ? ago(now - j.since) : "")]]);
+    const w = Math.max(...p.jobs.map((j) => (j.name || status.aJob).length));
+    for (const j of p.jobs) out.push([["  "], [tui.jobRow((j.name || status.aJob).padEnd(w), j.kind, j.since !== null ? ago(now - j.since) : "")]]);
   }
   const st = stepOf(m);
   if (st) {
@@ -184,6 +164,9 @@ export function detail(m: Machine, now: number, named = true): Line[] {
   return out;
 }
 
+// isPaused is peers.ts's; the screen asks it of a machine's status.
+export const pausedOf = (m: Machine) => isPaused(m.got.status);
+
 // Up and down pick a machine only on the controller with two or more.
 export const lists = (s: Screen) => s.where === "controller" && s.machines.length > 1;
 
@@ -198,10 +181,11 @@ export const clockOf = (ms: number) => {
 
 // Beside the title: refreshing while r's reads are out, else when the oldest machine's status came, so a stale view shows.
 function freshness(s: Screen): Line {
-  if (s.machines.some((m) => m.asked !== undefined)) return [["  "], [tui.refreshing, "dim"]];
+  const jobs: Line = s.machines.length ? [["  "], [jobsSummary(s.machines.map((m) => peerOf(m, s.now))), "dim"]] : [];
+  if (s.machines.some((m) => m.asked !== undefined)) return [["  "], [tui.refreshing, "dim"], ...jobs];
   const at = s.machines.map((m) => m.at.status);
-  if (!at.length || at.some((t) => t === undefined)) return [];
-  return [["  "], [tui.updated(clockOf(Math.min(...(at as number[])))), "dim"]];
+  if (!at.length || at.some((t) => t === undefined)) return jobs;
+  return [["  "], [tui.updated(clockOf(Math.min(...(at as number[])))), "dim"], ...jobs];
 }
 
 function running(r: Run, now: number, room: number): Line[] {
@@ -221,10 +205,10 @@ export function frame(s: Screen, width: number, height: number): Line[] {
   else if (s.mode.kind === "log") body = [[[tui.logHeading(s.mode.box), "bold"]], ...(s.mode.lines.length ? s.mode.lines : [tui.logNone]).slice(-(height - 6)).map((l): Line => [[l, "dim"]])];
   else if (!m) body = [[[tui.noBoxes]]];
   else if (s.where === "box") body = detail(m, s.now, false);
-  else if (!lists(s)) body = [row(m, undefined, m.name.length), ...detail(m, s.now).slice(1)];
+  else if (!lists(s)) body = [row(m, undefined, shownName(m).length, s.now), [[actionsOf(m), "dim"]], ...detail(m, s.now).slice(1), ...(s.machines.every((x) => x.self) ? ([[], [[tui.noBoxes]]] as Line[]) : [])];
   else {
-    const w = Math.max(...s.machines.map((x) => x.name.length));
-    body = [...s.machines.map((x, i) => row(x, i === s.pick, w)), [], [["─".repeat(Math.max(0, width)), "dim"]], ...detail(m, s.now)];
+    const w = Math.max(...s.machines.map((x) => shownName(x).length));
+    body = [...s.machines.map((x, i) => row(x, i === s.pick, w, s.now)), [], [["─".repeat(Math.max(0, width)), "dim"]], [[actionsOf(m), "dim"]], ...detail(m, s.now)];
   }
   const said: Line[] = s.mode.kind === "ask" ? [[[s.mode.prompt, "wait"]]] : s.said ? [[[s.said]]] : [];
   const room = Math.max(0, height - top.length - said.length - 2);

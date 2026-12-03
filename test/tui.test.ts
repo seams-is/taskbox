@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempRoot } from "./helpers.ts";
 import { tui } from "../src/copy/index.ts";
-import { startTui, type Source } from "../src/tui/app.ts";
+import { SELF, startTui, type Source } from "../src/tui/app.ts";
 import { boxNameOf, opens, run } from "../src/tui/sources.ts";
 import { colours, frameText, keysOf, type Line, openTerm, paint, type Term, type Tty } from "../src/tui/term.ts";
 import { clockOf, frame, type Read, type Screen } from "../src/tui/view.ts";
@@ -17,9 +17,9 @@ const text = (lines: Line[], width = 80) => lines.map((l) => paint(l, width, fal
 describe("frames", () => {
   test("the controller lists each box with its state and version, and the picked one's update step by step", () => {
     const f = text(frame(screen({}), 80, 30));
-    expect(f[0]).toBe("taskbox v3.0.0-rc.8");
-    expect(f).toContain("› taskbox-1  Updating 3/9      v3.0.0-rc.7    v3.0.0-rc.8 available");
-    expect(f).toContain("  taskbox-2  Needs you         v3.0.0-rc.8    up to date");
+    expect(f[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.noJobsRunning}`);
+    expect(f).toContain("› taskbox-1  ● Updating 3/9      v3.0.0-rc.7    v3.0.0-rc.8 available");
+    expect(f).toContain("  taskbox-2  ● Needs you         v3.0.0-rc.8    up to date");
     expect(f).toContain("Updating to v3.0.0-rc.8");
     expect(f).toContain("  ✓ downloading");
     expect(f).toContain("  › verifying");
@@ -38,8 +38,8 @@ describe("frames", () => {
   });
   test("the box view shows the same detail for this box, with its running jobs", () => {
     const f = text(frame({ ...screen({}), where: "box", machines: [machine("taskbox-1", RUNNING)] }, 80, 20));
-    expect(f[0]).toBe("taskbox v3.0.0-rc.8 on taskbox-1");
-    expect(f).toContain("Running 2 jobs");
+    expect(f[0]).toBe("taskbox v3.0.0-rc.8 on taskbox-1  2 jobs running on 1 machine");
+    expect(f).toContain("● Running 2 jobs");
     expect(f).toContain("  build-ios   macOS  12 min");
     expect(f).toContain("  test-linux  Linux  3 min");
     expect(f).toContain("Checks: all 3 pass");
@@ -60,7 +60,7 @@ describe("frames", () => {
   });
   test("one machine: its detail with no list, no marker and no ↑/↓", () => {
     const f = text(frame(screen({ machines: [machine("taskbox-2", ANSWERS["taskbox-2"]!)] }), 80, 30));
-    expect(f).toContain("taskbox-2  Needs you         v3.0.0-rc.8    up to date");
+    expect(f).toContain("taskbox-2  ● Needs you         v3.0.0-rc.8    up to date");
     expect(f.some((l) => l.includes("›") || l.includes("↑"))).toBe(false);
     expect(f.at(-1)).toBe(tui.keysBox);
     const help = text(frame(screen({ machines: [machine("taskbox-2", ANSWERS["taskbox-2"]!)], mode: { kind: "help" } }), 80, 30));
@@ -76,11 +76,11 @@ describe("frames", () => {
     const a = machine("taskbox-1", ANSWERS["taskbox-1"]!);
     const b = machine("taskbox-2", ANSWERS["taskbox-2"]!);
     a.at.status = NOW;
-    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe("taskbox v3.0.0-rc.8");
+    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.noJobsRunning}`);
     b.at.status = NOW - 5_000;
-    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.updated(clockOf(NOW - 5_000))}`);
+    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.updated(clockOf(NOW - 5_000))}  ${tui.noJobsRunning}`);
     b.asked = NOW;
-    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.refreshing}`);
+    expect(text(frame(screen({ machines: [a, b] }), 80, 30))[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.refreshing}  ${tui.noJobsRunning}`);
   });
   test("no pairing is one line that says how to pair", () => {
     const f = text(frame(screen({ machines: [] }), 80, 10));
@@ -109,7 +109,7 @@ describe("frames", () => {
   test("a short terminal keeps the title and the keys", () => {
     const f = text(frame(screen({}), 80, 8));
     expect(f.length).toBe(8);
-    expect(f[0]).toBe("taskbox v3.0.0-rc.8");
+    expect(f[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.noJobsRunning}`);
     expect(f.at(-1)).toBe(tui.keysList);
   });
 });
@@ -168,17 +168,17 @@ function fakes(where: "controller" | "box" = "controller", runner?: Source["run"
 describe("keys", () => {
   test("reads each box in the background, then shows its answers", async () => {
     const f = fakes();
-    expect(f.frames[0]).toContain(`› taskbox-1  ${tui.reading}`);
+    expect(f.frames[0]).toContain(`› taskbox-1  ● ${tui.reading}`);
     await f.t.settle();
     expect(f.read).toEqual(expect.arrayContaining(["taskbox-1 status", "taskbox-2 status", "taskbox-1 release list", "taskbox-2 check", "taskbox-1 op list --state running"]));
-    expect(f.last()).toContain("› taskbox-1  Updating 3/9      v3.0.0-rc.7    v3.0.0-rc.8 available");
+    expect(f.last()).toContain("› taskbox-1  ● Updating 3/9      v3.0.0-rc.7    v3.0.0-rc.8 available");
   });
   test("j, k and the arrows move the pick, within the list", async () => {
     const f = fakes();
     await f.t.settle();
     for (const k of ["down", "j"]) await f.t.key(k);
     expect(f.t.screen.pick).toBe(1);
-    expect(f.last()).toContain("› taskbox-2  Needs you         v3.0.0-rc.8    up to date");
+    expect(f.last()).toContain("› taskbox-2  ● Needs you         v3.0.0-rc.8    up to date");
     for (const k of ["up", "k", "k"]) await f.t.key(k);
     expect(f.t.screen.pick).toBe(0);
   });
@@ -215,7 +215,7 @@ describe("keys", () => {
     expect(f.last()).toContain(tui.logHeading("taskbox-1"));
     expect(f.last()).toContain("12:02 loop: job test-linux started");
     await f.t.key("x");
-    expect(f.last()).toContain("Running 2 jobs");
+    expect(f.last()).toContain("● Running 2 jobs");
   });
   test("c runs the check again; ? shows the keys", async () => {
     const f = fakes("box");
@@ -234,12 +234,12 @@ describe("keys", () => {
     let open: () => void = () => {};
     hold.until = new Promise((r) => (open = r));
     await f.t.key("r");
-    expect(f.last()[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.refreshing}`);
-    expect(f.last().filter((l) => l.endsWith(tui.refreshing)).length).toBe(2);
+    expect(f.last()[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.refreshing}  ${tui.noJobsRunning}`);
+    expect(f.last().filter((l) => l.includes(tui.refreshing)).length).toBe(3);
     open();
     await f.t.settle();
-    expect(f.last()[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.updated(clockOf(NOW))}`);
-    expect(f.last().some((l) => l.endsWith(tui.refreshing))).toBe(false);
+    expect(f.last()[0]).toBe(`taskbox v3.0.0-rc.8  ${tui.updated(clockOf(NOW))}  ${tui.noJobsRunning}`);
+    expect(f.last().some((l) => l.includes(tui.refreshing))).toBe(false);
   });
   test("c shows the check running at once, its rows as they come, and Esc goes back while it blocks", async () => {
     let line: (l: string) => void = () => {};
@@ -261,7 +261,7 @@ describe("keys", () => {
     await f.t.key("esc");
     expect(f.t.screen.mode.kind).toBe("list");
     expect(f.last()).toContain(tui.runLeft("taskbox check"));
-    expect(f.last()).toContain("Running 2 jobs");
+    expect(f.last()).toContain("● Running 2 jobs");
     line("OK   late");
     expect(f.last().some((l) => l.includes("late"))).toBe(false);
   });
@@ -296,7 +296,7 @@ describe("keys", () => {
     const term: Term = { width: () => 80, height: () => 20, colour: false, draw: (l) => void frames.push(text(l)), onKey: () => {}, onResize: () => {}, suspend: async (r) => r(), close: () => {} };
     const src: Source = { where: "controller", version: () => "v3.0.0-rc.8", machines: () => ["taskbox-2"], read: () => new Promise(() => {}), act: async () => 0 };
     const t = startTui(src, term, { now: () => NOW, every: () => () => {}, after: (_ms, f) => (fires.push(f), () => {}) });
-    expect(frames.at(-1)).toContain(`taskbox-2  ${tui.reading}`);
+    expect(frames.at(-1)).toContain(`taskbox-2  ● ${tui.reading}`);
     for (const f of fires) f();
     await new Promise((r) => setTimeout(r, 0));
     expect(frames.at(-1)!.some((l) => l.includes(tui.offline))).toBe(true);
@@ -350,6 +350,87 @@ describe("the terminal", () => {
     expect(await r).toBe(7);
     expect(f.writes.at(-1)).toContain("\x1b[?1049h");
     t.close();
+  });
+});
+
+describe("this Mac and the picked machine's actions", () => {
+  function withSelf(boxes: string[]) {
+    const frames: string[][] = [];
+    const acted: string[][] = [];
+    const ran: string[][] = [];
+    const read: string[] = [];
+    const term: Term = { width: () => 90, height: () => 40, colour: false, draw: (l) => void frames.push(text(l, 90)), onKey: () => {}, onResize: () => {}, suspend: async (r) => r(), close: () => {} };
+    const me: Record<string, Read> = {
+      status: { ok: true, result: { release: "3.0.0-rc.8", jobs: [] }, lines: [tui.offersNoJobs] },
+      "release list": { ok: true, result: { releases: [{ version: "3.0.0-rc.8", installed: true }, { version: "3.0.0-rc.9", installed: false }] }, lines: [] },
+      "op list --state running": { ok: true, result: { ops: [] }, lines: [] },
+      check: { ok: true, result: { checks: [{ name: "Tailscale", status: "OK" }] }, lines: [] },
+      "self events": { ok: true, result: {}, lines: ["2026-12-03 11:00  update  installed v3.0.0-rc.8"] },
+    };
+    const src: Source = {
+      where: "controller",
+      self: "studio",
+      version: () => "v3.0.0-rc.8",
+      machines: () => boxes,
+      read: async (name, argv) => (read.push(`${name} ${argv.join(" ")}`), (name === SELF ? me : ANSWERS[name]!)[argv.join(" ")] ?? { ok: false, result: null, lines: [] }),
+      act: async (name, argv) => (acted.push([name, ...argv]), 0),
+      run: async (name, argv) => (ran.push([name, ...argv]), { code: 0 }),
+    };
+    const t = startTui(src, term, { now: () => NOW, every: () => () => {}, after: () => () => {} });
+    return { t, frames, acted, ran, read, last: () => frames.at(-1)! };
+  }
+  test("this Mac is first, marked, with its release; ↑/↓ stay with two rows; the picked one's actions are named", async () => {
+    const f = withSelf(["taskbox-2"]);
+    await f.t.settle();
+    expect(f.last()).toContain("› studio (this Mac)  ● No jobs yet       v3.0.0-rc.8    v3.0.0-rc.9 available");
+    expect(f.last()).toContain(tui.offersNoJobs);
+    expect(f.last()).toContain(`studio (this Mac): ${tui.actionsSelf}`);
+    expect(f.last().at(-1)).toBe(tui.keysList);
+    await f.t.key("j");
+    expect(f.last()).toContain(`taskbox-2: ${tui.actionsBox}`);
+  });
+  test("its actions are this Mac's own: self check, self update, its events; nothing to pause", async () => {
+    const f = withSelf(["taskbox-2"]);
+    await f.t.settle();
+    await f.t.key("p");
+    expect(f.last()).toContain(tui.selfNoPause);
+    await f.t.key("c");
+    await f.t.settle();
+    expect(f.ran).toEqual([[SELF, "self", "check"]]);
+    await f.t.key("x");
+    await f.t.key("u");
+    await f.t.key("y");
+    expect(f.acted).toEqual([[SELF, "self", "update", "--to", "v3.0.0-rc.9"]]);
+    await f.t.key("l");
+    expect(f.last()).toContain("2026-12-03 11:00  update  installed v3.0.0-rc.8");
+  });
+  test("this Mac alone is one row: no ↑/↓, and how to pair a box", async () => {
+    const f = withSelf([]);
+    await f.t.settle();
+    expect(f.last().some((l) => l.includes("↑") || l.includes("›"))).toBe(false);
+    expect(f.last()).toContain(tui.noBoxes);
+    expect(f.last()).toContain(`studio (this Mac): ${tui.actionsSelf}`);
+  });
+});
+
+describe("the light on screen", () => {
+  test("● coloured by the light, the word beside it; without colour the word still reads", () => {
+    const f = frame(screen({}), 80, 30);
+    const on = frameText(f, 80, 30, true);
+    expect(on).toContain("\x1b[33m● \x1b[0m\x1b[33mUpdating 3/9");
+    expect(on).toContain("\x1b[31m● \x1b[0m\x1b[31mNeeds you");
+    expect(frameText(f, 80, 30, false)).toContain("● Needs you");
+  });
+  test("a stale machine is grey with no jobs, and the header counts fresh jobs only", () => {
+    const run = machine("taskbox-1", RUNNING);
+    const old = machine("taskbox-2", RUNNING);
+    old.okAt = NOW - 41_000;
+    const f = frame(screen({ machines: [run, old] }), 90, 30);
+    expect(text(f, 90)[0]).toBe("taskbox v3.0.0-rc.8  2 jobs running on 1 machine");
+    expect(text(f, 90)).toContain("  taskbox-2  ● No answer 41 s    v3.0.0-rc.8    up to date");
+    expect(frameText(f, 90, 30, true)).toContain("\x1b[2m● \x1b[0m\x1b[2mNo answer 41 s");
+    const one = text(frame(screen({ machines: [old] }), 90, 30), 90);
+    expect(one.some((l) => l.includes(tui.jobsHeading))).toBe(false);
   });
 });
 

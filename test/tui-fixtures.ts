@@ -31,5 +31,5 @@ export function machine(name: string, by: Record<string, Read>): Machine {
   const key = { status: "status", ops: "op list --state running", releases: "release list", checks: "check" } as const;
   const got: Machine["got"] = {};
   for (const [k, v] of Object.entries(key)) if (by[v]) got[k as keyof typeof key] = by[v];
-  return { name, got, busy: new Set(), at: {} };
+  return { name, got, busy: new Set(), at: {}, okAt: NOW };
 }

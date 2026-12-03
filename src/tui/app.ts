@@ -1,10 +1,15 @@
 // The live screen's loop: reads run in the background, keys pick and act, and each action is the command itself.
 import { common, tui } from "../copy/index.ts";
 import type { Term } from "./term.ts";
-import { frame, freshOf, isPaused, type Kind, lists, type Machine, type Read, READS, type Run, type Screen, wordOf } from "./view.ts";
+import { frame, freshOf, isPaused, type Kind, lists, type Machine, type Read, READS, type Run, type Screen, shownName, wordOf } from "./view.ts";
+
+// The key a source knows this Mac by: no box name has an @.
+export const SELF = "@self";
 
 export interface Source {
   where: "controller" | "box";
+  // On the controller: this Mac's own name, listed first. Reads, acts and runs for it come with SELF.
+  self?: string;
   version(): string;
   machines(): string[];
   // A command's --json answer for one machine. Never throws: a box out of reach is a Read with offline set.
@@ -36,13 +41,14 @@ export interface Tui {
 }
 
 export function startTui(src: Source, term: Term, o: Opts): Tui {
-  const s: Screen = { where: src.where, version: src.version(), machines: src.machines().map((name) => ({ name, got: {}, busy: new Set(), at: {} })), pick: 0, mode: { kind: "list" }, said: "", now: o.now() };
+  const s: Screen = { where: src.where, version: src.version(), machines: [...(src.self !== undefined ? [{ name: src.self, self: true, got: {}, busy: new Set<Kind>(), at: {} }] : []), ...src.machines().map((name) => ({ name, got: {}, busy: new Set<Kind>(), at: {} }))], pick: 0, mode: { kind: "list" }, said: "", now: o.now() };
   const pending = new Set<Promise<unknown>>();
   let away = false;
   let yes: (() => Promise<void>) | undefined;
   let quit: (code: number) => void = () => {};
   const done = new Promise<number>((r) => (quit = r));
 
+  const keyOf = (m: Machine) => (m.self ? SELF : m.name);
   const draw = () => {
     if (away) return;
     s.now = o.now();
@@ -61,7 +67,8 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
   const refresh = (m: Machine, kind: Kind) => {
     if (m.busy.has(kind)) return;
     m.busy.add(kind);
-    void timed(m.name, READS[kind], kind).then((r) => {
+    void timed(keyOf(m), READS[kind], kind).then((r) => {
+      if (kind === "status" && !r.offline) m.okAt = o.now();
       // A check or release list that timed out is no answer, not an offline box.
       m.got[kind] = kind === "status" || r.ok || !r.offline ? r : { ...r, offline: false };
       m.at[kind] = o.now();
@@ -87,7 +94,7 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
   const act = async (m: Machine, argv: string[]) => {
     away = true;
     try {
-      await term.suspend(() => src.act(m.name, argv), `${tui.runs([...argv, ...(src.where === "controller" ? ["--box", m.name] : [])].join(" "))}\n${tui.mayAsk}`, tui.back);
+      await term.suspend(() => src.act(keyOf(m), argv), `${tui.runs([...argv, ...(src.where === "controller" && !m.self ? ["--box", m.name] : [])].join(" "))}\n${tui.mayAsk}`, tui.back);
     } finally {
       away = false;
     }
@@ -112,7 +119,7 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
     s.mode = { kind: "run", ...r };
     const live = () => runs === id && s.mode.kind === "run";
     const p = src
-      .run(m.name, argv, (l) => {
+      .run(keyOf(m), argv, (l) => {
         if (!live() || s.mode.kind !== "run") return;
         s.mode.lines.push(l);
         s.mode.last = o.now();
@@ -184,14 +191,15 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
         x.asked = o.now();
         again(x);
       }
-    } else if (k === "c") show(m, ["check"], tui.runs("check")); else if (k === "l") {
+    } else if (k === "c") show(m, m.self ? ["self", "check"] : ["check"], tui.runs(m.self ? "self check" : "check")); else if (k === "l") {
       s.said = tui.reading;
       draw();
-      const r = await timed(m.name, ["logs", "--tail", "20"], "logs");
+      const r = await timed(keyOf(m), m.self ? ["self", "events"] : ["logs", "--tail", "20"], "logs");
       s.said = "";
-      s.mode = { kind: "log", box: m.name, lines: r.lines.filter((l) => ![common.nowLabel, common.didLabel, common.nextLabel].some((p) => l.startsWith(p))) };
+      s.mode = { kind: "log", box: shownName(m), lines: r.lines.filter((l) => ![common.nowLabel, common.didLabel, common.nextLabel].some((p) => l.startsWith(p))) };
     } else if (k === "p" || k === "u") {
-      if (wordOf(m)[0] === tui.offline) s.said = tui.isOffline(m.name);
+      if (wordOf(m, o.now())[0] === tui.offline) s.said = tui.isOffline(m.name);
+      else if (k === "p" && m.self) s.said = tui.selfNoPause;
       else if (k === "p") {
         const paused = isPaused(m.got.status);
         ask(paused ? tui.askResume(m.name) : tui.askPause(m.name), () => act(m, [paused ? "resume" : "pause"]));
@@ -202,7 +210,7 @@ export function startTui(src: Source, term: Term, o: Opts): Tui {
           s.said = tui.readingReleases(m.name);
         } else if (!f) s.said = tui.noReleases(m.name);
         else if (f.newest === f.installed) s.said = tui.isUpToDate(m.name, f.installed);
-        else ask(tui.askUpdate(m.name, f.installed, f.newest), () => act(m, ["update", "--to", f.newest, "--yes"]));
+        else ask(tui.askUpdate(shownName(m), f.installed, f.newest), () => act(m, m.self ? ["self", "update", "--to", f.newest] : ["update", "--to", f.newest, "--yes"]));
       }
     }
     draw();
