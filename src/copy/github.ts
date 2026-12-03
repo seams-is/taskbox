@@ -326,7 +326,365 @@ export const github = {
   keeperAnswerNoRunnerConfig: "the GitHub key keeper's answer had no runner config",
   keeperAnswerNoToken: "the GitHub key keeper's answer had no token",
 
+  // Key rotation: the job the guard starts
+  rotateChildNotFromController: "the child's op isn't a rotation from the controller",
+  rotateChildNoSealKey: "the rotation names no key to seal its link to",
+  rotateChildNoKeeperAccount: (account: string) => `the GitHub key keeper's account, ${account}, isn't on this Mac`,
+  rotateChildNotARotation: "the child's op isn't a rotation it runs",
+  rotateChildOpenUrl: (url: string) => `open ${url}`,
+  rotateChildStopped: "the rotation stopped; the op's log says why",
+
+  // key rotate: what the command accepts
+  rotateTakesOneOf: "key rotate takes one of runner, source, approver and tailscale",
+  rotateTakesNoFlag: (which: string, flag: string) => `key rotate ${which} takes no --${flag}`,
+  rotateTimeoutIsDuration: "--timeout is a duration",
+  rotateNeedsStateHash: (which: string) => `key rotate ${which} from the controller carries its state's hash (--state)`,
+  rotateNeedsSealKey: "key rotate tailscale from the controller carries the key that seals its link (--seal)",
+  rotateApproverNeedsNew: "key rotate approver takes --new, the new key's base64",
+
+  // key rotate: starting
+  rotateOtherOpRunning: (type: string, id: string) => `A ${type} (${id}) is running. taskbox op show ${id} -w follows it.`,
+  rotateAppAlreadyRunning: (role: string, id: string) => `The ${role} rotation ${id} is running already.`,
+  rotateAppStarted: (role: string) => `The ${role} rotation started: the controller's browser makes the new App. The old App stays in use until the new one is proved.`,
+  rotateJobDidntStart: "its job didn't start",
+  rotateCouldntStart: (why: string) => `The rotation couldn't start: ${why}.`,
+  rotateCouldntStartJob: "The rotation couldn't start its job on the box. taskbox logs at the box says why.",
+  rotateTsRunning: (id: string) => `A Tailscale rotation (${id}) is running, and its link went to the controller that asked. taskbox op cancel ${id} ends it.`,
+  rotateTsStarted: "The Tailscale rotation started: the box drains, then signs in again. Its sign-in link comes back to this controller alone.",
+  rotateAtBoxRunning: (which: string, id: string) => `A ${which} rotation (${id}) is running already. taskbox op show ${id} -w follows it.`,
+
+  // key rotate: waiting on the guard
+  rotateEnded: "the rotation ended",
+  rotateGuardDidntRecord: (phase: string) => `the guard didn't record the ${phase} phase`,
+
+  // key add
+  keyAddTakes: "key add takes approver and --new",
+
+  // Cancelling a key rotation
+  rotateOldAppStaysInUse: "The old App stays in use.",
+  rotateAppWayBack: "It is switching to the new App already: taskbox key list shows it once it ends.",
+  rotateTsWayBack: "The box is signing in with its new key: the Tailscale row in taskbox check says when it is back.",
+  rotateApproverWayBack: "The new key is pinned already: taskbox key list shows it.",
+  rotateApproverConfirmedCantCancel: "The rotation was confirmed at the box already, so it can't be cancelled. The new key is pinned.",
+  rotateApproverWaitDropped: "The wait for confirm is dropped; the box keeps the old key.",
+  rotateApproverNothingWaited: "Nothing waited for confirm.",
+
+  // Also shown for: approver keys (taskbox check)
+  approverRowName: "Approver keys",
+  approverRowUnreadable: (why: string) => `approvers.json can't be read (${why}), so no signed request applies. At the box: as your admin user, taskbox key reset approver, then taskbox key trust approver`,
+  approverRowNonePinned: "no approver key is pinned, so signed commands and workspaces wait. At the box: as your admin user, taskbox key trust approver",
+  approverRowPinned: (count: number, fingerprints: string) => `${count} pinned: ${fingerprints}`,
+
+  // Retired Apps row (taskbox check)
+  retiredRowName: "Retired Apps",
+  retiredRowStillInstalled: (apps: string, single: boolean, links: string, role: string) => `a rotation switched from ${apps}, and ${single ? "it is" : "they are"} still installed, so a copy of the old key still works. Uninstall on GitHub: ${links}, or type taskbox key rotate ${role} again, which tries with the key it kept.`,
+  retiredRowNoneLeft: "no App a rotation retired is left on GitHub",
+  retiredRowLeft: (apps: string, single: boolean, links: string) => `a rotation retired ${apps}, and GitHub keeps ${single ? "it" : "them"} until you delete ${single ? "it" : "them"}: ${links}`,
+
+  // Keys row (taskbox check)
+  keysRowName: "Keys",
+  keysRowUnreadable: "no key's age can be read by this user: run taskbox check as your admin user",
+  keysRowAge: (key: string, days: number) => `${key} ${days} day${days === 1 ? "" : "s"}`,
+  keysRowRotatesPast: (line: string, max: number) => `${line}; each rotates past ${max} days`,
+  keysRowPastMax: (keys: string, single: boolean, max: number, line: string, first: string) => `${keys} ${single ? "is" : "are"} past keys.maxAgeDays, ${max}: ${line}. From the controller: taskbox key rotate ${first}`,
+
+  // key trust, key reset and key rotate at the box: who may run them
+  keyGateOverSsh: (what: string) => `taskbox ${what} runs at the box only, as your admin user: the box's own screen is what you check.`,
+  keyGateNotAdmin: (what: string) => `Run taskbox ${what} at the box as your admin user.`,
+  keyTrustDid: "Pinned the approver key.",
+  keyTrustReleaseDid: "Pinned the release keys.",
+  keyResetDid: "Cleared the approver keys.",
+  keyNothingChanged: "Nothing changed.",
+
+  // key rotate at the box
+  keyRotateUsage: "key rotate takes one of runner, source, approver and tailscale.",
+  keyRotateApproverAtController: "key rotate approver runs on the controller that holds the approver key: there, taskbox key rotate approver. Each box then shows the new key at taskbox confirm.",
+  keyRotateControllerFlags: "--state, --seal and --new are the controller's, for a signed key rotate.",
+  keyRotateNoDetach: "At the box the rotation runs in this terminal, so --detach isn't taken here. From the controller it detaches.",
+  keyRotateNoBootId: "This boot's identity can't be read, so the rotation can't be recorded. Nothing changed.",
+  keyRotateNoKeeperAccount: (account: string) => `The GitHub key keeper's account, ${account}, isn't on this Mac. As your admin user, type taskbox update first.`,
+  keyRotating: (which: string, id: string, before: string) => `Rotating the ${which} key (${id}). The old key works until the new one is proved. taskbox op cancel ${id} ${before} stops it.`,
+  keyRotatingBeforeReconnecting: "before reconnecting",
+  keyRotatingBeforeSwitching: "before switching",
+  keyRotateTsLinkIntro: "Open this link in a browser signed in to your Tailscale account, and approve the box. Whoever opens it first takes the box, so open it now and share it with nobody:",
+  keyRotateBrowserDidntOpen: "If the browser doesn't open, type taskbox key rotate again.",
+  keyRotateSignOut: "Sign out of GitHub in that browser window now: your picture, top right, Sign out.",
+
+  // key rotate at the box: stopped
+  keyRotateCtrlCWhy: "stopped at the box with Ctrl-C",
+  keyRotateCtrlC: "Stopped. The old key is still in use; a new App made already is finished by the next taskbox key rotate.",
+  keyRotateAtBoxEnded: "The rotation ended (its deadline, or op cancel).",
+  keyRotateNoAppInTime: "No App was made in time. The old App is still in use.",
+  keyRotatePageStopped: "taskbox's page for GitHub stopped before GitHub sent the App back. The old App is still in use.",
+  keyRotateStoppedCommand: "the rotation stopped; the command said why",
+
+  // key rotate at the box: done
+  keyRotateDid: (which: string) => `Rotated the ${which} key.`,
+  keyRotateDidNot: "The old key is still in use.",
+
+  // key add, key code and key offer
+  keyAddAtController: "key add approver is signed from a paired controller: there, taskbox key add approver --box NAME. The box then shows the new key at taskbox confirm.",
+  keyCodeUsage: "key code takes --state and --code.",
+  keyOfferUsage: "key offer approver takes --key, the key's base64.",
+  keySpoolNoAnswer: (kind: string, id: string) => `The box's guard hasn't answered the ${kind} request (${id}). taskbox check says why.`,
+
+  // key list
+  keyRowNone: "none yet: taskbox connect github",
+  keyRowApproversUnreadable: (why: string) => `approvers.json can't be read (${why})`,
+  keyRowNoneApprover: "none pinned: at the box, taskbox key trust approver",
+  keyRowOffered: "offered by a controller and waiting: a paired controller approves it with taskbox key add approver",
+  keyRowTailnetPinned: "pinned to its tailnet",
+  keyRowTailnetNotPinned: "its tailnet isn't pinned: at the box, taskbox update pins it",
+  keyListAppFallback: "App",
+  keyListApp: (name: string, app: number | undefined) => `${name}${app ? ` (App ${app})` : ""}`,
+  keyListAge: (days: number) => `${days} day${days === 1 ? "" : "s"} old`,
+  keyListRotation: (op: string) => `rotation: in progress (${op})`,
+
+  // Proving an App's key: what GitHub says about it
+  proveNotAKey: "the file isn't a private key GitHub made",
+  proveRefused: (appId: number) => `GitHub refused it as App ${appId}'s key`,
+  proveAnsweredApp: (status: number) => `GitHub answered ${status} for the App`,
+  proveAnotherApp: (found: string, appId: number) => `it is another App's key (App ${found}, taskbox.json says ${appId})`,
+  proveMoreRights: "that App has more rights than Actions read. In its settings, Permissions, leave Actions: Read-only and nothing else",
+  proveSubscribes: "that App subscribes to webhook events. Turn its webhook off",
+  proveAnsweredInstallations: (status: number) => `GitHub answered ${status} for the App's installations`,
+  proveOnlyOn: (repo: string) => `on ${repo} only`,
+  proveNoList: "GitHub's answer for the App's installations had no list",
+  proveNotInstalled: "that App isn't installed anywhere",
+  proveInstalledOnce: (only: string) => `that App must be installed once, ${only}`,
+  proveNoInstallationId: "GitHub's answer for the App's installation had no ID",
+  proveInstalledSelected: (only: string) => `that App must be installed ${only}, as selected repositories`,
+  proveAnsweredToken: (status: number) => `GitHub answered ${status} for a token`,
+  proveNoToken: "GitHub's answer for a token had none",
+  proveAnsweredRepos: (status: number) => `GitHub answered ${status} for the App's repositories`,
+  proveInstalledOnly: (only: string) => `that App must be installed ${only}`,
+
+  // Also shown for: the key keeper's folders and key files
+  notAnAppId: "not an App ID",
+  keysDirMissing: (dir: string) => `the folder for the GitHub App keys (${dir}) is missing`,
+  keysDirNotPlain: (dir: string) => `the folder for the GitHub App keys (${dir}) isn't a plain folder`,
+  keysDirWrongOwner: (dir: string) => `the folder for the GitHub App keys (${dir}) belongs to the wrong account, so the keys weren't moved`,
+  keysDirReadable: (dir: string) => `the folder for the GitHub App keys (${dir}) can be read by other accounts, so the keys weren't moved`,
+  aclUnreadable: (path: string) => `${path} can't be read for its ACL`,
+  aclEntry: (path: string) => `${path} has an ACL entry`,
+  placeNotAKey: "the key isn't one GitHub made",
+  placeKeyThere: (id: number) => `a key for App ${id} is there already`,
+  placeCouldntWrite: (why: string) => `the key couldn't be written (${why})`,
+  promoteNoKey: (id: number) => `no key for App ${id} is waiting with the GitHub key keeper`,
+  foldersNotAFolder: (path: string) => `${path} isn't a folder`,
+  foldersChmodFailed: (flag: string, dir: string) => `chmod ${flag} failed on ${dir}`,
+
+  // key rotate: making the new App and installing it
+  rotateNoOwnApp: (role: string) => `This box keeps no ${role} of its own yet, so there is no key to rotate. Type taskbox connect github first.`,
+  rotateNoKeyWithKeeper: (role: string, appId: number) => `${role} (App ${appId}) has no key with the GitHub key keeper. taskbox connect github makes a new App in its place.`,
+  rotateConnectUnfinished: (role: string, slug: string) => `A connect left ${role} ${slug} unfinished. Type taskbox connect github to finish it, or taskbox op cancel to drop it, then rotate.`,
+  rotateFinishingEarlier: (slug: string) => `The new App ${slug} was made by an earlier rotation and isn't in use yet: taskbox finishes it.`,
+  rotateAppFallback: (appId: number) => `App ${appId}`,
+  rotateStaysInUse: (role: string, app: string) => `${role} ${app} stays in use until the new App is proved.`,
+  rotateChooseRepos: (repos: string) => `On the next page, choose Only select repositories, pick ${repos}, and click Install. Waiting up to 10 minutes.`,
+
+  // key rotate: not rotated
+  rotateEndedBeforeSwitch: "The rotation ended before it switched (its deadline, or op cancel). The old App is still in use.",
+  rotateNotRotated: (why: string, slug: string, role: string) => `Not rotated: ${why}. The old App is still in use. The new App ${slug} is kept for the next try: taskbox key rotate ${role} finishes it, or taskbox op cancel drops it.`,
+  rotateNotSwitched: (why: string, role: string) => `Not switched: ${why}. The old App is still in use; type taskbox key rotate ${role} again.`,
+
+  // key rotate: switched and retiring the old App
+  rotateSwitched: (role: string, slug: string) => `Switched: ${role} is now ${slug}. The loop takes it once no job runs.`,
+  rotateOldSlugFallback: (appId: number) => `app-${appId}`,
+  rotateSwitchedNotFinished: (slug: string, link: string, role: string, deleteLine: string) => `Switched, not finished: the old App ${slug} is still installed, and a copy of its key still works. Uninstall it on GitHub (${link}), or type taskbox key rotate ${role} again, which tries once more with its key. ${deleteLine}`,
+  rotateOldUninstalled: (slug: string, deleteLine: string) => `The old App ${slug} is uninstalled, and its key is deleted from this box. ${deleteLine}`,
+  rotateLeftNoKey: (slug: string, link: string, deleteLine: string) => `The old App ${slug} a rotation left installed has no key on this box to uninstall it with. Uninstall it on GitHub: ${link}. ${deleteLine}`,
+
+  // key code: the controller hands the box its new App's code
+  keyCodeShape: "a key code carries its op, its state and its code alone",
+  keyCodeNamesOp: "a key code names its op",
+  keyCodeNeedsState: "a key code carries its op's state",
+  keyCodeOneCode: "a key code is one code",
+  keyCodeNoRotation: "no key rotation by that op is open on this box",
+  keyCodeAtBox: "that rotation takes its code at the box",
+  keyCodeNotMaking: "the open rotation isn't making its App now",
+  keyCodeWrongState: "that code doesn't carry this rotation's state",
+  keyCodeTookAlready: "this rotation took its code already",
+  keyCodeTaken: "The box took the code.",
+  keyCodeNoAppInTime: "No App was made in time. The old App is still in use. Type taskbox key rotate again to start over.",
+
+  // Also shown for: Tailscale rotation at the box
+  tsLaunchctlExit: (code: number) => `launchctl exit ${code}`,
+  tsPausedBefore: "paused before the rotation",
+  // Also shown for: Tailscale's socket (taskbox check and the guard)
+  tsSocketDirNotRoots: (dir: string) => `${dir} isn't a folder of root's`,
+  tsSocketMissing: (dir: string) => `${dir} is missing`,
+  tsSocketDirAccessNotTaken: (dir: string) => `${dir}'s access couldn't be taken away`,
+  tsSocketNotRoots: (socket: string) => `${socket} isn't root's socket`,
+  tsSocketAccessNotTaken: (socket: string) => `${socket}'s access couldn't be taken away`,
+  tsSocketDirNotRootsAlone: (dir: string) => `${dir} doesn't read back as root's alone`,
+  tsSocketNotRootsAlone: (socket: string) => `${socket} doesn't read back as root's alone`,
+  tsSocketServiceName: "the service account's name isn't one taskbox reads",
+  tsSocketDirAccessNotSet: (dir: string) => `${dir}'s access couldn't be set`,
+  tsSocketAccessNotSet: (socket: string) => `${socket}'s access couldn't be set`,
+  tsSocketDirReadBack: (dir: string, what: string) => `${dir} doesn't read back as root's at 700 with ${what}`,
+  tsSocketReadBackLocked: "no entry, while a rotation holds it",
+  tsSocketReadBackOpen: (service: string) => `one entry for ${service}`,
+  tsSocketDirNotMode700: (dir: string) => `${dir} isn't root's folder at mode 700`,
+  tsSocketDirAccessUnreadable: (dir: string) => `${dir}'s access can't be read`,
+  tsSocketDirLetsIn: (dir: string, service: string) => `${dir} lets in others than ${service}`,
+
+  // Tailscale rotation: checks before it starts
+  tsAtBox: "An admin at the box is needed: there, as your admin user, type taskbox update, which signs the box in to Tailscale again.",
+  tsStatusUnreadable: "Not rotated: Tailscale's status can't be read on the box. taskbox check's Tailscale row says why.",
+  tsNotRunning: (state: string, atBox: string) => `Not rotated: Tailscale isn't running on the box (${state}), so there is no key to rotate. ${atBox}`,
+  tsNotPinned: "Not rotated: the box's tailnet isn't pinned, so a sign-in to another tailnet couldn't be told apart. At the box, as your admin user, taskbox update pins it.",
+  tsWrongTailnet: (tailnet: string, pin: string) => `Not rotated: the box is on the tailnet ${tailnet}, and it was pinned to ${pin}. Nothing changed. At the box: check the Tailscale row in taskbox check.`,
+
+  // Tailscale rotation: draining the box
+  tsCouldntDrain: (why: string) => `Not rotated: the box couldn't drain (${why}). Nothing changed.`,
+  tsStoppingVms: "stopping the job VMs",
+  tsEndedBeforeVms: "The rotation ended before the job VMs stopped. Nothing changed.",
+  tsVmsDidntStop: "Not rotated: the job VMs didn't stop within 10 minutes. Nothing changed.",
+  tsSocketNotLocked: (why: string) => `Not rotated: tailscaled's socket couldn't be locked (${why}). Nothing changed.`,
+  tsNotRestarted: (why: string, atBox: string) => `Not rotated: tailscaled couldn't be restarted (${why}). ${atBox}`,
+  tsDidntComeBack: (atBox: string) => `Not rotated: Tailscale didn't come back after its restart. ${atBox}`,
+  tsStateNotCopied: (why: string) => `Not rotated: tailscaled's state couldn't be copied aside (${why}). Nothing changed.`,
+  tsEndedNothingChanged: "The rotation ended. Nothing changed.",
+
+  // Tailscale rotation: the sign-in
+  tsNoLink: "Not rotated: Tailscale gave no sign-in link.",
+  tsEndedBeforeApproved: "The rotation ended before the sign-in was approved.",
+  tsNotApproved: "The sign-in wasn't approved within 10 minutes, and the link lapses.",
+  tsNotOnline: "The box signed in, and wasn't online after 10 minutes.",
+  tsSshNotOn: "The box signed in on its tailnet, and Tailscale SSH couldn't be turned on again.",
+  tsRefused: "The box joined another tailnet; it has logged out of it.",
+
+  // Tailscale rotation: done
+  tsRotated: "Rotated: the box is back on its tailnet with a new node key.",
+  tsRotatedSameKey: "The box is back on its tailnet. Tailscale kept its node key: the admin console's Machines page can expire the old one.",
+
+  // Tailscale rotation: put back
+  tsNoCopyOfState: "there was no copy of its state",
+  tsKept: "The box is back on its tailnet with its old key. Type taskbox key rotate tailscale again when you're ready.",
+  tsFailed: (atBox: string) => `The box's old sign-in couldn't be put back, so it is off the tailnet and can't be reached from away. ${atBox}`,
+
+  // Also shown for: the page taskbox opens for GitHub (taskbox connect github)
+  listenNotASetup: "not a setup",
+  listenNoRole: "no role",
+  listenNoOrg: "no org",
+  listenNoAppName: "no App name",
+  listenNoTokens: "no tokens",
+  listenNoTime: "no time",
+  listenBadOpen: "bad open",
+  listenNoWatch: "no command to watch",
+  listenBadSetup: (why: string) => `bad setup: ${why}`,
+  listenNotFound: "Not found",
+  listenAppMade: "The App is made. Go back to the terminal.",
+
+  // Events (taskbox events)
+  // Events: key rotation (taskbox events)
+  rotateProvedEvent: (role: string, slug: string) => `The new ${role} ${slug} is installed and proved.`,
+  rotateSwitchedEvent: (role: string, slug: string, from: number) => `${role} is now ${slug}, in place of App ${from}.`,
+  rotateRetiredNotProvedEvent: (role: string, appId: number) => `The old ${role} (App ${appId}) couldn't be proved uninstalled, so its key is kept to try again.`,
+  rotateRetiredEvent: (role: string, appId: number) => `The old ${role} (App ${appId}) is uninstalled, proved gone, and its key is deleted.`,
+
+  tsUnfinishedNotRestoredEvent: "The Tailscale rotation ended unfinished, and its old sign-in couldn't be put back. An admin at the box is needed: taskbox update there.",
+  tsUnfinishedRestoredEvent: "The Tailscale rotation ended unfinished, so the guard put back the box's old sign-in.",
+
+  tsRotatedEvent: (newKey: string) => `The box signed in to Tailscale again, on its own tailnet${newKey}.`,
+  tsRotatedEventNewKey: ", with a new node key",
+  tsRefusedEvent: "The box joined another tailnet after its re-auth, so it logged out of Tailscale.",
+  tsKeptEvent: "The rotation didn't finish, so the box signed in again with its old key, on its own tailnet.",
+  tsFailedEvent: "The rotation didn't finish, and the box's old sign-in couldn't be put back: it is off the tailnet.",
+
+  // Away: taskbox connect github, from the controller
+  awayNoDetachOrTimeout: "From the controller, connect github runs while your browser makes the Apps, so it takes no --detach or --timeout.",
+  awayTypeHelp: "Type taskbox help.",
+  awayNoOrg: (box: string) => `${box} didn't say its org, so its Apps can't be made from here. Update taskbox on the box.`,
+  awayNotConnected: (why: string) => `Not connected: ${why}`,
+  awayStartedNoConnect: (box: string) => `${box} started no connect.`,
+  awayConnecting: (box: string, op: string) => `Connecting ${box} (${op}): your browser makes and installs what is missing. Ctrl-C stops watching; taskbox op cancel ${op} --box ${box} cancels it.`,
+  awayBrowserOpens: (url: string) => `Your browser opens ${url}.`,
+  awayMakeAppOpens: (appName: string, org: string) => `Your browser opens GitHub to make ${appName}: click Create GitHub App. You need to be an owner of ${org}.`,
+  awayNoAppMade: (role: string, box: string) => `No ${role} App was made. taskbox connect github --box ${box} finishes the connect.`,
+  awayCantBeReached: "it can't be reached",
+  awayDidntTakeCode: (box: string, why: string) => `${box} didn't take the code: ${why}`,
+  awayConnectEnded: (state: string) => `The connect ${state}.`,
+  awayConnectEndedWhy: (state: string, why: string) => `The connect ${state}: ${why}`,
+  awaySignOut: "Sign out of GitHub in that browser window if it isn't your own session.",
+  awayStoppedWatchingConnect: (op: string, box: string) => `Stopped watching. The connect carries on: taskbox op show ${op} -w --box ${box}.`,
+
+  // Away: taskbox connect github, tidying what taskbox no longer has
+  awayRetireCommit: (file: string) => `chore: remove ${file}, which taskbox no longer has`,
+  awayRetiredFile: (path: string, repo: string) => `Removed ${path} from ${repo}: taskbox no longer has it.`,
+  awayRetiredFileFailed: (path: string, repo: string, why: string) => `${path} in ${repo} wasn't removed (${why}). The next connect github tries again.`,
+  awayRetiredVariable: (variable: string, repo: string) => `Removed the variable ${variable} from ${repo}: taskbox no longer has a hold lease.`,
+
+  // Away: taskbox key rotate and key add approver, from the controller
+  awayKeyTakesNothingMore: (verb: string, which: string) => `taskbox key ${verb} ${which} takes nothing more here: this controller makes what the box needs.`,
+  awayKeyAddTakes: "taskbox key add takes approver.",
+  awayKeyRotateTakes: "taskbox key rotate takes runner, source, approver or tailscale.",
+  awayNotRotatedDot: (why: string) => `Not rotated: ${why}.`,
+  awayKeyNoOrg: (box: string, which: string) => `${box} didn't say its org, so the new App can't be made from here. At the box: taskbox key rotate ${which}.`,
+  awayKeepsOldKey: "This controller keeps signing with the old key until every box pins the new one. Once each box is confirmed, type taskbox key rotate approver again to finish.",
+  awayRotated: "Rotated: every box pins the new approver key, and this controller signs with it now. The old key is deleted.",
+
+  // Away: signing a request for a box
+  awayBoxCantBeReached: (box: string) => `${box} can't be reached`,
+  awayGaveNoNonce: (box: string, why: string) => `${box} gave no nonce: ${why}`,
+  awayAnswerHadNone: "its answer had none",
+  awayNonceMovedWhileSigning: (box: string) => `${box}'s nonce moved on while you signed (another signed request applied first), so it is signed once more.`,
+  awayNonceMovedTwice: (box: string) => `${box}'s nonce moved on twice. Try again in a minute.`,
+
+  // Away: rotating the approver key
+  awayMakingKey: "Making the new approver key: Touch ID asks.",
+  awayNotRotated: (why: string) => `Not rotated: ${why}`,
+  awayNewKeyIs: (fp: string) => `The new key is ${fp}. The old key signs it in on each box: Touch ID asks for each.`,
+  awayExit: (exit: number) => `exit ${exit}`,
+  awayBoxState: (box: string, state: string) => `${box}: ${state}.`,
+  awayWaitsForConfirm: (box: string, fp: string) => `waits for confirm. At ${box}, as your admin user: taskbox confirm, and check it shows ${fp}`,
+  awayPinsAlready: "pins it already",
+  awayKeepsOld: (state: string, why: string) => `${state}, and keeps the old key${why}`,
+  awayKeepsOldWhy: (why: string) => ` (${why})`,
+
+  // Away: adding a controller's approver key
+  awayDidntTakeOffer: (box: string, why: string) => `${box} didn't take the offer: ${why}`,
+  awayKeysCantBeRead: (box: string) => `${box}'s keys can't be read.`,
+  awayPinsThisKey: (box: string) => `${box} pins this controller's key already.`,
+  awayPinsAnotherKey: (box: string, fp: string) => `${box} pins another controller's key. On that controller: taskbox key add approver --box ${box}. Then at the box, as your admin user: taskbox confirm, and check it shows ${fp}.`,
+  awayTrustApprover: (fp: string) => `At the box, as your admin user: taskbox key trust approver. Check its screen shows ${fp} before you type yes.`,
+  awayPinsFp: (box: string, fp: string) => `${box} pins ${fp}.`,
+  awayNotPinnedYet: (box: string, fp: string) => `${box} doesn't pin ${fp} yet. taskbox box add carries on from here when run again.`,
+  awayNoOffer: (box: string) => `No controller offered a key to ${box} in the last hour. On the new controller: taskbox box add ${box}.`,
+  awayHoldsNewKey: (box: string, fp: string) => `${box} holds a new controller's key, ${fp}. Approve it only if the new controller shows the same.`,
+  awayNotApproved: (why: string) => `Not approved: ${why}`,
+  awayBoxPinsItAlready: "The box pins it already.",
+  awayApproved: (box: string, fp: string) => `Approved. At ${box}, as your admin user: taskbox confirm, and check it shows ${fp}.`,
+
+  // Away: rotating the Tailscale key
+  awayBoxStartedNoRotation: "the box started no rotation",
+  awayTailscaleDrains: (box: string, op: string) => `${box} drains and stops its job VMs, then signs in to Tailscale again. Its op is ${op}; taskbox op show ${op} -w --box ${box} follows it.`,
+  awayRotationEnded: (state: string, why: string) => `the rotation ${state}${why}`,
+  awayRotationEndedWhy: (why: string) => `: ${why}`,
+  awaySealedLinkBad: "the box's sealed link doesn't open with this request's key",
+  awayTailscalePage: (box: string) => `Your browser opens Tailscale's page for ${box}: approve it there.`,
+  awayNoSignInLink: (op: string, box: string) => `no sign-in link came within 20 minutes. The rotation carries on: taskbox op show ${op} -w --box ${box}`,
+
+  // Away: rotating a GitHub App key
+  awayBoxStartedNoRotationDot: "The box started no rotation.",
+  awayNoAppMadeOldInUse: "No App was made. The old App is still in use.",
+  awayBoxDidntTakeCode: (why: string) => `The box didn't take the code: ${why}`,
+  awayRoleRotationEnded: (role: string, state: string) => `The ${role} rotation ${state}.`,
+  awayStoppedWatchingRotation: (op: string, box: string) => `Stopped watching. The rotation carries on: taskbox op show ${op} -w --box ${box}.`,
+
   // Log lines
   logChildDidntStart: (op: string, message: string) => `the connect ${op}'s child didn't start: ${message}`,
   notASocket: (path: string) => `${path} is there and isn't a socket`,
+  rotateChildDidntStartLog: (op: string, why: string) => `the rotation ${op}'s child didn't start: ${why}`,
+
+  tsResumeFailedLog: (said: string) => `the box couldn't be resumed after the rotation: ${said}`,
+  tsSocketNotReopenedLog: (why: string) => `tailscaled's socket wasn't opened to the service again: ${why}. The guard tries again each pass.`,
+  tsSettledLog: (op: string, saying: string) => `settled the Tailscale rotation ${op}${saying}`,
+
+  tslogSkippedLog: (mb: number) => `skipped ${mb} MB of tailscaled's log that grew faster than a pass reads`,
+  tslogMovedLog: (file: string) => `moved tailscaled's log to ${file}`,
+  tslogAsideLog: (file: string, restart: string) => `tailscaled's log could be read by every user, so it was moved to ${file} for root only, and a new one made${restart}`,
+  tslogRestarted: "; tailscaled restarted to open it",
+  tslogNotRestarted: "; tailscaled didn't restart, so it writes to the old file until it does",
 } as const;

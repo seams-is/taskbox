@@ -1,6 +1,5 @@
 // The connect op's child, started by the guard (core/child.ts runChild). It takes the controller's codes
 // from the inbox and says in the op's progress what the browser should do. It opens no browser and runs no listener.
-import { github } from "./copy/index.ts";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { uidOf } from "./accounts.ts";
@@ -31,7 +30,7 @@ export async function runConnectChild(c: ChildRun): Promise<number> {
   const state = rootStateIn(dirname(p.installId));
   const ops = { dir: state.ops, owner: c.rootUid ?? 0 };
   const rec = readOp(ops, c.op);
-  if (rec.kind !== "ok" || rec.value.type !== "connect" || rec.value.params.from !== "controller") return (c.send({ end: { state: "failed", why: github.childOpNotConnect } }), 1);
+  if (rec.kind !== "ok" || rec.value.type !== "connect" || rec.value.params.from !== "controller") return (c.send({ end: { state: "failed", why: "the child's op isn't a connect from the controller" } }), 1);
   const op = rec.value;
   const live = () => {
     const r = readOp(ops, op.id);
@@ -62,7 +61,7 @@ export async function runConnectChild(c: ChildRun): Promise<number> {
   };
   const jobs = typeof p2.jobs === "string" ? p2.jobs : undefined;
   const exit = await connectGithub(d, jobs ? { jobs } : {});
-  if (live()) c.send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: github.appNotMadeTrueOpLog } });
+  if (live()) c.send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: "an App couldn't be made true; the op's log says why" } });
   return exit;
 }
 
@@ -75,7 +74,7 @@ if (import.meta.main) {
     const uid = await uidOf(sys, BROKER_ACCOUNT);
     const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
     if (uid === undefined || !Number.isInteger(gid)) {
-      r.send({ end: { state: "failed", why: github.keeperAccountMissing(BROKER_ACCOUNT) } });
+      r.send({ end: { state: "failed", why: `the GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac` } });
       process.exit(1);
     }
     process.exit(await runConnectChild({ sys, root: "/", op: process.env.TASKBOX_OP!, send: (x) => r.send(x), out: (l) => console.log(l), keeper: { uid, gid } }));

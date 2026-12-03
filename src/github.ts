@@ -1,6 +1,5 @@
 // GitHub, as the box's App (appId in taskbox.json). Every call is made with a token scoped to
 // the one permission it needs.
-import { github } from "./copy/index.ts";
 import { createPrivateKey, createSign } from "node:crypto";
 import { type Config, releaseRepoOf } from "./config.ts";
 import type { Log } from "./log.ts";
@@ -96,7 +95,7 @@ export class GitHub {
     try {
       jwt = appJwt(this.cfg.appId, this.pem, this.sys.now());
     } catch {
-      throw new GitHubError("key", null, github.keyNotReadable);
+      throw new GitHubError("key", null, "the App's key couldn't be read as a private key");
     }
     this.log.secret(jwt);
     return jwt;
@@ -141,7 +140,7 @@ export class GitHub {
   // can't stand in.
   async mainCommit(token: string): Promise<string> {
     const o = (await this.json<{ object: { type: string; sha: string } }>("GET", `/repos/${this.cfg.org}/${this.repo}/git/ref/heads/main`, token))?.object;
-    if (o?.type !== "commit" || !/^[0-9a-f]{40}$/.test(o.sha)) throw new Error(github.mainNotACommit);
+    if (o?.type !== "commit" || !/^[0-9a-f]{40}$/.test(o.sha)) throw new Error("taskbox main doesn't name a commit");
     return o.sha;
   }
 
@@ -152,9 +151,9 @@ export class GitHub {
       token,
     );
     const g = r.runner_groups.find((x) => x.name === group);
-    if (!g) throw new Error(github.noRunnerGroupNamed(group));
+    if (!g) throw new Error(`no runner group named ${group}`);
     if (g.visibility !== "selected" || g.allows_public_repositories) {
-      throw new Error(github.groupMustBeSelectedPrivate(group));
+      throw new Error(`runner group ${group} must be limited to selected private repositories`);
     }
     const repos = await this.json<{ repositories: { full_name: string }[] }>(
       "GET",
@@ -163,7 +162,7 @@ export class GitHub {
     );
     const names = repos.repositories.map((r) => r.full_name);
     if (names.length !== 1 || names[0] !== repo) {
-      throw new Error(github.groupMustListOnly(group, repo));
+      throw new Error(`runner group ${group} must list ${repo} only`);
     }
     return g.id;
   }
@@ -192,7 +191,7 @@ export class GitHub {
 
   async deleteRunner(token: string, id: number): Promise<void> {
     const res = await this.call("DELETE", `/orgs/${this.cfg.org}/actions/runners/${id}`, token);
-    if (!res.ok && res.status !== 404) throw new Error(github.runnerDeleteAnswered(res.status));
+    if (!res.ok && res.status !== 404) throw new Error(`GitHub runner delete answered ${res.status}`);
   }
 }
 
@@ -204,7 +203,7 @@ export function parseHead(c: {
   const first = c.commit.message.split("\n")[0] ?? "";
   const m = /^(.+) \(#(\d+)\)$/.exec(first);
   if (!m || c.committer?.login !== "web-flow" || !c.commit.verification.verified) {
-    throw new Error(github.commitNotMergedPr);
+    throw new Error("That commit of taskbox is not a pull request merged on GitHub, so nothing was installed.");
   }
   return { sha: c.sha, short: c.sha.slice(0, 7), pr: Number(m[2]), title: m[1]!, mergedAt: c.commit.committer.date };
 }

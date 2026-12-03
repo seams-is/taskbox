@@ -1,5 +1,7 @@
 // The PR check's search of a diff's added lines for real emails, tailnet names, and the extra words
 // the repo's secret names (people's names, home folders, private repos).
+import { release } from "../copy/index.ts";
+
 export interface Hit {
   file: string;
   line: number;
@@ -30,9 +32,9 @@ export function findNames(diff: string, extra: string[] = []): Hit[] {
     if (!l.startsWith("+")) continue;
     const t = l.slice(1);
     const hit = (what: string) => hits.push({ file, line, what });
-    for (const m of t.matchAll(EMAIL)) if (!OK_EMAIL.test(m[0])) hit(`an email address: ${m[0]}`);
-    for (const m of t.matchAll(TAILNET)) if (!/(^|[.-])(example|x)[.-]/.test(m[0])) hit(`a tailnet name: ${m[0]}`);
-    for (const w of words) if (t.toLowerCase().includes(w.toLowerCase())) hit("a name the repo's NAME_SEARCH lists");
+    for (const m of t.matchAll(EMAIL)) if (!OK_EMAIL.test(m[0])) hit(release.namesEmail(m[0]));
+    for (const m of t.matchAll(TAILNET)) if (!/(^|[.-])(example|x)[.-]/.test(m[0])) hit(release.namesTailnet(m[0]));
+    for (const w of words) if (t.toLowerCase().includes(w.toLowerCase())) hit(release.namesListed);
   }
   return hits;
 }

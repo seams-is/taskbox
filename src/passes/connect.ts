@@ -1,5 +1,4 @@
 // The guard's pass over connect and the key keeper: ended connects cleaned up, keeper counts into root's event log as key.used each hour once.
-import { github } from "../copy/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { uidOf } from "../accounts.ts";
 import { cleanEndedConnects } from "../connectflow.ts";
@@ -35,7 +34,7 @@ export function usedToEvents(o: { usedFile: string; mark: string; rootUid?: numb
     if (!isObj(v) || v.type !== "key.used" || typeof v.hour !== "string" || !HOUR.test(v.hour) || v.hour <= last || !isObj(v.counts)) continue;
     const counts = Object.fromEntries(Object.entries(v.counts).filter(([k, n]) => /^[a-z-]{1,30}(\.refused)?$/.test(k) && Number.isSafeInteger(n)).slice(0, 20)) as Record<string, number>;
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
-    events.write({ type: "key.used", actor: "taskbox", subject: "box", text: github.keeperAnsweredInHour(total, v.hour), data: { hour: v.hour, ...counts } });
+    events.write({ type: "key.used", actor: "taskbox", subject: "box", text: `The GitHub key keeper answered ${total} asks in the hour from ${v.hour}:00.`, data: { hour: v.hour, ...counts } });
     last = v.hour;
     done.push(v.hour);
   }

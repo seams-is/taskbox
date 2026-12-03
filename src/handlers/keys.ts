@@ -3,6 +3,7 @@ import { OFFER_HANDLER, newKeyProblem, raiseApproverAdd, raiseApproverRotate } f
 import type { SignedHandler } from "../core/dispatch.ts";
 import { rotateArgsProblem, startAppRotation, startTsRotation } from "../keyops.ts";
 import { KEY_CODE_HANDLER } from "../keyrotate.ts";
+import { github } from "../copy/index.ts";
 
 const rotate: SignedHandler = {
   action: "key.rotate",
@@ -20,7 +21,7 @@ const rotate: SignedHandler = {
 const add: SignedHandler = {
   action: "key.add",
   subject: () => "box",
-  check: (a) => (Object.keys(a).sort().join(",") !== "new,words" || !Array.isArray(a.words) || a.words.length !== 1 || a.words[0] !== "approver" ? "key add takes approver and --new" : newKeyProblem(a.new)),
+  check: (a) => (Object.keys(a).sort().join(",") !== "new,words" || !Array.isArray(a.words) || a.words.length !== 1 || a.words[0] !== "approver" ? github.keyAddTakes : newKeyProblem(a.new)),
   apply: (c, r) => raiseApproverAdd(c, r.statement.args.new as string, r.by.actor),
 };
 

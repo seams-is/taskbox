@@ -1,5 +1,4 @@
 // taskbox connect github and disconnect github at the box, as root through sudo, never over SSH. The listener and browser run as the admin; root never parses HTTP.
-import { github } from "../copy/index.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
 
@@ -19,17 +18,17 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
   const { Log } = await import("../log.ts");
   const { say, env } = c;
   if (await overSsh(c)) {
-    say(github.runsAtBoxOnly(which));
+    say(`taskbox ${which} github runs at the box only, in Terminal, as your admin user: it opens a browser there. Over Screen Sharing is fine.`);
     return 1;
   }
   const sys = c.ops.sys;
   const adminName = env.SUDO_USER ?? "";
   const adminUid = Number(env.SUDO_UID);
   const checked = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/.test(adminName) && Number.isInteger(adminUid) && (await uidOf(sys, adminName)) === adminUid && (await isAdmin(sys, adminName));
-  if (!checked) return (say(github.runAsAdmin(which)), 1);
+  if (!checked) return (say(`Run taskbox ${which} github as your admin user.`), 1);
   const gh = await uidOf(sys, BROKER_ACCOUNT);
   const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((r) => (r.code === 0 ? Number(r.stdout.trim()) : Number.NaN), () => Number.NaN);
-  if (gh === undefined || !Number.isInteger(gid)) return (say(github.keeperAccountNotOnMac(BROKER_ACCOUNT)), 1);
+  if (gh === undefined || !Number.isInteger(gid)) return (say(`The GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac. As your admin user, type taskbox update first.`), 1);
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
   const state = rootStateOf(c.p);
   const keys = { dir: brokerPathsOf(c.p).keys, ownerUid: gh, ownerGid: gid };
@@ -38,9 +37,9 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
   const quiet = { ...base, event: () => {} };
   const ops = { dir: state.ops, owner: 0, chown: c.chown };
   const running = flow.connectRunning(ops);
-  if (which === "disconnect") return running ? (say(github.connectRunningDisconnect(running.id)), 1) : flow.disconnectGithub(quiet, async (app) => c.flags.yes === true || (await c.ask(github.confirmDisconnect(app))).trim().toLowerCase() === "yes");
+  if (which === "disconnect") return running ? (say(`A connect (${running.id}) is running. Wait for it, or taskbox op cancel ${running.id}, then disconnect.`), 1) : flow.disconnectGithub(quiet, async (app) => c.flags.yes === true || (await c.ask(`Disconnect the job source App ${app}? Its key on this box is deleted. Type yes to go on: `)).trim().toLowerCase() === "yes");
   const boot = await bootId(sys);
-  if (!boot) return (say(github.bootIdentityUnreadable), 1);
+  if (!boot) return (say("This boot's identity can't be read, so the connect can't be recorded. Nothing changed."), 1);
   const jobs = typeof c.opts.jobs === "string" ? c.opts.jobs : undefined;
   const { duration } = await import("../command.ts");
   const limitMs = typeof c.flags.timeout === "string" ? duration(c.flags.timeout) || undefined : undefined;
@@ -56,9 +55,9 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
   process.on("SIGINT", () => {
     listener?.kill();
     try {
-      send({ end: { state: "failed", why: github.stoppedWithCtrlC } });
+      send({ end: { state: "failed", why: "stopped at the box with Ctrl-C" } });
     } catch {}
-    say(github.stoppedAppKept);
+    say("Stopped. An App made already is kept for the next taskbox connect github, which finishes it.");
     process.exit(130);
   });
   const asAdmin = (args: string[]) => ["asuser", String(adminUid), SUDO, "-u", adminName, "--", ...args];
@@ -86,40 +85,40 @@ async function connect(c: BoxCtx, which: "connect" | "disconnect"): Promise<numb
           listener?.kill();
           resolve(g);
         };
-        const stopWatch = sys.every(2000, () => (live() ? undefined : finish({ stop: github.connectEndedStop })));
+        const stopWatch = sys.every(2000, () => (live() ? undefined : finish({ stop: "The connect ended (its deadline, or op cancel)." })));
         // In the admin's own session (launchctl asuser), as the admin, so the page reaches their screen.
         const proc = sys.spawn("/bin/launchctl", asAdmin(["/opt/taskbox/bin/bun", "--no-install", "--no-env-file", "--cwd=/", "--config=/opt/taskbox/app/bunfig.run.toml", "/opt/taskbox/app/src/cli.ts", "connect", "listen"]), {
           stdin: `${JSON.stringify(setup)}\n`,
           onLine: (l) => {
             try {
               const e = JSON.parse(l) as Record<string, unknown>;
-              if (Number.isInteger(e.port)) say(github.browserDidntOpen);
+              if (Number.isInteger(e.port)) say("If the browser doesn't open, type taskbox connect github again.");
               else if (typeof e.code === "string" && e.state === st) finish({ code: e.code });
-              else if (e.timeout === true) finish({ stop: github.noAppWithinHour });
+              else if (e.timeout === true) finish({ stop: "No App was made within the hour. Nothing changed. Type taskbox connect github to start again." });
             } catch {}
           },
         });
         listener = { kill: () => void (proc.pid ? process.kill(proc.pid, "SIGTERM") : undefined) };
-        void proc.exited?.then(() => finish({ stop: github.pageStoppedBeforeApp }));
+        void proc.exited?.then(() => finish({ stop: "taskbox's page for GitHub stopped before GitHub sent the App back. Type taskbox connect github to try again." }));
       }),
   };
   let exit = 1;
   try {
     exit = await flow.connectGithub(deps, jobs ? { jobs } : {});
   } finally {
-    if (live()) send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: github.appNotMadeTrueCommand } });
+    if (live()) send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: "an App couldn't be made true; the command said why" } });
   }
-  if (exit === 0) say(github.signOutOfGithub);
+  if (exit === 0) say("Sign out of GitHub in that browser window now: your picture, top right, Sign out.");
   return exit;
 }
 
 export const commands: CommandSpec[] = [
   {
     path: ["connect", "github"],
-    summary: github.helpConnectGithub,
+    summary: "Makes the box's two GitHub Apps true: makes, asks for rights or repos, installs, proves, keeps.",
     who: ["owner", "admin"],
     root: true,
-    did: github.didConnectGithub,
+    did: "Ran connect github.",
     flags: ["timeout", "json"],
     options: [
       { name: "--jobs", value: "REPO", check: (v) => REPO.test(v) },
@@ -128,14 +127,14 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["connect", "listen"],
-    summary: github.helpConnectListen,
+    summary: "connect github's listener on 127.0.0.1, as the person at the browser.",
     who: ["admin", "owner"],
     internal: true,
     run: async () => (await import("../listen.ts")).listenMain(),
   },
   {
     path: ["connect", "begin"],
-    summary: github.helpConnectBegin,
+    summary: "Starts a connect github the controller's browser runs.",
     who: ["owner"],
     flags: ["json", "signed"],
     options: [
@@ -146,13 +145,13 @@ export const commands: CommandSpec[] = [
     shell: true,
     internal: true,
     run: async (c) => {
-      c.say(github.beginIsSigned);
+      c.say("taskbox connect begin is signed from a paired controller: there, taskbox connect github --box NAME.");
       return 1;
     },
   },
   {
     path: ["connect", "code"],
-    summary: github.helpConnectCode,
+    summary: "Gives the box the code GitHub sent the controller for a connect's App.",
     who: ["anyone"],
     flags: ["json"],
     args: { name: "OP", min: 1, max: 1, check: (v) => /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(v) },
@@ -165,13 +164,13 @@ export const commands: CommandSpec[] = [
     run: async (c) => {
       const { ask, askDeps } = await import("../core/asker.ts");
       const { CODE_KIND } = await import("../connectflow.ts");
-      if (typeof c.opts.state !== "string" || typeof c.opts.code !== "string") return (c.say(github.codeTakesStateAndCode), 2);
+      if (typeof c.opts.state !== "string" || typeof c.opts.code !== "string") return (c.say("connect code takes --state and --code."), 2);
       const r = await ask(askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid), CODE_KIND, { op: c.args[0]!, state: c.opts.state, code: c.opts.code });
       if ("no" in r) return (c.say(r.no), 1);
-      if (!r.outcome) return (c.say(github.guardHasntAnsweredCode(r.id)), 1);
+      if (!r.outcome) return (c.say(`The box's guard hasn't answered the code (${r.id}). taskbox check says why.`), 1);
       c.say(r.outcome.said);
       return r.outcome.ok ? { exit: 0, changed: true, result: { request: r.id } } : 1;
     },
   },
-  { path: ["disconnect", "github"], summary: github.helpDisconnectGithub, who: ["owner", "admin"], root: true, typed: true, flags: ["yes", "json"], did: github.didDisconnectGithub, run: (c) => connect(c, "disconnect") },
+  { path: ["disconnect", "github"], summary: "Uninstalls the job source App, keeps none as the source, and deletes its key, after a typed yes.", who: ["owner", "admin"], root: true, typed: true, flags: ["yes", "json"], did: "Ran disconnect github.", run: (c) => connect(c, "disconnect") },
 ];

@@ -1,6 +1,7 @@
 // The list's SHA-256 is in the release's signed statement, so a list that is gone, or another list,
 // is seen. Each list holds every revoke before it, so a box that can't read a release's list takes
 // nothing from that release, and a key add waits until a read finds no revoke.
+import { release } from "../copy/index.ts";
 import { createHash } from "node:crypto";
 import type { Statement } from "../release.ts";
 import { type Pending, type SignerState, waitingOf } from "./signers.ts";
@@ -33,10 +34,10 @@ export function parseRevokeList(text: string): RevokeList | undefined {
 
 export function listOf(s: Statement, bytes: Uint8Array | undefined): RevokeList | string {
   const want = s.assets[REVOKES];
-  if (want === undefined) return `${s.version}'s statement names no revoke list`;
-  if (bytes === undefined) return `${s.version}'s revoke list can't be read`;
-  if (createHash("sha256").update(bytes).digest("hex") !== want) return `${s.version}'s revoke list isn't the one its statement names`;
-  return parseRevokeList(new TextDecoder().decode(bytes)) ?? `${s.version}'s revoke list isn't one taskbox reads`;
+  if (want === undefined) return release.revokeListNamesNone(s.version);
+  if (bytes === undefined) return release.revokeListNotReadable(s.version);
+  if (createHash("sha256").update(bytes).digest("hex") !== want) return release.revokeListNotNamed(s.version);
+  return parseRevokeList(new TextDecoder().decode(bytes)) ?? release.revokeListNotUnderstood(s.version);
 }
 
 // A waiting change with a listed sha is dropped only when the statement's signer is a key the change
@@ -49,7 +50,7 @@ export function takeList(s: SignerState, list: RevokeList, by: string | undefine
   for (const p of waitingOf(s)) {
     if (list.transitions.includes(p.sha)) {
       if (by !== undefined && p.kept.includes(by) && !p.addsDone && p.confirmed === undefined) {
-        said.push("the signer change was revoked");
+        said.push(release.signerChangeRevoked);
         continue;
       }
       // Named by a list whose signer the change doesn't keep: not a good read for the add's wait.

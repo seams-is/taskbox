@@ -1,5 +1,4 @@
 // taskbox connect github: the pure parts. connectflow.ts runs the steps, listen.ts serves the page, keys.ts holds the keys.
-import { github } from "./copy/index.ts";
 import { createPrivateKey } from "node:crypto";
 
 export type AppRole = "runner" | "source";
@@ -12,7 +11,7 @@ export const PERMISSIONS = {
 } as const satisfies Record<AppRole, Record<string, string>>;
 
 export const ROLE_WORD: Record<AppRole, string> = { runner: "runners", source: "jobs" };
-export const ROLE_NAME: Record<AppRole, string> = { runner: github.runnerAppName, source: github.jobSourceAppName };
+export const ROLE_NAME: Record<AppRole, string> = { runner: "the runner App", source: "the job source App" };
 
 export type Manifest = {
   name: string;
@@ -57,12 +56,12 @@ export const newAppUrl = (org: string, state: string) => `https://github.com/org
 export function startPage(org: string, state: string, m: Manifest, role: AppRole): string {
   return [
     "<!doctype html>",
-    `<html lang="en"><head><meta charset="utf-8"><title>${github.pageTitle}</title></head>`,
+    '<html lang="en"><head><meta charset="utf-8"><title>taskbox connect github</title></head>',
     "<body>",
     `<form id="f" method="post" action="${html(newAppUrl(org, state))}">`,
     `<input type="hidden" name="manifest" value="${html(JSON.stringify(m))}">`,
-    `<p>${html(github.pageOpening(ROLE_NAME[role]))}</p>`,
-    `<button type="submit">${github.pageButton}</button>`,
+    `<p>taskbox is opening GitHub to make ${html(ROLE_NAME[role])}. If nothing happens, click the button.</p>`,
+    '<button type="submit">Open GitHub</button>',
     "</form>",
     '<script>document.getElementById("f").submit()</script>',
     "</body></html>",
@@ -94,36 +93,36 @@ export const sameRights = (got: unknown, want: Record<string, string>) => {
 };
 
 export function keyProblem(pem: unknown): string | undefined {
-  if (typeof pem !== "string" || pem.length === 0 || pem.length > KEY_MAX) return github.answerNoPrivateKey;
+  if (typeof pem !== "string" || pem.length === 0 || pem.length > KEY_MAX) return "GitHub's answer has no private key";
   try {
     createPrivateKey(pem);
   } catch {
-    return github.answerNoPrivateKey;
+    return "GitHub's answer has no private key";
   }
   return undefined;
 }
 
-export const rightsWords = (role: AppRole) => (role === "runner" ? github.runnerRights : github.sourceRights);
+export const rightsWords = (role: AppRole) => (role === "runner" ? "Self-hosted runners write, Contents read and Metadata read" : "Actions read and Metadata read");
 
 // Only the ID, slug and key are kept; the client and webhook secrets are never returned from here.
 export function conversionProblem(raw: unknown, o: { role: AppRole; org: string; since: number; other?: number }): Refused | Conversion {
   const a = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const slug = typeof a.slug === "string" && SLUG.test(a.slug) ? a.slug : undefined;
   const no = (why: string): Refused => ({ why, ...(slug ? { made: slug } : {}) });
-  if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0 || !slug) return no(github.answerNoApp);
-  if (o.other !== undefined && a.id === o.other) return no(github.answerNamesOtherApp);
+  if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0 || !slug) return no("GitHub's answer has no App");
+  if (o.other !== undefined && a.id === o.other) return no("GitHub's answer names the box's other App");
   const created = typeof a.created_at === "string" ? Date.parse(a.created_at) : Number.NaN;
-  if (!Number.isFinite(created) || created < o.since - 60_000) return no(github.appNotMadeByThisConnect);
+  if (!Number.isFinite(created) || created < o.since - 60_000) return no("the App wasn't made by this connect");
   const owner = a.owner && typeof a.owner === "object" ? (a.owner as Record<string, unknown>) : {};
   if (typeof owner.login !== "string" || owner.login.toLowerCase() !== o.org.toLowerCase() || owner.type !== "Organization") {
-    const who = typeof owner.login === "string" ? owner.login.replace(/[^\x20-\x7e]/g, "").slice(0, 40) : github.noOne;
-    return no(github.appBelongsToOther(who, o.org));
+    const who = typeof owner.login === "string" ? owner.login.replace(/[^\x20-\x7e]/g, "").slice(0, 40) : "no one";
+    return no(`the App belongs to ${who}, and this box's org is ${o.org}`);
   }
-  if (!sameRights(a.permissions, PERMISSIONS[o.role])) return no(github.appHasOtherRightsThan(rightsWords(o.role)));
-  if (!Array.isArray(a.events) || a.events.length) return no(github.appSubscribesToEvents);
+  if (!sameRights(a.permissions, PERMISSIONS[o.role])) return no(`the App has other rights than ${rightsWords(o.role)}`);
+  if (!Array.isArray(a.events) || a.events.length) return no("the App subscribes to events");
   // GitHub's App object has no public field (its OpenAPI description, integration). A field that says
   // so is refused; anything else is settled by publicProblem.
-  if (a.public === true) return no(github.appIsPublic);
+  if (a.public === true) return no("the App is public");
   const k = keyProblem(a.pem);
   if (k) return no(k);
   return { id: a.id as number, slug, pem: a.pem as string };
@@ -133,8 +132,8 @@ export function conversionProblem(raw: unknown, o: { role: AppRole; org: string;
 // anyone, with no token (GET /apps/<slug>), and a private App's answers 404. Only that 404 passes.
 export function publicProblem(status: number): string | undefined {
   if (status === 404) return undefined;
-  if (status === 200) return github.appIsPublicReadable;
-  return github.didntSayAppPrivate(status ? github.itAnswered(status) : github.itCouldntBeReached);
+  if (status === 200) return "the App is public: anyone can read it without signing in";
+  return `GitHub didn't say the App is private (${status ? `it answered ${status}` : "it couldn't be reached"})`;
 }
 
 // The App's webhook, as GET /app/hook/config answers with the App's JWT: no hook (404), an empty
@@ -142,11 +141,11 @@ export function publicProblem(status: number): string | undefined {
 // somewhere, so it is refused.
 export function hookProblem(status: number, body: unknown, org: string): string | undefined {
   if (status === 404) return undefined;
-  if (status !== 200) return github.githubAnsweredForWebhook(status);
+  if (status !== 200) return `GitHub answered ${status} for the App's webhook`;
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const url = b.url;
   if (url === undefined || url === null || url === "" || url === inertHook(org)) return undefined;
-  return github.appHasWebhook;
+  return "the App has a webhook";
 }
 
 export type Installation = { id: number; account: string; accountType: string; selection: string; permissions: Record<string, unknown>; suspended: boolean };
@@ -175,37 +174,37 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
 export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure" };
 
 export function installationProblem(list: Installation[], o: { role: AppRole; org: string }): InstallFail | Installation {
-  if (list.length === 0) return { why: github.appNotInstalledYet, grew: false, waiting: true, where: "install" };
-  if (list.length !== 1) return { why: github.appInstalledManyTimes(list.length, o.org), grew: true };
+  if (list.length === 0) return { why: "the App isn't installed yet", grew: false, waiting: true, where: "install" };
+  if (list.length !== 1) return { why: `the App is installed ${list.length} times; it may be installed once, on ${o.org}`, grew: true };
   const one = list[0]!;
   if (one.account.toLowerCase() !== o.org.toLowerCase() || (one.accountType !== "" && one.accountType !== "Organization")) {
-    return { why: github.appInstalledOnOtherAccount(one.account.replace(/[^\x20-\x7e]/g, "").slice(0, 40) || github.anAccount, o.org), grew: true };
+    return { why: `the App is installed on ${one.account.replace(/[^\x20-\x7e]/g, "").slice(0, 40) || "an account"}, and this box's org is ${o.org}`, grew: true };
   }
-  if (one.selection !== "selected") return { why: github.appInstalledOnAllRepos, grew: true, where: "configure" };
-  if (one.suspended) return { why: github.installationSuspended, grew: false };
+  if (one.selection !== "selected") return { why: "the App is installed on All repositories. On its Configure page, choose Only select repositories", grew: true, where: "configure" };
+  if (one.suspended) return { why: "the App's installation is suspended", grew: false };
   const want: Record<string, string> = PERMISSIONS[o.role];
   if (!sameRights(one.permissions, want)) {
     const more = Object.keys(one.permissions).some((k) => want[k] !== one.permissions[k]);
-    if (more) return { why: github.installationHasOtherRights(rightsWords(o.role)), grew: true };
-    return { why: github.installationLacksRights(rightsWords(o.role)), grew: false, waiting: true, where: "configure" };
+    if (more) return { why: `the App's installation has other rights than ${rightsWords(o.role)}`, grew: true };
+    return { why: `the App's installation lacks some of ${rightsWords(o.role)}: approve its new permissions on its Configure page`, grew: false, waiting: true, where: "configure" };
   }
   return one;
 }
 
 // may: repos it may hold beside. A missing repo waits for the admin; an extra one is grown.
 export function reposProblem(names: unknown[], want: readonly string[], may: readonly string[] = []): InstallFail | undefined {
-  if (!names.every((n): n is string => typeof n === "string")) return { why: github.reposListNoNames, grew: false };
+  if (!names.every((n): n is string => typeof n === "string")) return { why: "GitHub's list of the App's repositories had no names", grew: false };
   const lower = (s: string) => s.toLowerCase();
   const got = new Set(names.map(lower));
   const allowed = new Set([...want, ...may].map(lower));
   const extra = names.filter((n) => !allowed.has(lower(n)));
-  if (extra.length) return { why: github.appReachesExtraRepos(extra.slice(0, 3).map((n) => n.replace(/[^\x20-\x7e]/g, "").slice(0, 80)).join(", "), want.join(" and ")), grew: true, where: "configure" };
+  if (extra.length) return { why: `the App also reaches ${extra.slice(0, 3).map((n) => n.replace(/[^\x20-\x7e]/g, "").slice(0, 80)).join(", ")}. On its Configure page, leave only ${want.join(" and ")}`, grew: true, where: "configure" };
   const missing = want.filter((w) => !got.has(lower(w)));
-  if (missing.length) return { why: github.appNotOnReposYet(missing.join(" and ")), grew: false, waiting: true, where: "install" };
+  if (missing.length) return { why: `the App isn't on ${missing.join(" and ")} yet. On its Configure page, under Only select repositories, add it`, grew: false, waiting: true, where: "install" };
   return undefined;
 }
 
 export const appPage = (org: string, slug: string) => `https://github.com/organizations/${org}/settings/apps/${slug}`;
 export const installPage = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
 export const permissionsPage = (org: string, slug: string) => `${appPage(org, slug)}/permissions`;
-export const deleteLine = (org: string, slug: string) => github.keepsAppUntilDeleted(slug, `${appPage(org, slug)}/advanced`);
+export const deleteLine = (org: string, slug: string) => `GitHub keeps the App ${slug} until you delete it: ${appPage(org, slug)}/advanced, Delete GitHub App.`;

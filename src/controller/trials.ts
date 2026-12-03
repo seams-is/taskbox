@@ -3,6 +3,7 @@ import { EXIT } from "../command.ts";
 import { appendEvent, readEvents } from "./events.ts";
 import type { Home } from "./home.ts";
 import { footer } from "./screens.ts";
+import { controller } from "../copy/index.ts";
 
 export interface Trial {
   name: string;
@@ -11,11 +12,11 @@ export interface Trial {
 }
 
 export const TRIALS: readonly Trial[] = [
-  { name: "release-key", what: "On the signing Mac, sign a draft release: taskbox sign VERSION.", look: "Touch ID asks once, the release publishes, and taskbox sign --fingerprint shows the key the boxes pin." },
-  { name: "github-run", what: "Run taskbox connect github for a box against a throwaway org, then one job there.", look: "Both Apps are made and installed, the box takes the job, and taskbox job list shows it succeeded." },
-  { name: "runner-group", what: "Set runnerGroup.workflows in that box's settings, and wait for the guard's hourly pass.", look: "taskbox check shows the Runner group row OK, with the workflows the settings name." },
-  { name: "claude-checks", what: "In Claude Code, try taskbox mcp's logs tool in each permission mode.", look: "logs asks you each time in every mode, and the rule's name is the one tool." },
-  { name: "metal-unreal", what: "On the box, run the Metal and Unreal spike in a macOS VM.", look: "The spike's own result says passed." },
+  { name: "release-key", what: controller.trialReleaseKeyWhat, look: controller.trialReleaseKeyLook },
+  { name: "github-run", what: controller.trialGithubRunWhat, look: controller.trialGithubRunLook },
+  { name: "runner-group", what: controller.trialRunnerGroupWhat, look: controller.trialRunnerGroupLook },
+  { name: "claude-checks", what: controller.trialClaudeChecksWhat, look: controller.trialClaudeChecksLook },
+  { name: "metal-unreal", what: controller.trialMetalUnrealWhat, look: controller.trialMetalUnrealLook },
 ];
 
 export type TrialResult = "passed" | "failed" | "skipped";
@@ -46,28 +47,28 @@ export async function selfTrials(d: TrialsDeps, json: boolean, out: (l: string) 
   };
   let { r, left } = summary();
   if (json || !d.tty) {
-    for (const t of TRIALS) say(`${t.name.padEnd(14)} ${r[t.name] ? `${r[t.name]!.result} at ${r[t.name]!.at.slice(0, 16).replace("T", " ")}${r[t.name]!.note ? `: ${r[t.name]!.note}` : ""}` : "not tried"}`);
-    if (!json && left.length) say("The trials take a terminal: type taskbox self trials in one.");
-    for (const l of footer(`${TRIALS.length - left.length} of ${TRIALS.length} trials passed.`, "Read the trials.", left.length ? "taskbox self trials" : "Nothing to do.")) say(l);
+    for (const t of TRIALS) say(`${t.name.padEnd(14)} ${r[t.name] ? controller.trialRowTried(r[t.name]!.result, r[t.name]!.at.slice(0, 16).replace("T", " ")) + (r[t.name]!.note ? controller.trialRowNote(r[t.name]!.note) : "") : controller.trialNotTried}`);
+    if (!json && left.length) say(controller.trialsNeedTerminal);
+    for (const l of footer(controller.trialsPassed(TRIALS.length - left.length, TRIALS.length), controller.trialsDidRead, left.length ? controller.trialsNextRun : controller.trialsNothingToDo)) say(l);
     return { code: left.length ? EXIT.failed : EXIT.ok, result: { trials: TRIALS.map((t) => ({ name: t.name, ...(r[t.name] ?? { result: null }) })) }, lines };
   }
-  say(`${left.length} of ${TRIALS.length} trials to go. Each says what to do; type passed, failed or skip, then a few words if you like.`);
+  say(controller.trialsToGo(left.length, TRIALS.length));
   for (const t of left) {
     say("");
-    say(`${t.name}: ${t.what}`);
-    say(`  It passes when: ${t.look}`);
-    const a = (await d.ask("  passed, failed, skip, or stop: ")).trim().toLowerCase();
+    say(controller.trialWhat(t.name, t.what));
+    say(controller.trialPassesWhen(t.look));
+    const a = (await d.ask(controller.trialAsk)).trim().toLowerCase();
     if (a === "stop" || a === "") break;
     const result: TrialResult | undefined = a === "passed" || a === "p" ? "passed" : a === "failed" || a === "f" ? "failed" : a === "skip" || a === "s" ? "skipped" : undefined;
     if (!result) {
-      say("  That isn't passed, failed or skip. Nothing was recorded; the trial waits.");
+      say(controller.trialNotUnderstood);
       continue;
     }
-    const note = result === "passed" ? "" : (await d.ask("  What happened, in a few words: ")).replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 200);
-    appendEvent(d.home, d.now(), `trial.${result}`, `The ${t.name} trial ${result}.`, { trial: t.name, note });
-    say(`  Recorded: ${result}.`);
+    const note = result === "passed" ? "" : (await d.ask(controller.trialAskNote)).replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 200);
+    appendEvent(d.home, d.now(), `trial.${result}`, controller.trialEvent(t.name, result), { trial: t.name, note });
+    say(controller.trialRecorded(result));
   }
   ({ r, left } = summary());
-  for (const l of footer(`${TRIALS.length - left.length} of ${TRIALS.length} trials passed.`, "Recorded the trials.", left.length ? "taskbox self trials goes on from the first not passed." : "Nothing to do.")) say(l);
+  for (const l of footer(controller.trialsPassed(TRIALS.length - left.length, TRIALS.length), controller.trialsDidRecord, left.length ? controller.trialsNextGoesOn : controller.trialsNothingToDo)) say(l);
   return { code: left.length ? EXIT.failed : EXIT.ok, result: { trials: TRIALS.map((t) => ({ name: t.name, ...(r[t.name] ?? { result: null }) })) }, lines };
 }

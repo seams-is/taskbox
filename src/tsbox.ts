@@ -13,6 +13,7 @@ import type { Sys } from "./sys.ts";
 import { BACKUP_FILE, readTailnetPin, STATE_FILE, tailnetPinPath, type TsBox, tsStatus } from "./tsrotate.ts";
 import { dropLock, keepSocket, LOCK_MAX_MS, lockPath, lockSocket, newSocketMemory, readLock, writeLock } from "./tssocket.ts";
 import { vmsOf } from "./workspace/fence.ts";
+import { github } from "./copy/index.ts";
 
 export interface TsBoxDeps {
   sys: Sys;
@@ -31,7 +32,7 @@ export function tsBox(d: TsBoxDeps): TsBox {
   let before: string | undefined;
   const launchctl = async (args: string[]) => {
     const r = await d.sys.run("/bin/launchctl", args, { timeoutMs: LAUNCHCTL_MS }).catch((e: Error) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
-    return r.code === 0 ? undefined : (r.stderr.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120) || `launchctl exit ${r.code}`);
+    return r.code === 0 ? undefined : (r.stderr.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120) || github.tsLaunchctlExit(r.code));
   };
   const lock = lockPath(d.state.dir);
   return {
@@ -50,8 +51,8 @@ export function tsBox(d: TsBoxDeps): TsBox {
     async resume() {
       if (before === undefined || before === "drained" || before === "stopped") return;
       const r = await changeControl(ctl, { kind: "resume", actor });
-      if (!r.ok) d.log(`the box couldn't be resumed after the rotation: ${r.said}`);
-      if (before === "paused") await changeControl(ctl, { kind: "pause", actor, reason: "paused before the rotation" });
+      if (!r.ok) d.log(github.tsResumeFailedLog(r.said));
+      if (before === "paused") await changeControl(ctl, { kind: "pause", actor, reason: github.tsPausedBefore });
     },
     async lock() {
       writeLock(lock, { op: d.op, until: d.sys.now() + LOCK_MAX_MS }, { rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) });
@@ -60,7 +61,7 @@ export function tsBox(d: TsBoxDeps): TsBox {
     async unlock() {
       dropLock(lock);
       const why = await keepSocket(d.sys, d.p, newSocketMemory(), d.rootUid).catch((e: Error) => String(e?.message ?? e));
-      if (why) d.log(`tailscaled's socket wasn't opened to the service again: ${why}. The guard tries again each pass.`);
+      if (why) d.log(github.tsSocketNotReopenedLog(why));
     },
     restart: () => launchctl(["kickstart", "-k", `system/${TAILSCALED_LABEL}`]),
     stop: () => launchctl(["bootout", `system/${TAILSCALED_LABEL}`]),
@@ -98,12 +99,12 @@ export async function settleTsRotation(d: Omit<TsBoxDeps, "op" | "event"> & { p:
       } catch {}
     }
     const started = await box.start();
-    d.events.write({ type: "key.kept", actor: "taskbox", subject: "box", op: lock.op, text: stopped || started ? "The Tailscale rotation ended unfinished, and its old sign-in couldn't be put back. An admin at the box is needed: taskbox update there." : "The Tailscale rotation ended unfinished, so the guard put back the box's old sign-in." });
+    d.events.write({ type: "key.kept", actor: "taskbox", subject: "box", op: lock.op, text: stopped || started ? github.tsUnfinishedNotRestoredEvent : github.tsUnfinishedRestoredEvent });
   }
   rmSync(copy, { force: true });
   rmSync(linkPath(d.state.dir), { force: true });
   dropLock(file);
   const c = readControl(d.state.control, d.rootUid);
   if (c.kind === "ok" && c.value.actor === `key rotate tailscale ${lock.op}` && (c.value.availability === "drained" || c.value.availability === "draining")) await changeControl({ sys: d.sys, state: d.state, rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}), events: d.events as never, log: d.log }, { kind: "resume", actor: "taskbox" });
-  return `settled the Tailscale rotation ${lock.op}${say.length ? `: ${say.join("; ")}` : ""}`;
+  return github.tsSettledLog(lock.op, say.length ? `: ${say.join("; ")}` : "");
 }

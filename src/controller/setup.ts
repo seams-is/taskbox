@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { ACCOUNT, GH_LOGIN, type Home, readConfig, REPO, writeConfig } from "./home.ts";
 import { agentPlist, LABEL } from "./notify.ts";
 import type { Runner } from "./run.ts";
+import { controller } from "../copy/index.ts";
 
 export const AGENTS = "taskbox-agents";
 // Inside the agent user's own home, so no parent is anyone else's to write.
@@ -60,28 +61,28 @@ async function isMember(d: SetupDeps, group: string, user: string): Promise<bool
 export async function folderProblem(d: SetupDeps): Promise<string | undefined> {
   const uid = (await out(d, [DSCL, ".", "-read", `/Users/${AGENTS}`, "UniqueID"]))?.match(/UniqueID: (\d+)/)?.[1];
   const gid = await gidOf(d, AGENTS);
-  if (uid === undefined || gid === undefined) return "the agents user isn't made yet";
-  if (await isMember(d, AGENTS, d.user)) return `your user is in the ${AGENTS} group`;
-  if (d.exists(SHARED_OLD)) return `${SHARED_OLD} is a folder shared with your user; taskbox keeps the agents' work in ${PROJECTS}, theirs alone. Move what you need into your own clones, then remove it`;
+  if (uid === undefined || gid === undefined) return controller.setupNoAgentsUser;
+  if (await isMember(d, AGENTS, d.user)) return controller.setupUserInGroup(AGENTS);
+  if (d.exists(SHARED_OLD)) return controller.setupOldSharedFolder(SHARED_OLD, PROJECTS);
   const parts: [string, string[]][] = [["/Users", ["0"]], [`/Users/${AGENTS}`, [uid]], [PROJECTS, [uid]]];
   for (const [path, owners] of parts) {
     const st = (await out(d, asAgents(["/usr/bin/stat", "-f", "%u %g %p %HT", path])))?.trim().split(" ");
-    if (!st || st.length < 4) return `${path} can't be read as ${AGENTS}`;
+    if (!st || st.length < 4) return controller.setupCantRead(path, AGENTS);
     const [u, g, mode] = st;
     const m = parseInt(mode!, 8) & 0o7777;
-    if (st.slice(3).join(" ") !== "Directory") return `${path} isn't a folder`;
-    if (!owners.includes(u!)) return `${path} belongs to another user`;
+    if (st.slice(3).join(" ") !== "Directory") return controller.setupNotFolder(path);
+    if (!owners.includes(u!)) return controller.setupOtherOwner(path);
     if (path === PROJECTS) {
-      if (g !== String(gid) || m !== 0o2770) return `${path} isn't the agents' own, at 2770`;
-    } else if (m & 0o022) return `${path} can be written by others`;
-    if (path === `/Users/${AGENTS}` && m & 0o007) return `${path} is open to every user`;
+      if (g !== String(gid) || m !== 0o2770) return controller.setupNotAgentsOwn(path);
+    } else if (m & 0o022) return controller.setupWritableByOthers(path);
+    if (path === `/Users/${AGENTS}` && m & 0o007) return controller.setupOpenToEveryone(path);
   }
   const ls = await out(d, asAgents(["/bin/ls", "-led", PROJECTS]));
-  if (!ls || ls.split("\n")[0]!.split(" ")[0]!.endsWith("+") || /^\s*\d+: /m.test(ls)) return `${PROJECTS} carries an ACL, which could share it`;
+  if (!ls || ls.split("\n")[0]!.split(" ")[0]!.endsWith("+") || /^\s*\d+: /m.test(ls)) return controller.setupHasAcl(PROJECTS);
   const probe = `${PROJECTS}/.taskbox-probe`;
   if (await ok(d, ["/usr/bin/touch", probe])) {
     await ok(d, ["/bin/rm", "-f", probe]);
-    return `your user can write in ${PROJECTS}`;
+    return controller.setupUserCanWrite(PROJECTS);
   }
   return undefined;
 }
@@ -107,7 +108,7 @@ const out = async (d: SetupDeps, argv: string[]) => {
 };
 // As the agent user, with no password: the sudoers line lets the person do this and nothing else.
 const asAgents = (argv: string[]) => [SUDO, "-n", "-u", AGENTS, "-H", ...argv];
-const asAdmin = async (d: SetupDeps, argv: string[]) => ((await d.term([SUDO, ...argv])) === 0 ? undefined : `${argv.join(" ")} didn't finish`);
+const asAdmin = async (d: SetupDeps, argv: string[]) => ((await d.term([SUDO, ...argv])) === 0 ? undefined : controller.setupDidntFinish(argv.join(" ")));
 const first = (d: SetupDeps, paths: string[]) => paths.find((p) => d.exists(p));
 const ownerGh = (_d: SetupDeps, gh: string, args: string[]) => [gh, ...args];
 
@@ -132,7 +133,7 @@ const accounts = (d: SetupDeps) => {
 
 export const STEPS: Step[] = [
   {
-    name: "The agents user",
+    name: controller.setupStepAgentsUser,
     async done(d) {
       const u = await out(d, [DSCL, ".", "-read", `/Users/${AGENTS}`, "PrimaryGroupID", "IsHidden", "NFSHomeDirectory", "Password"]);
       const gid = await gidOf(d, AGENTS);
@@ -142,20 +143,20 @@ export const STEPS: Step[] = [
       return d.exists(`/Users/${AGENTS}`) && !(await ok(d, [DSCL, ".", "-authonly", AGENTS, ""]));
     },
     async run(d) {
-      d.say(`macOS asks your admin password once, to make ${AGENTS}.`);
+      d.say(controller.setupAsksPassword(AGENTS));
       if ((await gidOf(d, AGENTS)) === undefined) {
         const why = await asAdmin(d, [DSEDITGROUP, "-o", "create", "-r", "taskbox agents", AGENTS]);
         if (why) return why;
       }
       const gid = await gidOf(d, AGENTS);
-      if (gid === undefined) return `the ${AGENTS} group couldn't be read`;
+      if (gid === undefined) return controller.setupGroupUnreadable(AGENTS);
       const list = await out(d, [DSCL, ".", "-list", "/Users", "UniqueID"]);
-      if (list === undefined) return "dscl couldn't list the users";
+      if (list === undefined) return controller.setupDsclList;
       const mine = /^taskbox-agents\s+(\d+)$/m.exec(list)?.[1];
       const used = new Set(list.split("\n").map((l) => Number(l.trim().split(/\s+/)[1])));
       let uid = mine ? Number(mine) : 401;
       if (!mine) while (used.has(uid) && uid < 499) uid++;
-      if (!mine && used.has(uid)) return "no free hidden uid between 401 and 499";
+      if (!mine && used.has(uid)) return controller.setupNoFreeUid;
       const u = `/Users/${AGENTS}`;
       for (const [k, v] of [["UserShell", "/bin/zsh"], ["RealName", "taskbox agents"], ["UniqueID", String(uid)], ["PrimaryGroupID", String(gid)], ["NFSHomeDirectory", u], ["IsHidden", "1"], ["Password", "*"]] as const) {
         const why = await asAdmin(d, [DSCL, ".", "-create", u, k, v]);
@@ -165,7 +166,7 @@ export const STEPS: Step[] = [
     },
   },
   {
-    name: "The agent shell's permission",
+    name: controller.setupStepPermission,
     async done(d) {
       const st = statOf(d, AGENT_RULE);
       return !!st && !st.dir && !st.link && st.uid === 0 && st.gid === 0 && st.mode === 0o440 && (await ok(d, asAgents(["/usr/bin/true"])));
@@ -189,7 +190,7 @@ export const STEPS: Step[] = [
     },
   },
   {
-    name: "The agents' projects folder",
+    name: controller.setupStepProjects,
     // Theirs alone: owned by the agent user and its own group, 2770, no ACL, your user in neither,
     // and every parent root's or theirs, with nobody else able to write it.
     async done(d) {
@@ -197,19 +198,19 @@ export const STEPS: Step[] = [
     },
     async run(d) {
       const gid = await gidOf(d, AGENTS);
-      if (gid === undefined) return `the ${AGENTS} group couldn't be read`;
+      if (gid === undefined) return controller.setupGroupUnreadable(AGENTS);
       if (await isMember(d, AGENTS, d.user)) {
         const why = await asAdmin(d, [DSEDITGROUP, "-o", "edit", "-d", d.user, "-t", "user", AGENTS]);
         if (why) return why;
       }
       for (const argv of [["/bin/chmod", "0750", `/Users/${AGENTS}`], ["/bin/mkdir", "-p", PROJECTS], ["/usr/bin/chgrp", "-h", AGENTS, PROJECTS], ["/bin/chmod", "-h", "-N", PROJECTS], ["/bin/chmod", "-h", "2770", PROJECTS]]) {
-        if (!(await ok(d, asAgents(argv)))) return `${argv.join(" ")} didn't finish as ${AGENTS}`;
+        if (!(await ok(d, asAgents(argv)))) return controller.setupDidntFinishAs(argv.join(" "), AGENTS);
       }
       return undefined;
     },
   },
   {
-    name: "The agents' GitHub account in your settings repo",
+    name: controller.setupStepGithubAccount,
     signIn: true,
     // Read on the org's settings repo, and nothing else: never push, and never the taskbox repo.
     async done(d) {
@@ -223,30 +224,30 @@ export const STEPS: Step[] = [
     // Your gh session invites the agent's machine account with read only; a wider invitation is brought down to read. The account accepts in a private window.
     async run(d) {
       const gh = first(d, GH);
-      if (!gh) return "gh isn't installed: brew install gh";
+      if (!gh) return controller.setupGhNotInstalled;
       const c = readConfig(d.home);
-      if (!c.ok) return "the controller's config can't be read";
+      if (!c.ok) return controller.setupConfigUnreadable;
       let a = c.config.agents;
       if (!a || a.repos.length !== 1 || isTaskboxRepo(a.repos[0]!, c.config.source)) {
-        const login = (a?.login ?? (await d.ask?.("The agents' GitHub machine account (a GitHub account you keep for them, never your own): "))?.trim()) ?? "";
-        const repo = ((await d.ask?.("Your org's taskbox settings repo, as org/repo (the agents get read on it, nothing more): ")) ?? "").trim();
-        if (!GH_LOGIN.test(login) || !REPO.test(repo)) return "that isn't a GitHub login and one org/repo";
-        if (isTaskboxRepo(repo, c.config.source)) return "that is the taskbox repo itself; the agents get no access to it";
+        const login = (a?.login ?? (await d.ask?.(controller.setupAskLogin))?.trim()) ?? "";
+        const repo = ((await d.ask?.(controller.setupAskRepo)) ?? "").trim();
+        if (!GH_LOGIN.test(login) || !REPO.test(repo)) return controller.setupNotLoginAndRepo;
+        if (isTaskboxRepo(repo, c.config.source)) return controller.setupIsTaskboxRepo;
         const me = (await out(d, ownerGh(d, gh, ["api", "user", "--jq", ".login"])))?.trim();
-        if (me && me.toLowerCase() === login.toLowerCase()) return "that is your own GitHub account; the agents need one of their own";
+        if (me && me.toLowerCase() === login.toLowerCase()) return controller.setupIsYourAccount;
         a = { login, repos: [repo] };
         writeConfig(d.home, { ...c.config, agents: a });
       }
       const r = a.repos[0]!;
       const inv = await d.run(ownerGh(d, gh, ["api", "--method", "PUT", `repos/${r}/collaborators/${a.login}`, "-f", "permission=pull"]), { limitMs: 30_000, maxBytes: 64_000, env: { HOME: d.userHome } });
-      if (inv.code !== 0) return `GitHub didn't take the invitation to ${r}`;
-      d.say(`Invited ${a.login} to ${r}, read only. In a private window signed in as ${a.login}, accept it if GitHub asks: https://github.com/${r}/invitations`);
-      await d.ask?.("Press Return once the invitation is accepted: ");
+      if (inv.code !== 0) return controller.setupInviteRefused(r);
+      d.say(controller.setupInvited(a.login, r));
+      await d.ask?.(controller.setupAskAccepted);
       return undefined;
     },
   },
   {
-    name: "The agents' GitHub sign-in",
+    name: controller.setupStepGithubSignIn,
     signIn: true,
     async done(d) {
       const gh = first(d, GH);
@@ -258,21 +259,21 @@ export const STEPS: Step[] = [
     },
     async run(d) {
       const gh = first(d, GH);
-      if (!gh) return "gh isn't installed: brew install gh";
+      if (!gh) return controller.setupGhNotInstalled;
       const theirs = (await out(d, asAgents([gh, "api", "user", "--jq", ".id"])))?.trim();
       const mine = (await out(d, ownerGh(d, gh, ["api", "user", "--jq", ".id"])))?.trim();
       if (theirs && theirs === mine) {
-        d.say("The agents user is signed in to GitHub as you. That sign-in goes first.");
+        d.say(controller.setupSignedInAsYou);
         await ok(d, asAgents([gh, "auth", "logout", "--hostname", "github.com"]));
       }
-      d.say("GitHub's device page opens: sign in there as the agents' machine account, in a private window. If no browser opens, copy the link it prints.");
-      if ((await d.term([SUDO, "-u", AGENTS, "-H", gh, "auth", "login", "--web", "--git-protocol", "https", "--hostname", "github.com"])) !== 0) return "gh auth login didn't finish";
+      d.say(controller.setupDevicePage);
+      if ((await d.term([SUDO, "-u", AGENTS, "-H", gh, "auth", "login", "--web", "--git-protocol", "https", "--hostname", "github.com"])) !== 0) return controller.setupGhLoginFailed;
       const now = (await out(d, asAgents([gh, "api", "user", "--jq", ".id"])))?.trim();
-      return now && now === mine ? "the agents signed in as your own GitHub account; sign in as their machine account" : undefined;
+      return now && now === mine ? controller.setupSignedInAsOwn : undefined;
     },
   },
   {
-    name: "The agents' Claude Code sign-in",
+    name: controller.setupStepClaudeSignIn,
     signIn: true,
     async done(d) {
       const text = await out(d, asAgents(["/bin/cat", `/Users/${AGENTS}/.claude.json`]));
@@ -284,13 +285,13 @@ export const STEPS: Step[] = [
     },
     async run(d) {
       const claude = first(d, CLAUDE);
-      if (!claude) return "Claude Code isn't installed";
-      d.say("Claude Code starts as the agents user and opens its sign-in. If no browser opens, copy the link it prints. Sign in, then type /exit.");
-      return (await d.term([SUDO, "-u", AGENTS, "-i", claude])) === 0 ? undefined : "Claude Code's sign-in didn't finish";
+      if (!claude) return controller.setupClaudeNotInstalled;
+      d.say(controller.setupClaudeStarts);
+      return (await d.term([SUDO, "-u", AGENTS, "-i", claude])) === 0 ? undefined : controller.setupClaudeSignInFailed;
     },
   },
   {
-    name: "The agents' Claude Code deny rules",
+    name: controller.setupStepDenyRules,
     async done(d) {
       const want = denyRules(accounts(d));
       const text = await out(d, asAgents(["/bin/cat", `/Users/${AGENTS}/.claude/settings.json`]));
@@ -308,18 +309,18 @@ export const STEPS: Step[] = [
       try {
         v = text ? (JSON.parse(text) as Record<string, unknown>) : {};
       } catch {
-        return `${path} isn't JSON taskbox can add to`;
+        return controller.setupNotJson(path);
       }
       const perms = (v.permissions && typeof v.permissions === "object" ? v.permissions : {}) as Record<string, unknown>;
       const deny = Array.isArray(perms.deny) ? (perms.deny as unknown[]).filter((x) => typeof x === "string") : [];
       const body = `${JSON.stringify({ ...v, permissions: { ...perms, deny: [...new Set([...deny, ...denyRules(accounts(d))])] } }, null, 2)}\n`;
-      if (!(await ok(d, asAgents(["/bin/mkdir", "-p", `/Users/${AGENTS}/.claude`])))) return "the agents user's .claude folder couldn't be made";
+      if (!(await ok(d, asAgents(["/bin/mkdir", "-p", `/Users/${AGENTS}/.claude`])))) return controller.setupClaudeFolder;
       const r = await d.run(asAgents(["/usr/bin/tee", path]), { limitMs: 30_000, maxBytes: 200_000, stdin: new TextEncoder().encode(body) });
-      return r.code === 0 ? undefined : `${path} couldn't be written`;
+      return r.code === 0 ? undefined : controller.setupCouldntWrite(path);
     },
   },
   {
-    name: "Notifications",
+    name: controller.setupStepNotifications,
     done: (d) => ok(d, [LAUNCHCTL, "print", `gui/${d.uid}/${LABEL}`]),
     async run(d) {
       const plist = join(d.userHome, "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -327,45 +328,45 @@ export const STEPS: Step[] = [
         mkdirSync(dirname(plist), { recursive: true, mode: 0o755 });
         writeFileSync(plist, agentPlist(join(d.home.bin, "taskbox")), { mode: 0o644 });
       } catch {
-        return `${plist} couldn't be written`;
+        return controller.setupCouldntWrite(plist);
       }
       await ok(d, [LAUNCHCTL, "bootout", `gui/${d.uid}/${LABEL}`]);
-      return (await ok(d, [LAUNCHCTL, "bootstrap", `gui/${d.uid}`, plist])) ? undefined : "launchctl couldn't start the notifier";
+      return (await ok(d, [LAUNCHCTL, "bootstrap", `gui/${d.uid}`, plist])) ? undefined : controller.setupLaunchctlFailed;
     },
   },
 ];
 
 export async function setup(d: SetupDeps, ask: (q: string) => Promise<string>, tty: boolean): Promise<number> {
   if (!ACCOUNT.test(d.user) || d.user === AGENTS) {
-    d.say(`taskbox self setup runs as your own user, never as ${AGENTS}.`);
+    d.say(controller.setupOwnUser(AGENTS));
     return 1;
   }
   const left: Step[] = [];
   for (const s of STEPS) if (!(await s.done(d))) left.push(s);
   if (!left.length) {
-    d.say("Every setup step is done.");
+    d.say(controller.setupAllDone);
     return 0;
   }
-  d.say("Steps left:");
+  d.say(controller.setupStepsLeft);
   for (const s of left) d.say(`  ${s.name}`);
   if (!tty) {
-    d.say("taskbox self setup asks for your yes and your admin password, so it runs in your own terminal.");
+    d.say(controller.setupNeedsTerminal);
     return 2;
   }
-  if ((await ask("Type yes to set them up: ")).trim() !== "yes") {
-    d.say("Nothing was set up.");
+  if ((await ask(controller.setupAskYes)).trim() !== "yes") {
+    d.say(controller.setupNothingSetUp);
     return 1;
   }
   for (const s of left) {
-    d.say(`${s.name}...`);
+    d.say(controller.setupStepStarting(s.name));
     const why = await s.run(d);
     if (why || !(await s.done(d))) {
-      d.say(`${s.name}: not done${why ? `: ${why}` : ""}. Type taskbox self setup to try again from here.`);
+      d.say(controller.setupStepNotDoneRetry(s.name, why ? controller.setupWhy(why) : ""));
       return 1;
     }
-    d.say(`${s.name}: done.`);
+    d.say(controller.setupStepDone(s.name));
   }
-  d.say("Setup is done. taskbox agent shell opens a terminal as the agents user.");
+  d.say(controller.setupFinished);
   return 0;
 }
 
@@ -373,21 +374,21 @@ export async function fix(d: SetupDeps, ask: (q: string) => Promise<string>, tty
   const left: Step[] = [];
   for (const s of STEPS) if (!s.signIn && !(await s.done(d))) left.push(s);
   if (!left.length) {
-    d.say("Nothing to put right without a sign-in.");
+    d.say(controller.fixNothing);
     return 0;
   }
-  d.say(`To put right: ${left.map((s) => s.name).join(", ")}.`);
-  if (!tty || (await ask("Type yes to put them right: ")).trim() !== "yes") {
-    d.say("Nothing was changed.");
+  d.say(controller.fixToPutRight(left.map((s) => s.name).join(", ")));
+  if (!tty || (await ask(controller.fixAskYes)).trim() !== "yes") {
+    d.say(controller.fixNothingChanged);
     return tty ? 1 : 2;
   }
   for (const s of left) {
     const why = await s.run(d);
     if (why || !(await s.done(d))) {
-      d.say(`${s.name}: not done${why ? `: ${why}` : ""}.`);
+      d.say(controller.setupStepNotDone(s.name, why ? controller.setupWhy(why) : ""));
       return 1;
     }
-    d.say(`${s.name}: done.`);
+    d.say(controller.setupStepDone(s.name));
   }
   return 0;
 }

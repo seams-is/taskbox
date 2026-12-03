@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { isObj, readOwnedJson, writeOwnedText, type WriteRules } from "./core/rootfile.ts";
 import type { Paths } from "./config.ts";
 import type { Sys } from "./sys.ts";
+import { github } from "./copy/index.ts";
 
 export const DIR_ENTRY = (service: string) => `user:${service} allow search`;
 export const SOCKET_ENTRY = (service: string) => `user:${service} allow read,write`;
@@ -52,20 +53,20 @@ export async function lockSocket(sys: Sys, p: Pick<Paths, "tailscaleSocket" | "t
   const dir = p.tailscaleSocketDir;
   try {
     const st = lstatSync(dir);
-    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== rootUid) return `${dir} isn't a folder of root's`;
+    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== rootUid) return github.tsSocketDirNotRoots(dir);
   } catch {
-    return `${dir} is missing`;
+    return github.tsSocketMissing(dir);
   }
-  if (!(await setOne(sys, dir, 0o700, undefined))) return `${dir}'s access couldn't be taken away`;
+  if (!(await setOne(sys, dir, 0o700, undefined))) return github.tsSocketDirAccessNotTaken(dir);
   let sock = false;
   try {
     const s = lstatSync(p.tailscaleSocket);
-    if (s.isSymbolicLink() || s.uid !== rootUid) return `${p.tailscaleSocket} isn't root's socket`;
+    if (s.isSymbolicLink() || s.uid !== rootUid) return github.tsSocketNotRoots(p.tailscaleSocket);
     sock = true;
   } catch {}
-  if (sock && !(await setOne(sys, p.tailscaleSocket, 0o600, undefined))) return `${p.tailscaleSocket}'s access couldn't be taken away`;
-  if ((lstatSync(dir).mode & 0o7777) !== 0o700 || JSON.stringify(await entriesOf(sys, dir, true)) !== "[]") return `${dir} doesn't read back as root's alone`;
-  if (sock && JSON.stringify(await entriesOf(sys, p.tailscaleSocket, false)) !== "[]") return `${p.tailscaleSocket} doesn't read back as root's alone`;
+  if (sock && !(await setOne(sys, p.tailscaleSocket, 0o600, undefined))) return github.tsSocketAccessNotTaken(p.tailscaleSocket);
+  if ((lstatSync(dir).mode & 0o7777) !== 0o700 || JSON.stringify(await entriesOf(sys, dir, true)) !== "[]") return github.tsSocketDirNotRootsAlone(dir);
+  if (sock && JSON.stringify(await entriesOf(sys, p.tailscaleSocket, false)) !== "[]") return github.tsSocketNotRootsAlone(p.tailscaleSocket);
   return undefined;
 }
 
@@ -75,7 +76,7 @@ export interface SocketMemory {
 export const newSocketMemory = (): SocketMemory => ({ seen: undefined });
 
 export async function keepSocket(sys: Sys, p: Pick<Paths, "tailscaleSocket" | "tailscaleSocketDir" | "service">, mem: SocketMemory, rootUid = 0, locked = false): Promise<string | undefined> {
-  if (!NAME.test(p.service)) return "the service account's name isn't one taskbox reads";
+  if (!NAME.test(p.service)) return github.tsSocketServiceName;
   const dir = p.tailscaleSocketDir;
   let st;
   try {
@@ -85,26 +86,26 @@ export async function keepSocket(sys: Sys, p: Pick<Paths, "tailscaleSocket" | "t
     mkdirSync(dir, { mode: 0o700 });
     st = lstatSync(dir);
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== rootUid) return `${dir} isn't a folder of root's`;
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== rootUid) return github.tsSocketDirNotRoots(dir);
   let sock;
   try {
     sock = lstatSync(p.tailscaleSocket);
   } catch {}
-  if (sock && (sock.isSymbolicLink() || sock.uid !== rootUid)) return `${p.tailscaleSocket} isn't root's socket`;
+  if (sock && (sock.isSymbolicLink() || sock.uid !== rootUid)) return github.tsSocketNotRoots(p.tailscaleSocket);
   const key = `${locked ? "locked" : "open"}|${st.ino}:${st.ctimeMs}:${st.mode}|${sock ? `${sock.ino}:${sock.ctimeMs}:${sock.mode}` : "none"}`;
   if (mem.seen === key) return undefined;
   const dirWant = locked ? undefined : DIR_ENTRY(p.service);
   const sockWant = locked ? undefined : SOCKET_ENTRY(p.service);
   const list = (e: string | undefined) => JSON.stringify(e === undefined ? [] : [e]);
   const dirOk = (st.mode & 0o7777) === 0o700 && JSON.stringify(await entriesOf(sys, dir, true)) === list(dirWant);
-  if (!dirOk && !(await setOne(sys, dir, 0o700, dirWant))) return `${dir}'s access couldn't be set`;
+  if (!dirOk && !(await setOne(sys, dir, 0o700, dirWant))) return github.tsSocketDirAccessNotSet(dir);
   if (sock) {
     const sockOk = (sock.mode & 0o777) === 0o600 && JSON.stringify(await entriesOf(sys, p.tailscaleSocket, false)) === list(sockWant);
-    if (!sockOk && !(await setOne(sys, p.tailscaleSocket, 0o600, sockWant))) return `${p.tailscaleSocket}'s access couldn't be set`;
+    if (!sockOk && !(await setOne(sys, p.tailscaleSocket, 0o600, sockWant))) return github.tsSocketAccessNotSet(p.tailscaleSocket);
   }
   const after = lstatSync(dir);
   const sockAfter = sock ? lstatSync(p.tailscaleSocket) : undefined;
-  if ((after.mode & 0o7777) !== 0o700 || JSON.stringify(await entriesOf(sys, dir, true)) !== list(dirWant)) return `${dir} doesn't read back as root's at 700 with ${locked ? "no entry, while a rotation holds it" : `one entry for ${p.service}`}`;
+  if ((after.mode & 0o7777) !== 0o700 || JSON.stringify(await entriesOf(sys, dir, true)) !== list(dirWant)) return github.tsSocketDirReadBack(dir, locked ? github.tsSocketReadBackLocked : github.tsSocketReadBackOpen(p.service));
   mem.seen = `${locked ? "locked" : "open"}|${after.ino}:${after.ctimeMs}:${after.mode}|${sockAfter ? `${sockAfter.ino}:${sockAfter.ctimeMs}:${sockAfter.mode}` : "none"}`;
   return undefined;
 }
@@ -114,11 +115,11 @@ export async function socketDirProblem(sys: Sys, p: Pick<Paths, "tailscaleSocket
   try {
     st = lstatSync(p.tailscaleSocketDir);
   } catch {
-    return `${p.tailscaleSocketDir} is missing`;
+    return github.tsSocketMissing(p.tailscaleSocketDir);
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== rootUid || (st.mode & 0o7777) !== 0o700) return `${p.tailscaleSocketDir} isn't root's folder at mode 700`;
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== rootUid || (st.mode & 0o7777) !== 0o700) return github.tsSocketDirNotMode700(p.tailscaleSocketDir);
   const e = await entriesOf(sys, p.tailscaleSocketDir, true);
-  if (!e) return `${p.tailscaleSocketDir}'s access can't be read`;
-  if (JSON.stringify(e) !== JSON.stringify([DIR_ENTRY(p.service)])) return `${p.tailscaleSocketDir} lets in others than ${p.service}`;
+  if (!e) return github.tsSocketDirAccessUnreadable(p.tailscaleSocketDir);
+  if (JSON.stringify(e) !== JSON.stringify([DIR_ENTRY(p.service)])) return github.tsSocketDirLetsIn(p.tailscaleSocketDir, p.service);
   return undefined;
 }

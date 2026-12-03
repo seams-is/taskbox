@@ -30,6 +30,7 @@ import { readSaved } from "./saved.ts";
 import { rollback, update, type UpdateDeps, updateNote } from "./update.ts";
 import { HOME_VAR as SIGN_HOME_VAR, SIGN_ROOT } from "../release/signroot.ts";
 import { SOURCE_TREE } from "../self.ts";
+import { controller } from "../copy/index.ts";
 
 // ssh-keygen for verifyRelease: full path, fixed environment, the statement as its whole input.
 export const keygen = {
@@ -44,23 +45,23 @@ const NAME_WORD = { name: "NAME", min: 1, max: 1, check: (v: string) => NAME.tes
 const spec = (path: string[], summary: string, o: Partial<CommandSpec> = {}): CommandSpec => ({ path, summary, who: ["owner"], ...o });
 
 export const CONTROLLER: CommandSpec[] = [
-  spec(["box", "add"], "Pairs a box tagged tag:taskbox in this controller's Tailscale, then reads what it still needs.", { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }], flags: ["yes"] }),
-  spec(["box", "list"], "The paired boxes: name, Tailscale ID, install ID, agent account, release, reachable.", { flags: ["json"] }),
-  spec(["box", "show"], "One pairing, and its last status.", { args: NAME_WORD, flags: ["json"] }),
-  spec(["box", "use"], "Sets the box a command goes to when it names none.", { args: NAME_WORD }),
-  spec(["box", "remove"], "Forgets a pairing, after its name is typed. Nothing changes on the box.", { args: NAME_WORD }),
-  spec(["box", "install"], "Sets up a fresh Mac over LAN SSH, in this terminal: ADMIN@HOST. Run it again to finish an interrupted one.", { args: { name: "ADMIN@HOST", min: 1, max: 1, check: (v) => HOST.test(v) }, options: [{ name: "--settings", value: "REPO", check: (v) => REPO.test(v) }], flags: ["json"] }),
-  spec(["self", "update"], "Updates this controller's taskbox from signed releases on its channel.", { options: [{ name: "--check" }, { name: "--to", value: "VERSION" }, { name: "--auto" }], flags: ["json"] }),
-  spec(["self", "rollback"], "Back to the release kept beside the one in use."),
-  spec(["self", "check"], "This controller's own checks, Tailscale first, and each pairing. --fix puts right what it can, after one yes.", { flags: ["json"], options: [{ name: "--fix" }] }),
-  spec(["self", "events"], "This controller's own event log: pairings, defaults, self updates.", { flags: ["since", "json"] }),
-  spec(["self", "trials"], "The trials before rc.1, one after another, each recording its result. Re-run, it goes on from the first not passed.", { flags: ["json"] }),
-  spec(["sign"], "Signs a draft release with the release key and publishes it, through your GitHub session, from its root-owned install. --install makes that install; --setup-key moves the release key to a security key; --fingerprint shows the pinned keys; --revoke a release's signer change.", { args: { name: "VERSION", min: 0, max: 1, check: (v) => /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(v) }, options: [{ name: "--fingerprint" }, { name: "--force" }, { name: "--install" }, { name: "--into", value: "DIR", check: (v) => v.startsWith("/") && v.length < 1000 }, { name: "--key", value: "FILE" }, { name: "--repo", value: "OWNER/NAME", check: (v) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(v) }, { name: "--revoke" }, { name: "--setup-key" }] }),
-  spec(["self", "setup"], "Sets up the shared account for coding tools, the projects folder, their sign-ins and notifications. Re-run, it resumes."),
-  spec(["agent", "shell"], "A terminal as the shared account for coding tools, in the projects folder. With -- COMMAND, that command."),
-  spec(["notify"], "One run of the notifier: what to post. launchd runs it with --post.", { internal: true, options: [{ name: "--post" }] }),
-  spec(["mcp"], "The stdio MCP server for Claude Code.", { internal: true }),
-  spec(["install"], "The first install, from install-controller.sh.", { internal: true, options: [{ name: "--from", value: "REPO" }, { name: "--bootstrap", value: "FOLDER" }] }),
+  spec(["box", "add"], controller.specBoxAdd, { args: { name: "NAME", min: 0, max: 1, check: NAME_WORD.check }, options: [{ name: "--agent", value: "ACCOUNT", check: (v) => agentProblem(v) === undefined }], flags: ["yes"] }),
+  spec(["box", "list"], controller.specBoxList, { flags: ["json"] }),
+  spec(["box", "show"], controller.specBoxShow, { args: NAME_WORD, flags: ["json"] }),
+  spec(["box", "use"], controller.specBoxUse, { args: NAME_WORD }),
+  spec(["box", "remove"], controller.specBoxRemove, { args: NAME_WORD }),
+  spec(["box", "install"], controller.specBoxInstall, { args: { name: "ADMIN@HOST", min: 1, max: 1, check: (v) => HOST.test(v) }, options: [{ name: "--settings", value: "REPO", check: (v) => REPO.test(v) }], flags: ["json"] }),
+  spec(["self", "update"], controller.specSelfUpdate, { options: [{ name: "--check" }, { name: "--to", value: "VERSION" }, { name: "--auto" }], flags: ["json"] }),
+  spec(["self", "rollback"], controller.specSelfRollback),
+  spec(["self", "check"], controller.specSelfCheck, { flags: ["json"], options: [{ name: "--fix" }] }),
+  spec(["self", "events"], controller.specSelfEvents, { flags: ["since", "json"] }),
+  spec(["self", "trials"], controller.specSelfTrials, { flags: ["json"] }),
+  spec(["sign"], controller.specSign, { args: { name: "VERSION", min: 0, max: 1, check: (v) => /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(-rc\.[1-9]\d{0,3})?$/.test(v) }, options: [{ name: "--fingerprint" }, { name: "--force" }, { name: "--install" }, { name: "--into", value: "DIR", check: (v) => v.startsWith("/") && v.length < 1000 }, { name: "--key", value: "FILE" }, { name: "--repo", value: "OWNER/NAME", check: (v) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(v) }, { name: "--revoke" }, { name: "--setup-key" }] }),
+  spec(["self", "setup"], controller.specSelfSetup),
+  spec(["agent", "shell"], controller.specAgentShell),
+  spec(["notify"], controller.specNotify, { internal: true, options: [{ name: "--post" }] }),
+  spec(["mcp"], controller.specMcp, { internal: true }),
+  spec(["install"], controller.specInstall, { internal: true, options: [{ name: "--from", value: "REPO" }, { name: "--bootstrap", value: "FOLDER" }] }),
 ];
 
 export function controllerHelpSet(): HelpSet {
@@ -68,9 +69,9 @@ export function controllerHelpSet(): HelpSet {
   return {
     where: "controller",
     groups: [
-      { title: "On this controller", specs: CONTROLLER.filter((s) => !s.internal) },
-      { title: "On a box, with --box NAME or your default box", specs: box.filter((s) => s.shell && !s.root) },
-      { title: "At the box only, as your admin user", specs: box.filter((s) => !s.shell || s.root) },
+      { title: controller.helpOnThisController, specs: CONTROLLER.filter((s) => !s.internal) },
+      { title: controller.helpOnABox, specs: box.filter((s) => s.shell && !s.root) },
+      { title: controller.helpAtTheBoxOnly, specs: box.filter((s) => !s.shell || s.root) },
     ],
     all: [...CONTROLLER, ...registry()],
   };
@@ -86,7 +87,7 @@ const sinceMs = (v: string | true | undefined, now: number): number | undefined 
 
 async function boxList(d: Deps): Promise<Screen & { result?: Record<string, unknown> }> {
   const c = configOrStop(d);
-  if (isStop(c)) return { lines: [header(null, d.version), c.stop, ...footer("Not paired.", "Nothing changed.", c.next)], code: 1 };
+  if (isStop(c)) return { lines: [header(null, d.version), c.stop, ...footer(controller.boxNotPairedDid, controller.nothingChanged, c.next)], code: 1 };
   const ts = await tailnetOrStop(d);
   const rows = await Promise.all(
     c.config.boxes.map(async (b) => {
@@ -94,18 +95,18 @@ async function boxList(d: Deps): Promise<Screen & { result?: Record<string, unkn
       return { name: b.name, node: b.node, installId: b.installId, agent: b.agent, default: c.config.default === b.node, release: isStop(h) ? null : h.hello.release, reachable: !isStop(h), why: isStop(h) ? h.stop : null };
     }),
   );
-  const lines = [header(rows.map((r) => r.name), d.version), ...(rows.length ? rows.map((r) => `${r.name}${r.default ? " (default)" : ""}  ${r.node}  install ${r.installId.slice(0, 8)}  as ${r.agent}  ${r.reachable ? `${r.release ?? "release not known"}, reachable` : `not reached: ${r.why}`}`) : ["No box is paired."])];
-  return { lines: [...lines, ...footer(`${rows.length} paired.`, "Listed the pairings.", rows.length ? "Nothing to do." : "Type taskbox box add.")], code: 0, result: { boxes: rows.map(({ why: _w, ...r }) => r) } };
+  const lines = [header(rows.map((r) => r.name), d.version), ...(rows.length ? rows.map((r) => controller.boxListRow(r.name, r.default ? controller.boxListDefaultMark : "", r.node, r.installId.slice(0, 8), r.agent, r.reachable ? controller.boxListReachable(r.release ?? controller.boxListReleaseUnknown) : controller.boxListNotReached(r.why ?? ""))) : [controller.boxListNone])];
+  return { lines: [...lines, ...footer(controller.boxListPaired(rows.length), controller.boxListDid, rows.length ? controller.nothingToDo : controller.boxListNextAdd)], code: 0, result: { boxes: rows.map(({ why: _w, ...r }) => r) } };
 }
 
 function boxShow(d: Deps, sel: string): Screen & { result?: Record<string, unknown> } {
   const c = configOrStop(d);
-  if (isStop(c)) return { lines: [header(null, d.version), c.stop, ...footer("Not paired.", "Nothing changed.", c.next)], code: 1 };
+  if (isStop(c)) return { lines: [header(null, d.version), c.stop, ...footer(controller.boxNotPairedDid, controller.nothingChanged, c.next)], code: 1 };
   const b = findBox(c.config, sel);
-  if (!b) return { lines: [header(null, d.version), `No paired box is named ${sel}.`, ...footer("Nothing read.", "Nothing changed.", "Type taskbox box list.")], code: 1 };
+  if (!b) return { lines: [header(null, d.version), controller.boxShowNoBox(sel), ...footer(controller.boxShowNothingRead, controller.nothingChanged, controller.boxShowNextList)], code: 1 };
   const last = readSaved(d.home)?.boxes.find((x) => x.node === b.node);
-  const lines = [header(b.name, d.version), `Tailscale ID: ${b.node}`, `Install ID: ${b.installId}`, `Agent account: ${b.agent}`, `Paired: ${new Date(b.pairedAt).toISOString().slice(0, 16).replace("T", " ")}`, `Default: ${c.config.default === b.node ? "yes" : "no"}`, `Last status: ${last ? `${last.reached ? (last.state ?? "state not known") : "not reached"} at ${new Date(last.at).toISOString().slice(11, 16)}` : "none read yet"}`];
-  return { lines: [...lines, ...footer(`${b.name} paired.`, "Read the pairing.", `Type taskbox status --box ${b.name}.`)], code: 0, result: { name: b.name, node: b.node, installId: b.installId, agent: b.agent, pairedAt: b.pairedAt, default: c.config.default === b.node, last: last ? { at: last.at, reached: last.reached, state: last.state } : null } };
+  const lines = [header(b.name, d.version), controller.boxShowTailscaleId(b.node), controller.boxShowInstallId(b.installId), controller.boxShowAgent(b.agent), controller.boxShowPaired(new Date(b.pairedAt).toISOString().slice(0, 16).replace("T", " ")), controller.boxShowDefault(c.config.default === b.node), last ? controller.boxShowLastStatus(last.reached ? (last.state ?? controller.boxShowStateUnknown) : controller.boxShowNotReached, new Date(last.at).toISOString().slice(11, 16)) : controller.boxShowLastNone];
+  return { lines: [...lines, ...footer(controller.boxShowPairedFooter(b.name), controller.boxShowDid, controller.boxShowNextStatus(b.name))], code: 0, result: { name: b.name, node: b.node, installId: b.installId, agent: b.agent, pairedAt: b.pairedAt, default: c.config.default === b.node, last: last ? { at: last.at, reached: last.reached, state: last.state } : null } };
 }
 
 async function boxAdd(d: UpdateDeps, args: string[], opts: Record<string, unknown>, yes: boolean, io: { out: (l: string) => void; draw: (l: string[]) => void }): Promise<number> {
@@ -115,23 +116,23 @@ async function boxAdd(d: UpdateDeps, args: string[], opts: Record<string, unknow
     return p.code;
   }
   // key: the approver key, made once with Touch ID. The box pins its fingerprint at its own screen; nothing is pinned from this controller's word.
-  io.out("key: the approver key, which signs your commands with Touch ID.");
+  io.out(controller.boxAddKeyIntro);
   const k = await makeKey({ run: d.run, home: d.home, uid: d.uid ?? -1, say: io.out, ask: d.ask, tty: d.tty });
   if ("why" in k) {
-    io.out(`${k.why} Commands that need Touch ID can't be signed until it is made; the rest goes on.`);
+    io.out(controller.boxAddKeyFailed(k.why));
   } else {
-    io.out(`Approver key: ${grouped(k.fingerprint)}`);
-    io.out(`trusting: ${p.box.name} takes signed commands once an admin pins this key at the box's own screen, after checking it shows every group above.`);
+    io.out(controller.boxAddApproverKey(grouped(k.fingerprint)));
+    io.out(controller.boxAddTrusting(p.box.name));
     await trustingPhase(d, p.box.name, k.key, io.out);
   }
   let exit = 0;
   let ran = 0;
   for (const step of AFTER) {
-    io.out(`${step.phase}: taskbox ${step.argv.join(" ")} --box ${p.box.name}`);
+    io.out(controller.boxAddStep(step.phase, step.argv.join(" "), p.box.name));
     ran++;
     if ((await forward(d, [...step.argv, "--box", p.box.name], io)) !== 0) exit = 1;
   }
-  for (const l of footer(`Paired with ${p.box.name}.`, p.fresh ? `Paired with ${p.box.name}.` : ran ? "Read the box again." : "Nothing changed.", exit ? "Fix the first FAIL line: its fix is on it." : "Nothing to do.")) io.out(l);
+  for (const l of footer(controller.boxAddPairedWith(p.box.name), p.fresh ? controller.boxAddPairedWith(p.box.name) : ran ? controller.boxAddReadAgain : controller.nothingChanged, exit ? controller.boxAddFixFirstFail : controller.nothingToDo)) io.out(l);
   return exit ? EXIT.failed : EXIT.ok;
 }
 
@@ -170,7 +171,7 @@ export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio
   };
   const code = await flow(jio);
   const last = lines.findLast((l) => l.trim() !== "" && !l.startsWith("Next: ")) ?? "";
-  io.out(asciiJson(envelope({ command, box: null, at: d.now(), exit: code, lines, result: { box: fromBox }, error: code ? { code: code === EXIT.usage ? "usage" : code === EXIT.denied ? "denied" : "failed", message: last.slice(0, 120) || "It stopped.", fix: lines.find((l) => l.startsWith("Next: "))?.slice(6) ?? null, who: null } : null })));
+  io.out(asciiJson(envelope({ command, box: null, at: d.now(), exit: code, lines, result: { box: fromBox }, error: code ? { code: code === EXIT.usage ? "usage" : code === EXIT.denied ? "denied" : "failed", message: last.slice(0, 120) || controller.envelopeItStopped, fix: lines.find((l) => l.startsWith("Next: "))?.slice(6) ?? null, who: null } : null })));
   return code;
 }
 
@@ -194,17 +195,17 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
   };
   const known = [...new Set([...CONTROLLER, ...registry()].map((s) => s.path[0]!))];
   if (!known.includes(argv[0]!)) {
-    const line = `No command ${argv[0]!.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}.`;
+    const line = controller.noCommand(argv[0]!.replace(/[^\x20-\x7e]/g, "").slice(0, 40));
     const near = closest(argv[0]!, [...new Set([...CONTROLLER, ...registry()].filter((s) => !s.internal).map((s) => s.path[0]!))]);
-    const hint = didYouMean(near && `taskbox ${near}`);
+    const hint = didYouMean(near && controller.didYouMeanCommand(near));
     if (jsonAsked) io.out(asciiJson(envelope({ command: "error", box: null, at: d.now(), exit: EXIT.usage, lines: [line, hint], error: { code: "usage", message: line, fix: null, who: null } })));
     else for (const l of [line, hint]) errOut(l);
     return EXIT.usage;
   }
   if (argv[0] === "agent" && argv[1] === "shell") {
     const cut = argv.indexOf("--");
-    if ((cut < 0 ? argv.length : cut) !== 2) return errOut("taskbox agent shell takes -- and a command, or nothing."), EXIT.usage;
-    if (!d.term) return errOut("taskbox agent shell needs a terminal."), EXIT.usage;
+    if ((cut < 0 ? argv.length : cut) !== 2) return errOut(controller.agentShellTakes), EXIT.usage;
+    if (!d.term) return errOut(controller.agentShellNeedsTerminal), EXIT.usage;
     return d.term(agentShellArgv(cut < 0 ? [] : argv.slice(cut + 1)));
   }
   if (isKeyFlow(argv)) return keyMain(d, argv, io);
@@ -222,7 +223,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
   }
   if (argv[0] === "workspace" && argv[1] === "screen" && !argv.includes("--help")) {
     const p = parse(registry(), argv);
-    if (!p.ok) return io.out(p.line), io.out(p.usage ?? "Type taskbox help."), EXIT.usage;
+    if (!p.ok) return io.out(p.line), io.out(p.usage ?? controller.typeHelp), EXIT.usage;
     const box = typeof p.flags.box === "string" ? p.flags.box : undefined;
     const run = (o: (l: string) => void) => screenAct(d, p.args[0]!, p.args.slice(1), p.opts.double === true, box, o);
     return argv.includes("--json") ? asOneEnvelope(d, "workspace.screen", io, (jio) => run(jio.out)) : run(io.out);
@@ -236,7 +237,7 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     return EXIT.usage;
   }
   if (p.flags.box !== undefined) {
-    errOut(`taskbox ${p.spec.path.join(" ")} runs on this controller, and takes no --box.`);
+    errOut(controller.takesNoBox(p.spec.path.join(" ")));
     return EXIT.usage;
   }
   const f = (g: GlobalFlag) => p.flags[g];
@@ -276,20 +277,20 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
       return print(await rollback(d));
     case "self check":
       const sd = d.term && d.user && d.exists ? { run: d.run, home: d.home, user: d.user, uid: d.uid ?? -1, userHome: d.userHome, term: d.term, exists: d.exists, say: io.out, ask: d.ask } : undefined;
-      if (p.opts.fix) return sd ? fix(sd, d.ask, d.tty) : (errOut("taskbox self check --fix needs a terminal."), EXIT.usage);
+      if (p.opts.fix) return sd ? fix(sd, d.ask, d.tty) : (errOut(controller.selfCheckFixNeedsTerminal), EXIT.usage);
       return answer(await check(d, sd));
     case "self events": {
       const since = sinceMs(f("since"), d.now());
-      if (since === undefined) return errOut("--since takes a time or a duration, such as 1d."), EXIT.usage;
+      if (since === undefined) return errOut(controller.sinceTakes), EXIT.usage;
       const list = readEvents(d.home, since);
       if (json) for (const e of list) io.out(JSON.stringify(e));
-      else for (const l of list.length ? list.map(eventLine) : ["No events on this controller yet."]) io.out(l);
+      else for (const l of list.length ? list.map(eventLine) : [controller.eventsNone]) io.out(l);
       return EXIT.ok;
     }
     case "sign":
       return signCommand(d, p.args[0], p.opts, io);
     case "self setup": {
-      if (!d.term || !d.user || !d.exists) return errOut("taskbox self setup needs a terminal."), EXIT.usage;
+      if (!d.term || !d.user || !d.exists) return errOut(controller.selfSetupNeedsTerminal), EXIT.usage;
       return setup({ run: d.run, home: d.home, user: d.user, uid: d.uid ?? -1, userHome: d.userHome, term: d.term, exists: d.exists, say: io.out, ask: d.ask }, d.ask, d.tty);
     }
     case "notify": {
@@ -303,11 +304,11 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     case "install": {
       const from = /^([^/]+)\/([^/]+)$/.exec(typeof p.opts.from === "string" ? p.opts.from : "");
       const boot = p.opts.bootstrap;
-      if (!from || !GITHUB_NAME.test(from[1]!) || !GITHUB_NAME.test(from[2]!) || typeof boot !== "string" || !boot.startsWith("/")) return print({ lines: [header(null, d.version), "Type sh install-controller.sh <org>/<repo>, from the folder you downloaded.", ...footer("Nothing changed.", "Nothing changed.", "Nothing to do.")], code: 1 });
+      if (!from || !GITHUB_NAME.test(from[1]!) || !GITHUB_NAME.test(from[2]!) || typeof boot !== "string" || !boot.startsWith("/")) return print({ lines: [header(null, d.version), controller.installTypeScript, ...footer(controller.nothingChanged, controller.nothingChanged, controller.nothingToDo)], code: 1 });
       return print(await update(d, { first: { from: { owner: from[1]!, repo: from[2]! }, bootstrap: boot } }));
     }
     default:
-      errOut(`taskbox ${key} runs only as Claude Code starts it.`);
+      errOut(controller.runsOnlyFromClaudeCode(key));
       return EXIT.usage;
   }
 }
@@ -353,7 +354,7 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
   if (opts.fingerprint === true) {
     // This controller's own pin only, never a release's signers file.
     const pin = readPin(d.home);
-    for (const l of typeof pin === "string" ? ["  No release key is pinned on this controller."] : fingerprints(pin.pinned)) io.out(l);
+    for (const l of typeof pin === "string" ? [controller.signNoKeyPinned] : fingerprints(pin.pinned)) io.out(l);
     return EXIT.ok;
   }
   const L = layout(e.root);
@@ -361,7 +362,7 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
   if (opts.install === true) return installSigner({ ...d, out: io.out }, installArgs);
   if (e.here !== L.app) {
     if (!existsSync(L.wrapper)) {
-      if (opts["setup-key"] !== true) return io.out(`taskbox sign runs only from its root-owned install, and ${e.root} has none. Type taskbox sign --install: it asks for your password once.`), EXIT.failed;
+      if (opts["setup-key"] !== true) return io.out(controller.signNoInstall(e.root)), EXIT.failed;
       const code = await installSigner({ ...d, out: io.out }, installArgs);
       if (code !== 0) return code;
     }
@@ -370,13 +371,13 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     const words = opts["setup-key"] === true && typeof opts.into !== "string" && e.pwd ? [...argv, "--into", e.pwd] : argv;
     return e.handOver([L.wrapper, ...words]);
   }
-  if (!version) return io.out("taskbox sign takes the release's version, such as 3.0.1."), EXIT.usage;
+  if (!version) return io.out(controller.signTakesVersion), EXIT.usage;
   const work = join(d.home.dir, "sign");
   mkdirSync(work, { recursive: true, mode: 0o700 });
   const checked = await installProblem(e.root, e.uid, d.signed, work);
-  if ("why" in checked) return io.out(`taskbox sign won't run from ${e.root}: ${checked.why}. Type taskbox sign --install again.`), EXIT.failed;
+  if ("why" in checked) return io.out(controller.signWontRun(e.root, checked.why)), EXIT.failed;
   const repo = checked.record.repo;
-  if (typeof opts.repo === "string" && opts.repo !== repo) return io.out(`This install of taskbox sign signs for ${repo} only.`), EXIT.usage;
+  if (typeof opts.repo === "string" && opts.repo !== repo) return io.out(controller.signRepoOnly(repo)), EXIT.usage;
   const keyDir = join(d.home.dir, "release-key");
   const fido = existsSync(L.keygen) ? (key: string) => fidoSigner({ keygen: L.keygen, helper: L.helper, lib: L.lib }, key) : undefined;
   const pin = readPin(d.home);
@@ -386,9 +387,9 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     return b ? { app: blobApplication(Buffer.from(b, "base64")), line: `taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2-nistp256@openssh.com ${b}` } : undefined;
   };
   if (opts["setup-key"] === true) {
-    if (!fido) return io.out("The security key needs OpenSSH with security key support, and this install has none: brew install openssh, then taskbox sign --install again."), EXIT.failed;
+    if (!fido) return io.out(controller.signSecurityKeyNeedsOpenssh), EXIT.failed;
     if (typeof pin === "string") return io.out(pin), EXIT.failed;
-    if (typeof opts.into !== "string") return io.out("taskbox sign --setup-key writes into taskbox's checkout: name it with --into DIR."), EXIT.usage;
+    if (typeof opts.into !== "string") return io.out(controller.signSetupKeyNeedsInto), EXIT.usage;
     const today = new Date(d.now()).toISOString().slice(0, 10);
     mkdirSync(keyDir, { recursive: true, mode: 0o700 });
     return setupKey({ run: d.run, keygen: fido(join(keyDir, FIDO_HANDLE)).argv, keyDir, oldSigner: enclaveSigner(join(keyDir, "id_ecdsa_sk_rk")), newSigner: fido(join(keyDir, FIDO_HANDLE)), pinned, into: opts.into, version: version.replace(/^v/, ""), force: opts.force === true, work, ask: d.ask, out: io.out, tty: d.tty, signed: d.signed, today });
@@ -398,13 +399,13 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     return !!k && k.app === RELEASE_APP && signerLines(pinned).some((l) => signerFingerprint(l) === signerFingerprint(k.line));
   })();
   const key = typeof opts.key === "string" ? opts.key : join(keyDir, ykPinned ? FIDO_HANDLE : "id_ecdsa_sk_rk");
-  if (!existsSync(key)) return io.out(`No release key at ${key}. Name its file with --key.`), EXIT.failed;
+  if (!existsSync(key)) return io.out(controller.signNoKeyAt(key)), EXIT.failed;
   const onKey = appOf(`${key}.pub`)?.app === RELEASE_APP;
-  if (onKey && !fido) return io.out("That key is on a security key, and this install has no OpenSSH for it: brew install openssh, then taskbox sign --install again."), EXIT.failed;
+  if (onKey && !fido) return io.out(controller.signKeyOnSecurityKey), EXIT.failed;
   const signer = onKey ? fido!(key) : enclaveSigner(key);
   const t = await d.run([L.gh, "auth", "token"], { limitMs: 30_000, maxBytes: 8_000, env: { HOME: d.userHome } });
   const token = t.stdout.trim();
-  if (t.code !== 0 || !/^[A-Za-z0-9_]{20,255}$/.test(token)) return io.out("gh has no GitHub session on this Mac: type gh auth login, then taskbox sign again."), EXIT.failed;
+  if (t.code !== 0 || !/^[A-Za-z0-9_]{20,255}$/.test(token)) return io.out(controller.signNoGhSession), EXIT.failed;
   const ghDir = mkdtempSync(join(work, "gh-"));
   try {
     const sd = { run: d.run, gh: L.gh, ghEnv: { GH_TOKEN: token, GH_CONFIG_DIR: ghDir, HOME: ghDir }, signer, repo, work, ask: d.ask, out: io.out, tty: d.tty };
@@ -445,15 +446,15 @@ export function realDeps(): UpdateDeps {
 }
 
 const FOLLOWS: Record<string, string> = {
-  drain: "taskbox resume",
-  stop: "taskbox start",
-  update: "taskbox op cancel ID",
-  rollback: "taskbox op cancel ID",
-  "connect github": "taskbox op cancel ID",
-  "key rotate": "taskbox op cancel ID",
-  "tool refresh": "taskbox op cancel ID",
-  "image pull": "taskbox op cancel ID",
-  "selftest run": "taskbox op cancel ID",
+  drain: controller.followsResume,
+  stop: controller.followsStart,
+  update: controller.followsOpCancel,
+  rollback: controller.followsOpCancel,
+  "connect github": controller.followsOpCancel,
+  "key rotate": controller.followsOpCancel,
+  "tool refresh": controller.followsOpCancel,
+  "image pull": controller.followsOpCancel,
+  "selftest run": controller.followsOpCancel,
   "box add": "",
 };
 
@@ -465,14 +466,14 @@ export function interrupted(argv: readonly string[]): { line: string; exit: numb
   const watches = argv.some((a) => ["-w", "--watch", "-f", "--follow"].includes(a));
   if (!(verb in FOLLOWS) && !watches) return undefined;
   const plain = argv.every((a) => /^[A-Za-z0-9][\w@.:/=-]{0,80}$|^-{1,2}[a-z-]{1,20}$/.test(a));
-  const again = plain ? `taskbox ${argv.join(" ")}` : "The same command";
+  const again = plain ? controller.stoppedAgainCommand(argv.join(" ")) : controller.stoppedAgainSame;
   const at = argv.indexOf("--box");
-  const box = plain && at >= 0 && argv[at + 1] ? ` --box ${argv[at + 1]}` : "";
+  const box = plain && at >= 0 && argv[at + 1] ? controller.stoppedBoxFlag(argv[at + 1]!) : "";
   const id = argv[0] === "op" && argv[1] === "show" && plain ? argv[2] : undefined;
-  const opposite = id ? `taskbox op cancel ${id}` : FOLLOWS[verb];
-  const undo = !opposite ? "" : opposite.endsWith(" ID") ? `; ${opposite}${box} cancels it, and taskbox op list${box} shows the ID` : `; ${opposite}${box} cancels it`;
-  const what = id || verb in FOLLOWS ? " What it started carries on at the box." : "";
-  return { line: `Stopped watching.${what} ${again} watches again${undo}.`, exit: EXIT.interrupted };
+  const opposite = id ? controller.stoppedOpCancel(id) : FOLLOWS[verb];
+  const undo = !opposite ? "" : opposite.endsWith(" ID") ? controller.stoppedUndoWithId(opposite, box) : controller.stoppedUndo(opposite, box);
+  const what = id || verb in FOLLOWS ? controller.stoppedCarriesOn : "";
+  return { line: controller.stoppedWatching(what, again, undo), exit: EXIT.interrupted };
 }
 
 async function* rawKeys(): AsyncGenerator<string> {
@@ -486,7 +487,7 @@ async function* rawKeys(): AsyncGenerator<string> {
 
 export async function controllerMain(argv: string[]): Promise<number> {
   if (process.getuid?.() === 0) {
-    console.log("taskbox on a controller runs as your own user, never as root. Type it again as your own user.");
+    console.log(controller.neverRoot);
     return EXIT.failed;
   }
   const d = realDeps();
@@ -502,7 +503,7 @@ export async function controllerMain(argv: string[]): Promise<number> {
   if (stop)
     process.on("SIGINT", () => {
       if (process.stdin.isTTY) process.stdin.setRawMode(false);
-      if (stop.line) console.error(`\n${stop.line}`);
+      if (stop.line) console.error(controller.stoppedLine(stop.line));
       process.exit(stop.exit);
     });
   const quiet = !argv.length || ["self", "install", "notify", "mcp"].includes(argv[0]!) || argv.includes("--json") || watching;

@@ -1,6 +1,5 @@
 // GitHub's failures, classed, and the runner chain's count (runners token, runner group, JIT config). The chain is counted
 // for the whole box, and after a setting's number in a row the box reads Failing, naming who acts.
-import { github } from "./copy/index.ts";
 import { hhmm } from "./clock.ts";
 
 export type GitHubKind = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server";
@@ -50,7 +49,7 @@ export function rateWaitMs(res: Response, now: number): number | null {
 export function classify(res: Response, now: number, what: string): GitHubError {
   const s = res.status;
   const offset = clockOffsetS(res, now);
-  const msg = github.githubAnswered(what, s);
+  const msg = `GitHub ${what} answered ${s}`;
   const limited = s === 429 || (s === 403 && (res.headers.has("retry-after") || res.headers.get("x-ratelimit-remaining") === "0"));
   if (limited) return new GitHubError("rate", s, msg, rateWaitMs(res, now) ?? 60_000, offset);
   if (s === 401) return new GitHubError(offset !== null && Math.abs(offset) > CLOCK_LIMIT_S ? "clock" : "key", s, msg, null, offset);
@@ -61,13 +60,13 @@ export function classify(res: Response, now: number, what: string): GitHubError 
 
 export function bodyFailed(e: unknown, what: string): GitHubError {
   const name = (e as Error)?.name;
-  if (name === "TimeoutError" || name === "AbortError") return new GitHubError("timeout", null, github.didntFinish(what));
-  return new GitHubError("server", null, github.notJson(what));
+  if (name === "TimeoutError" || name === "AbortError") return new GitHubError("timeout", null, `GitHub ${what} didn't finish within 30 s`);
+  return new GitHubError("server", null, `GitHub ${what} answered with something other than JSON`);
 }
 
 export function fetchFailed(e: unknown, what: string): GitHubError {
   const name = (e as Error)?.name;
-  return name === "TimeoutError" || name === "AbortError" ? new GitHubError("timeout", null, github.didntAnswer(what)) : new GitHubError("network", null, github.couldntBeReached(what));
+  return name === "TimeoutError" || name === "AbortError" ? new GitHubError("timeout", null, `GitHub ${what} didn't answer within 30 s`) : new GitHubError("network", null, `GitHub ${what} couldn't be reached`);
 }
 
 export interface GitHubRecord {
@@ -97,7 +96,7 @@ export class RunnerChain {
   constructor(readonly threshold: number) {}
 
   async run<T>(now: () => number, f: () => Promise<T>): Promise<T> {
-    if (this.waitUntil !== null && now() < this.waitUntil) throw new RunnerChainWait(github.askedToWaitUntilIso(new Date(this.waitUntil).toISOString()));
+    if (this.waitUntil !== null && now() < this.waitUntil) throw new RunnerChainWait(`GitHub asked the box to wait until ${new Date(this.waitUntil).toISOString()}`);
     try {
       const out = await f();
       this.failures = 0;
@@ -134,30 +133,30 @@ export function githubState(r: GitHubRecord | undefined, now: number): { word: "
   if (!r || typeof r !== "object") return undefined;
   if (now - r.at > RECORD_TTL_MS) return undefined;
   if (r.last === "rate" && r.waitUntil !== null && now < r.waitUntil && r.failures < r.threshold) {
-    return { word: "Waiting", detail: github.askedToWaitUntil(hhmm(r.waitUntil)), next: github.waitsCarriesOnAfterThat };
+    return { word: "Waiting", detail: `GitHub asked the box to wait until ${hhmm(r.waitUntil)}, so it starts no VM until then`, next: "Waits by itself: it carries on after that." };
   }
   if (!(r.failures >= r.threshold) || r.last === null) return undefined;
   const line = githubLine(r.last, r.status, r.offsetS);
-  return { word: "Failing", detail: github.failingTimesInARow(line.detail, r.failures, r.since !== null ? hhmm(r.since) : github.aWhileAgo), next: line.next };
+  return { word: "Failing", detail: `${line.detail}, ${r.failures} times in a row since ${r.since !== null ? hhmm(r.since) : "a while ago"}`, next: line.next };
 }
 
 export function githubLine(kind: GitHubKind, status: number | null, offsetS: number | null): { detail: string; next: string } {
   switch (kind) {
     case "key":
-      return { detail: github.refusesKey, next: github.refusesKeyNext };
+      return { detail: "GitHub refuses the App's key (401)", next: "At the box: make a new key for the App on GitHub, then type taskbox update." };
     case "clock": {
       const off = offsetS ?? 0;
       const m = Math.max(1, Math.round(Math.abs(off) / 60));
-      return { detail: github.clockOffMinutes(m, off > 0 ? github.fast : github.slow), next: github.clockOffNext };
+      return { detail: `the box's clock is ${m} min ${off > 0 ? "fast" : "slow"}, so GitHub refuses its key`, next: 'At the box: turn on "Set time and date automatically" in System Settings, General, Date & Time.' };
     }
     case "gone":
-      return { detail: github.installationGone, next: github.installationGoneNext };
+      return { detail: "GitHub says the App's installation or the runner group is gone (404)", next: "From away: on GitHub, check the App is installed and the runner group exists." };
     case "refused":
-      return { detail: github.refusesRunner(status ? ` (${status})` : ""), next: github.refusesRunnerNext };
+      return { detail: `GitHub refuses the box's runner${status ? ` (${status})` : ""}`, next: "From away: on GitHub, check the App's permissions and the runner group's repos." };
     case "rate":
-      return { detail: github.rateLimited, next: github.rateLimitedNext };
+      return { detail: "GitHub asked the box to wait (rate limit)", next: "Waits by itself: it carries on after the wait." };
     default:
-      return { detail: github.didntAnswerBox(kind, status ? ` ${status}` : ""), next: github.triesAgainEveryMinute };
+      return { detail: `GitHub didn't answer the box (${kind}${status ? ` ${status}` : ""})`, next: "Waits by itself: it tries again every minute." };
   }
 }
 

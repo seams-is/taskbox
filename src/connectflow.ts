@@ -1,7 +1,6 @@
 // connect github and disconnect github: one op makes both Apps true, the runner App first. Root
 // converts the code, checks the App, hands its key to the keeper as pending, proves the install, and
 // only then keeps it. The code comes from the listener at the box or from the controller.
-import { github } from "./copy/index.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -73,7 +72,7 @@ export interface FlowDeps {
 
 export class Ended extends Error {}
 const check = (d: Pick<FlowDeps, "live">) => {
-  if (d.live && !d.live()) throw new Ended(github.connectOpEnded);
+  if (d.live && !d.live()) throw new Ended("the connect op ended");
 };
 
 export type Pending = { appId: number; slug: string; replacing?: number; op?: string };
@@ -103,7 +102,7 @@ export function writePendingFile(d: Pick<FlowDeps, "pendingFile" | "rootUid" | "
 // A box.json taskbox set aside is written anew, and the line says so.
 export function writeBoxKeys(d: Pick<FlowDeps, "boxFile" | "rootUid" | "chown"> & { say?: (l: string) => void }, set: Record<string, unknown>): void {
   const b = readBoxFile(d.boxFile, owner(d));
-  if (b.problem) d.say?.(github.boxJsonSetAside(b.problem));
+  if (b.problem) d.say?.(`box.json was set aside (${b.problem}), so it is written anew with only what connect keeps.`);
   const next: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(b.settings ?? {})) if (!(k in set)) next[k] = v;
   for (const [k, v] of Object.entries(set)) if (v !== undefined) next[k] = v;
@@ -131,39 +130,39 @@ export const fixable = (p: Proof) => !p.ok && (p.grew || p.waiting === true || p
 // A clock far off gets a 401 for every key, a good one too.
 function refused(r: Response, now: number): Proof {
   const off = clockOffsetS(r, now);
-  if (off !== null && Math.abs(off) > CLOCK_LIMIT_S) return { ok: false, why: github.clockOffRefusesEveryKey(off), grew: false, clock: true };
-  return { ok: false, why: github.appKeyRefused, grew: false, key: true };
+  if (off !== null && Math.abs(off) > CLOCK_LIMIT_S) return { ok: false, why: `the box's clock is ${off} s off GitHub's, so GitHub refuses every key. Set the clock right (System Settings, General, Date & Time), then type taskbox connect github again`, grew: false, clock: true };
+  return { ok: false, why: "GitHub refuses the App's key (401): the App was deleted, or its key revoked", grew: false, key: true };
 }
 
 export async function proveApp(d: Pick<FlowDeps, "sys" | "log" | "cfg">, role: AppRole, app: AppClient, w: { want: string[]; may: string[] }): Promise<Proof> {
   const fail = (why: string, more: { grew?: boolean; fewer?: true; waiting?: true; where?: InstallFail["where"] } = {}): Proof => ({ ok: false, why, grew: false, ...more });
   const a = await app.call("GET", "/app").catch(() => undefined);
-  if (!a) return fail(github.githubUnreachable);
+  if (!a) return fail("GitHub couldn't be reached");
   if (a.status === 401) return refused(a, d.sys.now());
-  if (!a.ok) return fail(github.githubAnsweredForApp(a.status));
+  if (!a.ok) return fail(`GitHub answered ${a.status} for the App`);
   const b = ((await bodyOf(a)) ?? {}) as Record<string, unknown>;
-  if (b.id !== app.appId) return fail(github.keySignsAsAnotherApp, { grew: true });
+  if (b.id !== app.appId) return fail("the key signs as another App", { grew: true });
   const slug = typeof b.slug === "string" && SLUG.test(b.slug) ? b.slug : `app-${app.appId}`;
   const want: Record<string, string> = PERMISSIONS[role];
   const got = (isObj(b.permissions) ? b.permissions : {}) as Record<string, unknown>;
-  if (Object.keys(got).some((k) => want[k] !== got[k])) return fail(github.appHasOtherRightsThanOwn(Object.entries(want).map(([k, v]) => `${k} ${v}`).join(", ")), { grew: true, where: "permissions" });
+  if (Object.keys(got).some((k) => want[k] !== got[k])) return fail(`the App has other rights than its own. On its Permissions page, leave only ${Object.entries(want).map(([k, v]) => `${k} ${v}`).join(", ")}`, { grew: true, where: "permissions" });
   const lacks = Object.keys(want).filter((k) => got[k] !== want[k]);
-  if (lacks.length) return fail(github.appLacksRights(lacks.map((k) => `${k} ${want[k]}`).join(" and ")), { fewer: true, waiting: true, where: "permissions" });
-  if (Array.isArray(b.events) && b.events.length) return fail(github.appSubscribesToWebhookEvents, { grew: true });
+  if (lacks.length) return fail(`the App lacks ${lacks.map((k) => `${k} ${want[k]}`).join(" and ")}. On its Permissions page, add it, then approve it on its Configure page`, { fewer: true, waiting: true, where: "permissions" });
+  if (Array.isArray(b.events) && b.events.length) return fail("the App subscribes to webhook events. Turn its webhook off", { grew: true });
   const hook = await app.call("GET", "/app/hook/config").catch(() => undefined);
-  const hookWhy = hook ? hookProblem(hook.status, await bodyOf(hook), d.cfg.org) : github.githubUnreachable;
-  if (hookWhy) return fail(hookWhy, { grew: hookWhy === github.appHasWebhook });
+  const hookWhy = hook ? hookProblem(hook.status, await bodyOf(hook), d.cfg.org) : "GitHub couldn't be reached";
+  if (hookWhy) return fail(hookWhy, { grew: hookWhy === "the App has a webhook" });
   const list = await app.installations().catch(() => undefined);
-  if (!list?.ok) return fail(github.githubAnsweredForInstallations(list?.status ?? "nothing"));
+  if (!list?.ok) return fail(`GitHub answered ${list?.status ?? "nothing"} for the App's installations`);
   const inst = installationsOf(await bodyOf(list));
-  if (!inst) return fail(github.installationsListEmpty);
+  if (!inst) return fail("GitHub's list of the App's installations had none");
   const one = installationProblem(inst, { role, org: d.cfg.org });
   if (!("id" in one)) return { ok: false, ...one };
   const t = await app.token(one.id, { permissions: { metadata: "read" } }).catch(() => ({ status: 0 }));
-  if ("status" in t) return fail(github.githubAnsweredForToken(t.status || "nothing"));
+  if ("status" in t) return fail(`GitHub answered ${t.status || "nothing"} for a token`);
   try {
     const names = await tokenRepos(d.sys, t.token).catch(() => ({ status: 0 }));
-    if (!Array.isArray(names)) return fail(github.githubAnsweredForRepos(names.status || "nothing"));
+    if (!Array.isArray(names)) return fail(`GitHub answered ${names.status || "nothing"} for the App's repositories`);
     const r = reposProblem(names, w.want, w.may);
     if (r) return { ok: false, ...r };
   } finally {
@@ -192,7 +191,7 @@ export async function waitTrue(d: FlowDeps, role: AppRole, app: AppClient, w: Wa
     if (p.ok || p.key || p.clock) return p;
     if (p.why !== said) {
       said = p.why;
-      d.say(github.notYet(p.why));
+      d.say(`Not yet: ${p.why}.`);
     }
     if (d.sys.now() >= until) return p;
     await d.sys.sleep(POLL_MS);
@@ -214,7 +213,7 @@ export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefi
   const state = rand(d, 32).toString("hex");
   check(d);
   d.phase(phase, { make: role, name });
-  d.say(github.makeNeedsOrgOwner(d.cfg.org, ROLE_NAME[role], name));
+  d.say(`You need to be an owner of ${d.cfg.org}. Your browser opens GitHub to make ${ROLE_NAME[role]}, ${name}: click Create GitHub App.`);
   const appsUrl = `https://github.com/organizations/${d.cfg.org}/settings/apps`;
   const got = await d.code(role, name, state);
   check(d);
@@ -223,30 +222,30 @@ export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefi
   const res = await apiCall(d.sys, "POST", `/app-manifests/${encodeURIComponent(got.code)}/conversions`).catch(() => undefined);
   if (!res?.ok) {
     // A code taken first by someone else converts once, and the box's conversion then fails.
-    d.say(github.conversionFailed(res ? github.conversionAnswered(res.status) : github.conversionUnreachable, name, appsUrl));
-    d.event("connect.refused", github.conversionFailedEvent(name), { role, name });
+    d.say(`GitHub didn't give the box the App (${res ? `it answered ${res.status}` : "it couldn't be reached"}). If ${name} is listed at ${appsUrl}, delete it there: whoever converted its code first holds its key, and it was never installed. Then type taskbox connect github again.`);
+    d.event("connect.refused", `The box's conversion of ${name}'s code failed.`, { role, name });
     return undefined;
   }
   const raw = (await bodyOf(res)) as Record<string, unknown> | undefined;
   for (const k of ["pem", "client_secret", "webhook_secret", "client_id"]) if (typeof raw?.[k] === "string") d.log.secret(raw[k] as string);
   const conv = conversionProblem(raw, { role, org: d.cfg.org, since: d.since, ...(other !== undefined ? { other } : {}) });
   const refuse = (why: string, slug?: string) => {
-    d.say(github.madeSomethingWontUse(why, slug ? ` ${deleteLine(d.cfg.org, slug)}` : ""));
-    d.event("connect.refused", github.appRefusedEvent(why), { role, ...(slug ? { slug } : {}) });
+    d.say(`GitHub made something the box won't use: ${why}. Nothing was kept.${slug ? ` ${deleteLine(d.cfg.org, slug)}` : ""}`);
+    d.event("connect.refused", `An App was refused: ${why}.`, { role, ...(slug ? { slug } : {}) });
     return undefined;
   };
   if ("why" in conv) return refuse(conv.why, conv.made);
   const app = clientFor(d, conv.id, conv.pem);
   const hook = await app.call("GET", "/app/hook/config").catch(() => undefined);
-  const hookWhy = hook ? hookProblem(hook.status, await bodyOf(hook), d.cfg.org) : github.githubUnreachableForWebhook;
+  const hookWhy = hook ? hookProblem(hook.status, await bodyOf(hook), d.cfg.org) : "GitHub couldn't be reached for the App's webhook";
   if (hookWhy) return refuse(hookWhy, conv.slug);
-  let pubWhy: string | undefined = github.privateNotAsked;
+  let pubWhy: string | undefined = "GitHub couldn't be asked whether the App is private";
   for (let i = 0; i < 3 && pubWhy; i++) {
     if (i) await d.sys.sleep(2000);
     const pub = await apiCall(d.sys, "GET", `/apps/${conv.slug}`).catch(() => undefined);
     pubWhy = publicProblem(pub ? pub.status : 0);
   }
-  if (pubWhy) return refuse(github.deleteThenAgain(pubWhy), conv.slug);
+  if (pubWhy) return refuse(`${pubWhy}. Delete it, then type taskbox connect github again`, conv.slug);
   // The record first, then the key, so a stop from here on is found again by the next connect.
   const f = readPendingFile(d);
   f.apps[role] = { appId: conv.id, slug: conv.slug, ...(replacing !== undefined && replacing !== conv.id ? { replacing } : {}), ...(d.op ? { op: d.op } : {}) };
@@ -255,11 +254,11 @@ export async function makeApp(d: FlowDeps, role: AppRole, other: number | undefi
   if (why) {
     delete f.apps[role];
     writePendingFile(d, f);
-    d.say(github.madeButKeyNotHanded(conv.slug, why, deleteLine(d.cfg.org, conv.slug)));
+    d.say(`The App ${conv.slug} is made, but its key couldn't be handed to the GitHub key keeper: ${why}. ${deleteLine(d.cfg.org, conv.slug)}`);
     return undefined;
   }
-  d.event("connect.made", github.madeEvent(ROLE_NAME[role], conv.slug), { role, slug: conv.slug, app: conv.id });
-  d.say(github.madeApp(conv.slug));
+  d.event("connect.made", `Made ${ROLE_NAME[role]} ${conv.slug}.`, { role, slug: conv.slug, app: conv.id });
+  d.say(`Made the App ${conv.slug}.`);
   return { id: conv.id, slug: conv.slug, pem: conv.pem };
 }
 
@@ -273,7 +272,7 @@ async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Pr
   if (pend) {
     const pem = heldKey(d, role, pend.appId, true) ?? heldKey(d, role, pend.appId);
     if (pem) {
-      d.say(github.madeBeforeFinishing(pend.slug));
+      d.say(`The App ${pend.slug} was made before and isn't kept yet: taskbox finishes it.`);
       if (d.op && pend.op !== d.op) {
         const f = readPendingFile(d);
         f.apps[role] = { ...pend, op: d.op };
@@ -284,38 +283,38 @@ async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Pr
       const f = readPendingFile(d);
       delete f.apps[role];
       writePendingFile(d, f);
-      d.say(github.madeBeforeKeyGone(pend.slug, deleteLine(d.cfg.org, pend.slug)));
+      d.say(`The App ${pend.slug} was made before, but its key is gone, so it is dropped. ${deleteLine(d.cfg.org, pend.slug)}`);
     }
   }
   const kept = keptApp(d.cfg, role);
   let replacing: number | undefined;
   if (!target && kept) {
     const pem = heldKey(d, role, kept.appId);
-    if (!pem && !kept.inBox && d.v2Keys?.length) return void d.say(github.roleIsV2s(cap(ROLE_NAME[role]), kept.appId));
+    if (!pem && !kept.inBox && d.v2Keys?.length) return void d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) is v2's, and the upgrade to v3 adopts it with its key: as your admin user, type taskbox update. connect github makes no App beside it.`);
     if (pem) {
       const app = clientFor(d, kept.appId, pem);
       const p = await proveApp(d, role, app, repoWants(d, role, w));
       if (p.ok) {
-        d.say(github.rolePasses(cap(ROLE_NAME[role]), p.slug, repoLine(d, role, w)));
+        d.say(`${cap(ROLE_NAME[role])} ${p.slug} passes: on ${repoLine(d, role, w)}, with its own rights and no more.`);
         return { role, id: kept.appId, slug: p.slug, installation: p.installation, pending: false };
       }
-      if (p.clock) return void d.say(github.notConnected(p.why));
+      if (p.clock) return void d.say(`Not connected: ${p.why}.`);
       if (!p.key) {
-        if (!fixable(p)) return void d.say(github.roleCouldntBeChecked(cap(ROLE_NAME[role]), p.why));
+        if (!fixable(p)) return void d.say(`${cap(ROLE_NAME[role])} couldn't be checked: ${p.why}. Nothing changed; type taskbox connect github again.`);
         const slug = kept.slug ?? (await slugOf(app)) ?? `app-${kept.appId}`;
         const page = fixPage(d, slug, p);
         check(d);
         d.phase(installing, { open: page });
         d.open(page);
-        d.say(github.roleNeedsFixOpening(cap(ROLE_NAME[role]), slug, p.why));
+        d.say(`${cap(ROLE_NAME[role])} ${slug}: ${p.why}. Your browser opens the page that fixes it. Waiting up to 10 minutes.`);
         const done = await waitTrue(d, role, app, w, p);
-        if (!done.ok) return void d.say(github.notConnectedOnceFixed(done.why));
+        if (!done.ok) return void d.say(`Not connected: ${done.why}. Type taskbox connect github again once it is fixed.`);
         return { role, id: kept.appId, slug: done.slug, installation: done.installation, pending: false };
       }
-      d.say(github.roleReplacedBecause(cap(ROLE_NAME[role]), kept.slug ?? `App ${kept.appId}`, p.why));
+      d.say(`${cap(ROLE_NAME[role])} ${kept.slug ?? `App ${kept.appId}`}: ${p.why}. taskbox makes a new App in its place.`);
       replacing = kept.appId;
     } else if (kept.inBox) {
-      d.say(github.roleHasNoKeeperKey(cap(ROLE_NAME[role]), kept.appId));
+      d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) has no key with the GitHub key keeper. taskbox makes a new App in its place.`);
       replacing = kept.appId;
     }
   }
@@ -331,11 +330,11 @@ async function trueApp(d: FlowDeps, role: AppRole, w: Wants, other?: number): Pr
     const page = fixPage(d, target.slug, first);
     d.phase(installing, { open: page });
     d.open(page);
-    d.say(github.chooseReposAndInstall(repoLine(d, role, w)));
+    d.say(`On the next page, choose Only select repositories, pick ${repoLine(d, role, w)}, and click Install. Waiting up to 10 minutes.`);
   } else d.phase(installing);
   const done = await waitTrue(d, role, app, w, first);
-  if (!done.ok) return void d.say(github.notConnectedAppKept(done.why, target.slug));
-  d.event("connect.installed", github.installedEvent(cap(ROLE_NAME[role]), done.slug), { role, slug: done.slug, app: target.id });
+  if (!done.ok) return void d.say(`Not connected: ${done.why}. The App ${target.slug} is kept for the next try: type taskbox connect github to finish it, or taskbox op cancel to drop it.`);
+  d.event("connect.installed", `${cap(ROLE_NAME[role])} ${done.slug} is installed and proved.`, { role, slug: done.slug, app: target.id });
   return { role, id: target.id, slug: done.slug, installation: done.installation, pending: target.pending, ...(target.replacing !== undefined ? { replacing: target.replacing } : {}) };
 }
 
@@ -361,7 +360,7 @@ async function keep(d: FlowDeps, ready: Ready[], w: Wants): Promise<boolean> {
   await d.confirmKeeping?.();
   for (const r of ready) {
     const why = r.pending ? promoteKey(d.keys.dir, r.role, r.id) : undefined;
-    if (why) return (d.say(github.notConnectedBoxJsonSame(why)), false);
+    if (why) return (d.say(`Not connected: ${why}. Nothing in box.json changed; type taskbox connect github again.`), false);
   }
   const runner = ready.find((r) => r.role === "runner");
   const source = ready.find((r) => r.role === "source");
@@ -369,10 +368,10 @@ async function keep(d: FlowDeps, ready: Ready[], w: Wants): Promise<boolean> {
   writePendingFile(d, { v: 1, apps: {} });
   for (const r of ready) {
     if (r.replacing === undefined || r.replacing === r.id) continue;
-    d.say(github.replacedAppUnreachable(r.replacing, d.cfg.org));
+    d.say(`The App it replaces (App ${r.replacing}) can't be reached with its key: uninstall and delete it on GitHub, ${d.cfg.org}'s Settings, GitHub Apps.`);
     dropKey(d.keys.dir, r.role, r.replacing);
   }
-  for (const r of ready) d.event("connect.kept", github.keptEvent(cap(ROLE_NAME[r.role]), r.slug), { role: r.role, slug: r.slug, app: r.id });
+  for (const r of ready) d.event("connect.kept", `${cap(ROLE_NAME[r.role])} ${r.slug} is kept.`, { role: r.role, slug: r.slug, app: r.id });
   return true;
 }
 
@@ -387,7 +386,7 @@ export async function connectGithub(d: FlowDeps, o: ConnectOpts = {}): Promise<n
     return await connectOnce(d, o);
   } catch (e) {
     if (!(e instanceof Ended)) throw e;
-    d.say(github.connectEndedBeforeKeeping);
+    d.say("The connect ended before it kept anything (its deadline, or op cancel).");
     for (const l of await cancelConnect(d, d.op)) d.say(l);
     return 1;
   }
@@ -396,7 +395,7 @@ export async function connectGithub(d: FlowDeps, o: ConnectOpts = {}): Promise<n
 async function connectOnce(d: FlowDeps, o: ConnectOpts): Promise<number> {
   const w = wantsOf(d.cfg, o);
   const jobsOwner = w.jobs.split("/")[0]!;
-  if (jobsOwner.toLowerCase() !== d.cfg.org.toLowerCase()) return (d.say(github.jobsRepoInOtherOrg(w.jobs, jobsOwner, d.cfg.org)), 1);
+  if (jobsOwner.toLowerCase() !== d.cfg.org.toLowerCase()) return (d.say(`The jobs repo, ${w.jobs}, is in ${jobsOwner}, and this box's org is ${d.cfg.org}. The job source App installs only in its own org. Nothing changed.`), 1);
   const runner = await trueApp(d, "runner", w, keptApp(d.cfg, "source")?.appId);
   if (!runner) return 1;
   const source = await trueApp(d, "source", w, runner.id);
@@ -404,10 +403,10 @@ async function connectOnce(d: FlowDeps, o: ConnectOpts): Promise<number> {
   const ready = [runner, source];
   const kept = sourceOf(d.cfg);
   const changed = ready.some((r) => r.pending) || d.cfg.runnerApp?.appId !== runner.id || !d.cfg.boxKeys?.includes("sources") || !sameSource(kept, sourceSettings(source.id, source.slug, w));
-  if (!changed) return (d.say(github.bothAppsPass), 0);
+  if (!changed) return (d.say("Both Apps pass. Nothing changed."), 0);
   if (!(await keep(d, ready, w))) return 1;
-  d.say(github.connected(ready.map((r) => `${ROLE_NAME[r.role]} ${r.slug}`).join(" and ")));
-  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(github.jobsRepoNeedsSettings(o.jobs));
+  d.say(`Connected: ${ready.map((r) => `${ROLE_NAME[r.role]} ${r.slug}`).join(" and ")}. The loop takes them once no job runs. taskbox check shows them.`);
+  if (o.jobs && o.jobs !== servedRepos(d.cfg)[0]!.name) d.say(`The jobs repo ${o.jobs} also needs jobsFrom and its workflows in the settings (a settings PR).`);
   return 0;
 }
 
@@ -415,8 +414,8 @@ type NoCode = Omit<FlowDeps, "code" | "phase" | "since" | "box" | "open">;
 
 export async function disconnectGithub(d: NoCode, yes: (app: string) => Promise<boolean> = async () => true): Promise<number> {
   const kept = keptApp(d.cfg, "source");
-  if (!kept) return (d.say(github.noJobSourceApp), 0);
-  if (!(await yes(kept.slug ?? `App ${kept.appId}`))) return (d.say(github.notDisconnected), 1);
+  if (!kept) return (d.say("This box has no job source App. Nothing changed."), 0);
+  if (!(await yes(kept.slug ?? `App ${kept.appId}`))) return (d.say("Not disconnected. Nothing changed."), 1);
   const pem = heldKey(d, "source", kept.appId);
   const app = pem ? clientFor(d, kept.appId, pem) : undefined;
   const slug = kept.slug ?? (app ? await slugOf(app) : undefined);
@@ -424,9 +423,9 @@ export async function disconnectGithub(d: NoCode, yes: (app: string) => Promise<
   const gone = app ? await uninstallAll(app) : false;
   writeBoxKeys(d, { sources: [{ type: "none" }] });
   dropKey(d.keys.dir, "source", kept.appId);
-  d.event("connect.disconnected", github.disconnectedEvent(named), { role: "source", app: kept.appId });
-  const uninstalled = gone ? github.disconnectedUninstalled(named) : github.disconnectedUninstallYourself(named, d.cfg.org);
-  d.say(github.disconnected(uninstalled, slug ? deleteLine(d.cfg.org, slug) : github.githubKeepsAppUntilDeleted(d.cfg.org)));
+  d.event("connect.disconnected", `The job source App ${named} is disconnected.`, { role: "source", app: kept.appId });
+  const uninstalled = gone ? ` The App ${named} is uninstalled.` : ` Uninstall the App ${named} on GitHub: ${d.cfg.org}'s Settings, GitHub Apps, ${named}, Configure.`;
+  d.say(`Disconnected. The box follows the jobs its VMs take.${uninstalled} ${slug ? deleteLine(d.cfg.org, slug) : `GitHub keeps the App until you delete it: ${d.cfg.org}'s Settings, GitHub Apps.`}`);
   return 0;
 }
 
@@ -441,7 +440,7 @@ export async function cancelConnect(d: Pick<FlowDeps, "sys" | "log" | "cfg" | "k
     const pem = heldKey(d, role, p.appId, true) ?? heldKey(d, role, p.appId);
     const gone = pem ? await uninstallAll(clientFor(d, p.appId, pem)) : true;
     dropKey(d.keys.dir, role, p.appId);
-    lines.push(gone ? github.droppedApp(p.slug, deleteLine(d.cfg.org, p.slug)) : github.droppedAppKey(p.slug, deleteLine(d.cfg.org, p.slug)));
+    lines.push(gone ? `Dropped the App ${p.slug} from this box. ${deleteLine(d.cfg.org, p.slug)}` : `Dropped the App ${p.slug}'s key from this box, but it couldn't be uninstalled: uninstall it on GitHub. ${deleteLine(d.cfg.org, p.slug)}`);
   }
   writePendingFile(d, f);
   return lines;
@@ -464,16 +463,16 @@ const OP_ID = /^op_[0-9A-HJKMNP-TV-Z]{26}$/;
 const CODE_RE = /^[A-Za-z0-9_-]{1,100}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 export function codeRequestProblem(body: Record<string, unknown>): string | undefined {
-  if (!Object.keys(body).every((k) => k === "code" || k === "op" || k === "state")) return github.codeCarriesAlone;
-  if (typeof body.op !== "string" || !OP_ID.test(body.op)) return github.codeNamesOp;
-  if (typeof body.state !== "string" || !HEX64.test(body.state)) return github.codeCarriesState;
-  return typeof body.code === "string" && CODE_RE.test(body.code) ? undefined : github.codeIsOneCode;
+  if (!Object.keys(body).every((k) => k === "code" || k === "op" || k === "state")) return "a connect code carries its op, its state and its code alone";
+  if (typeof body.op !== "string" || !OP_ID.test(body.op)) return "a connect code names its op";
+  if (typeof body.state !== "string" || !HEX64.test(body.state)) return "a connect code carries its op's state";
+  return typeof body.code === "string" && CODE_RE.test(body.code) ? undefined : "a connect code is one code";
 }
 
 export type StateHashes = { runner: string; source: string };
 export const stateHash = (state: string) => createHash("sha256").update(state).digest("hex");
 export function stateHashesProblem(v: unknown): string | undefined {
-  return isObj(v) && Object.keys(v).length === 2 && typeof v.runner === "string" && HEX64.test(v.runner) && typeof v.source === "string" && HEX64.test(v.source) && v.runner !== v.source ? undefined : github.connectCarriesOneHashPerApp;
+  return isObj(v) && Object.keys(v).length === 2 && typeof v.runner === "string" && HEX64.test(v.runner) && typeof v.source === "string" && HEX64.test(v.source) && v.runner !== v.source ? undefined : "a controller's connect carries one state hash per App";
 }
 
 export type CodeInbox = { v: 1; op: string; role: AppRole; code: string };
@@ -486,13 +485,13 @@ const sameState = (a: string, b: string) => {
 
 export function takeConnectCode(running: readonly Pick<Op, "id" | "type" | "state" | "phase" | "params">[], inbox: CodeInbox | undefined, req: { op: string; state: string; code: string }): { inbox: CodeInbox } | { why: string } {
   const op = running.find((o) => o.type === CONNECT_OP.type && o.state === "running" && o.id === req.op);
-  if (!op) return { why: github.noConnectByThatOp };
-  if (op.params.from !== "controller") return { why: github.connectTakesCodeAtBox };
+  if (!op) return { why: "no connect by that op is open on this box" };
+  if (op.params.from !== "controller") return { why: "that connect takes its code at the box" };
   const role: AppRole | undefined = op.phase === "making-runner" ? "runner" : op.phase === "making-source" ? "source" : undefined;
-  if (!role) return { why: github.connectNotMakingApp };
+  if (!role) return { why: "the open connect isn't making an App now" };
   const hashes = op.params.stateHashes as Record<string, unknown> | undefined;
-  if (stateHashesProblem(hashes) || !sameState(stateHash(req.state), hashes![role] as string)) return { why: github.codeNotThisConnectsState };
-  if (inbox && inbox.op === op.id && inbox.role === role) return { why: github.connectTookCodeAlready };
+  if (stateHashesProblem(hashes) || !sameState(stateHash(req.state), hashes![role] as string)) return { why: "that code doesn't carry this connect's state" };
+  if (inbox && inbox.op === op.id && inbox.role === role) return { why: "this connect took a code for that App already" };
   return { inbox: { v: 1, op: op.id, role, code: req.code } };
 }
 
@@ -506,7 +505,7 @@ export function codeWaiter(d: Pick<FlowDeps, "sys" | "rootUid" | "live">, path: 
     for (;;) {
       const c = readCodeInbox(path, d.rootUid ?? 0);
       if (c && c.op === op && c.role === role) return { code: c.code };
-      if (d.sys.now() >= untilMs || (d.live && !d.live())) return { stop: github.noAppMadeInTime };
+      if (d.sys.now() >= untilMs || (d.live && !d.live())) return { stop: "No App was made in time. Nothing changed. Type taskbox connect github to start again." };
       await d.sys.sleep(1000);
     }
   };
@@ -524,12 +523,12 @@ export async function adoptV2(d: NoCode, o: AdoptFrom): Promise<string[]> {
       return held ? ((await slugOf(clientFor(d, id, held))) ?? `app-${id}`) : undefined;
     }
     const pem = readAdoptedKey(path, o.serviceUid);
-    if (!pem) return void lines.push(github.adoptKeyNotServiceAccounts(cap(ROLE_NAME[role]), path));
+    if (!pem) return void lines.push(`${cap(ROLE_NAME[role])}'s key at ${path} isn't a key file of the service account's own, so it wasn't adopted.`);
     const p = await proveApp(d, role, clientFor(d, id, pem), repoWants(d, role, w));
-    if (!p.ok) return void lines.push(github.adoptRefused(cap(ROLE_NAME[role]), id, p.why));
+    if (!p.ok) return void lines.push(`${cap(ROLE_NAME[role])} (App ${id}) wasn't adopted: ${p.why}.`);
     const why = placePending(d.keys, role, id, pem) ?? promoteKey(d.keys.dir, role, id);
-    if (why) return void lines.push(github.adoptRefused(cap(ROLE_NAME[role]), id, why));
-    lines.push(github.adopted(ROLE_NAME[role], p.slug));
+    if (why) return void lines.push(`${cap(ROLE_NAME[role])} (App ${id}) wasn't adopted: ${why}.`);
+    lines.push(`Adopted ${ROLE_NAME[role]} ${p.slug}.`);
     return p.slug;
   };
   const rslug = await take("runner", d.cfg.appId, o.runnerKey);
@@ -541,12 +540,12 @@ export async function adoptV2(d: NoCode, o: AdoptFrom): Promise<string[]> {
   if (rslug && (s.type !== "github-actions" || sslug)) {
     mkdirSync(o.attic, { recursive: true, mode: 0o700 });
     const st = lstatSync(o.attic);
-    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== owner(d) || (st.mode & 0o077) !== 0) return [...lines, github.atticNotRoots(o.attic)];
+    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== owner(d) || (st.mode & 0o077) !== 0) return [...lines, `${o.attic} isn't root's alone, so the old key files stay where they are.`];
     for (const f of o.retire) {
       try {
         if (!lstatSync(f).isFile()) continue;
         renameSync(f, join(o.attic, basename(f)));
-        lines.push(github.oldKeyFileMoved(f));
+        lines.push(`Moved the old key file ${f} out of the service account's reach.`);
       } catch {}
     }
   }
@@ -596,7 +595,7 @@ export function connectStatus(d: Pick<FlowDeps, "cfg" | "keys" | "pendingFile" |
 export function openConnectOp(o: { ops: OpFolder; now: number; boot: string; actor: string; limitMs?: number; params: Record<string, Json> }): { op: Op; send: (r: Report) => void } | { why: string } {
   const limitMs = Math.min(o.limitMs ?? CONNECT_MS, CONNECT_MS);
   const b = begin(listOps(o.ops).ops, opType(CONNECT_OP.type), { subject: "box", params: o.params, actor: o.actor, deadline: o.now + limitMs }, o.now);
-  if (b.kind !== "start") return { why: b.kind === "busy" ? b.why : github.connectRunningAlready(b.op.id) };
+  if (b.kind !== "start") return { why: b.kind === "busy" ? b.why : `A connect (${b.op.id}) is running already. taskbox op show ${b.op.id} -w follows it.` };
   const op = { ...b.op, child: { label: jobLabel(b.op.id), boot: o.boot, spawnedAt: o.now, applied: 0, events: ["connect."], limitMs } };
   writeOp(o.ops, op);
   const r = reporter({ op: op.id, reports: reportsPath(o.ops, op.id), progress: progressPath(o.ops, op.id), lease: leasePath(o.ops, op.id), exit: (c) => process.exit(c) });
@@ -619,7 +618,7 @@ export const CONNECT_CODE_HANDLER: UnsignedHandler = {
   check: codeRequestProblem,
   async apply(c, r) {
     const why = applyCodeRequest({ inbox: join(c.state.dir, "connect-code.json"), ops: { dir: c.state.ops, owner: c.rootUid }, rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) }, r.body);
-    return why ? { ok: false, said: why, code: "denied" } : { ok: true, said: github.boxTookCode };
+    return why ? { ok: false, said: why, code: "denied" } : { ok: true, said: "The box took the code." };
   },
 };
 
@@ -642,7 +641,7 @@ export function openControllerConnect(o: { ops: OpFolder; now: number; actor: st
   if (why) return { why };
   const h = o.stateHashes as StateHashes;
   const b = begin(listOps(o.ops).ops, opType(CONNECT_OP.type), { subject: "box", params: { ...o.params, from: "controller", stateHashes: { runner: h.runner, source: h.source } }, actor: o.actor, deadline: o.now + CONNECT_MS }, o.now);
-  if (b.kind !== "start") return { why: b.kind === "busy" ? b.why : github.connectRunningAlready(b.op.id) };
+  if (b.kind !== "start") return { why: b.kind === "busy" ? b.why : `A connect (${b.op.id}) is running already. taskbox op show ${b.op.id} -w follows it.` };
   writeOp(o.ops, b.op);
   return { op: b.op };
 }
@@ -651,9 +650,9 @@ export async function confirmPhase(d: { sys: Pick<Sys, "sleep" | "now">; read():
   const until = d.sys.now() + 60_000;
   for (;;) {
     const op = d.read();
-    if (!op || op.state !== "running") throw new Ended(github.connectOpEnded);
+    if (!op || op.state !== "running") throw new Ended("the connect op ended");
     if (op.phase === phase) return;
-    if (d.sys.now() >= until) throw new Ended(github.guardDidntRecordKeeping);
+    if (d.sys.now() >= until) throw new Ended("the guard didn't record the keeping phase");
     await d.sys.sleep(1000);
   }
 }

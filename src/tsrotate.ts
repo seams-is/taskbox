@@ -6,6 +6,7 @@ import { chmodSync, copyFileSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isObj, readOwnedJson, writeOwnedText, type WriteRules } from "./core/rootfile.ts";
 import type { Sys } from "./sys.ts";
+import { github } from "./copy/index.ts";
 
 // Tailscale's ways for the box to take or offer routes, which taskbox keeps off.
 export const TAILSCALE_OFF = ["--accept-routes=false", "--exit-node=", "--advertise-routes=", "--advertise-exit-node=false", "--advertise-connector=false"];
@@ -94,17 +95,17 @@ export async function pinTailnet(d: Pick<TsDeps, "sys" | "tailscale" | "socket" 
   return st.tailnet;
 }
 
-const AT_BOX = "An admin at the box is needed: there, as your admin user, type taskbox update, which signs the box in to Tailscale again.";
+const AT_BOX = github.tsAtBox;
 
 export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => Promise<void> | void): Promise<number> {
   const ended = () => d.live !== undefined && !d.live();
   d.phase("drafting");
   const st = await tsStatus(d);
-  if (!st) return (d.say("Not rotated: Tailscale's status can't be read on the box. taskbox check's Tailscale row says why."), 1);
-  if (st.state !== "Running" || !st.tailnet || !st.node) return (d.say(`Not rotated: Tailscale isn't running on the box (${st.state}), so there is no key to rotate. ${AT_BOX}`), 1);
+  if (!st) return (d.say(github.tsStatusUnreadable), 1);
+  if (st.state !== "Running" || !st.tailnet || !st.node) return (d.say(github.tsNotRunning(st.state, AT_BOX)), 1);
   const pin = readTailnetPin(d.pinFile, d.rootUid);
-  if (pin === undefined) return (d.say("Not rotated: the box's tailnet isn't pinned, so a sign-in to another tailnet couldn't be told apart. At the box, as your admin user, taskbox update pins it."), 1);
-  if (pin !== st.tailnet) return (d.say(`Not rotated: the box is on the tailnet ${st.tailnet}, and it was pinned to ${pin}. Nothing changed. At the box: check the Tailscale row in taskbox check.`), 1);
+  if (pin === undefined) return (d.say(github.tsNotPinned), 1);
+  if (pin !== st.tailnet) return (d.say(github.tsWrongTailnet(st.tailnet, pin)), 1);
   let drained = false;
   let locked = false;
   let reauthed = false;
@@ -112,27 +113,27 @@ export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => 
   try {
     // The job VMs first, so none runs while the link exists.
     const dw = await d.drain();
-    if (dw) return (d.say(`Not rotated: the box couldn't drain (${dw}). Nothing changed.`), 1);
+    if (dw) return (d.say(github.tsCouldntDrain(dw)), 1);
     drained = true;
-    d.phase("drafting", "stopping the job VMs");
+    d.phase("drafting", github.tsStoppingVms);
     for (const stop = d.sys.now() + DRAIN_MS; !(await d.vmsGone()); ) {
-      if (ended()) return (d.say("The rotation ended before the job VMs stopped. Nothing changed."), 1);
-      if (d.sys.now() >= stop) return (d.say("Not rotated: the job VMs didn't stop within 10 minutes. Nothing changed."), 1);
+      if (ended()) return (d.say(github.tsEndedBeforeVms), 1);
+      if (d.sys.now() >= stop) return (d.say(github.tsVmsDidntStop), 1);
       await d.sys.sleep(POLL_MS);
     }
     const lw = await d.lock();
-    if (lw) return (d.say(`Not rotated: tailscaled's socket couldn't be locked (${lw}). Nothing changed.`), 1);
+    if (lw) return (d.say(github.tsSocketNotLocked(lw)), 1);
     locked = true;
     const rw = await d.restart();
-    if (rw) return (d.say(`Not rotated: tailscaled couldn't be restarted (${rw}). ${AT_BOX}`), 1);
-    if (!(await back(d, pin, 60_000))) return (d.say(`Not rotated: Tailscale didn't come back after its restart. ${AT_BOX}`), 1);
+    if (rw) return (d.say(github.tsNotRestarted(rw, AT_BOX)), 1);
+    if (!(await back(d, pin, 60_000))) return (d.say(github.tsDidntComeBack(AT_BOX)), 1);
     try {
       copyFileSync(d.stateFile, join(d.stateFile, "..", BACKUP_FILE));
       chmodSync(join(d.stateFile, "..", BACKUP_FILE), 0o600);
     } catch (e) {
-      return (d.say(`Not rotated: tailscaled's state couldn't be copied aside (${String((e as Error)?.message ?? e).slice(0, 80)}). Nothing changed.`), 1);
+      return (d.say(github.tsStateNotCopied(String((e as Error)?.message ?? e).slice(0, 80))), 1);
     }
-    if (ended()) return (d.say("The rotation ended. Nothing changed."), 1);
+    if (ended()) return (d.say(github.tsEndedNothingChanged), 1);
     reauthed = true;
     // Its output names the link: it is read from status instead, and never kept.
     await d.sys.run(d.tailscale, [`--socket=${d.socket}`, ...upArgs(d.tag, d.hostname)], { timeoutMs: 20_000 }).catch(() => undefined);
@@ -141,21 +142,21 @@ export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => 
       url = (await tsStatus(d))?.url;
       if (!url) await d.sys.sleep(1000);
     }
-    if (!url) return (d.say("Not rotated: Tailscale gave no sign-in link."), 1);
+    if (!url) return (d.say(github.tsNoLink), 1);
     await give(url);
     d.phase("authorising");
     let now: Status | undefined;
     for (const stop = d.sys.now() + WAIT_MS; ; ) {
-      if (ended()) return (d.say("The rotation ended before the sign-in was approved."), 1);
+      if (ended()) return (d.say(github.tsEndedBeforeApproved), 1);
       now = await tsStatus(d);
       if (now?.state === "Running" && now.tailnet && now.tailnet !== pin) return await elsewhere(d);
       if (now?.state === "Running" && !now.url) break;
-      if (d.sys.now() >= stop) return (d.say("The sign-in wasn't approved within 10 minutes, and the link lapses."), 1);
+      if (d.sys.now() >= stop) return (d.say(github.tsNotApproved), 1);
       await d.sys.sleep(POLL_MS);
     }
     d.phase("reconnecting");
     for (const stop = d.sys.now() + WAIT_MS; !now?.online; ) {
-      if (d.sys.now() >= stop) return (d.say("The box signed in, and wasn't online after 10 minutes."), 1);
+      if (d.sys.now() >= stop) return (d.say(github.tsNotOnline), 1);
       await d.sys.sleep(POLL_MS);
       now = await tsStatus(d);
       if (now?.tailnet && now.tailnet !== pin) return await elsewhere(d);
@@ -163,10 +164,10 @@ export async function rotateTailscale(d: TsDeps & TsBox, give: (url: string) => 
     d.phase("checking");
     if (!now?.tailnet || now.tailnet !== pin) return await elsewhere(d);
     const on = await d.sys.run(d.tailscale, [`--socket=${d.socket}`, ...SSH_ON], { timeoutMs: 20_000 }).catch(() => undefined);
-    if (on?.code !== 0) return (d.say("The box signed in on its tailnet, and Tailscale SSH couldn't be turned on again."), 1);
+    if (on?.code !== 0) return (d.say(github.tsSshNotOn), 1);
     const changed = now.node !== undefined && now.node !== st.node;
-    d.event("key.rotated", `The box signed in to Tailscale again, on its own tailnet${changed ? ", with a new node key" : ""}.`, { key: "tailscale", newNodeKey: changed });
-    d.say(changed ? "Rotated: the box is back on its tailnet with a new node key." : "The box is back on its tailnet. Tailscale kept its node key: the admin console's Machines page can expire the old one.");
+    d.event("key.rotated", github.tsRotatedEvent(changed ? github.tsRotatedEventNewKey : ""), { key: "tailscale", newNodeKey: changed });
+    d.say(changed ? github.tsRotated : github.tsRotatedSameKey);
     done = 0;
     return 0;
   } finally {
@@ -189,8 +190,8 @@ async function back(d: TsDeps, pin: string, ms: number): Promise<boolean> {
 // Logged out at once, before anything on that tailnet reaches the box.
 async function elsewhere(d: TsDeps): Promise<number> {
   await d.sys.run(d.tailscale, [`--socket=${d.socket}`, "logout"], { timeoutMs: 20_000 }).catch(() => undefined);
-  d.event("key.refused", "The box joined another tailnet after its re-auth, so it logged out of Tailscale.", { key: "tailscale" });
-  d.say("The box joined another tailnet; it has logged out of it.");
+  d.event("key.refused", github.tsRefusedEvent, { key: "tailscale" });
+  d.say(github.tsRefused);
   return 1;
 }
 
@@ -200,7 +201,7 @@ async function rollBack(d: TsDeps & TsBox, pin: string): Promise<void> {
   try {
     have = lstatSync(copy).isFile();
   } catch {}
-  const stopped = have ? await d.stop() : "there was no copy of its state";
+  const stopped = have ? await d.stop() : github.tsNoCopyOfState;
   if (!stopped) {
     try {
       copyFileSync(copy, d.stateFile);
@@ -209,12 +210,12 @@ async function rollBack(d: TsDeps & TsBox, pin: string): Promise<void> {
   }
   const started = await d.start();
   if (!stopped && !started && (await back(d, pin, 2 * 60_000))) {
-    d.event("key.kept", "The rotation didn't finish, so the box signed in again with its old key, on its own tailnet.", { key: "tailscale" });
-    d.say("The box is back on its tailnet with its old key. Type taskbox key rotate tailscale again when you're ready.");
+    d.event("key.kept", github.tsKeptEvent, { key: "tailscale" });
+    d.say(github.tsKept);
     return;
   }
-  d.event("key.failed", "The rotation didn't finish, and the box's old sign-in couldn't be put back: it is off the tailnet.", { key: "tailscale" });
-  d.say(`The box's old sign-in couldn't be put back, so it is off the tailnet and can't be reached from away. ${AT_BOX}`);
+  d.event("key.failed", github.tsFailedEvent, { key: "tailscale" });
+  d.say(github.tsFailed(AT_BOX));
 }
 
 // The controller signs a per-request X25519 public key into the request. X25519, HKDF-SHA256 over

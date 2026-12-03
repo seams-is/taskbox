@@ -3,6 +3,7 @@
 import { closeSync, constants, fchmodSync, fchownSync, fstatSync, ftruncateSync, lstatSync, openSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { LAUNCHCTL_MS, type Paths, TAILSCALED_LABEL } from "./config.ts";
 import type { Sys } from "./sys.ts";
+import { github } from "./copy/index.ts";
 
 const LINK_CODE = /https:\/\/login\.tailscale\.com\/a\/([A-Za-z0-9]{6,40})/g;
 export function blankLinks(fd: number, text: string, at: number): number {
@@ -127,7 +128,7 @@ export class TailscaledLogKeeper {
       const end = st.size;
       let from = this.offset;
       if (end - from > READ_MAX) {
-        said.push(`skipped ${Math.round((end - from - READ_MAX) / 1_000_000)} MB of tailscaled's log that grew faster than a pass reads`);
+        said.push(github.tslogSkippedLog(Math.round((end - from - READ_MAX) / 1_000_000)));
         from = end - READ_MAX;
       }
       this.blankFrom(fd, from, end);
@@ -139,7 +140,7 @@ export class TailscaledLogKeeper {
         ftruncateSync(fd, 0);
         this.offset = 0;
         place(`${this.p.tailscaledLog}.0`, blanked(keep + late).slice(-this.max), 0o640, ADMIN_GID);
-        said.push(`moved tailscaled's log to ${`${this.p.tailscaledLog}.0`.split("/").pop()}`);
+        said.push(github.tslogMovedLog(`${this.p.tailscaledLog}.0`.split("/").pop()!));
         return said.join("; ");
       }
       this.offset = end;
@@ -174,6 +175,6 @@ export class TailscaledLogKeeper {
     this.ino = undefined;
     let restarted = false;
     if ((await this.sys.run("/bin/launchctl", ["print", `system/${TAILSCALED_LABEL}`], { timeoutMs: LAUNCHCTL_MS })).code === 0) restarted = (await this.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${TAILSCALED_LABEL}`], { timeoutMs: LAUNCHCTL_MS })).code === 0;
-    said.push(`tailscaled's log could be read by every user, so it was moved to ${aside.split("/").pop()} for root only, and a new one made${restarted ? "; tailscaled restarted to open it" : "; tailscaled didn't restart, so it writes to the old file until it does"}`);
+    said.push(github.tslogAsideLog(aside.split("/").pop()!, restarted ? github.tslogRestarted : github.tslogNotRestarted));
   }
 }
