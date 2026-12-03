@@ -346,6 +346,7 @@ export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Prom
   const run = async (cmd: string, args: string[]) => {
     const r = await sys.run(cmd, args, { timeoutMs: 10_000 });
     if (r.code !== 0) throw new Error(guardText.commandFailed(cmd, r.stderr.trim().slice(0, 120)));
+    return r.stdout;
   };
   return async () => {
     if (settled) return;

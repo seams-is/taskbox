@@ -35,7 +35,7 @@ const realTar = (cmd: string, args: string[]) => {
   return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 };
 const realChmod = (cmd: string, args: string[]) => {
-  if (cmd !== "/bin/chmod") return undefined;
+  if (cmd !== "/bin/chmod" && !(cmd === "/bin/ls" && args[0] === "-led")) return undefined;
   const r = Bun.spawnSync([cmd, ...args], { env: { PATH: "/usr/bin:/bin" } });
   return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 };
@@ -164,7 +164,7 @@ describe("the box's update env", () => {
     const dir = await b.env.install(st, r.st, r.d);
     await b.env.swap(dir);
     // The new release's first start: the guard's settle of Softnet, and the retired tidy of the keeping pass and the migrate tidy.
-    expect(await TART_KIT.settle(dir, b.p.service, async (cmd, args) => void expect(realChmod(cmd, args)!.code).toBe(0))).toBe(false);
+    expect(await TART_KIT.settle(dir, b.p.service, async (cmd, args) => (cmd === "/bin/ls" ? Bun.spawnSync([cmd, ...args]).stdout.toString() : void expect(realChmod(cmd, args)!.code).toBe(0)))).toBe(false);
     await tidyRetired({ sys: b.sys, paths: b.p, rootUid: me });
     const folder = join(dir, "softnet");
     // In life softnet/ is root's, mode 700, and the service enters it by its ACL entry alone. Here this user owns it,

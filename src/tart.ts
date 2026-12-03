@@ -264,7 +264,7 @@ async function softnetRow(c: { paths: Paths; uid?: number; serviceUid?: number }
   return { status: "OK", detail: jobs.softnetRootOwned(c.paths.service) };
 }
 
-async function closeFolder(folder: string, service: string, run: (cmd: string, args: string[]) => Promise<void>): Promise<void> {
+async function closeFolder(folder: string, service: string, run: (cmd: string, args: string[]) => Promise<unknown>): Promise<void> {
   await run("/bin/chmod", ["700", folder]);
   await run("/bin/chmod", ["-N", folder]);
   await run("/bin/chmod", ["+a", `user:${service} allow list,search`, folder]);
@@ -310,7 +310,10 @@ export const TART_KIT: EngineKit = {
       } catch {
         return false;
       }
-      if (!st.isFile() || st.uid !== lstatSync(dir).uid || (st.mode & 0o4000) !== 0 || st.nlink !== 1) return false;
+      if (!st.isFile() || st.uid !== lstatSync(dir).uid || st.nlink !== 1) return false;
+      // ls -e shows the folder's ACL. Node has no call for it.
+      const acl = (await run("/bin/ls", ["-led", dirname(to)])) ?? "";
+      if ((st.mode & 0o4000) !== 0 && acl.includes(`user:${service} allow list,search`)) return false;
       await closeFolder(dirname(to), service, run);
       await run("/bin/chmod", ["4755", to]);
       return "closed";
