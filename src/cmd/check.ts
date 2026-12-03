@@ -1,4 +1,5 @@
 import type { BoxCtx, CommandSpec } from "../command.ts";
+import { cli, status } from "../copy/index.ts";
 import { captured, oneJsonLine, UNREADABLE } from "../cmdkit.ts";
 
 async function context(c: BoxCtx) {
@@ -10,14 +11,14 @@ async function context(c: BoxCtx) {
 export const commands: CommandSpec[] = [
   {
     path: ["check"],
-    summary: "Every check, OK, FAIL or SKIP, each FAIL with its fix. --away adds the checks for leaving the box.",
+    summary: cli.summaryCheck,
     who: ["anyone"],
     flags: ["json"],
     options: [{ name: "--away" }],
     shell: true,
     sharedReads: true,
     verdict: true,
-    did: "Ran the checks.",
+    did: cli.didCheck,
     async run(c) {
       const { loadVersions } = await import("../config.ts");
       const { check } = await import("../ops.ts");
@@ -44,10 +45,13 @@ export const commands: CommandSpec[] = [
       return { v3, exit: r.exit, result: c.opts.away ? { away: true, ...fields } : fields };
     },
     linesFrom: (result) => {
-      const rows = Array.isArray(result.checks) ? (result.checks as { name?: unknown; status?: unknown; detail?: unknown }[]) : [];
-      const lines = rows.map((k) => `${String(k.status ?? "").padEnd(4)} ${String(k.name ?? "")}${typeof k.detail === "string" && k.detail ? `: ${k.detail}` : ""}`);
+      const rows = Array.isArray(result.checks) ? (result.checks as { name?: unknown; status?: unknown; detail?: unknown; fix?: unknown }[]) : [];
+      const lines = rows.flatMap((k) => [
+        status.checkRow(String(k.status ?? "").padEnd(4), String(k.name ?? ""), typeof k.detail === "string" && k.detail ? status.checkDetail(k.detail) : ""),
+        ...(k.status === "FAIL" && typeof k.fix === "string" && k.fix ? [status.checkFix(k.fix)] : []),
+      ]);
       const failed = rows.filter((k) => k.status === "FAIL").length;
-      lines.push("", failed ? `${failed} of ${rows.length} checks failed.` : `All ${rows.length} checks pass.`);
+      lines.push("", failed ? status.checksFailed(failed, rows.length) : status.checksPass(rows.length));
       return lines;
     },
   },

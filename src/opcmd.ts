@@ -10,6 +10,7 @@ import { GUARD_LABEL } from "./config.ts";
 import { ask, type AskDeps } from "./core/asker.ts";
 import { spoolProblem } from "./core/spool.ts";
 import { beatState, STALE_MS, watchPaths } from "./guardwatch.ts";
+import { cli } from "./copy/index.ts";
 
 export const WATCH_MS = 2_000;
 const clean = (s: unknown, n = 120) => String(s ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, n);
@@ -41,29 +42,29 @@ export function opJson(o: Op & { writer?: string }): Record<string, unknown> {
 
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 export function opLine(o: Op): string {
-  return `${o.id}  ${clean(o.type, 20)}  ${o.state}${o.state === "running" ? ` (${clean(o.phase, 30)})` : ""}  by ${clean(o.actor, 60)}  ${hhmm(o.startedAt)}${o.endedAt !== null ? ` to ${hhmm(o.endedAt)}` : ""} UTC`;
+  return cli.opLine(o.id, clean(o.type, 20), o.state, o.state === "running" ? cli.opPhaseNow(clean(o.phase, 30)) : "", clean(o.actor, 60), hhmm(o.startedAt), o.endedAt !== null ? cli.opLineTo(hhmm(o.endedAt)) : "");
 }
 
 export function opLines(o: Op): string[] {
   const at = o.phases.indexOf(o.phase);
   return [
-    `${o.id}: ${clean(o.type, 20)}, ${o.state}.`,
-    `Phase: ${clean(o.phase, 30)}${at >= 0 ? `, ${at + 1} of ${o.phases.length} (${o.phases.join(", ")})` : ""}.`,
-    `By: ${clean(o.actor)}. Started ${hhmm(o.startedAt)} UTC${o.endedAt !== null ? `, ended ${hhmm(o.endedAt)} UTC` : ""}.`,
-    ...(o.progress?.text ? [`Progress: ${clean(o.progress.text)}.`] : []),
-    ...(o.why ? [`Why: ${clean(o.why, 240)}.`] : []),
-    ...(o.result ? [`Result: ${clean(JSON.stringify(o.result), 200)}.`] : []),
+    cli.opHead(o.id, clean(o.type, 20), o.state),
+    cli.opPhase(clean(o.phase, 30), at >= 0 ? cli.opPhaseOf(at + 1, o.phases.length, o.phases.join(", ")) : ""),
+    cli.opBy(clean(o.actor), hhmm(o.startedAt), o.endedAt !== null ? cli.opEnded(hhmm(o.endedAt)) : ""),
+    ...(o.progress?.text ? [cli.opProgress(clean(o.progress.text))] : []),
+    ...(o.why ? [cli.opWhy(clean(o.why, 240))] : []),
+    ...(o.result ? [cli.opResult(clean(JSON.stringify(o.result), 200))] : []),
     ...(o.state === "running" ? [cancelLine(o)] : []),
   ];
 }
 
 function cancelLine(o: Op): string {
   const d = declOf(o.type);
-  if (!d) return "It can't be cancelled: this release doesn't declare its type.";
-  if ((o as { writer?: string }).writer === "loop") return d.byLoop && o.cancellable && !pastNoReturn(o) ? `taskbox op cancel ${o.id}, at the box as the service account, cancels it. ${d.wayBack}` : `It can't be cancelled from here: the loop runs it. ${d.wayBack}`;
-  if (!d.cancel || !o.cancellable) return `It can't be cancelled. ${d.wayBack}`;
-  if (pastNoReturn(o)) return `It is past ${o.pointOfNoReturn}, so it can't be cancelled. ${d.wayBack}`;
-  return `taskbox op cancel ${o.id} cancels it. ${d.wayBack}`;
+  if (!d) return cli.opNotDeclared;
+  if ((o as { writer?: string }).writer === "loop") return d.byLoop && o.cancellable && !pastNoReturn(o) ? cli.opCancelAsService(o.id, d.wayBack) : cli.opLoopRunsIt(d.wayBack);
+  if (!d.cancel || !o.cancellable) return cli.opCantCancel(d.wayBack);
+  if (pastNoReturn(o)) return cli.opPastPoint(o.pointOfNoReturn, d.wayBack);
+  return cli.opCancelWith(o.id, d.wayBack);
 }
 
 function sinceOf(c: BoxCtx): number | undefined {
@@ -80,7 +81,7 @@ export async function opList(c: BoxCtx): Promise<Outcome> {
   const state = c.opts.state;
   const type = c.opts.type;
   const shown = allOps(c).filter((o) => (state === undefined || (state === "running" ? o.state === "running" : o.state !== "running")) && (type === undefined || o.type === type) && (since === undefined || o.startedAt >= since || o.state === "running"));
-  if (!shown.length) c.say("No ops.");
+  if (!shown.length) c.say(cli.noOps);
   for (const o of shown) c.say(opLine(o));
   return { exit: EXIT.ok, result: { ops: shown.map(opJson) } };
 }
@@ -100,9 +101,9 @@ export function onInterrupt(proc: Signals = realSignals): Interrupt {
 
 export async function guardDown(c: Pick<BoxCtx, "ops" | "own" | "deps">): Promise<string | undefined> {
   const w = watchPaths(c.own);
-  const b = await beatState(c.ops.sys, w.guardBeat, c.deps.rootUid ?? 0, w.record, GUARD_LABEL, c.deps.rootUid ?? 0).catch(() => ({ none: "its beat can't be read", gaveUp: false }));
+  const b = await beatState(c.ops.sys, w.guardBeat, c.deps.rootUid ?? 0, w.record, GUARD_LABEL, c.deps.rootUid ?? 0).catch(() => ({ none: cli.guardBeatUnreadable, gaveUp: false }));
   if ("none" in b) return b.none;
-  return b.age > STALE_MS ? `its beat is ${Math.round(b.age / 60_000)} minutes old` : undefined;
+  return b.age > STALE_MS ? cli.guardBeatOld(Math.round(b.age / 60_000)) : undefined;
 }
 
 export type Asked = { ok: true; outcome: { ok: boolean; said: string; code?: ErrorBody["code"]; op?: string }; id: string } | { ok: false; out: Outcome };
@@ -115,50 +116,50 @@ export async function askGuard(c: BoxCtx, spool: "service" | "admin", kind: stri
     c.say(line);
     return { ok: false, out: { exit: EXIT.failed, error: err("failed", line, "at-the-box") } };
   };
-  const sp = spoolProblem(dir, uid, rootUid, spool === "admin" ? "root" : "the service account");
-  if (sp) return fail(`The request goes through ${spool === "admin" ? "root's admin spool" : "the service spool"}, and ${sp}. The guard makes it; taskbox check says why it hasn't.`);
-  const d: AskDeps = { spool: dir, outcomes: s.outcomes(spool), nonces: s.nonces, uid, rootUid, clock: c.ops.sys, sleep: (ms) => c.ops.sys.sleep(ms), waiting: () => c.say("Waiting for the box's guard, which takes requests in turn.") };
+  const sp = spoolProblem(dir, uid, rootUid, spool === "admin" ? cli.spoolOwnerRoot : cli.spoolOwnerService);
+  if (sp) return fail(cli.spoolProblem(spool === "admin" ? cli.spoolAdmin : cli.spoolService, sp));
+  const d: AskDeps = { spool: dir, outcomes: s.outcomes(spool), nonces: s.nonces, uid, rootUid, clock: c.ops.sys, sleep: (ms) => c.ops.sys.sleep(ms), waiting: () => c.say(cli.waitingForGuard) };
   const r = await ask(d, kind, body);
   if ("no" in r) return fail(r.no);
-  if (!r.outcome) return fail(r.left === "gone" ? `The ${kind} request (${r.id}) left the spool with no answer from the guard. taskbox events says whether it applied.` : `The box's guard hasn't read the ${kind} request (${r.id}), so it may be down. taskbox check says why.`);
+  if (!r.outcome) return fail(r.left === "gone" ? cli.requestGone(kind, r.id) : cli.requestUnread(kind, r.id));
   return { ok: true, outcome: r.outcome, id: r.id };
 }
 
 export async function followOp(c: Pick<BoxCtx, "say" | "ops" | "root" | "deps" | "own" | "cu" | "stream">, id: string, o: { polls: number; interrupt: Interrupt; again: string; undo?: string; done?: string }): Promise<{ exit: number; result: Record<string, unknown>; error?: ErrorBody; next?: string }> {
-  const tail = `${o.again} watches again${o.undo ? `; ${o.undo} cancels it` : ""}.`;
+  const tail = cli.followTail(o.again, o.undo ? cli.followUndo(o.undo) : "");
   let last = "";
   let phase = "";
   for (let i = 0; ; i++) {
     const cur = findOp(c, id);
     if (!cur) {
-      const line = `The op ${id} can't be read. taskbox op list shows what there is.`;
+      const line = cli.opUnreadable(id);
       c.say(line);
       return { exit: EXIT.failed, result: { op: id }, error: err("failed", line) };
     }
     const what = clean(cur.type, 20);
     const text = clean(cur.progress?.text ?? "");
     const change: string[] = [];
-    if (i > 0 && cur.phase !== phase && cur.state === "running") change.push(`Now ${clean(cur.phase, 30)}.`);
-    if (text && text !== last) change.push(`${text[0]!.toUpperCase()}${text.slice(1)}.`);
+    if (i > 0 && cur.phase !== phase && cur.state === "running") change.push(cli.opNowPhase(clean(cur.phase, 30)));
+    if (text && text !== last) change.push(cli.opProgressSentence(`${text[0]!.toUpperCase()}${text.slice(1)}`));
     if (!(c as { flags?: { quiet?: unknown } }).flags?.quiet) for (const l of change) c.say(l);
     if (change.length && cur.state === "running") c.stream?.(change, { op: opJson(cur) });
     last = text;
     phase = cur.phase;
     if (cur.state === "succeeded") {
-      c.say(o.done ?? `The ${what} succeeded.`);
+      c.say(o.done ?? cli.opSucceeded(what));
       return { exit: EXIT.ok, result: { op: opJson(cur) } };
     }
     if (cur.state !== "running") {
-      const line = `The ${what} ${cur.state}${cur.why ? `: ${clean(cur.why, 200)}` : ""}.`;
+      const line = cli.opEndedState(what, cur.state, cur.why ? cli.opEndedWhy(clean(cur.why, 240)) : "");
       c.say(line);
       return { exit: EXIT.failed, result: { op: opJson(cur) }, error: err("failed", line) };
     }
     if (o.interrupt.hit()) {
-      c.say(`Stopped watching. The ${what} carries on. ${tail}`);
+      c.say(cli.stoppedWatching(what, tail));
       return { exit: EXIT.interrupted, result: { op: opJson(cur) }, next: o.again };
     }
     if (o.polls && i >= o.polls) {
-      const line = `The ${what} is still running at the timeout. ${tail}`;
+      const line = cli.opStillRunning(what, tail);
       c.say(line);
       return { exit: EXIT.timeout, result: { op: opJson(cur) }, error: err("timeout", line, "waits"), next: o.again };
     }
@@ -170,7 +171,7 @@ export async function opShow(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Prom
   const id = c.args[0]!;
   const first = findOp(c, id);
   if (!first) {
-    const line = `No op ${id} on this box. taskbox op list shows them.`;
+    const line = cli.noOp(id);
     c.say(line);
     return { exit: EXIT.failed, error: err("not-found", line) };
   }
@@ -198,23 +199,23 @@ export async function opCancel(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const op = findOp(c, id);
   if (!op) {
-    const line = `No op ${id} on this box. taskbox op list shows them.`;
+    const line = cli.noOp(id);
     c.say(line);
     return { exit: EXIT.failed, error: err("not-found", line) };
   }
   if (op.state !== "running") {
-    c.say(`The ${clean(op.type, 20)} has ended already: ${op.state}.`);
+    c.say(cli.opEndedAlready(clean(op.type, 20), op.state));
     return { exit: EXIT.ok, changed: false, result: { op: opJson(op) } };
   }
   // The loop's own ops: the guard never writes in the service's home. One its type marks byLoop is ended here, and the loop stops it at its next step.
   if (op.writer !== "guard") {
     const d = declOf(op.type);
     if (!d?.byLoop || !op.cancellable || pastNoReturn(op) || c.uid !== c.cu) {
-      const line = `The ${clean(op.type, 20)} can't be cancelled ${d?.byLoop ? "but at the box as the service account" : "from here: the loop runs it"}. ${d?.wayBack ?? "It can only finish."}`;
+      const line = cli.opCantCancelHere(clean(op.type, 20), d?.byLoop ? cli.opButAtBox : cli.opFromHere, d?.wayBack ?? cli.opOnlyFinish);
       c.say(line);
       return { exit: EXIT.failed, error: err(d?.byLoop ? "denied" : "failed", line, d?.byLoop ? "at-the-box" : null) };
     }
-    const no = await typedYes(c, "op cancel", `Cancel the ${clean(op.type, 20)} ${id}?`);
+    const no = await typedYes(c, cli.opCancelName, cli.opCancelPrompt(clean(op.type, 20), id));
     if (no) return no;
     const { cancel, writeOp } = await import("./core/ops.ts");
     const done = cancel(op, c.ops.sys.now(), "service");
@@ -224,12 +225,12 @@ export async function opCancel(c: BoxCtx): Promise<Outcome> {
     }
     const { writer: _, ...record } = done.op;
     writeOp({ dir: loopState(c.own.state).ops, owner: c.cu! }, record as Op);
-    c.say(`The ${clean(op.type, 20)} ${id} is cancelled; the loop stops it at its next step.`);
-    return { exit: EXIT.ok, changed: true, result: { op: id }, did: `Cancelled the ${clean(op.type, 20)}.` };
+    c.say(cli.opCancelledLoop(clean(op.type, 20), id));
+    return { exit: EXIT.ok, changed: true, result: { op: id }, did: cli.didCancelled(clean(op.type, 20)) };
   }
   const admin = c.uid !== c.cu && (c.uid === 0 || c.uid === (c.deps.rootUid ?? 0));
   if (!admin && c.uid !== c.cu) {
-    const line = `Run taskbox op cancel as ${c.S} or as your admin user at the box, or from the controller, which signs it.`;
+    const line = cli.opRunAs(c.S);
     c.say(line);
     return { exit: EXIT.failed, error: err("denied", line, "at-the-box") };
   }
@@ -237,17 +238,17 @@ export async function opCancel(c: BoxCtx): Promise<Outcome> {
   if (admin) {
     const { isAdmin } = await import("./elevate.ts");
     if (!name || name === "root" || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(name) || !(await isAdmin(c.ops.sys, name).catch(() => false))) {
-      const line = "Log in as your admin user, then type taskbox op cancel.";
+      const line = cli.opLogInAsAdmin;
       c.say(line);
       return { exit: EXIT.failed, error: err("denied", line, "at-the-box") };
     }
   }
-  const no = await typedYes(c, "op cancel", `Cancel the ${clean(op.type, 20)} ${id}?`);
+  const no = await typedYes(c, cli.opCancelName, cli.opCancelPrompt(clean(op.type, 20), id));
   if (no) return no;
   const r = await askGuard(c, admin ? "admin" : "service", "op-cancel", { words: [id], ...(admin ? { admin: name! } : {}) });
   if (!r.ok) return r.out;
   const o = r.outcome;
   c.say(o.said);
   if (!o.ok) return { exit: EXIT.failed, result: { op: id }, error: err(o.code ?? "failed", o.said) };
-  return { exit: EXIT.ok, changed: true, result: { op: id }, did: `Cancelled the ${clean(op.type, 20)}.` };
+  return { exit: EXIT.ok, changed: true, result: { op: id }, did: cli.didCancelled(clean(op.type, 20)) };
 }

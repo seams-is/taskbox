@@ -15,6 +15,7 @@ import type { Row } from "./core/rows.ts";
 import { type GuardRecord, readGuard } from "./guard.ts";
 import { procPidPath } from "./measure.ts";
 import type { Sys } from "./sys.ts";
+import { jobs } from "./copy/index.ts";
 
 export const PF_STARTS_NEEDED = 100;
 export const PF_READ_AFTER_MS = 10_000;
@@ -134,13 +135,13 @@ export function pfState(p: RootPaths, rootUid: number): PfState {
   const witness = typeof wv === "string" ? undefined : witnessOf(wv);
   const parts = { ...(rec ? { rec } : {}), ...(mark ? { mark } : {}), ...(witness !== undefined ? { witness } : {}) };
   const began = readJsonOwned(beganFile(p), rootUid, 1024);
-  if (rv === "missing" && mv === "missing" && wv === "missing" && began === "missing") return firstV3Install(p, rootUid) ? { kind: "fresh" } : { kind: "broken", why: "the record of starts is gone, and root's install records show an earlier v3 install" };
-  if (began === "missing" || began === "bad") return { kind: "broken", why: `the guard's marker that it began the record (${beganFile(p)}) is gone or damaged`, ...parts };
-  if (!rec) return { kind: "broken", why: rv === "missing" ? "the record of starts is gone" : "the record of starts isn't root's plain file in shape", ...parts };
-  if (!mark) return { kind: "broken", why: mv === "missing" ? "the record's mark is gone" : "the record's mark isn't root's plain file in shape", ...parts };
-  if (witness === undefined) return { kind: "broken", why: wv === "missing" ? "the record's witness in /var/db is gone" : "the record's witness isn't root's plain file in shape", ...parts };
+  if (rv === "missing" && mv === "missing" && wv === "missing" && began === "missing") return firstV3Install(p, rootUid) ? { kind: "fresh" } : { kind: "broken", why: jobs.pfGoneEarlierInstall };
+  if (began === "missing" || began === "bad") return { kind: "broken", why: jobs.pfMarkerGone(beganFile(p)), ...parts };
+  if (!rec) return { kind: "broken", why: rv === "missing" ? jobs.pfRecordGone : jobs.pfRecordShape, ...parts };
+  if (!mark) return { kind: "broken", why: mv === "missing" ? jobs.pfMarkGone : jobs.pfMarkShape, ...parts };
+  if (witness === undefined) return { kind: "broken", why: wv === "missing" ? jobs.pfWitnessGone : jobs.pfWitnessShape, ...parts };
   // A stop between writes leaves the record one ahead of the others; anything else was put back.
-  if (rec.seq < mark.seq || rec.seq < witness || rec.seq > Math.min(mark.seq, witness) + 1) return { kind: "broken", why: "the record of starts doesn't match its mark and witness: one was put back", ...parts };
+  if (rec.seq < mark.seq || rec.seq < witness || rec.seq > Math.min(mark.seq, witness) + 1) return { kind: "broken", why: jobs.pfPutBack, ...parts };
   return { kind: "ok", rec, mark };
 }
 
@@ -235,7 +236,7 @@ export async function withFileLock<T>(path: string, sys: Pick<Sys, "sleep" | "no
   const mine: Held = { pid, token: randomBytes(8).toString("hex") };
   return withLock(path, async () => {
     for (let waited = 0; tryLock(path, mine, sys.now()) !== "held"; waited += 50) {
-      if (waited >= LOCK_WAIT_MS) throw new Error("another taskbox process holds the record of starts");
+      if (waited >= LOCK_WAIT_MS) throw new Error(jobs.pfLockHeld);
       await sys.sleep(50);
     }
     try {
@@ -327,8 +328,8 @@ export async function changeRecord(d: { sys: Pick<Sys, "now" | "sleep">; paths: 
   });
 }
 
-const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-const WAY_ON_CLOSED = `At the box's screen, an admin types ${CONFIRM}; then ${PF_STARTS_NEEDED} clean starts with Screen Sharing on lift it`;
+const utc = (ms: number) => jobs.pfUtc(new Date(ms).toISOString().slice(0, 16).replace("T", " "));
+const WAY_ON_CLOSED = jobs.pfWayOnClosed(CONFIRM, PF_STARTS_NEEDED);
 const nextSeq = (st: PfState) => (st.kind === "ok" ? Math.max(st.rec.seq, st.mark.seq) : st.kind === "broken" ? Math.max(st.rec?.seq ?? 0, st.mark?.seq ?? 0, st.witness ?? 0) : 0) + 1;
 
 export function passChange(st: PfState, starts: readonly VmStart[], g: GuardRecord | undefined, vms: readonly string[], v2Flag: boolean, now: number): Change {
@@ -337,25 +338,25 @@ export function passChange(st: PfState, starts: readonly VmStart[], g: GuardReco
   if (st.kind === "fresh") {
     const rec: PfRecord = { v: 1, seq: 1, mode: "trial", clean: 0, judged: newest, losses: withLoss([], g), seen: withSeen([], vms, now), v2Seen: v2Flag };
     const mark: PfMark = { v: 1, seq: 1, firstAt: now, ...(v2Flag ? { v2ClearedAt: now } : {}) };
-    events.push({ type: "guard.pf-started", actor: "taskbox", text: `The guard started its record of VM starts. The box is on trial: ${PF_STARTS_NEEDED} clean starts with Screen Sharing on lift the restriction, and a loss closes it.` });
-    if (v2Flag) events.push({ type: "guard.pf-closure-cleared", actor: "taskbox", text: `v2 closed this box with nothing measured. v3 clears that once: the box is on trial, ${PF_STARTS_NEEDED} clean starts with Screen Sharing on lift the restriction, and a loss closes it.` });
+    events.push({ type: "guard.pf-started", actor: "taskbox", text: jobs.pfEventStarted(PF_STARTS_NEEDED) });
+    if (v2Flag) events.push({ type: "guard.pf-closure-cleared", actor: "taskbox", text: jobs.pfEventClosureCleared(PF_STARTS_NEEDED) });
     return { rec, mark, events };
   }
   if (st.kind === "broken") {
     const seq = nextSeq(st);
     const rec: PfRecord = { v: 1, seq, mode: "closed", clean: 0, judged: Math.max(st.rec?.judged ?? 0, newest), losses: st.rec?.losses ?? [], seen: st.rec?.seen ?? [], v2Seen: st.rec?.v2Seen ?? v2Flag };
     const mark: PfMark = { v: 1, seq, firstAt: st.mark?.firstAt ?? now, ...(st.mark?.v2ClearedAt !== undefined ? { v2ClearedAt: st.mark.v2ClearedAt } : {}) };
-    events.push({ type: "guard.pf-record-broken", actor: "taskbox", text: `The guard's record of VM starts couldn't be trusted (${st.why}), so the box is closed to VM starts while Screen Sharing is on. ${WAY_ON_CLOSED}.` });
+    events.push({ type: "guard.pf-record-broken", actor: "taskbox", text: jobs.pfEventBroken(st.why, WAY_ON_CLOSED) });
     return { rec, mark, events };
   }
   let r: PfRecord = { ...st.rec, seen: withSeen(st.rec.seen, vms, now) };
   if (v2Flag && !r.v2Seen) {
-    events.push({ type: "guard.pf-lost-at-start", actor: "taskbox", text: `v2's loop closed the box after a VM start, so no VM starts while Screen Sharing is on. ${WAY_ON_CLOSED}.`, data: { v2: true, was: r.mode } });
+    events.push({ type: "guard.pf-lost-at-start", actor: "taskbox", text: jobs.pfEventV2Lost(WAY_ON_CLOSED), data: { v2: true, was: r.mode } });
     r = { ...r, v2Seen: true, mode: "closed", clean: 0 };
   } else if (!v2Flag && r.v2Seen) r = { ...r, v2Seen: false };
   const j = judge(r, starts, g);
-  for (const l of j.lost) events.push({ type: "guard.pf-lost-at-start", actor: "taskbox", text: `The guard's rules went missing within 10 s of a VM start${l.start.sharing === true ? " with Screen Sharing on" : ""}, so the box went from ${l.was} to closed. ${WAY_ON_CLOSED}.`, data: { at: l.start.at, vm: l.start.vm, sharing: l.start.sharing, after: l.after, was: l.was, ...(l.start.lost ? { seenBy: "loop" } : {}) } });
-  if (j.proven) events.push({ type: "guard.pf-proven", actor: "taskbox", text: `${PF_STARTS_NEEDED} clean VM starts with Screen Sharing on left the guard's rules in place, so the box is proven and the restriction is lifted. A loss at a start closes it.` });
+  for (const l of j.lost) events.push({ type: "guard.pf-lost-at-start", actor: "taskbox", text: jobs.pfEventLost(l.start.sharing === true ? jobs.pfWithSharing : "", l.was, WAY_ON_CLOSED), data: { at: l.start.at, vm: l.start.vm, sharing: l.start.sharing, after: l.after, was: l.was, ...(l.start.lost ? { seenBy: "loop" } : {}) } });
+  if (j.proven) events.push({ type: "guard.pf-proven", actor: "taskbox", text: jobs.pfEventProven(PF_STARTS_NEEDED) });
   if (JSON.stringify(j.next) === JSON.stringify(st.rec)) return undefined;
   const seq = st.rec.seq + 1;
   return { rec: { ...j.next, seq }, mark: { ...st.mark, seq }, events };
@@ -418,10 +419,10 @@ export function v2Seen(p: RootPaths, rootUid: number): boolean {
 export function closureShows(p: RootPaths, rootUid: number): string[] | undefined {
   const st = pfState(p, rootUid);
   if (st.kind === "fresh" || (st.kind === "ok" && st.rec.mode !== "closed")) return undefined;
-  const at = st.kind === "ok" && st.rec.lostAt !== undefined ? ` at ${utc(st.rec.lostAt)}` : "";
+  const at = st.kind === "ok" && st.rec.lostAt !== undefined ? jobs.pfAt(utc(st.rec.lostAt)) : "";
   return [
-    `Closed: ${st.kind === "broken" ? `the guard's record of VM starts couldn't be trusted (${st.why})` : `the guard's rules went missing at a VM start${at}`}, so no VM starts while Screen Sharing is on.`,
-    `A yes puts the box on trial: VMs start with Screen Sharing on, the count begins at none, ${PF_STARTS_NEEDED} clean starts lift the restriction, and a loss closes it again.`,
+    jobs.pfClosedShows(st.kind === "broken" ? jobs.pfClosedBroken(st.why) : jobs.pfClosedLost(at)),
+    jobs.pfYesPutsOnTrial(PF_STARTS_NEEDED),
   ];
 }
 
@@ -433,19 +434,19 @@ export async function reopen(d: { sys: Pick<Sys, "now" | "sleep">; paths: RootPa
     const seq = nextSeq(st);
     const rec: PfRecord = { v: 1, seq, mode: "trial", clean: 0, judged: Math.max(was?.judged ?? 0, newest), losses: was?.losses ?? [], seen: was?.seen ?? [], v2Seen: was?.v2Seen ?? true, confirmedAt: now, ...(was?.lostAt !== undefined ? { lostAt: was.lostAt } : {}) };
     const mark: PfMark = { v: 1, seq, firstAt: st.mark?.firstAt ?? now, ...(st.mark?.v2ClearedAt !== undefined ? { v2ClearedAt: st.mark.v2ClearedAt } : {}) };
-    return { rec, mark, events: [{ type: "guard.pf-reopened", actor: "an admin", text: `An admin confirmed at the box's screen, so the box went from closed to trial: ${PF_STARTS_NEEDED} clean starts with Screen Sharing on lift the restriction.`, admin: d.by }] };
+    return { rec, mark, events: [{ type: "guard.pf-reopened", actor: jobs.pfActorAdmin, text: jobs.pfEventReopened(PF_STARTS_NEEDED), admin: d.by }] };
   });
 }
 
 export function pfLine(p: RootPaths & LoopPaths, rootUid: number, cfg: Pick<Config, "vmnetPfProven">, sharing: boolean): { line: string; closed: boolean; shown: boolean } {
-  if (cfg.vmnetPfProven === true) return { line: "vmnetPfProven is set, so VMs start with Screen Sharing on whatever the guard's rules did at a start. It is a guarded key: only a signed settings apply and confirm at the box set it, and a commit without it takes it away", closed: false, shown: true };
+  if (cfg.vmnetPfProven === true) return { line: jobs.pfLineProvenSet, closed: false, shown: true };
   const st = pfState(p, rootUid);
-  if (st.kind === "fresh") return { line: "closed until the guard's first pass, which puts the box on trial", closed: true, shown: true };
-  if (st.kind === "broken") return { line: `closed: ${st.why}. ${WAY_ON_CLOSED}`, closed: true, shown: true };
+  if (st.kind === "fresh") return { line: jobs.pfLineFresh, closed: true, shown: true };
+  if (st.kind === "broken") return { line: jobs.pfLineBroken(st.why, WAY_ON_CLOSED), closed: true, shown: true };
   const r = st.rec;
-  if (r.mode === "closed") return { line: `closed: the rules went missing at a start${r.lostAt !== undefined ? ` at ${utc(r.lostAt)}` : ""}, so no VM starts while Screen Sharing is on. ${WAY_ON_CLOSED}`, closed: true, shown: true };
-  if (r.mode === "proven") return { line: `proven: ${PF_STARTS_NEEDED} clean starts with Screen Sharing on left the guard's rules in place${r.provenAt !== undefined ? ` by ${utc(r.provenAt)}` : ""}, so the restriction is lifted. A loss at a start closes it`, closed: false, shown: sharing };
-  return { line: `trial: VMs start with Screen Sharing on, and ${r.clean} of ${PF_STARTS_NEEDED} clean starts are counted; at ${PF_STARTS_NEEDED} the restriction lifts. A loss at a start closes the box`, closed: false, shown: sharing || r.clean > 0 };
+  if (r.mode === "closed") return { line: jobs.pfLineClosed(r.lostAt !== undefined ? jobs.pfAt(utc(r.lostAt)) : "", WAY_ON_CLOSED), closed: true, shown: true };
+  if (r.mode === "proven") return { line: jobs.pfLineProven(PF_STARTS_NEEDED, r.provenAt !== undefined ? jobs.pfBy(utc(r.provenAt)) : ""), closed: false, shown: sharing };
+  return { line: jobs.pfLineTrial(r.clean, PF_STARTS_NEEDED), closed: false, shown: sharing || r.clean > 0 };
 }
 
 export async function pfStartsRow(c: CheckContext): Promise<Omit<Check, "name">> {
@@ -454,9 +455,9 @@ export async function pfStartsRow(c: CheckContext): Promise<Omit<Check, "name">>
   // Lifted by a setting, not by the box's own proof: it warns for as long as it is set.
   if (c.cfg.vmnetPfProven === true) return { status: "WARN", detail: l.line };
   if (!l.closed) return { status: "OK", detail: l.line };
-  return sharing ? { status: "FAIL", detail: l.line } : { status: "OK", detail: `Screen Sharing is off, so VMs start. ${l.line}` };
+  return sharing ? { status: "FAIL", detail: l.line } : { status: "OK", detail: jobs.pfRowSharingOff(l.line) };
 }
 
-export const PF_ROWS: Row[] = [{ name: "Screen Sharing and VM starts", fn: pfStartsRow, order: 8040, in: ["check"] }];
+export const PF_ROWS: Row[] = [{ name: jobs.rowScreenSharing, fn: pfStartsRow, order: 8040, in: ["check"] }];
 
 export const pfFiles = (p: Pick<Paths, "installId" | "guardState">) => [recordFile(p), markFile(p), beganFile(p), `${recordFile(p)}.lock`, `${recordFile(p)}.take`, witnessFile(p)];

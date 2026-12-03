@@ -1,5 +1,6 @@
 // The one schema module for the box's answers. A reader takes its own version and the one before, and fails closed: anything else is `unreachable`, never a pass.
 import { ERROR_CODES, WHO } from "./command.ts";
+import { cli } from "./copy/index.ts";
 import { ANSWERS_V4, type Envelope, LINE_MAX, LINES_MAX, READS } from "./envelope.ts";
 
 export const ANSWER_MAX_BYTES = 1_000_000;
@@ -14,31 +15,31 @@ export const nullable =
 export const int =
   (min: number, max: number): Shape =>
   (v) =>
-    Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max ? undefined : "a number out of range";
-export const bool: Shape = (v) => (typeof v === "boolean" ? undefined : "not true or false");
+    Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max ? undefined : cli.shapeOutOfRange;
+export const bool: Shape = (v) => (typeof v === "boolean" ? undefined : cli.shapeNotBool);
 export const lit =
   (x: string): Shape =>
   (v) =>
-    v === x ? undefined : `not ${x}`;
+    v === x ? undefined : cli.shapeNotLiteral(x);
 export const oneOf =
   (list: readonly string[]): Shape =>
   (v) =>
-    typeof v === "string" && list.includes(v) ? undefined : "a word that isn't known";
+    typeof v === "string" && list.includes(v) ? undefined : cli.shapeUnknownWord;
 export const matches =
   (re: RegExp): Shape =>
   (v) =>
-    typeof v === "string" && re.test(v) ? undefined : "text of the wrong form";
+    typeof v === "string" && re.test(v) ? undefined : cli.shapeWrongForm;
 export const text = (max = LINE_MAX): Shape => matches(new RegExp(`^[\\x20-\\x7e]{0,${max}}$`));
 export const time = nullable(int(1, 8_640_000_000_000_000));
-export const anObject: Shape = (v) => (isObj(v) ? undefined : "not an object");
+export const anObject: Shape = (v) => (isObj(v) ? undefined : cli.shapeNotObject);
 export const list =
   (item: Shape, max: number): Shape =>
   (v) => {
-    if (!Array.isArray(v)) return "not a list";
-    if (v.length > max) return "a list too long";
+    if (!Array.isArray(v)) return cli.shapeNotList;
+    if (v.length > max) return cli.shapeListTooLong;
     for (let i = 0; i < v.length; i++) {
       const why = item(v[i]);
-      if (why) return `item ${i + 1}: ${why}`;
+      if (why) return cli.shapeItem(i + 1, why);
     }
     return undefined;
   };
@@ -46,15 +47,15 @@ export const list =
 export const obj =
   (fields: Record<string, Shape>, optional: string[] = [], loose = false): Shape =>
   (v) => {
-    if (!isObj(v)) return "not an object";
-    if (!loose) for (const k of Object.keys(v)) if (!Object.hasOwn(fields, k)) return `a field that isn't known (${k.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)})`;
+    if (!isObj(v)) return cli.shapeNotObject;
+    if (!loose) for (const k of Object.keys(v)) if (!Object.hasOwn(fields, k)) return cli.shapeUnknownField(k.replace(/[^A-Za-z0-9]/g, "").slice(0, 20));
     for (const [k, s] of Object.entries(fields)) {
       if (!Object.hasOwn(v, k)) {
         if (optional.includes(k)) continue;
-        return `no ${k}`;
+        return cli.shapeNo(k);
       }
       const why = s(v[k]);
-      if (why) return `${k}: ${why}`;
+      if (why) return cli.shapeField(k, why);
     }
     return undefined;
   };
@@ -94,7 +95,7 @@ function bodies(loose: boolean) {
       ),
     }),
     log: o({ lines: list(o({ at: time, text: text() }), 20_000) }),
-    check: o({ checks: list(o({ name: text(60), status: nullable(oneOf(STATUSES)), detail: text() }, ["detail"]), 200) }),
+    check: o({ checks: list(o({ name: text(60), status: nullable(oneOf(STATUSES)), detail: text(), fix: text() }, ["detail", "fix"]), 200) }),
   };
 }
 export type Kind = "hello" | "status" | "jobs" | "log" | "check";
@@ -103,7 +104,7 @@ export const V4_COMMAND: Record<Kind, string> = { hello: "hello", status: "statu
 const strict = bodies(false);
 const head = { answers: int(3, 3) };
 const withHead = (kind: string, body: Shape): Shape => (v) => {
-  if (!isObj(v)) return "not an object";
+  if (!isObj(v)) return cli.shapeNotObject;
   const { answers, kind: k, ...rest } = v;
   return obj(head)({ answers }) ?? lit(kind)(k) ?? body(rest);
 };
@@ -146,28 +147,28 @@ export type EnvelopeRead = { ok: true; envelopes: Envelope[] } | { ok: false; co
 export function readEnvelopes(stdout: string, expect: { command?: string; installId?: string | null; stream?: boolean; partial?: boolean } = {}): EnvelopeRead {
   const no = (detail: string): EnvelopeRead => ({ ok: false, code: "unreachable", detail });
   const lines = stdout.split("\n").filter((l) => l.trim() !== "");
-  if (!lines.length) return no("no answer");
-  if (!expect.stream && lines.length !== 1) return no("not one line");
+  if (!lines.length) return no(cli.readNoAnswer);
+  if (!expect.stream && lines.length !== 1) return no(cli.readNotOneLine);
   const out: Envelope[] = [];
   for (const [i, l] of lines.entries()) {
-    if (Buffer.byteLength(l) > ANSWER_MAX_BYTES) return no("an answer too long");
+    if (Buffer.byteLength(l) > ANSWER_MAX_BYTES) return no(cli.readTooLong);
     let v: unknown;
     try {
       v = JSON.parse(l);
     } catch {
-      return no("not JSON");
+      return no(cli.readNotJson);
     }
-    if (!isObj(v)) return no("not an object");
-    if (!(READS as readonly unknown[]).includes(v.answers)) return no(`answers version ${Number.isSafeInteger(v.answers) ? v.answers : "missing"}, which this taskbox doesn't read`);
-    if (v.answers !== ANSWERS_V4) return no("a version 3 answer where an envelope was asked for");
+    if (!isObj(v)) return no(cli.shapeNotObject);
+    if (!(READS as readonly unknown[]).includes(v.answers)) return no(cli.readVersion(Number.isSafeInteger(v.answers) ? String(v.answers) : cli.readMissing));
+    if (v.answers !== ANSWERS_V4) return no(cli.readV3Where);
     const why = ENVELOPE(v);
     if (why) return no(why);
     const e = v as unknown as Envelope;
-    if (e.ok !== (e.exit === 0)) return no("ok and exit disagree");
-    if (expect.command !== undefined && e.command !== expect.command && e.command !== "error") return no(`an answer to ${e.command}`);
-    if (expect.installId && e.box?.installId !== expect.installId) return no("another install's answer");
-    if (e.final && i !== lines.length - 1) return no("a final line before the end");
-    if (!e.final && i === lines.length - 1 && !expect.partial) return no("a stream with no final line");
+    if (e.ok !== (e.exit === 0)) return no(cli.readOkExit);
+    if (expect.command !== undefined && e.command !== expect.command && e.command !== "error") return no(cli.readAnswerTo(e.command));
+    if (expect.installId && e.box?.installId !== expect.installId) return no(cli.readOtherInstall);
+    if (e.final && i !== lines.length - 1) return no(cli.readFinalEarly);
+    if (!e.final && i === lines.length - 1 && !expect.partial) return no(cli.readNoFinal);
     out.push(e);
   }
   return { ok: true, envelopes: out };
@@ -181,31 +182,31 @@ export type Read<T> =
 
 export function readAnswerOf<T>(kind: Kind, stdout: string, installId?: string | null, want?: number): Read<T> {
   const lines = stdout.split("\n").filter((l) => l.trim() !== "");
-  if (lines.some((l) => Buffer.byteLength(l) > ANSWER_MAX_BYTES)) return { ok: false, why: "unreachable", detail: "an answer too long" };
+  if (lines.some((l) => Buffer.byteLength(l) > ANSWER_MAX_BYTES)) return { ok: false, why: "unreachable", detail: cli.readTooLong };
   let v: unknown;
   try {
     v = lines.length === 1 ? JSON.parse(lines[0]!) : undefined;
   } catch {}
   if (isObj(v) && Number.isSafeInteger(v.answers) && !(READS as readonly unknown[]).includes(v.answers)) return { ok: false, why: "version", theirs: v.answers as number };
   if (isObj(v) && v.answers === 3) {
-    if (want === 4) return { ok: false, why: "unreachable", detail: "a version 3 answer after hello agreed 4" };
+    if (want === 4) return { ok: false, why: "unreachable", detail: cli.readV3After };
     if (v.kind === "error") {
       const why = V3_SHAPES.error(v);
-      return why ? { ok: false, why: "unreachable", detail: why } : { ok: false, why: "box-error", error: { code: String(v.error), message: `The box says ${String(v.error)}.`, fix: null } };
+      return why ? { ok: false, why: "unreachable", detail: why } : { ok: false, why: "box-error", error: { code: String(v.error), message: cli.boxSays(String(v.error)), fix: null } };
     }
     const why = V3_SHAPES[kind](v);
     if (why) return { ok: false, why: "unreachable", detail: why };
-    if (kind === "status" && (v.slots as { busy: number; total: number }).busy > (v.slots as { busy: number; total: number }).total) return { ok: false, why: "unreachable", detail: "slots: more busy than there are" };
-    if (kind === "hello" && installId && v.installId !== installId) return { ok: false, why: "unreachable", detail: "another install's answer" };
+    if (kind === "status" && (v.slots as { busy: number; total: number }).busy > (v.slots as { busy: number; total: number }).total) return { ok: false, why: "unreachable", detail: cli.readSlots };
+    if (kind === "hello" && installId && v.installId !== installId) return { ok: false, why: "unreachable", detail: cli.readOtherInstall };
     return { ok: true, answer: v as T, version: 3 };
   }
   const r = readEnvelopes(stdout, { command: V4_COMMAND[kind], installId: kind === "hello" ? undefined : installId });
   if (!r.ok) return { ok: false, why: "unreachable", detail: r.detail };
   const e = r.envelopes[0]!;
   if (e.error) return { ok: false, why: "box-error", error: { code: e.error.code, message: e.error.message, fix: e.error.fix } };
-  if (!e.result) return { ok: false, why: "unreachable", detail: "no result" };
+  if (!e.result) return { ok: false, why: "unreachable", detail: cli.readNoResult };
   const why = V4_RESULTS[kind](e.result);
   if (why) return { ok: false, why: "unreachable", detail: why };
-  if (kind === "hello" && installId && e.result.installId !== installId) return { ok: false, why: "unreachable", detail: "another install's answer" };
+  if (kind === "hello" && installId && e.result.installId !== installId) return { ok: false, why: "unreachable", detail: cli.readOtherInstall };
   return { ok: true, answer: { answers: e.answers, kind, ...e.result } as T, version: 4 };
 }

@@ -1,5 +1,6 @@
 // Small helpers the files in src/cmd/ share. Nothing here loads the box: see command.ts.
 import { type BoxCtx, type ErrorBody, EXIT, type Outcome } from "./command.ts";
+import { cli, common } from "./copy/index.ts";
 import type { OpsDeps } from "./ops.ts";
 
 export async function captured(c: BoxCtx, f: (ops: OpsDeps) => Promise<number>): Promise<{ lines: string[]; exit: number }> {
@@ -30,13 +31,13 @@ export const err = (code: ErrorBody["code"], message: string, who: ErrorBody["wh
 export async function typedYes(c: Pick<BoxCtx, "flags" | "deps" | "ask" | "say">, what: string, prompt: string): Promise<Outcome | undefined> {
   if (c.flags.yes !== undefined) return undefined;
   if (c.deps.terminal?.() === false) {
-    const line = `${what} asks a typed yes, and there is no terminal here. Add -y to answer it.`;
+    const line = cli.typedYesNoTerminal(what);
     c.say(line);
     return { exit: EXIT.usage, error: err("usage", line, "at-the-box") };
   }
-  if ((await c.ask(`${prompt ? `${prompt} ` : ""}Type yes to go on: `)).trim().toLowerCase() === "yes") return undefined;
-  c.say("Nothing changed.");
-  return { exit: EXIT.failed, did: "Nothing changed." };
+  if ((await c.ask(`${prompt ? `${prompt} ` : ""}${cli.typeYesToGoOn}`)).trim().toLowerCase() === "yes") return undefined;
+  c.say(common.nothingChanged);
+  return { exit: EXIT.failed, did: common.nothingChanged };
 }
 
 export async function settingsOf(c: BoxCtx, withBox = true) {

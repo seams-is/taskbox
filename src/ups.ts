@@ -1,6 +1,7 @@
 // OK when a UPS is seen over its USB cable (pmset -g ps) and the box runs on AC through it, WARN when none is seen under accept, SKIP for other plans.
 import type { Check, CheckContext } from "./checks.ts";
 import { awayOf } from "./config.ts";
+import { status as words } from "./copy/index.ts";
 
 type Row = Omit<Check, "name">;
 export const UPS_LIMIT_MS = 10_000;
@@ -23,23 +24,23 @@ export function parsePowerSource(out: string): PowerSource | undefined {
     if (!m || /^InternalBattery/.test(m[1]!)) continue;
     const pct = /(\d{1,3})%/.exec(m[2]!)?.[1];
     const state = /%;\s*([A-Za-z][A-Za-z ]{0,29}?)\s*(?:;|present|$)/.exec(m[2]!)?.[1];
-    src.ups = { name: clean(m[1]!, 40) || "a UPS", ...(pct !== undefined && Number(pct) <= 100 ? { percent: Number(pct) } : {}), ...(state ? { state: state.trim() } : {}) };
+    src.ups = { name: clean(m[1]!, 40) || words.aUps, ...(pct !== undefined && Number(pct) <= 100 ? { percent: Number(pct) } : {}), ...(state ? { state: state.trim() } : {}) };
     break;
   }
   return src;
 }
 
-const NOT_SEEN = "no UPS is seen. Under the restart plan accept, put the box and the router on a UPS, and connect its USB cable to the box so this line can see it. A UPS without the cable can't be seen: if yours has none, check it by its own light or screen";
+const NOT_SEEN = words.upsNotSeen;
 
 export function upsRow(src: PowerSource | undefined, plan: string | undefined): Row {
-  if (!src) return { status: "SKIP", detail: "pmset couldn't be read" };
+  if (!src) return { status: "SKIP", detail: words.pmsetUnread };
   if (src.ups) {
-    const level = [src.ups.percent !== undefined ? `battery ${src.ups.percent}%` : "", src.ups.state ?? ""].filter(Boolean).join(", ");
-    const what = `${src.ups.name}${level ? ` (${level})` : ""}`;
-    if (src.from === "AC Power") return { status: "OK", detail: `the box runs on AC through ${what}` };
-    return { status: "WARN", detail: `the box runs on ${what}'s battery now, so the power is off. It shuts down when the battery runs out, and then needs someone at the box` };
+    const level = [src.ups.percent !== undefined ? words.upsBattery(src.ups.percent) : "", src.ups.state ?? ""].filter(Boolean).join(", ");
+    const what = `${src.ups.name}${level ? words.upsLevel(level) : ""}`;
+    if (src.from === "AC Power") return { status: "OK", detail: words.upsOnAc(what) };
+    return { status: "WARN", detail: words.upsOnBattery(what) };
   }
-  if (plan !== "accept") return { status: "SKIP", detail: "no UPS is seen; the restart plan doesn't rely on one" };
+  if (plan !== "accept") return { status: "SKIP", detail: words.upsNotNeeded };
   return { status: "WARN", detail: NOT_SEEN };
 }
 

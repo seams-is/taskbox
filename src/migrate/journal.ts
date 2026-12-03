@@ -2,6 +2,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { isObj, plain, readOwnedJson, time, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
+import { update } from "../copy/index.ts";
 
 export const STEPS = ["loop", "read", "keys", "v2-jobs", "v3-loop", "settings", "tools", "accounts", "daemons", "events", "tidy", "proof"] as const;
 export type Step = (typeof STEPS)[number];
@@ -26,13 +27,13 @@ export const journalPath = (stateDir: string) => join(stateDir, "migrate-v3.json
 
 const steps = new Set<string>(STEPS);
 export function parseJournal(v: unknown): Journal | string {
-  if (!isObj(v) || v.v !== 1) return "it isn't a journal taskbox writes";
-  if (!plain(v.tag, 30) || !plain(v.to, 300) || !plain(v.back, 300) || !time(v.startedAt)) return "it names no upgrade";
-  if (!isObj(v.done) || !Object.entries(v.done).every(([k, at]) => steps.has(k) && time(at))) return "its steps aren't ones taskbox writes";
-  if (v.project !== undefined && !plain(v.project, 64)) return "its project isn't a name";
-  if (v.lifted !== undefined && v.lifted !== true) return "its gate isn't one taskbox writes";
-  if (v.notes !== undefined && !(Array.isArray(v.notes) && v.notes.length <= 20 && v.notes.every((n) => plain(n, 240)))) return "its notes aren't lines";
-  if (v.failed !== undefined && !plain(v.failed, 240)) return "its reason isn't a line";
+  if (!isObj(v) || v.v !== 1) return update.journalNotOurs;
+  if (!plain(v.tag, 30) || !plain(v.to, 300) || !plain(v.back, 300) || !time(v.startedAt)) return update.journalNoUpgrade;
+  if (!isObj(v.done) || !Object.entries(v.done).every(([k, at]) => steps.has(k) && time(at))) return update.journalBadSteps;
+  if (v.project !== undefined && !plain(v.project, 64)) return update.journalBadProject;
+  if (v.lifted !== undefined && v.lifted !== true) return update.journalBadGate;
+  if (v.notes !== undefined && !(Array.isArray(v.notes) && v.notes.length <= 20 && v.notes.every((n) => plain(n, 240)))) return update.journalBadNotes;
+  if (v.failed !== undefined && !plain(v.failed, 240)) return update.journalBadReason;
   return v as unknown as Journal;
 }
 
@@ -67,6 +68,6 @@ export function writeHeld(stateDir: string, h: Held | undefined, w: Pick<WriteRu
   writeOwnedText(heldPath(stateDir), `${JSON.stringify({ ...h, why: h.why.replace(/[^\x20-\x7e]/g, " ").slice(0, 240) })}\n`, { mode: 0o644, ...w });
 }
 export function readHeld(stateDir: string, rootUid = 0): Held | undefined {
-  const r = readOwnedJson(heldPath(stateDir), { owner: rootUid, max: 4096 }, (v) => (isObj(v) && plain(v.tag, 30) && plain(v.why, 240) && typeof v.waits === "boolean" ? (v as unknown as Held) : "it isn't a reason taskbox writes"));
+  const r = readOwnedJson(heldPath(stateDir), { owner: rootUid, max: 4096 }, (v) => (isObj(v) && plain(v.tag, 30) && plain(v.why, 240) && typeof v.waits === "boolean" ? (v as unknown as Held) : update.heldNotOurs));
   return r.kind === "ok" ? r.value : undefined;
 }

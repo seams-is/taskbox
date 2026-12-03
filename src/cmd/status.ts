@@ -1,10 +1,11 @@
 import type { CommandSpec } from "../command.ts";
+import { cli } from "../copy/index.ts";
 import { v3Answer } from "../cmdkit.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["status"],
-    summary: "The box now: its state, each VM, the last job, the next step. -w re-draws it as it changes.",
+    summary: cli.summaryStatus,
     who: ["anyone"],
     flags: ["json", "watch"],
     shell: true,
@@ -32,7 +33,7 @@ async function statusText(c: C) {
     const cfg = loadConfig(c.p.app, c.p.boxSettings);
     const { openWindow, windowLine } = await import("../settings/adminssh.ts");
     const temp = openWindow(cfg.adminSsh, c.ops.sys.now());
-    if (temp) extra.push(`Admin SSH: ${windowLine(temp, false)}.`);
+    if (temp) extra.push(cli.adminSshLine(windowLine(temp, false)));
     extra.push(...(await signerLines(c)));
     who = { remote: cfg.accounts.agent !== undefined && name === cfg.accounts.agent, admin: await isAdmin(c.ops.sys, name) };
   } catch {
@@ -69,7 +70,7 @@ async function streamBox(c: C, stream: NonNullable<C["stream"]>): Promise<number
     interrupt.off();
   }
   // stderr: stdout carries the envelopes only.
-  c.err("Stopped watching. taskbox status -w --json watches again.");
+  c.err(cli.stoppedWatchingJson);
   return 0;
 }
 
@@ -81,7 +82,7 @@ async function signerLines(c: C): Promise<string[]> {
   const r = readOwnedJson(updateFiles(rootStateOf(c.p)).signers, { owner: c.deps.rootUid ?? 0, max: 64 * 1024 }, (v) => parseSignerState(v) ?? "out of shape");
   if (r.kind !== "ok") return [];
   const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ");
-  return [...waitingOf(r.value).map((p) => `Signers:   ${clean(changeLine(p))}.`), ...(r.value.revokeProblem ? [`Signers:   FAIL ${clean(r.value.revokeProblem)}. No update installs and no key is added until it can be read.`] : [])];
+  return [...waitingOf(r.value).map((p) => cli.signersLine(clean(changeLine(p)))), ...(r.value.revokeProblem ? [cli.signersRevokeProblem(clean(r.value.revokeProblem))] : [])];
 }
 
 let timingsKept: { key: string; line: string | null } | undefined;

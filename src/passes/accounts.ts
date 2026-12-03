@@ -3,6 +3,7 @@ import { eventLog } from "../core/events.ts";
 import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { GUARD_FULL_MS } from "../guard.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 export const accountsPass: PlacedMaker = {
   name: "accounts",
@@ -17,10 +18,10 @@ export const accountsPass: PlacedMaker = {
       // Only a plain "no such user" counts as missing; anything else is a lookup that failed.
       const gone = r.code !== 0 && /no such user/i.test(r.stderr);
       if (gone && !missing) {
-        events.write({ type: "guard.service-missing", subject: name, actor: "guard", text: `The service account ${name} isn't on this Mac, so the loop can't run. As your admin user, type taskbox update.` });
-        c.log.write(`accounts: the service account ${name} isn't on this Mac`);
+        events.write({ type: "guard.service-missing", subject: name, actor: "guard", text: guardText.serviceAccountMissing(name) });
+        c.log.write(guardText.serviceAccountMissingLog(name));
       }
-      if (!gone && r.code === 0 && missing) c.log.write(`accounts: the service account ${name} is back`);
+      if (!gone && r.code === 0 && missing) c.log.write(guardText.serviceAccountBack(name));
       if (gone || r.code === 0) missing = gone;
     });
   },

@@ -15,6 +15,10 @@ import { watcherOps } from "../src/cli.ts";
 import { install } from "../src/install.ts";
 import { linkTarget } from "../src/layout.ts";
 import { rollbackWatch, undo } from "../src/ops.ts";
+import { brokerPathsOf } from "../src/keys.ts";
+import { changeControl, readControl } from "../src/availability.ts";
+import { rootStateOf } from "../src/core/paths.ts";
+import { writeBefore } from "../src/update/before.ts";
 import { FakeSys } from "./fake.ts";
 import { asRoot, CFG, fakeLaunchd, fakeTailscale, healthyBox, installDeps, quietBox, stageRelease, testBox } from "./helpers.ts";
 
@@ -151,7 +155,7 @@ t.close()`;
 // A box that runs v3 with the rollback watcher placed, as an update leaves it before its proof: an
 // install made to look like v2.6.1's (its tag, and no v3 record), then a second install over it, and
 // the watcher placed from the first, to go back to it.
-async function hopBox() {
+async function hopBox(backTag = "v2.6.1") {
   const first = new FakeSys();
   fakeLaunchd(first);
   healthyBox(first);
@@ -161,8 +165,8 @@ async function hopBox() {
   await asRoot(() => install(d0));
   const before = linkTarget(d0.paths.opt)!;
   const rec = JSON.parse(readFileSync(join(before, "installed.json"), "utf8"));
-  writeFileSync(join(before, "installed.json"), JSON.stringify({ ...rec, tag: "v2.6.1" }));
-  rmSync(join(before, "install.json"));
+  writeFileSync(join(before, "installed.json"), JSON.stringify({ ...rec, tag: backTag }));
+  if (backTag.startsWith("v2.")) rmSync(join(before, "install.json"));
 
   const sys = new FakeSys();
   const loaded = fakeLaunchd(sys);
@@ -206,6 +210,35 @@ describe("the rollback watcher and undo", () => {
     expect(readFileSync(h.d.paths.agentPlist, "utf8")).toBe(readFileSync(join(h.before, "app/launchd", "local.taskbox.loop.plist"), "utf8"));
     for (const l of [GUARD_LABEL, TAILSCALED_LABEL]) expect(existsSync(join(daemons, `${l}.plist`))).toBe(true);
     expect(outs.at(-1)).toBe(`system/${ROLLBACK_LABEL}`);
+  });
+
+  // The update's child couldn't go back, so the watcher did: the box is put back as it was before the update drained it.
+  test.serial("going back, it puts the box back as it was before the update, or says why it can't", async () => {
+    for (const was of ["paused", "unknown"] as const) {
+      const h = await hopBox();
+      // The drain left an op record, so undo asks launchd for op jobs to end.
+      h.sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args[0] === "list" ? { code: 0, stdout: "", stderr: "" } : undefined));
+      const me = process.getuid!();
+      const state = rootStateOf(h.d.paths);
+      const op = "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ";
+      const ctl = { sys: h.sys, state, rootUid: me, events: { write: () => ({}) } as never, log: () => {} };
+      if (was === "paused") writeBefore(state, { v: 1, op, type: "update", availability: "paused", reason: "rendering" }, { rootUid: me });
+      await changeControl(ctl, { kind: "drain", actor: `update ${op}`, reason: `update ${op}` });
+      const r = readControl(state.control, me);
+      await changeControl(ctl, { kind: "empty", gen: r.kind === "ok" ? r.value.gen : -1 });
+      h.sys.clock += ROLLBACK_AFTER_MS;
+      const log: string[] = [];
+      expect(await rollbackWatch(opsOf(h), (l) => log.push(l))).toBe(0);
+      expect(linkTarget(h.d.paths.opt)).toBe(h.before);
+      const now = readControl(state.control, me);
+      if (was === "paused") {
+        expect(now).toMatchObject({ kind: "ok", value: { availability: "paused", reason: "rendering" } });
+        expect(log.at(-1)).toBe("the box is paused again, as before the update");
+      } else {
+        expect(now).toMatchObject({ kind: "ok", value: { availability: "drained" } });
+        expect(log.at(-1)).toContain("the box stays drained");
+      }
+    }
   });
 
   // The watcher's real entry passes the service account's uid, so a later release's agents in its gui domain go.
@@ -362,9 +395,47 @@ describe("the rollback watcher and undo", () => {
 
   test("only a tag that says v2 drops guardwatch; a missing or unreadable tag keeps it, so the guard stays watched", async () => {
     const { laterDaemons } = await import("../src/hop.ts");
-    for (const t of [undefined, "", 3, "3.0.0", "taskbox"]) expect(laterDaemons(t)).toEqual(["local.taskbox.guardwatch"]);
-    for (const t of ["v3.0.0-rc.1", "v4.0.0"]) expect(laterDaemons(t)).toEqual(["local.taskbox.guardwatch"]);
+    for (const t of [undefined, "", 3, "3.0.0", "taskbox"]) expect(laterDaemons(t)).toEqual(["local.taskbox.guardwatch", "local.taskbox.broker"]);
+    for (const t of ["v3.0.0-rc.1", "v4.0.0"]) expect(laterDaemons(t)).toEqual(["local.taskbox.guardwatch", "local.taskbox.broker"]);
     for (const t of ["v2.6.1", "v2.0.0"]) expect(laterDaemons(t)).toEqual([]);
+  });
+
+  // taskbox-1 at 16:33: rc.7's update rolled back to rc.5, and undo booted out the GitHub key keeper and removed
+  // its plist, so every GitHub call of the loop failed as "network" and the VMs sat at starting a VM.
+  test.serial("a go-back to a v3 install keeps the key keeper, starts it again on the kept code, and reaches GitHub before it is done", async () => {
+    const h = await hopBox("v3.0.0-rc.5");
+    const keeper = "local.taskbox.broker";
+    const plist = join(dirname(h.d.paths.guardPlist), `${keeper}.plist`);
+    writeFileSync(plist, "the newer release's");
+    h.loaded.add(keeper);
+    const keys = brokerPathsOf(h.d.paths).keys;
+    mkdirSync(keys, { recursive: true });
+    writeFileSync(join(keys, "runner-1234.pem"), "held");
+    const calls: string[] = [];
+    h.sys.responders.unshift((cmd, args) => (cmd === "/bin/launchctl" && args.some((a) => a.includes(keeper)) ? (calls.push(args[0]!), undefined) : undefined));
+    const asked: string[] = [];
+    const said: string[] = [];
+    const reach = { here: () => h.loaded.has(keeper), ask: async (a: { ask: string }) => (asked.push(a.ask), { ok: true as const }) };
+    expect(await undo({ ...opsOf(h), say: (l) => said.push(l), ask: async () => "yes" }, { reach })).toBe(0);
+    expect(linkTarget(h.d.paths.opt)).toBe(h.before);
+    // Kept, on the kept install's own plist, booted out and in again so it runs that install's code.
+    expect(readFileSync(plist, "utf8")).toBe(readFileSync(join(h.before, "app/launchd", `${keeper}.plist`), "utf8"));
+    expect(h.loaded.has(keeper)).toBe(true);
+    expect(calls).toEqual(["bootout", "bootstrap"]);
+    expect(asked).toEqual(["group-state"]);
+    expect(said.join(" ")).toContain("GitHub answers the box through the key keeper.");
+  });
+
+  test.serial("a go-back whose keeper doesn't reach GitHub says so, and is still a go-back", async () => {
+    const h = await hopBox("v3.0.0-rc.5");
+    const keys = brokerPathsOf(h.d.paths).keys;
+    mkdirSync(keys, { recursive: true });
+    writeFileSync(join(keys, "runner-1234.pem"), "held");
+    const said: string[] = [];
+    const reach = { here: () => true, ask: async () => ({ ok: false as const, why: "the GitHub key keeper isn't running", class: "network" as const }) };
+    expect(await undo({ ...opsOf(h), say: (l) => said.push(l), ask: async () => "yes" }, { reach })).toBe(0);
+    expect(linkTarget(h.d.paths.opt)).toBe(h.before);
+    expect(said.join(" ")).toContain("GitHub doesn't answer the box through the key keeper yet: the GitHub key keeper isn't running.");
   });
 
   test.serial("undo by hand boots out daemons the install gone back to doesn't know, and keeps its own", async () => {

@@ -3,6 +3,7 @@
 import type { Config, Paths } from "../config.ts";
 import type { Log } from "../log.ts";
 import type { Sys } from "../sys.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 export type Job = () => Promise<unknown>;
 
@@ -22,6 +23,7 @@ export interface PassCtx {
   writer: boolean; // the guard under its current label, the one writer of root's state
   rootUid?: number;
   ws?: () => Promise<unknown>;
+  chown?: (path: string, uid: number, gid: number) => void; // tests only: the guard runs as root and uses lchown
 }
 
 export interface PassMaker {
@@ -42,7 +44,7 @@ export function makePasses(makers: readonly PassMaker[], c: PassCtx, log: (line:
       const p = m.make(c);
       if (p) out.push(p);
     } catch (e) {
-      const why = `the ${m.name} pass couldn't start: ${String((e as Error)?.message ?? e).slice(0, 120)}`;
+      const why = guardText.passCouldntStart(m.name, String((e as Error)?.message ?? e).slice(0, 120));
       log(why);
       problems.set(m.name, why);
     }
@@ -61,7 +63,7 @@ export class Passes {
     private failed: Map<string, string> = new Map(),
   ) {
     const names = list.map((p) => p.name);
-    if (new Set(names).size !== names.length) throw new Error("two guard passes share a name");
+    if (new Set(names).size !== names.length) throw new Error(guardText.passesShareName);
   }
   private run(p: GuardPass, job: Job | undefined): void {
     if (!job || this.running.has(p.name)) return;
@@ -84,9 +86,9 @@ export class Passes {
   private failure(name: string, e: unknown): void {
     const why = String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 120);
     const was = this.counts.get(name) ?? 0;
-    if (!was) this.log(`the ${name} pass failed: ${why}`);
+    if (!was) this.log(guardText.passFailed(name, why));
     this.counts.set(name, was + 1);
-    this.failed.set(name, `the ${name} pass failed${was ? ` ${was + 1} times` : ""}: ${why}`);
+    this.failed.set(name, guardText.passFailedTimes(name, was ? guardText.passTimes(was + 1) : "", why));
   }
   private cleared(name: string): void {
     if (!this.counts.has(name)) return;

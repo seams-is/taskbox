@@ -6,6 +6,7 @@ import { syncFolder, writeOwnedText } from "../core/rootfile.ts";
 import { emptyState, type WsState } from "./model.ts";
 import { readStateFile } from "./read.ts";
 import { type StateRead, stateText } from "./store.ts";
+import { workspaces } from "../copy/index.ts";
 
 export interface WriteDeps {
   rootUid?: number;
@@ -64,7 +65,7 @@ export type Changed<T> = { ok: true; value: T; state: WsState; written: boolean;
 export function change<T>(d: WriteDeps, path: string, fn: (s: WsState) => { state?: WsState; value: T }): Promise<Changed<T>> {
   return locked(() => {
     const r = current(path, d.rootUid ?? 0);
-    if (r.kind === "bad" || r.kind === "newer") return { ok: false as const, why: `the workspaces state can't be used: ${r.why}` };
+    if (r.kind === "bad" || r.kind === "newer") return { ok: false as const, why: workspaces.stateCantUse(r.why) };
     const before = r.kind === "ok" ? r.state : emptyState();
     const out = fn(before);
     const next = out.state;
@@ -76,7 +77,7 @@ export function change<T>(d: WriteDeps, path: string, fn: (s: WsState) => { stat
     } catch (e) {
       // Kept in memory: nothing that reads the file sees it, and the next change starts from it.
       unwritten.set(path, next);
-      return { ok: true as const, value: out.value, state: next, written: false, unsaved: `the workspaces state couldn't be written: ${String((e as Error)?.message ?? e).slice(0, 120)}` };
+      return { ok: true as const, value: out.value, state: next, written: false, unsaved: workspaces.stateNotWritten(String((e as Error)?.message ?? e).slice(0, 120)) };
     }
   });
 }

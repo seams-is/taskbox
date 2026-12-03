@@ -1,11 +1,12 @@
 // What a removed feature (network capture, logins display) left on a box goes, once.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readRecord, writeRecord } from "../src/accounts.ts";
 import { paths } from "../src/config.ts";
 import { NETWATCH_LABEL, retiredPaths, tidyRetired } from "../src/retired.ts";
+import { rollbackWatchPaths } from "../src/hop.ts";
 import { FakeSys } from "./fake.ts";
 import { Dir } from "./fake-dir.ts";
 
@@ -84,6 +85,24 @@ describe("what network capture and the logins display left", () => {
     writeFileSync(r.plist, "netwatch");
     await pass.next!(sys.now() + 61_000, false)!();
     expect(existsSync(r.plist)).toBe(true);
+  });
+
+  // A release that can still roll back keeps what the release it goes back to may need: the tidy waits for the proof.
+  test("while a rollback watch is placed and unproved, the keeping pass deletes nothing; once proved, it tidies", async () => {
+    const { p, r, sys } = oldBox();
+    sys.responders.push((cmd) => (cmd === "/usr/sbin/sysctl" ? { code: 1, stdout: "", stderr: "" } : undefined));
+    const watch = rollbackWatchPaths(p).file;
+    mkdirSync(dirname(watch), { recursive: true });
+    writeFileSync(watch, JSON.stringify({ v: 1, tag: "v3.0.0-rc.8", to: "/a", back: "/b", placedAt: sys.now(), deadline: sys.now() + 70 * 60_000 }));
+    const c = { sys, cfg: {}, p, log: { write: () => {} }, writer: true, rootUid: process.getuid!() } as never;
+    await import("../src/passes/index.ts");
+    const { keepingPass } = await import("../src/passes/keeping.ts");
+    const pass = keepingPass.make(c)!;
+    await pass.start!(sys.now())!();
+    expect(existsSync(r.plist)).toBe(true);
+    writeFileSync(watch, JSON.stringify({ ...JSON.parse(readFileSync(watch, "utf8")), proved: true }));
+    await pass.next!(sys.now() + 61_000, false)!();
+    expect(existsSync(r.plist)).toBe(false);
   });
 
   test("_taskboxnet and its group go once nothing runs as it, and leave the accounts record", async () => {

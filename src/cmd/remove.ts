@@ -1,11 +1,12 @@
 // taskbox remove: takes taskbox off the box as an op in phases, as root at the box's terminal; refused over SSH. The box's name is typed first and each account and home deleted asks its own yes.
 import type { CommandSpec } from "../command.ts";
 import { overSsh } from "../cmdkit.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["remove"],
-    summary: "Takes taskbox off this box, in phases, after its name is typed. At the box's terminal only.",
+    summary: cli.summaryRemove,
     who: ["admin"],
     root: true,
     typed: true,

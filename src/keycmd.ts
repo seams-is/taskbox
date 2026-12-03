@@ -12,6 +12,7 @@ import { listOps } from "./core/ops.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { readApprovers } from "./core/approvers.ts";
 import { ROTATE, type Which, WHICH } from "./optypes/keys.ts";
+import { github } from "./copy/index.ts";
 
 const err = (code: ErrorBody["code"], message: string): ErrorBody => ({ code, message, fix: null, who: "at-the-box" });
 const fail = (c: BoxCtx, line: string, code: ErrorBody["code"] = "failed"): Outcome => (c.say(line), { exit: code === "usage" ? EXIT.usage : EXIT.failed, error: err(code, line) });
@@ -36,9 +37,9 @@ async function atBoxDeps(c: BoxCtx, admin: string): Promise<AtBox> {
 type Admin = { admin: { name: string; uid: number } };
 async function gate(c: BoxCtx, what: string): Promise<Admin | { out: Outcome }> {
   const { overSsh } = await import("./cmdkit.ts");
-  if (await overSsh(c)) return { out: fail(c, `taskbox ${what} runs at the box only, as your admin user: the box's own screen is what you check.`, "refused-over-ssh") };
+  if (await overSsh(c)) return { out: fail(c, github.keyGateOverSsh(what), "refused-over-ssh") };
   const a = await adminOf(c);
-  return a ? { admin: a } : { out: fail(c, `Run taskbox ${what} at the box as your admin user.`, "denied") };
+  return a ? { admin: a } : { out: fail(c, github.keyGateNotAdmin(what), "denied") };
 }
 
 export async function keyTrust(c: BoxCtx): Promise<Outcome> {
@@ -47,7 +48,7 @@ export async function keyTrust(c: BoxCtx): Promise<Outcome> {
   const a = g.admin;
   const { trustApprover } = await import("./approverkeys.ts");
   const code = await trustApprover(await atBoxDeps(c, a.name));
-  return { exit: code, changed: code === 0, did: code === 0 ? "Pinned the approver key." : "Nothing changed." };
+  return { exit: code, changed: code === 0, did: code === 0 ? github.keyTrustDid : github.keyNothingChanged };
 }
 
 export async function keyTrustRelease(c: BoxCtx): Promise<Outcome> {
@@ -57,7 +58,7 @@ export async function keyTrustRelease(c: BoxCtx): Promise<Outcome> {
   const { updateFiles } = await import("./update/box.ts");
   const d = await atBoxDeps(c, g.admin.name);
   const code = await trustRelease({ ...d, file: c.args[0]!, signersFile: updateFiles(d.state).signers });
-  return { exit: code, changed: code === 0, did: code === 0 ? "Pinned the release keys." : "Nothing changed." };
+  return { exit: code, changed: code === 0, did: code === 0 ? github.keyTrustReleaseDid : github.keyNothingChanged };
 }
 
 export async function keyReset(c: BoxCtx): Promise<Outcome> {
@@ -66,32 +67,32 @@ export async function keyReset(c: BoxCtx): Promise<Outcome> {
   const a = g.admin;
   const { resetApprover } = await import("./approverkeys.ts");
   const code = await resetApprover(await atBoxDeps(c, a.name));
-  return { exit: code, changed: code === 0, did: code === 0 ? "Cleared the approver keys." : "Nothing changed." };
+  return { exit: code, changed: code === 0, did: code === 0 ? github.keyResetDid : github.keyNothingChanged };
 }
 
 export async function keyRotate(c: BoxCtx): Promise<Outcome> {
   const which = c.args[0] as Which;
-  if (!WHICH.includes(which)) return fail(c, "key rotate takes one of runner, source, approver and tailscale.", "usage");
-  if (which === "approver") return fail(c, "key rotate approver runs on the controller that holds the approver key: there, taskbox key rotate approver. Each box then shows the new key at taskbox confirm.", "denied");
-  if (c.opts.state !== undefined || c.opts.seal !== undefined || c.opts.new !== undefined) return fail(c, "--state, --seal and --new are the controller's, for a signed key rotate.", "usage");
+  if (!WHICH.includes(which)) return fail(c, github.keyRotateUsage, "usage");
+  if (which === "approver") return fail(c, github.keyRotateApproverAtController, "denied");
+  if (c.opts.state !== undefined || c.opts.seal !== undefined || c.opts.new !== undefined) return fail(c, github.keyRotateControllerFlags, "usage");
   const g = await gate(c, `key rotate ${which}`);
   if ("out" in g) return g.out;
   const a = g.admin;
-  if (c.flags.detach !== undefined) return fail(c, "At the box the rotation runs in this terminal, so --detach isn't taken here. From the controller it detaches.", "usage");
+  if (c.flags.detach !== undefined) return fail(c, github.keyRotateNoDetach, "usage");
   const { bootId } = await import("./core/boot.ts");
   const { openAtBox, opReader, recorded } = await import("./keyops.ts");
   const sys = c.ops.sys;
   const state = rootStateOf(c.p);
   const ops = { dir: state.ops, owner: c.deps.rootUid ?? 0, chown: c.chown };
   const boot = await bootId(sys);
-  if (!boot) return fail(c, "This boot's identity can't be read, so the rotation can't be recorded. Nothing changed.");
+  if (!boot) return fail(c, github.keyRotateNoBootId);
   const opened = openAtBox({ ops, which, now: sys.now(), boot, actor: `admin ${a.name}`, params: { from: "box" } });
   if ("why" in opened) return fail(c, opened.why, "busy");
   const { op, send } = opened;
   const read = opReader(ops, op.id);
   let interrupted = false;
   const live = () => !interrupted && read()?.state === "running";
-  c.say(`Rotating the ${which} key (${op.id}). The old key works until the new one is proved. taskbox op cancel ${op.id} ${which === "tailscale" ? "before reconnecting" : "before switching"} stops it.`);
+  c.say(github.keyRotating(which, op.id, which === "tailscale" ? github.keyRotatingBeforeReconnecting : github.keyRotatingBeforeSwitching));
   process.on("SIGINT", () => {
     // A Tailscale rotation stops at its next look, so it can put back the old sign-in and the socket.
     if (which === "tailscale") {
@@ -99,9 +100,9 @@ export async function keyRotate(c: BoxCtx): Promise<Outcome> {
       return;
     }
     try {
-      send({ end: { state: "failed", why: "stopped at the box with Ctrl-C" } });
+      send({ end: { state: "failed", why: github.keyRotateCtrlCWhy } });
     } catch {}
-    c.say("Stopped. The old key is still in use; a new App made already is finished by the next taskbox key rotate.");
+    c.say(github.keyRotateCtrlC);
     process.exit(130);
   });
   const phase = (ph: string, text?: string) => send({ phase: ph, ...(text ? { progress: { text: text.slice(0, 120) } } : {}) });
@@ -118,14 +119,14 @@ export async function keyRotate(c: BoxCtx): Promise<Outcome> {
       const d = { sys, tailscale: c.p.tailscale, socket: c.p.tailscaleSocket, tag: tagOf(cfg), hostname: cfg.runnerNamePrefix, pinFile: tailnetPinPath(state.dir), rootUid: root, chown: c.chown, say: c.say, phase, event, live, ...box };
       exit = await rotateTailscale(d, (url) => {
         // The link is said here, on the admin's own terminal, and nowhere else.
-        c.say("Open this link in a browser signed in to your Tailscale account, and approve the box. Whoever opens it first takes the box, so open it now and share it with nobody:");
+        c.say(github.keyRotateTsLinkIntro);
         c.say(`  ${url}`);
       });
     } else exit = await rotateAtBox(c, which, a, { op: op.id, since: op.startedAt, deadline: op.deadline!, live, phase, event, confirmSwitching: () => recorded({ sys, read }, "switching") });
   } finally {
-    if (live()) send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: "the rotation stopped; the command said why" } });
+    if (live()) send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: github.keyRotateStoppedCommand } });
   }
-  return { exit, changed: exit === 0, did: exit === 0 ? `Rotated the ${which} key.` : "The old key is still in use." };
+  return { exit, changed: exit === 0, did: exit === 0 ? github.keyRotateDid(which) : github.keyRotateDidNot };
 }
 
 async function rotateAtBox(c: BoxCtx, role: AppRole, admin: { name: string; uid: number }, o: { op: string; since: number; deadline: number; live(): boolean; phase(p: string, t?: string): void; event(t: string, x: string, d?: Record<string, string | number | boolean>): void; confirmSwitching(): Promise<void> }): Promise<number> {
@@ -140,7 +141,7 @@ async function rotateAtBox(c: BoxCtx, role: AppRole, admin: { name: string; uid:
   const sys = c.ops.sys;
   const gh = await uidOf(sys, BROKER_ACCOUNT);
   const gid = await sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((r) => (r.code === 0 ? Number(r.stdout.trim()) : Number.NaN), () => Number.NaN);
-  if (gh === undefined || !Number.isInteger(gid)) return (c.say(`The GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac. As your admin user, type taskbox update first.`), 1);
+  if (gh === undefined || !Number.isInteger(gid)) return (c.say(github.keyRotateNoKeeperAccount(BROKER_ACCOUNT)), 1);
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
   const state = rootStateOf(c.p);
   const asAdmin = (args: string[]) => ["asuser", String(admin.uid), SUDO, "-u", admin.name, "--", ...args];
@@ -176,35 +177,35 @@ async function rotateAtBox(c: BoxCtx, role: AppRole, admin: { name: string; uid:
             listener?.kill();
             resolve(g);
           };
-          const stopWatch = sys.every(2000, () => (o.live() ? undefined : finish({ stop: "The rotation ended (its deadline, or op cancel)." })));
+          const stopWatch = sys.every(2000, () => (o.live() ? undefined : finish({ stop: github.keyRotateAtBoxEnded })));
           const proc = sys.spawn("/bin/launchctl", asAdmin(["/opt/taskbox/bin/bun", "--no-install", "--no-env-file", "--cwd=/", "--config=/opt/taskbox/app/bunfig.run.toml", "/opt/taskbox/app/src/cli.ts", "connect", "listen"]), {
             stdin: `${JSON.stringify(setup)}\n`,
             onLine: (l) => {
               try {
                 const e = JSON.parse(l) as Record<string, unknown>;
-                if (Number.isInteger(e.port)) c.say("If the browser doesn't open, type taskbox key rotate again.");
+                if (Number.isInteger(e.port)) c.say(github.keyRotateBrowserDidntOpen);
                 else if (typeof e.code === "string" && e.state === st) finish({ code: e.code });
-                else if (e.timeout === true) finish({ stop: "No App was made in time. The old App is still in use." });
+                else if (e.timeout === true) finish({ stop: github.keyRotateNoAppInTime });
               } catch {}
             },
           });
           listener = { kill: () => void (proc.pid ? process.kill(proc.pid, "SIGTERM") : undefined) };
-          void proc.exited?.then(() => finish({ stop: "taskbox's page for GitHub stopped before GitHub sent the App back. The old App is still in use." }));
+          void proc.exited?.then(() => finish({ stop: github.keyRotatePageStopped }));
         }),
     },
     role,
   );
-  if (exit === 0) c.say("Sign out of GitHub in that browser window now: your picture, top right, Sign out.");
+  if (exit === 0) c.say(github.keyRotateSignOut);
   return exit;
 }
 
 // Only signed, from a paired controller.
 export async function keyAddHere(c: BoxCtx): Promise<Outcome> {
-  return fail(c, "key add approver is signed from a paired controller: there, taskbox key add approver --box NAME. The box then shows the new key at taskbox confirm.", "denied");
+  return fail(c, github.keyAddAtController, "denied");
 }
 
 export async function keyCode(c: BoxCtx): Promise<Outcome> {
-  if (typeof c.opts.state !== "string" || typeof c.opts.code !== "string") return fail(c, "key code takes --state and --code.", "usage");
+  if (typeof c.opts.state !== "string" || typeof c.opts.code !== "string") return fail(c, github.keyCodeUsage, "usage");
   return spoolAsk(c, (await import("./keyrotate.ts")).KEY_CODE, { op: c.args[0]!, state: c.opts.state, code: c.opts.code });
 }
 
@@ -212,13 +213,13 @@ async function spoolAsk(c: BoxCtx, kind: string, body: Record<string, unknown>):
   const { ask, askDeps } = await import("./core/asker.ts");
   const r = await ask(askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid), kind, body);
   if ("no" in r) return fail(c, r.no);
-  if (!r.outcome) return fail(c, `The box's guard hasn't answered the ${kind} request (${r.id}). taskbox check says why.`);
+  if (!r.outcome) return fail(c, github.keySpoolNoAnswer(kind, r.id));
   c.say(r.outcome.said);
   return r.outcome.ok ? { exit: EXIT.ok, changed: true, result: { request: r.id } } : { exit: EXIT.failed, error: err(r.outcome.code ?? "failed", r.outcome.said) };
 }
 
 export async function keyOffer(c: BoxCtx): Promise<Outcome> {
-  if (typeof c.opts.key !== "string") return fail(c, "key offer approver takes --key, the key's base64.", "usage");
+  if (typeof c.opts.key !== "string") return fail(c, github.keyOfferUsage, "usage");
   return spoolAsk(c, (await import("./approverkeys.ts")).OFFER_KIND, { key: c.opts.key });
 }
 
@@ -265,7 +266,7 @@ export async function keyRows(c: Pick<BoxCtx, "p" | "deps" | "ops" | "uid">): Pr
         const fp = pem ? appKeyFingerprint(pem) : undefined;
         if (fp) r.fingerprint = fp;
       }
-    } else r.note = "none yet: taskbox connect github";
+    } else r.note = github.keyRowNone;
     const op = rotation(role);
     if (op) r.rotation = op;
     rows.push(r);
@@ -273,25 +274,25 @@ export async function keyRows(c: Pick<BoxCtx, "p" | "deps" | "ops" | "uid">): Pr
   const a = readApprovers(state.approvers, rootUid);
   if (a.kind === "ok" && a.value.keys.length) {
     for (const k of a.value.keys) rows.push({ key: "approver", fingerprint: k.fingerprint, ageDays: days(k.pinnedAt), pinned: k.gen, ...(rotation("approver") ? { rotation: rotation("approver")! } : {}) });
-  } else rows.push({ key: "approver", note: a.kind === "bad" ? `approvers.json can't be read (${a.why})` : "none pinned: at the box, taskbox key trust approver" });
+  } else rows.push({ key: "approver", note: a.kind === "bad" ? github.keyRowApproversUnreadable(a.why) : github.keyRowNoneApprover });
   const { readOffer } = await import("./approverkeys.ts");
   const { fingerprint } = await import("./approver.ts");
   const offer = readOffer(state, rootUid, now);
   // The offer's base64 is public, as any public key's.
-  if (offer) rows.push({ key: "approver", fingerprint: fingerprint(offer.key), offered: offer.key.split(" ")[1]!, note: "offered by a controller and waiting: a paired controller approves it with taskbox key add approver" });
+  if (offer) rows.push({ key: "approver", fingerprint: fingerprint(offer.key), offered: offer.key.split(" ")[1]!, note: github.keyRowOffered });
   const tn = readTailnetPin(tailnetPinPath(state.dir), rootUid);
-  rows.push({ key: "tailscale", ...(tn ? { note: `pinned to its tailnet` } : { note: "its tailnet isn't pinned: at the box, taskbox update pins it" }), ...(rotation("tailscale") ? { rotation: rotation("tailscale")! } : {}) });
+  rows.push({ key: "tailscale", ...(tn ? { note: github.keyRowTailnetPinned } : { note: github.keyRowTailnetNotPinned }), ...(rotation("tailscale") ? { rotation: rotation("tailscale")! } : {}) });
   return rows;
 }
 
 export function keyLines(rows: KeyRow[]): string[] {
   return rows.map((r) => {
     const parts = [r.key.padEnd(9)];
-    if (r.slug || r.app) parts.push(`${r.slug ?? "App"}${r.app ? ` (App ${r.app})` : ""}`);
+    if (r.slug || r.app) parts.push(github.keyListApp(r.slug ?? github.keyListAppFallback, r.app));
     if (r.fingerprint) parts.push(r.fingerprint);
-    if (r.ageDays !== undefined) parts.push(`${r.ageDays} day${r.ageDays === 1 ? "" : "s"} old`);
+    if (r.ageDays !== undefined) parts.push(github.keyListAge(r.ageDays));
     if (r.note) parts.push(r.note);
-    if (r.rotation) parts.push(`rotation: in progress (${r.rotation})`);
+    if (r.rotation) parts.push(github.keyListRotation(r.rotation));
     return parts.join("  ");
   });
 }

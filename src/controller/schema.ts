@@ -40,6 +40,7 @@ export interface BoxCheck {
   name: string;
   status: (typeof STATUSES)[number] | null;
   detail?: string;
+  fix?: string;
 }
 export interface Checks {
   answers: number;

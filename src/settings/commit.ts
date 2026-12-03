@@ -4,19 +4,20 @@ import { safeParse } from "../core/rootfile.ts";
 import { BOX_LINUX, unknownKeys, within } from "./classes.ts";
 import { checkConfig, type Config } from "./core.ts";
 import { DOC_MAX, SETTINGS_V, type Validated } from "./inforce.ts";
+import { settings as settingsText } from "../copy/index.ts";
 
 type Doc = Record<string, unknown>;
 const isDoc = (v: unknown): v is Doc => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export function fileDoc(name: string, text: string): Doc | string {
-  if (Buffer.byteLength(text) > DOC_MAX) return `${name} is over ${DOC_MAX / 1024} KB`;
+  if (Buffer.byteLength(text) > DOC_MAX) return settingsText.commitDocOver(name, DOC_MAX / 1024);
   let v: unknown;
   try {
     v = safeParse(text);
   } catch (e) {
-    return `${name} isn't JSON taskbox reads: ${String((e as Error).message).replace(/[^\x20-\x7e]/g, " ").slice(0, 80)}`;
+    return settingsText.commitDocNotJson(name, String((e as Error).message).replace(/[^\x20-\x7e]/g, " ").slice(0, 80));
   }
-  return isDoc(v) ? v : `${name} isn't a JSON object`;
+  return isDoc(v) ? v : settingsText.commitDocNotObject(name);
 }
 
 export function overlaid(product: Doc, overlay: Doc): { doc: Doc; kept: Doc; ignored: string[] } {
@@ -46,7 +47,7 @@ const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/[^\x20-\
 export type Checked = { ok: true; v: Validated } | { ok: false; why: string };
 
 export function validateCommit(o: { sha: string; repo: string; box: string; product: string | undefined; overlay: string | undefined; now: number }): Checked {
-  if (o.product === undefined) return { ok: false, why: "the settings repo has no taskbox.json" };
+  if (o.product === undefined) return { ok: false, why: settingsText.commitNoTaskboxJson };
   const product = fileDoc("taskbox.json", o.product);
   if (typeof product === "string") return { ok: false, why: product };
   try {
@@ -63,7 +64,7 @@ export function validateCommit(o: { sha: string; repo: string; box: string; prod
   try {
     check(doc);
   } catch (e) {
-    return { ok: true, v: { ...base, overlay: null, doc: product, overlayIgnored: ignored, overlayProblem: `with ${name}, ${why(e).replace(/^taskbox\.json: /, "")}`.slice(0, 240) } };
+    return { ok: true, v: { ...base, overlay: null, doc: product, overlayIgnored: ignored, overlayProblem: settingsText.commitWith(name, why(e).replace(/^taskbox\.json: /, "")).slice(0, 240) } };
   }
   return { ok: true, v: { ...base, overlay: kept, doc, overlayIgnored: ignored } };
 }

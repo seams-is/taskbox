@@ -7,6 +7,7 @@ import { API, type Fetch, get, MAX, RELEASE_TAG, STATEMENT } from "./releases.ts
 import { configOrStop, connectBox, type Deps, isStop, sshDeps, tailnetOrStop } from "./reach.ts";
 import { readAnswer } from "./schema.ts";
 import { boxCall, remoteLine } from "./ssh.ts";
+import { controller } from "../copy/index.ts";
 
 export const OFFLINE_MS = 5 * 60_000;
 export const LABEL = "local.taskbox.notify";
@@ -83,8 +84,8 @@ async function newReleases(d: NotifyDeps, src: Source, kept: ReleaseMemory | und
     const link = (Array.isArray(x.assets) ? (x.assets as Record<string, unknown>[]) : []).find((a) => a?.name === STATEMENT)?.browser_download_url;
     const got = link === `https://github.com/${repo}/releases/download/${tag}/${STATEMENT}` ? await get(d.fetch!, link, MAX[STATEMENT], 15_000) : undefined;
     const st = got?.ok ? parseStatement(new TextDecoder().decode(got.value)) : undefined;
-    const commit = st && st.tag === tag ? `Commit ${st.commit.slice(0, 7)}` : "No statement taskbox reads";
-    notes.push({ box: "", title: `taskbox ${tag} published`, body: `${commit}, on ${repo}. Not signed here? Look before the boxes take it.` });
+    const commit = st && st.tag === tag ? controller.notifyReleaseCommit(st.commit.slice(0, 7)) : controller.notifyReleaseNoStatement;
+    notes.push({ box: "", title: controller.notifyReleasePublishedTitle(tag), body: controller.notifyReleasePublishedBody(commit, repo) });
   }
   return { repo, seen: [...new Set([...tags, ...prev.seen])].slice(0, 50), readAt: now };
 }
@@ -97,7 +98,7 @@ function tell(m: BoxMemory, notes: Note[], now: number, cause: string, n: Note):
     last.held = (last.held ?? 0) + 1;
     return;
   }
-  const held = last?.held ? ` (${last.held} more since the last note)` : "";
+  const held = last?.held ? controller.notifyHeld(last.held) : "";
   notes.push({ ...n, body: `${n.body}${held}` });
   m.told[cause] = { at: now };
 }
@@ -117,15 +118,15 @@ async function oneBox(d: NotifyDeps, box: Paired, m: BoxMemory, id: string, stat
   if (!result) {
     m.offlineSince ??= now;
     if (!m.offline && now - m.offlineSince >= OFFLINE_MS) {
-      tell(m, notes, now, "offline", { box: name, title: `${name} is offline`, body: `This controller hasn't reached ${name} for 5 minutes. If it lost power, it may be waiting for its FileVault password.` });
+      tell(m, notes, now, "offline", { box: name, title: controller.notifyOfflineTitle(name), body: controller.notifyOfflineBody(name) });
       m.offline = true;
     }
   } else {
-    if (m.offline) tell(m, notes, now, "back", { box: name, title: `${name} is back`, body: `${name} answers again.` });
+    if (m.offline) tell(m, notes, now, "back", { box: name, title: controller.notifyBackTitle(name), body: controller.notifyBackBody(name) });
     delete m.offlineSince;
     delete m.offline;
     const word = typeof result.state === "string" ? result.state : null;
-    if (word && BAD.has(word) && word !== m.state) tell(m, notes, now, word, { box: name, title: `${name}: ${word}`, body: `Open taskbox to see why: taskbox status --box ${name}.` });
+    if (word && BAD.has(word) && word !== m.state) tell(m, notes, now, word, { box: name, title: controller.notifyStateTitle(name, word), body: controller.notifyStateBody(name) });
     m.state = word;
   }
 }
@@ -140,7 +141,7 @@ export async function notifyOnce(d: NotifyDeps): Promise<Note[]> {
   if (isStop(ts)) {
     for (const b of cfg.config.boxes) kept[b.node] = { ...mem.boxes[b.node], offlineSince: undefined };
     mem.self ??= {};
-    if (!mem.self.told?.tailscale) tell(mem.self, notes, d.now(), "tailscale", { box: "", title: "Tailscale is off on this Mac", body: "Open Tailscale and connect: the boxes can't be read until it is." });
+    if (!mem.self.told?.tailscale) tell(mem.self, notes, d.now(), "tailscale", { box: "", title: controller.notifyTailscaleOffTitle, body: controller.notifyTailscaleOffBody });
   } else {
     delete mem.self?.told?.tailscale;
     await Promise.all(

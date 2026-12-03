@@ -1,8 +1,9 @@
 import type { Paths } from "../config.ts";
 import type { Config } from "./core.ts";
+import { settings, settings as settingsText } from "../copy/index.ts";
 
 export type Kind = "macos" | "linux";
-export const KIND_WORD: Record<Kind, string> = { macos: "macOS", linux: "Linux" };
+export const KIND_WORD: Record<Kind, string> = { macos: settingsText.kindMacos, linux: settingsText.kindLinux };
 export const DEFAULT_TURN_IDLE_MINUTES = 5;
 export const DEFAULT_QUIET_TURN_MINUTES = 30;
 
@@ -130,7 +131,7 @@ export function mergeLabels(cfg: Config): Set<string> {
 export function forKind(cfg: Config, kind: Kind): Config {
   const base = cfg.base ?? cfg;
   if (kind === "macos") return { ...base, kind: "macos", base };
-  if (!base.linux) throw new Error("taskbox.json has no linux kind");
+  if (!base.linux) throw new Error(settings.noLinuxKind);
   // A kind's labels and sizes are its own: Linux never takes the macOS labels, merge label or sizes.
   const { labels: _l, mergeLabel: _m, sizes: _s, maxAtOnce: _c, warmSize: _w, ...shared } = base;
   return { ...shared, ...base.linux, kind: "linux", base };
@@ -144,59 +145,59 @@ export function pathsForKind(p: Paths, kind: Kind): Paths {
 export const IMAGE_PIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]+)?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/;
 
 export function checkKind(k: Partial<KindSettings>, where: string): void {
-  if (typeof k.label !== "string" || !ANY_LABEL.test(k.label) || RUNNER_DEFAULT_LABELS.includes(k.label.toLowerCase())) throw new Error(`taskbox.json: ${where}label is a label of letters, digits, . _ and -, never one every runner has`);
-  if (typeof k.image !== "string" || !IMAGE_PIN.test(k.image)) throw new Error(`taskbox.json: ${where}image is pinned by digest, as host/repo@sha256:<64 hex>`);
-  if (!Number.isInteger(k.vmCpus) || k.vmCpus! < 1 || k.vmCpus! > 8) throw new Error(`taskbox.json: ${where}vmCpus is 1 to 8`);
-  if (!Number.isInteger(k.vmMemoryMB) || k.vmMemoryMB! < 4096 || k.vmMemoryMB! > 24576) throw new Error(`taskbox.json: ${where}vmMemoryMB is 4096 to 24576`);
-  if (k.mergeLabel !== undefined && (typeof k.mergeLabel !== "string" || !ANY_LABEL.test(k.mergeLabel) || RUNNER_DEFAULT_LABELS.includes(k.mergeLabel.toLowerCase()))) throw new Error(`taskbox.json: ${where}mergeLabel is a label of letters, digits, . _ and -, never one every runner has`);
-  if (k.imageGB !== undefined && (typeof k.imageGB !== "number" || !Number.isFinite(k.imageGB) || k.imageGB < 0 || k.imageGB > 500)) throw new Error(`taskbox.json: ${where}imageGB is 0 to 500`);
-  if (k.imageName !== undefined && (typeof k.imageName !== "string" || !/^[\x20-\x7e]{1,80}$/.test(k.imageName))) throw new Error(`taskbox.json: ${where}imageName is up to 80 printable characters`);
+  if (typeof k.label !== "string" || !ANY_LABEL.test(k.label) || RUNNER_DEFAULT_LABELS.includes(k.label.toLowerCase())) throw new Error(settings.kindLabel(where));
+  if (typeof k.image !== "string" || !IMAGE_PIN.test(k.image)) throw new Error(settings.kindImage(where));
+  if (!Number.isInteger(k.vmCpus) || k.vmCpus! < 1 || k.vmCpus! > 8) throw new Error(settings.kindVmCpus(where));
+  if (!Number.isInteger(k.vmMemoryMB) || k.vmMemoryMB! < 4096 || k.vmMemoryMB! > 24576) throw new Error(settings.kindVmMemory(where));
+  if (k.mergeLabel !== undefined && (typeof k.mergeLabel !== "string" || !ANY_LABEL.test(k.mergeLabel) || RUNNER_DEFAULT_LABELS.includes(k.mergeLabel.toLowerCase()))) throw new Error(settings.kindMergeLabel(where));
+  if (k.imageGB !== undefined && (typeof k.imageGB !== "number" || !Number.isFinite(k.imageGB) || k.imageGB < 0 || k.imageGB > 500)) throw new Error(settings.kindImageGB(where));
+  if (k.imageName !== undefined && (typeof k.imageName !== "string" || !/^[\x20-\x7e]{1,80}$/.test(k.imageName))) throw new Error(settings.kindImageName(where));
 }
 
 export function checkLabels(c: Config): void {
   for (const [where, k] of [["", c], ["linux.", c.linux]] as const) {
     if (!k || !("labels" in k)) continue;
     const l: unknown = k.labels;
-    if (!Array.isArray(l) || !l.length || l.length > 8 || l.some((x) => typeof x !== "string" || !ANY_LABEL.test(x))) throw new Error(`taskbox.json: ${where}labels is 1 to 8 labels, letters, digits, . _ and -`);
-    if (l.some((x) => RUNNER_DEFAULT_LABELS.includes((x as string).toLowerCase()))) throw new Error(`taskbox.json: ${where}labels names a label every runner has, such as self-hosted`);
+    if (!Array.isArray(l) || !l.length || l.length > 8 || l.some((x) => typeof x !== "string" || !ANY_LABEL.test(x))) throw new Error(settings.kindLabels(where));
+    if (l.some((x) => RUNNER_DEFAULT_LABELS.includes((x as string).toLowerCase()))) throw new Error(settings.kindLabelsEveryRunner(where));
     // GitHub matches labels without regard to case, so the box does too.
-    if (new Set((l as string[]).map((x) => x.toLowerCase())).size !== l.length) throw new Error(`taskbox.json: ${where}labels names a label twice`);
-    if (l[0] !== k.label) throw new Error(`taskbox.json: ${where}labels starts with ${where}label`);
-    if (k.mergeLabel !== undefined && !l.includes(k.mergeLabel)) throw new Error(`taskbox.json: ${where}labels includes ${where}mergeLabel`);
+    if (new Set((l as string[]).map((x) => x.toLowerCase())).size !== l.length) throw new Error(settings.kindLabelsTwice(where));
+    if (l[0] !== k.label) throw new Error(settings.kindLabelsStartWith(where));
+    if (k.mergeLabel !== undefined && !l.includes(k.mergeLabel)) throw new Error(settings.kindLabelsInclude(where));
   }
   const own = kindsOf(c).flatMap((k) => labelsFor(c, k).map((x) => x.toLowerCase()));
-  if (new Set(own).size !== own.length) throw new Error("taskbox.json: no two kinds share a label");
+  if (new Set(own).size !== own.length) throw new Error(settings.kindsShareLabel);
   const all = kindsOf(c).flatMap((k) => sizesOf(c, k).flatMap((s) => s.labels.map((x) => x.toLowerCase())));
-  if (new Set(all).size !== all.length) throw new Error("taskbox.json: no label is in two sizes, and no two kinds share a label");
+  if (new Set(all).size !== all.length) throw new Error(settings.sizesShareLabel);
 }
 
 const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 const SIZE_KEYS = ["name", "labels", "vmCpus", "vmMemoryMB", "maxAtOnce"];
 
 export function checkSizes(c: Config): void {
-  if ("boxKeepsGB" in c && (typeof c.boxKeepsGB !== "number" || !Number.isFinite(c.boxKeepsGB) || c.boxKeepsGB < 4 || c.boxKeepsGB > 512)) throw new Error("taskbox.json: boxKeepsGB is what the box keeps for itself and its users, 4 to 512");
-  if ("vmsAtMost" in c && !int(c.vmsAtMost, 1, MAX_SLOTS)) throw new Error(`taskbox.json: vmsAtMost is the most VMs at once, 1 to ${MAX_SLOTS}`);
-  if ("cpuBudget" in c && !int(c.cpuBudget, 1, 256)) throw new Error("taskbox.json: cpuBudget is the most vCPUs across the VMs, 1 to 256");
+  if ("boxKeepsGB" in c && (typeof c.boxKeepsGB !== "number" || !Number.isFinite(c.boxKeepsGB) || c.boxKeepsGB < 4 || c.boxKeepsGB > 512)) throw new Error(settings.boxKeepsGB);
+  if ("vmsAtMost" in c && !int(c.vmsAtMost, 1, MAX_SLOTS)) throw new Error(settings.vmsAtMost(MAX_SLOTS));
+  if ("cpuBudget" in c && !int(c.cpuBudget, 1, 256)) throw new Error(settings.cpuBudget);
   for (const [where, k] of [["", c], ["linux.", c.linux]] as const) {
     if (!k) continue;
-    if ("maxAtOnce" in k && !int(k.maxAtOnce, 1, MAX_SLOTS)) throw new Error(`taskbox.json: ${where}maxAtOnce is 1 to ${MAX_SLOTS}`);
+    if ("maxAtOnce" in k && !int(k.maxAtOnce, 1, MAX_SLOTS)) throw new Error(settings.maxAtOnce(where, MAX_SLOTS));
     const names = new Set([DEFAULT_SIZE]);
     if ("sizes" in k) {
       const l: unknown = k.sizes;
-      if (!Array.isArray(l) || l.length > MAX_SIZES) throw new Error(`taskbox.json: ${where}sizes is a list of at most ${MAX_SIZES} sizes`);
+      if (!Array.isArray(l) || l.length > MAX_SIZES) throw new Error(settings.sizesList(where, MAX_SIZES));
       for (const x of l as unknown[]) {
         const s = x as Partial<SizeSettings>;
-        if (!s || typeof s !== "object" || Array.isArray(s) || Object.keys(s).some((key) => !SIZE_KEYS.includes(key))) throw new Error(`taskbox.json: each of ${where}sizes has only ${SIZE_KEYS.join(", ")}`);
-        if (typeof s.name !== "string" || !SIZE_NAME.test(s.name) || names.has(s.name)) throw new Error(`taskbox.json: each of ${where}sizes has its own short name in lower case, never ${DEFAULT_SIZE}`);
+        if (!s || typeof s !== "object" || Array.isArray(s) || Object.keys(s).some((key) => !SIZE_KEYS.includes(key))) throw new Error(settings.sizesKeys(where, SIZE_KEYS.join(", ")));
+        if (typeof s.name !== "string" || !SIZE_NAME.test(s.name) || names.has(s.name)) throw new Error(settings.sizesName(where, DEFAULT_SIZE));
         names.add(s.name);
         const ls: unknown = s.labels;
-        if (!Array.isArray(ls) || !ls.length || ls.length > 8 || ls.some((y) => typeof y !== "string" || !ANY_LABEL.test(y))) throw new Error(`taskbox.json: ${where}sizes ${s.name} has 1 to 8 labels, letters, digits, . _ and -`);
-        if (ls.some((y) => RUNNER_DEFAULT_LABELS.includes((y as string).toLowerCase()))) throw new Error(`taskbox.json: ${where}sizes ${s.name} names a label every runner has, such as self-hosted`);
-        if (!int(s.vmCpus, 1, 8)) throw new Error(`taskbox.json: ${where}sizes ${s.name} vmCpus is 1 to 8`);
-        if (!int(s.vmMemoryMB, 4096, 24576)) throw new Error(`taskbox.json: ${where}sizes ${s.name} vmMemoryMB is 4096 to 24576`);
-        if ("maxAtOnce" in s && !int(s.maxAtOnce, 1, MAX_SLOTS)) throw new Error(`taskbox.json: ${where}sizes ${s.name} maxAtOnce is 1 to ${MAX_SLOTS}`);
+        if (!Array.isArray(ls) || !ls.length || ls.length > 8 || ls.some((y) => typeof y !== "string" || !ANY_LABEL.test(y))) throw new Error(settings.sizeLabels(where, s.name));
+        if (ls.some((y) => RUNNER_DEFAULT_LABELS.includes((y as string).toLowerCase()))) throw new Error(settings.sizeLabelsEveryRunner(where, s.name));
+        if (!int(s.vmCpus, 1, 8)) throw new Error(settings.sizeVmCpus(where, s.name));
+        if (!int(s.vmMemoryMB, 4096, 24576)) throw new Error(settings.sizeVmMemory(where, s.name));
+        if ("maxAtOnce" in s && !int(s.maxAtOnce, 1, MAX_SLOTS)) throw new Error(settings.sizeMaxAtOnce(where, s.name, MAX_SLOTS));
       }
     }
-    if ("warmSize" in k && (typeof k.warmSize !== "string" || !names.has(k.warmSize))) throw new Error(`taskbox.json: ${where}warmSize names one of its sizes, or ${DEFAULT_SIZE}`);
+    if ("warmSize" in k && (typeof k.warmSize !== "string" || !names.has(k.warmSize))) throw new Error(settings.warmSize(where, DEFAULT_SIZE));
   }
 }

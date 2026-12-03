@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { readOwnedText } from "./core/rootfile.ts";
 import { USER_NAME } from "./access.ts";
 import { approverKeyProblem, FINGERPRINT, type Pin } from "./approver.ts";
+import { guard } from "./copy/index.ts";
 
 export type RootRead = { state: "missing" } | { state: "bad" } | { state: "ok"; value: Record<string, unknown> };
 
@@ -54,8 +55,8 @@ export function readPin(path: string, rootUid = 0): Pin {
 }
 
 export function writePin(d: RootWriter, path: string, pin: { key: string | null; gen: number; cleared: readonly string[] }): void {
-  if (pin.key !== null && approverKeyProblem(pin.key) !== undefined) throw new Error("not an approver key");
-  if (!Number.isInteger(pin.gen) || pin.gen < 1 || pin.gen > MAX_GEN) throw new Error("not a generation");
+  if (pin.key !== null && approverKeyProblem(pin.key) !== undefined) throw new Error(guard.pinNotApproverKey);
+  if (!Number.isInteger(pin.gen) || pin.gen < 1 || pin.gen > MAX_GEN) throw new Error(guard.pinNotGeneration);
   writeRootJson(d, path, { key: pin.key, gen: pin.gen, cleared: pin.cleared.slice(-MAX_CLEARED) });
 }
 

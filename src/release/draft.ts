@@ -1,5 +1,6 @@
 // The unsigned statement CI puts on a draft. What this release reads is set here: the settings schema,
 // the answers versions (N and N-1) and the oldest release that may update to it.
+import { release } from "../copy/index.ts";
 import { ANSWERS_V4 } from "../envelope.ts";
 import { REVOKES } from "./revokes.ts";
 import { channelOf, parseStatement, parseVersion, type Statement, statementText, tagOf, tarballName } from "../release.ts";
@@ -9,9 +10,9 @@ export const ANSWERS: [number, number] = [ANSWERS_V4 - 1, ANSWERS_V4];
 export const MIN_FROM = "2.6.1";
 
 export function draftStatement(o: { version: string; commit: string; tree: string; sha256: string; assets: Record<string, string>; pr: number; mergedAt: string; notes: string }): string {
-  if (!parseVersion(o.version)) throw new Error(`${o.version} isn't a release version`);
+  if (!parseVersion(o.version)) throw new Error(release.draftNotAVersion(o.version));
   // Every release names its revoke list, so a box can tell a list that is gone from none.
-  if (o.assets[REVOKES] === undefined) throw new Error(`the release carries no ${REVOKES}`);
+  if (o.assets[REVOKES] === undefined) throw new Error(release.draftNoRevokeList(REVOKES));
   const s: Statement = {
     v: 1,
     name: "taskbox",
@@ -31,6 +32,6 @@ export function draftStatement(o: { version: string; commit: string; tree: strin
     notes: o.notes.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 2000),
   };
   const text = statementText(s);
-  if (!parseStatement(text)) throw new Error("the statement isn't one taskbox reads: check each value");
+  if (!parseStatement(text)) throw new Error(release.draftStatementUnreadable);
   return text;
 }

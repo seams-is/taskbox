@@ -1,4 +1,5 @@
 // Every box command on the controller: sent over ssh as the pairing's agent account with --json, read by the shared schema.
+import { controller } from "../copy/index.ts";
 import { SAME_RELEASE_BUG } from "../bug.ts";
 import { type CommandSpec, EXIT, type Parsed, parse } from "../command.ts";
 import { POLL_MS, POLLS } from "../core/asker.ts";
@@ -45,8 +46,8 @@ export function cutBox(argv: readonly string[]): { sel?: string; rest: string[] 
       rest.push(a);
       continue;
     }
-    if (sel !== undefined) return { no: "--box is given twice." };
-    if (v === undefined || !NAME.test(v)) return { no: "--box takes a paired box's name, such as --box taskbox-1, or all." };
+    if (sel !== undefined) return { no: controller.forwardBoxTwice };
+    if (v === undefined || !NAME.test(v)) return { no: controller.forwardBoxTakesName };
     sel = v;
   }
   return { sel, rest };
@@ -122,13 +123,13 @@ export function readLine(d: Deps, argv: readonly string[], specs: readonly Comma
   const stop = cut.rest.indexOf("--");
   const words = spec.raw ? cut.rest : cut.rest.filter((w, i) => (stop >= 0 && i > stop) || (w !== "--json" && w !== "-w" && w !== "--watch"));
   const atBox = (line: string): Asked => ({ shown: refusal(d, json, spec.path.join("."), EXIT.failed, [line], { code: "refused-over-ssh", message: line, fix: null, who: "at-the-box" }) });
-  if (!spec.shell || (spec.internal && spec.path[0] !== "hello")) return atBox(`${name} runs at the box: the box's agent account doesn't run it.`);
+  if (!spec.shell || (spec.internal && spec.path[0] !== "hello")) return atBox(controller.forwardRunsAtBox(name));
   if (cut.sel === "all" && !reads(spec)) {
-    const l = `--box all is for commands that read. Name one box for ${name}.`;
+    const l = controller.forwardBoxAllReadsOnly(name);
     return { shown: refusal(d, json, spec.path.join("."), EXIT.usage, [l], { code: "usage", message: l, fix: null, who: null }) };
   }
   if (spec.path.join(" ") === "policy show" && typeof p.opts.owner !== "string") {
-    const l = "taskbox policy show on the controller needs --owner with your Tailscale login: each box's rules are checked against it.";
+    const l = controller.forwardPolicyNeedsOwner;
     return { shown: refusal(d, json, "policy.show", EXIT.usage, [l], { code: "usage", message: l, fix: null, who: null }) };
   }
   let line: string | undefined;
@@ -136,15 +137,15 @@ export function readLine(d: Deps, argv: readonly string[], specs: readonly Comma
     line = lineFor(spec, words, 4);
   } catch {}
   if (line === undefined || !sendable(line)) {
-    if (!spec.raw) return atBox(`${name} answers only as text the controller can't read yet. Type it at the box.`);
-    const why = line === undefined ? "Those words have characters the box's shell doesn't take." : (commandFor(line) as { no?: string }).no ?? "The box's shell doesn't take those words.";
+    if (!spec.raw) return atBox(controller.forwardAnswersAsText(name));
+    const why = line === undefined ? controller.forwardWordsHaveBadCharacters : (commandFor(line) as { no?: string }).no ?? controller.forwardShellRefusesWords;
     return { shown: refusal(d, json, spec.path.join("."), EXIT.usage, [cleanLine(why)], { code: "usage", message: cleanLine(why), fix: null, who: null }) };
   }
   const ownRequest = spec.path.join(" ") === "workspace request";
   const signed = !spec.raw && (spec.flags ?? []).includes("signed") && spec.who.includes("owner") && p.flags.signed === undefined && (!ownRequest || p.opts.as === undefined);
   const stream = !spec.raw && spec.streams === true && (p.flags.follow === true || (p.flags.watch === true && spec.path[0] !== "status"));
   if (stream && cut.sel === "all") {
-    const l = `${name} ${p.flags.follow ? "-f" : "-w"} follows one box. Name it with --box.`;
+    const l = controller.forwardFollowsOneBox(name, p.flags.follow ? "-f" : "-w");
     return { shown: refusal(d, json, spec.path.join("."), EXIT.usage, [l], { code: "usage", message: l, fix: null, who: null }) };
   }
   return { spec, parsed: p, sel: cut.sel, words: stream && p.flags.watch ? [...words, "-w"] : words, json, watch: !spec.raw && p.flags.watch === true && !stream, signed, stream };
@@ -175,7 +176,7 @@ async function oldBox(d: Deps, c: Connected, a: Ask): Promise<One> {
     const r = await boxAsk(d, c.target, c.box.name, "check", L.check, ANSWER_MS, on);
     return isStop(r) ? back(r) : wrap(r, boxChecksBody(r.checks), r.checks.some((x) => x.status === "FAIL") ? 1 : 0);
   }
-  return back({ stop: `${c.box.name} runs ${c.hello.release ?? "an older taskbox"}, which has no taskbox ${a.spec.path.join(" ")}${a.parsed.opts.away ? " --away" : ""}.`, next: "Nothing to do: the box updates itself within a day." });
+  return back({ stop: controller.forwardOlderBox(c.box.name, c.hello.release ?? controller.forwardAnOlderTaskbox, a.spec.path.join(" "), a.parsed.opts.away ? controller.forwardAwayFlag : ""), next: controller.forwardOlderBoxNext });
 }
 
 // The agent's claim key lives on the controller. The box binds the workspace and its files to it, so another agent can't end it
@@ -185,7 +186,7 @@ export async function withClaim(d: Pick<Deps, "home">, box: string, a: Pick<Ask,
   const verb = a.spec.path.join(" ");
   const userHome = claimHome(d);
   const dir = lower(box);
-  const no = (why: string): Stop => ({ stop: `The agent's claim key for ${box} can't be used here (${why}), so nothing was sent.`, next: "Check that the agents user's ~/.taskbox/claims folder is its own, at 700." });
+  const no = (why: string): Stop => ({ stop: controller.forwardClaimKeyUnusable(box, why), next: controller.forwardClaimKeyFix });
   try {
     if (verb === "workspace request" && a.parsed.opts.claim === undefined && a.parsed.opts.proof === undefined && typeof a.parsed.opts.as === "string") {
       const k = claimFor(userHome, dir, a.parsed.opts.as);
@@ -211,11 +212,11 @@ async function call(d: Deps, c: Connected, line: string, limitMs = ANSWER_MS): P
   try {
     r = await boxCall(sshDeps(d), c.target, line, limitMs);
   } catch {
-    return { stop: `${c.box.name} can't be asked that over ssh.`, next: "Run it at the box." };
+    return { stop: controller.forwardCantAskOverSsh(c.box.name), next: controller.forwardRunAtBox };
   }
   if (!r.ok) return { ...sshStop(c.box.name, r.why, limitMs, r.said), ...(r.why === "timeout" ? { timedOut: true } : {}) };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
-  return e.ok ? e.envelopes : { stop: `${c.box.name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG };
+  return e.ok ? e.envelopes : { stop: controller.forwardAnswerMismatch(c.box.name, e.detail), next: SAME_RELEASE_BUG };
 }
 
 // A nonce that moved on while the person touched is fetched and signed again, once (spec 3.5).
@@ -226,30 +227,30 @@ async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
   const args = argsOf(a.parsed);
   const handler = handlersFrom(handlerFiles).signed.find((h) => h.action === action);
   const subject = handler?.subject(args);
-  if (!subject) return back({ stop: `No box takes taskbox ${a.spec.path.join(" ")} signed in this release.`, next: "Nothing was signed." });
+  if (!subject) return back({ stop: controller.forwardNoSignedHandler(a.spec.path.join(" ")), next: controller.forwardNothingSigned });
   const signer = d.signerFor ? d.signerFor(c.box, d.out) : keySigner({ run: d.run, home: d.home, uid: d.uid ?? -1, say: d.out });
   const v = c.hello.answers;
   for (let attempt = 0; attempt < 2; attempt++) {
     const n = await call(d, c, remoteLine(["nonce", subject, "--json", "--answers", String(v)]));
     if (isStop(n)) return back(n);
     const nonce = n.at(-1)?.result?.nonce;
-    if (typeof nonce !== "string" || !NONCE.test(nonce)) return back({ stop: `${c.box.name} gave no nonce for ${subject}.`, next: "Type taskbox check at the box." });
+    if (typeof nonce !== "string" || !NONCE.test(nonce)) return back({ stop: controller.forwardNoNonceFor(c.box.name, subject), next: controller.forwardTypeCheckAtBox });
     let st: Statement;
     try {
       st = statementFor({ box: c.box.installId, action, args, subject, nonce, now: d.now() });
     } catch {
-      return back({ stop: "That command's words can't go in a statement the box reads.", next: "Nothing was signed." });
+      return back({ stop: controller.forwardWordsNotInStatement, next: controller.forwardNothingSigned });
     }
     const sig = await signer(new TextEncoder().encode(statementText(st)));
-    if (!sig.ok) return back({ stop: sig.why, next: "Nothing was sent." }, sig.reason === "declined" ? EXIT.denied : EXIT.failed);
+    if (!sig.ok) return back({ stop: sig.why, next: controller.forwardNothingSent }, sig.reason === "declined" ? EXIT.denied : EXIT.failed);
     // Once sent, a signature is never offered again for it: a call cut short says what to look at.
     const e = await call(d, c, lineFor(a.spec, [...a.words, "--signed", signedWord(st, sig.signature)], v), SIGNED_MS);
     if (isStop(e)) {
       if (!e.timedOut) return back(e);
-      return back({ stop: `The signed taskbox ${a.spec.path.join(" ")} reached ${c.box.name}, which hasn't answered yet. It may still apply, so don't sign it again.`, next: `taskbox op list --box ${c.box.name} shows it.` }, EXIT.timeout);
+      return back({ stop: controller.forwardSignedNoAnswer(a.spec.path.join(" "), c.box.name), next: controller.forwardOpListShows(c.box.name) }, EXIT.timeout);
     }
     if (attempt === 0 && e.at(-1)?.error?.code === "stale-state") {
-      d.out("Another signed request reached the box first, so its nonce moved on. Signing once more.");
+      d.out(controller.forwardNonceMovedOn);
       continue;
     }
     // An op it started is followed unless --detach: the drain or stop carries on at the box either way.
@@ -257,7 +258,7 @@ async function signedOnBox(d: Deps, c: Connected, asked: Ask): Promise<One> {
     if (typeof op === "string" && /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(op) && !a.parsed.flags.detach && (a.spec.flags ?? []).includes("detach")) return follow(d, c, a, op, e);
     return { box: c.box, envelopes: e, exit: e.at(-1)!.exit };
   }
-  return back({ stop: "The box's nonce moved on twice.", next: "Try again in a moment." });
+  return back({ stop: controller.forwardNonceMovedTwice, next: controller.forwardTryAgainMoment });
 }
 
 // No time limit: the box ends it. Ctrl-C stops the watching only.
@@ -274,11 +275,11 @@ async function streamCall(d: Deps, c: Connected, line: string, each: (e: Envelop
       each(last);
     });
   } catch {
-    return { stop: `${c.box.name} can't be asked that over ssh.`, next: "Run it at the box." };
+    return { stop: controller.forwardCantAskOverSsh(c.box.name), next: controller.forwardRunAtBox };
   }
   if (!r.ok) return sshStop(c.box.name, r.why, 0, r.said);
-  if (bad) return { stop: `${c.box.name}'s stream stopped with an answer taskbox doesn't read (${bad}).`, next: "Update taskbox on this controller and on the box." };
-  if (!last?.final) return { stop: `${c.box.name}'s stream ended before its last line.`, next: "Type it again." };
+  if (bad) return { stop: controller.forwardStreamBad(c.box.name, bad), next: controller.forwardUpdateBoth };
+  if (!last?.final) return { stop: controller.forwardStreamEnded(c.box.name), next: controller.forwardTypeAgain };
   return { exit: last.exit };
 }
 
@@ -293,10 +294,10 @@ function shower(d: Deps, json: boolean) {
 async function follow(d: Deps, c: Connected, a: Ask, op: string, started: Envelope[]): Promise<One> {
   const show = shower(d, a.json);
   show(started.at(-1)!);
-  if (!a.json) d.out(`Following ${op}. Ctrl-C stops following; the box carries on. taskbox op show ${op} -w --box ${c.box.name} follows it again.`);
+  if (!a.json) d.out(controller.forwardFollowing(op, c.box.name));
   const timeout = typeof a.parsed.flags.timeout === "string" ? ["--timeout", a.parsed.flags.timeout] : [];
   const r = await streamCall(d, c, remoteLine(["op", "show", op, "-w", ...timeout, "--json", "--answers", String(c.hello.answers)]), show);
-  if (isStop(r)) return { box: c.box, stop: { stop: `${r.stop} ${op} carries on at the box.`, next: `taskbox op show ${op} -w --box ${c.box.name}` }, exit: EXIT.timeout };
+  if (isStop(r)) return { box: c.box, stop: { stop: controller.forwardOpCarriesOn(r.stop, op), next: `taskbox op show ${op} -w --box ${c.box.name}` }, exit: EXIT.timeout };
   return { box: c.box, envelopes: [], exit: r.exit };
 }
 
@@ -312,7 +313,7 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
     const n = await call(d, c, remoteLine(["nonce", CLAIMS_SUBJECT, "--json", "--answers", String(c.hello.answers)]));
     if (isStop(n)) return n;
     const v = n.at(-1)?.result?.nonce;
-    return typeof v === "string" && NONCE.test(v) ? v : { stop: `${name} gave no nonce for the claim key's proof.`, next: "Type taskbox check at the box." };
+    return typeof v === "string" && NONCE.test(v) ? v : { stop: controller.forwardNoNonceForProof(name), next: controller.forwardTypeCheckAtBox };
   };
   let r: Awaited<ReturnType<typeof boxCall>> | undefined;
   for (let i = 0; i < 2; i++) {
@@ -321,15 +322,15 @@ async function onBox(d: Deps, c: Connected, a: Ask): Promise<One> {
     try {
       r = await boxCall(sshDeps(d), c.target, lineFor(a.spec, words, c.hello.answers), ANSWER_MS);
     } catch {
-      return { box: c.box, stop: { stop: `${name} can't be asked taskbox ${a.spec.path.join(" ")} over ssh.`, next: "Run it at the box." }, exit: EXIT.failed };
+      return { box: c.box, stop: { stop: controller.forwardCantAskCommandOverSsh(name, a.spec.path.join(" ")), next: controller.forwardRunAtBox }, exit: EXIT.failed };
     }
     if (!r.ok || a.spec.path.join(" ") !== "workspace request" || !r.stdout.includes('"stale-state"')) break;
   }
-  if (!r) return { box: c.box, stop: { stop: `${name} wasn't asked.`, next: "Try again." }, exit: EXIT.failed };
+  if (!r) return { box: c.box, stop: { stop: controller.forwardNotAsked(name), next: controller.forwardTryAgain }, exit: EXIT.failed };
   if (!r.ok) return { box: c.box, stop: sshStop(name, r.why, ANSWER_MS, r.said), exit: EXIT.failed };
   if (a.spec.raw) return { box: c.box, raw: r.stdout.split("\n").filter((l) => l !== "").slice(0, 1000).map(cleanLine), exit: r.code };
   const e = readEnvelopes(r.stdout, { installId: c.box.installId, stream: true });
-  if (!e.ok) return { box: c.box, stop: { stop: `${name}'s answer doesn't match what taskbox reads (${e.detail}), so the command stopped.`, next: SAME_RELEASE_BUG }, exit: EXIT.failed };
+  if (!e.ok) return { box: c.box, stop: { stop: controller.forwardAnswerMismatch(name, e.detail), next: SAME_RELEASE_BUG }, exit: EXIT.failed };
   const last = e.envelopes.at(-1)!;
   const r0 = last.result as Record<string, unknown> | undefined;
   if (a.spec.path.join(" ") === "workspace connect" && a.parsed.opts.screen === true && last.exit === 0 && r0?.screen === true && typeof r0.user === "string" && /^[a-z_][a-z0-9_.-]{0,31}$/.test(r0.user) && /^[0-9a-f.:]{3,45}$/i.test(c.target.address)) {
@@ -354,10 +355,10 @@ export function show(d: Deps, a: Ask, list: One[]): Shown {
       if (a.json) json.push(...o.raw);
     }
     if (o.stop) {
-      body.push(o.stop.stop, `Next: ${o.stop.next}`);
+      body.push(o.stop.stop, controller.stopNext(o.stop.next));
       json.push(ownEnvelope(d, command, o.box, EXIT.failed, [o.stop.stop], { code: "unreachable", message: o.stop.stop, fix: o.stop.next, who: "from-away" }));
     }
-    if (many) lines.push(`${o.box.name}:`, ...body.map((l) => `  ${l}`), "");
+    if (many) lines.push(controller.forwardBoxHeading(o.box.name), ...body.map((l) => `  ${l}`), "");
     else lines.push(...body);
   }
   const exit = list.length === 1 ? list[0]!.exit : list.every((o) => o.exit === 0) ? 0 : EXIT.failed;
@@ -368,7 +369,7 @@ function keep(d: Deps, list: One[]): void {
   const each: BoxStatus[] = list.map((o) => {
     const e = o.envelopes?.at(-1);
     const s = e ? readAnswer("status", JSON.stringify(e), o.box.installId, 4) : undefined;
-    return s?.ok ? { box: o.box, status: s.answer, at: d.now() } : { box: o.box, stop: o.stop ?? { stop: "Its status couldn't be read.", next: "Type taskbox status." }, at: d.now() };
+    return s?.ok ? { box: o.box, status: s.answer, at: d.now() } : { box: o.box, stop: o.stop ?? { stop: controller.forwardStatusUnreadable, next: controller.forwardTypeStatus }, at: d.now() };
   });
   const r = readConfig(d.home);
   if (r.ok) save(d.home, statusFile(each), r.config.boxes.map((b) => b.node));
@@ -397,11 +398,11 @@ export function policyShown(d: Deps, a: Ask, list: One[], owner: string): Shown 
   const bad: string[] = [];
   for (const o of list) {
     const e = o.envelopes?.at(-1);
-    if (o.stop) bad.push(`${o.box.name}: ${o.stop.stop}`);
-    else if (!e || !e.ok || !e.result) bad.push(`${o.box.name}: it gave no policy taskbox reads${e?.error ? ` (${cleanLine(e.error.message).slice(0, 160)})` : ""}.`);
+    if (o.stop) bad.push(controller.forwardBoxLine(o.box.name, o.stop.stop));
+    else if (!e || !e.ok || !e.result) bad.push(controller.forwardNoPolicy(o.box.name, e?.error ? controller.forwardNoPolicyDetail(cleanLine(e.error.message).slice(0, 160)) : ""));
     else {
       const r = policyOfAnswer(e.result, o.box.installId, owner);
-      if (typeof r === "string") bad.push(`${o.box.name}: its policy was refused: ${r}. None of its lines are shown. Check the box at its screen.`);
+      if (typeof r === "string") bad.push(controller.forwardPolicyRefused(o.box.name, r));
       else good.push(r);
     }
   }
@@ -414,7 +415,7 @@ export function policyShown(d: Deps, a: Ask, list: One[], owner: string): Shown 
       else text = b.text;
     }
   }
-  const lines = [...bad, ...(text !== undefined ? [list.length === 1 && a.parsed.opts.whole === true ? "The tailnet policy file, made on this controller from the box's checked answer:" : "The tailnet policy's entries, made on this controller from each box's checked answer. Add each one to your policy file in the admin console. Keep what the file already has.", "", ...text.replace(/\n$/, "").split("\n")] : ["Nothing to paste: every box's policy must be read and checked first."])];
+  const lines = [...bad, ...(text !== undefined ? [list.length === 1 && a.parsed.opts.whole === true ? controller.forwardPolicyFileHeading : controller.forwardPolicyEntriesHeading, "", ...text.replace(/\n$/, "").split("\n")] : [controller.forwardNothingToPaste])];
   const exit = text !== undefined ? EXIT.ok : EXIT.failed;
   return { lines, json: a.json ? [asciiJson(envelope({ command: "policy.show", box: null, at: d.now(), exit, lines, result: text !== undefined ? { text } : null }))] : [], exit };
 }
@@ -424,7 +425,7 @@ async function round(d: Deps, a: Ask): Promise<Shown & { done?: boolean }> {
   if (!isStop(list) && a.spec.path.join(" ") === "policy show") return policyShown(d, a, list, String(a.parsed.opts.owner));
   if (!isStop(list)) return show(d, a, list);
   const json = a.json ? [ownEnvelope(d, a.spec.path.join("."), null, EXIT.failed, [list.stop], { code: "unreachable", message: list.stop, fix: list.next, who: "from-away" })] : [];
-  return { lines: [header(null, d.version), list.stop, ...footer("Not reached.", "Nothing changed.", list.next)], json, exit: EXIT.failed, done: list.done };
+  return { lines: [header(null, d.version), list.stop, ...footer(controller.stopNotReached, controller.stopNothingChanged, list.next)], json, exit: EXIT.failed, done: list.done };
 }
 
 export interface ForwardIo {
@@ -444,12 +445,12 @@ export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): 
   // --force cuts the graceful path short and the box takes the signature as the answer, so the person types yes here first. -y answers it.
   if (a.signed && a.parsed.flags.force && !a.parsed.flags.yes && (a.spec.flags ?? []).includes("yes")) {
     if (!d.tty) {
-      const l = `taskbox ${a.spec.path.join(" ")} --force asks for a typed yes, and there is no terminal here. Add --yes to answer it.`;
+      const l = controller.forwardForceNeedsYes(a.spec.path.join(" "));
       err(l);
       return EXIT.usage;
     }
-    if ((await d.ask(`taskbox ${a.spec.path.join(" ")} --force ends running jobs. Type yes to go on: `)).trim() !== "yes") {
-      io.out("Nothing was signed.");
+    if ((await d.ask(controller.forwardForcePrompt(a.spec.path.join(" ")))).trim() !== "yes") {
+      io.out(controller.forwardNothingSigned);
       return EXIT.failed;
     }
   }
@@ -463,7 +464,7 @@ export async function forward(d: Deps, argv: readonly string[], io: ForwardIo): 
         for (const l of s.lines) io.out(l);
         return s.exit;
       }
-      io.draw([...s.lines, "", "Ctrl-C stops watching; the box carries on."]);
+      io.draw([...s.lines, "", controller.forwardWatchFooter]);
     }
     return last;
   }

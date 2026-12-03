@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { beatFor, staleBeat } from "../src/beat.ts";
 import { hashTree, listFiles } from "../src/checks.ts";
@@ -473,25 +473,29 @@ describe("an update from the last release", () => {
     Bun.spawnSync(["/bin/chmod", "4755", join(dir, "bin/softnet")]);
     writeFileSync(join(dir, "installed.json"), JSON.stringify({ commit: "c0ffee0", files: hashTree(dir) }));
   }
+  // ME: this user stands for the service where the ACL entry is made for real.
+  const ME = userInfo().username;
   const recorder = (calls: string[], failOn?: string) => async (cmd: string, args: string[]) => {
+    if (cmd === "/bin/ls") return Bun.spawnSync([cmd, ...args]).stdout.toString();
     calls.push(`${cmd} ${args.join(" ")}`);
     if (args[0] === failOn) throw new Error("chmod failed");
-    if (cmd === "/bin/chmod" && args[0] !== "-N" && args[0] !== "+a") expect(Bun.spawnSync([cmd, ...args]).exitCode).toBe(0);
+    // An ACL entry for an account this Mac doesn't have can't be made: it is only recorded.
+    if (cmd === "/bin/chmod" && !(args[0] === "+a" && !args[1]!.startsWith(`user:${ME} `))) expect(Bun.spawnSync([cmd, ...args]).exitCode).toBe(0);
   };
 
   test("settle moves Softnet to its folder, closed to all but the service, with the record, once", async () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     oldLayout(dir);
     const calls: string[] = [];
-    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(true);
+    expect(await TART_KIT.settle(dir, ME, recorder(calls))).toBe("moved");
     const folder = join(dir, "softnet");
     const from = join(dir, "bin/softnet");
     const to = join(folder, "softnet");
-    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:taskbox allow list,search ${folder}`, `/bin/chmod 4755 ${to}`, `/bin/chmod u-s ${from}`]);
+    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:${ME} allow list,search ${folder}`, `/bin/chmod 4755 ${to}`, `/bin/chmod u-s ${from}`]);
     expect(existsSync(from)).toBe(false);
     expect(statSync(to).mode & 0o7777).toBe(0o4755);
     expect(JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")).files).toEqual(hashTree(dir));
-    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(false);
+    expect(await TART_KIT.settle(dir, ME, recorder(calls))).toBe(false);
     expect(calls).toHaveLength(5);
   });
 
@@ -500,7 +504,7 @@ describe("an update from the last release", () => {
     oldLayout(dir);
     const link = join(mkdtempSync(join(tmpdir(), "taskbox-other-")), "softnet");
     linkSync(join(dir, "bin/softnet"), link);
-    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe(true);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe("moved");
     expect(statSync(link).mode & 0o4000).toBe(0);
     expect(statSync(join(dir, "softnet/softnet")).ino).not.toBe(statSync(link).ino);
     expect(statSync(join(dir, "softnet/softnet")).nlink).toBe(1);
@@ -511,7 +515,7 @@ describe("an update from the last release", () => {
     oldLayout(dir);
     await expect(TART_KIT.settle(dir, "taskbox", recorder([], failOn))).rejects.toThrow("chmod failed");
     expect(existsSync(join(dir, "bin/softnet"))).toBe(true);
-    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe(true);
+    expect(await TART_KIT.settle(dir, "taskbox", recorder([]))).toBe("moved");
     expect(existsSync(join(dir, "bin/softnet"))).toBe(false);
     expect(statSync(join(dir, "softnet/softnet")).mode & 0o7777).toBe(0o4755);
     expect(JSON.parse(readFileSync(join(dir, "installed.json"), "utf8")).files).toEqual(hashTree(dir));
@@ -521,9 +525,39 @@ describe("an update from the last release", () => {
     const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
     mkdirSync(join(dir, "softnet"));
     writeFileSync(join(dir, "softnet/softnet"), "softnet");
+    Bun.spawnSync(["/bin/chmod", "4755", join(dir, "softnet/softnet")]);
+    const me = userInfo().username;
+    expect(Bun.spawnSync(["/bin/chmod", "+a", `user:${me} allow list,search`, join(dir, "softnet")]).exitCode).toBe(0);
     const calls: string[] = [];
-    expect(await TART_KIT.settle(dir, "taskbox", recorder(calls))).toBe(false);
+    expect(await TART_KIT.settle(dir, me, recorder(calls))).toBe(false);
     expect(calls).toEqual([]);
+  });
+
+  // On some Macs the copy keeps the setuid bit and drops only the folder's ACL entry.
+  test("an install in this layout whose folder lost the service's ACL entry is closed again", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    mkdirSync(join(dir, "softnet"));
+    writeFileSync(join(dir, "softnet/softnet"), "softnet");
+    Bun.spawnSync(["/bin/chmod", "4755", join(dir, "softnet/softnet")]);
+    const calls: string[] = [];
+    expect(await TART_KIT.settle(dir, userInfo().username, recorder(calls))).toBe("closed");
+    expect(calls).toHaveLength(4);
+  });
+
+  // An update by a release before 3.0.0-rc.8 copied softnet/ without its ACL entry and Softnet without its setuid bit.
+  test("an install in this layout that lost Softnet's setuid bit gets it back, with its folder closed again, and no file changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-inst-"));
+    mkdirSync(join(dir, "softnet"));
+    writeFileSync(join(dir, "softnet/softnet"), "softnet");
+    const files = hashTree(dir);
+    const calls: string[] = [];
+    expect(await TART_KIT.settle(dir, ME, recorder(calls))).toBe("closed");
+    const folder = join(dir, "softnet");
+    expect(calls).toEqual([`/bin/chmod 700 ${folder}`, `/bin/chmod -N ${folder}`, `/bin/chmod +a user:${ME} allow list,search ${folder}`, `/bin/chmod 4755 ${folder}/softnet`]);
+    expect(statSync(join(folder, "softnet")).mode & 0o7777).toBe(0o4755);
+    expect(hashTree(dir)).toEqual(files);
+    expect(await TART_KIT.settle(dir, ME, recorder(calls))).toBe(false);
+    expect(calls).toHaveLength(4);
   });
 
   function box() {

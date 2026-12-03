@@ -8,6 +8,7 @@ import { chooseBoxes, configOrStop, type Deps, helloOf, helloStop, isStop, tailn
 import { stopScreen } from "./commands.ts";
 import { footer, header, type Screen } from "./screens.ts";
 import { boxes, type Peer } from "./tailscale.ts";
+import { controller } from "../copy/index.ts";
 
 export interface AddAsk {
   name?: string;
@@ -27,7 +28,7 @@ export const AFTER: AfterPairing[] = [
 export function choices(list: Peer[], paired: Set<string> = new Set()): string[] {
   const count = new Map<string, number>();
   for (const p of list) count.set(p.name, (count.get(p.name) ?? 0) + 1);
-  return list.map((p, i) => `${i + 1}. ${p.name}${count.get(p.name)! > 1 ? ` (${p.node})` : ""}, ${p.online ? "online" : "offline"}${paired.has(p.node) ? ", paired" : ""}`);
+  return list.map((p, i) => controller.pairChoiceRow(i + 1, p.name, count.get(p.name)! > 1 ? controller.pairChoiceNodeMark(p.node) : "", p.online ? controller.pairChoiceOnline : controller.pairChoiceOffline, paired.has(p.node) ? controller.pairChoicePaired : ""));
 }
 
 export const keyPrint = (b64: string) => `SHA256:${createHash("sha256").update(Buffer.from(b64, "base64")).digest("base64").replace(/=+$/, "")}`;
@@ -37,49 +38,48 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   if (isStop(c)) return stopScreen(d, c, null);
   const names = c.config.boxes.map((b) => b.name);
   const top = header(names, d.version);
-  const pairedNow = names.length ? `Paired with ${names.join(", ")}.` : "Not paired.";
-  const none = (stop: string, next: string): Screen => ({ lines: [top, stop, ...footer(pairedNow, "Nothing changed.", next)], code: 1 });
-  if (!d.tty && (!a.yes || a.name === undefined)) return stopScreen(d, { stop: "taskbox box add asks you to pick a box and type yes, so it runs in your own terminal, or with a box's name and -y.", next: "Type taskbox box add in Terminal." }, names);
-  d.out(top);
-  d.out("finding: the boxes tagged tag:taskbox in this controller's Tailscale.");
+  const pairedNow = names.length ? controller.pairedWithNames(names.join(", ")) : controller.boxNotPairedDid;
+  const none = (stop: string, next: string): Screen => ({ lines: [top, stop, ...footer(pairedNow, controller.nothingChanged, next)], code: 1 });
+  if (!d.tty && (!a.yes || a.name === undefined)) return stopScreen(d, { stop: controller.pairNeedsTerminalStop, next: controller.pairNeedsTerminalNext }, names);
+  d.out(controller.pairFinding);
   const ts = await tailnetOrStop(d);
   if (isStop(ts)) return none(ts.stop, ts.next);
   const found = boxes(ts.state).sort((x, y) => x.name.localeCompare(y.name) || x.node.localeCompare(y.node));
   const ignored = ts.state.peers.filter((p) => p.tagged && p.shared).length;
-  if (!found.length) return none(`Tailscale lists no box tagged tag:taskbox${ignored ? `, apart from ${ignored} shared in from another tailnet, which taskbox won't use` : ""}.`, "Check the box is signed in to your tailnet with tag:taskbox: taskbox policy show --box all.");
+  if (!found.length) return none(controller.pairNoBoxTagged(ignored ? controller.pairNoBoxIgnored(ignored) : ""), controller.pairNoBoxNext);
 
   let peer: Peer | undefined;
   if (a.name !== undefined) {
     const named = found.filter((p) => p.name.toLowerCase() === a.name!.toLowerCase() || p.node === a.name);
-    if (named.length !== 1) return none(named.length ? `Two boxes are named ${a.name}: type taskbox box add and pick one from the list.` : `Tailscale lists no box named ${a.name.replace(/[^A-Za-z0-9-]/g, "").slice(0, 64)} tagged tag:taskbox.`, "Type taskbox box add to see the list.");
+    if (named.length !== 1) return none(named.length ? controller.pairTwoNamed(a.name) : controller.pairNoneNamed(a.name.replace(/[^A-Za-z0-9-]/g, "").slice(0, 64)), controller.pairSeeListNext);
     peer = named[0];
   } else {
-    d.out("Boxes in your tailnet:");
+    d.out(controller.pairBoxesInTailnet);
     for (const l of choices(found, new Set(c.config.boxes.map((b) => b.node)))) d.out(l);
-    if (ignored) d.out(`${ignored} shared in from another tailnet ${ignored === 1 ? "is" : "are"} left out.`);
-    const pick = (await d.ask(found.length === 1 ? "Type 1 to pick it: " : `Type the number of the box, 1 to ${found.length}: `)).trim();
+    if (ignored) d.out(controller.pairSharedLeftOut(ignored, ignored === 1 ? controller.pairIs : controller.pairAre));
+    const pick = (await d.ask(found.length === 1 ? controller.pairPickOnly : controller.pairPickNumber(found.length))).trim();
     const n = /^\d{1,4}$/.test(pick) ? Number(pick) : 0;
     peer = found[n - 1];
   }
-  if (!peer) return none("No box picked.", "Type taskbox box add to try again.");
-  if (!peer.online) return none(`${peer.name} is offline in Tailscale.`, "Check the box is on and connected to Tailscale, then type taskbox box add.");
-  if (!peer.address) return none(`Tailscale lists no address for ${peer.name}.`, "Check the box is connected to Tailscale, then type taskbox box add.");
-  if (peer.hostKeys.length !== 1) return none(`Tailscale lists ${peer.hostKeys.length ? "more than one" : "no"} ed25519 host key for ${peer.name}.`, "Check Tailscale SSH is on at the box, then type taskbox box add.");
+  if (!peer) return none(controller.pairNoPick, controller.pairTryAgainNext);
+  if (!peer.online) return none(controller.pairOffline(peer.name), controller.pairOfflineNext);
+  if (!peer.address) return none(controller.pairNoAddress(peer.name), controller.pairNoAddressNext);
+  if (peer.hostKeys.length !== 1) return none(controller.pairHostKeys(peer.hostKeys.length ? controller.pairMoreThanOne : controller.pairNo, peer.name), controller.pairHostKeysNext);
   const clash = c.config.boxes.find((b) => b.node !== peer!.node && b.name.toLowerCase() === peer!.name.toLowerCase());
-  if (clash) return none(`Another paired box, ${clash.node}, is named ${peer.name} too.`, "Rename one of them in the Tailscale admin console, then type taskbox box add.");
+  if (clash) return none(controller.pairClash(clash.node, peer.name), controller.pairClashNext);
   const before = c.config.boxes.find((b) => b.node === peer!.node);
-  if (!before && c.config.boxes.length >= MAX_BOXES) return none(`taskbox keeps at most ${MAX_BOXES} boxes, and ${MAX_BOXES} are paired.`, "Type taskbox box remove and a name, then taskbox box add.");
-  if (c.config.boxes.some((b) => b.node !== peer!.node && b.node.toLowerCase() === peer!.name.toLowerCase())) return none(`${peer.name} is named after another paired box's Tailscale ID.`, "Rename it in the Tailscale admin console, then type taskbox box add.");
+  if (!before && c.config.boxes.length >= MAX_BOXES) return none(controller.pairMaxBoxes(MAX_BOXES), controller.pairMaxBoxesNext);
+  if (c.config.boxes.some((b) => b.node !== peer!.node && b.node.toLowerCase() === peer!.name.toLowerCase())) return none(controller.pairNamedAfterId(peer.name), controller.pairNamedAfterIdNext);
 
   // The account differs per box, so it is never guessed: --agent, the pairing already made, or the person types it.
   let agent = a.agent ?? before?.agent;
   if (agent === undefined) {
-    if (!d.tty || a.yes) return none(`taskbox box add needs the account this controller logs in as on ${peer.name}.`, `At ${peer.name}, taskbox status shows it on its Controller line. Then type taskbox box add ${peer.name} --agent ACCOUNT.`);
-    agent = (await d.ask(`Which account on ${peer.name} does this controller log in as? At ${peer.name}, taskbox status shows it on its Controller line. Type it: `)).trim();
+    if (!d.tty || a.yes) return none(controller.pairNeedsAccount(peer.name), controller.pairNeedsAccountNext(peer.name));
+    agent = (await d.ask(controller.pairAskAccount(peer.name))).trim();
   }
   const badAgent = agentProblem(agent);
-  if (badAgent) return none(`The account ${agent.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32)} ${badAgent}.`, `At ${peer.name}, taskbox status shows the account on its Controller line.`);
-  d.out(`pairing: ${peer.name} (${peer.node}) as ${agent}.`);
+  if (badAgent) return none(controller.pairBadAccount(agent.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32), badAgent), controller.pairBadAccountNext(peer.name));
+  d.out(controller.pairPairing(peer.name, peer.node, agent));
   const own = knownHostsFor(d.home, peer.node);
   const trial = `${own}.pairing`;
   writeKnownHosts(trial, peer.node, peer.hostKeys[0]!);
@@ -89,33 +89,33 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
     const bad = helloStop(peer.name, h, null);
     if (bad) return none(bad.stop, bad.next);
     if (before && before.hostKey === peer.hostKeys[0] && before.installId === h.installId && before.agent === agent) {
-      d.out(`${peer.name} is paired already, as ${agent}.`);
+      d.out(controller.pairAlready(peer.name, agent));
       return { box: before, fresh: false };
     }
     // A changed host key or install ID may be another machine: only a person at a terminal, who reads
     // the old and new values and types the box's name, pairs it again. -y never covers it.
     if (before && (before.hostKey !== peer.hostKeys[0] || before.installId !== h.installId)) {
-      if (!d.tty) return none(`${peer.name}'s host key or install ID changed since it was paired, so it wasn't paired again.`, "Check the box, then pair it again at your own terminal.");
-      d.out(`${peer.name} changed since it was paired. If you didn't reinstall it, stop here and look at the box.`);
-      d.out(`  Host key:   ${keyPrint(before.hostKey)} then, ${keyPrint(peer.hostKeys[0]!)} now`);
-      d.out(`  Install ID: ${before.installId} then, ${h.installId} now`);
-      const typed = (await d.ask(`To pair it again, type its name, ${peer.name}: `)).trim();
-      if (typed.toLowerCase() !== peer.name.toLowerCase()) return none("Not paired: the name typed isn't the box's.", "Nothing to do.");
+      if (!d.tty) return none(controller.pairChangedNoTty(peer.name), controller.pairChangedNoTtyNext);
+      d.out(controller.pairChanged(peer.name));
+      d.out(controller.pairChangedHostKey(keyPrint(before.hostKey), keyPrint(peer.hostKeys[0]!)));
+      d.out(controller.pairChangedInstallId(before.installId, h.installId!));
+      const typed = (await d.ask(controller.pairTypeNameAgain(peer.name))).trim();
+      if (typed.toLowerCase() !== peer.name.toLowerCase()) return none(controller.pairNameMismatch, controller.nothingToDo);
     } else if (!a.yes) {
-      const yes = (await d.ask(`${before ? "Pair this controller with" : "Add"} ${peer.name} (${peer.node})${before ? " again" : ""}, as ${agent}? Type yes: `)).trim().toLowerCase();
-      if (yes !== "yes") return none("Not paired: you didn't type yes.", "Nothing to do.");
+      const yes = (await d.ask(controller.pairConfirm(before ? controller.pairConfirmPair : controller.pairConfirmAdd, peer.name, peer.node, before ? controller.pairConfirmAgain : "", agent))).trim().toLowerCase();
+      if (yes !== "yes") return none(controller.pairNotYes, controller.nothingToDo);
     }
     const entry: Paired = { name: peer.name, node: peer.node, installId: h.installId!, hostKey: peer.hostKeys[0]!, agent, pairedAt: d.now() };
     const now = readConfig(d.home);
-    if (!now.ok) return none("taskbox's config changed during pairing and can't be read.", "Type taskbox self check.");
+    if (!now.ok) return none(controller.pairConfigChanged, controller.pairConfigChangedNext);
     const config: Config = { ...now.config, boxes: [...now.config.boxes.filter((b) => b.node !== peer!.node), entry] };
     const why = configProblem(config.boxes);
-    if (why) return none(`Not paired: ${why}.`, "Type taskbox box list to see the paired boxes, then taskbox box add.");
+    if (why) return none(controller.pairNotPairedWhy(why), controller.pairNotPairedWhyNext);
     writeConfig(d.home, config);
     renameSync(trial, own);
-    appendEvent(d.home, d.now(), "box.paired", `Paired with ${peer.name} as ${agent}.`, { node: peer.node, installId: entry.installId });
-    const rel = h.release ? `It runs ${h.release}${h.release !== d.version ? `, and this controller ${d.version}` : ""}.` : "";
-    d.out(`Paired with ${peer.name} (${peer.node}). ${rel}`.trim());
+    appendEvent(d.home, d.now(), "box.paired", controller.pairEvent(peer.name, agent), { node: peer.node, installId: entry.installId });
+    const rel = h.release ? controller.pairRuns(h.release, h.release !== d.version ? controller.pairAndController(d.version) : "") : "";
+    d.out(controller.pairPairedWith(peer.name, peer.node, rel).trim());
     return { box: entry, fresh: true };
   } finally {
     rmSync(trial, { force: true });
@@ -129,25 +129,25 @@ export async function boxRemove(d: Deps, sel: string): Promise<Screen> {
   if (isStop(c)) return stopScreen(d, c, null);
   const shown = sel.replace(/[^A-Za-z0-9-]/g, "").slice(0, 64);
   const box = findBox(c.config, sel);
-  if (!box) return stopScreen(d, { stop: `No paired box is named ${shown}.`, next: "Type taskbox box list to see them." });
-  if (!d.tty) return stopScreen(d, { stop: "taskbox box remove forgets a box's pinned key, so it asks for the box's name to be typed, in your own terminal.", next: "Type it in Terminal yourself." });
-  const typed = (await d.ask(`Forget ${box.name}? Nothing changes on the box. Type its name: `)).trim();
-  if (typed.toLowerCase() !== box.name.toLowerCase()) return stopScreen(d, { stop: "Not forgotten: the name typed isn't the box's.", next: "Nothing to do." });
+  if (!box) return stopScreen(d, { stop: controller.boxShowNoBox(shown), next: controller.seeThemNext });
+  if (!d.tty) return stopScreen(d, { stop: controller.removeNeedsTerminalStop, next: controller.removeNeedsTerminalNext });
+  const typed = (await d.ask(controller.removeAsk(box.name))).trim();
+  if (typed.toLowerCase() !== box.name.toLowerCase()) return stopScreen(d, { stop: controller.removeNameMismatch, next: controller.nothingToDo });
   const rest = c.config.boxes.filter((b) => b.node !== box.node);
   writeConfig(d.home, { ...c.config, boxes: rest, default: c.config.default === box.node ? null : c.config.default });
   rmSync(knownHostsFor(d.home, box.node), { force: true });
-  appendEvent(d.home, d.now(), "box.removed", `Forgot ${box.name}.`, { node: box.node });
+  appendEvent(d.home, d.now(), "box.removed", controller.removeEvent(box.name), { node: box.node });
   const names = rest.map((b) => b.name);
-  return { lines: [header(names, d.version), `Forgot ${box.name} (${box.node}). Nothing changed on the box.`, ...footer(names.length ? `Paired with ${names.join(", ")}.` : "Not paired.", `Forgot ${box.name}.`, names.length ? "Nothing to do." : "Type taskbox box add.")], code: 0 };
+  return { lines: [header(names, d.version), controller.removeDone(box.name, box.node), ...footer(names.length ? controller.pairedWithNames(names.join(", ")) : controller.boxNotPairedDid, controller.removeEvent(box.name), names.length ? controller.nothingToDo : controller.boxListNextAdd)], code: 0 };
 }
 
 export function boxUse(d: Deps, sel: string): Screen {
   const c = configOrStop(d);
   if (isStop(c)) return stopScreen(d, c, null);
   const chosen = chooseBoxes(c.config, sel, false);
-  if (isStop(chosen) || sel === "all") return stopScreen(d, isStop(chosen) ? chosen : { stop: "taskbox box use takes one box's name.", next: "Type taskbox box list to see them." });
+  if (isStop(chosen) || sel === "all") return stopScreen(d, isStop(chosen) ? chosen : { stop: controller.useTakesOne, next: controller.seeThemNext });
   const box = chosen[0]!;
   writeConfig(d.home, { ...c.config, default: box.node });
-  appendEvent(d.home, d.now(), "box.default", `Commands with no --box go to ${box.name}.`, { node: box.node });
-  return { lines: [header(box.name, d.version), `Commands with no --box go to ${box.name}.`, ...footer(`Default box: ${box.name}.`, `Set the default box to ${box.name}.`, "Nothing to do.")], code: 0 };
+  appendEvent(d.home, d.now(), "box.default", controller.useEvent(box.name), { node: box.node });
+  return { lines: [header(box.name, d.version), controller.useEvent(box.name), ...footer(controller.useDefaultBox(box.name), controller.useDid(box.name), controller.nothingToDo)], code: 0 };
 }

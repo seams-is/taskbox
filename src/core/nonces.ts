@@ -2,6 +2,7 @@
 // request for that subject applies, so a statement works once.
 import { randomBytes } from "node:crypto";
 import { isObj, readOwnedJson, type Read, time, updateOwnedJson, type WriteRules } from "./rootfile.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 export const NONCE = /^[0-9a-f]{32}$/;
 export const SUBJECT = /^(box|claims|[a-z][a-z0-9]{0,15}-[1-9][0-9]{0,8})$/;
@@ -20,14 +21,14 @@ export type NonceRand = () => string;
 export const realNonce: NonceRand = () => randomBytes(16).toString("hex");
 
 export function parseNonces(v: unknown): Nonces | string {
-  if (!isObj(v) || v.v !== NONCES_V || !isObj(v.subjects)) return "it isn't a nonces file taskbox reads";
+  if (!isObj(v) || v.v !== NONCES_V || !isObj(v.subjects)) return guardText.noncesNotAFile;
   // Standing rules aren't read, so a nonce kept for them is dropped.
   const { rules: _gone, ...subjects } = v.subjects;
   const keys = Object.keys(subjects);
-  if (keys.length > SUBJECTS_MAX) return "it holds too many subjects";
+  if (keys.length > SUBJECTS_MAX) return guardText.noncesTooMany;
   for (const k of keys) {
     const n = subjects[k];
-    if (!SUBJECT.test(k) || !isObj(n) || typeof n.nonce !== "string" || !NONCE.test(n.nonce) || !time(n.at)) return "a subject's nonce isn't one taskbox reads";
+    if (!SUBJECT.test(k) || !isObj(n) || typeof n.nonce !== "string" || !NONCE.test(n.nonce) || !time(n.at)) return guardText.noncesNonceBad;
   }
   return { ...v, subjects } as unknown as Nonces;
 }
@@ -40,8 +41,8 @@ export const currentNonce = (s: Nonces, subject: string): string | undefined => 
 // Only for a subject that exists, so nobody can push live subjects out by asking for made-up ones.
 export const always = (subject: string) => subject === "box" || subject === "claims";
 export function withNonce(s: Nonces, subject: string, now: number, rand: NonceRand = realNonce, exists: (subject: string) => boolean = always): { state: Nonces; nonce: string; changed: boolean } {
-  if (!SUBJECT.test(subject)) throw new Error("not a subject for a nonce");
-  if (!always(subject) && !exists(subject)) throw new Error(`${subject} isn't one this box has, so it has no nonce`);
+  if (!SUBJECT.test(subject)) throw new Error(guardText.noncesNotASubject);
+  if (!always(subject) && !exists(subject)) throw new Error(guardText.noncesNotThisBox(subject));
   const have = currentNonce(s, subject);
   if (have) return { state: s, nonce: have, changed: false };
   return { ...rotated(s, subject, now, rand), changed: true };
@@ -49,7 +50,7 @@ export function withNonce(s: Nonces, subject: string, now: number, rand: NonceRa
 
 // The old one never comes back.
 export function rotated(s: Nonces, subject: string, now: number, rand: NonceRand = realNonce): { state: Nonces; nonce: string } {
-  if (!SUBJECT.test(subject)) throw new Error("not a subject for a nonce");
+  if (!SUBJECT.test(subject)) throw new Error(guardText.noncesNotASubject);
   const old = currentNonce(s, subject);
   let nonce = rand();
   if (!NONCE.test(nonce) || nonce === old) nonce = realNonce();
@@ -83,7 +84,7 @@ export function updateNonces<O>(path: string, o: Owner, change: (s: Nonces) => P
   const owner = o.rootUid ?? 0;
   return updateOwnedJson(path, { owner, max: NONCES_MAX_BYTES }, parseNonces, emptyNonces, async (s) => {
     const r = await change(s);
-    if (r.state !== s && typeof parseNonces(JSON.parse(JSON.stringify(r.state))) === "string") throw new Error("the nonces would not read back");
+    if (r.state !== s && typeof parseNonces(JSON.parse(JSON.stringify(r.state))) === "string") throw new Error(guardText.noncesReadBack);
     return r;
   }, { mode: 0o644, owner, ...(o.chown ? { chown: o.chown } : {}) });
 }

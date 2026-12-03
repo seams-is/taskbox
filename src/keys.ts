@@ -10,6 +10,7 @@ import type { Paths } from "./config.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
 import { readOwnedText } from "./core/rootfile.ts";
+import { github } from "./copy/index.ts";
 
 type KeyDeps = { sys: Sys; log: Log; paths: Paths; chown(path: string, uid: number, gid: number): void; rootUid?: number };
 
@@ -26,52 +27,52 @@ export type ProofFail = { why: string; grew: boolean };
 export type ProveDeps = Pick<KeyDeps, "sys" | "log">;
 
 export async function proveActionsKey(d: ProveDeps, cfg: Config, pem: string, appId: number = sourceAppId(cfg)!): Promise<ProofFail | undefined> {
-  const r = await proveOnce(d, cfg, pem, appId);
-  if (r === undefined) return undefined;
-  return { why: r, grew: GREW.some((g) => r.startsWith(g)) };
+  return proveOnce(d, cfg, pem, appId);
 }
 
-const GREW = ["that App has more rights", "that App subscribes", "that App must be installed on", "that App must be installed once", "it is another App's key"];
+// A key that grew more rights than the one taskbox asked for is a worse finding than one that doesn't work.
+const bad = (why: string): ProofFail => ({ why, grew: false });
+const grew = (why: string): ProofFail => ({ why, grew: true });
 
-async function proveOnce(d: ProveDeps, cfg: Config, pem: string, appId: number): Promise<string | undefined> {
+async function proveOnce(d: ProveDeps, cfg: Config, pem: string, appId: number): Promise<ProofFail | undefined> {
   let jwt: string;
   try {
     jwt = appJwt(appId, pem, d.sys.now());
   } catch {
-    return "the file isn't a private key GitHub made";
+    return bad(github.proveNotAKey);
   }
   d.log.secret(jwt);
   const app = await call(d, "GET", "/app", jwt);
-  if (app.status === 401) return `GitHub refused it as App ${appId}'s key`;
-  if (!app.ok) return `GitHub answered ${app.status} for the App`;
+  if (app.status === 401) return bad(github.proveRefused(appId));
+  if (!app.ok) return bad(github.proveAnsweredApp(app.status));
   const a = (await app.json()) as { id?: unknown; permissions?: unknown; events?: unknown };
-  if (a.id !== appId) return `it is another App's key (App ${String(a.id).slice(0, 12)}, taskbox.json says ${appId})`;
+  if (a.id !== appId) return grew(github.proveAnotherApp(String(a.id).slice(0, 12), appId));
   if (!a.permissions || typeof a.permissions !== "object" || !sameRights(a.permissions, ACTIONS_PERMISSIONS)) {
-    return "that App has more rights than Actions read. In its settings, Permissions, leave Actions: Read-only and nothing else";
+    return grew(github.proveMoreRights);
   }
-  if (Array.isArray(a.events) && a.events.length) return "that App subscribes to webhook events. Turn its webhook off";
+  if (Array.isArray(a.events) && a.events.length) return grew(github.proveSubscribes);
   const [owner] = cfg.jobsFrom.split("/");
   const inst = await call(d, "GET", `/app/installations?per_page=100`, jwt);
-  if (!inst.ok) return `GitHub answered ${inst.status} for the App's installations`;
+  if (!inst.ok) return bad(github.proveAnsweredInstallations(inst.status));
   const list = (await inst.json()) as { id?: unknown; repository_selection?: unknown; account?: { login?: unknown } }[];
   const want = servedRepos(cfg).map((r) => r.name);
-  const only = `on ${want[0]} only`;
-  if (!Array.isArray(list)) return `GitHub's answer for the App's installations had no list`;
-  if (list.length === 0) return "that App isn't installed anywhere";
-  if (list.length !== 1) return `that App must be installed once, ${only}`;
+  const only = github.proveOnlyOn(want[0]!);
+  if (!Array.isArray(list)) return bad(github.proveNoList);
+  if (list.length === 0) return bad(github.proveNotInstalled);
+  if (list.length !== 1) return grew(github.proveInstalledOnce(only));
   const one = list[0]!;
-  if (!Number.isInteger(one.id)) return "GitHub's answer for the App's installation had no ID";
-  if (one.repository_selection !== "selected" || one.account?.login !== owner) return `that App must be installed ${only}, as selected repositories`;
+  if (!Number.isInteger(one.id)) return bad(github.proveNoInstallationId);
+  if (one.repository_selection !== "selected" || one.account?.login !== owner) return grew(github.proveInstalledSelected(only));
   const tok = await call(d, "POST", `/app/installations/${one.id}/access_tokens`, jwt, { permissions: { actions: "read" } });
-  if (!tok.ok) return `GitHub answered ${tok.status} for a token`;
+  if (!tok.ok) return bad(github.proveAnsweredToken(tok.status));
   const { token } = (await tok.json()) as { token?: unknown };
-  if (typeof token !== "string" || !token) return "GitHub's answer for a token had none";
+  if (typeof token !== "string" || !token) return bad(github.proveNoToken);
   d.log.secret(token);
   try {
     const repos = await call(d, "GET", "/installation/repositories?per_page=100", token);
-    if (!repos.ok) return `GitHub answered ${repos.status} for the App's repositories`;
+    if (!repos.ok) return bad(github.proveAnsweredRepos(repos.status));
     const names = (((await repos.json()) as { repositories?: { full_name?: unknown }[] }).repositories ?? []).map((r) => r.full_name);
-    if (!names.includes(want[0]) || !names.every((nm) => typeof nm === "string" && want.includes(nm))) return `that App must be installed ${only}`;
+    if (!names.includes(want[0]) || !names.every((nm) => typeof nm === "string" && want.includes(nm))) return grew(github.proveInstalledOnly(only));
     return undefined;
   } finally {
     // Revoked, whatever the answer.
@@ -103,7 +104,7 @@ export function brokerPathsIn(dir: string): BrokerPaths {
 
 const KEY_NAME = /^(runner|source)-([1-9][0-9]{0,11})(\.pending)?\.pem$/;
 export const keyFileName = (role: KeyRole, id: number, pending = false) => {
-  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("not an App ID");
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error(github.notAnAppId);
   return `${role}-${id}${pending ? ".pending" : ""}.pem`;
 };
 
@@ -127,19 +128,19 @@ export function keysDirProblem(dir: string, ownerUid: number): string | undefine
   try {
     st = lstatSync(dir);
   } catch {
-    return `the folder for the GitHub App keys (${dir}) is missing`;
+    return github.keysDirMissing(dir);
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) return `the folder for the GitHub App keys (${dir}) isn't a plain folder`;
-  if (st.uid !== ownerUid) return `the folder for the GitHub App keys (${dir}) belongs to the wrong account, so the keys weren't moved`;
-  if ((st.mode & 0o777) !== 0o700) return `the folder for the GitHub App keys (${dir}) can be read by other accounts, so the keys weren't moved`;
+  if (st.isSymbolicLink() || !st.isDirectory()) return github.keysDirNotPlain(dir);
+  if (st.uid !== ownerUid) return github.keysDirWrongOwner(dir);
+  if ((st.mode & 0o777) !== 0o700) return github.keysDirReadable(dir);
   return undefined;
 }
 
 // An ACL entry on the folder would let another account read every key made in it, whatever its mode.
 export async function aclProblem(sys: Pick<KeyDeps["sys"], "run">, path: string): Promise<string | undefined> {
   const r = await sys.run("/bin/ls", ["-lde", path], { timeoutMs: 10_000 }).catch(() => ({ code: -1, stdout: "" }));
-  if (r.code !== 0) return `${path} can't be read for its ACL`;
-  return /^\s*\d+: /m.test(r.stdout) ? `${path} has an ACL entry` : undefined;
+  if (r.code !== 0) return github.aclUnreadable(path);
+  return /^\s*\d+: /m.test(r.stdout) ? github.aclEntry(path) : undefined;
 }
 
 function syncDir(dir: string): void {
@@ -156,12 +157,12 @@ function syncDir(dir: string): void {
 export function placePending(o: { dir: string; ownerUid: number; ownerGid: number }, role: KeyRole, id: number, pem: string): string | undefined {
   const why = keysDirProblem(o.dir, o.ownerUid);
   if (why) return why;
-  if (pem.length === 0 || pem.length > MAX_KEY) return "the key isn't one GitHub made";
+  if (pem.length === 0 || pem.length > MAX_KEY) return github.placeNotAKey;
   let fd: number;
   try {
     fd = openSync(join(o.dir, keyFileName(role, id, true)), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EEXIST" ? `a key for App ${id} is there already` : `the key couldn't be written (${(e as NodeJS.ErrnoException).code ?? "error"})`;
+    return (e as NodeJS.ErrnoException).code === "EEXIST" ? github.placeKeyThere(id) : github.placeCouldntWrite((e as NodeJS.ErrnoException).code ?? "error");
   }
   try {
     fchmodSync(fd, 0o600);
@@ -170,7 +171,7 @@ export function placePending(o: { dir: string; ownerUid: number; ownerGid: numbe
     for (let off = 0; off < buf.length; ) off += writeSync(fd, buf, off, buf.length - off);
     fsyncSync(fd);
   } catch (e) {
-    return `the key couldn't be written (${(e as Error).message.slice(0, 60)})`;
+    return github.placeCouldntWrite((e as Error).message.slice(0, 60));
   } finally {
     closeSync(fd);
   }
@@ -183,7 +184,7 @@ export function promoteKey(dir: string, role: KeyRole, id: number): string | und
     renameSync(join(dir, keyFileName(role, id, true)), join(dir, keyFileName(role, id)));
   } catch {
     // Renamed already, by a keep that stopped after it.
-    return existsSync(join(dir, keyFileName(role, id))) ? undefined : `no key for App ${id} is waiting with the GitHub key keeper`;
+    return existsSync(join(dir, keyFileName(role, id))) ? undefined : github.promoteNoKey(id);
   }
   syncDir(dir);
   return undefined;
@@ -233,7 +234,7 @@ export async function brokerFoldersProblem(d: { sys: Pick<KeyDeps["sys"], "run">
       mkdirSync(path, { recursive: true, mode: 0o700 });
     }
     const st = lstatSync(path);
-    if (st.isSymbolicLink() || !st.isDirectory()) return `${path} isn't a folder`;
+    if (st.isSymbolicLink() || !st.isDirectory()) return github.foldersNotAFolder(path);
     d.chown(path, uid, gid);
     chmodSync(path, path === b.dir || path === b.beatDir ? 0o755 : 0o700);
     return undefined;
@@ -250,7 +251,7 @@ export async function brokerFoldersProblem(d: { sys: Pick<KeyDeps["sys"], "run">
   for (const [dir, entries] of acl) {
     for (const args of [["-N", dir], ...entries.map((e) => ["+a", e, dir])]) {
       const r = await d.sys.run("/bin/chmod", args, { timeoutMs: 10_000 });
-      if (r.code !== 0) return `chmod ${args[0]} failed on ${dir}`;
+      if (r.code !== 0) return github.foldersChmodFailed(args[0]!, dir);
     }
   }
   return undefined;

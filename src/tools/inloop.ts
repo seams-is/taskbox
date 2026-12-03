@@ -14,6 +14,7 @@ import { newRun, toolsDue as toolsDueNow, type ToolsLoop, toolsPass, type ToolsR
 import { readRefresh, refreshCancelled, refreshSteps } from "./refresh.ts";
 import { toolsOf } from "./settings.ts";
 import { type Generation, shortGen, type Store, storeBytes, storeOf } from "./store.ts";
+import { jobs } from "../copy/index.ts";
 
 // The beat covers the gate, clone, guest, bake step, shutdown and the disk's hash, with room.
 export const BAKING = "baking tools";
@@ -32,9 +33,9 @@ export function roomFor(o: { freeGB: number | undefined; floorGB: number; runnin
 // A bake writes the tools copied in and unpacked (at most four times their size) and the boot's own writes.
 export const BAKE_MARGIN_GB = 5;
 export function bakeRoomWhy(o: { freeGB: number | undefined; floorGB: number; running: number; genBytes: number }): string | undefined {
-  if (o.freeGB === undefined) return "the free disk can't be read";
+  if (o.freeGB === undefined) return jobs.bakeDiskFreeUnreadable;
   const need = o.floorGB * (1 + o.running) + Math.ceil((o.genBytes * 4) / 1e9) + BAKE_MARGIN_GB;
-  return o.freeGB < need ? `${o.freeGB} GB free, ${need} GB needed` : undefined;
+  return o.freeGB < need ? jobs.bakeDiskNeeded(o.freeGB, need) : undefined;
 }
 
 export const storeFor = (d: Pick<LoopDeps, "paths">): Store => storeOf(join(d.paths.state, "tools"));
@@ -88,16 +89,16 @@ export async function toolsStep(d: LoopDeps, c: { box: Slots; held: Set<Kind>; u
     bakeRoom: async (gen: Generation) => bakeRoomWhy({ freeGB: await freeGB(d.sys), floorGB: d.cfg.minFreeDiskGB, running: c.box.othersUp(d.slot).length, genBytes: gen.manifest.entries.reduce((n, e) => n + e.bytes, 0) }),
     claim: async (kind) => {
       const others = c.box.others(d.slot);
-      if (kind === "macos" && others.filter((o) => o.kind === "macos").length >= MACOS_MAX) return `${MACOS_MAX} macOS VMs run already`;
+      if (kind === "macos" && others.filter((o) => o.kind === "macos").length >= MACOS_MAX) return jobs.bakeMacosMax(MACOS_MAX);
       const small = smallestSize(d.cfg, kind);
       c.box.held.set(d.slot, { slot: d.slot, kind, labels: [], job: true, up: true, size: small.name, memoryMB: small.vmMemoryMB, cpus: small.vmCpus });
       const release = () => c.box.release(d.slot, d.sys.now());
       const dl = kindDeps(d, kind, small.name);
       const ctx = { ...dl.checks, vmsRunning: others.length };
-      const pre = await (dl.prestart ? dl.prestart(ctx) : runChecks(rows("prestart", ctx), ctx)).catch(() => [{ name: "Pre-start check", status: "FAIL" as const, detail: "errored" }]);
+      const pre = await (dl.prestart ? dl.prestart(ctx) : runChecks(rows("prestart", ctx), ctx)).catch(() => [{ name: jobs.preStartCheckName, status: "FAIL" as const, detail: jobs.preStartCheckErrored }]);
       if (!allOk(pre)) {
         release();
-        return `a check failed (${pre.filter((x) => x.status === "FAIL").map((x) => x.name).join(", ")})`;
+        return jobs.bakeCheckFailed(pre.filter((x) => x.status === "FAIL").map((x) => x.name).join(", "));
       }
       writeLoopState(d.paths, {}, { slot: d.slot, patch: { slot: BAKING, slotAt: d.sys.now(), vmKind: kind, beat: beatFor(BAKING, d.sys.now(), BAKE_BEAT_MS) } });
       return {
@@ -111,7 +112,7 @@ export async function toolsStep(d: LoopDeps, c: { box: Slots; held: Set<Kind>; u
     gate: () => c.box.enter(d.slot, d.sys, () => c.box.halt !== undefined),
     gateFree,
     guestOf: (k) => ({ user: GUEST_USER, loginShell: guestOf(k).loginShell }),
-    stopIf: () => (c.updated() ? "an update was installed" : c.box.halt !== undefined ? "the loop is stopping" : (asked && refreshCancelled(ops, asked.op) && "the refresh was cancelled") || (gateOf(d).wait && "the box isn't active (taskbox pause, drain or stop)") || false),
+    stopIf: () => (c.updated() ? jobs.bakeStopUpdated : c.box.halt !== undefined ? jobs.bakeStopLoopStopping : (asked && refreshCancelled(ops, asked.op) && jobs.bakeStopRefreshCancelled) || (gateOf(d).wait && jobs.bakeStopNotActive) || false),
     write: (s) => writeLoopState(d.paths, { tools: s }),
   };
   if (asked) {
@@ -135,7 +136,7 @@ export async function cloneSource(d: LoopDeps, kind: Kind): Promise<CloneSource 
     const src = cloneSourceOf({ enabled: true, kind, image, current, pinned: new Set(view.entries.map(pinKey)), bases, vms: await engineOf(d).list() });
     return src.base ? { ...src, gen: shortGen(src.base.gen) } : src;
   } catch (e) {
-    d.log.write(`the ${KIND_WORD[kind]} base VM couldn't be read, so the VM clones the image: ${(e as Error).message}`);
+    d.log.write(jobs.baseUnreadable(KIND_WORD[kind], (e as Error).message));
     return { source: image };
   }
 }

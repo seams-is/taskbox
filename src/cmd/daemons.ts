@@ -7,6 +7,7 @@ import { boxNames, type Paths } from "../config.ts";
 import { INSTALL_NAME } from "../layout.ts";
 import type { OpsDeps } from "../ops.ts";
 import { SOURCE_TREE } from "../self.ts";
+import { cli, update } from "../copy/index.ts";
 
 let ownInstall: string | null | undefined;
 function own(): string | undefined {
@@ -137,12 +138,12 @@ export const PROOF_WAIT_TICKS = 5;
 export const commands: CommandSpec[] = [
   {
     path: ["guard"],
-    summary: "The guard: keeps Screen Sharing to Tailscale and runs root's passes.",
+    summary: cli.summaryGuard,
     who: ["launchd"],
     internal: true,
     async run(c) {
       if (c.uid !== 0) {
-        c.say("The guard runs by itself. Type taskbox check to see it.");
+        c.say(update.guardRunsByItself);
         return 1;
       }
       const { GUARD_LABEL, loadConfig } = await import("../config.ts");
@@ -167,8 +168,8 @@ export const commands: CommandSpec[] = [
         const { GUARD_TICK_MS } = await import("../guard.ts");
         for (let i = 0; i < PROOF_WAIT_TICKS && keepGoing(); i++) {
           if (await works()) {
-            exitLine(p.guardLog, glog, `A guard ${was ? `under ${was}` : "that launchd didn't start"} exited: the guard under ${GUARD_LABEL} works, so there is one writer.`);
-            c.say(`The guard runs only as ${GUARD_LABEL}, started by launchd. This one exits.`);
+            exitLine(p.guardLog, glog, update.guardExited(was ? update.guardOldUnder(was) : update.guardOldNoStart, GUARD_LABEL));
+            c.say(update.guardRunsOnlyAs(GUARD_LABEL));
             await goOut();
             return 1;
           }
@@ -177,10 +178,10 @@ export const commands: CommandSpec[] = [
         }
         // The only working guard, under an old label: keeps the pf rules and the fence so the box is never left with no guard.
         // Writes no workspace or guard record.
-        exitLine(p.guardLog, glog, `This guard runs as ${was || "no label"}, and no working guard runs as ${GUARD_LABEL}: it keeps Screen Sharing's rules and the fence, and writes no workspace, until the guard under ${GUARD_LABEL} works.`);
+        exitLine(p.guardLog, glog, update.guardLone(was || update.guardNoLabel, GUARD_LABEL));
         const cfg = loadConfig(p.app, p.boxSettings);
         if (await loneGuard(sys, cfg, p, keepGoing, works)) {
-          exitLine(p.guardLog, glog, `The guard under ${GUARD_LABEL} works now: this one exits, so there is one writer.`);
+          exitLine(p.guardLog, glog, update.guardLoneExits(GUARD_LABEL));
           await goOut();
         }
         return 1;
@@ -192,7 +193,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["loop"],
-    summary: "The loop: takes jobs and runs their VMs, in the service account's session.",
+    summary: cli.summaryLoop,
     who: ["launchd"],
     internal: true,
     // Only the service account's LaunchAgent runs the loop, and only from the install /opt/taskbox names; others exit for launchd to start that one.
@@ -253,7 +254,7 @@ export const commands: CommandSpec[] = [
         const { brokerPathsOf } = await import("../keys.ts");
         const keeper = brokerHere(brokerPathsOf(p).socket) ? askerFor(brokerPathsOf(p).socket) : undefined;
         // Once box.json names the runner App, the keeper holds it: the loop never falls back to an old key.
-        if (!keeper && cfg.runnerApp) throw new Error("the GitHub key keeper isn't running, so the loop waits for it");
+        if (!keeper && cfg.runnerApp) throw new Error(update.loopWaitsForKeeper);
         const pem = keeper ? "" : readFileSync(p.key, "utf8");
         if (pem) log.secret(pem);
         const gh = keeper ? new BrokerGitHub(sys, cfg, log, keeper) : new GitHub(sys, cfg, pem, log);
@@ -271,7 +272,7 @@ export const commands: CommandSpec[] = [
         const relabel = () => {
           if (installMoved(c.root)) return true;
           if (stamp() === settingsAt) return false;
-          if (!saidSettings) log.write("This box's own settings, its settings commit or an App's key changed: the loop restarts once no job runs, and reads them.");
+          if (!saidSettings) log.write(update.logLoopRestarts);
           saidSettings = true;
           return true;
         };
@@ -285,13 +286,13 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["rollback-watch"],
-    summary: "The rollback watcher the upgrade to v3 leaves, as root.",
+    summary: update.helpRollbackWatch,
     who: ["launchd"],
     internal: true,
     // Runs as root from its own install folder and reads that folder's settings, never /opt/taskbox's.
     async early(c) {
       if (c.uid !== 0) {
-        c.say("taskbox rollback-watch is launchd's, run as root after the upgrade to v3. Nothing to do.");
+        c.say(update.watchIsLaunchds);
         return 1;
       }
       const { boxNames, paths } = await import("../config.ts");
@@ -299,10 +300,10 @@ export const commands: CommandSpec[] = [
       const { rollbackWatch } = await import("../ops.ts");
       let n: ReturnType<typeof boxNames>;
       try {
-        if (SOURCE_TREE === undefined) throw new Error("The compiled engine has no install folder of its own");
+        if (SOURCE_TREE === undefined) throw new Error(update.watchNoInstallFolder);
         n = boxNames(SOURCE_TREE);
       } catch (e) {
-        c.say(`${(e as Error).message}, so the rollback watcher can't run. ${BUG}`);
+        c.say(update.watchCantRun((e as Error).message, BUG));
         return 1;
       }
       const wp = paths(c.root, n);

@@ -1,5 +1,6 @@
 import { UPDATE_OR_BUG } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
+import { cli, jobs } from "../copy/index.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
   const { loadConfig } = await import("../config.ts");
@@ -15,7 +16,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
     cfg = loadConfig(c.p.app, c.p.boxSettings);
   } catch {
     if (json) return { v3: { answers: 3, kind: "error", error: "unreadable" }, exit: 1 };
-    c.say(`taskbox.json can't be read, so the sizes can't be shown. ${UPDATE_OR_BUG}`);
+    c.say(jobs.sizesSettingsUnreadable(UPDATE_OR_BUG));
     return { exit: 1 };
   }
   const mem = await readMemory(c.ops.sys);
@@ -25,14 +26,14 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
   const runs = [...(readJobs(c.p, c.cu) ?? [])].reverse();
   if (json) return { v3: { answers: 3, kind: "sizes", ...v, suggestions: jobUsage(runs, shapesOf(cfg)) } as unknown as Record<string, unknown>, exit: 0 };
   for (const l of sizesScreen(v, runs, cfg)) c.say(l);
-  for (const l of footer(await stateNow(c.ops), `Listed ${v.sizes.length} sizes.`)) c.say(l);
+  for (const l of footer(await stateNow(c.ops), jobs.sizesListed(v.sizes.length))) c.say(l);
   return { exit: 0 };
 }
 
 export const commands: CommandSpec[] = [
   {
     path: ["size", "list"],
-    summary: "Every VM size, what fits now, the mixes that fit, and suggestions from recorded usage.",
+    summary: cli.summarySizeList,
     who: ["anyone"],
     flags: ["json"],
     shell: true,

@@ -3,11 +3,12 @@
 import type { Op } from "../core/ops.ts";
 import { ROLLBACK_PHASES, UPDATE_PHASES } from "../update/run.ts";
 import type { OpDecl } from "./decl.ts";
+import { update } from "../copy/index.ts";
 
 const past = (op: Op, phase: string) => op.phases.indexOf(op.phase) >= op.phases.indexOf(phase);
 const cancel: OpDecl["cancel"] = async (c, op, actor) => (await import("../opcancel.ts")).endAsCancelled(c, op, actor);
 
 export const optypes: OpDecl[] = [
-  { type: "update", phases: UPDATE_PHASES, pointOfNoReturn: "swap", onBoot: (op) => (past(op, "swap") ? "resume" : "cancel"), who: ["owner", "admin", "service"], wayBack: "taskbox rollback goes back to the install before.", cancel },
-  { type: "rollback", phases: ROLLBACK_PHASES, pointOfNoReturn: "swap", onBoot: (op) => (past(op, "swap") ? "resume" : "cancel"), who: ["owner", "admin"], wayBack: "taskbox update goes forward again.", cancel },
+  { type: "update", phases: UPDATE_PHASES, pointOfNoReturn: "swap", onBoot: (op) => (past(op, "swap") ? "resume" : "cancel"), who: ["owner", "admin", "service"], wayBack: update.wayBackUpdate, cancel },
+  { type: "rollback", phases: ROLLBACK_PHASES, pointOfNoReturn: "swap", onBoot: (op) => (past(op, "swap") ? "resume" : "cancel"), who: ["owner", "admin"], wayBack: update.wayBackRollback, cancel },
 ];

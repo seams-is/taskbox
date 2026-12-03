@@ -20,6 +20,7 @@ import { trialOf } from "../trialresult.ts";
 import { loopState } from "../core/paths.ts";
 import { uidOf } from "../accounts.ts";
 import { markBad } from "../update/records.ts";
+import { update } from "../copy/index.ts";
 
 export const updatePass: PlacedMaker = {
   order: 550,
@@ -29,7 +30,7 @@ export const updatePass: PlacedMaker = {
     const s = rootStateOf(c.p);
     const root = c.rootUid ?? 0;
     const events = eventLog("guard", { dir: s.events, owner: root }, c.sys);
-    const log = (l: string) => c.log.write(`update: ${l}`);
+    const log = (l: string) => c.log.write(update.logUpdatePrefix(l));
     const tried = new Set<string>();
     let listed: Listed[] | undefined;
     let listedAt = -Infinity;
@@ -47,10 +48,9 @@ export const updatePass: PlacedMaker = {
         rmSync(reportsPath(ops, op.id), { force: true });
         rmSync(progressPath(ops, op.id), { force: true });
         const { child: _, ...bare } = op;
-        await runChild({ sys: c.sys, ops, events, log, boot }, bare as typeof op, CHILD_BUN, [CHILD_FILE], { events: UPDATE_EVENTS }).catch((e: Error) => log(`${op.id} couldn't start again: ${e.message.slice(0, 120)}`));
-        log(`${op.id}: the ${op.type} carries on with its proof after the restart`);
+        await runChild({ sys: c.sys, ops, events, log, boot }, bare as typeof op, CHILD_BUN, [CHILD_FILE], { events: UPDATE_EVENTS }).catch((e: Error) => log(update.logCouldntStartAgain(op.id, e.message.slice(0, 120))));
+        log(update.logCarriesOnProof(op.id, op.type));
       }
-      const u = updateOf(c.cfg);
       const now = c.sys.now();
       const wd = { sys: c.sys, state: s, ...(c.cfg.publicRepo ? { repo: c.cfg.publicRepo } : {}), rootUid: root, moment: async () => ({ wall: c.sys.now(), mono: await monoNow(c.sys), boot }), log };
       const yes = takeSignerYes(wd);
@@ -62,15 +62,15 @@ export const updatePass: PlacedMaker = {
           log(r);
           events.write({ type: "update.signers", actor: "taskbox", subject: "box", text: `${r}.`.slice(0, 240) });
         }
-        await raiseRemoval(wd).catch((e: Error) => log(`the signer removal couldn't be raised for confirm: ${e.message.slice(0, 120)}`));
+        await raiseRemoval(wd).catch((e: Error) => log(update.logRemovalNotRaised(e.message.slice(0, 120))));
       }
       const sf = updateFiles(s).signers;
-      const sr = readOwnedJson(sf, { owner: root, max: 64 * 1024 }, (v) => parseSignerState(v) ?? "out of shape");
+      const sr = readOwnedJson(sf, { owner: root, max: 64 * 1024 }, (v) => parseSignerState(v) ?? update.stateOutOfShape);
       if (sr.kind === "ok" && sr.value.waiting?.length) {
         const st = settle(sr.value, { wall: now, mono: await monoNow(c.sys), boot });
         if (st.changed) {
           writeOwnedText(sf, `${JSON.stringify(st.state)}\n`, { mode: 0o644, owner: root });
-          for (const l of st.said) events.write({ type: "update.signers", actor: "taskbox", subject: "box", text: `The box ${l}.`.slice(0, 240) });
+          for (const l of st.said) events.write({ type: "update.signers", actor: "taskbox", subject: "box", text: update.signersBox(l).slice(0, 240) });
         }
       }
       const trust = trustWaiting(c.p, root);
@@ -85,6 +85,7 @@ export const updatePass: PlacedMaker = {
       } catch {
         return;
       }
+      const u = updateOf(c.cfg, installed);
       const offsetMin = -new Date(now).getTimezoneOffset();
       // The loop's own record of its trials, the service account's; one that can't be read waits.
       const svc = await uidOf(c.sys, c.p.service).catch(() => undefined);
@@ -95,12 +96,12 @@ export const updatePass: PlacedMaker = {
         if (!c.cfg.publicRepo) return;
         try {
           const res = await c.sys.fetch(`https://api.github.com/repos/${c.cfg.publicRepo}/releases?per_page=100`, { redirect: "error", signal: c.sys.timeout(30_000), headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox" } });
-          if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+          if (!res.ok) throw new Error(update.githubAnswered2(res.status));
           listed = listedReleases(await res.json());
           listedAt = now;
           writeMarks(updateFiles(s).marks, { ...marks, checkedAt: now }, { rootUid: root });
         } catch (e) {
-          log(`the public repo's releases couldn't be read: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+          log(update.runReleasesUnreadable(String((e as Error)?.message ?? e).slice(0, 120)));
           listedAt = now;
           listed = [];
           return;
@@ -111,13 +112,13 @@ export const updatePass: PlacedMaker = {
         heldSaid = step.line;
         log(step.line);
         try {
-          events.write({ type: "update.held", actor: "taskbox", subject: "box", text: `${step.line[0]!.toUpperCase()}${step.line.slice(1)}, for at most ${HOLD_MAX_MS / 3600_000} hours from its approval or last resume.`.slice(0, 240) });
+          events.write({ type: "update.held", actor: "taskbox", subject: "box", text: update.heldEvent(`${step.line[0]!.toUpperCase()}${step.line.slice(1)}`, HOLD_MAX_MS / 3600_000).slice(0, 240) });
         } catch {}
       }
       if (step.kind === "bad") {
         writeMarks(updateFiles(s).marks, markBad(readMarks(updateFiles(s).marks, root), step.version, step.why, now), { rootUid: root });
-        log(`${step.version}: ${step.why}, so the box won't install it by itself`);
-        events.write({ type: "update.trial-failed", actor: "taskbox", subject: "box", text: `${step.version} failed its trial in taskbox's own VM, so the box won't install it by itself. taskbox selftest list says why.`.slice(0, 240), data: { version: step.version } });
+        log(update.logTrialBad(step.version, step.why));
+        events.write({ type: "update.trial-failed", actor: "taskbox", subject: "box", text: update.trialFailedEvent(step.version).slice(0, 240), data: { version: step.version } });
         return;
       }
       if (step.kind !== "start") return;

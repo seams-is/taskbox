@@ -5,6 +5,7 @@ import type { Paths } from "./config.ts";
 import { isSignedWord } from "./core/word.ts";
 import type { OpsDeps } from "./ops.ts";
 import type { Sys } from "./sys.ts";
+import { cli } from "./copy/index.ts";
 
 export const EXIT = { ok: 0, failed: 1, usage: 2, timeout: 3, denied: 4, interrupted: 130 } as const;
 
@@ -69,7 +70,7 @@ export function closest(word: string, words: readonly string[]): string | undefi
   return best?.w;
 }
 
-export const didYouMean = (line: string | undefined, fallback = "Type taskbox help for the commands.") => (line ? `Did you mean ${line}?` : fallback);
+export const didYouMean = (line: string | undefined, fallback: string = cli.typeHelpForCommands) => (line ? cli.didYouMean(line) : fallback);
 
 export function duration(v: string): number | undefined {
   if (v === "0") return 0;
@@ -208,13 +209,13 @@ export type Parsed =
 export function usage(s: CommandSpec): string {
   const parts = [`taskbox ${s.path.join(" ")}`];
   if (s.args) parts.push(s.args.min ? s.args.name : `[${s.args.name}]`);
-  for (const o of s.options ?? []) parts.push(`[${o.name}${o.value ? ` ${o.value}` : ""}]${o.repeat ? "..." : ""}`);
+  for (const o of s.options ?? []) parts.push(`[${o.name}${o.value ? ` ${o.value}` : ""}]${o.repeat ? cli.usageRepeat : ""}`);
   for (const f of s.flags ?? []) {
     if (f === "signed") continue; // the controller adds it
     const g = GLOBAL_FLAGS[f];
     parts.push(`[${g.names[0]}${"value" in g ? ` ${g.value}` : ""}]`);
   }
-  return `Usage: ${parts.join(" ")}`;
+  return cli.usage(parts.join(" "));
 }
 
 const clean = (v: string) => v.replace(/[^\x20-\x7e]/g, "").slice(0, 40);
@@ -229,11 +230,11 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
     if (nouns.length) {
       const next = argv[1];
       const near = next === undefined ? undefined : closest(next, nouns.map((s) => s.path[1]!));
-      return { ok: false, line: next === undefined || next.startsWith("-") ? `taskbox ${clean(first)} needs a command after it.` : `taskbox ${clean(first)} has no command ${clean(next)}.`, path: [first], hint: didYouMean(near && `taskbox ${first} ${near}`, `Type taskbox help ${clean(first)} for its commands.`) };
+      return { ok: false, line: next === undefined || next.startsWith("-") ? cli.needsCommand(clean(first)) : cli.noSuchSubcommand(clean(first), clean(next)), path: [first], hint: didYouMean(near && `taskbox ${first} ${near}`, cli.typeHelpFor(clean(first))) };
     }
     const near = closest(first, [...new Set(shown.map((s) => s.path[0]!))]);
     const whole = near && argv[1] !== undefined && shown.some((s) => s.path.length === 2 && s.path[0] === near && s.path[1] === argv[1]) ? `${near} ${argv[1]}` : near;
-    return { ok: false, line: `No command ${clean(first)}.`, hint: didYouMean(whole && `taskbox ${whole}`) };
+    return { ok: false, line: cli.noCommand(clean(first)), hint: didYouMean(whole && `taskbox ${whole}`) };
   }
   const path = spec.path;
   if (spec.raw) return { ok: true, spec, path, args: argv.slice(path.length), opts: {}, flags: {}, help: false, version: false };
@@ -263,54 +264,54 @@ export function parse(specs: readonly CommandSpec[], argv: readonly string[]): P
     const take = (what: string): string | Parsed => {
       if (inline !== undefined) return inline;
       const v = rest[i + 1];
-      if (v === undefined || (v.startsWith("-") && v !== "0")) return bad(`${flag} needs ${what}.`);
+      if (v === undefined || (v.startsWith("-") && v !== "0")) return bad(cli.flagNeeds(flag, what));
       i++;
       return v;
     };
     if (HELP_FLAGS.includes(flag)) help = true;
     else if (VERSION_FLAGS.includes(flag)) version = true;
     else if (flag === "--answers") {
-      if (answers !== undefined) return bad("--answers is given twice.");
-      const v = take("a version, such as 4");
+      if (answers !== undefined) return bad(cli.answersTwice);
+      const v = take(cli.aVersionSuchAs4);
       if (typeof v !== "string") return v;
       answers = v;
     } else {
       const g = (Object.keys(GLOBAL_FLAGS) as GlobalFlag[]).find((k) => (GLOBAL_FLAGS[k].names as readonly string[]).includes(flag));
       const o = (spec.options ?? []).find((x) => x.name === flag);
       if (g) {
-        if (!EVERY.includes(g) && !(spec.flags ?? []).includes(g)) return bad(`${name} doesn't take ${flag}.`, `Type ${name} --help for its options.`);
-        if (flags[g] !== undefined) return bad(`${flag} is given twice.`);
+        if (!EVERY.includes(g) && !(spec.flags ?? []).includes(g)) return bad(cli.doesntTake(name, flag), cli.typeHelpOptions(name));
+        if (flags[g] !== undefined) return bad(cli.givenTwice(flag));
         const def = GLOBAL_FLAGS[g];
         if ("value" in def) {
-          const v = take(def.value === "N" ? "a number" : def.value === "DURATION" ? "a time, such as 90s, 30m or 1h" : `a ${def.value.toLowerCase()}`);
+          const v = take(def.value === "N" ? cli.aNumber : def.value === "DURATION" ? cli.aTimeSuchAs : cli.aValue(def.value.toLowerCase()));
           if (typeof v !== "string") return v;
-          if (GLOBAL_CHECKS[g] && !GLOBAL_CHECKS[g]!(v)) return bad(`${flag} doesn't take ${clean(v)}.`);
+          if (GLOBAL_CHECKS[g] && !GLOBAL_CHECKS[g]!(v)) return bad(cli.flagDoesntTake(flag, clean(v)));
           flags[g] = v;
-        } else if (inline !== undefined) return bad(`${flag} takes no value.`);
+        } else if (inline !== undefined) return bad(cli.takesNoValue(flag));
         else flags[g] = true;
       } else if (o) {
         const key = o.name.replace(/^-+/, "");
-        if (opts[key] !== undefined && !o.repeat) return bad(`${flag} is given twice.`);
+        if (opts[key] !== undefined && !o.repeat) return bad(cli.givenTwice(flag));
         if (o.value) {
           const v = take(o.value.toLowerCase().replace(/_/g, " "));
           if (typeof v !== "string") return v;
-          if (o.check && !o.check(v)) return bad(`${flag} doesn't take ${clean(v)}.`);
+          if (o.check && !o.check(v)) return bad(cli.flagDoesntTake(flag, clean(v)));
           opts[key] = o.repeat ? [...((opts[key] as string[] | undefined) ?? []), v] : v;
-        } else if (inline !== undefined) return bad(`${flag} takes no value.`);
+        } else if (inline !== undefined) return bad(cli.takesNoValue(flag));
         else opts[key] = true;
       } else {
         const known = [...(spec.flags ?? []).filter((f) => f !== "signed"), ...EVERY].flatMap((f) => [...GLOBAL_FLAGS[f].names]).filter((n) => n.startsWith("--"));
         const near = closest(flag, [...known, ...(spec.options ?? []).map((x) => x.name), "--help"]);
-        return bad(`${name} doesn't take ${clean(flag)}.`, didYouMean(near && `${name} ${near}`, `Type ${name} --help for its options.`));
+        return bad(cli.doesntTake(name, clean(flag)), didYouMean(near && `${name} ${near}`, cli.typeHelpOptions(name)));
       }
     }
   }
   if (!help && !version) {
     const a = spec.args;
     const max = a?.max ?? 0;
-    if (args.length > max) return bad(max ? `${name} takes at most ${max === 1 ? `one ${a!.name}` : `${max} words`}.` : args[0]!.startsWith("-") ? `${name} takes no word after it.` : `${name} takes no word after it, and ${clean(args[0]!)} isn't a flag.`);
-    if (a && args.length < a.min) return bad(`${name} needs ${a.name}.`);
-    if (a?.check) for (const v of args) if (!a.check(v)) return bad(`${name} doesn't take ${clean(v)}.`);
+    if (args.length > max) return bad(max ? cli.takesAtMost(name, max === 1 ? cli.oneWord(a!.name) : cli.manyWords(max)) : args[0]!.startsWith("-") ? cli.takesNoWord(name) : cli.takesNoWordNotFlag(name, clean(args[0]!)));
+    if (a && args.length < a.min) return bad(cli.needsWord(name, a.name));
+    if (a?.check) for (const v of args) if (!a.check(v)) return bad(cli.doesntTake(name, clean(v)));
     const why = spec.check?.({ args, opts, flags });
     if (why) return bad(why);
   }

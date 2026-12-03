@@ -13,6 +13,7 @@ import { readStateFile } from "./read.ts";
 import { rulesOf } from "./rules.ts";
 import { expiry, listLines, problem, stateOf, statusLines, workspaceJson } from "./show.ts";
 import type { StateRead } from "./store.ts";
+import { workspaces as workspacesText } from "../copy/index.ts";
 
 const err = (code: ErrorBody["code"], message: string, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix: null, who });
 const WAIT_MS = 2_000;
@@ -31,20 +32,20 @@ function failed(c: BoxCtx, line: string, code: ErrorBody["code"] = "failed", who
 }
 
 async function send(c: BoxCtx, kind: string, body: Record<string, unknown>): Promise<{ ok: true; id: string; said: string } | { ok: false; out: Outcome }> {
-  const d = { ...askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid), waiting: () => c.say("Waiting for the box's guard, which takes requests in turn.") };
+  const d = { ...askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid), waiting: () => c.say(workspacesText.waitingForGuard) };
   const r = await ask(d, kind, body);
   if ("no" in r) return { ok: false, out: failed(c, r.no, "failed", "at-the-box") };
-  if (!r.outcome) return { ok: false, out: failed(c, r.left === "gone" ? `The request (${r.id}) left the spool with no answer from the guard. taskbox events says whether it applied.` : `The box's guard hasn't read the request (${r.id}), so it may be down. taskbox check at the box says why.`, "failed", "at-the-box") };
+  if (!r.outcome) return { ok: false, out: failed(c, r.left === "gone" ? workspacesText.requestLeftSpool(r.id) : workspacesText.requestNotRead(r.id), "failed", "at-the-box") };
   if (!r.outcome.ok) return { ok: false, out: failed(c, r.outcome.said, r.outcome.code ?? "failed") };
   return { ok: true, id: r.id, said: r.outcome.said };
 }
 
 export function duties(name: string, progressMinutes: number): string[] {
   return [
-    `Report with taskbox workspace progress ${name} "<words>" at least every ${progressMinutes} minutes.`,
-    `When progress answers save, save, then type taskbox workspace progress ${name} "<what you saved>" --saved; when it answers downsize, drop to Light work, then add --downsized.`,
-    `Type taskbox workspace end ${name} when you're done, and CI has its room back.`,
-    "Files move through workspace connect or git: SFTP is off.",
+    workspacesText.dutyReport(name, progressMinutes),
+    workspacesText.dutyProgress(name),
+    workspacesText.dutyEnd(name),
+    workspacesText.dutyFiles,
   ];
 }
 
@@ -65,7 +66,7 @@ function proofHere(c: BoxCtx, action: ClaimAction, id: string): string | undefin
 // With neither it is refused: every workspace is bound to a key its asker holds.
 async function claimAndProof(c: BoxCtx, agent: string, size: string): Promise<{ claim: string; proof: string } | { why: string }> {
   if (typeof c.opts.claim === "string" || typeof c.opts.proof === "string") {
-    return typeof c.opts.claim === "string" && typeof c.opts.proof === "string" ? { claim: c.opts.claim, proof: c.opts.proof } : { why: "--claim and --proof go together." };
+    return typeof c.opts.claim === "string" && typeof c.opts.proof === "string" ? { claim: c.opts.claim, proof: c.opts.proof } : { why: workspacesText.claimAndProof };
   }
   const home = homeOf(c);
   let k: { pub: string; pem: string };
@@ -73,7 +74,7 @@ async function claimAndProof(c: BoxCtx, agent: string, size: string): Promise<{ 
     if (!home) throw new Error("no home");
     k = claimFor(home, HERE, agent);
   } catch {
-    return { why: "A workspace request needs its agent's claim key, and this account can't keep one. Ask from the controller, which keeps it: taskbox workspace request --box NAME." };
+    return { why: workspacesText.requestNeedsClaimKey };
   }
   const n = await nonceOf(askDeps(c.root, c.uid, c.ops.sys, c.deps.rootUid), CLAIMS_SUBJECT);
   if (!n.ok) return { why: n.why };
@@ -81,7 +82,7 @@ async function claimAndProof(c: BoxCtx, agent: string, size: string): Promise<{ 
 }
 
 export async function requestRun(c: BoxCtx): Promise<Outcome> {
-  if (typeof c.opts.as !== "string") return failed(c, "The owner's own Whole is signed with Touch ID: run taskbox workspace request --size whole --why TEXT from the controller.", "denied");
+  if (typeof c.opts.as !== "string") return failed(c, workspacesText.requestWholeSigned, "denied");
   const agent = c.opts.as;
   const size = (c.opts.size as string | undefined) ?? "light";
   let r: Awaited<ReturnType<typeof send>> | undefined;
@@ -92,7 +93,7 @@ export async function requestRun(c: BoxCtx): Promise<Outcome> {
     r = await send(c, "workspace-request", { agent, size, why: c.opts.why as string, ...cp, ...(c.opts.screen === true ? { screen: true } : {}) });
     if (r.ok || typeof c.opts.proof === "string" || (r.out as { error?: ErrorBody }).error?.code !== "stale-state") break;
   }
-  if (!r) return failed(c, "The request wasn't sent.");
+  if (!r) return failed(c, workspacesText.requestNotSent);
   if (!r.ok) return r.out;
   const st = stateOf(read(c));
   const w = st?.workspaces.find((x) => x.rq === r.id);
@@ -101,7 +102,7 @@ export async function requestRun(c: BoxCtx): Promise<Outcome> {
   const rules = rulesFor(c);
   const pm = rules ? Math.round(rules.progressMs / 60_000) : 10;
   for (const l of duties(w.name, pm)) c.say(l);
-  return { exit: EXIT.ok, changed: true, result: { id: w.name, state: w.state, size: w.size, expires: rules ? expiry(w, rules) : null, duties: duties(w.name, pm) }, next: `taskbox workspace wait ${w.name} --for ready` };
+  return { exit: EXIT.ok, changed: true, result: { id: w.name, state: w.state, size: w.size, expires: rules ? expiry(w, rules) : null, duties: duties(w.name, pm) }, next: workspacesText.nextWait(w.name) };
 }
 
 export async function listRun(c: BoxCtx): Promise<Outcome> {
@@ -132,7 +133,7 @@ export async function statusRun(c: BoxCtx): Promise<Outcome> {
     if (p) return { lines: [p] };
     const s = stateOf(r);
     const w = s ? find(s, id) : undefined;
-    if (!s || !w) return { lines: [`No workspace ${id} on this box. taskbox workspace list shows them.`] };
+    if (!s || !w) return { lines: [workspacesText.noWorkspaceList(id)] };
     return { lines: statusLines(s, w, c.ops.sys.now()), s, w };
   };
   if (c.flags.watch) {
@@ -162,8 +163,8 @@ export async function waitRun(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Pro
       if (p) return failed(c, p, "failed", "at-the-box");
       const s = stateOf(r);
       const w = s ? find(s, id) : undefined;
-      if (!w) return failed(c, `No workspace ${id} on this box.`, "not-found");
-      const line = `${id}: ${lineFor(w)}`;
+      if (!w) return failed(c, workspacesText.noWorkspaceHere(id), "not-found");
+      const line = workspacesText.workspaceLine(id, lineFor(w));
       if (line !== last) {
         c.say(line);
         changes.push({ state: w.state, line });
@@ -174,11 +175,11 @@ export async function waitRun(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Pro
       if (w.state === "denied" || w.state === "expired") return { exit: EXIT.denied, result, error: err(w.state, line) };
       if (isFinal(w)) return { exit: EXIT.failed, result, error: err("failed", line) };
       if (interrupt.hit()) {
-        c.say(`Stopped waiting. ${id} carries on. taskbox workspace wait ${id} waits again.`);
+        c.say(workspacesText.waitStopped(id));
         return { exit: EXIT.interrupted, result };
       }
       if (limit && c.ops.sys.now() - start >= limit) {
-        const t = `${id} is ${w.state} at the timeout. taskbox workspace wait ${id} waits again.`;
+        const t = workspacesText.waitTimeout(id, w.state);
         c.say(t);
         return { exit: EXIT.timeout, result, error: err("timeout", t, "waits") };
       }
@@ -190,11 +191,11 @@ export async function waitRun(c: BoxCtx, o: { interrupt?: Interrupt } = {}): Pro
 }
 
 function lineFor(w: Workspace): string {
-  if (w.state === "approved" && w.size !== w.asked) return `approved as ${w.size} (you asked for ${w.asked})`;
-  if (w.state === "denied") return `denied (unsigned)${w.reason ? `: ${w.reason}` : ""}`;
-  if (w.state === "expired") return `expired: ${w.reason ?? "nobody approved it in time"}`;
-  if (w.state === "ready") return `ready in ${w.user}. taskbox workspace connect ${w.name} works now.`;
-  if (w.state === "paused") return `paused${w.pausedBy ? ` ${w.pausedBy === "owner" ? "by an approver" : `(${w.pausedBy})`}` : ""}`;
+  if (w.state === "approved" && w.size !== w.asked) return workspacesText.stateApproved(w.size, w.asked);
+  if (w.state === "denied") return workspacesText.stateDenied(w.reason ? workspacesText.stateDeniedReason(w.reason) : "");
+  if (w.state === "expired") return workspacesText.stateExpired(w.reason ?? workspacesText.stateExpiredWhy);
+  if (w.state === "ready") return workspacesText.stateReady(w.user, w.name);
+  if (w.state === "paused") return workspacesText.statePaused(w.pausedBy ? workspacesText.statePausedBy(w.pausedBy === "owner" ? workspacesText.pausedByApprover : workspacesText.pausedByNamed(w.pausedBy)) : "");
   return w.state;
 }
 
@@ -209,7 +210,7 @@ export async function progressRun(c: BoxCtx): Promise<Outcome> {
   const s = stateOf(read(c));
   const w = s ? find(s, id) : undefined;
   const d: Do = r.ok ? doFor(w) : "save";
-  const said = r.ok ? r.said : "The box didn't take the progress, so save: CI gets the box back if the box can't hear you.";
+  const said = r.ok ? r.said : workspacesText.progressNotTaken;
   c.say(said);
   return { exit: EXIT.ok, changed: r.ok, result: { do: d, id, state: w?.state ?? null } };
 }
@@ -235,27 +236,27 @@ export async function connectRun(c: BoxCtx): Promise<Outcome> {
   const id = c.args[0]!;
   const s = stateOf(read(c));
   const w = s ? find(s, id) : undefined;
-  if (!w) return failed(c, `No workspace ${id} on this box.`, "not-found");
-  if (w.state !== "ready" && w.state !== "saving") return failed(c, `${id} is ${w.state}: connect works while it is ready or saving.`);
+  if (!w) return failed(c, workspacesText.noWorkspaceHere(id), "not-found");
+  if (w.state !== "ready" && w.state !== "saving") return failed(c, workspacesText.connectWhileReady(id, w.state));
   // A person's own Whole: Screen Sharing to their account, which asks that account's password.
   if (w.own) {
-    if (c.opts.screen !== true) return failed(c, `${id} is the owner's own Whole, in ${w.user}: taskbox workspace connect ${id} --screen opens Screen Sharing to it.`, "usage");
-    c.say(`${id} runs in ${w.user}, at the box's screen. From the controller, --screen opens Screen Sharing there; it asks ${w.user}'s password unless the controller's keychain holds it.`);
+    if (c.opts.screen !== true) return failed(c, workspacesText.connectOwnWhole(id, w.user), "usage");
+    c.say(workspacesText.connectScreenAtBox(id, w.user));
     return { exit: EXIT.ok, result: { id, account: w.user, state: w.state, size: w.size, screen: true } };
   }
-  if (c.opts.screen === true && !screenOpen(w)) return failed(c, w.screen === "asked" || w.screen === "granted" ? `${id} has no screen open now: it needs an approver's approve --screen, and to be ready or saving.` : `${id} has no screen: its request didn't ask for one. taskbox workspace connect ${id} opens a shell.`, "denied");
-  if (!w.claim) return failed(c, `${id} isn't bound to an agent's claim key, so nobody connects to it this way.`, "denied");
+  if (c.opts.screen === true && !screenOpen(w)) return failed(c, w.screen === "asked" || w.screen === "granted" ? workspacesText.connectNoScreenNow(id) : workspacesText.connectNoScreen(id), "denied");
+  if (!w.claim) return failed(c, workspacesText.connectNotBound(id), "denied");
   const proof = proofHere(c, "connect", id);
-  if (!proof) return failed(c, `${id} is bound to its agent's claim key, and none is kept here. Connect from where the request was made.`, "denied");
+  if (!proof) return failed(c, workspacesText.connectNoClaimHere(id), "denied");
   const sent = await send(c, "workspace-connect", { name: id, agent: agentOf(id), proof, ...(c.opts.screen === true ? { screen: true } : {}) });
   if (!sent.ok) return sent.out;
   if (c.opts.screen === true) {
     const key = readKey(keysDir(dirname(c.own.workspaces)), sent.id, c.uid);
-    if (!key) return failed(c, `${id}'s screen password couldn't be read on the box. Connect again.`);
+    if (!key) return failed(c, workspacesText.connectPasswordUnread(id));
     c.say(sent.said);
     return { exit: EXIT.ok, result: { id, account: w.user, state: w.state, size: w.size, screen: true, password: key } };
   }
-  c.say(`${id} runs as ${w.user}. From the controller, taskbox workspace connect ${id} opens a shell there over Tailscale SSH.`);
+  c.say(workspacesText.connectShell(id, w.user));
   return { exit: EXIT.ok, result: { id, account: w.user, state: w.state } };
 }
 

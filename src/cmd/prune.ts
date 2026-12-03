@@ -1,9 +1,10 @@
 import type { CommandSpec } from "../command.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["prune"],
-    summary: "Removes leftover VMs and images that aren't the pin, after a typed yes. --dry-run lists them.",
+    summary: cli.summaryPrune,
     who: ["service"],
     flags: ["dryRun", "yes", "json"],
     typed: true,

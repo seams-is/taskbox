@@ -7,6 +7,7 @@ import { idOf, isId, type Rand, realRand } from "./ids.ts";
 import { isObj, plain, readOwnedJson, type Read, time, writeOwnedText, type WriteRules } from "./rootfile.ts";
 import { canonical, type Json } from "./statement.ts";
 import type { OpDecl } from "../optypes/decl.ts";
+import { guard } from "../copy/index.ts";
 
 export const OP_V = 1;
 export const STATES = ["running", "succeeded", "failed", "cancelled"] as const;
@@ -56,25 +57,25 @@ export interface OpType {
 export const isExclusive = (t: Pick<OpType, "type" | "exclusive">) => t.exclusive === true || (BOX_EXCLUSIVE as readonly string[]).includes(t.type);
 
 export function opProblem(v: unknown): string | undefined {
-  if (!isObj(v)) return "it isn't an object";
-  if (!Number.isSafeInteger(v.v) || (v.v as number) < 1) return "its version isn't one taskbox reads";
-  if ((v.v as number) > OP_V) return `it is version ${v.v}, from a newer taskbox`;
-  if (!isId("op", v.id)) return "its id isn't an op id";
-  if (typeof v.type !== "string" || !TYPE.test(v.type)) return "its type isn't one taskbox reads";
-  if (!plain(v.subject, 80)) return "its subject isn't a short line";
-  if (!(STATES as readonly unknown[]).includes(v.state)) return "its state isn't one taskbox reads";
-  if (typeof v.phase !== "string" || !PHASE.test(v.phase)) return "its phase isn't one taskbox reads";
-  if (!plain(v.actor, 120)) return "its actor isn't a short line";
-  if (!isObj(v.params)) return "its params aren't an object";
-  if (!time(v.startedAt) || !(v.endedAt === null || time(v.endedAt)) || !(v.deadline === null || time(v.deadline))) return "its times aren't ones taskbox reads";
-  if (typeof v.cancellable !== "boolean") return "its cancellable isn't true or false";
-  if (!(v.pointOfNoReturn === null || (typeof v.pointOfNoReturn === "string" && PHASE.test(v.pointOfNoReturn)))) return "its point of no return isn't a phase";
-  if (!Array.isArray(v.phases) || v.phases.length > 30 || !v.phases.every((p) => typeof p === "string" && PHASE.test(p))) return "its phases aren't ones taskbox reads";
-  if (v.progress !== null && !(isObj(v.progress) && (v.progress.text === undefined || plain(v.progress.text, 120)))) return "its progress isn't one taskbox reads";
-  if (v.result !== null && !isObj(v.result)) return "its result isn't an object";
-  if (v.why !== undefined && !plain(v.why, 240)) return "its why isn't a short line";
-  if ((v.state === "running") !== (v.endedAt === null)) return "its state and end time disagree";
-  if (v.seq !== undefined && !(Number.isSafeInteger(v.seq) && (v.seq as number) >= 0)) return "its place in write order isn't one taskbox reads";
+  if (!isObj(v)) return guard.opNotObject;
+  if (!Number.isSafeInteger(v.v) || (v.v as number) < 1) return guard.opVersionBad;
+  if ((v.v as number) > OP_V) return guard.opVersionNewer(v.v);
+  if (!isId("op", v.id)) return guard.opRecordIdBad;
+  if (typeof v.type !== "string" || !TYPE.test(v.type)) return guard.opTypeBad;
+  if (!plain(v.subject, 80)) return guard.eventSubjectBad;
+  if (!(STATES as readonly unknown[]).includes(v.state)) return guard.opStateBad;
+  if (typeof v.phase !== "string" || !PHASE.test(v.phase)) return guard.opPhaseBad;
+  if (!plain(v.actor, 120)) return guard.eventActorBad;
+  if (!isObj(v.params)) return guard.opParamsBad;
+  if (!time(v.startedAt) || !(v.endedAt === null || time(v.endedAt)) || !(v.deadline === null || time(v.deadline))) return guard.opTimesBad;
+  if (typeof v.cancellable !== "boolean") return guard.opCancellableBad;
+  if (!(v.pointOfNoReturn === null || (typeof v.pointOfNoReturn === "string" && PHASE.test(v.pointOfNoReturn)))) return guard.opPointBad;
+  if (!Array.isArray(v.phases) || v.phases.length > 30 || !v.phases.every((p) => typeof p === "string" && PHASE.test(p))) return guard.opPhasesBad;
+  if (v.progress !== null && !(isObj(v.progress) && (v.progress.text === undefined || plain(v.progress.text, 120)))) return guard.opProgressBad;
+  if (v.result !== null && !isObj(v.result)) return guard.opResultBad;
+  if (v.why !== undefined && !plain(v.why, 240)) return guard.opWhyBad;
+  if ((v.state === "running") !== (v.endedAt === null)) return guard.opEndBad;
+  if (v.seq !== undefined && !(Number.isSafeInteger(v.seq) && (v.seq as number) >= 0)) return guard.opSeqBad;
   return undefined;
 }
 
@@ -96,22 +97,22 @@ const same = (a: unknown, b: unknown) => {
 };
 
 export function begin(running: readonly Op[], t: OpDecl, o: { subject: string; params: Record<string, Json>; actor: string; deadline?: number | null }, now: number, rand: Rand = realRand): Begun {
-  if (!isObj(canonical(o.params))) throw new Error("an op's params are an object of JSON values, with no key that reaches a prototype");
+  if (!isObj(canonical(o.params))) throw new Error(guard.opParamsShape);
   const live = running.filter((r) => r.state === "running");
   const twin = live.find((r) => r.type === t.type && r.subject === o.subject);
   if (twin) {
     if (same(twin.params, o.params)) return { kind: "attach", op: twin };
-    return { kind: "busy", op: twin, why: `A ${twin.type} (${twin.id}) is running with other settings. taskbox op show ${twin.id} -w follows it.` };
+    return { kind: "busy", op: twin, why: guard.opRunningOtherSettings(twin.type, twin.id) };
   }
   if (isExclusive(t)) {
     const other = live.find((r) => r.type !== t.type && (BOX_EXCLUSIVE as readonly string[]).includes(r.type));
-    if (other) return { kind: "busy", op: other, why: `A ${other.type} (${other.id}) is running, and the two never run together. taskbox op show ${other.id} -w follows it.` };
+    if (other) return { kind: "busy", op: other, why: guard.opRunningOther(other.type, other.id) };
   }
   const params = canonical(o.params);
-  if (!isObj(params)) throw new Error("an op's params are an object of JSON values");
-  if (looksSecret(JSON.stringify(params))) throw new Error("an op's params never hold a secret");
-  if (!t.phases.length) throw new Error("an op type names its phases");
-  if (t.pointOfNoReturn !== undefined && !t.phases.includes(t.pointOfNoReturn)) throw new Error("an op's point of no return is one of its phases");
+  if (!isObj(params)) throw new Error(guard.opParamsObject);
+  if (looksSecret(JSON.stringify(params))) throw new Error(guard.opParamsNoSecret);
+  if (!t.phases.length) throw new Error(guard.opTypeNamesPhases);
+  if (t.pointOfNoReturn !== undefined && !t.phases.includes(t.pointOfNoReturn)) throw new Error(guard.opPointIsPhase);
   const op: Op = {
     v: OP_V,
     id: idOf("op", now, rand),
@@ -131,18 +132,18 @@ export function begin(running: readonly Op[], t: OpDecl, o: { subject: string; p
     result: null,
   };
   const why = opProblem(op);
-  if (why) throw new Error(`the op isn't one taskbox writes: ${why}`);
+  if (why) throw new Error(guard.opNotWritten(why));
   return { kind: "start", op };
 }
 
 export const pastNoReturn = (op: Op) => op.pointOfNoReturn !== null && op.phases.indexOf(op.phase) >= op.phases.indexOf(op.pointOfNoReturn);
 
 export function toPhase(op: Op, phase: string, progress: Progress | null = null): Op {
-  if (op.state !== "running") throw new Error(`${op.id} has ended`);
+  if (op.state !== "running") throw new Error(guard.opEnded(op.id));
   const at = op.phases.indexOf(op.phase);
   const to = op.phases.indexOf(phase);
-  if (to < 0) throw new Error(`${phase} isn't one of ${op.type}'s phases`);
-  if (to < at) throw new Error(`${op.type} doesn't go back from ${op.phase} to ${phase}`);
+  if (to < 0) throw new Error(guard.opNotAPhase(phase, op.type));
+  if (to < at) throw new Error(guard.opNoGoingBack(op.type, op.phase, phase));
   return { ...op, phase, progress: cleanProgress(progress) };
 }
 
@@ -158,11 +159,11 @@ export function end(op: Op, state: Exclude<OpState, "running">, now: number, o: 
 
 export type Cancelled = { ok: true; op: Op; changed: boolean } | { ok: false; why: string };
 
-export function cancel(op: Op, now: number, actor: string, wayBack = "It can only finish."): Cancelled {
+export function cancel(op: Op, now: number, actor: string, wayBack: string = guard.opCanOnlyFinish): Cancelled {
   if (op.state !== "running") return { ok: true, op, changed: false };
-  if (!op.cancellable) return { ok: false, why: `A ${op.type} can't be cancelled. ${wayBack}` };
-  if (pastNoReturn(op)) return { ok: false, why: `The ${op.type} is past ${op.pointOfNoReturn}, so it can't be cancelled. ${wayBack}` };
-  return { ok: true, op: end(op, "cancelled", now, { why: `cancelled by ${actor}`.slice(0, 240) }), changed: true };
+  if (!op.cancellable) return { ok: false, why: guard.opCantCancel(op.type, wayBack) };
+  if (pastNoReturn(op)) return { ok: false, why: guard.opPastPoint(op.type, op.pointOfNoReturn, wayBack) };
+  return { ok: true, op: end(op, "cancelled", now, { why: guard.opCancelledBy(actor).slice(0, 240) }), changed: true };
 }
 
 export interface OpFolder {
@@ -177,7 +178,7 @@ export function opsFolder(f: OpFolder): void {
   try {
     const st = lstatSync(f.dir);
     if (st.isDirectory() && !st.isSymbolicLink()) return;
-    throw new Error(`${f.dir} isn't a folder`);
+    throw new Error(guard.opFolderNotFolder(f.dir));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
@@ -195,16 +196,16 @@ export function writeOp(f: OpFolder, op: Op): void {
     op = { ...op, seq };
   }
   const why = opProblem(op);
-  if (why) throw new Error(`the op wasn't written: ${why}`);
+  if (why) throw new Error(guard.opNotWrittenWhy(why));
   const text = `${JSON.stringify(op)}\n`;
-  if (Buffer.byteLength(text) > OP_MAX_BYTES) throw new Error("the op wasn't written: it is too big");
+  if (Buffer.byteLength(text) > OP_MAX_BYTES) throw new Error(guard.opTooBig);
   writeOwnedText(join(f.dir, `${op.id}.json`), text, { mode: 0o644, owner: f.owner, ...(f.chown ? { chown: f.chown } : {}) });
 }
 
 export function readOp(f: Pick<OpFolder, "dir" | "owner">, id: string): Read<Op> {
-  if (!isId("op", id)) return { kind: "bad", why: "it isn't an op id" };
+  if (!isId("op", id)) return { kind: "bad", why: guard.opFileNotId };
   const r = readOwnedJson(join(f.dir, `${id}.json`), { owner: f.owner, max: OP_MAX_BYTES }, parseOp);
-  if (r.kind === "ok" && r.value.id !== id) return { kind: "bad", why: "its id isn't its file's" };
+  if (r.kind === "ok" && r.value.id !== id) return { kind: "bad", why: guard.opFileIdMismatch };
   return r;
 }
 
@@ -281,11 +282,11 @@ export function keepOps(f: OpFolder, o: { maxBytes?: number; keep?: number } = {
 
 export function opEvent(before: Op | undefined, after: Op): { type: string; op: string; subject: string; actor: string; text: string } | undefined {
   const base = { op: after.id, subject: after.subject, actor: after.actor };
-  if (!before) return { ...base, type: "op.started", text: `${after.type} started.` };
+  if (!before) return { ...base, type: "op.started", text: guard.opStartedEvent(after.type) };
   if (before.state === "running" && after.state !== "running") {
     const word = { succeeded: "succeeded", failed: "failed", cancelled: "cancelled" }[after.state];
-    return { ...base, type: `op.${word}`, text: `${after.type} ${word}${after.why ? `: ${after.why}` : "."}`.slice(0, 240) };
+    return { ...base, type: `op.${word}`, text: guard.opEndedEvent(after.type, word, after.why ? guard.opEndedWhy(after.why) : ".").slice(0, 240) };
   }
-  if (before.phase !== after.phase || before.progress?.text !== after.progress?.text) return { ...base, type: "op.progress", text: `${after.type}: ${after.phase}${after.progress?.text ? `, ${after.progress.text}` : ""}.`.slice(0, 240) };
+  if (before.phase !== after.phase || before.progress?.text !== after.progress?.text) return { ...base, type: "op.progress", text: guard.opProgressEvent(after.type, after.phase, after.progress?.text ? guard.opProgressText(after.progress.text) : "").slice(0, 240) };
   return undefined;
 }

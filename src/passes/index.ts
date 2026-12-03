@@ -16,6 +16,7 @@ import { requestsPass } from "./requests.ts";
 import { settingsPass } from "./settings.ts";
 import { updatePass } from "./update.ts";
 import { loopWatchPass, tailscaledLogPass, tailscaledPass, workspacesPass } from "./v2.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 // Built on first use: the passes import the guard, which imports this file.
 const placed = (): readonly PlacedMaker[] => [
@@ -43,6 +44,6 @@ const placed = (): readonly PlacedMaker[] => [
 export const passMakers = (): PassMaker[] => {
   const all = placed();
   const orders = all.map((m) => m.order);
-  if (new Set(orders).size !== orders.length) throw new Error("two guard passes share one order");
+  if (new Set(orders).size !== orders.length) throw new Error(guardText.passesShareOrder);
   return [...all].sort((a, b) => a.order - b.order);
 };

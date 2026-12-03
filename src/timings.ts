@@ -5,6 +5,7 @@ import type { JobRecord } from "./jobs.ts";
 import { labelUsage, labelUsageLines } from "./usage.ts";
 import { LAST_CLASS } from "./classes.ts";
 import type { RateLook } from "./sourcerate.ts";
+import { status } from "./copy/index.ts";
 
 export const TIMINGS_JOBS = 50;
 
@@ -123,42 +124,42 @@ export function suggestions(cfg: Config, all: KindTimings[], m: MeasureFrom = {}
   const out: Suggestion[] = [];
   const boots = all.filter(enough).map((k) => k.boot?.median ?? 0);
   const runs = all.filter(enough).map((k) => k.run?.median ?? Infinity);
-  out.push({ setting: "giveWayMinutes", now: t.giveWayMinutes, ...(boots.length ? { suggests: Math.min(60, minutes(Math.max(...boots) + Math.min(...runs))) } : {}), from: "the slowest kind's median boot, with the quickest kind's median run" });
+  out.push({ setting: "giveWayMinutes", now: t.giveWayMinutes, ...(boots.length ? { suggests: Math.min(60, minutes(Math.max(...boots) + Math.min(...runs))) } : {}), from: status.fromGiveWay });
   // Measured from macOS jobs queued in Linux bursts; never under twice the give-way time, so a VM gives way before the floor.
   const gw = out[0]!.suggests ?? t.giveWayMinutes;
   const waits = spread(burstWaits(m.jobs ?? []));
   if (waits && waits.n >= MIN_BURST_WAITS) {
     const over = waits.p90 / 60_000 - ACCEPT.macosWaitP90Minutes;
-    out.push({ setting: "floorMinutes", now: t.floorMinutes, suggests: clamp(t.floorMinutes - Math.ceil(over), 2 * gw, 240), from: `macOS jobs in bursts waited ${(waits.p90 / 60_000).toFixed(1)} min 9 times in 10 (${waits.n} jobs), against ${ACCEPT.macosWaitP90Minutes} min, so the floor can ${over > 0 ? "fall" : "rise"} by the difference. The waits were measured under the floor now, so read it again after a change` });
-  } else out.push({ setting: "floorMinutes", now: t.floorMinutes, suggests: Math.max(t.floorMinutes, 2 * gw), from: `at least twice giveWayMinutes, until ${MIN_BURST_WAITS} macOS jobs in bursts have queue times` });
+    out.push({ setting: "floorMinutes", now: t.floorMinutes, suggests: clamp(t.floorMinutes - Math.ceil(over), 2 * gw, 240), from: status.fromFloor((waits.p90 / 60_000).toFixed(1), waits.n, ACCEPT.macosWaitP90Minutes, over > 0 ? status.floorFall : status.floorRise) });
+  } else out.push({ setting: "floorMinutes", now: t.floorMinutes, suggests: Math.max(t.floorMinutes, 2 * gw), from: status.fromFloorUntil(MIN_BURST_WAITS) });
   // Busy: three times the slowest kind's 90th percentile, never under 30 s, since GitHub takes seconds to hand a waiting job to a runner.
   const readies = all.filter(enough).flatMap((k) => (k.ready ? [Math.min(k.ready.p90, 120_000)] : []));
-  out.push({ setting: "busyWithinSeconds", now: t.busyWithinSeconds, ...(readies.length ? { suggests: Math.min(600, Math.max(30, Math.ceil((3 * Math.max(...readies)) / 1000))) } : {}), from: "three times the slowest kind's 90% of how soon a ready VM took a job, at least 30 s" });
+  out.push({ setting: "busyWithinSeconds", now: t.busyWithinSeconds, ...(readies.length ? { suggests: Math.min(600, Math.max(30, Math.ceil((3 * Math.max(...readies)) / 1000))) } : {}), from: status.fromBusyWithin });
   const gaps = spread(pushGaps(m.jobs ?? []));
-  out.push({ setting: "busyForMinutes", now: t.busyForMinutes, ...(gaps && gaps.n >= MIN_JOBS ? { suggests: clamp(minutes(gaps.p90), 1, 240) } : {}), from: gaps && gaps.n >= MIN_JOBS ? `9 in 10 of the gaps between one push's jobs are within ${fmt(gaps.p90)} (${gaps.n} gaps)` : `the gaps between one push's jobs, once ${MIN_JOBS} are tied to GitHub's runs` });
+  out.push({ setting: "busyForMinutes", now: t.busyForMinutes, ...(gaps && gaps.n >= MIN_JOBS ? { suggests: clamp(minutes(gaps.p90), 1, 240) } : {}), from: gaps && gaps.n >= MIN_JOBS ? status.fromBusyFor(fmt(gaps.p90), gaps.n) : status.fromBusyForUntil(MIN_JOBS) });
   // Read no more often than keeps its looks under half the token's hourly limit.
   const poll = pollCost(m.rate ?? []);
-  out.push({ setting: "sourcePollSeconds", now: t.sourcePollSeconds, ...(poll ? { suggests: clamp(Math.ceil((3600 * poll.cost) / (poll.limit / 2)), 10, 600) } : {}), from: poll ? `a look costs ${poll.cost} of GitHub's ${poll.limit} an hour, 9 times in 10 (${poll.looks} looks); half the limit is the source's` : `GitHub's rate limit, once the source has made ${MIN_LOOKS} looks` });
+  out.push({ setting: "sourcePollSeconds", now: t.sourcePollSeconds, ...(poll ? { suggests: clamp(Math.ceil((3600 * poll.cost) / (poll.limit / 2)), 10, 600) } : {}), from: poll ? status.fromSourcePoll(poll.cost, poll.limit, poll.looks) : status.fromSourcePollUntil(MIN_LOOKS) });
   return out;
 }
 
 const fmt = (ms?: number) => {
-  if (ms === undefined) return "not known";
+  if (ms === undefined) return status.timeNotKnown;
   const s = Math.round(ms / 1000);
-  return s < 90 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+  return s < 90 ? status.timeSeconds(s) : status.timeMinutes(Math.floor(s / 60), s % 60);
 };
-const line = (name: string, x?: Spread) => `  ${name.padEnd(9)}${x ? `median ${fmt(x.median)}, 90% within ${fmt(x.p90)} (${x.n} jobs)` : "not measured yet"}`;
+const line = (name: string, x?: Spread) => `  ${name.padEnd(9)}${x ? status.timingSpread(fmt(x.median), fmt(x.p90), x.n) : status.notMeasuredYet}`;
 
 export function timingsScreen(cfg: Config, jobs: JobRecord[], gaveWay: Partial<Record<Kind, number>> = {}, accept?: Criterion[], rate: RateLook[] = []): string[] {
   const all = kindsOf(cfg).map((k) => kindTimings(jobs, k));
-  const out = [`taskbox job timings: each kind's last ${TIMINGS_JOBS} jobs with phases.`, ""];
+  const out = [status.timingsHead(TIMINGS_JOBS), ""];
   for (const k of all) {
-    out.push(`${KIND_WORD[k.kind]}: ${k.jobs} jobs measured${gaveWay[k.kind] ? `, ${gaveWay[k.kind]} VMs gave way since the loop started` : ""}`);
-    out.push(line("boot", k.boot), line("wait", k.wait), line("ready", k.ready), line("run", k.run), line("cleanup", k.cleanup), "");
+    out.push(status.timingsKind(KIND_WORD[k.kind], k.jobs, gaveWay[k.kind] ? status.timingsGaveWay(gaveWay[k.kind]!) : ""));
+    out.push(line(status.timingBoot, k.boot), line(status.timingWait, k.wait), line(status.timingReady, k.ready), line(status.timingRun, k.run), line(status.timingCleanup, k.cleanup), "");
   }
-  out.push(`What each label's jobs used, from their last ${TIMINGS_JOBS} jobs with a record:`, ...labelUsageLines(labelUsage(jobs, TIMINGS_JOBS)), "");
-  out.push("Settings (timings in taskbox.json), now and what the numbers suggest:");
-  for (const s of suggestions(cfg, all, { jobs, rate })) out.push(`  ${s.setting.padEnd(18)}${String(s.now).padEnd(6)}${s.suggests === undefined ? `not enough jobs yet (${MIN_JOBS} per kind)` : s.suggests === s.now ? "keep" : `suggests ${s.suggests}`}: ${s.from}`);
+  out.push(status.timingsUsed(TIMINGS_JOBS), ...labelUsageLines(labelUsage(jobs, TIMINGS_JOBS)), "");
+  out.push(status.timingsSettings);
+  for (const s of suggestions(cfg, all, { jobs, rate })) out.push(`  ${s.setting.padEnd(18)}${String(s.now).padEnd(6)}${s.suggests === undefined ? status.timingsNotEnough(MIN_JOBS) : s.suggests === s.now ? status.timingsKeep : status.timingsSuggests(s.suggests)}: ${s.from}`);
   if (accept) out.push("", ...acceptanceLines(accept));
   return out;
 }
@@ -168,7 +169,7 @@ export function timingsLine(cfg: Config, jobs: JobRecord[], rate: RateLook[] = [
   const all = kindsOf(cfg).map((k) => kindTimings(jobs, k));
   const sug = suggestions(cfg, all, { jobs, rate }).filter((s) => s.suggests !== undefined && s.suggests !== s.now);
   const measured = all.map((k) => `${KIND_WORD[k.kind]} ${k.jobs}`).join(", ");
-  return `give way ${t.giveWayMinutes} min, floor ${t.floorMinutes} min, busy within ${t.busyWithinSeconds} s for ${t.busyForMinutes} min, source every ${t.sourcePollSeconds} s. Jobs measured: ${measured}.${sug.length ? ` taskbox job timings suggests a change to ${sug.map((s) => s.setting).join(", ")}` : ""}`;
+  return status.timingsLine(t.giveWayMinutes, t.floorMinutes, t.busyWithinSeconds, t.busyForMinutes, t.sourcePollSeconds, measured, sug.length ? status.timingsLineSuggests(sug.map((s) => s.setting).join(", ")) : "");
 }
 
 // A FAIL means: taskbox rollback, then a fix (README).
@@ -202,13 +203,13 @@ export function acceptance(cfg: Config, jobs: JobRecord[], gaveWayLog: { at: num
   const recent = jobs.filter((j) => now - j.endedAt <= ACCEPT_WINDOW_MS);
   const ran = recent.filter((j) => j.jobAt !== undefined);
   const out: Criterion[] = [];
-  const m = (ms: number) => `${(ms / 60_000).toFixed(1)} min`;
+  const m = (ms: number) => status.minutesOf((ms / 60_000).toFixed(1));
 
   // The median burst's share of the slots' time spent running jobs must reach ACCEPT.burstSharePercent.
   const slots = vmsAtMostOf(cfg);
   const linux = ran.filter((j) => j.vmKind === "linux").sort((a, b) => a.jobAt! - b.jobAt!);
-  const limit1 = `${ACCEPT.burstSharePercent}%`;
-  if (slots < 2 || !kindsOf(cfg).includes("linux")) out.push({ id: "linux-burst", name: "Linux bursts keep the slots busy", value: "one slot or no Linux kind", limit: limit1, status: "NOT MEASURED" });
+  const limit1 = status.percentOf(ACCEPT.burstSharePercent);
+  if (slots < 2 || !kindsOf(cfg).includes("linux")) out.push({ id: "linux-burst", name: status.acceptBurst, value: status.acceptBurstOneSlot, limit: limit1, status: "NOT MEASURED" });
   else {
     const shares: number[] = [];
     for (const w of burstWindows(linux)) {
@@ -217,37 +218,37 @@ export function acceptance(cfg: Config, jobs: JobRecord[], gaveWayLog: { at: num
       shares.push((100 * busy) / (slots * Math.max(1, w.to - w.from)));
     }
     const med = [...shares].sort((a, b) => a - b)[Math.floor(shares.length / 2)];
-    out.push(shares.length ? { id: "linux-burst", name: `Linux bursts keep the slots busy, the median of ${shares.length}`, value: `${med!.toFixed(0)}%`, limit: limit1, status: med! >= ACCEPT.burstSharePercent ? "PASS" : "FAIL" } : { id: "linux-burst", name: "Linux bursts keep the slots busy", value: "no burst yet", limit: limit1, status: "NOT MEASURED" });
+    out.push(shares.length ? { id: "linux-burst", name: status.acceptBurstMedian(shares.length), value: status.percentOf(med!.toFixed(0)), limit: limit1, status: med! >= ACCEPT.burstSharePercent ? "PASS" : "FAIL" } : { id: "linux-burst", name: status.acceptBurst, value: status.acceptNoBurst, limit: limit1, status: "NOT MEASURED" });
   }
 
   const classed = ran.filter((j) => j.className && j.className !== LAST_CLASS && queuedAt(j) !== undefined);
-  if (!withSource || !classed.length) out.push({ id: "merge-first", name: "no later job goes before a better class's", value: withSource ? "no job of a ranked class yet" : "needs a job source", limit: `${ACCEPT.mergeOvertakes}`, status: "NOT MEASURED" });
+  if (!withSource || !classed.length) out.push({ id: "merge-first", name: status.acceptMerge, value: withSource ? status.acceptNoRanked : status.acceptNeedsSource, limit: `${ACCEPT.mergeOvertakes}`, status: "NOT MEASURED" });
   else {
     let overtakes = 0;
     for (const c of classed) overtakes += ran.filter((j) => (j.className ?? LAST_CLASS) === LAST_CLASS && (queuedAt(j) ?? -Infinity) > queuedAt(c)! && j.jobAt! < c.jobAt!).length;
-    out.push({ id: "merge-first", name: `no later job goes before a better class's (${classed.length} ranked jobs)`, value: `${overtakes}`, limit: `${ACCEPT.mergeOvertakes}`, status: overtakes <= ACCEPT.mergeOvertakes ? "PASS" : "FAIL" });
+    out.push({ id: "merge-first", name: status.acceptMergeRanked(classed.length), value: `${overtakes}`, limit: `${ACCEPT.mergeOvertakes}`, status: overtakes <= ACCEPT.mergeOvertakes ? "PASS" : "FAIL" });
   }
 
   const macWaits = ran.filter((j) => (j.vmKind ?? "macos") === "macos" && j.phases?.queued !== undefined && j.phases.jobStarted !== undefined).map((j) => j.phases!.jobStarted! - j.phases!.queued!);
   const sp = spread(macWaits);
-  if (!sp || sp.n < 5) out.push({ id: "macos-wait", name: "macOS jobs' wait, 90%", value: withSource ? `${sp?.n ?? 0} macOS jobs with queue times, 5 needed` : "needs a job source", limit: `${ACCEPT.macosWaitP90Minutes} min`, status: "NOT MEASURED" });
-  else out.push({ id: "macos-wait", name: `macOS jobs' wait, 90% (${sp.n} jobs)`, value: m(sp.p90), limit: `${ACCEPT.macosWaitP90Minutes} min`, status: sp.p90 <= ACCEPT.macosWaitP90Minutes * 60_000 ? "PASS" : "FAIL" });
+  if (!sp || sp.n < 5) out.push({ id: "macos-wait", name: status.acceptWait, value: withSource ? status.acceptWaitFew(sp?.n ?? 0) : status.acceptNeedsSource, limit: status.minutesOf(String(ACCEPT.macosWaitP90Minutes)), status: "NOT MEASURED" });
+  else out.push({ id: "macos-wait", name: status.acceptWaitJobs(sp.n), value: m(sp.p90), limit: status.minutesOf(String(ACCEPT.macosWaitP90Minutes)), status: sp.p90 <= ACCEPT.macosWaitP90Minutes * 60_000 ? "PASS" : "FAIL" });
 
   const hours = new Set(ran.map((j) => Math.floor(j.jobAt! / 3600_000))).size;
   const gave = gaveWayLog.filter((g) => now - g.at <= ACCEPT_WINDOW_MS).length;
   const cap = withSource ? ACCEPT.giveWaysPerBusyHourWithSource : ACCEPT.giveWaysPerBusyHourWithout;
-  if (!hours) out.push({ id: "give-ways", name: "give-ways per busy hour", value: "no busy hour yet", limit: `${cap}`, status: "NOT MEASURED" });
-  else out.push({ id: "give-ways", name: `give-ways per busy hour (${gave} in ${hours} h)`, value: (gave / hours).toFixed(1), limit: `${cap}`, status: gave / hours <= cap ? "PASS" : "FAIL" });
+  if (!hours) out.push({ id: "give-ways", name: status.acceptGiveWays, value: status.acceptNoBusyHour, limit: `${cap}`, status: "NOT MEASURED" });
+  else out.push({ id: "give-ways", name: status.acceptGiveWaysIn(gave, hours), value: (gave / hours).toFixed(1), limit: `${cap}`, status: gave / hours <= cap ? "PASS" : "FAIL" });
 
   const kept = recent.filter((j) => !j.vmDeleted).length;
-  out.push({ id: "vms-deleted", name: `every VM deleted (${recent.length} VMs)`, value: `${kept} not deleted`, limit: "0", status: recent.length ? (kept === 0 ? "PASS" : "FAIL") : "NOT MEASURED" });
+  out.push({ id: "vms-deleted", name: status.acceptDeleted(recent.length), value: status.acceptNotDeleted(kept), limit: "0", status: recent.length ? (kept === 0 ? "PASS" : "FAIL") : "NOT MEASURED" });
 
   const failed = recent.filter((j) => j.result === "box failure").length;
   const pct = recent.length ? (100 * failed) / recent.length : 0;
-  out.push({ id: "box-failures", name: `box failures (${failed} of ${recent.length})`, value: `${pct.toFixed(1)}%`, limit: `${ACCEPT.boxFailurePercent}%`, status: recent.length ? (pct <= ACCEPT.boxFailurePercent ? "PASS" : "FAIL") : "NOT MEASURED" });
+  out.push({ id: "box-failures", name: status.acceptBoxFailures(failed, recent.length), value: status.percentOf(pct.toFixed(1)), limit: status.percentOf(ACCEPT.boxFailurePercent), status: recent.length ? (pct <= ACCEPT.boxFailurePercent ? "PASS" : "FAIL") : "NOT MEASURED" });
   return out;
 }
 
 export function acceptanceLines(c: Criterion[]): string[] {
-  return ["Acceptance, the last 48 h:", ...c.map((x) => `  ${x.status.padEnd(13)}${x.name}: ${x.value}, ${x.id === "linux-burst" ? "at least" : "at most"} ${x.limit}`)];
+  return [status.acceptHead, ...c.map((x) => `  ${x.status.padEnd(13)}${status.acceptLine(x.name, x.value, x.id === "linux-burst" ? status.atLeast : status.atMost, x.limit)}`)];
 }

@@ -7,6 +7,7 @@ import type { Clock } from "../clock.ts";
 import { idOf, isId, monotonic, type Rand, realRand } from "./ids.ts";
 import { isVerified, type Verified } from "./statement.ts";
 import { isObj, plain, readOwnedText, safeParse } from "./rootfile.ts";
+import { guard as guardText } from "../copy/index.ts";
 
 export type Writer = "guard" | "loop";
 
@@ -50,25 +51,25 @@ const SECRET_SHAPES = [
 export const looksSecret = (s: string) => SECRET_SHAPES.some((re) => re.test(s));
 
 export function eventProblem(e: Event): string | undefined {
-  if (!isId("ev", e.id)) return "its id isn't an event id";
-  if (typeof e.at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(e.at)) return "its time isn't ISO 8601 in UTC";
-  if (e.writer !== "guard" && e.writer !== "loop") return "its writer isn't the guard or the loop";
+  if (!isId("ev", e.id)) return guardText.eventIdBad;
+  if (typeof e.at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(e.at)) return guardText.eventTimeBad;
+  if (e.writer !== "guard" && e.writer !== "loop") return guardText.eventWriterBad;
   const m = TYPE.exec(e.type);
-  if (!m || !FAMILIES[e.writer].includes(m[1]!)) return `${e.writer} doesn't write ${String(e.type).slice(0, 40)} events`;
-  if (e.op !== undefined && !isId("op", e.op)) return "its op isn't an op id";
-  if (e.subject !== undefined && !plain(e.subject, 80)) return "its subject isn't a short line";
-  if (!plain(e.actor, 120) || e.actor.length === 0) return "its actor isn't a short line";
-  if (!plain(e.text, TEXT_MAX)) return "its text isn't one printable line";
-  if (e.data !== undefined && !isObj(e.data)) return "its data isn't an object";
+  if (!m || !FAMILIES[e.writer].includes(m[1]!)) return guardText.eventTypeNotWritten(e.writer, String(e.type).slice(0, 40));
+  if (e.op !== undefined && !isId("op", e.op)) return guardText.eventOpBad;
+  if (e.subject !== undefined && !plain(e.subject, 80)) return guardText.eventSubjectBad;
+  if (!plain(e.actor, 120) || e.actor.length === 0) return guardText.eventActorBad;
+  if (!plain(e.text, TEXT_MAX)) return guardText.eventTextBad;
+  if (e.data !== undefined && !isObj(e.data)) return guardText.eventDataBad;
   const all = JSON.stringify(e);
-  if (looksSecret(all)) return "it holds something shaped like a secret";
+  if (looksSecret(all)) return guardText.eventHoldsSecret;
   return undefined;
 }
 
 // A throw is the caller's bug, never a torn line.
 export function eventLine(e: Event): string {
   const why = eventProblem(e);
-  if (why) throw new Error(`the event wasn't written: ${why}`);
+  if (why) throw new Error(guardText.eventNotWritten(why));
   const o: Record<string, unknown> = { id: e.id, at: e.at, writer: e.writer, type: e.type };
   if (e.op !== undefined) o.op = e.op;
   if (e.subject !== undefined) o.subject = e.subject;
@@ -76,7 +77,7 @@ export function eventLine(e: Event): string {
   o.text = e.text;
   if (e.data !== undefined) o.data = e.data;
   const line = `${JSON.stringify(o)}\n`;
-  if (Buffer.byteLength(line) > LINE_MAX) throw new Error("the event wasn't written: it is over 4 KB");
+  if (Buffer.byteLength(line) > LINE_MAX) throw new Error(guardText.eventTooBig);
   return line;
 }
 
@@ -85,7 +86,7 @@ export type Draft = Omit<Event, "id" | "at" | "writer"> & { at?: number; id?: st
 export function newEvent(writer: Writer, d: Draft, clock: Pick<Clock, "now">, rand: Rand = realRand, next?: (now: number) => string): Event {
   const now = d.at ?? clock.now();
   const text = d.text.replace(/[^\x20-\x7e]/g, " ").slice(0, TEXT_MAX);
-  if (d.id !== undefined && !isId("ev", d.id)) throw new Error("an event's id must be ev_ and a ULID");
+  if (d.id !== undefined && !isId("ev", d.id)) throw new Error(guardText.eventIdMust);
   const e: Event = { id: d.id ?? (next ? `ev_${next(now)}` : idOf("ev", now, rand)), at: new Date(now).toISOString(), writer, type: d.type, actor: d.actor, text };
   if (d.op !== undefined) e.op = d.op;
   if (d.subject !== undefined) e.subject = d.subject;
@@ -130,10 +131,10 @@ export function appendEvent(f: Folder, e: Event): void {
   const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644);
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1) throw new Error("the event log's file isn't a plain file");
+    if (!st.isFile() || st.nlink !== 1) throw new Error(guardText.eventLogFileNotPlain);
     if (st.size === 0) {
       f.chown?.(path, f.owner, 0);
-    } else if (st.uid !== f.owner) throw new Error("the event log's file isn't its writer's");
+    } else if (st.uid !== f.owner) throw new Error(guardText.eventLogFileNotWriters);
     writeSync(fd, line);
   } finally {
     closeSync(fd);
@@ -143,8 +144,8 @@ export function appendEvent(f: Folder, e: Event): void {
 function ensureFolder(f: Folder): void {
   try {
     const st = lstatSync(f.dir);
-    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error("the event log's folder isn't a folder");
-    if (st.uid !== f.owner || (st.mode & 0o022) !== 0) throw new Error("the event log's folder isn't its writer's alone");
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error(guardText.eventLogFolderNotFolder);
+    if (st.uid !== f.owner || (st.mode & 0o022) !== 0) throw new Error(guardText.eventLogFolderNotWritersAlone);
     return;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -290,13 +291,13 @@ function sizeOf(path: string): number {
 
 // Root's at 600: only an admin's `taskbox events` reads it; the event itself says "an admin".
 export function appendAdmin(path: string, e: { id: string; name: string }, chown?: (path: string, uid: number, gid: number) => void): void {
-  if (!isId("ev", e.id) || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(e.name)) throw new Error("not an admin's record");
+  if (!isId("ev", e.id) || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(e.name)) throw new Error(guardText.adminRecordBad);
   const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1) throw new Error("the admins' record isn't a plain file");
+    if (!st.isFile() || st.nlink !== 1) throw new Error(guardText.adminRecordNotPlain);
     if (st.size === 0) chown?.(path, 0, 0);
-    if ((st.mode & 0o077) !== 0) throw new Error("the admins' record can be read by others");
+    if ((st.mode & 0o077) !== 0) throw new Error(guardText.adminRecordReadable);
     writeSync(fd, `${JSON.stringify({ id: e.id, name: e.name })}\n`);
   } finally {
     closeSync(fd);
@@ -336,7 +337,7 @@ function refusedSummary(l: Limiter): void {
   const w = l.refused;
   if (!w.dropped) return;
   try {
-    l.put({ type: "events.dropped", actor: "taskbox", text: `${w.dropped} refused requests were dropped in the minute before, past ${REFUSED_PER_MINUTE}.` });
+    l.put({ type: "events.dropped", actor: "taskbox", text: guardText.refusedDroppedEvent(w.dropped, REFUSED_PER_MINUTE) });
   } catch {}
   w.dropped = 0;
 }
@@ -344,7 +345,7 @@ function refusedSummary(l: Limiter): void {
 function summary(l: Limiter, w: Window): void {
   if (!w.dropped) return;
   try {
-    l.put({ type: "events.dropped", actor: "taskbox", text: `${w.dropped} events from ${w.actor} were dropped in the minute before.`.slice(0, TEXT_MAX) });
+    l.put({ type: "events.dropped", actor: "taskbox", text: guardText.eventsDroppedEvent(w.dropped, w.actor).slice(0, TEXT_MAX) });
   } catch {}
   w.dropped = 0;
 }
@@ -401,8 +402,8 @@ export function eventLog(writer: Writer, f: Folder, clock: Pick<Clock, "now">, r
       return windowed(d, d.actor, lim.windows, WINDOWS_MAX);
     },
     refused(d, by) {
-      if (!isVerified(by)) throw new Error("a known refusal needs the verifier's Verified");
-      if (!REFUSED(d.type)) throw new Error("refused() writes refused requests only");
+      if (!isVerified(by)) throw new Error(guardText.refusedNeedsVerified);
+      if (!REFUSED(d.type)) throw new Error(guardText.refusedOnly);
       const draft: Draft = { type: d.type, text: d.text, actor: by.actor, ...(d.subject !== undefined ? { subject: d.subject } : {}), ...(d.op !== undefined ? { op: d.op } : {}), ...(d.data !== undefined ? { data: d.data } : {}) };
       if (!lim.known.has(by.key) && lim.known.size >= KNOWN_MAX) return junk(draft);
       return windowed(draft, by.key, lim.known, KNOWN_MAX);
@@ -422,7 +423,7 @@ export function eventLog(writer: Writer, f: Folder, clock: Pick<Clock, "now">, r
           return lim.put(d);
         }
         // Written at once, so a flood is on disk even if the guard ends before the minute does.
-        if (r.dropped++ === 0) lim.put({ type: "events.dropped", actor: "taskbox", text: `More than ${REFUSED_PER_MINUTE} refused requests this minute: the rest are counted, and the count is written when the minute ends.` });
+        if (r.dropped++ === 0) lim.put({ type: "events.dropped", actor: "taskbox", text: guardText.refusedFloodEvent(REFUSED_PER_MINUTE) });
         return newEvent(writer, d, lim.clock, rand);
       }
   }
@@ -444,7 +445,7 @@ export function eventLog(writer: Writer, f: Folder, clock: Pick<Clock, "now">, r
         }
       }
       if (w.n >= lim.limit) {
-        if (w.dropped++ === 0 && REFUSED(d.type)) lim.put({ type: "events.dropped", actor: "taskbox", text: `More than ${lim.limit} refused requests from ${d.actor} this minute: the rest are counted.`.slice(0, TEXT_MAX) });
+        if (w.dropped++ === 0 && REFUSED(d.type)) lim.put({ type: "events.dropped", actor: "taskbox", text: guardText.refusedFloodActorEvent(lim.limit, d.actor).slice(0, TEXT_MAX) });
         return newEvent(writer, d, lim.clock, rand);
       }
       w.n++;

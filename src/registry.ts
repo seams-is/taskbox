@@ -3,6 +3,7 @@
 import { commandFiles } from "./cmd/index.ts";
 import { type CommandSpec, GLOBAL_FLAGS, HELP_FLAGS, parse, type Parsed, VERSION_FLAGS } from "./command.ts";
 
+import { cli } from "./copy/index.ts";
 import { ACTION } from "./core/statement.ts";
 
 export interface CommandFile {
@@ -71,5 +72,5 @@ export const firstWords = (specs: readonly CommandSpec[]) => [...new Set(specs.m
 
 export function commandList(specs: readonly CommandSpec[] = registry()): string {
   const shown = specs.filter((s) => !s.internal);
-  return `Commands: ${firstWords(shown.filter((s) => !s.root)).join(", ")}, and as your admin user: ${firstWords(shown.filter((s) => s.root)).join(", ")}.`;
+  return cli.commandList(firstWords(shown.filter((s) => !s.root)).join(", "), firstWords(shown.filter((s) => s.root)).join(", "));
 }

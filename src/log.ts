@@ -3,6 +3,7 @@
 import { appendFileSync, chmodSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { type Clock, realClock } from "./clock.ts";
+import { guard as guardText } from "./copy/index.ts";
 
 // Rotates to <file>.1 at 5 MB, replacing the old one, so the two never pass 10 MB. taskbox logs reads both.
 export const LOG_ROTATE_BYTES = 5_000_000;
@@ -20,7 +21,7 @@ export const LOG_LINES_KEPT = 10_000;
 
 const SHAPES = [/gh[pousr]_[A-Za-z0-9]{20,}/g, /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, /ey[IJ][A-Za-z0-9+/=_.-]{20,}/g];
 export function shaped(text: string): string {
-  return SHAPES.reduce((out, re) => out.replace(re, "[redacted]"), text);
+  return SHAPES.reduce((out, re) => out.replace(re, guardText.redacted), text);
 }
 
 export class Log {
@@ -37,12 +38,12 @@ export class Log {
   private modeSet = false;
 
   secret(value: string): void {
-    if (value.length >= 8 && shaped(value).trim() !== "[redacted]") this.secrets.add(value);
+    if (value.length >= 8 && shaped(value).trim() !== guardText.redacted) this.secrets.add(value);
   }
 
   redact(text: string): string {
     let out = text;
-    for (const s of this.secrets) out = out.split(s).join("[redacted]");
+    for (const s of this.secrets) out = out.split(s).join(guardText.redacted);
     return shaped(out);
   }
 

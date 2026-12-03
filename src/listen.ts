@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clock, realClock } from "./clock.ts";
 import { type AppRole, CODE, manifestFor, pageHeaders, ROLES, startPage } from "./connect.ts";
+import { github } from "./copy/index.ts";
 
 // open: the start page is opened through a private file, so the page token is never on a command line any local user can read.
 // watch: the pid of the command that started it, whose exit ends the listener within a second, a SIGKILL too (its parent is sudo, which outlives the command).
@@ -24,15 +25,15 @@ const same = (a: string, b: string) => {
 };
 
 export function setupProblem(v: unknown): string | undefined {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return "not a setup";
+  if (!v || typeof v !== "object" || Array.isArray(v)) return github.listenNotASetup;
   const s = v as Record<string, unknown>;
-  if (!ROLES.includes(s.role as AppRole)) return "no role";
-  if (typeof s.org !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(s.org)) return "no org";
-  if (typeof s.appName !== "string" || !/^[a-z0-9][a-z0-9-]{0,33}$/.test(s.appName)) return "no App name";
-  if (typeof s.state !== "string" || !TOKEN.test(s.state) || typeof s.pageToken !== "string" || !TOKEN.test(s.pageToken)) return "no tokens";
-  if (!Number.isInteger(s.minutes) || (s.minutes as number) < 1 || (s.minutes as number) > LISTEN_MINUTES_MAX) return "no time";
-  if (s.open !== undefined && typeof s.open !== "boolean") return "bad open";
-  if (!Number.isSafeInteger(s.watch) || (s.watch as number) <= 1) return "no command to watch";
+  if (!ROLES.includes(s.role as AppRole)) return github.listenNoRole;
+  if (typeof s.org !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(s.org)) return github.listenNoOrg;
+  if (typeof s.appName !== "string" || !/^[a-z0-9][a-z0-9-]{0,33}$/.test(s.appName)) return github.listenNoAppName;
+  if (typeof s.state !== "string" || !TOKEN.test(s.state) || typeof s.pageToken !== "string" || !TOKEN.test(s.pageToken)) return github.listenNoTokens;
+  if (!Number.isInteger(s.minutes) || (s.minutes as number) < 1 || (s.minutes as number) > LISTEN_MINUTES_MAX) return github.listenNoTime;
+  if (s.open !== undefined && typeof s.open !== "boolean") return github.listenBadOpen;
+  if (!Number.isSafeInteger(s.watch) || (s.watch as number) <= 1) return github.listenNoWatch;
   return undefined;
 }
 
@@ -68,12 +69,12 @@ export interface ServeOpts {
 // A request with a wrong host, path, method or token is answered 404 and isn't one of the two, so a favicon or a stranger can't use one up.
 export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: ServeOpts = {}): { stop(): void; port: number } {
   const why = setupProblem(s);
-  if (why) throw new Error(`bad setup: ${why}`);
+  if (why) throw new Error(github.listenBadSetup(why));
   const clock = o.clock ?? realClock;
   let answered = 0;
   let started = false;
   let done = false;
-  const no = () => new Response("Not found", { status: 404, headers: pageHeaders() });
+  const no = () => new Response(github.listenNotFound, { status: 404, headers: pageHeaders() });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -97,7 +98,7 @@ export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: Ser
         done = true;
         emit({ code, state });
         clock.after(50, () => stop());
-        return new Response("<!doctype html><title>taskbox</title><p>The App is made. Go back to the terminal.</p>", { headers: pageHeaders() });
+        return new Response(`<!doctype html><title>taskbox</title><p>${github.listenAppMade}</p>`, { headers: pageHeaders() });
       }
       return no();
     },

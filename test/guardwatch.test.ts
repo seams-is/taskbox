@@ -99,6 +99,18 @@ function box(o: { guard?: { pid?: number }; broker?: { pid?: number } } = {}) {
 }
 
 describe("guardwatch, run after run", () => {
+  // taskbox-1: an undo removed the keeper's plist, and guardwatch, which looked at the plist, said nothing.
+  test("a box holding App keys whose keeper launchd doesn't hold is said, plist or not", async () => {
+    const o = { guard: { pid: 700 } };
+    const b = box(o);
+    b.beatNow(b.w.guardBeat, 700);
+    const keys = join(b.root, "private/var/db/taskbox-broker/keys");
+    mkdirSync(keys, { recursive: true });
+    writeFileSync(join(keys, "runner-1234.pem"), "held");
+    const said = await b.minute();
+    expect(said.join(" ")).toContain("the key broker isn't loaded in launchd though the box holds App keys");
+  });
+
   test("a guard frozen after its beat: once said, then restarted on the next run, into the guard's log", async () => {
     const o = { guard: { pid: 700 } };
     const b = box(o);

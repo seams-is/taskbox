@@ -50,11 +50,13 @@ import { settingsFilesForApp, SHA, updateState, writeInForce, writeValidated } f
 import { validateCommit } from "./settings/commit.ts";
 import { thisBox } from "./settings/repo.ts";
 import { writeBoxKeys } from "./connectflow.ts";
+import { readV2Copy } from "./migrate/v2settings.ts";
 import type { Log } from "./log.ts";
 import type { Sys } from "./sys.ts";
 import { placeTailscaledLog } from "./tslog.ts";
 import { keepSocket, newSocketMemory } from "./tssocket.ts";
 import { TAILSCALE_OFF } from "./tsrotate.ts";
+import { setup } from "./copy/index.ts";
 
 export interface InstallDeps {
   sys: Sys;
@@ -80,7 +82,7 @@ export const RELEASE_FILES = { statement: STATEMENT, signature: SIGNATURE, setti
 const TARBALL_FILE = /^taskbox-v[0-9][0-9A-Za-z.-]{0,40}\.tar\.gz$/;
 const SMALL_MAX = 16_384;
 const SETTINGS_MAX = 512_000;
-export const GUEST_SKIPS = ["FileVault's disk unlock", "the Tailscale sign-in", "the GitHub Apps (connect github)"] as const;
+export const GUEST_SKIPS = [setup.installGuestSkipFileVault, setup.installGuestSkipTailscale, setup.installGuestSkipApps] as const;
 // A guest's SSH is how it is reached, and Tart's macOS images run with SIP off.
 export const GUEST_ROWS = ["Sharing services off", "FileVault", "System Integrity Protection", "SSD health", "Free disk"];
 
@@ -90,7 +92,7 @@ export const updateVerifier =
   (o) =>
     keyChangeVerifier({ run: asNobody(d.sys), tmp: verifyFolder(d.paths.verifyTmp, { chown: d.chown, rootUid: d.rootUid }) })(o);
 
-export const CANT_REACH = "taskbox can't reach GitHub. Check the box's network, then run the install again.";
+export const CANT_REACH = setup.installCantReach;
 const NET_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ENETDOWN", "EAI_AGAIN", "ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "UND_ERR_CONNECT_TIMEOUT"]);
 
 export function cantReach(e: unknown): boolean {
@@ -113,11 +115,11 @@ export class Stop extends Error {
 
 export function earlierWorkspaces(pin: KeyPin, pool: PoolRecord | "bad"): string[] {
   const out: string[] = [];
-  if (pin.state === "pinned") out.push(`Approver key: an earlier install on this box pinned ${fingerprint(pin.key)}, and this install keeps it. If that isn't your key, type no, then taskbox key reset approver once taskbox is installed.`);
-  else if (pin.state === "cleared") out.push("Approver key: an earlier install on this box cleared its key, and the keys it cleared stay refused.");
-  else if (pin.state === "bad") out.push("Approver key: an earlier install left a pinned key taskbox can't read, so no new key is taken until taskbox key reset approver.");
-  if (pool === "bad") out.push("The workspace account's record from an earlier install can't be read, so taskbox leaves that account alone.");
-  else for (const name of Object.keys(pool.made)) out.push(`The workspace account ${name}, from an earlier install, stays, and keeps its files.`);
+  if (pin.state === "pinned") out.push(setup.installApproverPinned(fingerprint(pin.key)));
+  else if (pin.state === "cleared") out.push(setup.installApproverCleared);
+  else if (pin.state === "bad") out.push(setup.installApproverBad);
+  if (pool === "bad") out.push(setup.installPoolBad);
+  else for (const name of Object.keys(pool.made)) out.push(setup.installPoolKept(name));
   return out;
 }
 
@@ -126,11 +128,11 @@ function sha256(data: Uint8Array): string {
 }
 
 async function fetchPinned(d: InstallDeps, name: string, pin: Pin, dir: string, headers: Record<string, string> = {}): Promise<string> {
-  if (!/^https:\/\//.test(pin.url)) throw new Stop(`${name}'s pin isn't an https address. ${bug("Nothing else was installed.")}`);
+  if (!/^https:\/\//.test(pin.url)) throw new Stop(`${setup.installPinNotHttps(name)} ${bug(setup.installNothingElse)}`);
   const res = await d.sys.fetch(pin.url, { redirect: "follow", signal: d.sys.timeout(DOWNLOAD_LIMIT_MS), headers: { "User-Agent": "taskbox", ...headers } });
-  if (!res.ok) throw new Stop(`could not download ${name} (${res.status}). Nothing else was installed.`, true);
+  if (!res.ok) throw new Stop(setup.installCouldNotDownload(name, res.status), true);
   const data = new Uint8Array(await res.arrayBuffer());
-  if (sha256(data) !== pin.sha256) throw new Stop(`${name} ${pin.version} does not match its pin. Nothing else was installed.`);
+  if (sha256(data) !== pin.sha256) throw new Stop(setup.installPinMismatch(name, pin.version));
   const file = join(dir, name + (pin.url.endsWith(".zip") ? ".zip" : ".tar.gz"));
   writeFileSync(file, data);
   return file;
@@ -150,7 +152,7 @@ const stateIn = (d: InstallDeps) => () => {
     return [];
   }
 };
-const AGAIN = "Run the install again";
+const AGAIN = setup.installRunAgain;
 type AgentDeps = Pick<InstallDeps, "sys" | "paths" | "say" | "ask" | "tty" | "chown" | "rootUid"> & { again?: string };
 const accountDeps = (d: AgentDeps): AccountDeps => ({ sys: d.sys, say: d.say, ask: d.ask, tty: d.tty, chown: d.chown, rootUid: d.rootUid ?? 0, recorded: () => recordedIds(d.paths.accountsRecord, d.paths.poolRecord, d.rootUid ?? 0), again: d.again ?? AGAIN });
 const accountEvent = (d: Pick<InstallDeps, "sys" | "paths" | "rootUid">): AccountEvent => {
@@ -160,7 +162,7 @@ const accountEvent = (d: Pick<InstallDeps, "sys" | "paths" | "rootUid">): Accoun
 const agentHomeFor = (d: Pick<InstallDeps, "paths">, user: string) => join(dirname(dirname(d.paths.opt)), "private/var", `taskbox-${user}`);
 
 function plist(template: string): string {
-  if (/SENTRY/.test(template)) throw new Stop("the LaunchAgent sets a Sentry variable");
+  if (/SENTRY/.test(template)) throw new Stop(setup.installSentry);
   return template;
 }
 
@@ -175,7 +177,7 @@ function small(dir: string, name: string, max: number): Uint8Array | undefined {
   } catch {
     return undefined;
   }
-  if (!st.isFile() || st.size > max) throw new Stop(`${name} in the release folder isn't a file taskbox reads. Nothing was installed.`);
+  if (!st.isFile() || st.size > max) throw new Stop(setup.installFileNotRead(name));
   return new Uint8Array(readFileSync(path));
 }
 
@@ -184,7 +186,7 @@ export function releaseFiles(dir: string): { statement: Uint8Array; signature: U
   const signature = small(dir, RELEASE_FILES.signature, SMALL_MAX);
   const tarballs = readdirSync(dir).filter((n) => TARBALL_FILE.test(n));
   if (!statement || !signature || tarballs.length !== 1) {
-    throw new Stop(`The release isn't complete beside install.sh: it takes ${RELEASE_FILES.statement}, ${RELEASE_FILES.signature} and one taskbox-vX.Y.Z.tar.gz from the release page, in one folder. Nothing was installed.`, true);
+    throw new Stop(setup.installReleaseIncomplete(RELEASE_FILES.statement, RELEASE_FILES.signature), true);
   }
   return { statement, signature, tarball: join(dir, tarballs[0]!) };
 }
@@ -193,25 +195,25 @@ export function settingsIn(dir: string, repo: string): { text: string; sha: stri
   const text = small(dir, RELEASE_FILES.settings, SETTINGS_MAX);
   const commit = small(dir, RELEASE_FILES.commit, 128);
   const sha = commit ? new TextDecoder().decode(commit).trim() : "";
-  if (!text || !SHA.test(sha)) throw new Stop(`The settings from ${repo} aren't beside install.sh: taskbox box install puts them there, and install.sh --settings reads a public settings repo itself. Nothing was installed.`, true);
+  if (!text || !SHA.test(sha)) throw new Stop(setup.installSettingsMissing(repo), true);
   return { text: new TextDecoder().decode(text), sha };
 }
 
 // Listing and unpacked size are checked and every restoring flag is off before the tree, which may hold no link or odd file.
 async function stageTree(d: InstallDeps, tarball: string, dir: string, st: Statement, pinned: string): Promise<string | undefined> {
   const stop = await unpackRelease(d.sys, tarball, dir);
-  if (stop) return stop.step === "size" ? "its files are larger than taskbox takes, or it isn't gzip" : stop.step === "list" ? (stop.why ?? "tar couldn't list it") : "it didn't unpack";
+  if (stop) return stop.step === "size" ? setup.installStageTooLarge : stop.step === "list" ? (stop.why ?? setup.installStageNoList) : setup.installStageNoUnpack;
   refuseOddEntries(dir);
   let tree: string;
   try {
     tree = gitTreeSha(dir);
   } catch (e) {
-    return `it holds ${(e as Error).message}`;
+    return setup.installStageHolds((e as Error).message);
   }
-  if (tree !== st.tree) return "its files aren't the tree its statement names";
+  if (tree !== st.tree) return setup.installStageTree;
   const carried = existsSync(join(dir, SIGNERS_IN_TREE)) ? readFileSync(join(dir, SIGNERS_IN_TREE), "utf8") : "";
   const same = signerLines(carried).sort().join("\n") === signerLines(pinned).sort().join("\n");
-  return same ? undefined : "it pins other release keys than this copy of taskbox";
+  return same ? undefined : setup.installStagePins;
 }
 
 export async function install(d: InstallDeps): Promise<void> {
@@ -219,7 +221,7 @@ export async function install(d: InstallDeps): Promise<void> {
     d.paths,
     () => d.sys.now(),
     () => {
-      throw new Stop("An update, undo or rollback is running. Nothing was installed. Run the install again once it ends.", true);
+      throw new Stop(setup.installLockRunning, true);
     },
     () => installUnlocked(d),
   );
@@ -230,22 +232,22 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
   const guest = d.guestTest === true;
   // A guest test skips FileVault, Tailscale and rows a box must pass, so it runs only in a VM.
   if (guest && (await d.sys.run("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], { timeoutMs: 10_000 })).stdout.trim() !== "1") {
-    throw new Stop("install.sh --guest-test runs only in a VM: this Mac isn't one. Nothing was installed. On a box, run install.sh without it.", true);
+    throw new Stop(setup.installGuestOnlyVm, true);
   }
   const set = settingsIn(d.release, d.settingsRepo);
   let raw: Record<string, unknown>;
   try {
     const v = JSON.parse(set.text) as unknown;
-    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("it isn't a JSON object");
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(setup.installSettingsNotObject);
     raw = v as Record<string, unknown>;
   } catch (e) {
-    throw new Stop(`taskbox.json from ${d.settingsRepo} isn't JSON taskbox reads (${clean((e as Error).message).slice(0, 80)}). Nothing was installed. Fix it in a PR there, then run the install again.`, true);
+    throw new Stop(setup.installSettingsNotJson(d.settingsRepo, clean((e as Error).message).slice(0, 80)), true);
   }
   let cfg: Config;
   try {
     cfg = loadConfigFrom(raw);
   } catch (e) {
-    throw new Stop(`taskbox.json from ${d.settingsRepo} can't be used: ${clean((e as Error).message).replace(/^taskbox\.json: /, "").slice(0, 160)}. Nothing was installed. Fix it in a PR there, then run the install again.`, true);
+    throw new Stop(setup.installSettingsCantUse(d.settingsRepo, clean((e as Error).message).replace(/^taskbox\.json: /, "").slice(0, 160)), true);
   }
 
   // The box's own settings are made true first, so the preflight confirms them rather than refusing one taskbox could set.
@@ -253,16 +255,16 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
   const version = await runChecks([["macOS version", macos]], ctx);
   if (allOk(version)) await settleBox(d, cfg);
   const checked = allOk(version) ? await runChecks(rows("preflight", ctx), ctx) : version;
-  const pre = guest ? checked.map((c) => (GUEST_ROWS.includes(c.name) && c.status === "FAIL" ? { ...c, status: "SKIP" as const, detail: `a guest test skips it: ${c.detail}` } : c)) : checked;
+  const pre = guest ? checked.map((c) => (GUEST_ROWS.includes(c.name) && c.status === "FAIL" ? { ...c, status: "SKIP" as const, detail: setup.installGuestRowSkipped(c.detail) } : c)) : checked;
   printChecks(d, pre);
-  if (!allOk(pre)) throw new Stop("A preflight check failed. Nothing was installed.", true);
+  if (!allOk(pre)) throw new Stop(setup.installPreflightFailed, true);
 
   // Checked before anything is unpacked; made only after the yes.
   const plan = await planService(accountDeps(d), d.paths.service, readRecord(d.paths.accountsRecord), stateOf(d), stateIn(d));
   if (typeof plan === "string") throw new Stop(plan, true);
   // taskbox goes on every user's PATH through /usr/local/bin, so that folder must be root's alone.
   const linkWhy = commandLinkProblem(d.paths, root, false);
-  if (linkWhy) throw new Stop(`${linkWhy}, so taskbox can't put its command there. Nothing was installed. ${commandLinkFix(linkWhy)}`, true);
+  if (linkWhy) throw new Stop(setup.installCommandLinkStop(linkWhy, commandLinkFix(linkWhy)), true);
 
   const work = mkdtempSync(join(d.workRoot, "taskbox-"));
   chmodSync(work, 0o755); // ssh-keygen reads its folder as nobody
@@ -271,26 +273,26 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     const rel = releaseFiles(d.release);
     const pinned = d.signers ?? EMBEDDED["signers/allowed_signers"];
     const free = freeBytes(d.workRoot);
-    if (free !== undefined && free < TARBALL_LIMIT + UNPACKED_LIMIT) throw new Stop(`${d.workRoot} has less than ${Math.round((TARBALL_LIMIT + UNPACKED_LIMIT) / 1e9)} GB free for the release. Nothing was installed.`, true);
+    if (free !== undefined && free < TARBALL_LIMIT + UNPACKED_LIMIT) throw new Stop(setup.installLowDisk(d.workRoot, Math.round((TARBALL_LIMIT + UNPACKED_LIMIT) / 1e9)), true);
     const size = lstatSync(rel.tarball).size;
-    if (size > TARBALL_LIMIT) throw new Stop(`${basename(rel.tarball)} is larger than taskbox takes. Nothing was installed.`);
+    if (size > TARBALL_LIMIT) throw new Stop(setup.installTarballLarge(basename(rel.tarball)));
     const tarballSha256 = sha256(new Uint8Array(readFileSync(rel.tarball)));
     const v = await verifyRelease(d.keygen ?? nobodyKeygen(d.sys), { statement: rel.statement, signature: rel.signature, pinned, workRoot: work, installed: null, tarballSha256 });
-    if (!v.ok) throw new Stop(`The release wasn't installed: ${v.why}. Nothing was installed.`, v.code === "hash" || v.code === "signature");
+    if (!v.ok) throw new Stop(setup.installReleaseNot(v.why), v.code === "hash" || v.code === "signature");
     const st = v.statement;
-    if (st.tarball !== basename(rel.tarball)) throw new Stop(`The signed statement names ${st.tarball}, and the folder holds ${basename(rel.tarball)}. Nothing was installed.`, true);
+    if (st.tarball !== basename(rel.tarball)) throw new Stop(setup.installStatementNames(st.tarball, basename(rel.tarball)), true);
     const src = join(work, "app");
     const why = await stageTree(d, rel.tarball, src, st, pinned);
-    if (why) throw new Stop(`${st.tag}'s tarball can't be installed: ${why}. ${bug("Nothing was installed.")}`);
+    if (why) throw new Stop(`${setup.installTarballCant(st.tag, why)} ${bug(setup.installNothing)}`);
 
     const c = validateCommit({ sha: set.sha, repo: d.settingsRepo, box: boxName(cfg), product: set.text, overlay: undefined, now: d.sys.now() });
-    if (!c.ok) throw new Stop(`taskbox.json from ${d.settingsRepo} can't be used: ${c.why}. Nothing was installed. Fix it in a PR there, then run the install again.`, true);
+    if (!c.ok) throw new Stop(setup.installSettingsCantUse(d.settingsRepo, c.why), true);
     const accounts = cfg.accounts;
     // The agent is an account taskbox made, and only that: any other is refused here, with nothing changed.
     const agentPlan = accounts.agent !== undefined ? await planAgent(d.sys, accounts.agent, readRecord(d.paths.accountsRecord), REMOTE_SHELL) : {};
     if ("stop" in agentPlan) throw new Stop(agentPlan.stop, agentPlan.owner);
     const wsWhy = workspacesProblem({ approverKey: raw.approverKey, approverKeyChange: raw.approverKeyChange, accounts }); // shape, not trust
-    if (wsWhy) throw new Stop(`taskbox.json from ${d.settingsRepo} can't turn workspaces on (${wsWhy.replace(/^taskbox\.json: /, "")}). Nothing was installed. Fix it in a PR there.`, true);
+    if (wsWhy) throw new Stop(setup.installNoWorkspaces(d.settingsRepo, wsWhy.replace(/^taskbox\.json: /, "")), true);
     const pinNow = readPin(d.paths.approverPin, root);
     const approver = await approverPlan(pinNow, raw.approverKey as string | undefined, raw.approverKeyChange as KeyChange | undefined, readInstallId(d.paths.installId, root), d.verify ?? updateVerifier(d)); // not trust: approverPlan decides, against the pin
     if ("refuse" in approver) throw new Stop(approver.refuse, true);
@@ -299,11 +301,11 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     const step = await planAccountsStep(d.sys, d.paths, accounts, poolOf(accounts, trusted), d.paths.agent, REMOTE_SHELL, root);
     const list = await planScreenSharing(d.sys, accounts.people, readRecord(d.paths.accountsRecord), step.people);
 
-    d.say("This installs:");
+    d.say(setup.installThisInstalls);
     for (const l of describeStatement(st)) d.say(l);
-    d.say(`  Signed:  ${v.signer ?? "a release key"}, a key this copy of taskbox pins`);
-    d.say(`  Settings: taskbox.json from ${d.settingsRepo}, commit ${set.sha.slice(0, 7)}`);
-    if (plan.make) d.say(guest ? `  It also makes the account ${d.paths.service}, which runs jobs.` : `  It also makes the account ${d.paths.service}, which runs jobs. You type its password, then your admin name and password, then its password again, so it can unlock the disk.`);
+    d.say(setup.installSigned(v.signer ?? setup.installSignerFallback));
+    d.say(setup.installSettingsLine(d.settingsRepo, set.sha.slice(0, 7)));
+    if (plan.make) d.say(guest ? setup.installMakesAccountGuest(d.paths.service) : setup.installMakesAccount(d.paths.service));
     else if (plan.ask) d.say(`  ${plan.ask}`);
     if (agentPlan.line) d.say(`  ${agentPlan.line}`);
     const keyLine = approverLine(approver);
@@ -312,31 +314,31 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     for (const l of step.lines) d.say(`  ${l}`);
     // Passed over, so a box reads a newer release's block, but never without a word: a typo shows here.
     const unknown = unknownAccountKeys(raw.accounts).map((k) => k.replace(/[^\x20-\x7e]/g, "").slice(0, 40));
-    if (unknown.length) d.say(`  This taskbox passes over keys it doesn't know in taskbox.json: ${unknown.map((k) => `accounts.${k}`).join(", ")}. If one is a typo, don't type yes: fix it in a PR in ${d.settingsRepo}.`);
-    if (typeof list === "string") d.say(`  ${list}, so it leaves the list as it is. taskbox check says what's on it.`);
+    if (unknown.length) d.say(setup.installUnknownKeys(unknown.map((k) => `accounts.${k}`).join(", "), d.settingsRepo));
+    if (typeof list === "string") d.say(setup.installListLeft(list));
     else for (const l of screenSharingLines(list)) d.say(`  ${l}`);
-    if (guest) for (const s of GUEST_SKIPS) d.say(`  Guest test: skips ${s}.`);
+    if (guest) for (const s of GUEST_SKIPS) d.say(setup.installGuestSkips(s));
     else {
-      d.say(`  Before you type yes: in Tailscale's admin console, Access controls, add this to "tagOwners", with your Tailscale login in place of YOUR_LOGIN, and save:`);
-      d.say(`    "${tagOf(cfg)}": ["YOUR_LOGIN"]`);
+      d.say(setup.installTagOwnersBefore);
+      d.say(setup.installTagOwnersLine(tagOf(cfg)));
     }
     // A new key asks its own question, apart from the yes: the admin reads the fingerprint to type it.
-    if (approver.change === "rotate" && (guest || !rotateConfirmed(approver.fingerprint, await d.ask(ROTATE_ASK)))) throw new Stop(`That isn't the end of ${approver.fingerprint}, so the box keeps ${approver.from}. Nothing was installed.`, true);
-    const answer = guest ? "yes" : (await d.ask(`Type yes to install ${clean(st.version).slice(0, 24)}: `)).trim().toLowerCase();
-    if (guest) d.say(`Guest test: yes to ${st.version}, as typed.`);
-    if (answer !== "yes") throw new Stop(`You typed "${answer.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}". Stopped. Nothing was installed.`);
+    if (approver.change === "rotate" && (guest || !rotateConfirmed(approver.fingerprint, await d.ask(ROTATE_ASK)))) throw new Stop(setup.installRotateNotEnd(approver.fingerprint, approver.from), true);
+    const answer = guest ? "yes" : (await d.ask(setup.installAskYes(clean(st.version).slice(0, 24)))).trim().toLowerCase();
+    if (guest) d.say(setup.installGuestYes(st.version));
+    if (answer !== "yes") throw new Stop(setup.installTypedStopped(answer.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
     const claimed = "claim" in agentPlan && agentPlan.claim === true && accounts.agent !== undefined;
-    if (claimed && (guest || (await d.ask(`Type ${accounts.agent} to let taskbox take that account as its agent: `)).trim() !== accounts.agent)) {
-      throw new Stop(`That isn't ${accounts.agent}, so taskbox doesn't take it as the agent. Nothing was installed. Name a new account in accounts.agent, and taskbox makes it.`, true);
+    if (claimed && (guest || (await d.ask(setup.installAskAgent(accounts.agent!))).trim() !== accounts.agent)) {
+      throw new Stop(setup.installNotAgent(accounts.agent!), true);
     }
 
     const made = plan.make ? await makeService(accountDeps(d), d.paths.service, d.paths.accountsRecord, guest ? randomBytes(24).toString("base64url") : undefined) : plan.uid;
     if (typeof made === "string") throw new Stop(made, true);
     const serviceUid = made;
-    if (guest) d.say(`  Guest test: skipped ${GUEST_SKIPS[0]} for ${d.paths.service}.`);
+    if (guest) d.say(setup.installGuestSkippedFor(GUEST_SKIPS[0], d.paths.service));
     else {
       const unlockWhy = await ensureUnlock(accountDeps(d), d.paths.service);
-      if (unlockWhy) throw new Stop(`${unlockWhy} Nothing else was installed.`, true);
+      if (unlockWhy) throw new Stop(setup.installUnlockStop(unlockWhy), true);
     }
     // The service whose state this box keeps, so a later install refuses to leave it behind.
     const rec = readRecord(d.paths.accountsRecord);
@@ -351,15 +353,15 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     const files: Record<string, string> = {};
     const hex = (x: unknown) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
     const ts = versions.tailscale;
-    if (!ts || typeof ts.url !== "string" || !hex(ts.sha256) || !hex(ts.files?.tailscale) || !hex(ts.files?.tailscaled)) throw new Stop(`This release pins no tailscaled download, so nothing else was installed. ${BUG}`);
-    if (cfg.linux && !versions.runnerLinux) throw new Stop(`taskbox.json has a Linux kind, and this release pins no Linux runner, so nothing else was installed. ${BUG}`);
+    if (!ts || typeof ts.url !== "string" || !hex(ts.sha256) || !hex(ts.files?.tailscale) || !hex(ts.files?.tailscaled)) throw new Stop(`${setup.installNoTailscalePin} ${BUG}`);
+    if (cfg.linux && !versions.runnerLinux) throw new Stop(`${setup.installNoLinuxRunner} ${BUG}`);
     const kit = kitFor(cfg.engine);
     for (const name of ["bun", ...kit.pins, "runner", ...(cfg.linux ? (["runnerLinux"] as const) : []), "tailscale"] as const) {
       const pin: Pin = name === "tailscale" ? { version: ts.version, url: ts.url, sha256: ts.sha256 } : versions[name]!;
-      d.say(`  Downloading ${name} ${pin.version}...`);
+      d.say(setup.installDownloading(name, pin.version));
       // Its API address gives the bytes for this Accept.
       files[name] = await fetchPinned(d, name, pin, work, name === "tailscale" ? { Accept: "application/octet-stream" } : {});
-      d.say(`  ${name} ${pin.version}: matches its pin`);
+      d.say(setup.installMatchesPin(name, pin.version));
     }
 
     mkdirSync(dirname(d.paths.opt), { recursive: true });
@@ -378,8 +380,8 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     await mustRun(d, "/usr/bin/tar", ["-xzf", files.tailscale!, "-C", join(work, "tailscale"), ...SAFE_UNTAR]);
     for (const b of ["tailscale", "tailscaled"] as const) {
       const from = join(work, "tailscale", b);
-      if (!existsSync(from) || lstatSync(from).isSymbolicLink() || !lstatSync(from).isFile()) throw new Stop(`the tailscale download has no ${b}. ${bug("Nothing else was installed.")}`);
-      if (sha256(new Uint8Array(readFileSync(from))) !== ts.files![b]) throw new Stop(`${b} doesn't match its pin. ${bug("Nothing else was installed.")}`);
+      if (!existsSync(from) || lstatSync(from).isSymbolicLink() || !lstatSync(from).isFile()) throw new Stop(`${setup.installTsNoFile(b)} ${bug(setup.installNothingElse)}`);
+      if (sha256(new Uint8Array(readFileSync(from))) !== ts.files![b]) throw new Stop(`${setup.installTsPinMismatch(b)} ${bug(setup.installNothingElse)}`);
       cpSync(from, join(next, "bin", b));
     }
     symlinkSync("../app/src/cli.ts", join(next, "bin/taskbox"));
@@ -415,7 +417,7 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
       old = swapIn(d.paths, next);
     } catch (e) {
       rmSync(next, { recursive: true, force: true });
-      throw new Stop(`${(e as Error).message}. Nothing else was installed.`);
+      throw new Stop(setup.installSwapFailed((e as Error).message));
     }
     if (old) {
       try {
@@ -424,7 +426,7 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
         await keepInert(d.sys, old);
       } catch (e) {
         rmSync(d.paths.prev, { force: true });
-        d.say(`The install before wasn't kept, so undo has nothing to go back to: ${(e as Error).message}`);
+        d.say(setup.installPrevNotKept((e as Error).message));
       }
     }
     prune(d.paths);
@@ -432,36 +434,36 @@ async function installUnlocked(d: InstallDeps): Promise<void> {
     placeCommandLink(d.paths, (path, uid, gid) => d.chown(path, uid, gid));
     if (typeof list !== "string" && (list.make || list.add.length || list.drop.length)) {
       const failed = await applyScreenSharing(accountDeps(d), list, d.paths.accountsRecord);
-      d.say(failed.length ? `  Screen Sharing's list: ${failed.join("; ")}. taskbox check says what's on it.` : "  Screen Sharing's list: changed as above.");
+      d.say(failed.length ? setup.installListFailed(failed.join("; ")) : setup.installListChanged);
     }
     // Root's, group admin, mode 640, so only admins read the tailnet users it names (tslog.ts).
     try {
       placeTailscaledLog(d.paths, (path, uid, gid) => d.chown(path, uid, gid), root);
     } catch (e) {
-      d.say(`  tailscaled's log couldn't be made first (${clean((e as Error).message).slice(0, 80)}), so launchd makes it, and the guard puts its mode right within a minute.`);
+      d.say(setup.installLogNotMade(clean((e as Error).message).slice(0, 80)));
     }
 
     const agent = plist(readFileSync(join(d.paths.app, "launchd", `${AGENT_LABEL}.plist`), "utf8"));
     writeFileSync(d.paths.agentPlist, agent, { mode: 0o644 });
     d.chown(d.paths.agentPlist, 0, 0);
     const notStarted: string[] = [];
-    if (!(await loadDaemon(d, GUARD_LABEL, d.paths.guardPlist, "the guard"))) notStarted.push("the guard");
-    if (!(await loadDaemon(d, GUARDWATCH_LABEL, watchPaths(d.paths).plist, "guardwatch"))) notStarted.push("guardwatch");
-    for (const what of await tidyRetired(d)) d.say(`  Removed ${what}, which taskbox no longer has.`);
+    if (!(await loadDaemon(d, GUARD_LABEL, d.paths.guardPlist, setup.installNameGuard))) notStarted.push(setup.installNameGuard);
+    if (!(await loadDaemon(d, GUARDWATCH_LABEL, watchPaths(d.paths).plist, setup.installNameGuardwatch))) notStarted.push(setup.installNameGuardwatch);
+    for (const what of await tidyRetired(d)) d.say(setup.installRemoved(what));
     // Its socket's folder only root and the service account may enter (tssocket.ts).
-    if (await dropReloadJob(d.sys, d.paths)) d.say("  Removed a LaunchDaemon an undo left to load tailscaled again.");
+    if (await dropReloadJob(d.sys, d.paths)) d.say(setup.installRemovedReload);
     mkdirSync(d.paths.tailscaleState, { recursive: true, mode: 0o700 });
     const sockWhy = await keepSocket(d.sys, d.paths, newSocketMemory(), root).catch((e: Error) => e.message);
-    if (sockWhy) d.say(`  tailscaled's socket folder: ${sockWhy}. The guard puts it right on its next pass, and taskbox check says so.`);
-    if (!(await loadDaemon(d, TAILSCALED_LABEL, d.paths.tailscaledPlist, "tailscaled"))) notStarted.push("tailscaled");
-    if (guest) d.say(`  Guest test: skipped ${GUEST_SKIPS[1]}.`);
+    if (sockWhy) d.say(setup.installSocketFolder(sockWhy));
+    if (!(await loadDaemon(d, TAILSCALED_LABEL, d.paths.tailscaledPlist, setup.installNameTailscaled))) notStarted.push(setup.installNameTailscaled);
+    if (guest) d.say(setup.installGuestSkipped(GUEST_SKIPS[1]));
     else await tailscaleUp(d, cfg.runnerNamePrefix, tagOf(cfg));
 
     await makeServiceHome(d);
     for (const l of await applyOldAgentStep(accountDeps(d), d.paths, step, { ...(d.paths.agent !== undefined ? { oldAgentHome: agentHomeFor(d, d.paths.agent) } : {}), event: accountEvent(d) })) d.say(`  ${l}`);
-    if (accounts.agent !== undefined) d.say(`  Coding tools and the controller reach the box as ${accounts.agent}: the controller pairs with that name.`);
-    if (notStarted.length) throw new Stop(`The install isn't finished: ${notStarted.join(" and ")} didn't start. Run the install again.`, true);
-    d.say(guest ? `Installed ${st.version} as a guest test. ${GUEST_SKIPS[2]} is the controller's next step on a real box.` : `Installed ${st.version}. At the box's screen, as your admin user, type taskbox confirm and check the release keys it shows against taskbox sign --fingerprint on the signing Mac. Then, from the controller: taskbox box add, then taskbox connect github.`);
+    if (accounts.agent !== undefined) d.say(setup.installAgentReach(accounts.agent));
+    if (notStarted.length) throw new Stop(setup.installNotFinished(notStarted.join(" and ")), true);
+    d.say(guest ? setup.installDoneGuest(st.version, GUEST_SKIPS[2]) : setup.installDone(st.version));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -483,17 +485,17 @@ export async function settleBox(d: InstallDeps, cfg: Config): Promise<void> {
   const pm = await d.sys.run("/usr/bin/pmset", ["-g"], { timeoutMs: SETTLE_MS });
   const plan = awayOf(cfg).restartPlan;
   const steps: [string, () => Promise<boolean | undefined>][] = [
-    ["firewall on", () => run(fw, ["--setglobalstate", "on"])],
-    ["stealth mode on", () => run(fw, ["--setstealthmode", "on"])],
-    ["never sleeps, display off after 10 min", () => run("/usr/bin/pmset", ["-a", "sleep", "0", "displaysleep", "10"])],
+    [setup.settleFirewall, () => run(fw, ["--setglobalstate", "on"])],
+    [setup.settleStealth, () => run(fw, ["--setstealthmode", "on"])],
+    [setup.settleSleep, () => run("/usr/bin/pmset", ["-a", "sleep", "0", "displaysleep", "10"])],
     // Desktops only: a portable Mac's pmset has no autorestart.
-    ["starts after a power cut", async () => (/^\s*autorestart\s/m.test(pm.stdout) ? run("/usr/bin/pmset", ["-a", "autorestart", "1"]) : undefined)],
+    [setup.settlePowerCut, async () => (/^\s*autorestart\s/m.test(pm.stdout) ? run("/usr/bin/pmset", ["-a", "autorestart", "1"]) : undefined)],
     // systemsetup exits 0 even when it refuses, so the step counts only when it reads back on.
-    ["automatic time", async () => (await run("/usr/sbin/systemsetup", ["-setusingnetworktime", "on"])) && /^Network Time: On$/m.test((await d.sys.run("/usr/sbin/systemsetup", ["-getusingnetworktime"], { timeoutMs: SETTLE_MS })).stdout)],
+    [setup.settleTime, async () => (await run("/usr/sbin/systemsetup", ["-setusingnetworktime", "on"])) && /^Network Time: On$/m.test((await d.sys.run("/usr/sbin/systemsetup", ["-getusingnetworktime"], { timeoutMs: SETTLE_MS })).stdout)],
     // With kvm or filevault-off a restart for an update comes back by itself, so it is left alone.
-    ["macOS updates off", async () => (plan === "kvm" || plan === "filevault-off" ? undefined : run("/usr/bin/defaults", ["write", "/Library/Preferences/com.apple.SoftwareUpdate", "AutomaticallyInstallMacOSUpdates", "-bool", "false"]))],
-    [`AirPlay Receiver off for ${d.owner}`, () => airplayOff(d, d.owner, d.ownerHome)],
-    [`AirPlay Receiver off for ${d.paths.service}`, () => airplayOff(d, d.paths.service, d.paths.serviceHome)],
+    [setup.settleUpdates, async () => (plan === "kvm" || plan === "filevault-off" ? undefined : run("/usr/bin/defaults", ["write", "/Library/Preferences/com.apple.SoftwareUpdate", "AutomaticallyInstallMacOSUpdates", "-bool", "false"]))],
+    [setup.settleAirplay(d.owner), () => airplayOff(d, d.owner, d.ownerHome)],
+    [setup.settleAirplay(d.paths.service), () => airplayOff(d, d.paths.service, d.paths.serviceHome)],
   ];
   const ok: string[] = [];
   const bad: string[] = [];
@@ -501,11 +503,11 @@ export async function settleBox(d: InstallDeps, cfg: Config): Promise<void> {
     const r = await step();
     if (r !== undefined) (r ? ok : bad).push(what);
   }
-  d.say(`  Box settings: ${ok.join(", ") || "none set"}.`);
+  d.say(setup.installBoxSettings(ok.join(", ") || setup.installNoneSet));
   if (bad.length) d.say(couldntSet(bad));
 }
 
-const couldntSet = (what: string[]) => `  taskbox couldn't set: ${what.join(", ")}. The checks below say what is still wrong.`;
+const couldntSet = (what: string[]) => setup.installCouldntSet(what.join(", "));
 
 // AirPlay Receiver listens on 5000 and 7000. Its key is the user's own, so the write runs as that user
 // with their HOME and root does no file operation in their home. launchctl asuser reaches a running ControlCenter.
@@ -522,7 +524,7 @@ export async function airplayOff(d: InstallDeps, user: string, home: string): Pr
 export async function makeServiceHome(d: InstallDeps): Promise<void> {
   if (existsSync(d.paths.serviceHome)) return;
   await mustRun(d, "/usr/sbin/createhomedir", ["-c", "-u", d.paths.service]);
-  if (!(await airplayOff(d, d.paths.service, d.paths.serviceHome))) d.say(couldntSet([`AirPlay Receiver off for ${d.paths.service}`]));
+  if (!(await airplayOff(d, d.paths.service, d.paths.serviceHome))) d.say(couldntSet([setup.settleAirplay(d.paths.service)]));
 }
 
 export const RELOAD_JOB = "local.taskbox.tailscaled-reload";
@@ -562,7 +564,7 @@ function freeBytes(path: string): number | undefined {
 export async function retirePrevious(d: Pick<InstallDeps, "sys" | "paths" | "say">, prefix: string): Promise<void> {
   const old = previousLabels(prefix);
   const daemons = dirname(d.paths.guardPlist);
-  const pairs = [[old.guard, "the guard"], [old.tailscaled, "tailscaled"]] as const;
+  const pairs = [[old.guard, setup.installNameGuard], [old.tailscaled, setup.installNameTailscaled]] as const;
   const loaded = async (label: string) => (await d.sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0;
   const was: string[] = [];
   for (const [label] of pairs) {
@@ -576,7 +578,7 @@ export async function retirePrevious(d: Pick<InstallDeps, "sys" | "paths" | "say
       const file = join(daemons, `${label}.plist`);
       if (was.includes(label) && !(await loaded(label)) && existsSync(file)) await d.sys.run("/bin/launchctl", ["bootstrap", "system", file], { timeoutMs: LAUNCHCTL_MS });
     }
-    throw new Stop(`${stuck.join(" and ")} under the old name didn't stop, so the services keep their old names and nothing new was loaded. Type taskbox update again; if it says this twice, restart the Mac, then type taskbox update.`, true);
+    throw new Stop(setup.installOldNameStuck(stuck.join(" and ")), true);
   }
   // Each new plist is written right before its old one goes, so a power cut leaves one of the two on
   // disk for every service, never none.
@@ -597,21 +599,22 @@ export async function retirePrevious(d: Pick<InstallDeps, "sys" | "paths" | "say
 // The agent's home is root's, empty and read-only, so whoever reaches it over Tailscale SSH can change nothing.
 // Never /Users/<agent>: macOS keeps folders there that even root can't chown once the user has logged in.
 // claimed: an admin typed the name of an account taskbox placed. No other account taskbox didn't make is taken.
-export async function placeAgent(d: AgentDeps, user: string, target: string = agentHomeFor(d, user), claimed = false): Promise<void> {
+// claimed: an admin typed its name at the box, or "v2": the move from v2 named it as v2's own agent (v2Agent).
+export async function placeAgent(d: AgentDeps, user: string, target: string = agentHomeFor(d, user), claimed: boolean | "v2" = false): Promise<void> {
   const deps = accountDeps(d);
   const uid = await uidOf(d, user);
   if (uid === undefined) {
     const made = await makeAgent(deps, user, REMOTE_SHELL, target, d.paths.accountsRecord);
     if (typeof made === "string") throw new Stop(made, true);
-    d.say(`  Made the account ${user}, for agents and the controller over Tailscale SSH. It has no password.`);
+    d.say(setup.installMadeAgent(user));
   } else if (!isAgentRole(readRecord(d.paths.accountsRecord).made[user]?.role)) {
-    if (!claimed) throw new Stop(`${user} is an account taskbox didn't make, and no admin has typed its name at the box to take it as the agent. Nothing else was installed. At the box, as your admin user, type taskbox update.`, true);
+    if (!claimed) throw new Stop(setup.installAgentNotMade(user), true);
     const rec = readRecord(d.paths.accountsRecord);
     const guid = await guidOf(d.sys, user);
     rec.made[user] = { role: "placed", uid, ...(guid ? { guid } : {}) };
     writeRecord(d, d.paths.accountsRecord, rec);
     try {
-      accountEvent(d)("account.placed", user, `Took the account ${user} as the agent, after an admin's yes at the box.`);
+      accountEvent(d)("account.placed", user, claimed === "v2" ? setup.installAgentPlacedV2Event(user) : setup.installAgentPlacedEvent(user));
     } catch {}
   }
   const root = d.rootUid ?? 0;
@@ -621,7 +624,7 @@ export async function placeAgent(d: AgentDeps, user: string, target: string = ag
     chmodSync(target, 0o755);
   }
   const st = lstatSync(target);
-  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== root || (st.mode & 0o022) !== 0) throw new Stop(`${target} is there and isn't taskbox's. ${bug("Nothing else was installed.")}`);
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== root || (st.mode & 0o022) !== 0) throw new Stop(`${setup.installNotOurs(target)} ${bug(setup.installNothingElse)}`);
   if (uid === undefined) return;
   const why = await agentSteps(deps, user, REMOTE_SHELL, target);
   if (why) throw new Stop(why, true);
@@ -632,19 +635,29 @@ export async function keepAgent(d: Pick<InstallDeps, "sys" | "paths" | "chown" |
     if (user === undefined || (await uidOf(d, user)) === undefined) return undefined;
     const plan = await planAgent(d.sys, user, readRecord(d.paths.accountsRecord), REMOTE_SHELL);
     if ("stop" in plan) return plan.stop;
-    // Never taken here: an account taskbox didn't make waits for an admin's typed yes at the box.
-    if (plan.claim) return `${user} waits for an admin to type its name at the box, in taskbox update, before taskbox takes it as the agent`;
-    await placeAgent({ ...d, say: () => {}, ask: async () => "", tty: () => 1, again: "Type taskbox update again" }, user);
+    // An account taskbox didn't make waits for an admin's typed yes at the box, unless the move from v2 named it as v2's agent.
+    const v2 = plan.claim && v2Agent(d, user);
+    if (plan.claim && !v2) return setup.installAgentWaits(user);
+    await placeAgent({ ...d, say: () => {}, ask: async () => "", tty: () => 1, again: setup.installTypeUpdateAgain }, user, agentHomeFor(d, user), v2 ? "v2" : false);
     return undefined;
   } catch (e) {
     return (e as Error).message;
   }
 }
 
+// v2 set up its agent in an account a person made, with taskbox's shell and the old home (planAgent's claim).
+// An admin started the move from v2, and the move kept v2's settings in root's state (migrate/v2settings.ts):
+// when they name this account as the agent, that move is the admin's yes, so the account is taken as v3's agent.
+export function v2Agent(d: Pick<InstallDeps, "paths" | "rootUid">, user: string): boolean {
+  const doc = readV2Copy(d.paths.app, d.rootUid ?? 0);
+  const a = doc?.accounts;
+  return !!a && typeof a === "object" && (a as { agent?: unknown }).agent === user;
+}
+
 // The guard's LaunchDaemon sends stdout and stderr to /dev/null, so a line on stderr alone is never seen.
 export async function guardAgent(d: Pick<InstallDeps, "sys" | "paths" | "chown" | "rootUid">, user: string | undefined, log: Log): Promise<void> {
   const why = await keepAgent(d, user);
-  if (why) log.write(`the agent wasn't put back: ${why.replace(/ Nothing was installed\./g, "")}`);
+  if (why) log.write(setup.logAgentNotPutBack(why.replace(/ Nothing was installed\./g, "")));
 }
 
 const lstatExistsI = (path: string): boolean => {
@@ -689,28 +702,28 @@ export async function tailscaleUp(d: InstallDeps, hostname: string, tag: string 
   }
   if (TAILSCALE_STARTING.includes(state)) {
     // Signed in before, and still connecting: signing in again would show nothing to open.
-    d.say("Tailscale is still starting, so its settings weren't checked. Type taskbox update again in a few minutes.");
+    d.say(setup.tsStarting);
     return;
   }
   const retag = state === "Running" && Array.isArray(tags) && tags.length > 0 && !tags.includes(tag);
-  if (retag) d.say(`The box is on the tailnet with another tag than ${tag}, so it signs in again with ${tag}.`);
+  if (retag) d.say(setup.tsRetag(tag));
   if (state === "Running" && !retag) {
     // accept-routes is on by default on macOS.
     const set = await ts(["set", "--ssh", "--accept-dns=false", ...TAILSCALE_OFF, "--webclient=false"]);
-    if (set.code !== 0) d.say(`Tailscale's settings didn't change (${printable(set.stderr).slice(0, 120)}). Type taskbox update again.`);
+    if (set.code !== 0) d.say(setup.tsSettingsNotChanged(printable(set.stderr).slice(0, 120)));
     await pinHere(d);
     return;
   }
   // Tailscale refuses the tag until the policy lists who may apply it (tailscale.com/kb/1068).
-  d.say(`Before the box signs in: in Tailscale's admin console, Access controls, add this to "tagOwners", with your Tailscale login in place of YOUR_LOGIN, and save:`);
-  d.say(`  "${tag}": ["YOUR_LOGIN"]`);
+  d.say(setup.tsTagOwnersBefore);
+  d.say(setup.tsTagOwnersLine(tag));
   let asked = false;
   let approve = false;
   const p = d.sys.spawn(d.paths.tailscale, [`--socket=${d.paths.tailscaleSocket}`, "up", "--ssh", "--accept-dns=false", ...TAILSCALE_OFF, `--advertise-tags=${tag}`, `--hostname=${hostname}`, "--timeout=15m"], {
     onLine: (l) => {
       const login = LOGIN_LINK.exec(l)?.[0];
       if (login) {
-        if (!asked) d.say("Sign the box in to Tailscale: open the link below on another device you trust. This waits up to 15 minutes.");
+        if (!asked) d.say(setup.tsSignIn);
         asked = true;
         d.say(`  ${login}`);
         return;
@@ -718,18 +731,18 @@ export async function tailscaleUp(d: InstallDeps, hostname: string, tag: string 
       const admin = APPROVE_LINK.exec(l)?.[0];
       if (admin && !approve) {
         approve = true;
-        d.say("Approve the box in Tailscale's admin console, on another device you trust. This waits up to 15 minutes.");
+        d.say(setup.tsApprove);
         d.say(`  ${admin}`);
       }
     },
   });
   const code = await p.exited;
   if (code === 0) {
-    d.say("The box is on the tailnet, with Tailscale SSH.");
+    d.say(setup.tsOnTailnet);
     await pinHere(d);
   }
-  else if (retag) d.say(`The box didn't move to ${tag} on the tailnet: Tailscale may not take a new tag on a box already signed in. Check that "tagOwners" has "${tag}", then type taskbox update again. If it stays so, sign the box out of Tailscale's admin console (Machines), and update again to sign it in with ${tag}.`);
-  else d.say(`The box didn't sign in to Tailscale. Check that "tagOwners" has "${tag}", then type taskbox update again${asked ? ", and open the link it prints" : approve ? ", once the box is approved" : ""}.`);
+  else if (retag) d.say(setup.tsNotMoved(tag));
+  else d.say(setup.tsNotSignedIn(tag, asked ? setup.tsOpenLink : approve ? setup.tsOnceApproved : ""));
 }
 
 async function loadDaemon(d: InstallDeps, label: string, plistPath: string, what: string): Promise<boolean> {
@@ -743,7 +756,7 @@ async function loadDaemon(d: InstallDeps, label: string, plistPath: string, what
     if (i) await d.sys.sleep(2000);
     boot = await d.sys.run("/bin/launchctl", ["bootstrap", "system", plistPath], { timeoutMs: LAUNCHCTL_MS });
   }
-  if (boot.code !== 0) d.say(`${what} didn't start (${boot.stderr.trim().slice(0, 120) || `launchctl exit ${boot.code}`}). Run the install again.`);
+  if (boot.code !== 0) d.say(setup.installDaemonNotStarted(what, boot.stderr.trim().slice(0, 120) || setup.installLaunchctlExit(boot.code)));
   return boot.code === 0;
 }
 
@@ -758,11 +771,11 @@ export function placeShared(p: Paths, serviceUid: number, chown: (path: string, 
       chown(dir, uid, uid === rootUid ? 0 : 20);
       // Bun 1.4.4's chmodSync drops the sticky bit (read: 0o1733 set, 0o733 read back); chmod keeps it.
       const r = Bun.spawnSync(["/bin/chmod", mode.toString(8), dir], { env: {} });
-      if (r.exitCode !== 0 || (lstatSync(dir).mode & 0o7777) !== mode) throw new Stop(`${dir} couldn't be given its mode. ${bug("Nothing was installed.")}`);
+      if (r.exitCode !== 0 || (lstatSync(dir).mode & 0o7777) !== mode) throw new Stop(`${setup.installNoMode(dir)} ${bug(setup.installNothing)}`);
       continue;
     }
     if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid || (st.mode & 0o7777) !== mode) {
-      throw new Stop(`${dir} is there and isn't taskbox's. ${bug("Nothing was installed.")}`);
+      throw new Stop(`${setup.installNotOurs(dir)} ${bug(setup.installNothing)}`);
     }
   }
 }
@@ -770,7 +783,7 @@ export function placeShared(p: Paths, serviceUid: number, chown: (path: string, 
 // Lets a controller tell this box from one installed again. No password: every user on the box may read it.
 export function placeInstallId(p: Paths, chown: (path: string, uid: number, gid: number) => void, rootUid = 0): void {
   if (existsSync(p.installId) || isLink(p.installId)) {
-    if (!readInstallId(p.installId, rootUid)) throw new Stop(`${p.installId} is there and isn't taskbox's. ${bug("Nothing was installed.")}`);
+    if (!readInstallId(p.installId, rootUid)) throw new Stop(`${setup.installNotOurs(p.installId)} ${bug(setup.installNothing)}`);
     return;
   }
   // Renamed into place, so a power cut leaves either no ID or the whole one.
@@ -795,7 +808,7 @@ export function placeInstallId(p: Paths, chown: (path: string, uid: number, gid:
     }
   } catch (e) {
     rmSync(tmp, { force: true });
-    throw new Stop(`The install ID couldn't be written (${(e as NodeJS.ErrnoException).code ?? "error"}). ${bug("Nothing was installed.")}`);
+    throw new Stop(`${setup.installIdNotWritten((e as NodeJS.ErrnoException).code ?? setup.installIdErrorCode)} ${bug(setup.installNothing)}`);
   }
 }
 const isLink = (path: string): boolean => {
@@ -815,7 +828,7 @@ export async function keepInert(sys: Sys, prev: string, engine?: EngineName): Pr
     throw new Stop((e as Error).message);
   }
   const r = await sys.run("/bin/chmod", ["700", prev]);
-  if (r.code !== 0) throw new Stop(`chmod failed on ${prev}: ${r.stderr.trim().slice(0, 200)}`);
+  if (r.code !== 0) throw new Stop(setup.installChmodFailed(prev, r.stderr.trim().slice(0, 200)));
 }
 
 // No symlinks: a merged link could point root at a file the service can write.
@@ -824,7 +837,7 @@ export function refuseOddEntries(dir: string): void {
     const st = lstatSync(join(dir, name));
     if (st.isDirectory()) refuseOddEntries(join(dir, name));
     // One link only: a hard link could tie a file here to one elsewhere.
-    else if (!st.isFile() || st.nlink !== 1) throw new Stop(`the commit holds ${name}, which is not a plain file. Nothing was installed.`);
+    else if (!st.isFile() || st.nlink !== 1) throw new Stop(setup.installOddEntry(name));
   }
 }
 
@@ -832,17 +845,17 @@ export function refuseOddEntries(dir: string): void {
 // Softnet needs it to make its network as root and then drop to the service.
 export async function setSetuid(sys: Sys, path: string, expectRoot = true): Promise<void> {
   const r = await sys.run("/bin/chmod", ["4755", path]);
-  if (r.code !== 0) throw new Stop(`chmod failed on ${path}: ${r.stderr.trim().slice(0, 200)}`);
+  if (r.code !== 0) throw new Stop(setup.installChmodFailed(path, r.stderr.trim().slice(0, 200)));
   const st = lstatSync(path);
   const mode = st.mode & 0o7777;
   if (!st.isFile() || mode !== 0o4755 || (expectRoot && (st.uid !== 0 || st.gid !== 0))) {
-    throw new Stop(`${path} is not a root-owned file with mode 4755 (mode ${mode.toString(8)}, owned by ${st.uid}:${st.gid}). Nothing was swapped in.`);
+    throw new Stop(setup.installNotSetuid(path, mode.toString(8), st.uid, st.gid));
   }
 }
 
 async function mustRun(d: InstallDeps, cmd: string, args: string[]): Promise<void> {
   const r = await d.sys.run(cmd, args);
-  if (r.code !== 0) throw new Stop(`${cmd.split("/").pop()} failed: ${r.stderr.trim().slice(0, 200)}`);
+  if (r.code !== 0) throw new Stop(setup.installCommandFailed(cmd.split("/").pop()!, r.stderr.trim().slice(0, 200)));
 }
 
 function printChecks(d: InstallDeps, checks: Check[]): void {

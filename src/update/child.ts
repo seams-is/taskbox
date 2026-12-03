@@ -9,8 +9,9 @@ import { readRollbackWatch } from "../hop.ts";
 import { bare } from "../release.ts";
 import { updateOf } from "../settings/update.ts";
 import { realSys, type Sys } from "../sys.ts";
-import { boxEnv, cleanWork } from "./box.ts";
+import { boxEnv, cleanWork, runningOf } from "./box.ts";
 import { type RollbackParams, runRollback, runUpdate, type UpdateParams } from "./run.ts";
+import { update } from "../copy/index.ts";
 
 export interface ChildRun {
   sys: Sys;
@@ -29,12 +30,16 @@ export async function runUpdateChild(c: ChildRun): Promise<number> {
   const ops = { dir: state.ops, owner: c.rootUid ?? 0 };
   const rec = readOp(ops, c.op);
   if (rec.kind !== "ok" || (rec.value.type !== "update" && rec.value.type !== "rollback") || rec.value.state !== "running") {
-    c.send({ end: { state: "failed", why: "the child's op isn't a running update or rollback" } });
+    c.send({ end: { state: "failed", why: update.childOpNotRunningUpdate } });
     return 1;
   }
   const op = rec.value;
   const cfg = loadConfig(p.app, p.boxSettings, c.rootUid ?? 0);
-  const u = updateOf(cfg);
+  let running: string | undefined;
+  try {
+    running = runningOf(p, c.rootUid ?? 0).version;
+  } catch {}
+  const u = updateOf(cfg, running);
   const env = boxEnv({ sys: c.sys, p, cfg, state, op: op.id, type: op.type as "update" | "rollback", actor: op.actor, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}), ...(c.chown ? { chown: c.chown } : {}), report: c.send, log: c.out });
   try {
     if (op.type === "rollback") {
@@ -46,7 +51,7 @@ export async function runUpdateChild(c: ChildRun): Promise<number> {
     if (op.phases.indexOf(op.phase) >= op.phases.indexOf("swap")) {
       const w = readRollbackWatch(p);
       if (!w) {
-        c.send({ end: { state: "failed", why: "the update restarted past its swap with no rollback watch to prove" } });
+        c.send({ end: { state: "failed", why: update.restartedNoWatch } });
         return 1;
       }
       resumeAt = { phase: op.phase, to: w.to, back: w.back, version: bare(w.tag), swappedAt: env.clock() };
@@ -56,8 +61,10 @@ export async function runUpdateChild(c: ChildRun): Promise<number> {
     return end.state === "failed" ? 1 : 0;
   } catch (e) {
     const why = String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 200);
-    c.out(`the ${op.type} stopped: ${why}`);
-    c.send({ end: { state: "failed", why: `the ${op.type} stopped: ${why}` } });
+    c.out(update.logOpStopped(op.type, why));
+    // Before the swap the box runs what it ran, so it is put back as it was. After it, the rollback watcher goes back and puts it back.
+    if (!readRollbackWatch(p)) await env.resume().catch(() => {});
+    c.send({ end: { state: "failed", why: update.opStopped(op.type, why) } });
     return 1;
   } finally {
     cleanWork(state, op.id);

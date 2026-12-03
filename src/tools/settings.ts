@@ -1,3 +1,4 @@
+import { jobs } from "../copy/index.ts";
 // Tools jobs would download, each pinned by URL and SHA-256. Every job starts with a pin, so until
 // the settings op guards tools.entries it changes only with a signed update.
 export type ToolOs = "macos" | "linux";
@@ -44,17 +45,17 @@ export const archiveOf = (name: string): (typeof ARCHIVES)[number] | undefined =
 
 // Where it resolves is checked when it is fetched (fetch.ts).
 export function urlProblem(raw: string): string | undefined {
-  if (typeof raw !== "string" || raw.length > URL_MAX) return `is at most ${URL_MAX} characters`;
+  if (typeof raw !== "string" || raw.length > URL_MAX) return jobs.toolUrlTooLong(URL_MAX);
   let u: URL;
   try {
     u = new URL(raw);
   } catch {
-    return "isn't a URL";
+    return jobs.toolUrlNotUrl;
   }
-  if (u.protocol !== "https:") return "is https only";
-  if (u.username || u.password) return "carries no user or password";
-  if (!u.hostname) return "names no host";
-  if (/[^\x21-\x7e]/.test(raw)) return "is printable ASCII with no spaces";
+  if (u.protocol !== "https:") return jobs.toolUrlHttps;
+  if (u.username || u.password) return jobs.toolUrlNoUser;
+  if (!u.hostname) return jobs.toolUrlNoHost;
+  if (/[^\x21-\x7e]/.test(raw)) return jobs.toolUrlPrintable;
   return undefined;
 }
 
@@ -63,34 +64,34 @@ const plainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof 
 export function checkTools(c: { tools?: unknown }): void {
   if (!("tools" in c)) return;
   const t = c.tools;
-  if (!plainObject(t)) throw new Error("taskbox.json: tools is the pinned tool cache's settings");
-  for (const k of Object.keys(t)) if (!KEYS.includes(k)) throw new Error(`taskbox.json: tools has no key ${k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}`);
-  if ("enabled" in t && typeof t.enabled !== "boolean") throw new Error("taskbox.json: tools.enabled is true or false");
-  if ("maxGB" in t && (typeof t.maxGB !== "number" || !Number.isFinite(t.maxGB) || t.maxGB <= 0 || t.maxGB > MAX_GB)) throw new Error(`taskbox.json: tools.maxGB is above 0 and at most ${MAX_GB}`);
+  if (!plainObject(t)) throw new Error(jobs.toolsSettingsIs);
+  for (const k of Object.keys(t)) if (!KEYS.includes(k)) throw new Error(jobs.toolsNoKey(k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
+  if ("enabled" in t && typeof t.enabled !== "boolean") throw new Error(jobs.toolsEnabledBool);
+  if ("maxGB" in t && (typeof t.maxGB !== "number" || !Number.isFinite(t.maxGB) || t.maxGB <= 0 || t.maxGB > MAX_GB)) throw new Error(jobs.toolsMaxGB(MAX_GB));
   if (!("entries" in t)) return;
-  if (!Array.isArray(t.entries) || t.entries.length > MAX_ENTRIES) throw new Error(`taskbox.json: tools.entries is a list of at most ${MAX_ENTRIES} pins`);
+  if (!Array.isArray(t.entries) || t.entries.length > MAX_ENTRIES) throw new Error(jobs.toolsEntriesList(MAX_ENTRIES));
   const seen = new Set<string>();
   t.entries.forEach((e: unknown, i: number) => {
-    const at = `taskbox.json: tools.entries[${i}]`;
-    if (!plainObject(e)) throw new Error(`${at} is one pin`);
-    for (const k of Object.keys(e)) if (!ENTRY_KEYS.includes(k)) throw new Error(`${at} has no key ${k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}`);
-    if (typeof e.name !== "string" || !NAME.test(e.name) || e.name.includes("..")) throw new Error(`${at}.name is a file name: letters, digits, dot, dash, underscore and plus`);
-    if (!(TOOL_OS as readonly unknown[]).includes(e.os)) throw new Error(`${at}.os is macos or linux`);
+    const at = jobs.toolsEntryAt(i);
+    if (!plainObject(e)) throw new Error(jobs.toolsEntryIsPin(at));
+    for (const k of Object.keys(e)) if (!ENTRY_KEYS.includes(k)) throw new Error(jobs.toolsEntryNoKey(at, k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
+    if (typeof e.name !== "string" || !NAME.test(e.name) || e.name.includes("..")) throw new Error(jobs.toolsEntryName(at));
+    if (!(TOOL_OS as readonly unknown[]).includes(e.os)) throw new Error(jobs.toolsEntryOs(at));
     const why = urlProblem(e.url as string);
-    if (why) throw new Error(`${at}.url ${why}`);
-    if (typeof e.sha256 !== "string" || !HEX.test(e.sha256)) throw new Error(`${at}.sha256 is 64 hex characters in lower case`);
+    if (why) throw new Error(jobs.toolsEntryUrl(at, why));
+    if (typeof e.sha256 !== "string" || !HEX.test(e.sha256)) throw new Error(jobs.toolsEntrySha(at));
     const key = `${e.os}/${e.name}`;
-    if (seen.has(key)) throw new Error(`${at}.name is used twice for ${e.os}`);
+    if (seen.has(key)) throw new Error(jobs.toolsEntryNameTwice(at, e.os as string));
     seen.add(key);
     if (!("toolcache" in e)) return;
     const tc = e.toolcache;
-    if (!plainObject(tc)) throw new Error(`${at}.toolcache is where the bake unpacks it`);
-    for (const k of Object.keys(tc)) if (!CACHE_KEYS.includes(k)) throw new Error(`${at}.toolcache has no key ${k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}`);
-    if (typeof tc.tool !== "string" || !TOOL.test(tc.tool) || tc.tool.includes("..")) throw new Error(`${at}.toolcache.tool is a tool's name, such as node`);
-    if (typeof tc.version !== "string" || !VERSION.test(tc.version) || tc.version.includes("..")) throw new Error(`${at}.toolcache.version is a version, such as 24.22.3`);
-    if (typeof tc.arch !== "string" || !ARCH.test(tc.arch)) throw new Error(`${at}.toolcache.arch is an architecture, such as arm64`);
-    if ("strip" in tc && (!Number.isInteger(tc.strip) || (tc.strip as number) < 0 || (tc.strip as number) > 3)) throw new Error(`${at}.toolcache.strip is 0 to 3`);
-    if (!archiveOf(e.name)) throw new Error(`${at}.name ends in ${ARCHIVES.join(", ")}, so the bake can unpack it`);
+    if (!plainObject(tc)) throw new Error(jobs.toolsToolcache(at));
+    for (const k of Object.keys(tc)) if (!CACHE_KEYS.includes(k)) throw new Error(jobs.toolsToolcacheNoKey(at, k.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
+    if (typeof tc.tool !== "string" || !TOOL.test(tc.tool) || tc.tool.includes("..")) throw new Error(jobs.toolsToolcacheTool(at));
+    if (typeof tc.version !== "string" || !VERSION.test(tc.version) || tc.version.includes("..")) throw new Error(jobs.toolsToolcacheVersion(at));
+    if (typeof tc.arch !== "string" || !ARCH.test(tc.arch)) throw new Error(jobs.toolsToolcacheArch(at));
+    if ("strip" in tc && (!Number.isInteger(tc.strip) || (tc.strip as number) < 0 || (tc.strip as number) > 3)) throw new Error(jobs.toolsToolcacheStrip(at));
+    if (!archiveOf(e.name)) throw new Error(jobs.toolsEntryArchive(at, ARCHIVES.join(", ")));
   });
 }
 

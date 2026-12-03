@@ -1,5 +1,6 @@
 // taskbox hello: what the controller reads first when it pairs. Internal. No hostname, serial number, user name or path in the answer.
 import { UPDATE_OR_BUG } from "../bug.ts";
+import { cli } from "../copy/index.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
 
 async function facts(c: BoxCtx) {
@@ -20,20 +21,20 @@ async function facts(c: BoxCtx) {
 export const commands: CommandSpec[] = [
   {
     path: ["hello"],
-    summary: "What the controller reads when it pairs: the release, the install ID, the answers version.",
+    summary: cli.summaryHello,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
     internal: true,
-    did: "Said hello.",
+    did: cli.didHello,
     async run(c) {
       const { READS } = await import("../envelope.ts");
       const f = await facts(c);
       if (!f) {
-        c.say(`The box's install record can't be read. ${UPDATE_OR_BUG}`);
+        c.say(cli.installRecordUnreadable(UPDATE_OR_BUG));
         return 1;
       }
-      c.say(`taskbox ${f.tag ?? "(release not known)"}, install ${f.installId ?? "(none)"}. Answers in versions ${READS.join(" and ")}.`);
+      c.say(cli.helloLine(f.tag ?? cli.releaseNotKnown, f.installId ?? cli.noInstallId, READS.join(" and ")));
       return 0;
     },
     answer: async (c) => {

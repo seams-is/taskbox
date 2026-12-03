@@ -16,6 +16,7 @@ import type { Sys } from "./sys.ts";
 import { rotateTailscale, SEAL_KEY, tailnetPinPath } from "./tsrotate.ts";
 import { tsBox } from "./tsbox.ts";
 import { rmSync } from "node:fs";
+import { github } from "./copy/index.ts";
 
 export interface KeyChildRun {
   sys: Sys;
@@ -34,7 +35,7 @@ export async function runKeyChild(c: KeyChildRun): Promise<number> {
   const ops = { dir: state.ops, owner: c.rootUid ?? 0 };
   const rec = readOp(ops, c.op);
   const fail = (why: string) => (c.send({ end: { state: "failed", why } }), 1);
-  if (rec.kind !== "ok" || rec.value.params.from !== "controller") return fail("the child's op isn't a rotation from the controller");
+  if (rec.kind !== "ok" || rec.value.params.from !== "controller") return fail(github.rotateChildNotFromController);
   const op = rec.value;
   const live = () => opReader(ops, op.id)()?.state === "running";
   const cfg = loadConfig(p.app, p.boxSettings, c.rootUid ?? 0);
@@ -43,7 +44,7 @@ export async function runKeyChild(c: KeyChildRun): Promise<number> {
   let exit: number;
   if (op.type === ROTATE.tailscale) {
     const sealTo = typeof op.params.seal === "string" && SEAL_KEY.test(op.params.seal) ? op.params.seal : undefined;
-    if (!sealTo) return fail("the rotation names no key to seal its link to");
+    if (!sealTo) return fail(github.rotateChildNoSealKey);
     const root = c.rootUid ?? 0;
     const box = tsBox({ sys: c.sys, p, state, rootUid: root, op: op.id, event: (type, text) => event(type, text), log: c.out });
     const link = linkPath(state.dir);
@@ -53,7 +54,7 @@ export async function runKeyChild(c: KeyChildRun): Promise<number> {
       rmSync(link, { force: true });
     }
   } else if (op.type === ROTATE.runner || op.type === ROTATE.source) {
-    if (!c.keeper) return fail(`the GitHub key keeper's account, ${BROKER_ACCOUNT}, isn't on this Mac`);
+    if (!c.keeper) return fail(github.rotateChildNoKeeperAccount(BROKER_ACCOUNT));
     const role = op.type === ROTATE.runner ? "runner" : "source";
     const waiter = keyCodeWaiter({ sys: c.sys, live, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}) }, keyCodePath(state.dir), op.id, op.deadline ?? c.sys.now());
     exit = await rotateApp(
@@ -75,12 +76,12 @@ export async function runKeyChild(c: KeyChildRun): Promise<number> {
         phase,
         event,
         code: () => waiter(),
-        open: (url) => phase("installing", `open ${url}`),
+        open: (url) => phase("installing", github.rotateChildOpenUrl(url)),
       },
       role,
     );
-  } else return fail("the child's op isn't a rotation it runs");
-  if (live()) c.send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: "the rotation stopped; the op's log says why" } });
+  } else return fail(github.rotateChildNotARotation);
+  if (live()) c.send({ end: exit === 0 ? { state: "succeeded" } : { state: "failed", why: github.rotateChildStopped } });
   return exit;
 }
 

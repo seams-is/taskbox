@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import type { Config, Paths } from "./config.ts";
 import { clean } from "./progress.ts";
 import type { JobSource, Snapshot } from "./source.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface Wait {
   why: string;
@@ -170,67 +171,66 @@ export function readJobs(p: Paths, serviceUid: number | undefined, maxBytes = 5_
   }
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function when(ms: number): string {
   const d = new Date(ms);
-  return `${String(d.getUTCDate()).padStart(2, " ")} ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  return jobs.jobWhen(String(d.getUTCDate()).padStart(2, " "), jobs.months[d.getUTCMonth()]!, String(d.getUTCHours()).padStart(2, "0"), String(d.getUTCMinutes()).padStart(2, "0"));
 }
 function length(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  return m < 60 ? jobs.jobMinutes(m) : jobs.jobHoursMinutes(Math.floor(m / 60), m % 60);
 }
-const NK = "not known";
+const NK = jobs.jobNotKnown;
 const pad = (s: string, n: number) => (s.length >= n ? `${s} ` : s.padEnd(n));
 
 const WHY: Record<string, string> = {
-  ceiling: "The job reached its ceiling, so the box stopped it.",
-  "held-back": "The box deleted the VM before a job came: memory, disk, the guard or another slot's start said wait.",
-  update: "An update arrived before any job started, so the box deleted the waiting VM.",
-  "no-guest": "The VM never came up, so the box deleted it.",
-  "softnet-root": "Softnet ran as root, so the box stopped and deleted the VM.",
-  failed: "The box hit an error with this VM; taskbox logs has the line.",
-  "prestart-failed": "A check failed while the VM waited, so the box deleted it.",
-  pressure: "Memory pressure turned very high, so the box ended the VM.",
-  halted: "Another slot stopped the loop, so the box deleted this waiting VM.",
-  "guard-closed": "The guard's rules went missing at the VM's start while Screen Sharing was on, so the box deleted it.",
-  "gave-way": "No job came for this VM in its turn, so the box gave its slot to a job that waited.",
+  ceiling: jobs.whyCeiling,
+  "held-back": jobs.whyHeldBack,
+  update: jobs.whyUpdate,
+  "no-guest": jobs.whyNoGuest,
+  "softnet-root": jobs.whySoftnetRoot,
+  failed: jobs.whyFailed,
+  "prestart-failed": jobs.whyPrestartFailed,
+  pressure: jobs.whyPressure,
+  halted: jobs.whyHalted,
+  "guard-closed": jobs.whyGuardClosed,
+  "gave-way": jobs.whyGaveWay,
 };
-const WAIT_WORDS: Record<string, string> = { hold: "a hold", guard: "the guard", memory: "memory" };
+const WAIT_WORDS: Record<string, string> = { hold: jobs.waitHold, guard: jobs.waitGuard, memory: jobs.waitMemory };
 
 export function jobLines(r: JobRecord, repoWidth = 16): string[] {
   const head = [
     pad(when(r.startedAt), 14),
     pad(clean(r.repo).slice(0, 40), repoWidth),
-    pad(r.vmKind === "linux" ? "Linux" : "macOS", 7),
-    pad(r.workflow ? `${clean(r.workflow).slice(0, 40)} / ${clean(r.job ?? NK).slice(0, 60)}` : clean(r.job ?? NK).slice(0, 60), 24),
+    pad(r.vmKind === "linux" ? jobs.kindLinux : jobs.kindMacos, 7),
+    pad(r.workflow ? jobs.jobWorkflowJob(clean(r.workflow).slice(0, 40), clean(r.job ?? NK).slice(0, 60)) : clean(r.job ?? NK).slice(0, 60), 24),
     pad(r.trigger ? clean(r.trigger).slice(0, 20) : NK, 14),
     pad(clean(r.result), 11),
     pad(length(r.endedAt - (r.jobAt ?? r.startedAt)), 12),
-    pad(r.vmDeleted ? "VM deleted" : "VM NOT deleted", 15),
-    r.guard === "ok" ? "guard OK" : `guard: ${clean(r.guard)}`,
+    pad(r.vmDeleted ? jobs.jobRowVmDeleted : jobs.jobRowVmNotDeleted, 15),
+    r.guard === "ok" ? jobs.jobGuardOk : jobs.jobGuard(clean(r.guard)),
   ].join("");
-  const out = [head.trimEnd(), `${" ".repeat(14)}run ${r.run ? clean(r.run).slice(0, 120) : NK}  commit ${r.commit ? clean(r.commit).slice(0, 12) : NK}`];
+  const out = [head.trimEnd(), `${" ".repeat(14)}${jobs.jobRunCommit(r.run ? clean(r.run).slice(0, 120) : NK, r.commit ? clean(r.commit).slice(0, 12) : NK)}`];
   const why = r.why && Object.hasOwn(WHY, r.why) ? WHY[r.why] : undefined;
   if (why) out.push(`${" ".repeat(14)}${why}`);
-  const size = r.cpus && r.memoryMB ? `${r.cpus} CPUs, ${Math.round(r.memoryMB / 1024)} GB` : undefined;
-  const beside = r.beside?.length ? `, beside ${r.beside.map((b) => clean(b).slice(0, 32)).join(" and ")}` : r.beside ? ", the box to itself" : "";
-  const pressure = r.pressure ? ` Memory pressure: ${r.pressure}.` : "";
-  const waited = r.waits?.length ? ` Waited ${r.waits.map((w) => `${w.minutes} min for ${WAIT_WORDS[w.why] ?? "a reason not known"}`).join(", then ")}.` : "";
-  const slot = r.slot ? ` Slot ${r.slot}.` : "";
-  if (size || pressure || waited || slot) out.push(`${" ".repeat(14)}${size ? `${size}${beside}.` : ""}${slot}${pressure}${waited}`.replace(/^(\s+) /, "$1"));
+  const size = r.cpus && r.memoryMB ? jobs.jobSize(r.cpus, Math.round(r.memoryMB / 1024)) : undefined;
+  const beside = r.beside?.length ? jobs.jobBeside(r.beside.map((b) => clean(b).slice(0, 32)).join(" and ")) : r.beside ? jobs.jobBoxToItself : "";
+  const pressure = r.pressure ? jobs.jobPressure(r.pressure) : "";
+  const waited = r.waits?.length ? jobs.jobWaited(r.waits.map((w) => jobs.jobWaitedFor(w.minutes, WAIT_WORDS[w.why] ?? jobs.jobWaitUnknown)).join(", then ")) : "";
+  const slot = r.slot ? jobs.jobSlot(r.slot) : "";
+  if (size || pressure || waited || slot) out.push(`${" ".repeat(14)}${size ? jobs.jobSizeLine(size, beside) : ""}${slot}${pressure}${waited}`.replace(/^(\s+) /, "$1"));
   if (r.usage) for (const l of usageLines(r.usage)) out.push(`${" ".repeat(14)}${l}`);
   const p = r.phases;
   if (p && p.runnerStarted !== undefined) {
     const s = (ms?: number) => {
       if (ms === undefined) return NK;
       const sec = Math.round(ms / 1000);
-      return sec < 90 ? `${sec} s` : `${Math.floor(sec / 60)} min ${sec % 60} s`;
+      return sec < 90 ? jobs.jobSeconds(sec) : jobs.jobMinSec(Math.floor(sec / 60), sec % 60);
     };
     const d = (a?: number, b?: number) => (a !== undefined && b !== undefined ? a - b : undefined);
-    const waited = p.jobStarted === undefined ? "no job" : p.queued !== undefined ? `waited ${s(d(p.jobStarted, p.queued))} from queued` : `took a job ${s(d(p.jobStarted, p.runnerStarted))} after it was ready`;
-    out.push(`${" ".repeat(14)}Boot ${s(p.runnerStarted)}, ${waited}${p.jobDone !== undefined ? `, ran ${s(d(p.jobDone, p.jobStarted))}` : ""}${p.deleted !== undefined && p.jobDone !== undefined ? `, cleanup ${s(d(p.deleted, p.jobDone))}` : ""}.`);
+    const waited = p.jobStarted === undefined ? jobs.jobNoJob : p.queued !== undefined ? jobs.jobWaitedFromQueued(s(d(p.jobStarted, p.queued))) : jobs.jobTookAfterReady(s(d(p.jobStarted, p.runnerStarted)));
+    out.push(`${" ".repeat(14)}${jobs.jobBoot(s(p.runnerStarted), waited, p.jobDone !== undefined ? jobs.jobRan(s(d(p.jobDone, p.jobStarted))) : "", p.deleted !== undefined && p.jobDone !== undefined ? jobs.jobCleanup(s(d(p.deleted, p.jobDone))) : "")}`);
   }
-  if (!r.vmDeleted) out.push(`${" ".repeat(14)}The VM wasn't deleted. taskbox prune removes it once no job runs.`);
+  if (!r.vmDeleted) out.push(`${" ".repeat(14)}${jobs.jobVmWasntDeleted}`);
   return out;
 }
 
@@ -258,7 +258,7 @@ export function stateOf(r: Pick<JobRecord, "result" | "why" | "jobAt" | "state" 
   if (r.result === "cancelled") return { state: "cancelled" };
   if (r.result === "finished") return { state: "failed", reason: "lost" };
   if (r.result === "box failure") return { state: "failed", reason: r.jobAt === undefined && r.why === "failed" ? "runner" : "vm" };
-  return { state: "stopped", stoppedBy: r.why && /^[a-z][a-z-]{0,20}$/.test(r.why) ? `taskbox (${r.why})` : "taskbox" };
+  return { state: "stopped", stoppedBy: r.why && /^[a-z][a-z-]{0,20}$/.test(r.why) ? jobs.stoppedByTaskboxWhy(r.why) : jobs.stoppedByTaskbox };
 }
 
 // logs/ is job content: the service's and root's alone. The rest is readable by every user.
@@ -276,7 +276,7 @@ export const QUEUED_FRESH_MS = 5 * 60_000;
 function folder(dir: string, mode: 0o755 | 0o700): void {
   try {
     const st = lstatSync(dir);
-    if (!st.isDirectory() || (st.mode & (mode === 0o700 ? 0o077 : 0o022)) !== 0) throw new Error(`${dir} isn't a folder of the right mode`);
+    if (!st.isDirectory() || (st.mode & (mode === 0o700 ? 0o077 : 0o022)) !== 0) throw new Error(jobs.jobsFolderMode(dir));
     return;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -568,41 +568,41 @@ export function githubLink(j: Pick<JobView, "repo" | "githubJob" | "githubRun">)
 
 const secs = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
-  return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+  return s < 90 ? jobs.jobSeconds(s) : s < 5400 ? jobs.jobMinutes(Math.round(s / 60)) : jobs.jobHoursMinutes(Math.floor(s / 3600), Math.round((s % 3600) / 60));
 };
-const KIND_NAME = { macos: "macOS", linux: "Linux" } as const;
-export const stateWords = (j: Pick<JobView, "state" | "reason">) => `${j.state}${j.reason ? ` (${j.reason})` : ""}`;
+const KIND_NAME = { macos: jobs.kindMacos, linux: jobs.kindLinux } as const;
+export const stateWords = (j: Pick<JobView, "state" | "reason">) => jobs.jobStateWords(j.state, j.reason ? jobs.jobStateReason(j.reason) : "");
 
 function phasesShort(j: JobView, now: number): string {
-  if (j.state === "queued") return `queued ${secs(now - j.at)}`;
-  if (j.state === "running") return `running ${secs(now - j.at)}`;
+  if (j.state === "queued") return jobs.jobPhaseQueued(secs(now - j.at));
+  if (j.state === "running") return jobs.jobPhaseRunning(secs(now - j.at));
   const p = j.phases;
-  if (p?.runnerStarted !== undefined) return `boot ${secs(p.runnerStarted)}${p.jobStarted === undefined ? ", no job" : p.jobDone !== undefined ? `, ran ${secs(p.jobDone - p.jobStarted)}` : ""}`;
-  return j.endedAt !== undefined ? `took ${secs(j.endedAt - (j.jobAt ?? j.at))}` : "-";
+  if (p?.runnerStarted !== undefined) return jobs.jobPhaseBoot(secs(p.runnerStarted), p.jobStarted === undefined ? jobs.jobPhaseNoJob : p.jobDone !== undefined ? jobs.jobRan(secs(p.jobDone - p.jobStarted)) : "");
+  return j.endedAt !== undefined ? jobs.jobPhaseTook(secs(j.endedAt - (j.jobAt ?? j.at))) : "-";
 }
 
 export function jobListLine(j: JobView, now: number): string {
-  const size = j.size ?? (j.record?.cpus && j.record.memoryMB ? `${j.record.cpus} CPUs ${Math.round(j.record.memoryMB / 1024)} GB` : "");
-  const used = j.usage ? `mem ${(j.usage.memPeakMB / 1024).toFixed(1)} GB cpu ${j.usage.cpuPeak.toFixed(1)}` : "-";
-  return [pad(j.id ?? "-", 12), pad(j.githubJob ? String(j.githubJob) : "-", 13), pad(`${KIND_NAME[j.kind]}${size ? ` ${size}` : ""}`, 20), pad(stateWords(j), 20), pad(phasesShort(j, now), 24), used].join("").trimEnd();
+  const size = j.size ?? (j.record?.cpus && j.record.memoryMB ? jobs.jobListSize(j.record.cpus, Math.round(j.record.memoryMB / 1024)) : "");
+  const used = j.usage ? jobs.jobListUsed((j.usage.memPeakMB / 1024).toFixed(1), j.usage.cpuPeak.toFixed(1)) : "-";
+  return [pad(j.id ?? "-", 12), pad(j.githubJob ? String(j.githubJob) : "-", 13), pad(jobs.jobListKind(KIND_NAME[j.kind], size ? jobs.jobListKindSize(size) : ""), 20), pad(stateWords(j), 20), pad(phasesShort(j, now), 24), used].join("").trimEnd();
 }
 export function jobListScreen(shown: readonly JobView[], total: number, now: number): string[] {
-  if (!total) return ["taskbox job list: no jobs yet."];
-  if (!shown.length) return [`taskbox job list: none of ${total} match.`];
-  const more = shown.length < total ? " Type taskbox job list --all for every one." : "";
-  return [`taskbox job list: ${shown.length} of ${total}, newest first.${more}`, "", `${pad("ID", 12)}${pad("GITHUB JOB", 13)}${pad("KIND", 20)}${pad("STATE", 20)}${pad("PHASES", 24)}USED`, ...shown.map((j) => jobListLine(j, now))];
+  if (!total) return [jobs.jobListNone];
+  if (!shown.length) return [jobs.jobListNoMatch(total)];
+  const more = shown.length < total ? jobs.jobListMore : "";
+  return [jobs.jobListHead(shown.length, total, more), "", `${pad(jobs.jobListColId, 12)}${pad(jobs.jobListColGithubJob, 13)}${pad(jobs.jobListColKind, 20)}${pad(jobs.jobListColState, 20)}${pad(jobs.jobListColPhases, 24)}${jobs.jobListColUsed}`, ...shown.map((j) => jobListLine(j, now))];
 }
 
 export function jobShowLines(j: JobView, now: number): string[] {
   const link = githubLink(j);
   const what = [j.workflow, j.job].filter((x): x is string => !!x).map((x) => clean(x).slice(0, 60)).join(" / ");
   return [
-    `Job ${j.id ?? "with no box id (written before v3)"}: ${stateWords(j)}${j.stoppedBy ? `, stopped by ${clean(j.stoppedBy)}` : ""}.`,
-    j.githubJob ? `GitHub: job ${j.githubJob}${j.githubRun ? ` in run ${j.githubRun}` : ""}${link ? `, ${link}` : ""}.` : "GitHub: its job and run aren't known.",
-    `What: ${what || "not known"}, in ${clean(j.repo).slice(0, 60)}${j.event ? `, from a ${j.event} event` : ""}.`,
-    `Kind: ${KIND_NAME[j.kind]}${j.size ? `, size ${j.size}` : ""}${j.labels?.length ? `, labels ${j.labels.join(", ")}` : ""}${j.className ? `, class ${j.className}` : ""}.`,
-    ...(j.vm ? [`VM: ${j.vm}${j.slot ? `, slot ${j.slot}` : ""}${j.record ? (j.record.vmDeleted ? ", deleted" : ", NOT deleted") : ""}.`] : []),
-    `Times: ${phasesShort(j, now)}.`,
+    jobs.jobShowHead(j.id ?? jobs.jobShowNoId, stateWords(j), j.stoppedBy ? jobs.jobStoppedBy(clean(j.stoppedBy)) : ""),
+    j.githubJob ? jobs.jobShowGithub(j.githubJob, j.githubRun ? jobs.jobShowRun(j.githubRun) : "", link ? jobs.jobShowLink(link) : "") : jobs.jobShowGithubUnknown,
+    jobs.jobShowWhat(what || jobs.jobNotKnown, clean(j.repo).slice(0, 60), j.event ? jobs.jobShowEvent(j.event) : ""),
+    jobs.jobShowKind(KIND_NAME[j.kind], j.size ? jobs.jobShowSize(j.size) : "", j.labels?.length ? jobs.jobShowLabels(j.labels.join(", ")) : "", j.className ? jobs.jobShowClass(j.className) : ""),
+    ...(j.vm ? [jobs.jobShowVm(j.vm, j.slot ? jobs.jobShowSlot(j.slot) : "", j.record ? (j.record.vmDeleted ? jobs.jobShowDeleted : jobs.jobShowNotDeleted) : "")] : []),
+    jobs.jobShowTimes(phasesShort(j, now)),
     ...(j.record ? jobLines(j.record).slice(1) : []),
   ];
 }
@@ -618,7 +618,7 @@ export async function stopJob(d: StopDeps, j: Pick<LiveJob, "id" | "vm">, by: st
   const r = await d.engine.stop(j.vm, 10).catch((e: Error) => ({ code: -1, stderr: e.message }));
   if (r.code === 0) return { stopped: true };
   removeStop(d.paths, j.id);
-  return { stopped: false, why: clean(r.stderr).slice(0, 160) || `tart stop answered ${r.code}` };
+  return { stopped: false, why: clean(r.stderr).slice(0, 160) || jobs.tartStopAnswered(r.code) };
 }
 
 export function recordQueued(src: JobSource, p: Pick<Paths, "jobsFile">): JobSource {

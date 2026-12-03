@@ -18,6 +18,7 @@ import { isSignedWord } from "../core/word.ts";
 import { asNobody, type VerifyDeps, verifyFolder } from "../workspace/approval.ts";
 import { agentUid } from "../workspace/pass.ts";
 import { CODE_KIND, connectCodeScreen } from "../connectflow.ts";
+import { guard } from "../copy/index.ts";
 
 export const REFRESH = 30;
 export const WINDOW = 30;
@@ -55,8 +56,9 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
   return async () => {
     if (c.cfg.accounts.agent === undefined) return;
     const pass = passes++;
-    if (pass % REFRESH === 0) agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root });
-    if (agent === undefined) throw new Error("the agent account isn't the one accounts.json records, so the agent spool is closed");
+    // Read again every pass while it isn't recorded, so the spool opens on the pass after the keeping pass takes the agent.
+    if (pass % REFRESH === 0 || agent === undefined) agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root });
+    if (agent === undefined) throw new Error(guard.agentAccountNotRecorded);
     placeSpool(s.agentSpool, agent, root, d.chown ?? lchownSync);
     boot ??= await bootId(c.sys);
     if (pass - window.from >= WINDOW) window = { from: pass, taken: 0 };
@@ -77,7 +79,7 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
     const pending = (name: string, keys: readonly string[], installId: string | undefined, nonces: ReturnType<typeof readNonces>): string | undefined => {
       const f = readSpoolFile(join(s.agentSpool, name), agent!);
       if (!f) return undefined;
-      const rr = readRequest(name, f, { owner: agent!, now, kinds: { [SIGNED]: (b) => (isSignedWord(b.word) ? undefined : "no word") } });
+      const rr = readRequest(name, f, { owner: agent!, now, kinds: { [SIGNED]: (b) => (isSignedWord(b.word) ? undefined : guard.requestNoWord) } });
       if (!rr.ok) return undefined;
       const word = String(rr.request.body.word);
       const parts = splitSigned(word);
@@ -139,7 +141,7 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
     const refusedCodes = { screened: 0, refused: 0 };
     let screen: ((name: string) => boolean) | undefined;
     const screenOf = () => (screen ??= connectCodeScreen({ ops: { dir: s.ops, owner: root }, spool: s.agentSpool, agent: agent!, now }));
-    await drainSpool({ dir: s.agentSpool, owner: agent, rootUid: root, isRequest: (n) => REQUEST_NAME.test(n), order, age, whose: "the agent account", caps: KIND_CAPS, screen: (_kind, name) => screenOf()(name), outcomes: { dir: outcomes, max: d.outcomesKeep ?? OUTCOMES_KEEP }, ...(d.perPass ? { perPass: d.perPass } : {}) }, mem, c.sys, report, async (name, f) => {
+    await drainSpool({ dir: s.agentSpool, owner: agent, rootUid: root, isRequest: (n) => REQUEST_NAME.test(n), order, age, whose: guard.spoolWhoseAgent, caps: KIND_CAPS, screen: (_kind, name) => screenOf()(name), outcomes: { dir: outcomes, max: d.outcomesKeep ?? OUTCOMES_KEEP }, ...(d.perPass ? { perPass: d.perPass } : {}) }, mem, c.sys, report, async (name, f) => {
       const k = REQUEST_NAME.exec(name)?.[2] ?? "";
       if (k !== SIGNED && !Object.hasOwn(KIND_CAPS, k)) window.taken++;
       const o = await takeRequest(dd, name, f);
@@ -147,18 +149,18 @@ export function requestsJob(d: RequestsDeps): () => Promise<void> {
       if (REQUEST_NAME.exec(name)?.[2] === CODE_KIND && !o.ok) refusedCodes.refused++;
       if (o.code === "timeout") late.push(o.said);
     });
-    for (const l of report.did) c.log.write(`agent spool: ${l}`);
+    for (const l of report.did) c.log.write(guard.agentSpoolLine(l));
     refusedCodes.screened = report.drops?.[CODE_KIND]?.screened ?? 0;
     if (report.drops || refusedCodes.refused) {
       try {
-        events.write({ type: "guard.spool-drops", actor: "agent account", subject: "box", text: `The agent spool this pass: ${[report.drops && `removed unread, ${dropsLine(report.drops)}`, refusedCodes.refused && `${refusedCodes.refused} connect codes refused by the box`].filter(Boolean).join("; ")}.`.slice(0, 240), data: { ...(report.drops ? { drops: report.drops } : {}), refusedCodes: refusedCodes.refused } });
+        events.write({ type: "guard.spool-drops", actor: guard.agentSpoolAccount, subject: "box", text: guard.agentSpoolThisPass([report.drops && guard.spoolRemovedUnread(dropsLine(report.drops)), refusedCodes.refused && guard.connectCodesRefused(refusedCodes.refused)].filter(Boolean).join("; ")).slice(0, 240), data: { ...(report.drops ? { drops: report.drops } : {}), refusedCodes: refusedCodes.refused } });
       } catch {}
     }
     const problems = new Set(report.problems);
-    for (const p of problems) if (!said.has(p)) c.log.write(`agent spool: ${p}`);
+    for (const p of problems) if (!said.has(p)) c.log.write(guard.agentSpoolLine(p));
     said.clear();
     for (const p of problems) said.add(p);
-    if (report.closed) throw new Error(`the agent spool: ${report.closed}, so the spool is closed`);
+    if (report.closed) throw new Error(guard.agentSpoolClosed(report.closed));
     if (late.length) throw new Error(late[0]!.slice(0, 200));
   };
 }

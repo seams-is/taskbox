@@ -19,6 +19,7 @@ import { SCREEN_SHARING_ANCHOR } from "./workspace/fence.ts";
 import { fencePass, newWsMemory, type WsDeps, workspacePass } from "./workspace/pass.ts";
 import { keepSocket, lockPath, newSocketMemory, readLock } from "./tssocket.ts";
 import { settleTsRotation } from "./tsbox.ts";
+import { guard as guardText } from "./copy/index.ts";
 
 export const PFCTL = "/sbin/pfctl";
 // A child of the com.apple anchor, which macOS's own /etc/pf.conf evaluates, so no system file changes.
@@ -37,7 +38,7 @@ export function tunOf(cfg: Config): string {
 }
 
 export function anchorRules(tun: string): string {
-  if (!/^utun\d{1,3}$/.test(tun)) throw new Error(`not a utun name: ${tun}`);
+  if (!/^utun\d{1,3}$/.test(tun)) throw new Error(guardText.pfNotUtun(tun));
   return [
     // The box's own connections to itself, such as taskbox check's probe.
     `pass in quick on lo0 proto { tcp udp } from any to any port ${SCREEN_SHARING_PORT}`,
@@ -156,8 +157,8 @@ export async function guardOnce(sys: Sys, cfg: Config, last?: GuardRecord): Prom
   const keep: { missingAt?: number; missingMono?: number; missingUnread?: true; inPlaceBoot?: string } = { ...(last?.missingAt !== undefined ? { missingAt: last.missingAt } : {}), ...(thisBoot && last?.missingMono !== undefined ? { missingMono: last.missingMono } : {}), ...(thisBoot && last?.missingUnread === true ? { missingUnread: true as const } : {}), ...(hadRules && boot !== undefined ? { inPlaceBoot: boot } : {}) };
   const done = (ok: boolean, detail: string): GuardRecord => ({ ok, detail, at, tun, ...keep });
   const main = await sys.run(PFCTL, ["-s", "rules"], { timeoutMs: 10_000 });
-  if (main.code !== 0) return done(false, "pf's rules could not be read");
-  if (!/^anchor "com\.apple\/\*"/m.test(main.stdout)) return done(false, "pf's main rules don't include macOS's com.apple anchors");
+  if (main.code !== 0) return done(false, guardText.pfRulesUnread);
+  if (!/^anchor "com\.apple\/\*"/m.test(main.stdout)) return done(false, guardText.pfNoAnchors);
   const before = await sys.run(PFCTL, ["-a", ANCHOR, "-s", "rules"], { timeoutMs: 10_000 });
   // A connection to 5900 opened in the gap would keep its pf state. The time is recorded before
   // anything below can fail.
@@ -189,24 +190,24 @@ export async function guardOnce(sys: Sys, cfg: Config, last?: GuardRecord): Prom
     }
   }
   const load = await sys.run(PFCTL, ["-a", ANCHOR, "-f", "-"], { stdin: anchorRules(tun), timeoutMs: 10_000 });
-  if (load.code !== 0) return done(false, `the pf rules didn't load: ${load.stderr.trim().slice(0, 160)}`);
+  if (load.code !== 0) return done(false, guardText.pfNotLoaded(load.stderr.trim().slice(0, 160)));
   const shown = await sys.run(PFCTL, ["-a", ANCHOR, "-s", "rules"], { timeoutMs: 10_000 });
-  if (shown.code !== 0 || !loadedMatches(shown.stdout, tun)) return done(false, "the pf rules read back differently from the ones loaded");
+  if (shown.code !== 0 || !loadedMatches(shown.stdout, tun)) return done(false, guardText.pfReadBackDiffers);
   if (wasMissing) await flushScreenSharing(sys, tun);
   const info = await sys.run(PFCTL, ["-s", "info"], { timeoutMs: 10_000 });
   if (!/^Status:\s*Enabled/m.test(info.stdout)) {
     // -E takes a reference that stays after this process ends, so pf stays on.
     await sys.run(PFCTL, ["-E"], { timeoutMs: 10_000 });
     const again = await sys.run(PFCTL, ["-s", "info"], { timeoutMs: 10_000 });
-    if (!/^Status:\s*Enabled/m.test(again.stdout)) return done(false, "pf could not be turned on");
+    if (!/^Status:\s*Enabled/m.test(again.stdout)) return done(false, guardText.pfNotOn);
   }
   const ifc = await sys.run("/sbin/ifconfig", [tun], { timeoutMs: 10_000 });
   const up = ifc.code === 0 && tunUp(ifc.stdout);
-  let detail = `pf drops port ${SCREEN_SHARING_PORT} everywhere but Tailscale's ${tun}`;
+  let detail = guardText.pfDropsExceptTailscale(SCREEN_SHARING_PORT, tun);
   if (!up) {
     const all = await sys.run("/sbin/ifconfig", [], { timeoutMs: 10_000 });
     const elsewhere = all.code === 0 && tunAddress(all.stdout) !== null;
-    detail = `pf drops port ${SCREEN_SHARING_PORT} everywhere. ${elsewhere ? `Tailscale is on another interface than ${tun}` : `Tailscale isn't up on ${tun}`}, so Screen Sharing reaches nowhere`;
+    detail = guardText.pfDropsEverywhere(SCREEN_SHARING_PORT, elsewhere ? guardText.pfElsewhere(tun) : guardText.pfNotUp(tun));
   }
   return { ...done(true, detail), tunUp: up, ...(missingAt !== undefined ? { missingAt } : {}), ...(missingMono !== undefined ? { missingMono } : {}), ...(missingUnread ? { missingUnread } : {}), ...(boot !== undefined ? { inPlaceBoot: boot } : {}) };
 }
@@ -227,7 +228,7 @@ export async function guardWatch(sys: Sys, cfg: Config, p: Paths, keepGoing: () 
     try {
       opsFolder({ dir: rootStateOf(p).ops, owner: 0 });
     } catch (e) {
-      say(`root's ops folder can't be made: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+      say(guardText.opsFolderNotMade(String((e as Error)?.message ?? e).slice(0, 160)));
     }
   }
   const tellPasses = passTeller(writer ? eventLog("guard", { dir: rootStateOf(p).events, owner: 0 }, sys) : undefined);
@@ -278,7 +279,7 @@ export function tailscaledWatch(sys: Sys, p: Paths, log: Pick<Log, "write">): ()
     const loaded = (await sys.run("/bin/launchctl", ["print", `system/${label}`], { timeoutMs: LAUNCHCTL_MS })).code === 0;
     const now = sys.now();
     if (loaded) {
-      if (tried) log.write("tailscaled is loaded again.");
+      if (tried) log.write(guardText.tailscaledLoadedAgain);
       downSince = undefined;
       nextTry = 0;
       wait = TAILSCALED_RETRY_MS;
@@ -289,7 +290,7 @@ export function tailscaledWatch(sys: Sys, p: Paths, log: Pick<Log, "write">): ()
     if (now - downSince < TAILSCALED_DOWN_MS || now < nextTry) return;
     tried = true;
     const r = await sys.run("/bin/launchctl", ["bootstrap", "system", plist], { timeoutMs: LAUNCHCTL_MS });
-    log.write(`tailscaled's LaunchDaemon was on disk but not loaded for ${Math.round((now - downSince) / 1000)} s, so the guard loaded it: ${r.code === 0 ? "it loaded" : `launchctl exit ${r.code}, trying again in ${Math.round(wait / 1000)} s`}.`);
+    log.write(guardText.tailscaledNotLoaded(Math.round((now - downSince) / 1000), r.code === 0 ? guardText.tailscaledLoaded : guardText.tailscaledLoadFailed(r.code, Math.round(wait / 1000))));
     nextTry = now + wait;
     wait = Math.min(wait * 2, 5 * 60_000);
   };
@@ -303,15 +304,15 @@ export function workspaceRunner(d: WsDeps, log: Pick<Log, "write">): () => Promi
   let said = "";
   return async () => {
     // While a key rotation holds the lock, the service's entries stay off.
-    const settled = await settleTsRotation({ sys: d.sys, p: d.p, state: rootStateOf(d.p), rootUid: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}), events: d.events!, log: (l) => log.write(`tailscale: ${l}`) }).catch((e: Error) => `the Tailscale rotation couldn't be settled: ${String(e?.message ?? e).slice(0, 120)}`);
+    const settled = await settleTsRotation({ sys: d.sys, p: d.p, state: rootStateOf(d.p), rootUid: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}), events: d.events!, log: (l) => log.write(guardText.tailscaleLine(l)) }).catch((e: Error) => guardText.tailscaleRotationFailed(String(e?.message ?? e).slice(0, 120)));
     if (settled) log.write(`tailscale: ${settled}`);
     const locked = readLock(lockPath(rootStateOf(d.p).dir), d.rootUid ?? 0, d.sys.now()) !== undefined;
     const why = await keepSocket(d.sys, d.p, sock, d.rootUid ?? 0, locked).catch((e: Error) => String(e.message ?? e).slice(0, 120));
     const r = await workspacePass(d, mem);
-    if (why) r.problems.unshift(`tailscaled's socket: ${why}`);
-    for (const l of r.did) log.write(`workspaces: ${l}`);
+    if (why) r.problems.unshift(guardText.tailscaledSocket(why));
+    for (const l of r.did) log.write(guardText.workspacesLine(l));
     const now = r.problems.join("; ");
-    if (now !== said) log.write(now ? `workspaces: ${now}` : "workspaces: nothing is wrong now");
+    if (now !== said) log.write(now ? `workspaces: ${now}` : guardText.workspacesNothingWrong);
     said = now;
   };
 }
@@ -322,7 +323,7 @@ export function workspaceRunner(d: WsDeps, log: Pick<Log, "write">): () => Promi
 export function labelProblem(xpcServiceName: string | undefined): string | undefined {
   if (xpcServiceName === GUARD_LABEL) return undefined;
   const was = xpcServiceName ? xpcServiceName.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 60) : "";
-  return `the guard writes workspaces only as ${GUARD_LABEL}, and this one ${was ? `runs as ${was}` : "wasn't started by launchd"}, so it keeps Screen Sharing's rules only: two guards would be two writers`;
+  return guardText.guardTwoWriters(GUARD_LABEL, was ? guardText.guardRunsAs(was) : guardText.guardNotLaunchd);
 }
 
 export function fenceRunner(d: WsDeps): () => Promise<void> {
@@ -344,7 +345,8 @@ export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Prom
   let settled = false;
   const run = async (cmd: string, args: string[]) => {
     const r = await sys.run(cmd, args, { timeoutMs: 10_000 });
-    if (r.code !== 0) throw new Error(`${cmd} failed: ${r.stderr.trim().slice(0, 120)}`);
+    if (r.code !== 0) throw new Error(guardText.commandFailed(cmd, r.stderr.trim().slice(0, 120)));
+    return r.stdout;
   };
   return async () => {
     if (settled) return;
@@ -352,10 +354,11 @@ export function settler(sys: Sys, p: Paths, log: Pick<Log, "write">): () => Prom
     if (!dir || own === undefined || commit() !== own) return void (settled = true);
     if (await vmStarting(sys, p)) return;
     try {
-      if (await kitFor(DEFAULT_ENGINE).settle(dir, p.service, run)) log.write(`moved Softnet to its own folder, which only root and ${p.service} can enter`);
+      const did = await kitFor(DEFAULT_ENGINE).settle(dir, p.service, run);
+      if (did) log.write(did === "moved" ? guardText.softnetMoved(p.service) : guardText.softnetClosed(p.service));
       settled = true;
     } catch (e) {
-      log.write(`Softnet wasn't moved to its own folder yet: ${(e as Error).message}`);
+      log.write(guardText.softnetNotMoved((e as Error).message));
     }
   };
 }

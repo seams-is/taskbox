@@ -1,9 +1,10 @@
 import type { CommandSpec } from "../command.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["start"],
-    summary: "Starts the loop, and takes new jobs. Cancels a stop in progress.",
+    summary: cli.summaryStart,
     who: ["owner", "service"],
     flags: ["json", "signed"],
     shell: true,

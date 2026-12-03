@@ -13,25 +13,26 @@ import { askGuard, followOp, onInterrupt, WATCH_MS } from "../opcmd.ts";
 import { bare, describeStatement, parseStatement, verifySigned } from "../release.ts";
 import { updateOf } from "../settings/update.ts";
 import { keptBesides, readSigners, runningOf, updateFiles } from "./box.ts";
-import { listedReleases, type Listed, pick } from "./pick.ts";
+import { listedReleases, type Listed, offChannel, pick } from "./pick.ts";
 import { frozenLine, isBad, keptInstalls, readMarks, statementOf } from "./records.ts";
 import { rollbackTarget } from "./run.ts";
 import { stillProving, type UpdateKind, updateArgsProblem } from "./start.ts";
 import { moveUnderWay } from "../migrate/status.ts";
 import { hhmm } from "../clock.ts";
 import { dirname } from "node:path";
+import { update } from "../copy/index.ts";
 
 const clean = (t: string, n = 120) => t.replace(/[^\x20-\x7e]/g, " ").slice(0, n);
 
 async function listed(c: BoxCtx): Promise<Listed[] | string> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
-  if (!cfg.publicRepo) return "taskbox.json names no publicRepo, so no release can be read";
+  if (!cfg.publicRepo) return update.noPublicRepoList;
   try {
     const res = await c.ops.sys.fetch(`https://api.github.com/repos/${cfg.publicRepo}/releases?per_page=100`, { redirect: "error", signal: c.ops.sys.timeout(30_000), headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox" } });
-    if (!res.ok) return `GitHub answered ${res.status} for the public repo's releases`;
+    if (!res.ok) return update.cmdGithubAnswered(res.status);
     return listedReleases(await res.json());
   } catch {
-    return "GitHub couldn't be reached for the public repo's releases";
+    return update.cmdGithubUnreachable;
   }
 }
 
@@ -39,7 +40,6 @@ const rootOf = (c: BoxCtx) => c.deps.rootUid ?? 0;
 
 async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
-  const u = updateOf(cfg);
   let installed: string;
   try {
     installed = runningOf(c.own, rootOf(c)).version;
@@ -47,9 +47,10 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
     c.say(`${clean((e as Error).message)}.`);
     return { exit: EXIT.failed, error: err("failed", (e as Error).message) };
   }
+  const u = updateOf(cfg, installed);
   if (stillProving(c.own)) {
-    c.say(`This box runs ${installed}. ${moveUnderWay(c.deps.root) ? "An upgrade to v3 is under way" : "The last update is still being proved"}. Type taskbox update --check again once it has proved.`);
-    return { exit: EXIT.ok, result: { installed, channel: u.channel, available: null, proving: true }, did: "Nothing installed.", next: "taskbox status follows it." };
+    c.say(update.checkRunsProving(installed, moveUnderWay(c.deps.root) ? update.checkUpgradeUnderWay : update.checkLastUpdateProving));
+    return { exit: EXIT.ok, result: { installed, channel: u.channel, available: null, proving: true }, did: update.didNothingInstalled, next: update.nextStatusFollows };
   }
   const l = await listed(c);
   if (typeof l === "string") {
@@ -58,11 +59,12 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
   }
   const marks = readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c));
   const p = pick({ listed: l, installed, channel: u.channel, marks, ...(typeof args.to === "string" ? { to: args.to } : {}), ...(args.repair ? { repair: true } : {}) });
-  c.say(`This box runs ${installed}, on the ${u.channel} channel. ${u.auto ? `It updates itself in its window, ${u.window} its own time.` : "update.auto is off, so it updates only when asked."}`);
+  c.say(update.checkRuns(installed, u.channel, u.auto ? update.checkSelfUpdates(u.window) : update.checkAutoOff));
   const frozen = frozenLine(marks, c.ops.sys.now());
-  if (frozen) c.say(`WARN ${frozen}.`);
+  if (frozen) c.say(update.checkWarn(frozen));
   const next = p.kind === "take" ? p.version : null;
-  c.say(p.kind === "take" ? `It would take ${p.version} next.` : `${p.why[0]!.toUpperCase()}${p.why.slice(1)}.`);
+  c.say(p.kind === "take" ? update.checkWouldTake(p.version) : `${p.why[0]!.toUpperCase()}${p.why.slice(1)}.`);
+  if (p.kind === "take" && offChannel(p.version, u.channel)) c.say(update.offChannel(p.version));
   let settingsRead: boolean | undefined;
   if (c.uid === 0 || c.uid === rootOf(c)) {
     const { settingsFiles } = await import("../settings/inforce.ts");
@@ -71,7 +73,7 @@ async function check(c: BoxCtx, args: Record<string, unknown>): Promise<Outcome>
     for (const l of r.lines) c.say(l);
     settingsRead = r.read;
   }
-  return { exit: p.kind === "refuse" ? EXIT.failed : EXIT.ok, result: { installed, channel: u.channel, available: next, ...(settingsRead !== undefined ? { settingsRead } : {}) }, did: "Nothing installed.", next: next ? "taskbox update" : "Nothing to do." };
+  return { exit: p.kind === "refuse" ? EXIT.failed : EXIT.ok, result: { installed, channel: u.channel, available: next, ...(settingsRead !== undefined ? { settingsRead } : {}) }, did: update.didNothingInstalled, next: next ? update.nextUpdate : update.nextNothing };
 }
 
 export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
@@ -92,7 +94,7 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
   const name = c.env.SUDO_USER;
   const { isAdmin } = await import("../elevate.ts");
   if (!admin || !name || name === "root" || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(name) || !(await isAdmin(c.ops.sys, name).catch(() => false))) {
-    const line = `Log in as your admin user at the box, then type taskbox ${kind}; or run it from the controller, which signs it.`;
+    const line = update.needsAdmin(kind);
     c.say(line);
     return { exit: EXIT.failed, error: err("denied", line, "at-the-box") };
   }
@@ -115,27 +117,29 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
   if (kind === "update") {
     const l = await listed(c);
     if (typeof l === "string") {
-      c.say(`${l}. Nothing was installed.`);
+      c.say(update.cmdUnreachableNothing(l));
       return { exit: EXIT.failed, error: err("unreachable", l) };
     }
     const cfg = loadConfig(c.p.app, c.p.boxSettings);
-    const p = pick({ listed: l, installed, channel: updateOf(cfg).channel, marks: readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c)), ...(typeof args.to === "string" ? { to: args.to } : {}), ...(args.repair ? { repair: true } : {}) });
+    const channel = updateOf(cfg, installed).channel;
+    const p = pick({ listed: l, installed, channel, marks: readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c)), ...(typeof args.to === "string" ? { to: args.to } : {}), ...(args.repair ? { repair: true } : {}) });
     if (p.kind !== "take") {
-      c.say(`${p.why[0]!.toUpperCase()}${p.why.slice(1)}. Nothing was installed.`);
-      return { exit: p.kind === "refuse" ? EXIT.failed : EXIT.ok, changed: false, did: "Nothing installed." };
+      c.say(update.cmdUnreachableNothing(`${p.why[0]!.toUpperCase()}${p.why.slice(1)}`));
+      return { exit: p.kind === "refuse" ? EXIT.failed : EXIT.ok, changed: false, did: update.didNothingInstalled };
     }
     args.to = p.version;
-    c.say(`This updates the box from ${installed} to ${p.version}: it checks the release's signature, waits for running jobs to finish, installs it, then proves it, and goes back by itself if the proof fails. taskbox op cancel cancels it before its swap.`);
+    if (offChannel(p.version, channel)) c.say(update.offChannel(p.version));
+    c.say(update.cmdWillUpdate(installed, p.version));
   } else {
     const w = moveUnderWay(c.deps.root);
-    const moving = w && `the upgrade to v3 is under way, and a rollback can run once it has proved. If it isn't proved by ${hhmm(w.deadline)}, the rollback watcher takes the box back to v2.6.1 by itself`;
+    const moving = w && update.cmdRollbackDuringUpgrade(hhmm(w.deadline));
     const t = moving || stillProving(c.own) || rollbackTarget(keptBesides(c.own, rootOf(c)), installed, typeof args.to === "string" ? args.to : undefined);
     if (typeof t === "string") {
-      c.say(`No rollback from ${installed} now: ${t[0]!.toLowerCase()}${t.slice(1).replace(/\.?$/, ".")}`);
-      return { exit: EXIT.failed, result: { installed, to: null }, error: err("failed", t), did: "Nothing changed." };
+      c.say(update.cmdNoRollback(installed, `${t[0]!.toLowerCase()}${t.slice(1).replace(/\.?$/, ".")}`));
+      return { exit: EXIT.failed, result: { installed, to: null }, error: err("failed", t), did: update.didNothingChanged };
     }
-    c.say(`This takes the box back from ${installed} to ${t.version}, with the settings it was installed with, narrowed where the box's state is narrower now. Running jobs finish first.`);
-    if (checking) return { exit: EXIT.ok, result: { installed, to: t.version }, did: "Nothing changed.", next: "taskbox rollback" };
+    c.say(update.cmdWillRollback(installed, t.version));
+    if (checking) return { exit: EXIT.ok, result: { installed, to: t.version }, did: update.didNothingChanged, next: update.nextRollback };
   }
   const no = await typedYes(c, kind, "");
   if (no) return no;
@@ -145,14 +149,14 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
   c.say(o.said);
   if (!o.ok) return { exit: o.code === "expired" || o.code === "denied" ? EXIT.denied : EXIT.failed, result: { request: r.id, ...(o.op ? { op: o.op } : {}) }, error: err(o.code ?? "failed", o.said) };
   if (!o.op || c.flags.detach !== undefined) {
-    if (o.op) c.say(`Its op is ${o.op}. taskbox op show ${o.op} -w watches it.`);
+    if (o.op) c.say(update.cmdItsOp(o.op));
     return { exit: EXIT.ok, changed: true, result: { request: r.id, ...(o.op ? { op: o.op } : {}) } };
   }
   const limit = typeof c.flags.timeout === "string" ? duration(c.flags.timeout)! : 0;
-  c.say(`Ctrl-C stops watching; the ${kind} carries on. taskbox op show ${o.op} -w watches it again; taskbox op cancel ${o.op} cancels it before its swap.`);
+  c.say(update.cmdFollowing(kind, o.op));
   const interrupt = onInterrupt();
   try {
-    const f = await followOp(c, o.op, { polls: limit ? Math.ceil(limit / WATCH_MS) : 0, interrupt, again: `taskbox op show ${o.op} -w`, undo: `taskbox op cancel ${o.op}`, done: kind === "update" ? "Installed and proved." : "Rolled back." });
+    const f = await followOp(c, o.op, { polls: limit ? Math.ceil(limit / WATCH_MS) : 0, interrupt, again: update.cmdOpShowAgain(o.op), undo: update.cmdOpCancel(o.op), done: kind === "update" ? update.doneInstalled : update.doneRolledBack });
     return { ...f, changed: true };
   } finally {
     interrupt.off();
@@ -161,24 +165,24 @@ export async function updateRun(c: BoxCtx, kind: UpdateKind): Promise<Outcome> {
 
 export async function releaseList(c: BoxCtx): Promise<Outcome> {
   const cfg = loadConfig(c.p.app, c.p.boxSettings);
-  const u = updateOf(cfg);
+  let installed: string | undefined;
+  try {
+    installed = runningOf(c.own, rootOf(c)).version;
+  } catch {}
+  const u = updateOf(cfg, installed);
   const l = await listed(c);
   if (typeof l === "string") {
     c.say(`${l}.`);
     return { exit: EXIT.ok, result: { releases: [] }, error: err("unreachable", l) };
   }
-  let installed: string | undefined;
-  try {
-    installed = runningOf(c.own, rootOf(c)).version;
-  } catch {}
   const kept = new Set(keptInstalls(dirname(c.own.opt), rootOf(c)).map((k) => k.record.version));
   const marks = readMarks(updateFiles(rootStateOf(c.own)).marks, rootOf(c));
   const all = c.opts.all === true;
   const rows = l
     .filter((r) => all || u.channel === "beta" || !r.version.includes("-rc."))
     .map((r) => ({ version: r.version, publishedAt: new Date(r.publishedAt).toISOString(), installed: r.version === installed, kept: kept.has(r.version), bad: isBad(marks, r.version) }));
-  for (const r of rows) c.say(`${r.version.padEnd(14)} ${r.publishedAt.slice(0, 10)}${r.installed ? "  installed" : ""}${r.kept && !r.installed ? "  kept" : ""}${r.bad ? "  bad" : ""}`);
-  if (!rows.length) c.say(`The public repo has no release on ${u.channel} yet.`);
+  for (const r of rows) c.say(`${r.version.padEnd(14)} ${r.publishedAt.slice(0, 10)}${r.installed ? update.listInstalled : ""}${r.kept && !r.installed ? update.listKept : ""}${r.bad ? update.listBad : ""}`);
+  if (!rows.length) c.say(update.listNone(u.channel));
   return { exit: EXIT.ok, result: { channel: u.channel, releases: rows } };
 }
 
@@ -191,8 +195,8 @@ export async function releaseShow(c: BoxCtx): Promise<Outcome> {
   else {
     const cfg = loadConfig(c.p.app, c.p.boxSettings);
     if (!cfg.publicRepo) {
-      c.say("taskbox.json names no publicRepo, so no release can be read.");
-      return { exit: EXIT.failed, error: err("failed", "no publicRepo") };
+      c.say(`${update.noPublicRepoList}.`);
+      return { exit: EXIT.failed, error: err("failed", update.errNoPublicRepo) };
     }
     const work = mkdtempSync(join(tmpdir(), "taskbox-show-"));
     try {
@@ -205,12 +209,12 @@ export async function releaseShow(c: BoxCtx): Promise<Outcome> {
       }
       const v = await verifySigned({ run: (cmd, a, o) => c.ops.sys.run(cmd, a, o) }, { message: rel.statement, signature: rel.signature, pinned, workRoot: work });
       if (!v.ok) {
-        c.say(`${version}'s statement can't be shown: ${v.why}.`);
+        c.say(update.showNotShown(version, v.why));
         return { exit: EXIT.failed, error: err("signature", v.why) };
       }
       text = new TextDecoder().decode(rel.statement);
     } catch (e) {
-      c.say(`${version} can't be read: ${clean((e as Error).message)}.`);
+      c.say(update.showCantRead(version, clean((e as Error).message)));
       return { exit: EXIT.failed, error: err("not-found", (e as Error).message) };
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -218,8 +222,8 @@ export async function releaseShow(c: BoxCtx): Promise<Outcome> {
   }
   const s = parseStatement(text);
   if (!s) {
-    c.say(`${version}'s statement isn't one taskbox reads.`);
-    return { exit: EXIT.failed, error: err("failed", "unreadable statement") };
+    c.say(update.showUnreadable(version));
+    return { exit: EXIT.failed, error: err("failed", update.errUnreadableStatement) };
   }
   for (const l of describeStatement(s)) c.say(l);
   return { exit: EXIT.ok, result: { statement: s as unknown as Record<string, unknown>, kept: !!k } };

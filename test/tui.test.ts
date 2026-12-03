@@ -1,0 +1,268 @@
+// The live screen: frames from fixed answers at a fixed width, its keys, its colours, and when it opens.
+import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import { tui } from "../src/copy/index.ts";
+import { startTui, type Source } from "../src/tui/app.ts";
+import { opens, run } from "../src/tui/sources.ts";
+import { colours, frameText, keysOf, type Line, openTerm, paint, type Term, type Tty } from "../src/tui/term.ts";
+import { frame, type Read, type Screen } from "../src/tui/view.ts";
+import { ANSWERS, machine, NOW, RUNNING } from "./tui-fixtures.ts";
+
+const screen = (o: Partial<Screen>): Screen => ({ where: "controller", version: "v3.0.0-rc.8", machines: [machine("taskbox-1", ANSWERS["taskbox-1"]!), machine("taskbox-2", ANSWERS["taskbox-2"]!)], pick: 0, mode: { kind: "list" }, said: "", now: NOW, ...o });
+const text = (lines: Line[], width = 80) => lines.map((l) => paint(l, width, false).trimEnd());
+
+describe("frames", () => {
+  test("the controller lists each box with its state and version, and the picked one's update step by step", () => {
+    const f = text(frame(screen({}), 80, 30));
+    expect(f[0]).toBe("taskbox v3.0.0-rc.8");
+    expect(f).toContain("› taskbox-1  Updating 3/9      v3.0.0-rc.7    v3.0.0-rc.8 available");
+    expect(f).toContain("  taskbox-2  Needs you         v3.0.0-rc.8    up to date");
+    expect(f).toContain("Updating to v3.0.0-rc.8");
+    expect(f).toContain("  ✓ downloading");
+    expect(f).toContain("  › verifying");
+    expect(f).toContain("  · planning");
+    expect(f.at(-1)).toBe(tui.keysList);
+    expect(f.length).toBe(30);
+  });
+  test("a box that needs you shows its failing checks and the fix", () => {
+    const f = text(frame(screen({ pick: 1 }), 80, 30));
+    expect(f).toContain("The service account isn't logged in.");
+    expect(f).toContain("Checks: 1 of 2 fail");
+    expect(f).toContain("  ✗ Service account logged in: log in as the service account at the box");
+    expect(f).toContain("Next: Log in as the service account at the box.");
+  });
+  test("the box view shows the same detail for this box, with its running jobs", () => {
+    const f = text(frame({ ...screen({}), where: "box", machines: [machine("taskbox-1", RUNNING)] }, 80, 20));
+    expect(f[0]).toBe("taskbox v3.0.0-rc.8 on taskbox-1");
+    expect(f).toContain("Running 2 jobs");
+    expect(f).toContain("  build-ios   macOS  12 min");
+    expect(f).toContain("  test-linux  Linux  3 min");
+    expect(f).toContain("Checks: all 3 pass");
+    expect(f.at(-1)).toBe(tui.keysBox);
+  });
+  test("no pairing is one line that says how to pair", () => {
+    const f = text(frame(screen({ machines: [] }), 80, 10));
+    expect(f).toContain(tui.noBoxes);
+    expect(f.filter((l) => l !== "")).toEqual([tui.title("v3.0.0-rc.8"), tui.noBoxes, tui.keysNone]);
+  });
+  test("each state word: reading, offline, paused, stopped", () => {
+    const one = (got: Record<string, Read>, busy = false) => {
+      const m = machine("taskbox-2", got);
+      if (busy) m.busy.add("status");
+      return text(frame(screen({ machines: [m] }), 80, 12))[2]!;
+    };
+    expect(one({})).toContain(tui.reading);
+    expect(one({ status: { ok: false, offline: true, result: null, lines: ["taskbox-2 isn't reachable."] } })).toContain(tui.offline);
+    expect(one({ status: { ok: true, result: { state: "Waiting" }, lines: ["taskbox: Waiting. taskbox pause: no new jobs until taskbox resume.", " Available: paused since 11:00 UTC, by admin"] } })).toContain(tui.paused);
+    expect(one({ status: { ok: true, result: { state: "Waiting" }, lines: ["taskbox: Waiting. For the Linux proof."] } })).toContain(tui.waiting);
+    expect(one({ status: { ok: true, result: { state: "Stopped" }, lines: [] } })).toContain(tui.stopped);
+  });
+  test("every line fits the width: cut with an ellipsis, never wrapped", () => {
+    for (const width of [20, 40, 60]) {
+      const f = text(frame(screen({ pick: 1 }), width, 30), width);
+      for (const l of f) expect([...l].length).toBeLessThanOrEqual(width);
+      expect(f.some((l) => l.endsWith("…"))).toBe(true);
+    }
+  });
+  test("a short terminal keeps the title and the keys", () => {
+    const f = text(frame(screen({}), 80, 8));
+    expect(f.length).toBe(8);
+    expect(f[0]).toBe("taskbox v3.0.0-rc.8");
+    expect(f.at(-1)).toBe(tui.keysList);
+  });
+});
+
+describe("colour", () => {
+  test("NO_COLOR and TERM=dumb turn it off", () => {
+    expect(colours({ TERM: "xterm-256color" })).toBe(true);
+    expect(colours({ TERM: "xterm-256color", NO_COLOR: "1" })).toBe(false);
+    expect(colours({ TERM: "xterm-256color", NO_COLOR: "" })).toBe(true);
+    expect(colours({ TERM: "dumb" })).toBe(false);
+  });
+  test("green ok, yellow waiting, red needs you, dim secondary; none without colour", () => {
+    const f = frame(screen({}), 80, 30);
+    const on = frameText(f, 80, 30, true);
+    expect(on).toContain("\x1b[33mUpdating 3/9");
+    expect(on).toContain("\x1b[31mNeeds you");
+    expect(on).toContain("\x1b[2mup to date");
+    expect(paint([["Ready", "ok"]], 80, true)).toBe("\x1b[32mReady\x1b[0m");
+    const off = frameText(f, 80, 30, false);
+    expect(off.replace(/\x1b\[(H|K|J)/g, "")).not.toContain("\x1b");
+  });
+  test("a frame is one write that homes the cursor and clears behind each line", () => {
+    const t = frameText([[["a"]], [["b"]]], 80, 2, false);
+    expect(t).toBe("\x1b[Ha\x1b[K\r\nb\x1b[K\x1b[J");
+  });
+});
+
+test("raw input splits into keys", () => {
+  expect(keysOf("\x1b[A\x1b[Bjkq\x03\r")).toEqual(["up", "down", "j", "k", "q", "ctrl-c", "enter"]);
+});
+
+// A screen that keeps its frames as text, and a source that answers from the fixtures and notes each command it runs.
+function fakes(where: "controller" | "box" = "controller") {
+  const frames: string[][] = [];
+  const acted: string[][] = [];
+  const read: string[] = [];
+  let key: (k: string) => void = () => {};
+  const term: Term = { width: () => 80, height: () => 30, colour: false, draw: (l) => void frames.push(text(l)), onKey: (f) => void (key = f), onResize: () => {}, suspend: async (r) => r(), close: () => {} };
+  const by: Record<string, Record<string, Read>> = where === "box" ? { "taskbox-1": RUNNING } : ANSWERS;
+  const src: Source = {
+    where,
+    version: () => "v3.0.0-rc.8",
+    machines: () => Object.keys(by),
+    read: async (name, argv) => (read.push(`${name} ${argv.join(" ")}`), by[name]![argv.join(" ")] ?? { ok: false, result: null, lines: [] }),
+    act: async (name, argv) => (acted.push([name, ...argv]), 0),
+  };
+  const t = startTui(src, term, { now: () => NOW, every: () => () => {}, after: () => () => {} });
+  return { t, frames, acted, read, last: () => frames.at(-1)!, press: (k: string) => key(k) };
+}
+
+describe("keys", () => {
+  test("reads each box in the background, then shows its answers", async () => {
+    const f = fakes();
+    expect(f.frames[0]).toContain(`› taskbox-1  ${tui.reading}`);
+    await f.t.settle();
+    expect(f.read).toEqual(expect.arrayContaining(["taskbox-1 status", "taskbox-2 status", "taskbox-1 release list", "taskbox-2 check", "taskbox-1 op list --state running"]));
+    expect(f.last()).toContain("› taskbox-1  Updating 3/9      v3.0.0-rc.7    v3.0.0-rc.8 available");
+  });
+  test("j, k and the arrows move the pick, within the list", async () => {
+    const f = fakes();
+    await f.t.settle();
+    for (const k of ["down", "j"]) await f.t.key(k);
+    expect(f.t.screen.pick).toBe(1);
+    expect(f.last()).toContain("› taskbox-2  Needs you         v3.0.0-rc.8    up to date");
+    for (const k of ["up", "k", "k"]) await f.t.key(k);
+    expect(f.t.screen.pick).toBe(0);
+  });
+  test("p asks first; y runs taskbox pause for the picked box, n runs nothing", async () => {
+    const f = fakes();
+    await f.t.settle();
+    await f.t.key("j");
+    await f.t.key("p");
+    expect(f.last()).toContain(tui.askPause("taskbox-2"));
+    expect(f.last().at(-1)).toBe(tui.keysAsk);
+    await f.t.key("n");
+    expect(f.acted).toEqual([]);
+    expect(f.last()).toContain(tui.nothingDone);
+    await f.t.key("p");
+    await f.t.key("y");
+    expect(f.acted).toEqual([["taskbox-2", "pause"]]);
+  });
+  test("u shows what it would install, asks, then runs taskbox update for that release", async () => {
+    const f = fakes();
+    await f.t.settle();
+    await f.t.key("u");
+    expect(f.last()).toContain(tui.askUpdate("taskbox-1", "v3.0.0-rc.7", "v3.0.0-rc.8"));
+    await f.t.key("y");
+    expect(f.acted).toEqual([["taskbox-1", "update", "--to", "v3.0.0-rc.8", "--yes"]]);
+    await f.t.key("j");
+    await f.t.key("u");
+    expect(f.last()).toContain(tui.isUpToDate("taskbox-2", "v3.0.0-rc.8"));
+    expect(f.acted.length).toBe(1);
+  });
+  test("l shows the last log lines, and any key goes back", async () => {
+    const f = fakes("box");
+    await f.t.settle();
+    await f.t.key("l");
+    expect(f.last()).toContain(tui.logHeading("taskbox-1"));
+    expect(f.last()).toContain("12:02 loop: job test-linux started");
+    await f.t.key("x");
+    expect(f.last()).toContain("Running 2 jobs");
+  });
+  test("c runs the check again; ? shows the keys", async () => {
+    const f = fakes("box");
+    await f.t.settle();
+    const before = f.read.filter((r) => r.endsWith(" check")).length;
+    await f.t.key("c");
+    await f.t.settle();
+    expect(f.read.filter((r) => r.endsWith(" check")).length).toBe(before + 1);
+    await f.t.key("?");
+    expect(f.last()).toContain(tui.helpHeading);
+  });
+  test("q and Ctrl-C quit", async () => {
+    for (const k of ["q", "ctrl-c"]) {
+      const f = fakes();
+      await f.t.key(k);
+      expect(await f.t.done).toBe(0);
+    }
+  });
+  test("a box that gives no answer in time reads Offline", async () => {
+    const frames: string[][] = [];
+    const fires: (() => void)[] = [];
+    const term: Term = { width: () => 80, height: () => 20, colour: false, draw: (l) => void frames.push(text(l)), onKey: () => {}, onResize: () => {}, suspend: async (r) => r(), close: () => {} };
+    const src: Source = { where: "controller", version: () => "v3.0.0-rc.8", machines: () => ["taskbox-2"], read: () => new Promise(() => {}), act: async () => 0 };
+    const t = startTui(src, term, { now: () => NOW, every: () => () => {}, after: (_ms, f) => (fires.push(f), () => {}) });
+    expect(frames.at(-1)).toContain(`› taskbox-2  ${tui.reading}`);
+    for (const f of fires) f();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(frames.at(-1)!.some((l) => l.includes(tui.offline))).toBe(true);
+    void t;
+  });
+});
+
+// A process with a terminal on both ends, its writes and its raw mode kept.
+function fakeTty() {
+  const writes: string[] = [];
+  const rawModes: boolean[] = [];
+  const proc = new EventEmitter();
+  const stdin = Object.assign(new EventEmitter(), { isTTY: true, setRawMode: (v: boolean) => rawModes.push(v), resume: () => {}, pause: () => {} });
+  const stdout = Object.assign(new EventEmitter(), { columns: 80, rows: 24, write: (s: string) => writes.push(s) });
+  const exits: number[] = [];
+  const p = Object.assign(proc, { stdin, stdout, env: { TERM: "xterm" }, exit: (c: number) => void exits.push(c) }) as unknown as Tty;
+  return { p, writes, rawModes, exits, stdin, proc };
+}
+
+describe("the terminal", () => {
+  test("opens the alternate screen with the cursor hidden; quitting puts both back and leaves raw mode", async () => {
+    const f = fakeTty();
+    const src: Source = { where: "box", version: () => "v3.0.0-rc.8", machines: () => ["taskbox-1"], read: async () => RUNNING.status!, act: async () => 0 };
+    const done = run(src, f.p);
+    expect(f.writes[0]).toContain("\x1b[?1049h\x1b[?25l");
+    expect(f.rawModes).toEqual([true]);
+    f.stdin.emit("data", "q");
+    expect(await done).toBe(0);
+    expect(f.writes.at(-1)).toContain("\x1b[?25h\x1b[?1049l");
+    expect(f.rawModes.at(-1)).toBe(false);
+  });
+  test("a signal or an exit puts the terminal back too", () => {
+    for (const ev of ["SIGTERM", "exit"]) {
+      const f = fakeTty();
+      openTerm(f.p);
+      f.proc.emit(ev);
+      expect(f.writes.at(-1)).toContain("\x1b[?25h\x1b[?1049l");
+      expect(f.rawModes.at(-1)).toBe(false);
+      if (ev === "SIGTERM") expect(f.exits).toEqual([130]);
+    }
+  });
+  test("an action leaves the screen for the command, then comes back after a key", async () => {
+    const f = fakeTty();
+    const t = openTerm(f.p);
+    let during = "";
+    const r = t.suspend(async () => ((during = f.writes.join("")), 7), "taskbox pause", tui.back);
+    await new Promise((x) => setTimeout(x, 0));
+    expect(during).toContain("\x1b[?1049l");
+    expect(f.writes.join("")).toContain(tui.back);
+    f.stdin.emit("data", " ");
+    expect(await r).toBe(7);
+    expect(f.writes.at(-1)).toContain("\x1b[?1049h");
+    t.close();
+  });
+});
+
+describe("when it opens", () => {
+  const tty = (o: { in?: boolean; out?: boolean; term?: string }) => ({ stdin: { isTTY: o.in ?? true }, stdout: { isTTY: o.out ?? true }, env: { TERM: o.term ?? "xterm" } });
+  test("only bare taskbox at a terminal on both ends that redraws", () => {
+    expect(opens([], tty({}))).toBe(true);
+    expect(opens([], tty({ in: false }))).toBe(false);
+    expect(opens([], tty({ out: false }))).toBe(false);
+    expect(opens([], tty({ term: "dumb" }))).toBe(false);
+    for (const argv of [["status"], ["--json"], ["--no-input"], ["help"]]) expect(opens(argv, tty({}))).toBe(false);
+  });
+  test("outside a terminal, bare taskbox at the box still prints status, as before", async () => {
+    const { main } = await import("../src/cli.ts");
+    const out: string[] = [];
+    const code = await main([], { specs: [{ path: ["status"], summary: "", who: ["anyone"], early: async () => (out.push("status ran"), 0) }], say: (l: string) => out.push(l), err: (l: string) => out.push(l), sys: () => ({ now: () => NOW }) as never, root: "/nonexistent", uid: 501, env: {}, user: () => "x" } as never);
+    expect([code, out]).toEqual([0, ["status ran"]]);
+  });
+});

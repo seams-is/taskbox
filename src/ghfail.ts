@@ -1,6 +1,7 @@
 // GitHub's failures, classed, and the runner chain's count (runners token, runner group, JIT config). The chain is counted
 // for the whole box, and after a setting's number in a row the box reads Failing, naming who acts.
 import { hhmm } from "./clock.ts";
+import { github as words } from "./copy/index.ts";
 
 export type GitHubKind = "key" | "clock" | "gone" | "refused" | "rate" | "timeout" | "network" | "server";
 
@@ -19,6 +20,7 @@ export class GitHubError extends Error {
     message: string,
     readonly waitMs: number | null = null,
     readonly offsetS: number | null = null,
+    readonly keeperDown = false, // the GitHub key keeper's socket didn't answer: GitHub was never asked
   ) {
     super(message);
   }
@@ -78,6 +80,7 @@ export interface GitHubRecord {
   waitUntil: number | null;
   at: number;
   threshold: number;
+  keeper?: true; // the last failure was the key keeper not running, not GitHub
 }
 
 export class RunnerChainWait extends Error {}
@@ -91,6 +94,7 @@ export class RunnerChain {
   status: number | null = null;
   offsetS: number | null = null;
   waitUntil: number | null = null;
+  keeper = false;
   private lastCountedAt: number | null = null;
 
   constructor(readonly threshold: number) {}
@@ -101,6 +105,7 @@ export class RunnerChain {
       const out = await f();
       this.failures = 0;
       this.since = this.last = this.status = this.offsetS = this.waitUntil = this.lastCountedAt = null;
+      this.keeper = false;
       return out;
     } catch (e) {
       const g = e instanceof GitHubError ? e : null;
@@ -119,13 +124,14 @@ export class RunnerChain {
       this.last = g?.kind ?? "refused";
       this.status = g?.status ?? null;
       this.offsetS = g?.offsetS ?? null;
+      this.keeper = g?.keeperDown === true;
       this.waitUntil = null;
       throw e;
     }
   }
 
   record(at: number): GitHubRecord {
-    return { failures: this.failures, since: this.since, last: this.last, status: this.status, offsetS: this.offsetS, waitUntil: this.waitUntil, at, threshold: this.threshold };
+    return { failures: this.failures, since: this.since, last: this.last, status: this.status, offsetS: this.offsetS, waitUntil: this.waitUntil, at, threshold: this.threshold, ...(this.keeper ? { keeper: true as const } : {}) };
   }
 }
 
@@ -136,6 +142,8 @@ export function githubState(r: GitHubRecord | undefined, now: number): { word: "
     return { word: "Waiting", detail: `GitHub asked the box to wait until ${hhmm(r.waitUntil)}, so it starts no VM until then`, next: "Waits by itself: it carries on after that." };
   }
   if (!(r.failures >= r.threshold) || r.last === null) return undefined;
+  // The keeper's own reason: GitHub was never asked, so "GitHub didn't answer" would send someone to the network.
+  if (r.keeper) return { word: "Failing", detail: words.keeperDownTimes(r.failures, r.since !== null ? hhmm(r.since) : words.aWhileAgo), next: words.keeperDownFix };
   const line = githubLine(r.last, r.status, r.offsetS);
   return { word: "Failing", detail: `${line.detail}, ${r.failures} times in a row since ${r.since !== null ? hhmm(r.since) : "a while ago"}`, next: line.next };
 }
@@ -171,5 +179,5 @@ export function readGitHubRecord(v: unknown): GitHubRecord | undefined {
   const fields = { since: num(r.since), status: num(r.status), offsetS: num(r.offsetS), waitUntil: num(r.waitUntil) };
   if (failures == null || threshold == null || at == null || Object.values(fields).some((x) => x === undefined)) return undefined;
   if (r.last !== null && !KINDS.includes(r.last as GitHubKind)) return undefined;
-  return { failures, threshold, at, last: r.last as GitHubKind | null, since: fields.since!, status: fields.status!, offsetS: fields.offsetS!, waitUntil: fields.waitUntil! } as GitHubRecord;
+  return { failures, threshold, at, last: r.last as GitHubKind | null, since: fields.since!, status: fields.status!, offsetS: fields.offsetS!, waitUntil: fields.waitUntil!, ...(r.keeper === true ? { keeper: true as const } : {}) } as GitHubRecord;
 }

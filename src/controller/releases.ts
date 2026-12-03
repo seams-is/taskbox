@@ -9,6 +9,8 @@ import type { Source } from "./home.ts";
 export const API = "https://api.github.com";
 import { RELEASE_TAG } from "../github.ts";
 import { type Channel, channelOf, compareVersions, onChannel, SIGNATURE, STATEMENT, tarballName } from "../release.ts";
+import { controller, release } from "../copy/index.ts";
+import { BUG } from "../bug.ts";
 export { RELEASE_TAG, SIGNATURE, STATEMENT, tarballName };
 
 export type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal; redirect: "follow" | "error" }) => Promise<Response>;
@@ -100,16 +102,31 @@ export function releaseProblem(why: Exclude<Got<unknown>, { ok: true }>["why"], 
   const where = `${s.owner}/${s.repo}`;
   switch (why) {
     case "offline":
-      return `GitHub couldn't be reached for ${where}'s releases. Check this controller is online, then try again.`;
+      return release.releaseOffline(where);
     case "not-found":
-      return tag ? `${where} has no release ${tag}.` : `${where} has no release yet.`;
+      return tag ? release.releaseNoSuchTag(where, tag) : release.releaseNoneYet(where);
     case "refused":
-      return `GitHub refused the request for ${where}'s releases. Try again in an hour.`;
+      return release.releaseRefused(where);
     case "off-channel":
-      return `${tag ?? "That release"} is a beta release, and this controller is on stable.`;
+      return release.releaseOffChannel(tag ?? release.releaseThatRelease);
     case "too-big":
-      return `A file in ${where}'s release is larger than taskbox reads, so nothing was installed.`;
+      return release.releaseTooBig(where);
     default:
-      return `${where}'s release isn't one taskbox reads: it needs its tag, ${STATEMENT}, ${SIGNATURE} and its tarball.`;
+      return release.releaseOdd(where, STATEMENT, SIGNATURE);
+  }
+}
+
+// The step after a release that couldn't be read. notFound: the step when there is no such release; again: the command to type again.
+export function releaseNext(why: Exclude<Got<unknown>, { ok: true }>["why"], notFound: string, again: string): string {
+  switch (why) {
+    case "offline":
+      return controller.releaseNextOnline(again);
+    case "refused":
+      return controller.releaseNextHour(again);
+    case "not-found":
+    case "off-channel":
+      return notFound;
+    default:
+      return BUG;
   }
 }

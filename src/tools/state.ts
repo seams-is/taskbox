@@ -2,6 +2,7 @@
 import type { Kind } from "../settings/kinds.ts";
 import { KIND_WORD } from "../settings/kinds.ts";
 import type { ToolOs } from "./settings.ts";
+import { jobs } from "../copy/index.ts";
 
 export type PinState = "held" | "missing" | "failed";
 export interface PinView {
@@ -39,7 +40,7 @@ export interface ToolsState {
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+const mb = (bytes: number) => jobs.toolsMb(Math.round(bytes / 1e6));
 const short = (id: string) => id.slice(0, 7);
 
 export function toolsStateOf(v: unknown): ToolsState | undefined {
@@ -67,44 +68,44 @@ function inUse(t: ToolsState): { total: number; byKind: Partial<Record<Kind, num
 }
 
 export function toolsLine(t: ToolsState): string {
-  if (!t.enabled) return "off: job VMs clone the pinned image";
-  if (!t.pins.length) return "no tools pinned";
+  if (!t.enabled) return jobs.toolsLineOff;
+  if (!t.pins.length) return jobs.toolsLineNone;
   const u = inUse(t);
-  const per = (Object.entries(u.byKind) as [Kind, number][]).map(([k, n]) => `${KIND_WORD[k]} ${n}`).join(", ");
+  const per = (Object.entries(u.byKind) as [Kind, number][]).map(([k, n]) => jobs.toolsLineKind(KIND_WORD[k], n)).join(", ");
   const gens = Object.values(t.gens).map((g) => short(g!));
   const used = t.bases.filter((b) => Object.values(t.sources).includes(b.name));
-  const baked = used.length ? `, baked ${time(Math.max(...used.map((b) => b.bakedAt)))}` : "";
-  return `${u.total} of ${t.pins.length} pinned in use${per ? ` (${per})` : ""}, ${mb(t.bytes)}${gens.length ? `, gen ${gens.join(" and ")}` : ""}${baked}${t.doing ? `; ${t.doing}` : ""}`;
+  const baked = used.length ? jobs.toolsLineBaked(time(Math.max(...used.map((b) => b.bakedAt)))) : "";
+  return jobs.toolsLineInUse(u.total, t.pins.length, per ? jobs.toolsLinePer(per) : "", mb(t.bytes), gens.length ? jobs.toolsLineGen(gens.join(" and ")) : "", baked, t.doing ? jobs.toolsLineDoing(t.doing) : "");
 }
 
 // Jobs run either way: a pin that isn't baked in is downloaded. FAIL once a bake has failed 3 times
 // in a row, or as soon as a cleanup left disk behind, so someone looks.
 export function toolsRow(t: ToolsState | undefined): { status: "OK" | "WARN" | "FAIL" | "SKIP"; detail: string } {
-  if (!t) return { status: "SKIP", detail: "the loop hasn't read the tool cache yet" };
+  if (!t) return { status: "SKIP", detail: jobs.toolsRowNotRead };
   const line = toolsLine(t);
   if (!t.enabled || !t.pins.length) return { status: "OK", detail: line };
-  const bad = t.pins.filter((p) => p.state !== "held").map((p) => `${p.name} ${p.why ?? "isn't fetched yet"}`);
-  const bakes = (Object.entries(t.bakeWhy ?? {}) as [Kind, string][]).map(([k, w]) => `the ${KIND_WORD[k]} bake: ${w}`);
-  const why = [...bad, ...bakes, ...(t.cleanupWhy ? [`cleanup ${t.cleanupWhy}`] : []), ...(t.why ? [t.why] : [])];
+  const bad = t.pins.filter((p) => p.state !== "held").map((p) => jobs.toolsRowPin(p.name, p.why ?? jobs.toolsRowNotFetched));
+  const bakes = (Object.entries(t.bakeWhy ?? {}) as [Kind, string][]).map(([k, w]) => jobs.toolsRowBake(KIND_WORD[k], w));
+  const why = [...bad, ...bakes, ...(t.cleanupWhy ? [jobs.toolsRowCleanup(t.cleanupWhy)] : []), ...(t.why ? [t.why] : [])];
   const alarm = Object.values(t.bakeFails ?? {}).some((n) => (n ?? 0) >= 3) || (t.cleanupFails ?? 0) >= 1;
-  if (alarm) return { status: "FAIL", detail: `${line}. ${why.join("; ")}. Jobs download what isn't baked in. Fix: read taskbox logs for the tool cache, then taskbox tool refresh as the service account` };
+  if (alarm) return { status: "FAIL", detail: jobs.toolsRowFail(line, why.join("; ")) };
   if (!why.length && inUse(t).total === t.pins.filter((p) => p.state === "held").length) return { status: "OK", detail: line };
-  return { status: "WARN", detail: `${line}. ${why.join("; ") || "a bake is waiting for a free slot"}. Jobs download what isn't baked in. Nothing to do: the loop tries again` };
+  return { status: "WARN", detail: jobs.toolsRowWarn(line, why.join("; ") || jobs.toolsRowWaitingSlot) };
 }
 
 export function toolsScreen(t: ToolsState | undefined): string[] {
-  if (!t) return ["The loop hasn't read the tool cache yet."];
-  const out = [`Tool cache: ${toolsLine(t)}.`];
+  if (!t) return [jobs.toolsScreenNotRead];
+  const out = [jobs.toolsScreenLine(toolsLine(t))];
   if (!t.enabled) return out;
   for (const p of t.pins) out.push(`  ${p.os.padEnd(5)}  ${p.name.padEnd(28)}  ${p.state.padEnd(7)}  ${p.bytes !== undefined ? mb(p.bytes).padStart(7) : "      -"}  ${p.sha256.slice(0, 12)}${p.why ? `  ${p.why}` : ""}`);
   for (const k of Object.keys(t.sources) as Kind[]) {
     const b = baseOf(t, k);
-    out.push(b ? `${KIND_WORD[k]} job VMs clone ${b.name}: gen ${short(b.gen)}, baked ${time(b.bakedAt)}${b.diskSha256 ? `, disk ${b.diskSha256.slice(0, 12)}` : ""}${b.diskBytes ? `, ${mb(b.diskBytes)}` : ""}.` : `${KIND_WORD[k]} job VMs clone the pinned image: no base VM is baked yet.`);
+    out.push(b ? jobs.toolsScreenBase(KIND_WORD[k], b.name, short(b.gen), time(b.bakedAt), b.diskSha256 ? jobs.toolsDisk(b.diskSha256.slice(0, 12)) : "", b.diskBytes ? jobs.toolsDiskBytes(mb(b.diskBytes)) : "") : jobs.toolsScreenNoBase(KIND_WORD[k]));
   }
   return out;
 }
 
 export function baseColumn(t: ToolsState | undefined, kind: Kind): string {
   const b = baseOf(t, kind);
-  return b ? `${b.name} (gen ${short(b.gen)}, baked ${time(b.bakedAt)}${b.diskSha256 ? `, disk ${b.diskSha256.slice(0, 12)}` : ""})` : "none";
+  return b ? jobs.toolsBaseColumn(b.name, short(b.gen), time(b.bakedAt), b.diskSha256 ? jobs.toolsDisk(b.diskSha256.slice(0, 12)) : "") : jobs.toolsBaseNone;
 }
