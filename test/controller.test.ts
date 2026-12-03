@@ -160,11 +160,22 @@ describe("the controller's home", () => {
 
 
 describe("taskbox box add", () => {
+  test("with no --agent it asks which account on the box, and never guesses one", async () => {
+    const w = new World();
+    w.peers = [peer()];
+    const d = deps(w, ["1", "box-user", "yes"]);
+    expect(await pair(d)).toMatchObject({ fresh: true, box: { agent: "box-user" } });
+    expect(d.asked.some((q) => q.includes("Which account on taskbox-1 does this controller log in as?"))).toBe(true);
+    const e = deps(w);
+    e.tty = false;
+    expect(await pair(e, { name: "taskbox-1", yes: true })).toMatchObject({ code: 1 });
+  }, CEILING);
+
   test("lists the boxes, the owner picks and confirms, and it stores the node, install ID, key and agent account", async () => {
     const w = new World();
     w.peers = [peer(), peer({ ID: "nBox2CNTRL", sshHostKeys: [`ssh-ed25519 ${ed25519()}`] }), peer({ ID: "nOffCNTRL", DNSName: "taskbox-9.x.ts.net.", Online: false })];
     const d = deps(w, ["1", "yes"]);
-    const s = await pair(d);
+    const s = await pair(d, { agent: "taskbox-agent" });
     expect(s).toMatchObject({ fresh: true });
     expect(readConfig(d.home)).toMatchObject({ ok: true, config: { boxes: [{ name: "taskbox-1", node: NODE, installId: INSTALL_ID, hostKey: KEY, agent: "taskbox-agent" }] } });
     expect(statSync(d.home.config).mode & 0o777).toBe(0o600);
@@ -179,18 +190,18 @@ describe("taskbox box add", () => {
   test("anything but yes pairs nothing, and an offline box can't be paired", async () => {
     const w = new World();
     const d = deps(w, ["1", "y"]);
-    expect(await pair(d)).toMatchObject({ code: 1 });
+    expect(await pair(d, { agent: "taskbox-agent" })).toMatchObject({ code: 1 });
     expect(readConfig(d.home)).toMatchObject({ ok: true, config: { boxes: [] } });
     w.peers = [peer({ Online: false })];
     w.calls = [];
     const d2 = deps(w, ["1", "yes"]);
-    const s = await pair(d2);
+    const s = await pair(d2, { agent: "taskbox-agent" });
     expect(s).toMatchObject({ code: 1 });
     expect(w.sshCalls()).toEqual([]);
   }, CEILING);
 
   test("refuses a box with no install ID, one that isn't role box, and shared-in nodes", async () => {
-    const code = async (d: TestDeps) => ((await pair(d)) as { code?: number }).code;
+    const code = async (d: TestDeps) => ((await pair(d, { agent: "taskbox-agent" })) as { code?: number }).code;
     const w = new World();
     w.setHello(null);
     let d = deps(w, ["1", "yes"]);
@@ -208,7 +219,7 @@ describe("taskbox box add", () => {
     const w = new World();
     const d = deps(w, ["1", "yes"]);
     d.tty = false;
-    expect(await pair(d)).toMatchObject({ code: 1 });
+    expect(await pair(d, { agent: "taskbox-agent" })).toMatchObject({ code: 1 });
     expect(d.asked).toEqual([]);
     expect(w.calls).toEqual([]);
   }, CEILING);
@@ -217,7 +228,7 @@ describe("taskbox box add", () => {
     const w = new World();
     w.standIns[ADDRESS] = new StandIn(INSTALL_ID);
     const d = deps(w, ["1", "yes"]);
-    await runLine(d, ["box", "add"]);
+    await runLine(d, ["box", "add", "--agent", "taskbox-agent"]);
     expect(w.standIns[ADDRESS]!.sent).toContain("check --away --json --answers 4");
   }, CEILING);
 });
@@ -378,5 +389,5 @@ describe("taskbox self check", () => {
 test("an ssh failure says ssh's own reason, and a missing account names the way through", async () => {
   const { sshStop } = await import("../src/controller/reach.ts");
   expect(sshStop("taskbox-1", "failed", 0, "kex_exchange_identification: read: Connection reset").stop).toBe("ssh to taskbox-1 failed: kex_exchange_identification: read: Connection reset.");
-  expect(sshStop("taskbox-1", "no-account", 0).next).toContain("taskbox box add taskbox-1 --agent remote");
+  expect(sshStop("taskbox-1", "no-account", 0).next).toContain("taskbox box add taskbox-1 --agent ACCOUNT");
 });

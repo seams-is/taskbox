@@ -382,7 +382,7 @@ describe("box add's key and trusting phases", () => {
       return run(argv, o);
     };
     d.uid = process.getuid!();
-    const r = await runLine(d, ["box", "add"]);
+    const r = await runLine(d, ["box", "add", "--agent", "taskbox-agent"]);
     const fp = (await import("../src/approver.ts")).fingerprint(owner.key);
     expect(r.lines).toContain(`Approver key: ${grouped(fp)}`);
     // The fake box is v2.6.1's, with no key offer, so the trusting phase says the offer didn't reach it.

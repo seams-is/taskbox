@@ -7,7 +7,6 @@ import { appendEvent } from "./events.ts";
 import { chooseBoxes, configOrStop, type Deps, helloOf, helloStop, isStop, tailnetOrStop } from "./reach.ts";
 import { stopScreen } from "./commands.ts";
 import { footer, header, type Screen } from "./screens.ts";
-import { AGENT_DEFAULT } from "./ssh.ts";
 import { boxes, type Peer } from "./tailscale.ts";
 
 export interface AddAsk {
@@ -37,12 +36,9 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   const c = configOrStop(d);
   if (isStop(c)) return stopScreen(d, c, null);
   const names = c.config.boxes.map((b) => b.name);
-  const agent = a.agent ?? AGENT_DEFAULT;
   const top = header(names, d.version);
   const pairedNow = names.length ? `Paired with ${names.join(", ")}.` : "Not paired.";
   const none = (stop: string, next: string): Screen => ({ lines: [top, stop, ...footer(pairedNow, "Nothing changed.", next)], code: 1 });
-  const badAgent = agentProblem(agent);
-  if (badAgent) return none(`--agent ${agent.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32)} ${badAgent}.`, "Type taskbox box add with the box's agent account, such as taskbox-agent.");
   if (!d.tty && (!a.yes || a.name === undefined)) return stopScreen(d, { stop: "taskbox box add asks you to pick a box and type yes, so it runs in your own terminal, or with a box's name and -y.", next: "Type taskbox box add in Terminal." }, names);
   d.out(top);
   d.out("finding: the boxes tagged tag:taskbox in this controller's Tailscale.");
@@ -75,6 +71,14 @@ export async function pair(d: Deps, a: AddAsk = {}): Promise<{ box: Paired; fres
   if (!before && c.config.boxes.length >= MAX_BOXES) return none(`taskbox keeps at most ${MAX_BOXES} boxes, and ${MAX_BOXES} are paired.`, "Type taskbox box remove and a name, then taskbox box add.");
   if (c.config.boxes.some((b) => b.node !== peer!.node && b.node.toLowerCase() === peer!.name.toLowerCase())) return none(`${peer.name} is named after another paired box's Tailscale ID.`, "Rename it in the Tailscale admin console, then type taskbox box add.");
 
+  // The account differs per box, so it is never guessed: --agent, the pairing already made, or the person types it.
+  let agent = a.agent ?? before?.agent;
+  if (agent === undefined) {
+    if (!d.tty || a.yes) return none(`taskbox box add needs the account this controller logs in as on ${peer.name}.`, `At ${peer.name}, taskbox status shows it on its Controller line. Then type taskbox box add ${peer.name} --agent ACCOUNT.`);
+    agent = (await d.ask(`Which account on ${peer.name} does this controller log in as? At ${peer.name}, taskbox status shows it on its Controller line. Type it: `)).trim();
+  }
+  const badAgent = agentProblem(agent);
+  if (badAgent) return none(`The account ${agent.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32)} ${badAgent}.`, `At ${peer.name}, taskbox status shows the account on its Controller line.`);
   d.out(`pairing: ${peer.name} (${peer.node}) as ${agent}.`);
   const own = knownHostsFor(d.home, peer.node);
   const trial = `${own}.pairing`;

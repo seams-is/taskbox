@@ -6,7 +6,6 @@ import type { RunResult, Runner } from "./run.ts";
 import { isTailscaleAddress } from "./tailscale.ts";
 
 export const SSH = "/usr/bin/ssh";
-export const AGENT_DEFAULT = "taskbox-agent";
 
 const V261 = /^(?:hello|status --json|jobs [1-9]\d{0,3} --json|log --json|check --json)$/;
 

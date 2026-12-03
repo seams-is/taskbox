@@ -66,7 +66,7 @@ export function peerOrStop(box: Paired, s: TailnetState): { peer: Peer; address:
 export function sshStop(name: string, why: SshFailure, limitMs: number, said?: string): Stop {
   switch (why) {
     case "no-account":
-      return { stop: `${name} has no account for this controller to reach${said ? ` (${said})` : ""}.`, next: `A box upgraded from 2.6.1 keeps its agent account, often remote: type taskbox box add ${name} --agent remote.` };
+      return { stop: `${name} has no account for this controller to reach${said ? ` (${said})` : ""}.`, next: `At ${name}, taskbox status shows the right account on its Controller line. Then type taskbox box add ${name} --agent ACCOUNT.` };
     case "host-key":
       return { stop: `${name}'s host key doesn't match the one paired.`, next: "This may be another machine: check the box yourself before pairing it again." };
     case "refused":
