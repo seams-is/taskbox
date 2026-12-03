@@ -66,8 +66,10 @@ describe("what each reader gets", () => {
     mkdirSync(dirname(p.accountsRecord), { recursive: true });
     const sys = new FakeSys();
     sys.responders.unshift((cmd, args) => (cmd === "/usr/bin/id" && args.join(" ") === "-u remote" ? { code: 0, stdout: `${me}\n`, stderr: "" } : undefined));
+    // The caller is a standard user here, not an admin (who reads as the agent does).
+    sys.responders.unshift((cmd) => (cmd === "/usr/sbin/dseditgroup" ? { code: 67, stdout: "", stderr: "" } : undefined));
     const c = { sys, cfg: { ...CFG, accounts: { ...CFG.accounts, agent: "remote" } }, paths: p, rootUid: me };
-    expect(await checkReader(c, { uid: me, serviceUid: me + 1 })).toBe("names");
+    expect(await checkReader(c, { uid: me, serviceUid: me + 1 }, { uid: me, username: "jo" })).toBe("names");
     writeRecord({ chown: () => {}, rootUid: me }, p.accountsRecord, { made: { remote: { role: "placed", uid: me } } });
     expect(await checkReader(c, { uid: me, serviceUid: me + 1 })).toBe("agent");
     expect(await checkReader(c, { uid: me + 7, serviceUid: me + 1 })).toBe("names");
