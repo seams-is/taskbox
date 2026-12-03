@@ -142,7 +142,6 @@ export const cli = {
   optionConfirmRefuse: "Refuses the change with this ID.",
   optionConnectGithubJobs: "The repo whose jobs the box runs.",
   optionDrainReason: "Why, for the event log.",
-  optionDiagnoseHours: "How many hours of the guard's and the loop's logs to take, 1 to 168. 24 if not given.",
   optionEventsType: "Only events of this type.",
   optionEventsOp: "Only events of this op.",
   optionEventsSubject: "Only events about this subject.",
@@ -215,7 +214,6 @@ export const cli = {
   examplesCheck: ["taskbox check", "taskbox check --away", "taskbox check --json"],
   examplesConnectGithub: ["taskbox connect github", "taskbox connect github --jobs example-org/jobs"],
   examplesDisconnectGithub: ["taskbox disconnect github", "taskbox disconnect github --yes"],
-  examplesDiagnose: ["taskbox diagnose", "taskbox diagnose --hours 6"],
   examplesDrain: ["taskbox drain", "taskbox drain --reason upgrade --timeout 1h"],
   examplesEvents: ["taskbox events --since 1d", "taskbox events -f", "taskbox events --type job.ended --json"],
   examplesImagePull: ["taskbox image pull macos", "taskbox image pull linux --detach"],
@@ -389,7 +387,6 @@ export const cli = {
   summaryLoop: "The loop: takes jobs and runs their VMs, in the service account's session.",
   summaryRollbackWatch: "The rollback watcher the upgrade to v3 leaves, as root.",
   // Command summaries: src/cmd/drain.ts
-  summaryDiagnose: "Gathers the box's logs, daemons, accounts, folders, settings sources and records into one bundle, with no keys or tokens.",
   summaryDrain: "Takes no new jobs, and watches running jobs finish. taskbox resume cancels it.",
   // Command summaries: src/cmd/events.ts
   summaryEvents: "The box's event log: every op, state change and job, as sentences. -f follows it.",

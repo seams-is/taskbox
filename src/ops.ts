@@ -14,7 +14,7 @@ import { moveLines } from "./migrate/status.ts";
 import { tidyRetired } from "./retired.ts";
 import { sourceWords } from "./sourcefail.ts";
 import { AGENT_LABEL, GUARD_LABEL, LAUNCHCTL_MS, OLD_TAILSCALE_SOCKET, REMOTE_SHELL, TAILSCALED_LABEL, type Installed, type Paths, readJson, readStateJson, readStateTail, type Versions } from "./config.ts";
-import { checkAnswer, type CheckReader, logAnswer, statusAnswer } from "./answers.ts";
+import { checkAnswer, logAnswer, statusAnswer } from "./answers.ts";
 import { cleanLeftovers, engineOf, isJobVm, type LoopDeps, removeOldImages } from "./loop.ts";
 import { kitFor } from "./vm.ts";
 import { rows } from "./rows/index.ts";
@@ -220,19 +220,10 @@ export async function statusJson(d: OpsDeps, me: string): Promise<number> {
   return 0;
 }
 
-// Root and the service account read every detail. The box's own agent account, as accounts.json records it, is how
-// a paired controller reads the box: it gets each detail and fix, with secrets out (answers.ts secretsOut).
-export async function checkReader(c: Pick<CheckContext, "sys" | "cfg" | "paths" | "rootUid">, d: Pick<OpsDeps, "uid" | "serviceUid">): Promise<CheckReader> {
-  if (d.uid === 0 || d.uid === d.serviceUid) return "all";
-  const { agentUid } = await import("./workspace/pass.ts");
-  const agent = await agentUid({ sys: c.sys, cfg: c.cfg, p: c.paths, ...(c.rootUid !== undefined ? { rootUid: c.rootUid } : {}) }).catch(() => undefined);
-  return agent !== undefined && agent === d.uid ? "agent" : "names";
-}
-
 export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false): Promise<number> {
   const checks: Check[] = await runChecks(rows("check", c), c);
   if (json) {
-    d.say(JSON.stringify(checkAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));
+    d.say(JSON.stringify(checkAnswer(checks, asService(d) || d.uid === 0)));
     return checks.some((k) => k.status === "FAIL") ? 1 : 0;
   }
   for (const k of checks) {

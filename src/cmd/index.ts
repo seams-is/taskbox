@@ -6,7 +6,6 @@ import * as check from "./check.ts";
 import * as confirm from "./confirm.ts";
 import * as connect from "./connect.ts";
 import * as daemons from "./daemons.ts";
-import * as diagnose from "./diagnose.ts";
 import * as drain from "./drain.ts";
 import * as events from "./events.ts";
 import * as guardwatch from "./guardwatch.ts";
@@ -44,7 +43,6 @@ export const commandFiles: readonly CommandFile[] = [
   { file: "confirm.ts", module: confirm },
   { file: "connect.ts", module: connect },
   { file: "daemons.ts", module: daemons },
-  { file: "diagnose.ts", module: diagnose },
   { file: "drain.ts", module: drain },
   { file: "events.ts", module: events },
   { file: "guardwatch.ts", module: guardwatch },

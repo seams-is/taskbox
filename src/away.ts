@@ -8,7 +8,7 @@ import { rows } from "./rows/index.ts";
 import { forKind, KIND_WORD, kindsOf } from "./config.ts";
 import { footer, UPDATE_FIX } from "./state.ts";
 import { jsonOnly } from "./help.ts";
-import { checkReader, type OpsDeps, stateNow } from "./ops.ts";
+import { type OpsDeps, stateNow } from "./ops.ts";
 import { type CheckReader, secretsOut } from "./answers.ts";
 import { installedCommit, proofHolds, readProof } from "./proof.ts";
 import { readPull } from "./progress.ts";
@@ -175,7 +175,7 @@ export async function away(c: CheckContext, d: OpsDeps, json = false): Promise<n
   const checks = await awayChecks(c);
   const failed = checks.filter((k) => k.status === "FAIL");
   if (json) {
-    d.say(JSON.stringify(awayAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));
+    d.say(JSON.stringify(awayAnswer(checks, d.uid === 0 || d.uid === d.serviceUid)));
     return failed.length ? 1 : 0;
   }
   for (const k of checks) {

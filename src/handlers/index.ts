@@ -2,7 +2,6 @@
 import type { HandlerFile } from "../core/dispatch.ts";
 import * as availability from "./availability.ts";
 import * as connect from "./connect.ts";
-import * as diagnose from "./diagnose.ts";
 import * as keys from "./keys.ts";
 import * as op from "./op.ts";
 import * as poll from "./poll.ts";
@@ -13,7 +12,6 @@ import * as workspace from "./workspace.ts";
 export const handlerFiles: readonly HandlerFile[] = [
   { file: "availability.ts", handlers: availability.handlers },
   { file: "connect.ts", handlers: connect.handlers },
-  { file: "diagnose.ts", handlers: diagnose.handlers },
   { file: "keys.ts", handlers: keys.handlers },
   { file: "op.ts", handlers: op.handlers },
   { file: "poll.ts", handlers: poll.handlers },
