@@ -22,6 +22,7 @@ export const FLAG_HELP: Record<GlobalFlag, string> = {
 
 export const OPTION_HELP: Record<string, string> = {
   "check|--away": cli.optionCheckAway,
+  "status|--detail": cli.optionStatusDetail,
   "confirm|--refuse": cli.optionConfirmRefuse,
   "connect github|--jobs": cli.optionConnectGithubJobs,
   "drain|--reason": cli.optionDrainReason,

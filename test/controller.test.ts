@@ -234,11 +234,20 @@ describe("taskbox box add", () => {
 });
 
 describe("box commands over ssh, from a v3 box", () => {
-  test("status: the box's own lines, sent as --json in the version hello agreed", async () => {
+  test("status --detail: the box's own lines, sent as --json in the version hello agreed", async () => {
+    const { d, box } = v3();
+    const r = await runLine(d, ["status", "--detail"]);
+    expect(r.code).toBe(0);
+    expect(box.sent).toEqual(["hello --json --answers 4,3", "status --detail --json --answers 4"]);
+  }, CEILING);
+
+  test("status: the box read as the live screen reads it, and printed in its look", async () => {
     const { d, box } = v3();
     const r = await runLine(d, ["status"]);
     expect(r.code).toBe(0);
-    expect(box.sent).toEqual(["hello --json --answers 4,3", "status --json --answers 4"]);
+    expect(box.sent.filter((l) => !l.startsWith("hello"))).toEqual(["status --json --answers 4", "release list --json --answers 4", "check --json --answers 4"]);
+    expect(r.lines[0]).toMatch(/^taskbox v\S+  /);
+    expect(r.lines.some((l) => l.startsWith("taskbox-1") && l.includes("● "))).toBe(true);
   }, CEILING);
 
   test("--json passes the box's envelope through, checked by the shared schema", async () => {
@@ -309,9 +318,10 @@ describe("box commands over ssh, from a v3 box", () => {
 
   test("the box's own words and flags: usage errors and renames come from the box's registry, here", async () => {
     const { w, d } = v3();
-    expect(await runLine(d, ["status", "x"])).toMatchObject({ code: 2 });
     for (const cmd of ["nope", "constructor", "toString", "__proto__", "hasOwnProperty"]) expect((await runLine(d, [cmd])).code).not.toBe(0);
     expect(w.calls).toEqual([]);
+    // No machine has the name: a usage error, after this Mac's own name is read.
+    expect(await runLine(d, ["status", "x"])).toMatchObject({ code: 2 });
   }, CEILING);
 
   test("status -w draws the screen itself, again each round", async () => {

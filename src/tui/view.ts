@@ -1,10 +1,10 @@
 // What the live screen shows, from the answers the commands give with --json. Pure: the same data and width make the same frame.
 import { common, status, tui } from "../copy/index.ts";
 import { plainNext } from "../help.ts";
-import { isPaused, jobsSummary, type Light, PAUSED, type PeerState, peerState, type Read, tag } from "../peers.ts";
-import type { Line, Seg, Tone } from "./term.ts";
+import { isPaused, jobsSummary, PAUSED, type PeerState, peerState, type Read, tag } from "../peers.ts";
+import { indent, light, type Line, result, title, TONE, type Tone } from "../ui/print.ts";
 
-export { isPaused, type Read };
+export { isPaused, type Read, TONE };
 
 export type Kind = "status" | "ops" | "releases" | "checks";
 export const READS: Record<Kind, string[]> = {
@@ -65,7 +65,6 @@ export const peerOf = (m: Machine, now: number): PeerState => {
   const f = freshOf(m);
   return peerState({ name: m.name, thisMac: m.self === true, status: m.got.status, checkedAt: m.okAt, now, ...(st ? { step: { n: st.n, of: st.of } } : {}), ...(f ? { fresh: f } : {}) });
 };
-export const TONE: Record<Light, Tone> = { green: "ok", amber: "wait", red: "bad", grey: "dim" };
 
 export function wordOf(m: Machine, now: number): [string, Tone] {
   const p = peerOf(m, now);
@@ -100,8 +99,8 @@ const ago = (ms: number) => {
 
 // One machine's line: its name, state word, version and whether a newer one waits. The marker only in a list of two or more.
 // The light, then the word beside it, so it reads without colour too.
-const lit = (p: PeerState, w = 0): Line => [["● ", TONE[p.light]], [p.word.padEnd(w), TONE[p.light]]];
-export const shownName = (m: Machine) => (m.self ? tui.thisMacName(m.name) : m.name);
+const lit = (p: PeerState, w = 0): Line => light(p.light, p.word, w);
+export const shownName = (m: Machine) => (m.self && m.name !== tui.thisMac ? tui.thisMacName(m.name) : m.name);
 
 function row(m: Machine, picked: boolean | undefined, nameW: number, now: number): Line {
   const p = peerOf(m, now);
@@ -115,14 +114,10 @@ function row(m: Machine, picked: boolean | undefined, nameW: number, now: number
 export const actionsOf = (m: Machine) => tui.actions(shownName(m), m.self ? tui.actionsSelf : tui.actionsBox);
 
 // Each failing check: its name, then its reason and its fix under it.
-function failing(k: Obj, mark: Seg): Line[] {
-  const detail = str(k.detail);
-  const fix = str(k.fix);
-  return [[["  "], mark, [tui.checkName(str(k.name)), "bold"]], ...(detail ? [[[tui.checkReason(detail)]] as Line] : []), ...(fix ? [[[tui.checkFix(fix), "wait"]] as Line] : [])];
-}
+const failing = (k: Obj, how: "fail" | "ask"): Line[] => indent(result(how, str(k.name), str(k.detail), str(k.fix)));
 
 // The picked machine: its state, jobs, an update step by step, failing checks with their fixes.
-export function detail(m: Machine, now: number, named = true): Line[] {
+export function detail(m: Machine, now: number, named = true, withNext = true): Line[] {
   const out: Line[] = [];
   const r = m.got.status;
   const p = peerOf(m, now);
@@ -154,13 +149,13 @@ export function detail(m: Machine, now: number, named = true): Line[] {
   if (!c) out.push([[tui.checksReading, "dim"]]);
   else if (!checks.length) out.push([[c.lines[0] ?? tui.checksReading, "dim"]]);
   else out.push(failedAll.length ? [[tui.checksFail(failed.length, checks.length), failed.length ? "bad" : "wait"]] : [[tui.checksPass(checks.length), "ok"]]);
-  for (const k of failed) out.push(...failing(k, ["✗ ", "bad"]));
+  for (const k of failed) out.push(...failing(k, "fail"));
   if (asker.length) out.push([[tui.checksAsker(asker.length), "wait"]]);
-  for (const k of asker) out.push(...failing(k, ["? ", "wait"]));
+  for (const k of asker) out.push(...failing(k, "ask"));
   if (failedAll.length && failedAll.every((k) => !str(k.detail) && !str(k.fix))) out.push([[tui.checksNoDetail, "dim"]]);
   // The same next step text output shows: a generic one says nothing to act on.
   const next = plainNext(r.lines.find((l) => l.startsWith(common.nextLabel))?.slice(common.nextLabel.length) ?? "") || (r.fix ? plainNext(r.fix) : "");
-  if (next && (tone === "bad" || failed.length)) out.push([], [[tui.next(next), "wait"]]);
+  if (withNext && next && next !== p.detail && (tone === "bad" || failed.length)) out.push([], [[tui.next(next), "wait"]]);
   return out;
 }
 
@@ -192,7 +187,7 @@ function running(r: Run, now: number, room: number): Line[] {
   const secs = (ms: number) => Math.max(0, Math.round(ms / 1000));
   const end: Line = r.code === undefined ? [[tui.runFor(secs(now - r.since)), "wait"]] : r.code === 0 ? [[tui.runDone, "ok"]] : [[tui.runFailed(r.code), "bad"]];
   const quiet: Line[] = r.code === undefined && now - r.last >= 10_000 ? [[[tui.runQuiet(secs(now - r.last)), "dim"]]] : [];
-  const lines = r.lines.slice(-Math.max(1, room - 4 - quiet.length)).map((l): Line => [[l, /^FAIL\b/.test(l) ? "bad" : /^\s+Fix:/.test(l) ? "wait" : ""]]);
+  const lines = r.lines.slice(-Math.max(1, room - 4 - quiet.length)).map((l): Line => [[l, /^(FAIL\b|✗ )/.test(l) ? "bad" : /^\s+Fix:/.test(l) ? "wait" : ""]]);
   return [[[tui.runHeading(r.what, r.box), "bold"]], ...lines, [], end, ...quiet];
 }
 
@@ -215,4 +210,14 @@ export function frame(s: Screen, width: number, height: number): Line[] {
   const lines = [...top, ...body.slice(0, room)];
   while (lines.length < height - said.length - 1) lines.push([]);
   return [...lines, ...said, [[footerOf(s), "dim"]]];
+}
+
+// The view printed once, as taskbox status shows it: the title, then each machine's line and detail, with no keys.
+// At a box the command's own next step ends the output, so the view leaves its own out.
+export function snapshot(s: Pick<Screen, "where" | "version" | "machines" | "now">): Line[] {
+  const first = s.machines[0];
+  const head = s.where === "box" && first ? tui.titleBox(s.version, first.name) : tui.title(s.version);
+  const w = Math.max(0, ...s.machines.map((m) => shownName(m).length));
+  const named = s.machines.map((m) => [row(m, undefined, w, s.now), ...detail(m, s.now, true, s.where === "controller").slice(1)]);
+  return [title(head, s.machines.length ? jobsSummary(s.machines.map((m) => peerOf(m, s.now))) : ""), ...named.flatMap((b) => [[], ...b]), ...(s.machines.length ? [] : [[], [[tui.noBoxes]] as Line])];
 }

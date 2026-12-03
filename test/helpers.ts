@@ -84,6 +84,8 @@ function out(stdout: string): RunResult {
 }
 export function quietBox(sys: FakeSys): void {
   sys.fallbacks.push((cmd, args) => QUIET.find(([line]) => line === [cmd, ...args].join(" "))?.[1]);
+  // status and check name the box: taskbox's tailscaled isn't up on a quiet box.
+  sys.fallbacks.push((cmd, args) => (cmd.endsWith("/tailscale") && args.slice(1).join(" ") === "status --json" ? { code: 1, stdout: "", stderr: "" } : undefined));
   quietAccounts(sys);
 }
 

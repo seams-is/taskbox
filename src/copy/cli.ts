@@ -138,6 +138,7 @@ export const cli = {
   flagQuiet: "Leaves out progress lines and the next step.",
   flagNoInput: "Never asks a question. A command that needs a typed answer stops with exit 2.",
   // Help: the words beside each command's own options
+  optionStatusDetail: "Shows each part of the box in full: downloads, each VM, the last job, the commands you can type.",
   optionCheckAway: "Adds the checks for leaving the box.",
   optionConfirmRefuse: "Refuses the change with this ID.",
   optionConnectGithubJobs: "The repo whose jobs the box runs.",
@@ -245,7 +246,7 @@ export const cli = {
   examplesSettingsApply: ["taskbox settings apply 5e77135e77135e77135e77135e77135e77135e77"],
   examplesSettingsRepo: ["taskbox settings repo example-org/settings"],
   examplesWithdraw: ["taskbox withdraw pc_01JD3S6Y9W8Q4X2N7B5C1V0M3K"],
-  examplesStatus: ["taskbox status", "taskbox status -w", "taskbox status --json"],
+  examplesStatus: ["taskbox status", "taskbox status -w", "taskbox status --detail"],
   examplesStop: ["taskbox stop", "taskbox stop --force --yes"],
   examplesToolRefresh: ["taskbox tool refresh", "taskbox tool refresh --detach"],
   examplesUnlock: ["taskbox unlock", "taskbox help unlock"],
@@ -457,7 +458,7 @@ export const cli = {
   // Command summaries: src/cmd/start.ts
   summaryStart: "Starts the loop, and takes new jobs. Cancels a stop in progress.",
   // Command summaries: src/cmd/status.ts
-  summaryStatus: "The box now: its state, each VM, the last job, the next step. -w re-draws it as it changes.",
+  summaryStatus: "The box now: its state, version, running jobs and failing checks. -w re-draws it as it changes.",
   // Command summaries: src/cmd/stop.ts
   summaryStop: "Drains, then stops the loop. --force stops running jobs. taskbox start cancels it.",
   // Command summaries: src/cmd/tool.ts

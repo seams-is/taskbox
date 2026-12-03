@@ -48,6 +48,8 @@ import { placeTailscaledLog } from "./tslog.ts";
 import { githubReach, type ReachDeps, restartKept } from "./keeperback.ts";
 import { bootOutUnknown, KNOWN_DAEMONS, laterDaemons, MAX_HOLD_MS, readRollbackWatch, type RollbackWatch, removeRollbackWatch, retryAfterMs, rollbackWatchPaths, rollbackWatchState, writeRollbackWatch } from "./hop.ts";
 import { setup, status as statusText, update } from "./copy/index.ts";
+import { checkRow, checkSkipped, checkSummary } from "./ui/checks.ts";
+import { dim, doing, printer, title } from "./ui/print.ts";
 
 export interface OpsDeps {
   sys: Sys;
@@ -245,52 +247,42 @@ function whoami(): { uid: number; username: string } | undefined {
 
 
 // Each row prints as it ends, a row still running after SLOW_MS is named first, and every row has its limit (checks.ts ROW_MS).
-export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false, o: Pick<RunOpts, "rowMs" | "totalMs" | "slowMs"> = {}): Promise<number> {
+// The look is ui/checks.ts's: a title, ✓ and ✗ rows with each fix under its row, the skipped in one line, a count.
+export async function check(c: CheckContext, d: OpsDeps, versions: Versions, json = false, o: Pick<RunOpts, "rowMs" | "totalMs" | "slowMs"> & { name?: string; colour?: boolean } = {}): Promise<number> {
   const bounds = { rowMs: o.rowMs ?? ROW_MS, totalMs: o.totalMs ?? ROWS_MS, ...(o.slowMs !== undefined ? { slowMs: o.slowMs } : {}) };
-  const row = (k: Check) => {
-    d.say(`${k.status.padEnd(4)} ${k.name}${k.detail ? `: ${k.detail}` : ""}`);
-    if (k.fix && k.status === "FAIL") d.say(setup.checkFixLine(k.fix));
-  };
-  const checks: Check[] = await runChecks(rows("check", c), c, json ? bounds : { ...bounds, onSlow: (n) => d.say(statusText.checkingRow(n)), onRow: row });
+  const out = printer(d.say, o.colour === true);
+  if (!json) out(title(o.name ?? d.paths.project, statusText.checkingAside));
+  const checks: Check[] = await runChecks(rows("check", c), c, json ? bounds : { ...bounds, onSlow: (n) => out(doing(statusText.checkingRow(n))), onRow: (k) => out(...checkRow(k)) });
   if (json) {
     d.say(JSON.stringify(checkAnswer(checks, await checkReader(c, d), d.paths.serviceHome)));
     return checks.some((k) => k.status === "FAIL") ? 1 : 0;
   }
-  if (!asService(d)) d.say(setup.checkNeedsService(d.paths.service));
-  d.say("");
-  d.say(setup.checkInstalled(installedLine(d.paths)));
+  const facts: string[] = [];
+  if (!asService(d)) facts.push(setup.checkNeedsService(d.paths.service));
+  facts.push(setup.checkInstalled(installedLine(d.paths)));
   for (const k of kindsOf(c.cfg)) {
     const kc = forKind(c.cfg, k);
     const runner = k === "linux" && !existsSync(d.paths.runnerTarballLinux) ? setup.checkRunnerMissing : "";
-    d.say(`${setup.checkVmsLabel(KIND_WORD[k]).padEnd(11)} ${setup.checkVmRow(kc.label, noControl(kc.imageName ?? kc.image.split("@")[0]!), kc.vmCpus, kc.vmMemoryMB / 1024, runner)}`);
+    facts.push(`${setup.checkVmsLabel(KIND_WORD[k]).padEnd(11)} ${setup.checkVmRow(kc.label, noControl(kc.imageName ?? kc.image.split("@")[0]!), kc.vmCpus, kc.vmMemoryMB / 1024, runner)}`);
   }
-  d.say(setup.checkSlots(slotsLine(c.cfg)));
-  d.say(setup.checkJobSource(sourceLine(c.cfg)));
-  d.say(setup.checkTimings(timingsLine(c.cfg, readJobs(d.paths, c.serviceUid) ?? [], c.serviceUid === undefined ? [] : readRate(d.paths, c.serviceUid))));
-  if (kindsOf(c.cfg).length > 1) d.say(setup.checkLinuxProof(linuxProofLine(readLoopState(d.paths.loopState).linuxProof)));
+  facts.push(setup.checkSlots(slotsLine(c.cfg)));
+  facts.push(setup.checkJobSource(sourceLine(c.cfg)));
+  facts.push(setup.checkTimings(timingsLine(c.cfg, readJobs(d.paths, c.serviceUid) ?? [], c.serviceUid === undefined ? [] : readRate(d.paths, c.serviceUid))));
+  if (kindsOf(c.cfg).length > 1) facts.push(setup.checkLinuxProof(linuxProofLine(readLoopState(d.paths.loopState).linuxProof)));
   const choosing = choiceLine(readLoopState(d.paths.loopState), kindsOf(c.cfg).length);
-  if (choosing) d.say(setup.checkChoosing(choosing, loopChoiceFix(readLoopState(d.paths.loopState).kindChoice)));
-  for (const [name, pin] of Object.entries(versions)) if (!name.startsWith("$")) d.say(`${name.padEnd(11)} ${pin.version}`);
+  if (choosing) facts.push(setup.checkChoosing(choosing, loopChoiceFix(readLoopState(d.paths.loopState).kindChoice)));
+  for (const [name, pin] of Object.entries(versions)) if (!name.startsWith("$")) facts.push(`${name.padEnd(11)} ${pin.version}`);
   const pm = await d.sys.run("/usr/bin/pmset", ["-g"], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
   const sleep = /^\s*sleep\s+(\d+)/m.exec(pm.stdout)?.[1];
-  d.say(setup.checkSleep(sleep === undefined ? setup.checkUnknown : sleep === "0" ? setup.checkSleepNever : setup.checkSleepAfter(sleep, UPDATE_FIX)));
+  facts.push(setup.checkSleep(sleep === undefined ? setup.checkUnknown : sleep === "0" ? setup.checkSleepNever : setup.checkSleepAfter(sleep, UPDATE_FIX)));
   const ssd = await d.sys.run("/usr/sbin/system_profiler", ["SPNVMeDataType"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
-  d.say(setup.checkSsd(/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/i.exec(ssd.stdout)?.[1] ?? setup.checkUnknown));
+  facts.push(setup.checkSsd(/S\.?M\.?A\.?R\.?T\.? status:\s*(.+)/i.exec(ssd.stdout)?.[1] ?? setup.checkUnknown));
+  out(...checkSkipped(checks), [], ...facts.map(dim), [], checkSummary(checks));
   const failed = checks.filter((k) => k.status === "FAIL");
   const s = await stateNow(d);
   const did = allOk(checks) ? setup.checkRanAllOk(checks.length) : setup.checkRanFailed(checks.length, failed.length, failed.map((k) => k.name).join(", "));
-  d.say("");
-  for (const l of checkEnd(checks)) d.say(l);
   for (const l of footer(s, did, failed.length ? jsonOnly(setup.checkNextFix(failed[0]!.name)) : undefined)) d.say(l);
   return failed.length ? 1 : 0;
-}
-
-// The end of taskbox check: how many failed, then the first failing row's fix in full, or that all passed.
-export function checkEnd(checks: readonly Check[], first = checks.find((k) => k.status === "FAIL")): string[] {
-  const failed = checks.filter((k) => k.status === "FAIL").length;
-  const skipped = checks.filter((k) => k.status === "SKIP").length;
-  if (!first) return [skipped ? setup.checkNoneFailed(checks.length, skipped) : setup.checkAllPassed(checks.length)];
-  return [setup.checkSomeFailed(failed, checks.length), setup.checkFixFirst(first.name, first.detail)];
 }
 
 export async function cleanBox(d: OpsDeps, loop: LoopDeps, o: { dryRun?: boolean; yes?: boolean } = {}): Promise<number> {

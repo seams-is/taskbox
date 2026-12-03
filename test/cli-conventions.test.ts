@@ -25,7 +25,7 @@ const help: Want = (r, where) => {
 };
 const statusHelp: Want = (r) => {
   expect([r.code, r.err, r.out[0]]).toEqual([0, [], expect.stringMatching(/^taskbox status: The box now/)]);
-  expect(r.out).toContain("Usage: taskbox status [--json] [-w]");
+  expect(r.out).toContain("Usage: taskbox status [--detail] [--json] [-w]");
   expect(r.out).toContain("Options:");
   expect(r.out).toContain("Examples:");
   expect(r.out).toContain("  taskbox status -w");
@@ -34,7 +34,9 @@ const version: Want = (r, where) => expect([r.code, r.out, r.err]).toEqual([0, [
 const statusText: Want = (r) => {
   expect([r.code, r.err]).toEqual([0, []]);
   expect(r.out.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
-  expect(r.out.some((l) => l.startsWith("  Last job:"))).toBe(true);
+  // The live screen's view, printed once: the title, then the box with its light.
+  expect(r.out[0]).toMatch(/^taskbox (v\S+ )?on \S+  /);
+  expect(r.out.some((l) => l.includes("● "))).toBe(true);
 };
 const PROBES: [string[], Want][] = [
   [[], (r, where) => (where === "box" ? statusText(r, where) : expect([r.code, r.err]).toEqual([0, []]))],
@@ -65,10 +67,10 @@ const PROBES: [string[], Want][] = [
       expect([r.code, r.err]).toEqual([0, []]);
       expect(r.out.join("\n")).not.toContain("\x1b");
       // Two plain snapshots, one after the other.
-      expect(r.out.filter((l) => /^Last job: |^ *Last job: /.test(l.trim()) || l.includes("Last job:")).length).toBe(2);
+      expect(r.out.filter((l) => /^taskbox (v\S+)? ?(on \S+)?  /.test(l)).length).toBe(2);
     },
   ],
-  [["status", "--", "--json"], (r) => expect([r.code, r.out, r.err]).toEqual([2, [], ["taskbox status takes no word after it.", "Usage: taskbox status [--json] [-w]"]])],
+  [["status", "--", "--json"], (r) => expect([r.code, r.out, r.err]).toEqual([2, [], ["taskbox status takes no word after it.", "Usage: taskbox status [--detail] [--json] [-w]"]])],
   [
     ["logs", "-n5"],
     (r) => {
@@ -212,7 +214,7 @@ describe("output", () => {
   test("-q leaves out the next step; the command's own lines stay", async () => {
     const quiet = await atBox(["status", "-q"]);
     expect(quiet.out.some((l) => /^(Now|Did|Next): /.test(l))).toBe(false);
-    expect(quiet.out).toContain("  Last job:  none yet");
+    expect(quiet.out.some((l) => l.includes("● "))).toBe(true);
     const c = await atController(["status", "-q"]);
     expect([c.code, c.out.some((l) => /^(Now|Did|Next): /.test(l))]).toEqual([0, false]);
   }, CEILING * 2);

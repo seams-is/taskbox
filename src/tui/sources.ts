@@ -2,11 +2,13 @@
 import { join } from "node:path";
 import { realClock } from "../clock.ts";
 import { cleanLine } from "../envelope.ts";
+import { tag } from "../peers.ts";
 import { redraws } from "../help.ts";
-import { tui } from "../copy/index.ts";
-import { SELF, startTui, type Source } from "./app.ts";
+import { status as words, tui } from "../copy/index.ts";
+import { paint, printer } from "../ui/print.ts";
+import { SELF, startTui, type Source, WAIT_MS } from "./app.ts";
 import { openTerm, type Tty } from "./term.ts";
-import type { Read } from "./view.ts";
+import { type Kind, type Machine, type Read, READS, snapshot } from "./view.ts";
 
 // Bare taskbox at a terminal that redraws, with a person on both ends.
 export const opens = (argv: readonly string[], p: { stdin: { isTTY?: boolean }; stdout: { isTTY?: boolean }; env: Record<string, string | undefined> } = { stdin: process.stdin, stdout: process.stdout, env: process.env }) => argv.length === 0 && p.stdin.isTTY === true && redraws(p.stdout.isTTY, p.env.TERM);
@@ -48,7 +50,13 @@ function dataKeys(stdin: NodeJS.ReadStream): AsyncIterator<string> & { off(): vo
 type Env = { exit?: number; result?: Record<string, unknown> | null; lines?: string[]; error?: { message?: string; fix?: string | null } | null };
 export const readOf = (e: Env | undefined): Read => (e ? { ok: e.exit === 0, result: e.result ?? null, lines: (e.lines ?? []).map(cleanLine), fix: e.error?.fix ?? null } : { ok: false, result: null, lines: [] });
 
-export async function controllerTui(d: import("../controller/update.ts").UpdateDeps & Partial<import("../controller/main.ts").More>): Promise<number> {
+type ControllerDeps = import("../controller/update.ts").UpdateDeps & Partial<import("../controller/main.ts").More>;
+export async function controllerTui(d: ControllerDeps): Promise<number> {
+  return run(await controllerSource(d));
+}
+
+// The controller's machines: this Mac first, then each paired box, read through forward.ts.
+export async function controllerSource(d: ControllerDeps): Promise<Source> {
   const { readConfig } = await import("../controller/home.ts");
   const { answers, readLine } = await import("../controller/forward.ts");
   const { isStop } = await import("../controller/reach.ts");
@@ -63,7 +71,7 @@ export async function controllerTui(d: import("../controller/update.ts").UpdateD
   const self = (await selfName(tsDeps(d)).catch(() => undefined)) ?? tui.thisMac;
   // This Mac's own commands take no --box.
   const argvOf = (name: string, argv: string[]) => (name === SELF ? argv : [...argv, "--box", name]);
-  return run({
+  return {
     where: "controller",
     self,
     version: () => d.version,
@@ -92,7 +100,7 @@ export async function controllerTui(d: import("../controller/update.ts").UpdateD
         keys.off();
       }
     },
-  });
+  };
 }
 
 // The box's name as the tailnet knows it: taskbox's tailscaled says it to root and the service account; anyone
@@ -148,10 +156,14 @@ export async function selfRead(d: import("../controller/update.ts").UpdateDeps, 
 export type BoxIo = { say(l: string): void; err(l: string): void; ask(p: string): Promise<string>; terminal(): boolean; tty?(argv: string[]): number };
 export type BoxMain = (argv: string[], io?: BoxIo) => Promise<number>;
 export async function boxTui(main: BoxMain, nameOf: () => Promise<string>): Promise<number> {
-  const name = await nameOf();
+  return run(boxSource(main, await nameOf()));
+}
+
+// This box alone, each read its own command with --json.
+export function boxSource(main: BoxMain, name: string): Source {
   let version = "";
   const quiet = (say: (l: string) => void, err: (l: string) => void, asked: { prompt?: boolean }): BoxIo => ({ say, err, ask: async () => "", terminal: () => false, tty: () => ((asked.prompt = true), 1) });
-  return run({
+  return {
     where: "box",
     version: () => version,
     machines: () => [name],
@@ -164,7 +176,7 @@ export async function boxTui(main: BoxMain, nameOf: () => Promise<string>): Prom
       } catch {}
       const r = readOf(e);
       const v = r.result?.release;
-      if (argv[0] === "status" && typeof v === "string") version = `v${v}`;
+      if (argv[0] === "status" && typeof v === "string") version = tag(v);
       return e ? r : { ok: false, result: null, lines: [tui.unknown] };
     },
     act: (_name, argv) => main(argv),
@@ -173,5 +185,50 @@ export async function boxTui(main: BoxMain, nameOf: () => Promise<string>): Prom
       const code = await main(argv, quiet(line, line, asked));
       return { code, ...(asked.prompt ? { prompt: true } : {}) };
     },
-  });
+  };
+}
+
+// taskbox status: every machine, or the one named, read once and printed as the live screen shows it. Exit 1
+// when a machine gave no status, 2 for a name no machine has. With draw, it reads again every everyMs and
+// redraws, each machine's checks and releases every tenth round.
+export interface Printing {
+  only?: string;
+  colour: boolean;
+  say(l: string): void;
+  now(): number;
+  draw?: { lines(ls: string[]): void; footer: string; everyMs: number; sleep(ms: number): Promise<void>; rounds?: number };
+}
+export async function printStatus(src: Source, o: Printing): Promise<number> {
+  let machines: Machine[] = [...(src.self !== undefined ? [{ name: src.self, self: true }] : []), ...src.machines().map((name) => ({ name }))].map((m) => ({ ...m, got: {}, busy: new Set<Kind>(), at: {} }));
+  if (o.only !== undefined) {
+    const named = machines.filter((m) => m.name.toLowerCase() === o.only!.toLowerCase());
+    if (!named.length) {
+      o.say(words.noMachineNamed(o.only, machines.map((m) => m.name).join(", ")));
+      return 2;
+    }
+    machines = named;
+  }
+  const read = async (m: Machine, kind: Kind) => {
+    let stop = () => {};
+    const late = new Promise<Read>((r) => (stop = realClock.after(WAIT_MS[kind], () => r({ ok: false, offline: true, result: null, lines: [tui.noAnswer(Math.round(WAIT_MS[kind] / 1000))] }))));
+    const r = await Promise.race([src.read(m.self ? SELF : m.name, READS[kind]).catch((e: Error): Read => ({ ok: false, result: null, lines: [String(e?.message ?? e)] })), late]).finally(() => stop());
+    if (kind === "status" && !r.offline) m.okAt = o.now();
+    m.got[kind] = kind === "status" || !r.offline ? r : { ...r, offline: false };
+    m.at[kind] = o.now();
+    if (kind === "status" && r.result?.state === "Updating") await read(m, "ops");
+  };
+  // A machine with no status answer at all: out of reach, or an answer that isn't one.
+  const unread = () => machines.some((m) => m.got.status?.result == null);
+  const frame = () => snapshot({ where: src.where, version: src.version(), machines, now: o.now() });
+  if (!o.draw) {
+    await Promise.all(machines.flatMap((m) => (["status", "releases", "checks"] as Kind[]).map((k) => read(m, k))));
+    printer(o.say, o.colour)(...frame());
+    return unread() ? 1 : 0;
+  }
+  for (let i = 0; i < (o.draw.rounds ?? Infinity); i++) {
+    if (i > 0) await o.draw.sleep(o.draw.everyMs);
+    await Promise.all(machines.flatMap((m) => (i % 10 ? ["status"] : ["status", "releases", "checks"]).map((k) => read(m, k as Kind))));
+    o.draw.lines([...frame().map((l) => paint(l, Infinity, o.colour).trimEnd()), "", o.draw.footer]);
+  }
+  return unread() ? 1 : 0;
 }
