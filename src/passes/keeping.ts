@@ -1,7 +1,8 @@
 // Housekeeping of root's shared state, one writer: lasting changes past 24 hours lapse with confirm.lapsed; event log and op records keep within caps by write order, never the clock; outcomes keep an hour; crash temporaries are swept.
 // It also keeps what an upgrade or a rollback can leave undone: the agent account the settings name, taken as v3's with its spool,
 // and the GitHub key keeper's daemon while the box holds App keys.
-import { lchownSync, readdirSync } from "node:fs";
+import { lchownSync, lstatSync, readdirSync, rmSync } from "node:fs";
+import { bundleDir, listBundles } from "../diagnose.ts";
 import { join } from "node:path";
 import { pidAlive } from "../core/child.ts";
 import { bootId, monoNow } from "../core/boot.ts";
@@ -35,6 +36,7 @@ export const keepingPass: PlacedMaker = {
     let boot: string | undefined;
     let tidied = false;
     let unloaded = false;
+    let agentRowAt = -Infinity;
     return everyPass("keeping", "after", GUARD_FULL_MS, async () => {
       const problems: string[] = [];
       const now = c.sys.now();
@@ -51,6 +53,18 @@ export const keepingPass: PlacedMaker = {
         const why = await keepAgent({ sys: c.sys, paths: c.p, chown: c.chown ?? lchownSync, rootUid: root }, agent);
         if (why) problems.push(why);
         else if ((await agentUid({ sys: c.sys, cfg: c.cfg, p: c.p, rootUid: root })) !== undefined) c.log.write(update.logKeepingAgentTaken(agent));
+      }
+      // Root's view of the agent row, which every other reader of taskbox check reads (checks.ts agentRow).
+      // By dynamic import: checks.ts reaches the guard, which reaches this pass.
+      const rowNow = agent === undefined ? undefined : await import("../checks.ts");
+      if (rowNow && now - agentRowAt >= rowNow.AGENT_ROW_EVERY_MS) {
+        agentRowAt = now;
+        try {
+          const { writeAgentRow } = rowNow;
+          await writeAgentRow({ sys: c.sys, cfg: c.cfg, paths: c.p, uid: 0, serviceUid: undefined, rootUid: root }, c.chown ?? lchownSync);
+        } catch (e) {
+          problems.push(update.keepingAgentRowNotWritten(String((e as Error)?.message ?? e).slice(0, 160)));
+        }
       }
       // A tidy deletes, so it waits until this release is proved: while a rollback watch is placed and unproved,
       // the release it can go back to may still need what the tidy would take away.
@@ -80,6 +94,13 @@ export const keepingPass: PlacedMaker = {
         if (!/^(agent|service|admin|pool-[1-9][0-9]?)$/.test(sp)) continue;
         keepOutcomes(s.outcomes(sp), at);
         sweepTemps(s.outcomes(sp), pidAlive);
+      }
+      // A diagnose bundle its asker never read goes after an hour: it carries the guard log.
+      for (const n of listBundles(c.p)) {
+        const f = join(bundleDir(c.p), n);
+        try {
+          if (now - lstatSync(f).mtimeMs > 3_600_000) rmSync(f, { force: true });
+        } catch {}
       }
       sweepTemps(s.dir, pidAlive);
       sweepTemps(s.ops, pidAlive);

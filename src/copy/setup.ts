@@ -520,7 +520,6 @@ export const setup = {
   slotsOne: (gb: number) => `one VM at a time. Before it starts: memory for it, and ${gb} GB free disk`,
   slotsMany: (n: number, macos: number, gb: number, total: number, merge: string) => `${n} VMs at once, macOS at most ${macos} (Apple's licence). Before each start: memory for one more VM, and ${gb} GB free disk for it and for each VM running, so ${total} GB with ${n}${merge}`,
   slotsMerge: (list: string) => `. Merge jobs first: ${list}`,
-  checkFixLine: (fix: string) => `     Fix: ${fix}`,
   checkNeedsService: (service: string) => `(Some checks need ${service}: run taskbox check as ${service} for all of them.)`,
   checkInstalled: (what: string) => `Installed:  ${what}`,
   checkRunnerMissing: ". Its runner isn't installed yet: as your admin user, type taskbox update once more",
@@ -540,10 +539,6 @@ export const setup = {
   checkRanFailed: (n: number, failed: number, names: string) => `Ran ${n} checks: ${failed} failed (${names}).`,
   checkNextFix: (name: string) => `The fix on the ${name} line above.`,
   // The last lines of taskbox check
-  checkAllPassed: (n: number) => `All ${n} checks passed.`,
-  checkNoneFailed: (n: number, skipped: number) => `None of the ${n} checks failed. ${skipped} ${skipped === 1 ? "was" : "were"} skipped.`,
-  checkSomeFailed: (failed: number, n: number) => `${failed} of ${n} checks failed.`,
-  checkFixFirst: (name: string, fix: string) => `Fix first: ${name}: ${fix}`,
   // Also shown for: taskbox prune
   pruneAsService: (service: string) => `Run taskbox prune as ${service}: the images and VMs are ${service}'s.`,
   pruneLeftovers: (n: number, s: string) => `${n} leftover VM${s}.`,

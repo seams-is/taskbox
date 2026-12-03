@@ -6,6 +6,25 @@ export const tui = {
   title: (version: string) => `taskbox ${version}`.trim(),
   titleBox: (version: string, box: string) => `taskbox ${version ? `${version} ` : ""}on ${box}`,
   noBoxes: "No boxes paired yet. Type taskbox box add to pair one.",
+  // How fresh the view is, beside the title
+  updated: (time: string) => `updated ${time}`,
+  refreshing: "refreshing...",
+  thisBox: "this box",
+  thisMac: "this Mac",
+  thisMacName: (name: string) => `${name} (this Mac)`,
+  // The keys that act on the picked machine
+  actions: (name: string, keys: string) => `${name}: ${keys}`,
+  actionsBox: "p pause · u update · c check · l log",
+  actionsSelf: "u update · c check · l log",
+  // This Mac on the controller
+  noJobsYet: "No jobs yet",
+  offersNoJobs: "This Mac offers no jobs yet.",
+  selfNoPause: "This Mac offers no jobs yet, so there is nothing to pause.",
+  selfEventsHeading: "This Mac's own events",
+  // Jobs across every machine, from fresh reads
+  noAnswerFor: (seconds: number) => `No answer ${seconds} s`,
+  jobsRunningOn: (jobs: number, machines: number) => `${jobs} job${jobs === 1 ? "" : "s"} running on ${machines} machine${machines === 1 ? "" : "s"}`,
+  noJobsRunning: "no jobs running",
   // A machine's state word
   reading: "reading...",
   ready: "Ready",
@@ -32,7 +51,8 @@ export const tui = {
   checksReading: "Checks: reading...",
   checksPass: (n: number) => `Checks: all ${n} pass`,
   checksFail: (failed: number, n: number) => `Checks: ${failed} of ${n} fail`,
-  checkRow: (name: string, detail: string) => (detail ? `${name}: ${detail}` : name),
+  checksNoDetail: "Type taskbox check at the box for each reason and fix.",
+  checksAsker: (n: number) => (n === 1 ? "1 more fails as this account reads it. Root's check may pass." : `${n} more fail as this account reads them. Root's check may pass.`),
   next: (fix: string) => `Next: ${fix}`,
   // Messages under the detail
   checking: (box: string) => `Checking ${box}...`,
@@ -45,8 +65,17 @@ export const tui = {
   askResume: (box: string) => `Resume ${box}? It takes jobs again. y/n`,
   askUpdate: (box: string, from: string, to: string) => `Update ${box} from ${from} to ${to}? y/n`,
   nothingDone: "Nothing done.",
+  // Running a command on the screen, its lines as they come
+  runHeading: (what: string, box: string) => `Running ${what} on ${box}...`,
+  runFor: (seconds: number) => `Running for ${seconds} s.`,
+  runQuiet: (seconds: number) => `No new line for ${seconds} s. It is still running. Esc goes back.`,
+  runDone: "Done.",
+  runFailed: (code: number) => `Finished with exit code ${code}.`,
+  runLeft: (what: string) => `Stopped waiting for ${what}. Its answer is not shown.`,
+  runNeedsTerminal: (what: string) => `${what} needs your password or Touch ID. It runs in the plain terminal.`,
   // Running a command in the plain terminal, then back
   runs: (command: string) => `taskbox ${command}`,
+  mayAsk: "It may ask for your password or Touch ID here.",
   back: "Press any key to go back.",
   workspacesIntro: "Workspaces waiting for you, with their own keys. q comes back here.",
   // The log lines
@@ -55,6 +84,7 @@ export const tui = {
   // The keys
   keysList: "↑/↓ select  p pause  u update  c check  l log  r refresh  ? help  q quit",
   keysBox: "p pause  u update  c check  l log  r refresh  ? help  q quit",
+  keysRun: "Esc back",
   keysNone: "? help  q quit",
   keysAsk: "y yes  n no",
   keysBack: "any key goes back",

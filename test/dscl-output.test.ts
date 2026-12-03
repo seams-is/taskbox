@@ -4,7 +4,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { agentSteps, userKey } from "../src/accounts.ts";
-import { agentRow, type CheckContext } from "../src/checks.ts";
+import { agentRow, agentRowFile, type CheckContext, writeAgentRow } from "../src/checks.ts";
+import { dirname } from "node:path";
+import { status } from "../src/copy/index.ts";
 import { paths, REMOTE_SHELL } from "../src/config.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, tempRoot, testBox } from "./helpers.ts";
@@ -69,10 +71,18 @@ describe("dscl's own output", () => {
     const at = (uid: number, a: Record<string, string>): CheckContext => ({ sys: realDscl({ ...a }), cfg: CFG, paths: p, uid, serviceUid: undefined, rootUid: process.getuid!() });
     expect(await agentRow(at(0, attrs))).toMatchObject({ status: "OK" });
     expect((await agentRow(at(0, { ...attrs, ShadowHashData: "" }))).status).toBe("FAIL");
-    // To any other user, dscl reads ShadowHashData as No such key, so it is read as root only.
+    // To any other user, dscl reads ShadowHashData as No such key: so every other reader reads root's answer, which the guard wrote.
     const other = at(502, { ...attrs, ShadowHashData: "" });
-    expect(await agentRow(other)).toMatchObject({ status: "OK" });
-    expect((other.sys as FakeSys).calls.some((c) => c.args.includes("ShadowHashData"))).toBe(false);
+    expect(await agentRow(other)).toMatchObject({ status: "FAIL", detail: status.agentRowStale(AGENT, 15) });
+    const me = process.getuid!();
+    mkdirSync(dirname(agentRowFile(p)), { recursive: true });
+    await writeAgentRow({ ...at(0, { ...attrs, ShadowHashData: "" }), rootUid: me }, () => {});
+    const theirs = { ...other, rootUid: me };
+    expect(await agentRow(theirs)).toEqual(await agentRow(at(0, { ...attrs, ShadowHashData: "" })));
+    expect((theirs.sys as FakeSys).calls.filter((c) => c.cmd === "/usr/bin/dscl")).toEqual([]);
+    // An answer older than 15 minutes is the guard's no longer.
+    (theirs.sys as FakeSys).clock += 16 * 60_000;
+    expect((await agentRow(theirs)).detail).toBe(status.agentRowStale(AGENT, 15));
   });
 
   test("a long value on the line after its key reads as there", async () => {

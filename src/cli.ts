@@ -19,7 +19,7 @@ import { parseLine, pathOf, registry } from "./registry.ts";
 import { sharedPaths, sharedProblem } from "./shared.ts";
 import { realSys } from "./sys.ts";
 import { Stop } from "./install.ts";
-import { boxTui, opens } from "./tui/sources.ts";
+import { boxNameOf, boxTui, opens } from "./tui/sources.ts";
 import { followUpgradeAt, moveOnlyLines, movingNames, moveUnderWay, stepViewAt } from "./migrate/status.ts";
 
 export type { CliDeps } from "./command.ts";
@@ -274,7 +274,8 @@ export async function main(argv: string[], deps: CliDeps = realDeps()): Promise<
   if ((spec.flags ?? []).includes("signed")) {
     if (typeof c.flags.signed === "string") {
       const { signedRun } = await import("./core/asker.ts");
-      const s: CommandSpec = { path: spec.path, summary: spec.summary, who: spec.who, ...(spec.flags ? { flags: spec.flags } : {}), shell: true, run: signedRun, did: cli.didSignedRequest };
+      const after = spec.afterSigned;
+      const s: CommandSpec = { path: spec.path, summary: spec.summary, who: spec.who, ...(spec.flags ? { flags: spec.flags } : {}), shell: true, run: after ? async (x) => after(x, await signedRun(x)) : signedRun, did: cli.didSignedRequest };
       const sc: BoxCtx = { ...c, spec: s };
       return sc.json ? answer(sc, name) : text(sc, say);
     }
@@ -425,4 +426,4 @@ async function answer(c: BoxCtx, name: string | null): Promise<number> {
 
 // Bare taskbox at a terminal opens the live screen (src/tui/); everything else runs as typed.
 const argv0 = process.argv.slice(2);
-if (import.meta.main) void (opens(argv0) ? boxTui((a, io) => main(a, io ? { ...realDeps(), ...io } : realDeps())) : main(argv0)).then((code) => process.exit(code));
+if (import.meta.main) void (opens(argv0) ? boxTui((a, io) => main(a, io ? { ...realDeps(), ...io } : realDeps()), () => boxNameOf(realSys("/"))) : main(argv0)).then((code) => process.exit(code));

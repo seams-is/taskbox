@@ -138,10 +138,13 @@ export const cli = {
   flagQuiet: "Leaves out progress lines and the next step.",
   flagNoInput: "Never asks a question. A command that needs a typed answer stops with exit 2.",
   // Help: the words beside each command's own options
+  optionStatusDetail: "Shows each part of the box in full: downloads, each VM, the last job, the commands you can type.",
   optionCheckAway: "Adds the checks for leaving the box.",
+  optionCheckCached: "Shows the last full check the box ran, with its age, and runs none.",
   optionConfirmRefuse: "Refuses the change with this ID.",
   optionConnectGithubJobs: "The repo whose jobs the box runs.",
   optionDrainReason: "Why, for the event log.",
+  optionDiagnoseHours: "How many hours of the guard's and the loop's logs to take, 1 to 168. 24 if not given.",
   optionEventsType: "Only events of this type.",
   optionEventsOp: "Only events of this op.",
   optionEventsSubject: "Only events about this subject.",
@@ -214,6 +217,7 @@ export const cli = {
   examplesCheck: ["taskbox check", "taskbox check --away", "taskbox check --json"],
   examplesConnectGithub: ["taskbox connect github", "taskbox connect github --jobs example-org/jobs"],
   examplesDisconnectGithub: ["taskbox disconnect github", "taskbox disconnect github --yes"],
+  examplesDiagnose: ["taskbox diagnose", "taskbox diagnose --hours 6"],
   examplesDrain: ["taskbox drain", "taskbox drain --reason upgrade --timeout 1h"],
   examplesEvents: ["taskbox events --since 1d", "taskbox events -f", "taskbox events --type job.ended --json"],
   examplesImagePull: ["taskbox image pull macos", "taskbox image pull linux --detach"],
@@ -243,7 +247,7 @@ export const cli = {
   examplesSettingsApply: ["taskbox settings apply 5e77135e77135e77135e77135e77135e77135e77"],
   examplesSettingsRepo: ["taskbox settings repo example-org/settings"],
   examplesWithdraw: ["taskbox withdraw pc_01JD3S6Y9W8Q4X2N7B5C1V0M3K"],
-  examplesStatus: ["taskbox status", "taskbox status -w", "taskbox status --json"],
+  examplesStatus: ["taskbox status", "taskbox status -w", "taskbox status --detail"],
   examplesStop: ["taskbox stop", "taskbox stop --force --yes"],
   examplesToolRefresh: ["taskbox tool refresh", "taskbox tool refresh --detach"],
   examplesUnlock: ["taskbox unlock", "taskbox help unlock"],
@@ -387,6 +391,7 @@ export const cli = {
   summaryLoop: "The loop: takes jobs and runs their VMs, in the service account's session.",
   summaryRollbackWatch: "The rollback watcher the upgrade to v3 leaves, as root.",
   // Command summaries: src/cmd/drain.ts
+  summaryDiagnose: "Gathers the box's logs, daemons, accounts, folders, settings sources and records into one bundle, with no keys or tokens.",
   summaryDrain: "Takes no new jobs, and watches running jobs finish. taskbox resume cancels it.",
   // Command summaries: src/cmd/events.ts
   summaryEvents: "The box's event log: every op, state change and job, as sentences. -f follows it.",
@@ -454,7 +459,7 @@ export const cli = {
   // Command summaries: src/cmd/start.ts
   summaryStart: "Starts the loop, and takes new jobs. Cancels a stop in progress.",
   // Command summaries: src/cmd/status.ts
-  summaryStatus: "The box now: its state, each VM, the last job, the next step. -w re-draws it as it changes.",
+  summaryStatus: "The box now: its state, version, running jobs and failing checks. -w re-draws it as it changes.",
   // Command summaries: src/cmd/stop.ts
   summaryStop: "Drains, then stops the loop. --force stops running jobs. taskbox start cancels it.",
   // Command summaries: src/cmd/tool.ts

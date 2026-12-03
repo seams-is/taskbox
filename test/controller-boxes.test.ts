@@ -21,7 +21,8 @@ function two(): { w: World; d: TestDeps } {
   writeConfig(d.home, controllerConfig([ONE, TWO]));
   return { w, d };
 }
-const status = (d: TestDeps, ...more: string[]) => runLine(d, ["status", "--box", "all", ...more]);
+// The detailed layout, each box's own lines as it sends them.
+const status = (d: TestDeps, ...more: string[]) => runLine(d, ["status", "--detail", "--box", "all", ...more]);
 
 describe("status over every paired box", () => {
   test("--box all: one block a box, each the box's own lines", async () => {
@@ -98,7 +99,7 @@ describe("--box picks one, or box use", () => {
     const { w, d } = two();
     expect((await runLine(d, ["box", "use", "taskbox-2"])).code).toBe(0);
     expect(readConfig(d.home)).toMatchObject({ ok: true, config: { default: NODE2 } });
-    await runLine(d, ["status"]);
+    await runLine(d, ["status", "--detail"]);
     expect(w.sshTo().every((c) => c.startsWith(ADDRESS2))).toBe(true);
     d.ask = async () => "taskbox-2";
     expect((await boxRemove(d, "taskbox-2")).code).toBe(0);
@@ -296,7 +297,7 @@ describe("a box whose key or install ID changed", () => {
     const { w, old } = changed();
     const d = deps(w);
     writeConfig(d.home, controllerConfig([old]));
-    const r = await runLine(d, ["status"]);
+    const r = await runLine(d, ["status", "--detail"]);
     expect(r.code).toBe(1);
     expect(r.lines.join(" ")).not.toContain("box add");
   }, CEILING);

@@ -235,9 +235,14 @@ export function seal(to: string, salt: string, text: string, rand: (n: number) =
   return Buffer.concat([ephX, iv, c.getAuthTag(), ct]).toString("base64url");
 }
 
+// The public key goes on the line as --seal KEY, and a word that starts with "-" reads as a flag: about 1 key in 64
+// in base64url, which the box's shell refused as "--seal needs key". Such a key is made again.
 export function sealPair(): { pub: string; priv: KeyObject } {
-  const k = generateKeyPairSync("x25519");
-  return { pub: (k.publicKey.export({ format: "jwk" }) as { x: string }).x, priv: k.privateKey };
+  for (;;) {
+    const k = generateKeyPairSync("x25519");
+    const pub = (k.publicKey.export({ format: "jwk" }) as { x: string }).x;
+    if (!pub.startsWith("-")) return { pub, priv: k.privateKey };
+  }
 }
 export function openSealed(priv: KeyObject, salt: string, sealed: string): string | undefined {
   try {

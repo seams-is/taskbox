@@ -3,7 +3,7 @@
 // user, the statement signed, the tree the statement's, the programs the record's.
 import { release } from "../copy/index.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gitTreeSha } from "../hop.ts";
 import { parseStatement, signerPrints, signersProblem, tagOf } from "../release.ts";
@@ -14,6 +14,7 @@ import { type Fetch, findRelease, get, MAX, releaseProblem, SIGNATURE, STATEMENT
 import type { SignedCheck } from "../controller/signers.ts";
 import { readPin } from "../controller/signers.ts";
 import { bunPin, currentTag } from "../controller/update.ts";
+import { Refused, unpack } from "../controller/unpack.ts";
 
 export const SIGN_ROOT = "/Library/Application Support/taskbox-sign";
 // bun itself runs with an empty HOME, so no bun config of the signing user's is read.
@@ -261,7 +262,6 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     } catch {
       throw new Stop(release.installFilesChanged(checkout!));
     }
-    if (!listed) cpSync(join(d.home.releases, tag, "app"), L.app, { recursive: true });
     // The install before's keys, which no user process can change; then this controller's pin, or the keys
     // the checkout pins, which hold only if the signed statement names this very tree.
     const pin = checkout ? (existsSync(join(L.app, "signers", "allowed_signers")) ? { pinned: readFileSync(join(L.app, "signers", "allowed_signers"), "utf8") } : release.installPinsNoKey(tag)) : readPin(d.home);
@@ -279,7 +279,21 @@ export async function installSigner(d: InstallDeps, o: InstallOptions): Promise<
     if (!v.ok) throw new Stop(release.installStatementWhy(tag, v.why));
     const s = parseStatement(new TextDecoder().decode(files[STATEMENT]!));
     if (!s || tagOf(s.version) !== tag) throw new Stop(release.installStatementNotForTag(tag));
-    if (gitTreeSha(L.app) !== s.tree) throw new Stop(checkout ? release.installTreeNotCheckout(checkout, tag) : release.installTreeNotCopy(tag));
+    // From a controller, the files are the release's own tarball, the one the statement signs, never the controller's
+    // unpacked folder, which keeps no executable bit and may hold more.
+    if (!listed) {
+      const url = found.value.assets[s.tarball];
+      const tgz = url ? await get(d.fetch, url, MAX.tarball, 600_000) : undefined;
+      if (!tgz?.ok) throw new Stop(tgz ? releaseProblem(tgz.why, src, tag) : release.installNoTarball(tag));
+      if (sha(tgz.value) !== s.sha256) throw new Stop(release.installTarballNotSigned(tag));
+      try {
+        unpack(tgz.value, L.app, { exec: true });
+      } catch (e) {
+        if (e instanceof Refused) throw new Stop(release.installTarballRefused(tag, e.message));
+        throw e;
+      }
+    }
+    if (gitTreeSha(L.app) !== s.tree) throw new Stop(checkout ? release.installTreeNotCheckout(checkout, tag) : release.installTreeNotTarball(tag));
     const pinBun = bunPin(L.app);
     if (!pinBun) throw new Stop(release.installNoBunPin(tag));
     const zip = await get(d.fetch, pinBun.url, 150_000_000, 300_000);

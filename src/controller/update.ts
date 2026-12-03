@@ -351,6 +351,12 @@ function isLink(p: string): boolean {
 export const CHECK_EVERY_MS = 24 * 3600_000;
 
 export async function updateNote(d: UpdateDeps): Promise<string | undefined> {
+  const r = await latestRelease(d);
+  return r && newer(r.latest, r.own) ? controller.updateNoteOut(r.latest) : undefined;
+}
+
+// The release this controller runs and the newest out, read at most once a day.
+export async function latestRelease(d: UpdateDeps): Promise<{ own: string; latest: string } | undefined> {
   const c = readConfig(d.home);
   if (!c.ok || !c.config.source) return undefined;
   const own = currentTag(d.home);
@@ -369,7 +375,7 @@ export async function updateNote(d: UpdateDeps): Promise<string | undefined> {
       writePrivateFile(d.home.updateCheck, JSON.stringify({ checkedAt: d.now(), latest }));
     } catch {}
   }
-  return newer(latest, own) ? controller.updateNoteOut(latest) : undefined;
+  return { own, latest };
 }
 
 // self rollback: back to the release kept beside the one in use, verified at install, so nothing is downloaded.

@@ -17,7 +17,7 @@ import { ownerScreen } from "./screen.ts";
 import { agentShellArgv, fix, setup } from "./setup.ts";
 import { eventLine, readEvents } from "./events.ts";
 import { asciiJson, forward } from "./forward.ts";
-import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, REPO } from "./home.ts";
+import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, REPO, writePrivateFile } from "./home.ts";
 import { readLines, serve } from "./mcp.ts";
 import { AFTER, boxRemove, boxUse, pair } from "./pair.ts";
 import { boxInstall, HOST } from "./boxinstall.ts";
@@ -178,6 +178,23 @@ export async function asOneEnvelope(d: Deps, command: string, io: Io, flow: (jio
 
 const own = (d: Deps, command: string, s: Screen & { result?: Record<string, unknown> }) => asciiJson(envelope({ command, box: null, at: d.now(), exit: s.code, lines: s.lines, result: s.result ?? {} }));
 
+// taskbox status as the live screen shows it: every machine, or the one named by NAME or --box. --json, --detail
+// and anything else go to the box as typed.
+export function statusWords(argv: readonly string[]): { only?: string; watch: boolean } | undefined {
+  if (argv[0] !== "status") return undefined;
+  let only: string | undefined;
+  let watch = false;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "-w" || a === "--watch") watch = true;
+    else if (a === "-q" || a === "--quiet" || a === "--no-input") continue;
+    else if (only === undefined && a === "--box" && argv[i + 1] !== undefined && NAME.test(argv[i + 1]!)) only = argv[++i];
+    else if (only === undefined && !a.startsWith("-") && NAME.test(a)) only = a;
+    else return undefined;
+  }
+  return { ...(only !== undefined && only !== "all" ? { only } : {}), watch };
+}
+
 export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], outer: Io): Promise<number> {
   const answered = answerFront(typed, controllerHelpSet, () => d.version, d.now(), outer.out, outer.err ?? outer.out);
   if (answered !== undefined) return answered;
@@ -230,7 +247,25 @@ export async function dispatch(d: UpdateDeps & Partial<More>, typed: string[], o
     const run = (o: (l: string) => void) => screenAct(d, p.args[0]!, p.args.slice(1), p.opts.double === true, box, o);
     return argv.includes("--json") ? asOneEnvelope(d, "workspace.screen", io, (jio) => run(jio.out)) : run(io.out);
   }
+  const view = statusWords(argv);
+  if (view) {
+    const { controllerSource, printStatus } = await import("../tui/sources.ts");
+    const { colourOn } = await import("../ui/print.ts");
+    const { WATCH_MS } = await import("./forward.ts");
+    const quiet = { ...d, out: () => {}, ask: async () => "" };
+    const draw = { lines: outer.draw, footer: controller.forwardWatchFooter, everyMs: WATCH_MS, sleep: (ms: number) => d.sleep(ms), ...(outer.rounds !== undefined ? { rounds: outer.rounds } : {}) };
+    // A box by its name or its Tailscale ID.
+    const { readConfig } = await import("./home.ts");
+    const c = view.only === undefined ? undefined : readConfig(d.home);
+    const only = view.only === undefined ? undefined : ((c?.ok ? findBox(c.config, view.only)?.name : undefined) ?? view.only);
+    const o = { colour: colourOn(redraws(process.stdout.isTTY, process.env.TERM), process.env), say: io.out, now: () => d.now(), ...(only !== undefined ? { only } : {}), ...(view.watch ? { draw } : {}) };
+    return printStatus(await controllerSource(quiet), o);
+  }
   const mine = CONTROLLER.some((s) => s.path.every((w, i) => argv[i] === w)) || (CONTROLLER.some((s) => s.path[0] === argv[0]) && !registry().some((s) => s.path[0] === argv[0]));
+  if (!mine && argv[0] === "diagnose" && !argv.includes("--help") && !argv.includes("-h")) {
+    const { diagnoseFromController } = await import("./diagnose.ts");
+    return diagnoseFromController(d, argv, io);
+  }
   if (!mine) return forward(d, argv, io);
   const p = parse(CONTROLLER, argv);
   const json = p.ok && p.flags.json === true;
@@ -400,8 +435,20 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     const k = appOf(join(keyDir, `${FIDO_HANDLE}.pub`));
     return !!k && k.app === RELEASE_APP && signerLines(pinned).some((l) => signerFingerprint(l) === signerFingerprint(k.line));
   })();
-  const key = typeof opts.key === "string" ? opts.key : join(keyDir, ykPinned ? FIDO_HANDLE : "id_ecdsa_sk_rk");
-  if (!existsSync(key)) return io.out(controller.signNoKeyAt(key)), EXIT.failed;
+  // --key, else the file named last time, else the key taskbox made; asked for once, and kept after it signs.
+  const made = join(keyDir, ykPinned ? FIDO_HANDLE : "id_ecdsa_sk_rk");
+  const keptAt = join(d.home.dir, "release-key-path");
+  const kept = (() => {
+    try {
+      const p = readFileSync(keptAt, "utf8").trim();
+      return p.startsWith("/") ? p : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  let key = typeof opts.key === "string" ? opts.key : kept && existsSync(kept) ? kept : existsSync(made) ? made : undefined;
+  if (!key && d.tty) key = (await d.ask(controller.signAskKey)).trim() || undefined;
+  if (!key || !key.startsWith("/") || !existsSync(key)) return io.out(controller.signNoKeyAt(key ?? made)), EXIT.failed;
   const onKey = appOf(`${key}.pub`)?.app === RELEASE_APP;
   if (onKey && !fido) return io.out(controller.signKeyOnSecurityKey), EXIT.failed;
   const signer = onKey ? fido!(key) : enclaveSigner(key);
@@ -411,7 +458,9 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
   const ghDir = mkdtempSync(join(work, "gh-"));
   try {
     const sd = { run: d.run, gh: L.gh, ghEnv: { GH_TOKEN: token, GH_CONFIG_DIR: ghDir, HOME: ghDir }, signer, repo, work, ask: d.ask, out: io.out, tty: d.tty };
-    return opts.revoke === true ? await revokeTransition(sd, version) : await sign(sd, version.replace(/^v/, ""));
+    const code = opts.revoke === true ? await revokeTransition(sd, version) : await sign(sd, version.replace(/^v/, ""));
+    if (code === 0 && key !== made && key !== kept) writePrivateFile(keptAt, `${key}\n`);
+    return code;
   } finally {
     rmSync(ghDir, { recursive: true, force: true });
   }

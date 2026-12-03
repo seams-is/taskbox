@@ -2,14 +2,15 @@
 // own user in place of root, with a fake GitHub, gh, OpenSSH and otool; ditto and sh are the real ones,
 // and the statement is checked by the real ssh-keygen.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { home, setUpController } from "../src/controller/home.ts";
 import type { Runner } from "../src/controller/run.ts";
-import { pinFile } from "../src/controller/signers.ts";
+import { update } from "../src/controller/update.ts";
+import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { gitTreeSha } from "../src/hop.ts";
-import { NAMESPACE, statementText, verifySigned } from "../src/release.ts";
+import { NAMESPACE, statementText, verifyRelease, verifySigned } from "../src/release.ts";
 import { installProblem, installSigner, layout, ownedProblem, parseRecord, wrapperText } from "../src/release/signroot.ts";
 import { realKeygen, sha, statementFor } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
@@ -24,39 +25,62 @@ export const realRunner: Runner = async (argv, o) => {
   return { code, stdout, stderr, timedOut: false, tooBig: false };
 };
 
-export function signWorld(o: { signer?: ReturnType<typeof keyPair>; fido?: boolean; answer?: string } = {}) {
+// A controller made the way a real one is: the release is git archive's tarball of a tagged commit
+// (as release/tarball.sh makes it), with a dotfile and an executable file, installed by update.ts's
+// first install from a fake GitHub, checked by the real verifyRelease.
+export async function signWorld(o: { signer?: ReturnType<typeof keyPair>; fido?: boolean; answer?: string } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "taskbox-signroot-")));
   const userHome = join(base, "user");
   mkdirSync(join(userHome, "Library"), { recursive: true });
   const h = home(userHome);
-  setUpController(h, { owner: "example-org", repo: "taskbox-public" });
   const key = keyPair();
-  writeFileSync(pinFile(h), key.line);
   // bun's zip, as its release carries it.
   const z = join(base, "zip");
   mkdirSync(join(z, "bun-darwin-aarch64"), { recursive: true });
   writeFileSync(join(z, "bun-darwin-aarch64", "bun"), "#!/bin/sh\necho bun\n");
   Bun.spawnSync(["/usr/bin/ditto", "-c", "-k", "--keepParent", join(z, "bun-darwin-aarch64"), join(base, "bun.zip")]);
   const zip = new Uint8Array(readFileSync(join(base, "bun.zip")));
-  // The release this controller runs.
-  const app = join(h.releases, "v3.0.1", "app");
-  mkdirSync(join(app, "signers"), { recursive: true });
-  mkdirSync(join(app, "src", "controller"), { recursive: true });
-  writeFileSync(join(app, "signers", "allowed_signers"), key.line);
-  writeFileSync(join(app, "bunfig.run.toml"), "# nothing\n");
-  writeFileSync(join(app, "src", "controller", "main.ts"), "// main\n");
-  writeFileSync(join(app, "versions.json"), JSON.stringify({ bun: { version: "1.4.4", url: BUN, sha256: sha(zip) } }));
-  symlinkSync(join(h.releases, "v3.0.1"), h.current);
-  const statement = statementText(statementFor("3.0.1", { tree: gitTreeSha(app) }));
-  const sig = sshsig(o.signer ?? key, new TextEncoder().encode(statement), { namespace: NAMESPACE });
+  // The release's tagged commit.
+  const repo = join(base, "repo");
+  for (const d of ["signers", "src/controller", "release", ".github/workflows"]) mkdirSync(join(repo, d), { recursive: true });
+  writeFileSync(join(repo, "signers", "allowed_signers"), key.line);
+  writeFileSync(join(repo, "bunfig.run.toml"), "# nothing\n");
+  writeFileSync(join(repo, "src", "controller", "main.ts"), "// main\n");
+  writeFileSync(join(repo, "release", "tarball.sh"), "#!/bin/bash\necho tarball\n", { mode: 0o755 });
+  writeFileSync(join(repo, ".github", "workflows", "ci.yml"), "on: push\n");
+  writeFileSync(join(repo, "versions.json"), JSON.stringify({ bun: { version: "1.4.4", url: BUN, sha256: sha(zip) } }));
+  const git = (...a: string[]) => Bun.spawnSync(["/usr/bin/git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+  for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "r"], ["tag", "v3.0.1"]]) git(...a);
+  const tree = git("rev-parse", "HEAD^{tree}").stdout.toString().trim();
+  const tarball = new Uint8Array(Bun.gzipSync(new Uint8Array(git("archive", "--format=tar", "--prefix=taskbox/", "v3.0.1").stdout)));
+  const list = revokeListText([]);
+  const statement = statementText(statementFor("3.0.1", { tree, sha256: sha(tarball), assets: { [REVOKES]: sha(list) }, minFrom: "3.0.0" }));
+  const sig = sshsig(key, new TextEncoder().encode(statement), { namespace: NAMESPACE });
   const dl = (n: string) => `https://github.com/example-org/taskbox-public/releases/download/v3.0.1/${n}`;
+  const rel = JSON.stringify({ tag_name: "v3.0.1", draft: false, prerelease: false, assets: ["statement.json", "statement.json.sig", "taskbox-v3.0.1.tar.gz", REVOKES].map((name) => ({ name, browser_download_url: dl(name) })) });
   const web: Record<string, Uint8Array | string> = {
-    "https://api.github.com/repos/example-org/taskbox-public/releases/tags/v3.0.1": JSON.stringify({ tag_name: "v3.0.1", draft: false, prerelease: false, assets: ["statement.json", "statement.json.sig", "taskbox-v3.0.1.tar.gz"].map((name) => ({ name, browser_download_url: dl(name) })) }),
+    "https://api.github.com/repos/example-org/taskbox-public/releases/tags/v3.0.1": rel,
+    "https://api.github.com/repos/example-org/taskbox-public/releases?per_page=100": `[${rel}]`,
     [dl("statement.json")]: statement,
     [dl("statement.json.sig")]: sig,
+    [dl("taskbox-v3.0.1.tar.gz")]: tarball,
+    [dl(REVOKES)]: list,
     [BUN]: zip,
   };
-  const fetch = async (url: string) => (web[url] !== undefined ? new Response(web[url]) : new Response("no", { status: 404 }));
+  const fetched: string[] = [];
+  const fetch = async (url: string) => (fetched.push(url), web[url] !== undefined ? new Response(web[url]) : new Response("no", { status: 404 }));
+  // The controller's first install, from a download whose signers file pins the release key.
+  const boot = join(base, "download");
+  mkdirSync(join(boot, "signers"), { recursive: true });
+  writeFileSync(join(boot, "signers", "allowed_signers"), key.line);
+  const installed: string[] = [];
+  const first = await update(
+    { run: realRunner, home: h, version: "v3.0.0", now: () => Date.UTC(2026, 10, 28), sleep: async () => {}, ask: async () => "yes", tty: true, out: (l) => void installed.push(l), userHome, fetch, verify: (v) => verifyRelease(realKeygen, v), signed, arch: "arm64" },
+    { first: { from: { owner: "example-org", repo: "taskbox-public" }, bootstrap: boot, path: "" } },
+  );
+  if (first.code !== 0) throw new Error([...installed, ...first.lines].join("\n"));
+  // A release signed by another key, served from then on.
+  if (o.signer) web[dl("statement.json.sig")] = sshsig(o.signer, new TextEncoder().encode(statement), { namespace: NAMESPACE });
   // gh, and Homebrew's OpenSSH with one library of its own.
   const gh = join(base, "brew", "bin", "gh");
   mkdirSync(join(base, "brew", "bin"), { recursive: true });
@@ -84,12 +108,12 @@ export function signWorld(o: { signer?: ReturnType<typeof keyPair>; fido?: boole
   const root = join(base, "sign-root");
   const d = { run, fetch, home: h, signed, ask: async () => o.answer ?? "yes", out: (l: string) => void said.push(l), tty: true };
   const opts = { root, uid: UID, elevate: [], ghPaths: [join(base, "nowhere"), gh], fidoPaths: o.fido === false ? [] : [join(base, "brew", "bin", "ssh-keygen")] };
-  return { base, h, d, opts, root, said, calls, key, lib };
+  return { base, h, d, opts, root, said, calls, key, lib, repo, tree, web, fetched };
 }
 
 describe("taskbox sign --install", () => {
   test("puts the release's tree, its bun, gh and OpenSSH in a folder of root's, checks it, and every run checks it again", async () => {
-    const w = signWorld();
+    const w = await signWorld();
     expect(await installSigner(w.d, w.opts)).toBe(0);
     expect(w.said.at(-1)).toBe(`Installed. taskbox sign runs from ${w.root} from now on.`);
     const L = layout(w.root);
@@ -102,6 +126,13 @@ describe("taskbox sign --install", () => {
     expect(w.said).toContain(`  gh:      a copy of ${join(w.base, "brew", "bin", "gh")}`);
     expect(w.said.some((l) => l.startsWith("  OpenSSH: a copy of") && l.endsWith("with 1 libraries"))).toBe(true);
     expect(await installProblem(w.root, UID, signed, w.base)).toEqual({ record: rec });
+    // The controller's unpacked copy keeps no executable bit, so its tree isn't the tag's; the install's files come from the signed tarball.
+    expect(lstatSync(join(w.h.releases, "v3.0.1", "app", "release", "tarball.sh")).mode & 0o111).toBe(0);
+    expect(gitTreeSha(join(w.h.releases, "v3.0.1", "app"))).not.toBe(w.tree);
+    expect(lstatSync(join(L.app, "release", "tarball.sh")).mode & 0o100).toBe(0o100);
+    expect(readFileSync(join(L.app, ".github", "workflows", "ci.yml"), "utf8")).toBe("on: push\n");
+    expect(gitTreeSha(L.app)).toBe(w.tree);
+    expect(w.fetched).toContain("https://github.com/example-org/taskbox-public/releases/download/v3.0.1/taskbox-v3.0.1.tar.gz");
     // The stage is gone; and it installs again over itself, checked against the install before.
     expect(await installSigner(w.d, w.opts)).toBe(0);
   }, 30_000);
@@ -115,7 +146,7 @@ describe("taskbox sign --install", () => {
       (L: ReturnType<typeof layout>) => [writeFileSync(L.bun, "#!/bin/sh\necho other\n"), "bun isn't the copy its record names"] as const,
       (L: ReturnType<typeof layout>) => [writeFileSync(L.wrapper, "#!/bin/sh\nexec /tmp/other\n"), "its bin/taskbox-sign isn't the one taskbox writes"] as const,
     ]) {
-      const w = signWorld();
+      const w = await signWorld();
       expect(await installSigner(w.d, w.opts)).toBe(0);
       const [, why] = harm(layout(w.root));
       expect(await installProblem(w.root, UID, signed, w.base)).toEqual({ why });
@@ -123,18 +154,26 @@ describe("taskbox sign --install", () => {
   }, 60_000);
 
   test("refuses a release its pinned keys didn't sign, and installs nothing without yes", async () => {
-    const a = signWorld({ signer: keyPair() });
+    const a = await signWorld({ signer: keyPair() });
     expect(await installSigner(a.d, a.opts)).toBe(1);
     expect(a.said.at(-1)).toBe("Not installed: v3.0.1's statement: the release isn't signed by a pinned release key.");
     expect(existsSync(a.root)).toBe(false);
-    const b = signWorld({ answer: "no" });
+    const b = await signWorld({ answer: "no" });
     expect(await installSigner(b.d, b.opts)).toBe(1);
     expect(b.said.at(-1)).toBe("Not installed: you didn't type yes.");
     expect(existsSync(b.root)).toBe(false);
   }, 30_000);
 
+  test("a tarball that isn't the one the statement signs is refused, and nothing is installed", async () => {
+    const w = await signWorld();
+    w.web["https://github.com/example-org/taskbox-public/releases/download/v3.0.1/taskbox-v3.0.1.tar.gz"] = "other bytes";
+    expect(await installSigner(w.d, w.opts)).toBe(1);
+    expect(w.said.at(-1)).toBe("Not installed: v3.0.1's tarball isn't the one its statement signs.");
+    expect(existsSync(w.root)).toBe(false);
+  }, 30_000);
+
   test("with no OpenSSH for the security key it installs, and says what to install", async () => {
-    const w = signWorld({ fido: false });
+    const w = await signWorld({ fido: false });
     expect(await installSigner(w.d, w.opts)).toBe(0);
     expect(w.said).toContain("  OpenSSH: none (no OpenSSH with security key support is installed). The security key needs it: brew install openssh, then taskbox sign --install again.");
     expect(existsSync(layout(w.root).keygen)).toBe(false);
@@ -155,19 +194,17 @@ describe("taskbox sign --install", () => {
 });
 
 // A Mac with no controller, signing from a checkout of the release's tag.
-function fromCheckout(o: { signer?: ReturnType<typeof keyPair> } = {}) {
-  const w = signWorld(o);
+async function fromCheckout(o: { signer?: ReturnType<typeof keyPair> } = {}) {
+  const w = await signWorld(o);
   const checkout = join(w.base, "checkout");
-  cpSync(join(w.h.releases, "v3.0.1", "app"), checkout, { recursive: true });
-  const git = (...a: string[]) => Bun.spawnSync(["/usr/bin/git", "-C", checkout, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
-  for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "r"], ["tag", "v3.0.1"]]) git(...a);
+  Bun.spawnSync(["/usr/bin/git", "clone", "-q", w.repo, checkout]);
   const d = { ...w.d, home: home(join(w.base, "signer")) };
   return { ...w, checkout, d, opts: { ...w.opts, repo: "example-org/taskbox-public", here: checkout } };
 }
 
 describe("taskbox sign --install from a checkout of a signed tag", () => {
   test("takes the repo from --repo and the tag from the checkout, and checks the checkout's tree", async () => {
-    const w = fromCheckout();
+    const w = await fromCheckout();
     writeFileSync(join(w.checkout, "untracked.txt"), "not part of the release\n");
     expect(await installSigner(w.d, w.opts)).toBe(0);
     expect(parseRecord(readFileSync(layout(w.root).record, "utf8"))).toMatchObject({ repo: "example-org/taskbox-public", tag: "v3.0.1", pinned: w.key.line });
@@ -177,14 +214,14 @@ describe("taskbox sign --install from a checkout of a signed tag", () => {
   }, 30_000);
 
   test("refuses a changed checkout, keys the release isn't signed by, a wrong repo, and a checkout off its tag", async () => {
-    const a = fromCheckout();
+    const a = await fromCheckout();
     writeFileSync(join(a.checkout, "src", "controller", "main.ts"), "// other\n");
     expect(await installSigner(a.d, a.opts)).toBe(1);
     expect(a.said.at(-1)).toBe(`Not installed: ${a.checkout} isn't the tree v3.0.1's statement names: it has changes.`);
-    const b = fromCheckout({ signer: keyPair() });
+    const b = await fromCheckout({ signer: keyPair() });
     expect(await installSigner(b.d, b.opts)).toBe(1);
     expect(b.said.at(-1)).toBe("Not installed: v3.0.1's statement: the release isn't signed by a pinned release key.");
-    const c = fromCheckout();
+    const c = await fromCheckout();
     expect(await installSigner(c.d, { ...c.opts, repo: "other-org/taskbox-public" })).toBe(1);
     expect(c.said.at(-1)).toContain("other-org/taskbox-public");
     expect(await installSigner(c.d, c.opts)).toBe(0);
@@ -201,12 +238,12 @@ describe("taskbox sign --install from a checkout of a signed tag", () => {
 });
 
 describe("taskbox sign runs only from the root-owned install", () => {
-  const envFor = (w: ReturnType<typeof signWorld>, here: string, argv: string[], handed: string[][]) => ({ root: w.root, uid: UID, here, argv, pwd: "/work/taskbox", elevate: [], ghPaths: w.opts.ghPaths, fidoPaths: w.opts.fidoPaths, handOver: async (a: string[]) => (handed.push(a), 0) });
+  const envFor = (w: Awaited<ReturnType<typeof signWorld>>, here: string, argv: string[], handed: string[][]) => ({ root: w.root, uid: UID, here, argv, pwd: "/work/taskbox", elevate: [], ghPaths: w.opts.ghPaths, fidoPaths: w.opts.fidoPaths, handOver: async (a: string[]) => (handed.push(a), 0) });
   const io = (said: string[]) => ({ out: (l: string) => void said.push(l) });
 
   test("this user's copy refuses with no install, and hands over to the install when there is one", async () => {
     const { signCommand } = await import("../src/controller/main.ts");
-    const w = signWorld();
+    const w = await signWorld();
     const handed: string[][] = [];
     const said: string[] = [];
     const d = { ...w.d, now: () => Date.UTC(2026, 10, 28), userHome: w.h.dir } as never;
@@ -222,7 +259,7 @@ describe("taskbox sign runs only from the root-owned install", () => {
 
   test("from the install, it checks the install first, signs for its repo only, and reads gh's session with its own gh", async () => {
     const { signCommand } = await import("../src/controller/main.ts");
-    const w = signWorld();
+    const w = await signWorld();
     const said: string[] = [];
     const ran: string[][] = [];
     const d = { ...w.d, run: async (argv: string[], o: never) => (ran.push(argv), argv[1] === "auth" ? { code: 1, stdout: "", stderr: "not logged in", timedOut: false, tooBig: false } : w.d.run(argv, o)), now: () => Date.UTC(2026, 10, 28), userHome: w.h.dir } as never;
@@ -243,5 +280,27 @@ describe("taskbox sign runs only from the root-owned install", () => {
     expect(await signCommand(d, "3.0.1", {}, io(said), envFor(w, here, [], []))).toBe(1);
     expect(said.at(-1)).toBe(`taskbox sign won't run from ${w.root}: its files aren't the tree v3.0.1 names. Type taskbox sign --install again.`);
     expect(ran.filter((a) => a[0] !== "/usr/bin/ssh-keygen")).toEqual([]);
+  }, 30_000);
+
+  test("with no --key it takes the file named last time, or asks once", async () => {
+    const { signCommand } = await import("../src/controller/main.ts");
+    const w = await signWorld();
+    const said: string[] = [];
+    const asked: string[] = [];
+    const answers = ["", "/nowhere/key"];
+    const d = { ...w.d, ask: async (p: string) => (asked.push(p), answers.shift() ?? ""), run: async (argv: string[], o: never) => (argv[1] === "auth" ? { code: 1, stdout: "", stderr: "not logged in", timedOut: false, tooBig: false } : w.d.run(argv, o)), now: () => Date.UTC(2026, 10, 28), userHome: w.h.dir } as never;
+    const here = layout(w.root).app;
+    expect(await installSigner(w.d, w.opts)).toBe(0);
+    expect(await signCommand(d, "3.0.1", {}, io(said), envFor(w, here, [], []))).toBe(1);
+    expect(said.at(-1)).toBe(`No release key at ${join(w.h.dir, "release-key", "id_ecdsa_sk_rk")}. Name its file in full with --key; taskbox remembers it once it signs.`);
+    expect(await signCommand(d, "3.0.1", {}, io(said), envFor(w, here, [], []))).toBe(1);
+    expect(said.at(-1)).toBe("No release key at /nowhere/key. Name its file in full with --key; taskbox remembers it once it signs.");
+    expect(asked).toEqual(["Which file is your release key? Type its full path (taskbox remembers it once it signs): ", "Which file is your release key? Type its full path (taskbox remembers it once it signs): "]);
+    // The file named last time is taken, with nothing asked.
+    writeFileSync(join(w.base, "my-key"), "enclave handle");
+    writeFileSync(join(w.h.dir, "release-key-path"), `${join(w.base, "my-key")}\n`);
+    expect(await signCommand(d, "3.0.1", {}, io(said), envFor(w, here, [], []))).toBe(1);
+    expect(said.at(-1)).toBe("gh has no GitHub session on this Mac: type gh auth login, then taskbox sign again.");
+    expect(asked).toHaveLength(2);
   }, 30_000);
 });

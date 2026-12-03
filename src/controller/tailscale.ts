@@ -116,6 +116,23 @@ export async function readTailnet(d: TailscaleDeps): Promise<StatusRead> {
   return { ok: true, state: { running: backendState === "Running", backendState, peers } };
 }
 
+// This Mac's own name in the tailnet, as Tailscale names it; then its ComputerName. Never the DNS host name.
+export async function selfName(d: TailscaleDeps): Promise<string | undefined> {
+  if ((d.exists ?? existsSync)(cli(d))) {
+    const r = await d.run([cli(d), "status", "--json"], { limitMs: 5_000, maxBytes: 8_000_000 }).catch(() => undefined);
+    try {
+      const self = r && r.code === 0 ? (JSON.parse(r.stdout) as { Self?: unknown }).Self : undefined;
+      if (self && typeof self === "object" && !Array.isArray(self)) {
+        const name = nameOf(self as Record<string, unknown>);
+        if (name !== controller.tailnetUnnamedBox) return name.toLowerCase();
+      }
+    } catch {}
+  }
+  const c = await d.run(["/usr/sbin/scutil", "--get", "ComputerName"], { limitMs: 5_000, maxBytes: 4_000 }).catch(() => undefined);
+  const name = c && c.code === 0 ? scrub(c.stdout.trim(), 63) : "";
+  return name || undefined;
+}
+
 export const boxes = (s: TailnetState): Peer[] => s.peers.filter((p) => p.tagged && !p.shared);
 
 export function tailnetProblem(r: Extract<StatusRead, { ok: false }>, app: AppKind): string {

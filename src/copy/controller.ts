@@ -298,7 +298,8 @@ export const controller = {
   signRepoOnly: (repo: string) => `This install of taskbox sign signs for ${repo} only.`,
   signSecurityKeyNeedsOpenssh: "The security key needs OpenSSH with security key support, and this install has none: brew install openssh, then taskbox sign --install again.",
   signSetupKeyNeedsInto: "taskbox sign --setup-key writes into taskbox's checkout: name it with --into DIR.",
-  signNoKeyAt: (key: string) => `No release key at ${key}. Name its file with --key.`,
+  signNoKeyAt: (key: string) => `No release key at ${key}. Name its file in full with --key; taskbox remembers it once it signs.`,
+  signAskKey: "Which file is your release key? Type its full path (taskbox remembers it once it signs): ",
   signKeyOnSecurityKey: "That key is on a security key, and this install has no OpenSSH for it: brew install openssh, then taskbox sign --install again.",
   signNoGhSession: "gh has no GitHub session on this Mac: type gh auth login, then taskbox sign again.",
 
@@ -532,6 +533,7 @@ export const controller = {
   boxCheckNoStatus: "?",
   boxCheckDetail: (detail: string) => `: ${detail}`,
   boxCheckFix: (fix: string) => `      Fix: ${fix}`,
+  diagnoseSaved: (box: string, dir: string) => `Saved ${box}'s diagnose bundle to ${dir}`,
   boxCheckLine: (status: string, name: string, detail: string) => `${status}  ${name}${detail}`,
 
   // workspace connect --screen: opening Screen Sharing
