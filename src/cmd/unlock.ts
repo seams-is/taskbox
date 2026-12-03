@@ -1,14 +1,15 @@
 // taskbox unlock: gives the service account the disk unlock after a restart. fdesetup asks at the terminal, so it runs only at one.
 import type { CommandSpec } from "../command.ts";
+import { setup } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["unlock"],
-    summary: "Lets the service account unlock the disk after a restart (fdesetup asks).",
+    summary: setup.helpUnlock,
     who: ["admin"],
     root: true,
     typed: true,
-    did: "Asked fdesetup.",
+    did: setup.unlockDid,
     async run(c) {
       const { loadConfig } = await import("../config.ts");
       const { unlock } = await import("../ops.ts");

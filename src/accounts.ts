@@ -8,6 +8,7 @@ import { type PoolRecord, readPoolRecord, writePoolRecord } from "./pin.ts";
 import { readStateJson } from "./config.ts";
 import { adminState } from "./elevate.ts";
 import type { Sys } from "./sys.ts";
+import { setup } from "./copy/index.ts";
 
 // person: never deleted. net: no longer made, but remove still deletes it. placed: an agent taskbox
 // didn't make, taken after an admin's typed yes at the box: never deleted, only given its shell back.
@@ -37,7 +38,7 @@ export type AccountDeps = {
   again?: string;
 };
 
-const againOf = (d: Pick<AccountDeps, "again">) => d.again ?? "Type taskbox update again";
+const againOf = (d: Pick<AccountDeps, "again">) => d.again ?? setup.acctTypeUpdateAgain;
 
 // Hidden IDs below 500 stay off the login window and out of the box's list of people.
 export const FIRST_HIDDEN_UID = 470;
@@ -118,26 +119,26 @@ export async function planService(d: Pick<AccountDeps, "sys">, name: string, rec
   const inUse = was ? (stateExists(was) ? [was] : []) : stateIn();
   const other = inUse.find((s) => s !== name);
   if (other !== undefined) {
-    return `taskbox.json names ${name} as the service account, but ${other}'s taskbox state is on this box, and it would be left behind. Nothing was installed. To keep ${other}, put "service": "${other}" in accounts in taskbox.json. To change it, type taskbox remove first.`;
+    return setup.acctServiceLeftBehind(name, other);
   }
   const uid = await uidOf(d.sys, name);
   if (uid === undefined) return { make: true };
   const real = await recordName(d.sys, name);
-  if (real !== undefined && real !== name) return `taskbox.json names ${name}, but the account is spelled ${real}. Nothing was installed. Use ${real} in accounts.service.`;
+  if (real !== undefined && real !== name) return setup.acctServiceSpelled(name, real);
   const a = await adminState(d.sys, name);
-  if (a === "admin") return `${name} is an administrator, and the service account must be a standard user. Nothing was installed. Make it a Standard user, or name another account in accounts.service.`;
-  if (a === "unknown") return `taskbox can't tell whether ${name} is an admin. ${bug("Nothing was installed.")}`;
+  if (a === "admin") return setup.acctServiceIsAdmin(name);
+  if (a === "unknown") return `${setup.acctCantTellAdmin(name)} ${bug(setup.installNothing)}`;
   const known = rec.made[name]?.role === "service" || stateExists(name);
-  return known ? { make: false, uid } : { make: false, uid, ask: `It uses your account ${name} to run jobs: the loop runs in its login session.` };
+  return known ? { make: false, uid } : { make: false, uid, ask: setup.acctServiceUsesYours(name) };
 }
 
 // sysadminctl asks for the password itself, so it is never on a command line. guestPassword is for a
 // throwaway test VM where nobody types: on the command line, seen only inside that VM.
 export async function makeService(d: AccountDeps, name: string, recordPath: string, guestPassword?: string): Promise<number | string> {
-  d.say(guestPassword ? `Making the account ${name}, which runs jobs, with a random password: this is a guest test.` : `Making the account ${name}, which runs jobs. Type its password when asked, and keep it: you type it once after each restart. The next step asks for it again, which catches a typo.`);
+  d.say(guestPassword ? setup.acctMakingServiceGuest(name) : setup.acctMakingService(name));
   const code = guestPassword ? (await d.sys.run("/usr/sbin/sysadminctl", ["-addUser", name, "-fullName", "taskbox", "-password", guestPassword], { timeoutMs: 120_000 })).code : d.tty(["/usr/sbin/sysadminctl", "-addUser", name, "-fullName", "taskbox", "-password", "-"]);
   const uid = await uidOf(d.sys, name);
-  if (code !== 0 || uid === undefined) return `sysadminctl didn't make ${name} (exit ${code}). Nothing else was changed. ${againOf(d)}, or make ${name} in System Settings, Users & Groups, as a Standard user, then run it again.`;
+  if (code !== 0 || uid === undefined) return setup.acctSysadminctlNotMade(name, code, againOf(d));
   const rec = readRecord(recordPath);
   const guid = await guidOf(d.sys, name);
   rec.made[name] = { role: "service", uid, ...(guid ? { guid } : {}) };
@@ -151,16 +152,16 @@ export async function makeService(d: AccountDeps, name: string, recordPath: stri
       delete rec.made[name];
       writeRecord(d, recordPath, rec);
     }
-    return `sysadminctl gave ${name} the password "-" instead of asking for one, so taskbox ${del.code === 0 ? "deleted it" : `couldn't delete it: delete ${name} in System Settings, Users & Groups`}. Nothing else was changed. Make ${name} in System Settings, Users & Groups, as a Standard user, then run it again.`;
+    return setup.acctDashPassword(name, del.code === 0 ? setup.acctDeleted : setup.acctCouldntDelete(name));
   }
-  if (!guid) return `${name} was made, but its GeneratedUID can't be read, so taskbox couldn't record which account it made. Nothing else was installed. ${againOf(d)}.`;
+  if (!guid) return setup.acctNoGuid(name, againOf(d));
   return uid;
 }
 
 // Read from the disk's unlock users, not -secureTokenStatus: after fdesetup the account unlocks the
 // disk while that still says DISABLED (macOS 27). "unknown" is never read as "no".
 export type Unlock = "yes" | "no" | "unknown";
-export const UNLOCK_UNKNOWN = "unknown: couldn't read the disk's unlock list";
+export const UNLOCK_UNKNOWN = setup.acctUnlockUnknown;
 
 export async function canUnlock(sys: Sys, name: string): Promise<Unlock> {
   const key = await userKey(sys, name, "GeneratedUID");
@@ -176,11 +177,11 @@ export async function ensureUnlock(d: AccountDeps, name: string): Promise<string
   const has = () => canUnlock(d.sys, name);
   const now = await has();
   if (now === "yes") return undefined;
-  if (now === "unknown") return `taskbox can't tell whether ${name} can unlock the disk (${UNLOCK_UNKNOWN}). ${againOf(d)}.`;
-  d.say(`${name} can't unlock the disk yet. macOS asks for an admin's name and password, then for ${name}'s password.`);
+  if (now === "unknown") return setup.acctCantTellUnlock(name, UNLOCK_UNKNOWN, againOf(d));
+  d.say(setup.acctNeedsUnlock(name));
   const code = d.tty(["/usr/bin/fdesetup", "add", "-usertoadd", name]);
   if ((await has()) === "yes") return undefined;
-  return `${name} still can't unlock the disk (fdesetup ended with ${code}). ${againOf(d)}. If it fails twice, delete ${name} in System Settings, Users & Groups, make it again there as a Standard user, and run it again.`;
+  return setup.acctStillCantUnlock(name, code, againOf(d));
 }
 
 // Only taskbox ever set this home, with its shell, on the one agent it placed.
@@ -205,7 +206,7 @@ export async function userKey(sys: Sys, name: string, key: string): Promise<stri
   return line.slice(line.indexOf(`${key}:`) + key.length + 1).trim() || (lines[i + 1] ?? "").trim();
 }
 
-const NEW_AGENT = "Name a new account in accounts.agent, and taskbox makes it.";
+const NEW_AGENT = setup.acctNewAgent;
 
 // claim: an agent taskbox placed but didn't make, taken only after an admin types its name at the box,
 // and recorded as placed so nothing ever deletes it.
@@ -216,16 +217,16 @@ export async function planAgent(sys: Sys, name: string, rec: AccountsRecord, she
   let line: string | undefined;
   let claim = false;
   if (m && isAgentRole(m.role)) {
-    if (!(await stillMade(sys, name, m))) return stop(`${name} isn't the account taskbox ${m.role === "agent" ? "made" : "took"} for agents: its ID changed. Nothing was installed. ${NEW_AGENT}`);
+    if (!(await stillMade(sys, name, m))) return stop(setup.acctAgentIdChanged(name, m.role === "agent" ? setup.acctMade : setup.acctTook, NEW_AGENT));
   } else if ((await userKey(sys, name, "UserShell")) === shell && (await userKey(sys, name, "NFSHomeDirectory")) === OLD_AGENT_HOME) {
-    line = `${name} is the agent an earlier taskbox set up in an account it didn't make. If you type its name at the box, its password goes and it leaves the login window, since agents reach it over Tailscale SSH. taskbox never deletes it: remove gives its shell back. Its old folder /Users/${name} stays.`;
+    line = setup.acctAgentOld(name);
     claim = true;
   } else {
-    return stop(`taskbox.json names ${name} as the agent, and ${name} is an account taskbox didn't make. Nothing was installed. ${NEW_AGENT}`);
+    return stop(setup.acctAgentNotMade(name, NEW_AGENT));
   }
   const a = await adminState(sys, name);
-  if (a === "admin") return stop(`${name} is an administrator, and the agent must be a standard user. Nothing was installed. Make ${name} a Standard user in System Settings, Users & Groups, or name a new account in accounts.agent.`);
-  if (a === "unknown") return stop(`taskbox can't tell whether ${name} is an admin. ${bug("Nothing was installed.")}`, false);
+  if (a === "admin") return stop(setup.acctAgentIsAdmin(name));
+  if (a === "unknown") return stop(`${setup.acctCantTellAdmin(name)} ${bug(setup.installNothing)}`, false);
   return { ...(line ? { line } : {}), ...(claim ? { claim: true as const } : {}) };
 }
 
@@ -233,18 +234,18 @@ export async function planAgent(sys: Sys, name: string, rec: AccountsRecord, she
 // leaves ShadowHashData, which still logs in, so both go. Each step is done only when it reads back so.
 export async function agentSteps(d: AccountDeps, name: string, shell: string, home: string): Promise<string | undefined> {
   const before = await canUnlock(d.sys, name);
-  if (before === "unknown") return `taskbox can't tell whether ${name} can unlock the disk (${UNLOCK_UNKNOWN}). Nothing else was installed. ${againOf(d)}.`;
+  if (before === "unknown") return setup.acctCantTellUnlockNothing(name, UNLOCK_UNKNOWN, againOf(d));
   if (before === "yes") {
     const r = await d.sys.run("/usr/bin/fdesetup", ["remove", "-user", name], { timeoutMs: 60_000 });
-    if ((await canUnlock(d.sys, name)) !== "no") return `taskbox couldn't take ${name} off the disk's unlock list (fdesetup ended with ${r.code}). Nothing else was installed. If ${name} is the last account that unlocks the disk, add your admin user first: as your admin user, type taskbox unlock.`;
+    if ((await canUnlock(d.sys, name)) !== "no") return setup.acctNotOffUnlock(name, r.code);
   }
   const dscl = (args: string[]) => d.sys.run("/usr/bin/dscl", [".", ...args], { timeoutMs: 10_000 });
   for (const [k, v] of [["Password", "*"], ["IsHidden", "1"], ["UserShell", shell], ["NFSHomeDirectory", home]] as const) {
-    if ((await dscl(["-create", `/Users/${name}`, k, v])).code !== 0) return `dscl didn't set ${name}'s ${k}. Nothing else was installed. ${againOf(d)}.`;
+    if ((await dscl(["-create", `/Users/${name}`, k, v])).code !== 0) return setup.acctDsclNotSet(name, k, againOf(d));
   }
   for (const k of ["AuthenticationAuthority", "ShadowHashData"]) {
     await dscl(["-delete", `/Users/${name}`, k]);
-    if ((await userKey(d.sys, name, k)) !== undefined) return `dscl didn't delete ${name}'s ${k}. Nothing else was installed. ${againOf(d)}.`;
+    if ((await userKey(d.sys, name, k)) !== undefined) return setup.acctDsclNotDeleted(name, k, againOf(d));
   }
   return undefined;
 }
@@ -276,8 +277,8 @@ export async function freeHidden(sys: Sys, kind: "/Users" | "/Groups", taken: re
 // ID, so an account left half made by a failed step can't be logged in to.
 export async function makeAgent(d: AccountDeps, name: string, shell: string, home: string, recordPath: string): Promise<number | string> {
   const uid = await freeHidden(d.sys, "/Users", d.recorded?.() ?? []);
-  if (uid === undefined) return `there is no free hidden user ID for ${name}, so it wasn't made. ${bug("Nothing else was installed.")}`;
-  if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`], { timeoutMs: 10_000 })).code !== 0) return `dscl didn't make ${name}. Nothing else was installed. ${againOf(d)}.`;
+  if (uid === undefined) return `${setup.acctNoFreeUid(name)} ${bug(setup.installNothingElse)}`;
+  if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`], { timeoutMs: 10_000 })).code !== 0) return setup.acctDsclNotMade(name, againOf(d));
   const rec = readRecord(recordPath);
   rec.made[name] = { role: "agent", uid };
   writeRecord(d, recordPath, rec);
@@ -287,11 +288,11 @@ export async function makeAgent(d: AccountDeps, name: string, shell: string, hom
   const gid = await placeGroup(d, name, accountsStore(d, recordPath), "taskbox agent");
   if (typeof gid === "string") return gid;
   for (const [k, v] of [["UniqueID", String(uid)], ["PrimaryGroupID", String(gid)], ["RealName", "taskbox agent"]] as const) {
-    if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`, k, v], { timeoutMs: 10_000 })).code !== 0) return `dscl didn't set ${name}'s ${k}. Nothing else was installed. ${againOf(d)}.`;
+    if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`, k, v], { timeoutMs: 10_000 })).code !== 0) return setup.acctDsclNotSet(name, k, againOf(d));
   }
-  if ((await uidOf(d.sys, name)) !== uid) return `${name} was made, but its ID reads back wrong. ${bug("Nothing else was installed.")}`;
+  if ((await uidOf(d.sys, name)) !== uid) return `${setup.acctIdWrong(name)} ${bug(setup.installNothingElse)}`;
   const guid = await guidOf(d.sys, name);
-  if (!guid) return `${name} was made, but its GeneratedUID can't be read, so taskbox couldn't record which account it made. Nothing else was installed. ${againOf(d)}.`;
+  if (!guid) return setup.acctNoGuid(name, againOf(d));
   const r2 = readRecord(recordPath);
   r2.made[name] = { role: "agent", uid, guid };
   writeRecord(d, recordPath, r2);
@@ -307,13 +308,13 @@ export async function removable(sys: Sys, rec: AccountsRecord, people: readonly 
     const now = await lookup(sys, name);
     if (now === "gone") continue;
     if (now === "unknown") {
-      out.left.push(`${name} (taskbox can't tell whether it is there)`);
+      out.left.push(setup.acctLeftUnknown(name));
       continue;
     }
     if (m.role === "placed") continue;
-    if (!(await stillMade(sys, name, m))) out.left.push(`${name} (its ID isn't the one taskbox made)`);
-    else if (m.role === "person" || lower.includes(name.toLowerCase())) out.left.push(`${name} (a person's account)`);
-    else if ((await adminState(sys, name)) !== "standard") out.left.push(`${name} (not a standard user)`);
+    if (!(await stillMade(sys, name, m))) out.left.push(setup.acctLeftIdChanged(name));
+    else if (m.role === "person" || lower.includes(name.toLowerCase())) out.left.push(setup.acctLeftPerson(name));
+    else if ((await adminState(sys, name)) !== "standard") out.left.push(setup.acctLeftNotStandard(name));
     else out.delete.push({ name, role: m.role });
   }
   return out;
@@ -336,7 +337,7 @@ export type ListPlan = { make: boolean; add: string[]; drop: string[]; others: s
 // Anyone taskbox didn't add is left, and taskbox check names them.
 export async function planScreenSharing(sys: Sys, people: readonly string[], rec: AccountsRecord, willMake: readonly string[] = []): Promise<ListPlan | string> {
   const now = await screenSharingList(sys);
-  if (!now) return "taskbox can't read Screen Sharing's list of users";
+  if (!now) return setup.acctCantReadList;
   const added = rec.screenSharing?.added ?? [];
   const add: string[] = [];
   for (const p of people) {
@@ -355,11 +356,11 @@ export async function planScreenSharing(sys: Sys, people: readonly string[], rec
 
 export function screenSharingLines(p: ListPlan): string[] {
   const lines: string[] = [];
-  if (p.make) lines.push("It also turns on Screen Sharing's list of allowed users, so only the users on it may share the screen.");
-  for (const n of p.add) lines.push(`It also lets ${n} use Screen Sharing.`);
-  for (const n of p.drop) lines.push(`It also takes ${n} off Screen Sharing's list: taskbox added ${n}, and accounts.people no longer names them.`);
+  if (p.make) lines.push(setup.acctListTurnsOn);
+  for (const n of p.add) lines.push(setup.acctListAdds(n));
+  for (const n of p.drop) lines.push(setup.acctListDrops(n));
   // macOS puts the admins' group on the list by default. Taking it off is the admin's call.
-  if (p.nested && (p.add.length || p.drop.length)) lines.push("Screen Sharing's list also has a group, by default the admins: taskbox leaves it, so the admins keep Screen Sharing too. taskbox check says so while Screen Sharing is on.");
+  if (p.nested && (p.add.length || p.drop.length)) lines.push(setup.acctListGroup);
   return lines;
 }
 
@@ -370,17 +371,17 @@ export async function applyScreenSharing(d: AccountDeps, p: ListPlan, recordPath
   const ss = { added: [...(rec.screenSharing?.added ?? [])], ...(rec.screenSharing?.groupMade ? { groupMade: true } : {}) };
   if (p.make) {
     if ((await dse(["-o", "create", "-q", SCREEN_SHARING_GROUP])).code === 0) ss.groupMade = true;
-    else failed.push("Screen Sharing's list couldn't be made");
+    else failed.push(setup.acctListNotMade);
   }
   for (const n of p.add) {
     if ((await uidOf(d.sys, n)) === undefined || (await adminState(d.sys, n)) !== "standard") continue;
     if ((await dse(["-o", "edit", "-a", n, "-t", "user", SCREEN_SHARING_GROUP])).code === 0) {
       if (!ss.added.includes(n)) ss.added.push(n);
-    } else failed.push(`${n} couldn't be added to Screen Sharing's list`);
+    } else failed.push(setup.acctListNotAdded(n));
   }
   for (const n of p.drop) {
     if ((await dse(["-o", "edit", "-d", n, "-t", "user", SCREEN_SHARING_GROUP])).code === 0) ss.added = ss.added.filter((x) => x !== n);
-    else failed.push(`${n} couldn't be taken off Screen Sharing's list`);
+    else failed.push(setup.acctListNotDropped(n));
   }
   writeRecord(d, recordPath, { ...readRecord(recordPath), screenSharing: ss });
   return failed;
@@ -408,20 +409,20 @@ export async function groupGid(sys: Sys, group: string): Promise<number | undefi
   return r.code === 0 && m ? Number(m[1]) : null;
 }
 
-const LEAVE = "taskbox leaves it alone, and workspaces stay off. taskbox check says so.";
+const LEAVE = setup.acctPoolLeave;
 const asMade = (m: { uid: number; guid?: string }): Made => ({ role: "pool", ...m });
 
 export async function planPool(sys: Sys, rec: PoolRecord | "bad", name: string, group: string): Promise<PoolPlan> {
-  if (rec === "bad") return { leave: `taskbox's record of the workspace account, pool.json, isn't root's plain file, so ${LEAVE}` };
+  if (rec === "bad") return { leave: setup.acctPoolRecordBad(LEAVE) };
   const gid = await groupGid(sys, group);
-  if (gid === null) return { leave: `taskbox can't read the group ${group}, so ${LEAVE}` };
-  if (gid !== undefined && rec.groups[group]?.gid !== gid) return { leave: `${group} is a group taskbox didn't make, so ${LEAVE}` };
+  if (gid === null) return { leave: setup.acctPoolGroupUnread(group, LEAVE) };
+  if (gid !== undefined && rec.groups[group]?.gid !== gid) return { leave: setup.acctPoolGroupNotOurs(group, LEAVE) };
   const uid = await uidOf(sys, name);
   if (uid === undefined) return { make: true };
   const m = rec.made[name];
-  if (!m || !(await stillMade(sys, name, asMade(m)))) return { leave: `${name} is an account taskbox didn't make, so ${LEAVE}` };
+  if (!m || !(await stillMade(sys, name, asMade(m)))) return { leave: setup.acctPoolAccountNotOurs(name, LEAVE) };
   const a = await adminState(sys, name);
-  if (a !== "standard") return { leave: `${name} ${a === "admin" ? "is an administrator" : "may be an administrator"}, so ${LEAVE}` };
+  if (a !== "standard") return { leave: setup.acctPoolAdmin(name, a === "admin" ? setup.acctIsAdmin : setup.acctMaybeAdmin, LEAVE) };
   return { make: false };
 }
 
@@ -429,7 +430,7 @@ export type PoolPaths = { poolRecord: string; poolHome: string; cronDeny: string
 
 const poolRec = (d: Pick<AccountDeps, "rootUid">, path: string): PoolRecord | string => {
   const r = readPoolRecord(path, d.rootUid ?? 0);
-  return r === "bad" ? `${path} isn't root's plain file. ${bug("Nothing else was installed.")}` : r;
+  return r === "bad" ? `${setup.acctNotRootsFile(path)} ${bug(setup.installNothingElse)}` : r;
 };
 
 type GroupStore = { groups(): Record<string, { gid: number }> | string; record(group: string, gid: number): void };
@@ -455,18 +456,18 @@ async function placeGroup(d: AccountDeps, group: string, store: GroupStore, real
   const groups = store.groups();
   if (typeof groups === "string") return groups;
   const now = await groupGid(d.sys, group);
-  if (now === null) return `taskbox can't read the group ${group}. Nothing else was installed. ${againOf(d)}.`;
-  if (now !== undefined) return groups[group]?.gid === now ? now : `${group} is a group taskbox didn't make, so taskbox leaves it alone. Nothing else was installed. If nothing on this Mac needs it, delete it with dseditgroup as your admin user. ${againOf(d)}.`;
+  if (now === null) return setup.acctGroupUnread(group, againOf(d));
+  if (now !== undefined) return groups[group]?.gid === now ? now : setup.acctGroupNotOurs(group, againOf(d));
   const gid = await freeHidden(d.sys, "/Groups", d.recorded?.() ?? []);
-  if (gid === undefined) return `there is no free hidden group ID for ${group}, so it wasn't made. ${bug("Nothing else was installed.")}`;
+  if (gid === undefined) return `${setup.acctNoFreeGid(group)} ${bug(setup.installNothingElse)}`;
   const dscl = (args: string[]) => d.sys.run("/usr/bin/dscl", [".", ...args], { timeoutMs: 10_000 });
-  if ((await dscl(["-create", `/Groups/${group}`])).code !== 0) return `dscl didn't make the group ${group}. Nothing else was installed. ${againOf(d)}.`;
+  if ((await dscl(["-create", `/Groups/${group}`])).code !== 0) return setup.acctDsclGroupNotMade(group, againOf(d));
   // Recorded at once, so a key that fails after this still leaves the group taskbox's.
   store.record(group, gid);
   for (const [k, v] of [["PrimaryGroupID", String(gid)], ["Password", "*"], ["RealName", realName]] as const) {
-    if ((await dscl(["-create", `/Groups/${group}`, k, v])).code !== 0) return `dscl didn't set the group ${group}'s ${k}. Nothing else was installed. ${againOf(d)}.`;
+    if ((await dscl(["-create", `/Groups/${group}`, k, v])).code !== 0) return setup.acctDsclGroupNotSet(group, k, againOf(d));
   }
-  return (await groupGid(d.sys, group)) === gid ? gid : `the group ${group} was made, but its ID reads back wrong. ${bug("Nothing else was installed.")}`;
+  return (await groupGid(d.sys, group)) === gid ? gid : `${setup.acctGroupIdWrong(group)} ${bug(setup.installNothingElse)}`;
 }
 
 // No password and hidden come first, so an account a failed step leaves half made can't be logged in to.
@@ -474,12 +475,12 @@ async function poolKeys(d: AccountDeps, name: string, shell: string, home: strin
   const dscl = (args: string[]) => d.sys.run("/usr/bin/dscl", [".", ...args], { timeoutMs: 10_000 });
   for (const [k, v] of [["Password", "*"], ["IsHidden", "1"], ["UserShell", shell], ["NFSHomeDirectory", home], ["PrimaryGroupID", String(gid)], ["RealName", realName]] as const) {
     if ((await userKey(d.sys, name, k)) === v) continue;
-    if ((await dscl(["-create", `/Users/${name}`, k, v])).code !== 0 || (await userKey(d.sys, name, k)) !== v) return `dscl didn't set ${name}'s ${k}. Nothing else was installed. ${againOf(d)}.`;
+    if ((await dscl(["-create", `/Users/${name}`, k, v])).code !== 0 || (await userKey(d.sys, name, k)) !== v) return setup.acctDsclNotSet(name, k, againOf(d));
   }
   for (const k of ["AuthenticationAuthority", "ShadowHashData"]) {
     if ((await userKey(d.sys, name, k)) === undefined) continue;
     await dscl(["-delete", `/Users/${name}`, k]);
-    if ((await userKey(d.sys, name, k)) !== undefined) return `dscl didn't delete ${name}'s ${k}. Nothing else was installed. ${againOf(d)}.`;
+    if ((await userKey(d.sys, name, k)) !== undefined) return setup.acctDsclNotDeleted(name, k, againOf(d));
   }
   return undefined;
 }
@@ -501,14 +502,14 @@ async function groupList(sys: Sys, name: string): Promise<{ gid: number; name: s
 // Any other group must be one macOS gives every account, as nobody's groups show.
 export async function groupsProblem(sys: Sys, name: string, gid: number, allowed: readonly string[] = []): Promise<string | undefined> {
   const staff = await memberOf(sys, name, STAFF);
-  if (staff !== "no") return staff === "yes" ? `${name} is in the staff group` : `taskbox can't tell whether ${name} is in the staff group`;
+  if (staff !== "no") return staff === "yes" ? setup.acctInStaff(name) : setup.acctCantTellStaff(name);
   const mine = await groupList(sys, name);
   const every = await groupList(sys, "nobody");
-  if (!mine || !every) return `${name}'s groups can't be read`;
-  if (mine[0]?.gid !== gid) return `${name}'s first group isn't its own`;
+  if (!mine || !every) return setup.acctGroupsUnread(name);
+  if (mine[0]?.gid !== gid) return setup.acctFirstGroup(name);
   const shared = new Set(every.slice(1).map((g) => g.gid));
   const extra = mine.slice(1).filter((g) => g.gid !== gid && !shared.has(g.gid) && !allowed.includes(g.name));
-  return extra.length ? `${name} is also in the group${extra.length > 1 ? "s" : ""} ${extra.map((g) => `${g.name} (${g.gid})`).join(", ")}` : undefined;
+  return extra.length ? setup.acctAlsoIn(name, extra.length > 1 ? "s" : "", extra.map((g) => `${g.name} (${g.gid})`).join(", ")) : undefined;
 }
 
 function placeHome(d: AccountDeps, home: string, uid: number, gid: number): string | undefined {
@@ -519,10 +520,10 @@ function placeHome(d: AccountDeps, home: string, uid: number, gid: number): stri
     mkdirSync(home, { mode: 0o700 });
     st = lstatSync(home);
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) return `${home} is there and isn't a folder. ${bug("Nothing else was installed.")}`;
+  if (st.isSymbolicLink() || !st.isDirectory()) return `${setup.acctHomeNotFolder(home)} ${bug(setup.installNothingElse)}`;
   if (st.uid !== uid || st.gid !== gid) d.chown(home, uid, gid);
   if ((st.mode & 0o7777) !== 0o700) chmodSync(home, 0o700);
-  return (lstatSync(home).mode & 0o7777) === 0o700 ? undefined : `${home} couldn't be given mode 700. ${bug("Nothing else was installed.")}`;
+  return (lstatSync(home).mode & 0o7777) === 0o700 ? undefined : `${setup.acctHomeNoMode(home)} ${bug(setup.installNothingElse)}`;
 }
 
 // Only root's plain file with one link, never through a link.
@@ -550,35 +551,35 @@ function openList(d: Pick<AccountDeps, "chown" | "rootUid">, path: string, flags
   try {
     return openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW | flags);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !(flags & constants.O_APPEND)) return `${path} can't be written`;
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !(flags & constants.O_APPEND)) return setup.acctCantWrite(path);
     try {
       const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
       d.chown(path, d.rootUid ?? 0, 0);
       return fd;
     } catch {
-      return `${path} can't be made`;
+      return setup.acctCantMake(path);
     }
   }
 }
 
 export function denyIn(d: Pick<AccountDeps, "chown" | "rootUid">, path: string, name: string): string | undefined {
   const text = readList(path, d.rootUid ?? 0);
-  if (text === undefined) return `${path} isn't root's plain file`;
+  if (text === undefined) return setup.acctNotRootsFileShort(path);
   if (text.split("\n").some((l) => l.trim() === name)) return undefined;
   const fd = openList(d, path, constants.O_APPEND);
   if (typeof fd === "string") return fd;
   try {
-    if (!fstatSync(fd).isFile()) return `${path} isn't a plain file`;
+    if (!fstatSync(fd).isFile()) return setup.acctNotPlainFile(path);
     writeSync(fd, `${text === "" || text.endsWith("\n") ? "" : "\n"}${name}\n`);
   } finally {
     closeSync(fd);
   }
-  return listsUser(path, name, d.rootUid ?? 0) ? undefined : `${path} doesn't list ${name} after taskbox added it`;
+  return listsUser(path, name, d.rootUid ?? 0) ? undefined : setup.acctNotListedAfter(path, name);
 }
 
 export function undenyIn(d: Pick<AccountDeps, "chown" | "rootUid">, path: string, name: string): string | undefined {
   const text = readList(path, d.rootUid ?? 0);
-  if (text === undefined) return `${path} isn't root's plain file`;
+  if (text === undefined) return setup.acctNotRootsFileShort(path);
   const lines = text.split("\n");
   if (!lines.some((l) => l.trim() === name)) return undefined;
   // Renamed over it, so a crash leaves the list whole. A link at the new name is removed, never followed.
@@ -588,7 +589,7 @@ export function undenyIn(d: Pick<AccountDeps, "chown" | "rootUid">, path: string
     rmSync(tmp, { force: true });
     fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
   } catch {
-    return `${path} can't be written`;
+    return setup.acctCantWrite(path);
   }
   try {
     const st = fstatSync(fd);
@@ -604,9 +605,9 @@ export function undenyIn(d: Pick<AccountDeps, "chown" | "rootUid">, path: string
       closeSync(fd);
     } catch {}
     rmSync(tmp, { force: true });
-    return `${path} couldn't be rewritten, so it is as it was`;
+    return setup.acctNotRewritten(path);
   }
-  return listsUser(path, name, d.rootUid ?? 0) === false ? undefined : `${path} still lists ${name}`;
+  return listsUser(path, name, d.rootUid ?? 0) === false ? undefined : setup.acctStillLists(path, name);
 }
 
 export const poolHomeOf = (p: Pick<PoolPaths, "poolHome">, name: string) => join(dirname(p.poolHome), name);
@@ -632,13 +633,13 @@ export async function placePool(d: AccountDeps, p: PoolPaths, name: string, grou
     await d.sys.run("/usr/sbin/dseditgroup", ["-o", "edit", "-d", name, "-t", "user", STAFF], { timeoutMs: 10_000 });
   }
   const groups = await groupsProblem(d.sys, name, gid);
-  if (groups) return `${groups}. Nothing else was installed. Take it out in System Settings, Users & Groups, then type taskbox update again.`;
+  if (groups) return setup.acctGroupsTakeOut(groups);
   const placed = placeHome(d, home, uid, gid);
   if (placed) return placed;
   // Its cron and at jobs would run after its workspace closes.
   for (const f of [p.cronDeny, p.atDeny]) {
     const w = denyIn(d, f, name);
-    if (w) return `${w}, so ${name} isn't denied cron and at. ${bug("Nothing else was installed.")}`;
+    if (w) return `${setup.acctNotDenied(w, name)} ${bug(setup.installNothingElse)}`;
   }
   return uid;
 }
@@ -651,48 +652,48 @@ async function sharing(sys: Sys, name: string, group: string, uid: number, gid: 
   const [uids, pgids, gids] = await Promise.all([list("/Users", "UniqueID"), list("/Users", "PrimaryGroupID"), list("/Groups", "PrimaryGroupID")]);
   if (!uids || !pgids || !gids) return undefined;
   return [
-    ...uids.filter(([n, v]) => n !== name && Number(v) === uid).map(([n]) => `the user ${n} has its user ID ${uid}`),
-    ...pgids.filter(([n, v]) => n !== name && Number(v) === gid).map(([n]) => `the user ${n} has its group ID ${gid}`),
-    ...gids.filter(([n, v]) => n !== group && Number(v) === gid).map(([n]) => `the group ${n} has its group ID ${gid}`),
+    ...uids.filter(([n, v]) => n !== name && Number(v) === uid).map(([n]) => setup.acctSharesUid(n, uid)),
+    ...pgids.filter(([n, v]) => n !== name && Number(v) === gid).map(([n]) => setup.acctSharesGid(n, gid)),
+    ...gids.filter(([n, v]) => n !== group && Number(v) === gid).map(([n]) => setup.acctGroupSharesGid(n, gid)),
   ];
 }
 
 // screen: under an approver's screen grant, a password and a place on Screen Sharing's list are the
 // guard's own, and the guard's pass takes both away when it ends.
 export async function poolProblem(sys: Sys, rec: PoolRecord | "bad", p: PoolPaths, name: string, group: string, shell: string, asRoot: boolean, rootUid = 0, homeStat: (path: string) => Stats = lstatSync, screen = false): Promise<string | undefined> {
-  const fix = "As your admin user, type taskbox update.";
+  const fix = setup.acctFix;
   const home = poolHomeOf(p, name);
-  if (rec === "bad") return `${p.poolRecord} isn't root's plain file, so taskbox can't tell which account it made. ${BUG}`;
+  if (rec === "bad") return `${setup.acctPoolRecordUnreadable(p.poolRecord)} ${BUG}`;
   const uid = await uidOf(sys, name);
-  if (uid === undefined) return `${name}, the workspace account, isn't on this Mac. ${fix}`;
+  if (uid === undefined) return `${setup.acctPoolNotOnMac(name)} ${fix}`;
   const m = rec.made[name];
-  if (!m || !(await stillMade(sys, name, asMade(m)))) return `${name} isn't the account taskbox made for workspaces, so taskbox leaves it alone. Delete ${name} in System Settings, Users & Groups, then type taskbox update as your admin user.`;
+  if (!m || !(await stillMade(sys, name, asMade(m)))) return setup.acctPoolNotMade(name);
   const a = await adminState(sys, name);
-  if (a !== "standard") return a === "admin" ? `${name} is an admin. Make ${name} a Standard user in System Settings, Users & Groups.` : `taskbox can't tell whether ${name} is an admin. ${BUG}`;
+  if (a !== "standard") return a === "admin" ? setup.acctPoolIsAdmin(name) : `${setup.acctCantTellAdmin(name)} ${BUG}`;
   const read = (k: string) => userKey(sys, name, k);
-  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return `${name} shows on the login window. ${fix}`;
-  if (!screen && (typeof (await read("AuthenticationAuthority")) === "string" || (asRoot && (await read("ShadowHashData")) !== undefined))) return `${name} has a password. ${fix}`;
-  if ((await read("UserShell")) !== shell) return `${name}'s login shell isn't the workspace gate. ${fix}`;
+  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return `${setup.acctShowsOnLogin(name)} ${fix}`;
+  if (!screen && (typeof (await read("AuthenticationAuthority")) === "string" || (asRoot && (await read("ShadowHashData")) !== undefined))) return `${setup.acctHasPassword(name)} ${fix}`;
+  if ((await read("UserShell")) !== shell) return `${setup.acctShellNotGate(name)} ${fix}`;
   const gid = rec.groups[group]?.gid;
-  if (gid === undefined || (await groupGid(sys, group)) !== gid || (await read("PrimaryGroupID")) !== String(gid)) return `${name}'s group isn't ${group}, the group taskbox made for it. ${fix}`;
+  if (gid === undefined || (await groupGid(sys, group)) !== gid || (await read("PrimaryGroupID")) !== String(gid)) return `${setup.acctGroupNotItsOwn(name, group)} ${fix}`;
   const shared = await sharing(sys, name, group, uid, gid);
-  if (!shared) return `taskbox can't list the box's users and groups to check ${name}'s IDs. ${BUG}`;
+  if (!shared) return `${setup.acctCantListIds(name)} ${BUG}`;
   if (shared.length) return sharedFix(shared, name);
   const groups = await groupsProblem(sys, name, gid, screen ? [SCREEN_SHARING_GROUP] : []);
-  if (groups) return `${groups}. Take it out in System Settings, Users & Groups, then type taskbox update as your admin user.`;
-  if ((await read("NFSHomeDirectory")) !== home) return `${name}'s home isn't ${home}. ${fix}`;
+  if (groups) return setup.acctGroupsTakeOutAdmin(groups);
+  if ((await read("NFSHomeDirectory")) !== home) return `${setup.acctHomeWrong(name, home)} ${fix}`;
   let st;
   try {
     st = homeStat(home);
   } catch {
-    return `${home} isn't there. ${fix}`;
+    return `${setup.acctHomeMissing(home)} ${fix}`;
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid || (st.mode & 0o7777) !== 0o700) return `${home} isn't ${name}'s own folder at mode 700. ${fix}`;
-  for (const f of [p.cronDeny, p.atDeny]) if (listsUser(f, name, rootUid) !== true) return `${f} doesn't list ${name}, so its cron or at jobs could run after a workspace closes. ${fix}`;
+  if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid || (st.mode & 0o7777) !== 0o700) return `${setup.acctHomeNotOwn(home, name)} ${fix}`;
+  for (const f of [p.cronDeny, p.atDeny]) if (listsUser(f, name, rootUid) !== true) return `${setup.acctCronNotListed(f, name)} ${fix}`;
   // An allow list overrides the deny list: with one, cron and at take only who it names.
   for (const f of [p.cronAllow, p.atAllow]) {
     const listed = listsUser(f, name, rootUid);
-    if (listed !== false) return `${f} ${listed ? `lists ${name}, which overrides the deny list` : "isn't root's plain file, so taskbox can't tell whether it overrides the deny list"}. Take ${name} out of it, as your admin user.`;
+    if (listed !== false) return setup.acctAllowList(f, listed ? setup.acctAllowListed(name) : setup.acctAllowUnknown, name);
   }
   return undefined;
 }
@@ -703,9 +704,9 @@ export async function removeGroup(sys: Sys, rec: PoolRecord, group: string): Pro
   if (!g) return undefined;
   const now = await groupGid(sys, group);
   if (now === undefined) return undefined;
-  if (now !== g.gid) return `${group} (its ID isn't the one taskbox made)`;
+  if (now !== g.gid) return setup.acctGroupLeftIdChanged(group);
   const r = await sys.run("/usr/bin/dscl", [".", "-delete", `/Groups/${group}`], { timeoutMs: 10_000 });
-  return r.code === 0 && (await groupGid(sys, group)) === undefined ? undefined : `${group} (dscl couldn't delete it)`;
+  return r.code === 0 && (await groupGid(sys, group)) === undefined ? undefined : setup.acctGroupLeftNoDelete(group);
 }
 
 // "unknown": nothing is dropped or deleted on it.
@@ -730,25 +731,25 @@ export async function stopProcesses(sys: Sys, uid: number): Promise<boolean> {
 export const SYSTEM_SHELL = "/usr/bin/false";
 export const SYSTEM_HOME = "/var/empty";
 export const SYSTEM_ROLE: Record<(typeof SYSTEM_USERS)[number], MadeRole> = { _taskboxgh: "gh" };
-const SYSTEM_WHAT: Record<string, string> = { gh: "the GitHub key keeper" };
+const SYSTEM_WHAT: Record<string, string> = { gh: setup.acctWhatKeeper };
 
 export async function planSystem(sys: Sys, rec: AccountsRecord, name: (typeof SYSTEM_USERS)[number]): Promise<PoolPlan> {
   const what = SYSTEM_WHAT[SYSTEM_ROLE[name]]!;
-  const leave = `so taskbox leaves it alone, and ${what} stays off. taskbox check says so.`;
+  const leave = setup.acctSystemLeave(what);
   const gid = await groupGid(sys, name);
-  if (gid === null) return { leave: `taskbox can't read the group ${name}, ${leave}` };
-  if (gid !== undefined && rec.groups?.[name]?.gid !== gid) return { leave: `${name} is a group taskbox didn't make, ${leave}` };
+  if (gid === null) return { leave: setup.acctSystemGroupUnread(name, leave) };
+  if (gid !== undefined && rec.groups?.[name]?.gid !== gid) return { leave: setup.acctSystemGroupNotOurs(name, leave) };
   if ((await uidOf(sys, name)) === undefined) return { make: true };
   const m = rec.made[name];
-  if (!m || m.role !== SYSTEM_ROLE[name] || !(await stillMade(sys, name, m))) return { leave: `${name} is an account taskbox didn't make, ${leave}` };
+  if (!m || m.role !== SYSTEM_ROLE[name] || !(await stillMade(sys, name, m))) return { leave: setup.acctSystemAccountNotOurs(name, leave) };
   const a = await adminState(sys, name);
-  if (a !== "standard") return { leave: `${name} ${a === "admin" ? "is an administrator" : "may be an administrator"}, ${leave}` };
+  if (a !== "standard") return { leave: setup.acctSystemAdmin(name, a === "admin" ? setup.acctIsAdmin : setup.acctMaybeAdmin, leave) };
   return { make: false };
 }
 
 export async function placeSystem(d: AccountDeps, name: (typeof SYSTEM_USERS)[number], recordPath: string): Promise<number | string> {
   const role = SYSTEM_ROLE[name];
-  const real = `taskbox ${SYSTEM_WHAT[role]}`;
+  const real = setup.acctSystemRealName(SYSTEM_WHAT[role]!);
   const gid = await placeGroup(d, name, accountsStore(d, recordPath), real);
   if (typeof gid === "string") return gid;
   const uid = await placeHidden(d, name, gid, [SYSTEM_SHELL, SYSTEM_HOME, real], {
@@ -765,40 +766,40 @@ export async function placeSystem(d: AccountDeps, name: (typeof SYSTEM_USERS)[nu
 }
 
 export async function systemProblem(sys: Sys, rec: AccountsRecord, name: (typeof SYSTEM_USERS)[number], asRoot: boolean): Promise<string | undefined> {
-  const fix = "As your admin user, type taskbox update.";
+  const fix = setup.acctFix;
   const uid = await uidOf(sys, name);
-  if (uid === undefined) return `${name}, the account for ${SYSTEM_WHAT[SYSTEM_ROLE[name]]}, isn't on this Mac. ${fix}`;
+  if (uid === undefined) return `${setup.acctSystemNotOnMac(name, SYSTEM_WHAT[SYSTEM_ROLE[name]]!)} ${fix}`;
   const m = rec.made[name];
-  if (!m || m.role !== SYSTEM_ROLE[name] || !(await stillMade(sys, name, m))) return `${name} isn't the account taskbox made, so taskbox leaves it alone. Delete ${name} with dscl as your admin user, then type taskbox update.`;
+  if (!m || m.role !== SYSTEM_ROLE[name] || !(await stillMade(sys, name, m))) return setup.acctSystemNotMade(name);
   const a = await adminState(sys, name);
-  if (a !== "standard") return a === "admin" ? `${name} is an admin. Take ${name} out of the admin group with dseditgroup as your admin user.` : `taskbox can't tell whether ${name} is an admin. ${BUG}`;
+  if (a !== "standard") return a === "admin" ? setup.acctSystemIsAdmin(name) : `${setup.acctCantTellAdmin(name)} ${BUG}`;
   const read = (k: string) => userKey(sys, name, k);
-  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return `${name} shows on the login window. ${fix}`;
-  if (typeof (await read("AuthenticationAuthority")) === "string" || (asRoot && (await read("ShadowHashData")) !== undefined)) return `${name} has a password. ${fix}`;
-  if ((await read("UserShell")) !== SYSTEM_SHELL) return `${name} has a login shell. ${fix}`;
-  if ((await read("NFSHomeDirectory")) !== SYSTEM_HOME) return `${name} has a home. ${fix}`;
+  if (!/^(1|YES)$/i.test((await read("IsHidden")) ?? "")) return `${setup.acctShowsOnLogin(name)} ${fix}`;
+  if (typeof (await read("AuthenticationAuthority")) === "string" || (asRoot && (await read("ShadowHashData")) !== undefined)) return `${setup.acctHasPassword(name)} ${fix}`;
+  if ((await read("UserShell")) !== SYSTEM_SHELL) return `${setup.acctHasShell(name)} ${fix}`;
+  if ((await read("NFSHomeDirectory")) !== SYSTEM_HOME) return `${setup.acctHasHome(name)} ${fix}`;
   const gid = rec.groups?.[name]?.gid;
-  if (gid === undefined || (await groupGid(sys, name)) !== gid || (await read("PrimaryGroupID")) !== String(gid)) return `${name}'s group isn't ${name}, the group taskbox made for it. ${fix}`;
+  if (gid === undefined || (await groupGid(sys, name)) !== gid || (await read("PrimaryGroupID")) !== String(gid)) return `${setup.acctGroupNotItsOwn(name, name)} ${fix}`;
   return idsShared(sys, name, uid, gid);
 }
 
 // Likely a macOS update or an installer took the ID.
 function sharedFix(shared: string[], name: string): string {
-  return `${shared.join("; ")}, so it can reach ${name}'s files. If you know what made it and nothing needs it, delete it with dscl as your admin user, then type taskbox update. If something needs it, taskbox can't move ${name} off that ID by itself. ${REPORT}`;
+  return `${setup.acctSharedFix(shared.join("; "), name)} ${REPORT}`;
 }
 
 // A daemon made with one of taskbox's IDs could read what the account reads.
 export async function idsShared(sys: Sys, name: string, uid: number, gid: number | undefined): Promise<string | undefined> {
   const shared = await sharing(sys, name, name, uid, gid ?? -1);
-  if (!shared) return `taskbox can't list the box's users and groups to check ${name}'s IDs. ${BUG}`;
+  if (!shared) return `${setup.acctCantListIds(name)} ${BUG}`;
   return shared.length ? sharedFix(shared, name) : undefined;
 }
 
 export async function makePerson(d: AccountDeps, name: string, recordPath: string): Promise<number | string> {
-  d.say(`Making the account ${name}. Type its password when asked: the person it is for, or you, types it.`);
+  d.say(setup.acctMakingPerson(name));
   const code = d.tty(["/usr/sbin/sysadminctl", "-addUser", name, "-fullName", name, "-password", "-"]);
   const uid = await uidOf(d.sys, name);
-  if (code !== 0 || uid === undefined) return `sysadminctl didn't make ${name} (exit ${code}). Make ${name} in System Settings, Users & Groups, as a Standard user.`;
+  if (code !== 0 || uid === undefined) return setup.acctPersonNotMade(name, code);
   const rec = readRecord(recordPath);
   const guid = await guidOf(d.sys, name);
   writeRecord(d, recordPath, { ...rec, made: { ...rec.made, [name]: { role: "person", uid, ...(guid ? { guid } : {}) } } });
@@ -810,10 +811,10 @@ export async function makePerson(d: AccountDeps, name: string, recordPath: strin
       delete r2.made[name];
       writeRecord(d, recordPath, r2);
     }
-    return `sysadminctl gave ${name} the password "-" instead of asking for one, so taskbox ${del.code === 0 ? "deleted it" : `couldn't delete it: delete ${name} in System Settings, Users & Groups, now`}. Make ${name} in System Settings, Users & Groups, as a Standard user.`;
+    return setup.acctPersonDashPassword(name, del.code === 0 ? setup.acctDeleted : setup.acctCouldntDeleteNow(name));
   }
-  if ((await adminState(d.sys, name)) !== "standard") return `${name} was made, but isn't a standard user. Make ${name} a Standard user in System Settings, Users & Groups.`;
-  if (!guid) return `${name} was made, but its GeneratedUID can't be read, so taskbox couldn't record which account it made.`;
+  if ((await adminState(d.sys, name)) !== "standard") return setup.acctPersonNotStandard(name);
+  if (!guid) return setup.acctPersonNoGuid(name);
   return uid;
 }
 
@@ -828,29 +829,29 @@ export async function planOldAgent(sys: Sys, old: string | undefined, now: strin
   if ((await userKey(sys, old, "UserShell")) !== shell) return { name: old, act: "home" };
   if ((await adminState(sys, old)) !== "standard") return undefined;
   const m = rec.made[old];
-  if (m?.role === "agent" && (await stillMade(sys, old, m))) return { name: old, act: "delete", line: `It deletes ${old}, the agent account taskbox made, after a yes of its own: accounts.agent no longer names it.` };
-  return { name: old, act: "shell", line: `It sets ${old}'s login shell back to /usr/bin/false, so Tailscale SSH no longer reaches taskbox as ${old}. The account stays.` };
+  if (m?.role === "agent" && (await stillMade(sys, old, m))) return { name: old, act: "delete", line: setup.acctOldAgentDeletes(old) };
+  return { name: old, act: "shell", line: setup.acctOldAgentShell(old) };
 }
 
 export async function applyOldAgent(d: AccountDeps, plan: OldAgent, home: string, recordPath: string): Promise<{ done: string[]; missed: string[] }> {
   const out = { done: [] as string[], missed: [] as string[] };
   const { name } = plan;
   let act = plan.act;
-  if (act === "delete" && (await d.ask(`Delete ${name}, the old agent account taskbox made? Type yes to delete it, or anything else to keep it with no shell: `)).trim().toLowerCase() !== "yes") act = "shell";
+  if (act === "delete" && (await d.ask(setup.acctAskDeleteOldAgent(name))).trim().toLowerCase() !== "yes") act = "shell";
   if (act === "delete") {
     const uid = await uidOf(d.sys, name);
     // Checked again at the moment of the delete.
     const m = readRecord(recordPath).made[name];
     if (!m || m.role !== "agent" || !(await stillMade(d.sys, name, m))) {
-      out.missed.push(`${name} isn't the account taskbox made any more, so taskbox leaves it alone`);
+      out.missed.push(setup.acctOldAgentNotOurs(name));
       return out;
-    } else if (uid !== undefined && !(await stopProcesses(d.sys, uid))) out.missed.push(`${name}'s processes didn't stop, so it wasn't deleted`);
-    else if ((await d.sys.run("/usr/sbin/sysadminctl", ["-deleteUser", name, "-keepHome"], { timeoutMs: 120_000 })).code !== 0 || (await uidOf(d.sys, name)) !== undefined) out.missed.push(`sysadminctl didn't delete ${name}`);
+    } else if (uid !== undefined && !(await stopProcesses(d.sys, uid))) out.missed.push(setup.acctOldAgentProcesses(name));
+    else if ((await d.sys.run("/usr/sbin/sysadminctl", ["-deleteUser", name, "-keepHome"], { timeoutMs: 120_000 })).code !== 0 || (await uidOf(d.sys, name)) !== undefined) out.missed.push(setup.acctOldAgentNotDeleted(name));
     else {
       const rec = readRecord(recordPath);
       delete rec.made[name];
       writeRecord(d, recordPath, rec);
-      out.done.push(`Deleted the old agent account ${name}.`);
+      out.done.push(setup.acctOldAgentDeleted(name));
     }
     if (out.missed.length) act = "shell";
   }
@@ -858,15 +859,15 @@ export async function applyOldAgent(d: AccountDeps, plan: OldAgent, home: string
     const dscl = (k: string, v: string) => d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`, k, v], { timeoutMs: 10_000 });
     if ((await dscl("UserShell", SYSTEM_SHELL)).code === 0 && (await userKey(d.sys, name, "UserShell")) === SYSTEM_SHELL) {
       await dscl("NFSHomeDirectory", `/Users/${name}`);
-      out.done.push(`Set ${name}'s login shell back to ${SYSTEM_SHELL}.`);
-    } else out.missed.push(`${name}'s login shell is still taskbox's`);
+      out.done.push(setup.acctOldAgentShellDone(name, SYSTEM_SHELL));
+    } else out.missed.push(setup.acctOldAgentShellStill(name));
   }
   try {
     const st = lstatSync(home);
     if (st.isDirectory() && !st.isSymbolicLink() && st.uid === (d.rootUid ?? 0) && readdirSync(home).length === 0) {
       rmdirSync(home);
-      out.done.push(`Removed ${name}'s empty home ${home}.`);
-    } else out.missed.push(`${home} isn't an empty folder of root's, so it stays`);
+      out.done.push(setup.acctOldAgentHomeRemoved(name, home));
+    } else out.missed.push(setup.acctOldAgentHomeStays(home));
   } catch {}
   return out;
 }
@@ -898,13 +899,13 @@ export async function planAccountsStep(sys: Sys, p: StepPaths, a: { agent?: stri
   for (const name of pool) out.pool.push({ name, plan: await planPool(sys, poolRec, name, name) });
   const making = out.pool.filter((x) => "make" in x.plan && x.plan.make).map((x) => x.name);
   for (const x of out.pool) if ("leave" in x.plan) out.lines.push(x.plan.leave);
-  if (making.length) out.lines.push(`It also makes ${making.join(", ")}, ${making.length === 1 ? "the account a workspace runs in" : "the accounts workspaces run in"}: hidden, standard, with no password, each in a group of its own, and denied cron and at. ${making.length === 1 ? "Its" : "Their"} shell opens nothing until a workspace is approved.`);
+  if (making.length) out.lines.push(setup.acctPlanMakesPool(making.join(", "), making.length === 1 ? setup.acctPoolOne : setup.acctPoolMany, making.length === 1 ? setup.acctIts : setup.acctTheir));
   for (const name of SYSTEM_USERS) out.system.push({ name, plan: await planSystem(sys, rec, name) });
   for (const x of out.system) if ("leave" in x.plan) out.lines.push(x.plan.leave);
   const sysMaking = out.system.filter((x) => "make" in x.plan && x.plan.make).map((x) => x.name);
-  if (sysMaking.length) out.lines.push(`It also makes ${sysMaking.join(" and ")}, taskbox's own ${sysMaking.length === 1 ? "account" : "accounts"} for ${sysMaking.map((n) => SYSTEM_WHAT[SYSTEM_ROLE[n]]).join(" and ")}: hidden, with no password, no shell and no home.`);
+  if (sysMaking.length) out.lines.push(setup.acctPlanMakesSystem(sysMaking.join(" and "), sysMaking.length === 1 ? setup.acctAccount : setup.acctAccounts, sysMaking.map((n) => SYSTEM_WHAT[SYSTEM_ROLE[n]]).join(" and ")));
   for (const n of a.people) if ((await uidOf(sys, n)) === undefined) out.people.push(n);
-  if (out.people.length) out.lines.push(`accounts.people names ${out.people.join(" and ")}, with no account on this Mac. After the yes, taskbox asks whether to make each one, as a Standard user whose password is typed at the prompt.`);
+  if (out.people.length) out.lines.push(setup.acctPlanPeople(out.people.join(" and ")));
   const old = await planOldAgent(sys, oldAgent, a.agent, rec, agentShell, a.people);
   if (old) {
     out.oldAgent = old;
@@ -925,8 +926,8 @@ export async function applyAccountsStep(d: AccountDeps, p: StepPaths, plan: Acco
     const placed = await placePool(d, p, name, name, o.poolShell);
     if (typeof placed === "string") return { said, stop: placed, people: [] };
     if (pl.make) {
-      said.push(`Made the account ${name}, for workspaces. It has no password, and its shell opens nothing yet.`);
-      ev("account.made", name, `Made the workspace account ${name}.`);
+      said.push(setup.acctMadePool(name));
+      ev("account.made", name, setup.acctMadePoolEvent(name));
     }
   }
   for (const { name, plan: pl } of plan.system) {
@@ -934,22 +935,22 @@ export async function applyAccountsStep(d: AccountDeps, p: StepPaths, plan: Acco
     const placed = await placeSystem(d, name, p.accountsRecord);
     if (typeof placed === "string") return { said, stop: placed, people: [] };
     if (pl.make) {
-      said.push(`Made the account ${name}, for ${SYSTEM_WHAT[SYSTEM_ROLE[name]]}. It has no password, no shell and no home.`);
-      ev("account.made", name, `Made taskbox's account ${name}.`);
+      said.push(setup.acctMadeSystem(name, SYSTEM_WHAT[SYSTEM_ROLE[name]]!));
+      ev("account.made", name, setup.acctMadeSystemEvent(name));
     }
   }
   const people: string[] = [];
   for (const n of plan.people) {
-    if ((await d.ask(`Make the account ${n}, for a person? Type yes, then its password when asked: `)).trim().toLowerCase() !== "yes") {
-      said.push(`${n} wasn't made. taskbox check says so until it is, or until accounts.people no longer names it.`);
+    if ((await d.ask(setup.acctAskMakePerson(n))).trim().toLowerCase() !== "yes") {
+      said.push(setup.acctPersonNotMadeSaid(n));
       continue;
     }
     const made = await makePerson(d, n, p.accountsRecord);
     if (typeof made === "string") said.push(made);
     else {
       people.push(n);
-      said.push(`Made the account ${n}, a Standard user.`);
-      ev("account.made", n, `Made the person's account ${n}.`);
+      said.push(setup.acctMadePerson(n));
+      ev("account.made", n, setup.acctMadePersonEvent(n));
     }
   }
   return { said, people };
@@ -961,10 +962,10 @@ export async function applyOldAgentStep(d: AccountDeps, p: Pick<StepPaths, "acco
   const r = await applyOldAgent(d, plan.oldAgent, o.oldAgentHome ?? "", p.accountsRecord);
   if (r.done.some((l) => l.startsWith("Deleted"))) {
     try {
-      o.event?.("account.deleted", plan.oldAgent.name, `Deleted the old agent account ${plan.oldAgent.name}.`);
+      o.event?.("account.deleted", plan.oldAgent.name, setup.acctOldAgentDeleted(plan.oldAgent.name));
     } catch {}
   }
-  return [...r.done, ...r.missed.map((m) => `${m}. taskbox check says so.`)];
+  return [...r.done, ...r.missed.map((m) => setup.acctMissedSays(m))];
 }
 
 // A settings name alone gives nothing: only accounts taskbox made or took, by uid and GeneratedUID,
@@ -976,14 +977,14 @@ export async function ownAccess(sys: Sys, agent: string | undefined, pool: reado
     const m = rec.made[agent];
     if ((await uidOf(sys, agent)) === undefined) notYet.push(agent);
     else if ((m?.role === "agent" || m?.role === "placed") && (await stillMade(sys, agent, m))) ag = agent;
-    else return { refuse: `${agent}, the agent the settings name, isn't the account taskbox made, so no policy lets it in` };
+    else return { refuse: setup.acctRefuseAgent(agent) };
   }
   const own: string[] = [];
   for (const name of pool) {
     const m = poolRec === "bad" ? undefined : poolRec.made[name];
     if ((await uidOf(sys, name)) === undefined) notYet.push(name);
     else if (m && (await stillMade(sys, name, asMade(m)))) own.push(name);
-    else return { refuse: `${name}, a workspace account the settings name, isn't the account taskbox made, so no policy lets it in` };
+    else return { refuse: setup.acctRefusePool(name) };
   }
   return { ...(ag !== undefined ? { agent: ag } : {}), pool: own, notYet };
 }
@@ -1000,8 +1001,8 @@ async function placeHidden(d: AccountDeps, name: string, gid: number, [shell, ho
   const made = uid === undefined;
   if (uid === undefined) {
     const free = await freeHidden(d.sys, "/Users", d.recorded?.() ?? []);
-    if (free === undefined) return `there is no free hidden user ID for ${name}, so it wasn't made. ${bug("Nothing else was installed.")}`;
-    if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`], { timeoutMs: 10_000 })).code !== 0) return `dscl didn't make ${name}. Nothing else was installed. ${againOf(d)}.`;
+    if (free === undefined) return `${setup.acctNoFreeUid(name)} ${bug(setup.installNothingElse)}`;
+    if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`], { timeoutMs: 10_000 })).code !== 0) return setup.acctDsclNotMade(name, againOf(d));
     const ok = r.ours();
     if (typeof ok === "string") return ok;
     r.record({ uid: free });
@@ -1009,17 +1010,17 @@ async function placeHidden(d: AccountDeps, name: string, gid: number, [shell, ho
   } else {
     const ok = r.ours();
     if (typeof ok === "string") return ok;
-    if (!ok) return `${name} is an account taskbox didn't make, so taskbox leaves it alone. Nothing else was installed. If nothing on this Mac needs it, delete it with dscl as your admin user. ${againOf(d)}.`;
+    if (!ok) return setup.acctPlaceNotOurs(name, againOf(d));
   }
   const why = await poolKeys(d, name, shell, home, gid, realName);
   if (why) return why;
   if (made) {
-    if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`, "UniqueID", String(uid)], { timeoutMs: 10_000 })).code !== 0) return `dscl didn't set ${name}'s UniqueID. Nothing else was installed. ${againOf(d)}.`;
-    if ((await uidOf(d.sys, name)) !== uid) return `${name} was made, but its ID reads back wrong. ${bug("Nothing else was installed.")}`;
+    if ((await d.sys.run("/usr/bin/dscl", [".", "-create", `/Users/${name}`, "UniqueID", String(uid)], { timeoutMs: 10_000 })).code !== 0) return setup.acctDsclNotSet(name, "UniqueID", againOf(d));
+    if ((await uidOf(d.sys, name)) !== uid) return `${setup.acctIdWrong(name)} ${bug(setup.installNothingElse)}`;
     const guid = await guidOf(d.sys, name);
-    if (!guid) return `${name} was made, but its GeneratedUID can't be read, so taskbox couldn't record which account it made. Nothing else was installed. ${againOf(d)}.`;
+    if (!guid) return setup.acctNoGuid(name, againOf(d));
     r.record({ uid, guid });
   }
-  if ((await adminState(d.sys, name)) !== "standard") return `${name} isn't a standard user. Nothing else was installed. Take ${name} out of the admin group with dseditgroup as your admin user. ${againOf(d)}.`;
+  if ((await adminState(d.sys, name)) !== "standard") return setup.acctPlaceNotStandard(name, againOf(d));
   return uid;
 }

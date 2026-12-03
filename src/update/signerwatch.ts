@@ -11,6 +11,7 @@ import { parseStatement, tagOf, verifySigned } from "../release.ts";
 import { listOf, listProblem, REVOKES, REVOKES_MAX, takeList } from "../release/revokes.ts";
 import { confirm, parseRevoke, parseSignerState, REVOKE, refuse, removalShows, revoke, type SignerState, waitingOf } from "../release/signers.ts";
 import type { Sys } from "../sys.ts";
+import { update } from "../copy/index.ts";
 
 export const signerFiles = (s: Pick<RootState, "dir">) => ({ state: join(s.dir, "signers.json"), yes: join(s.dir, "update", "signers-yes.json"), work: join(s.dir, "update") });
 
@@ -25,7 +26,7 @@ export interface WatchDeps {
 }
 
 const read = (d: WatchDeps): SignerState | undefined => {
-  const r = readOwnedJson(signerFiles(d.state).state, { owner: d.rootUid, max: 64 * 1024 }, (v) => parseSignerState(v) ?? "out of shape");
+  const r = readOwnedJson(signerFiles(d.state).state, { owner: d.rootUid, max: 64 * 1024 }, (v) => parseSignerState(v) ?? update.stateOutOfShape);
   return r.kind === "ok" ? r.value : undefined;
 };
 const save = (d: WatchDeps, s: SignerState) => writeOwnedText(signerFiles(d.state).state, `${JSON.stringify(s)}\n`, { mode: 0o644, owner: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) });
@@ -33,7 +34,7 @@ const save = (d: WatchDeps, s: SignerState) => writeOwnedText(signerFiles(d.stat
 // An admin's answer from confirm: a yes lets that change's removals apply; a no drops it for good, and another waiting change goes on.
 export function takeSignerYes(d: WatchDeps): string | undefined {
   const f = signerFiles(d.state);
-  const y = readOwnedJson(f.yes, { owner: d.rootUid, max: 1024 }, (v) => (v && typeof v === "object" && typeof (v as { sha?: unknown }).sha === "string" && ((v as { yes?: unknown }).yes === undefined || typeof (v as { yes?: unknown }).yes === "boolean") ? (v as { sha: string; yes?: boolean }) : "out of shape"));
+  const y = readOwnedJson(f.yes, { owner: d.rootUid, max: 1024 }, (v) => (v && typeof v === "object" && typeof (v as { sha?: unknown }).sha === "string" && ((v as { yes?: unknown }).yes === undefined || typeof (v as { yes?: unknown }).yes === "boolean") ? (v as { sha: string; yes?: boolean }) : update.stateOutOfShape));
   if (y.kind === "missing") return undefined;
   rmSync(f.yes, { force: true });
   const s = read(d);
@@ -42,12 +43,12 @@ export function takeSignerYes(d: WatchDeps): string | undefined {
     const r = refuse(s, y.value.sha);
     if (typeof r === "string") return r;
     save(d, r);
-    return "an admin refused a release signer change at the box, and it is dropped";
+    return update.signersRefused;
   }
   const c = confirm(s, y.value.sha, d.sys.now());
   if (typeof c === "string") return c;
   save(d, c);
-  return "an admin confirmed the release signers' removal at the box";
+  return update.signersConfirmed;
 }
 
 export async function raiseRemoval(d: WatchDeps): Promise<void> {
@@ -58,7 +59,7 @@ export async function raiseRemoval(d: WatchDeps): Promise<void> {
   await updatePending(d.state.pending, { rootUid: d.rootUid, ...(d.chown ? { chown: d.chown } : {}) }, (st) => {
     let next = st;
     for (const p of list) {
-      const r = raise(next, { kind: "signers", subject: "release signers", shows: removalShows(p), actor: "taskbox", payload: { sha: p.sha } }, at);
+      const r = raise(next, { kind: "signers", subject: update.signersSubject, shows: removalShows(p), actor: "taskbox", payload: { sha: p.sha } }, at);
       if (r.ok) next = r.state;
     }
     return { state: next, out: undefined };
@@ -72,8 +73,8 @@ export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
   const waits = s ? waitingOf(s).filter((p) => p.version && !p.addsDone && p.confirmed === undefined) : [];
   if (!s || !waits.length) return undefined;
   if (!d.repo) {
-    save(d, listProblem(s, "taskbox.json names no publicRepo, so the revoke list can't be read"));
-    return "FAIL taskbox.json names no publicRepo, so the revoke list can't be read, so the release key add waits";
+    save(d, listProblem(s, update.signersNoRepo));
+    return update.signersFail(update.signersNoRepo);
   }
   const nobody = { readable: true, run: (cmd: string, args: string[], o?: { stdin?: string | Uint8Array; timeoutMs?: number }) => d.sys.run(SUDO, ["-n", "-u", "nobody", "--", "/usr/bin/env", "-i", "HOME=/var/empty", "PATH=/usr/bin:/bin", cmd, ...args], o) };
   const work = signerFiles(d.state).work;
@@ -85,19 +86,19 @@ export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
     const tag = tagOf(p.version!);
     const fail = (why: string) => {
       problem = why;
-      said.push(`FAIL ${why}, so the release key add waits`);
+      said.push(update.signersFail(why));
     };
     let rel;
     try {
       rel = await publicRelease(d.sys, d.repo, tag);
     } catch {
-      fail(`the release ${tag} that carries the signer change can't be read`);
+      fail(update.signersReleaseUnreadable(tag));
       continue;
     }
     const sv = await verifySigned(nobody, { message: rel.statement, signature: rel.signature, pinned: cur.pinned, workRoot: work }).catch(() => undefined);
     const st = parseStatement(new TextDecoder().decode(rel.statement));
     if (!sv?.ok || !st || st.tag !== tag) {
-      fail(`${tag}'s statement isn't signed by a pinned key`);
+      fail(update.signersStatementUnsigned(tag));
       continue;
     }
     const bytes = await rel.asset(REVOKES, REVOKES_MAX).catch(() => undefined);
@@ -115,12 +116,12 @@ export async function readRevoke(d: WatchDeps): Promise<string | undefined> {
     if (one) {
       const r = parseRevoke(new TextDecoder().decode(one.text));
       if (!r) {
-        fail(`a revoke on ${tag} isn't one taskbox reads`);
+        fail(update.signersRevokeUnreadable(tag));
         continue;
       }
       const v = await verifySigned(nobody, { message: one.text, signature: one.sig, pinned: cur.pinned, workRoot: work });
       if (!v.ok || !v.signer) {
-        fail(`a revoke on ${tag} isn't signed by a pinned key`);
+        fail(update.signersRevokeUnsigned(tag));
         continue;
       }
       const done = revoke(cur, r, v.signer);

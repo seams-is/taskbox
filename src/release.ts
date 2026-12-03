@@ -6,6 +6,7 @@ import { parseSshsig } from "./core/sshsig.ts";
 import { inVerifyFolder } from "./core/verifyfolder.ts";
 import { EMBEDDED } from "./embedded.ts";
 import type { RunResult } from "./sys.ts";
+import { update } from "./copy/index.ts";
 
 // A signature made for any other use of the key can't pass as a release's.
 export const NAMESPACE = "taskbox-release";
@@ -63,7 +64,7 @@ export function parseVersion(v: unknown): Version | undefined {
 export function compareVersions(a: string, b: string): number {
   const x = parseVersion(a);
   const y = parseVersion(b);
-  if (!x || !y) throw new Error("not a release version");
+  if (!x || !y) throw new Error(update.notAReleaseVersion);
   for (const k of ["major", "minor", "patch"] as const) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1;
   const rx = x.rc ?? Infinity;
   const ry = y.rc ?? Infinity;
@@ -128,9 +129,9 @@ const SIGNER_LINE = /^taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2
 // An empty file pins no key, so nothing verifies.
 export function signersProblem(text: string): string | undefined {
   const lines = signerLines(text);
-  if (!lines.length) return "no release key is pinned yet";
-  if (lines.length > 2) return "the signers file pins more than two keys";
-  if (lines.some((l) => !SIGNER_LINE.test(l))) return "the signers file has a line taskbox doesn't take";
+  if (!lines.length) return update.signersNoKey;
+  if (lines.length > 2) return update.signersTooMany;
+  if (lines.some((l) => !SIGNER_LINE.test(l))) return update.signersBadLine;
   return undefined;
 }
 
@@ -217,19 +218,19 @@ export async function verifySigned(d: VerifyDeps, o: { message: Uint8Array; sign
     });
   } catch (e) {
     if (ran) throw e;
-    return { ok: false, why: "taskbox couldn't write the files ssh-keygen checks" };
+    return { ok: false, why: update.verifyNoWrite };
   }
-  if (r.code !== 0) return { ok: false, why: "the release isn't signed by a pinned release key" };
+  if (r.code !== 0) return { ok: false, why: update.verifyNotSigned };
   const sig = parseSshsig(o.signature);
-  if (!sig || (sig.flags & 0x01) === 0) return { ok: false, why: "the signature doesn't show its signer was present" };
-  if (needsPin(sig.blob) && (sig.flags & 0x04) === 0) return { ok: false, why: "the signature doesn't show the security key checked its PIN" };
+  if (!sig || (sig.flags & 0x01) === 0) return { ok: false, why: update.verifyNotPresent };
+  if (needsPin(sig.blob) && (sig.flags & 0x04) === 0) return { ok: false, why: update.verifyNoPin };
   const signer = goodSignature(r.stdout + r.stderr);
   return { ok: true, ...(signer ? { signer } : {}) };
 }
 
 // The signature first, so nothing unsigned is read for its meaning.
 export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verdict> {
-  if (o.installed !== null && !parseVersion(o.installed.version)) return no("statement", "the installed release has no version taskbox reads");
+  if (o.installed !== null && !parseVersion(o.installed.version)) return no("statement", update.installedNoVersion);
   let pinned: string;
   if (o.pinned !== undefined) pinned = o.pinned;
   else if (o.signers === undefined) pinned = EMBEDDED["signers/allowed_signers"];
@@ -237,7 +238,7 @@ export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verd
     try {
       pinned = readFileSync(o.signers, "utf8");
     } catch {
-      return no("signature", "the signers file can't be read");
+      return no("signature", update.signersUnreadable);
     }
   }
   const pinWhy = signersProblem(pinned);
@@ -246,39 +247,39 @@ export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verd
   if (!sig.ok) return no("signature", sig.why);
   const text = new TextDecoder().decode(o.statement);
   const sv = statementVersion(text);
-  if (sv !== undefined && sv !== STATEMENT_V) return no("statement", `the signed statement is version ${sv}, which this release doesn't read`);
+  if (sv !== undefined && sv !== STATEMENT_V) return no("statement", update.statementOtherVersion(sv));
   const s = parseStatement(text);
-  if (!s) return no("statement", "the signed statement isn't one taskbox reads");
-  if (o.want !== undefined && s.version !== bare(o.want)) return no("statement", `the signed statement is for ${s.version}, and this asks for ${bare(o.want)}`);
-  if (o.channel && !onChannel(s.version, o.channel)) return no("channel", `${s.version} is a beta release, and this box is on stable`);
+  if (!s) return no("statement", update.statementUnreadable);
+  if (o.want !== undefined && s.version !== bare(o.want)) return no("statement", update.statementWrongVersion(s.version, bare(o.want)));
+  if (o.channel && !onChannel(s.version, o.channel)) return no("channel", update.betaOnStable(s.version));
   if (o.installed) {
     const inst = bare(o.installed.version);
     const c = compareVersions(s.version, inst);
-    if (c < 0) return no("replay", `${s.version} is older than the installed ${inst}. Going back is taskbox rollback, to a kept install`);
-    if (c === 0 && !o.repair) return no("replay", `${s.version} is installed already. taskbox update --repair installs it again`);
-    if (c === 0 && (!o.installed.sha256 || o.installed.sha256 !== s.sha256)) return no("replay", `${s.version} isn't the tarball recorded at its install, so --repair won't take it`);
-    if (parseVersion(s.version)!.major - parseVersion(inst)!.major > MAX_MAJOR_JUMP) return no("jump", `${s.version} is more than one major version past the installed ${inst}`);
-    if (compareVersions(s.minFrom, inst) > 0) return no("min-from", `${s.version} needs ${s.minFrom} or later first. taskbox update --to ${s.minFrom} installs it`);
+    if (c < 0) return no("replay", update.releaseOlder(s.version, inst));
+    if (c === 0 && !o.repair) return no("replay", update.releaseInstalledAlready(s.version));
+    if (c === 0 && (!o.installed.sha256 || o.installed.sha256 !== s.sha256)) return no("replay", update.releaseNotRecorded(s.version));
+    if (parseVersion(s.version)!.major - parseVersion(inst)!.major > MAX_MAJOR_JUMP) return no("jump", update.releaseMajorJump(s.version, inst));
+    if (compareVersions(s.minFrom, inst) > 0) return no("min-from", update.releaseNeedsFirst(s.version, s.minFrom));
   }
   const tsha = o.tarball ? createHash("sha256").update(o.tarball).digest("hex") : o.tarballSha256;
-  if (tsha !== s.sha256) return no("hash", "the tarball isn't the one that was signed");
+  if (tsha !== s.sha256) return no("hash", update.tarballNotSigned);
   for (const [name, sha] of Object.entries(o.assets ?? {})) {
-    if (s.assets[name] === undefined) return no("hash", `the release carries ${name.replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}, which its statement doesn't name`);
-    if (s.assets[name] !== sha) return no("hash", `${name} isn't the one that was signed`);
+    if (s.assets[name] === undefined) return no("hash", update.releaseCarries(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 60)));
+    if (s.assets[name] !== sha) return no("hash", update.assetNotSigned(name));
   }
-  if (o.schema !== undefined && (o.schema < s.settingsSchema[0] || o.schema > s.settingsSchema[1])) return no("schema", `${s.version} reads settings schema ${s.settingsSchema[0]} to ${s.settingsSchema[1]}, and this box's settings are schema ${o.schema}`);
+  if (o.schema !== undefined && (o.schema < s.settingsSchema[0] || o.schema > s.settingsSchema[1])) return no("schema", update.schemaOutside(s.version, s.settingsSchema[0], s.settingsSchema[1], o.schema));
   return { ok: true, statement: s, ...(sig.signer ? { signer: sig.signer } : {}) };
 }
 
 export function describeStatement(s: Statement): string[] {
   const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ");
   return [
-    `  Release: ${s.version} (${s.channel})`,
-    `  PR:      #${s.pr} on taskbox's repo`,
-    `  Merged:  ${s.mergedAt.slice(0, 16).replace("T", " ")} UTC`,
-    `  Commit:  ${s.commit.slice(0, 7)} (${s.commit})`,
-    `  Tarball: ${s.tarball}, SHA-256 ${s.sha256}`,
-    ...Object.entries(s.assets).map(([n, h]) => `  Asset:   ${clean(n)}, SHA-256 ${h}`),
-    ...(s.notes ? [`  Notes:   ${clean(s.notes).slice(0, 200)}`] : []),
+    update.describeRelease(s.version, s.channel),
+    update.describePr(s.pr),
+    update.describeMerged(s.mergedAt.slice(0, 16).replace("T", " ")),
+    update.describeCommit(s.commit.slice(0, 7), s.commit),
+    update.describeTarball(s.tarball, s.sha256),
+    ...Object.entries(s.assets).map(([n, h]) => update.describeAsset(clean(n), h)),
+    ...(s.notes ? [update.describeNotes(clean(s.notes).slice(0, 200))] : []),
   ];
 }

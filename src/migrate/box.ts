@@ -28,6 +28,7 @@ import { type LoopStart, loopStartPath } from "./gate.ts";
 import { type Journal, readJournal, writeJournal } from "./journal.ts";
 import { type MigrateEnv, type Proof, type V2Loop } from "./run.ts";
 import { keptAppOf, readKeptV2, V2_SERVICE, writeV2Copy } from "./v2settings.ts";
+import { update } from "../copy/index.ts";
 
 export interface MigrateBoxDeps {
   sys: Sys;
@@ -71,7 +72,7 @@ async function placeDaemon(d: MigrateBoxDeps, label: string, plist: string): Pro
     if (i) await d.sys.sleep(2000);
     boot = await d.sys.run("/bin/launchctl", ["bootstrap", "system", plist], { timeoutMs: LAUNCHCTL_MS });
   }
-  if (boot.code !== 0) throw new Error(`${label} didn't load (${boot.stderr.trim().slice(0, 100) || `launchctl exit ${boot.code}`})`);
+  if (boot.code !== 0) throw new Error(update.daemonNotLoaded(label, boot.stderr.trim().slice(0, 100) || update.launchctlExit(boot.code)));
 }
 
 const accountDeps = (d: MigrateBoxDeps) => ({ sys: d.sys, say: (l: string) => d.log(l), ask: async () => "", tty: () => 1, chown: d.chown ?? chownSync, rootUid: d.rootUid ?? 0 });
@@ -92,7 +93,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
   const events = eventLog("guard", { dir: d.state.events, owner: root, ...(d.chown ? { chown: d.chown } : {}) }, d.sys);
   const journal = (): Journal => {
     const r = readJournal(d.state.dir, root);
-    if (r.kind !== "ok") throw new Error(`the upgrade's journal can't be read: ${r.kind === "bad" ? r.why : "it isn't there"}`);
+    if (r.kind !== "ok") throw new Error(update.journalUnreadable(r.kind === "bad" ? r.why : update.journalNotThere));
     return r.value;
   };
   const serviceUid = () => uidOf(d.sys, d.p.service);
@@ -113,7 +114,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const busy = Symbol("busy");
       const r = await withUpdateLock<string | undefined | typeof busy>(d.p, () => d.sys.now(), () => busy, f);
       if (r !== busy) return r;
-      if (waited >= LOCK_WAIT_MS) throw new Error("another update, undo or rollback held the update lock for 10 minutes");
+      if (waited >= LOCK_WAIT_MS) throw new Error(update.updateLockHeld10);
       await d.sys.sleep(LOCK_POLL_MS);
     }
   };
@@ -121,14 +122,14 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
   const steps: MigrateEnv["steps"] = {
     loop: locked(async () => {
       const uid = await serviceUid();
-      if (uid === undefined) throw new Error(`the service account ${d.p.service} isn't on this Mac`);
+      if (uid === undefined) throw new Error(update.serviceNotOnMac(d.p.service));
       const why = await launchLoop({ sys: d.sys, paths: d.p, uid });
-      return why ? `needs-you: the loop didn't start (${why}); it starts at ${d.p.service}'s next login` : undefined;
+      return why ? update.needsYouLoopNotStarted(why, d.p.service) : undefined;
     }),
     async read() {
       const j = journal();
       const doc = readKeptV2(d.p.app);
-      if (!doc) throw new Error(`v2.6.1's taskbox.json can't be read from ${keptAppOf(d.p.app)}`);
+      if (!doc) throw new Error(update.v2SettingsUnreadable(keptAppOf(d.p.app)));
       mkdirSync(join(d.state.dir, "settings"), { recursive: true, mode: 0o755 });
       writeV2Copy(d.p.app, doc, own);
       const project = typeof doc.project === "string" ? doc.project : undefined;
@@ -144,22 +145,22 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const made = await placeSystem(accountDeps(d), BROKER_ACCOUNT, d.p.accountsRecord);
       if (typeof made === "string") throw new Error(made);
       const gid = await d.sys.run("/usr/bin/id", ["-g", BROKER_ACCOUNT], { timeoutMs: 10_000 }).then((x) => Number(x.stdout.trim()));
-      if (!Number.isSafeInteger(gid)) throw new Error(`${BROKER_ACCOUNT}'s group can't be read`);
+      if (!Number.isSafeInteger(gid)) throw new Error(update.keeperGroupUnreadable(BROKER_ACCOUNT));
       const b = brokerPathsOf(d.p);
       const why = await brokerFoldersProblem({ sys: d.sys, chown: d.chown ?? chownSync, rootUid: root }, b, { brokerUid: made, brokerGid: gid, brokerName: BROKER_ACCOUNT, serviceName: d.p.service });
       if (why) throw new Error(why);
       const su = await serviceUid();
-      if (su === undefined) throw new Error(`the service account ${d.p.service} isn't on this Mac`);
+      if (su === undefined) throw new Error(update.serviceNotOnMac(d.p.service));
       const keys = { dir: b.keys, ownerUid: made, ownerGid: gid };
       const take = async (role: "runner" | "source", id: number, paths: string[]): Promise<string> => {
         const held = existsSync(join(b.keys, keyFileName(role, id)));
         const pem = held ? undefined : paths.map((f) => readAdoptedKey(f, su)).find((k) => k !== undefined);
-        if (!held && !pem) throw new Error(`v2.6.1's ${role} key isn't a key file of ${d.p.service}'s own`);
+        if (!held && !pem) throw new Error(update.keyNotOwn(role, d.p.service));
         const { readHeldKey } = await import("../keys.ts");
         const key = pem ?? readHeldKey(b.keys, made, role, id);
-        if (!key) throw new Error(`the keeper's ${role} key can't be read`);
+        if (!key) throw new Error(update.keeperKeyUnreadable(role));
         const slug = await slugWith(d, id, key);
-        if (!slug) throw new Error(`v2.6.1's ${role} key isn't App ${id}'s: GitHub didn't take it for GET /app`);
+        if (!slug) throw new Error(update.keyNotApps(role, id));
         if (!held) {
           const placed = placePending(keys, role, id, key) ?? promoteKey(b.keys, role, id);
           if (placed) throw new Error(placed);
@@ -175,7 +176,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
         if (readBeat(watchPaths(d.p).brokerBeat, made)) return undefined;
         await d.sys.sleep(2000);
       }
-      throw new Error("the GitHub key keeper didn't beat within a minute of its start");
+      throw new Error(update.keeperNoBeat);
     }),
     async settings() {
       const f = settingsFiles(d.state.dir);
@@ -183,12 +184,12 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       for (let waited = 0; waited < SETTLE_MS; waited += 5000) {
         const r = readState(f, root);
         const v = r.kind === "ok" ? r.value : undefined;
-        if (v?.waiting) return v.waiting.first ? "needs-you: taskbox confirm, for the settings commit's guarded changes" : undefined;
+        if (v?.waiting) return v.waiting.first ? update.needsYouConfirm : undefined;
         if (v?.inUse) return undefined;
-        if (v && !v.readNow && v.problem) return `needs-you: ${v.problem.why}`.slice(0, 240);
+        if (v && !v.readNow && v.problem) return update.needsYouSettingsProblem(v.problem.why).slice(0, 240);
         await d.sys.sleep(5000);
       }
-      return "needs-you: the settings repo wasn't read yet: taskbox settings repo ORG/REPO names it";
+      return update.needsYouSettingsNotRead;
     },
     async tools() {
       const mine = linkTarget(d.p.opt);
@@ -198,22 +199,22 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
         try {
           to = realpathSync(link);
         } catch {
-          throw new Error(`${link} doesn't resolve`);
+          throw new Error(update.linkNoResolve(link));
         }
-        if (!mine || !to.startsWith(`${realpathSync(mine)}/app/src/`)) throw new Error(`${link} points at ${readlinkSync(link).slice(0, 100)}, outside this install`);
+        if (!mine || !to.startsWith(`${realpathSync(mine)}/app/src/`)) throw new Error(update.linkOutside(link, readlinkSync(link).slice(0, 100)));
       }
       const pins = (f: string) => readStateJson<Record<string, { version?: string; sha256?: string; files?: Record<string, string> }>>(f);
       const v3 = pins(join(d.p.app, "versions.json"));
       const v2 = pins(join(keptAppOf(d.p.app), "versions.json"));
-      if (!v3 || !v2) return "needs-you: the tool pins couldn't be compared; taskbox update brings v3's own";
+      if (!v3 || !v2) return update.needsYouPinsNotCompared;
       const off = toolsDiffer(v2, v3);
       for (const name of FETCHED) {
         if (!off.includes(name)) continue;
         await locked(async () => (await fetchTool({ sys: d.sys, setuid: (path) => setSetuid(d.sys, path, root === 0) }, mine!, name, v3[name]!), undefined))();
-        d.log(`fetched ${name} ${v3[name]!.version ?? ""}, v3's pin`);
+        d.log(update.logFetched(name, v3[name]!.version ?? ""));
       }
       const left = off.filter((n) => !(FETCHED as readonly string[]).includes(n));
-      return left.length ? `needs-you: ${left.join(", ")} differ${left.length === 1 ? "s" : ""} from v3's pin: taskbox update brings ${left.length === 1 ? "it" : "them"}` : undefined;
+      return left.length ? (left.length === 1 ? update.needsYouToolsDifferOne(left.join(", ")) : update.needsYouToolsDifferMany(left.join(", "))) : undefined;
     },
     // The pool accounts and _taskboxgh, non-interactive. People need a password typed at the prompt, so none is made here.
     async accounts() {
@@ -221,7 +222,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       const plan = await planAccountsStep(d.sys, d.p, { ...(a.agent !== undefined ? { agent: a.agent } : {}), people: [] }, poolOf(a, undefined), undefined, REMOTE_SHELL, root);
       const done = await applyAccountsStep(accountDeps(d), d.p, plan, { poolShell: GATE_SHELL, event: (type, subject, text) => events.write({ type, subject, actor: "taskbox", text }) });
       if (done.stop) throw new Error(done.stop);
-      return plan.lines.find((l) => /leaves it alone/.test(l)) ? `needs-you: ${plan.lines.find((l) => /leaves it alone/.test(l))!}`.slice(0, 240) : undefined;
+      return plan.lines.find((l) => /leaves it alone/.test(l)) ? update.needsYouAccounts(plan.lines.find((l) => /leaves it alone/.test(l))!).slice(0, 240) : undefined;
     },
     daemons: locked(async () => {
       await placeDaemon(d, GUARDWATCH_LABEL, watchPaths(d.p).plist);
@@ -229,26 +230,26 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
     }),
     async events() {
       const j = journal();
-      events.write({ type: "takeover.migrated", actor: "taskbox", subject: "box", op: d.op, text: `The box's settings, accounts, keys and daemons are now ${j.tag}'s.`.slice(0, 240), data: { tag: j.tag, v2Jobs: j.v2Jobs?.seen ?? 0 } });
+      events.write({ type: "takeover.migrated", actor: "taskbox", subject: "box", op: d.op, text: update.migratedEvent(j.tag).slice(0, 240), data: { tag: j.tag, v2Jobs: j.v2Jobs?.seen ?? 0 } });
       return undefined;
     },
     async tidy() {
       const prefix = d.cfg.previousLabelPrefix;
       if (prefix) await locked(async () => (await retirePrevious({ sys: d.sys, paths: d.p, say: (l) => d.log(l) }, prefix), undefined))();
-      for (const what of await tidyRetired({ sys: d.sys, paths: d.p, ...(d.chown ? { chown: d.chown } : {}), ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) })) d.log(`removed ${what}, which taskbox no longer has`);
+      for (const what of await tidyRetired({ sys: d.sys, paths: d.p, ...(d.chown ? { chown: d.chown } : {}), ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) })) d.log(update.logRemovedRetired(what));
       before = await checkRows(boxDeps(d)).catch(() => ({}));
       return undefined;
     },
     "v3-loop": async () => {
       const uid = await serviceUid();
-      if (uid === undefined) throw new Error(`the service account ${d.p.service} isn't on this Mac`);
+      if (uid === undefined) throw new Error(update.serviceNotOnMac(d.p.service));
       for (let waited = 0; waited < 120_000; waited += 2000) {
         const pid = await pidOf(d.sys, `gui/${uid}/local.taskbox.loop`);
         const s = readLoopStart(d.p, uid);
         if (pid !== undefined && s?.pid === pid && s.install === linkTarget(d.p.opt)) return undefined;
         await d.sys.sleep(2000);
       }
-      throw new Error("v3's loop didn't start under launchd within 2 minutes");
+      throw new Error(update.v3LoopNotStarted);
     },
   };
 
@@ -261,7 +262,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
     journal,
     saveJournal: (j) => writeJournal(d.state.dir, j, own),
     watch: () => readRollbackWatch(d.p),
-    setDeadline: (deadline) => setDeadline(deadline).catch((e: Error) => d.log(`the watch's deadline wasn't written: ${String(e?.message ?? e).slice(0, 120)}`)),
+    setDeadline: (deadline) => setDeadline(deadline).catch((e: Error) => d.log(update.logDeadlineNotWritten(String(e?.message ?? e).slice(0, 120)))),
     steps,
     async v2Loop(): Promise<V2Loop> {
       const uid = await serviceUid();
@@ -311,7 +312,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
         const all = need.every((b) => beats[b]);
         const watch = readRollbackWatch(d.p);
         const ctl = readControl(d.state.control, root);
-        const paused = ctl.kind === "ok" && ctl.value.availability !== "active" ? `the box is ${ctl.value.availability === "draining" && ctl.value.stop ? "stopping" : ctl.value.availability}` : undefined;
+        const paused = ctl.kind === "ok" && ctl.value.availability !== "active" ? update.proveBoxIs(ctl.value.availability === "draining" && ctl.value.stop ? update.proveStopping : ctl.value.availability) : undefined;
         const p = judge({
           swappedAt: liftedAt,
           now: d.clock(),
@@ -321,7 +322,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
           ...(watch ? { watchDeadline: watch.deadline - d.sys.now() + d.clock() } : {}),
           testJob,
           ...(paused ? { paused } : {}),
-          s: { beats, ...(all ? { rows: await checkRows(boxDeps(d)) } : {}), selftest, ...(t ? { testJob: { conclusion: t.result === "passed" ? "success" : t.result === "cancelled" ? "cancelled" : t.result === "failed" || t.result === "box failure" ? "failure" : "other" } } : {}), jobs: since.filter((j) => !isTestJob(j)).map((j) => ({ name: j.workflow ?? j.job ?? "a job", outcome: j.result === "passed" ? "succeeded" : j.result })) },
+          s: { beats, ...(all ? { rows: await checkRows(boxDeps(d)) } : {}), selftest, ...(t ? { testJob: { conclusion: t.result === "passed" ? "success" : t.result === "cancelled" ? "cancelled" : t.result === "failed" || t.result === "box failure" ? "failure" : "other" } } : {}), jobs: since.filter((j) => !isTestJob(j)).map((j) => ({ name: j.workflow ?? j.job ?? update.jobFallbackName, outcome: j.result === "passed" ? "succeeded" : j.result })) },
         });
         if (p.kind !== "wait") return p;
         d.report({ progress: { text: p.text.slice(0, 120) } });
@@ -330,7 +331,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
     },
     async endWatch() {
       await withUpdateLock(d.p, () => d.sys.now(), () => {
-        throw new Error("the update lock is held, so the watch ends on the next try");
+        throw new Error(update.watchEndsNextTry);
       }, async () => {
         const w = readRollbackWatch(d.p);
         if (w) writeRollbackWatch(d.p, { ...w, proved: true });
@@ -343,7 +344,7 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
 const boxDeps = (d: MigrateBoxDeps) => ({ sys: d.sys, p: d.p, cfg: d.cfg, state: d.state, op: d.op, type: "update" as const, actor: "migrate-v3", report: d.report, log: d.log, ...(d.rootUid !== undefined ? { rootUid: d.rootUid } : {}) });
 
 export function readLoopStart(p: Pick<Paths, "serviceHome">, serviceUid: number): LoopStart | undefined {
-  const r = readOwnedJson(loopStartPath(p.serviceHome), { owner: serviceUid, max: 1024 }, (v) => (isObj(v) && v.v === 1 && Number.isSafeInteger(v.pid) && typeof v.install === "string" && Number.isSafeInteger(v.at) ? (v as unknown as LoopStart) : "not a loop start"));
+  const r = readOwnedJson(loopStartPath(p.serviceHome), { owner: serviceUid, max: 1024 }, (v) => (isObj(v) && v.v === 1 && Number.isSafeInteger(v.pid) && typeof v.install === "string" && Number.isSafeInteger(v.at) ? (v as unknown as LoopStart) : update.stateNotLoopStart));
   return r.kind === "ok" ? r.value : undefined;
 }
 

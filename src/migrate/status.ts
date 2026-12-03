@@ -10,20 +10,21 @@ import { finished, type Held, type Journal, nextStep, readHeld, readJournal, STE
 import { CAP_MS, clockLine } from "./run.ts";
 import { hhmm } from "../clock.ts";
 import { V2_SERVICE } from "./v2settings.ts";
+import { update } from "../copy/index.ts";
 
 const WORDS: Record<Step, string> = {
-  loop: "starting the job loop",
-  read: "reading your 2.6.1 settings",
-  keys: "moving the GitHub App keys",
-  "v2-jobs": "waiting for 2.6.1's running jobs",
-  "v3-loop": "switching jobs to v3",
-  settings: "applying settings",
-  tools: "preparing tools and VM images",
-  accounts: "setting up accounts",
-  daemons: "starting services",
-  events: "starting the event log",
-  tidy: "removing 2.6.1's services",
-  proof: "proving v3 works",
+  loop: update.stepLoop,
+  read: update.stepRead,
+  keys: update.stepKeys,
+  "v2-jobs": update.stepV2Jobs,
+  "v3-loop": update.stepV3Loop,
+  settings: update.stepSettings,
+  tools: update.stepTools,
+  accounts: update.stepAccounts,
+  daemons: update.stepDaemons,
+  events: update.stepEvents,
+  tidy: update.stepTidy,
+  proof: update.stepProof,
 };
 
 // Past these with no step done, the upgrade is stuck: the guard begins it within a minute, and a step retries for a few.
@@ -40,33 +41,33 @@ export interface UpgradeView {
 // Only a journal for the install in place is this upgrade's: a rolled-back try's stays until the guard sets it aside.
 export function upgradeView(stateDir: string, p: Pick<Paths, "opt" | "guardPlist" | "tailscaleState">, now: number, rootUid = 0): UpgradeView {
   const r = readJournal(stateDir, rootUid);
-  if (r.kind === "bad") return { lines: [`Upgrade:   the upgrade to v3's journal can't be read (${r.why})`], advancing: false };
+  if (r.kind === "bad") return { lines: [update.upgradeJournalUnreadable(r.why)], advancing: false };
   const read = readRollbackWatch(p);
   const w = read && !read.proved ? read : undefined;
   const held = readHeld(stateDir, rootUid);
   const stuck = (tag: string, at: string, since: number, notes: string[] = []): UpgradeView => ({
-    lines: [`Upgrade:   to ${tag}: stuck since ${hhmm(since)}, at its last step: ${at}.${held?.tag === tag ? ` The guard says: ${held.why}.` : ""}`, ...(w ? [`           The box goes back to 2.6.1 by itself at ${hhmm(w.deadline)}.`] : []), ...notes.map((n) => `           ${n}`)],
+    lines: [update.upgradeStuck(tag, hhmm(since), at, held?.tag === tag ? update.upgradeStuckGuardSays(held.why) : ""), ...(w ? [`           ${update.upgradeStuckBackAt(hhmm(w.deadline))}`] : []), ...notes.map((n) => `           ${n}`)],
     advancing: false,
   });
   const j = r.kind === "ok" && r.value.to === linkTarget(p.opt) ? r.value : undefined;
   if (!j) {
     if (!w) return { lines: [], advancing: false };
     if (now - w.placedAt > START_MS) return stuck(w.tag, "starting", w.placedAt);
-    return { lines: [`Upgrade:   to ${w.tag}: starting`, `           ${clockLine(w, undefined)}`], advancing: false };
+    return { lines: [update.upgradeStarting(w.tag), `           ${clockLine(w, undefined)}`], advancing: false };
   }
-  if (finished(j)) return { lines: now - j.done.proof! < 86_400_000 ? [`Upgrade:   proved: ${j.tag}`] : [], advancing: false };
-  if (j.failed) return { lines: [`Upgrade:   stopped: ${j.failed.slice(0, 160)}. v2.6.1's rollback watcher takes the box back.`], advancing: false };
+  if (finished(j)) return { lines: now - j.done.proof! < 86_400_000 ? [update.upgradeProved(j.tag)] : [], advancing: false };
+  if (j.failed) return { lines: [update.upgradeStopped(j.failed.slice(0, 160))], advancing: false };
   const step = nextStep(j)!;
   const last = Math.max(j.startedAt, ...Object.values(j.done));
   if (now - last > (STEP_LIMIT_MS[step] ?? STEP_MS)) return stuck(j.tag, WORDS[step], last, j.notes);
   const waits = held?.waits && held.tag === j.tag ? held.why : undefined;
-  const out = [`Upgrade:   to ${j.tag}: ${waits ? `waiting: ${waits}` : `${WORDS[step]}${j.tries ? ` (try ${j.tries.n}: ${j.tries.why.slice(0, 80)})` : ""}`}`];
+  const out = [update.upgradeProgress(j.tag, waits ? update.upgradeWaiting(waits) : `${WORDS[step]}${j.tries ? update.upgradeTried(j.tries.n, j.tries.why.slice(0, 80)) : ""}`)];
   if (w) out.push(`           ${clockLine(w, step === "v2-jobs" ? { running: true, jobs: j.v2Jobs?.seen ?? 0, ...(j.v2Jobs?.since !== undefined ? { since: j.v2Jobs.since } : {}) } : undefined)}`);
   for (const n of j.notes ?? []) out.push(`           ${n}`);
   return { lines: out, advancing: !waits };
 }
 
-const took = (ms: number) => (ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))} s` : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${Math.floor(ms / 3_600_000)} h ${Math.round((ms % 3_600_000) / 60_000)} min`);
+const took = (ms: number) => (ms < 60_000 ? update.tookSeconds(Math.max(0, Math.round(ms / 1000))) : ms < 3_600_000 ? update.tookMinutes(Math.round(ms / 60_000)) : update.tookHours(Math.floor(ms / 3_600_000), Math.round((ms % 3_600_000) / 60_000)));
 
 export interface Upgrade {
   journal?: Journal; // only the install in place's
@@ -91,33 +92,33 @@ export function stepRows(u: Upgrade, now: number): string[] {
   const out: string[] = [];
   let at = j.startedAt;
   for (const [i, s] of STEPS.entries()) {
-    const n = `[${i + 1}/${STEPS.length}] ${WORDS[s]}`;
+    const n = update.rowName(i + 1, STEPS.length, WORDS[s]);
     const done = j.done[s];
     if (done !== undefined) {
-      out.push(`${n} ... done (${took(done - at)})`);
+      out.push(update.rowDone(n, took(done - at)));
       at = done;
       continue;
     }
     if (j.failed) {
-      out.push(`${n} ... failed: ${j.failed}. The box goes back to 2.6.1 by itself${u.watch ? ` at ${hhmm(u.watch.deadline)}` : ""}. taskbox logs --from guard says more.`);
+      out.push(update.rowFailed(n, j.failed, u.watch ? update.rowFailedAt(hhmm(u.watch.deadline)) : ""));
       break;
     }
-    const v2 = s === "v2-jobs" && j.v2Jobs?.seen ? `${j.v2Jobs.seen === 1 ? "1 job" : `${j.v2Jobs.seen} jobs`} of 2.6.1${j.v2Jobs.since !== undefined ? `, running ${took(now - j.v2Jobs.since)}` : ""}` : undefined;
-    const detail = u.held?.waits ? `waiting: ${u.held.why}` : (u.text ?? v2 ?? (j.tries ? `try ${j.tries.n}: ${j.tries.why}` : undefined));
-    out.push(detail ? `${n}: ${detail.slice(0, 240)}` : n);
+    const v2 = s === "v2-jobs" && j.v2Jobs?.seen ? update.rowV2Jobs(j.v2Jobs.seen === 1 ? update.jobOne : update.jobMany(j.v2Jobs.seen), j.v2Jobs.since !== undefined ? update.rowV2Running(took(now - j.v2Jobs.since)) : "") : undefined;
+    const detail = u.held?.waits ? update.upgradeWaiting(u.held.why) : (u.text ?? v2 ?? (j.tries ? update.rowTry(j.tries.n, j.tries.why) : undefined));
+    out.push(detail ? update.rowDetail(n, detail.slice(0, 240)) : n);
     break;
   }
   return out;
 }
 
-export const deadlineLine = (w: Pick<RollbackWatch, "deadline">) => `If it isn't done by ${hhmm(w.deadline)}, the box goes back to 2.6.1 by itself.`;
+export const deadlineLine = (w: Pick<RollbackWatch, "deadline">) => update.deadline(hhmm(w.deadline));
 
 // What status -w draws: the heading and every step reached.
 export function stepView(stateDir: string, p: Pick<Paths, "opt" | "guardPlist" | "tailscaleState">, now: number, rootUid = 0): string[] {
   const u = readUpgrade(stateDir, p, rootUid);
   const tag = u.journal?.tag ?? u.watch?.tag;
   if (!u.watch || !tag) return moveLines(stateDir, p, now, rootUid);
-  return [`Upgrading to ${tag}`, deadlineLine(u.watch), ...stepRows(u, now)];
+  return [update.upgradingTo(tag), deadlineLine(u.watch), ...stepRows(u, now)];
 }
 
 export type Followed = "proved" | "back" | "stopped" | "none";
@@ -129,17 +130,17 @@ export async function followUpgrade(o: { stateDir: string; p: Pick<Paths, "opt" 
   let last: Journal | undefined;
   for (let i = 0; i < (o.rounds ?? Infinity); i++) {
     if (o.stop()) {
-      o.say("Stopped watching. The upgrade carries on. taskbox status -w watches it again.");
+      o.say(update.followStopped);
       return "stopped";
     }
     const u = readUpgrade(o.stateDir, o.p, o.rootUid ?? 0);
     last = u.journal ?? last;
     const tag = last?.tag ?? u.watch?.tag;
     if (!tag) {
-      o.say("Nothing is upgrading now. taskbox status shows the box.");
+      o.say(update.followNone);
       return "none";
     }
-    const top = u.watch ? [`Upgrading to ${tag}`, deadlineLine(u.watch)] : [`Upgrading to ${tag}`];
+    const top = u.watch ? [update.upgradingTo(tag), deadlineLine(u.watch)] : [update.upgradingTo(tag)];
     if (top.join("\n") !== head) for (const l of top.slice(head.startsWith(top[0]!) ? 1 : 0)) o.say(l);
     head = top.join("\n");
     stepRows(u, o.sys.now()).forEach((l, k) => {
@@ -147,11 +148,11 @@ export async function followUpgrade(o: { stateDir: string; p: Pick<Paths, "opt" 
       shown[k] = l;
     });
     if (last && finished(last)) {
-      o.say(`Upgraded to ${last.tag}: proved`);
+      o.say(update.followProved(last.tag));
       return "proved";
     }
     if (last ? linkTarget(o.p.opt) !== last.to : !u.watch) {
-      o.say(`Went back to 2.6.1: ${last?.failed ?? "it wasn't proved by its deadline"}`);
+      o.say(update.followWentBack(last?.failed ?? update.followWentBackNoProof));
       return "back";
     }
     await o.sys.sleep(o.pollMs);
