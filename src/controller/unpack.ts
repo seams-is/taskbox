@@ -80,7 +80,8 @@ export function refuseOdd(dir: string): void {
 }
 
 // dest must be new. Paths compare case-folded (APFS usually ignores case), so `A` beside `a` or a file `a` beside `a/b` refuses the tarball.
-export function unpack(tgz: Uint8Array, dest: string): void {
+// With exec, a file the tarball marks executable is 0755, as git records it (100755), so the folder's tree is the tag's.
+export function unpack(tgz: Uint8Array, dest: string, o: { exec?: boolean } = {}): void {
   const entries = readTar(tgz);
   mkdirSync(dest, { mode: 0o755 });
   const files = new Set<string>();
@@ -100,7 +101,7 @@ export function unpack(tgz: Uint8Array, dest: string): void {
       if (e.dir) mkdirSync(path, { mode: 0o755, recursive: true });
       else {
         mkdirSync(join(path, ".."), { mode: 0o755, recursive: true });
-        writeFileSync(path, e.data, { mode: 0o644, flag: "wx" });
+        writeFileSync(path, e.data, { mode: o.exec && e.mode & 0o100 ? 0o755 : 0o644, flag: "wx" });
       }
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;

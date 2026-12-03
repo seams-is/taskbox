@@ -17,7 +17,7 @@ import { ownerScreen } from "./screen.ts";
 import { agentShellArgv, fix, setup } from "./setup.ts";
 import { eventLine, readEvents } from "./events.ts";
 import { asciiJson, forward } from "./forward.ts";
-import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, REPO } from "./home.ts";
+import { agentProblem, findBox, GITHUB_NAME, home, NAME, ownVersion, REPO, writePrivateFile } from "./home.ts";
 import { readLines, serve } from "./mcp.ts";
 import { AFTER, boxRemove, boxUse, pair } from "./pair.ts";
 import { boxInstall, HOST } from "./boxinstall.ts";
@@ -400,8 +400,20 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
     const k = appOf(join(keyDir, `${FIDO_HANDLE}.pub`));
     return !!k && k.app === RELEASE_APP && signerLines(pinned).some((l) => signerFingerprint(l) === signerFingerprint(k.line));
   })();
-  const key = typeof opts.key === "string" ? opts.key : join(keyDir, ykPinned ? FIDO_HANDLE : "id_ecdsa_sk_rk");
-  if (!existsSync(key)) return io.out(controller.signNoKeyAt(key)), EXIT.failed;
+  // --key, else the file named last time, else the key taskbox made; asked for once, and kept after it signs.
+  const made = join(keyDir, ykPinned ? FIDO_HANDLE : "id_ecdsa_sk_rk");
+  const keptAt = join(d.home.dir, "release-key-path");
+  const kept = (() => {
+    try {
+      const p = readFileSync(keptAt, "utf8").trim();
+      return p.startsWith("/") ? p : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  let key = typeof opts.key === "string" ? opts.key : kept && existsSync(kept) ? kept : existsSync(made) ? made : undefined;
+  if (!key && d.tty) key = (await d.ask(controller.signAskKey)).trim() || undefined;
+  if (!key || !key.startsWith("/") || !existsSync(key)) return io.out(controller.signNoKeyAt(key ?? made)), EXIT.failed;
   const onKey = appOf(`${key}.pub`)?.app === RELEASE_APP;
   if (onKey && !fido) return io.out(controller.signKeyOnSecurityKey), EXIT.failed;
   const signer = onKey ? fido!(key) : enclaveSigner(key);
@@ -411,7 +423,9 @@ export async function signCommand(d: UpdateDeps, version: string | undefined, op
   const ghDir = mkdtempSync(join(work, "gh-"));
   try {
     const sd = { run: d.run, gh: L.gh, ghEnv: { GH_TOKEN: token, GH_CONFIG_DIR: ghDir, HOME: ghDir }, signer, repo, work, ask: d.ask, out: io.out, tty: d.tty };
-    return opts.revoke === true ? await revokeTransition(sd, version) : await sign(sd, version.replace(/^v/, ""));
+    const code = opts.revoke === true ? await revokeTransition(sd, version) : await sign(sd, version.replace(/^v/, ""));
+    if (code === 0 && key !== made && key !== kept) writePrivateFile(keptAt, `${key}\n`);
+    return code;
   } finally {
     rmSync(ghDir, { recursive: true, force: true });
   }
