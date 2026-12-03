@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { SCREEN_SHARING_GROUP, screenSharingList, userKey } from "../accounts.ts";
 import type { Sys } from "../sys.ts";
 import { POOL_USER, screenOpen, type WsState } from "./model.ts";
+import { workspaces } from "../copy/index.ts";
 
 // 24 letters and digits, so Screen Sharing's 63-byte field holds it.
 export const KEY_RE = /^[A-Za-z0-9]{24}$/;
@@ -22,12 +23,12 @@ const dse = (sys: Sys, args: string[]) => sys.run("/usr/sbin/dseditgroup", args,
 // With no list, macOS lets every account share. The password goes to dscl on stdin, never on a
 // command line another account could read in ps.
 export async function grantScreen(sys: Sys, user: string, key: string): Promise<string | undefined> {
-  if (!POOL_USER.test(user) || !KEY_RE.test(key)) return "that isn't a pool account or a key taskbox makes";
+  if (!POOL_USER.test(user) || !KEY_RE.test(key)) return workspaces.screenKeyBadUser;
   const list = await screenSharingList(sys);
-  if (!list) return "Screen Sharing's list of users can't be read";
-  if (list.exists && !list.members.includes(user) && (await dse(sys, ["-o", "edit", "-a", user, "-t", "user", SCREEN_SHARING_GROUP])).code !== 0) return `${user} couldn't be put on Screen Sharing's list`;
+  if (!list) return workspaces.screenListUnread;
+  if (list.exists && !list.members.includes(user) && (await dse(sys, ["-o", "edit", "-a", user, "-t", "user", SCREEN_SHARING_GROUP])).code !== 0) return workspaces.screenNotListed(user);
   const r = await sys.run("/usr/bin/dscl", ["."], { stdin: `passwd /Users/${user} ${key}\n`, timeoutMs: 10_000 }).catch(() => ({ code: 1 }));
-  return r.code === 0 ? undefined : `${user}'s password for the screen couldn't be set`;
+  return r.code === 0 ? undefined : workspaces.screenPasswordNotSet(user);
 }
 
 // The password first, so nobody logs in while the list changes. Each step is read back.
@@ -40,15 +41,15 @@ export async function revokeScreen(sys: Sys, user: string, list: { exists: boole
     if ((await userKey(sys, user, k)) === undefined) continue;
     had = true;
     await dscl(["-delete", `/Users/${user}`, k]);
-    if ((await userKey(sys, user, k)) !== undefined) out.failed.push(`${user}'s ${k} couldn't be deleted`);
+    if ((await userKey(sys, user, k)) !== undefined) out.failed.push(workspaces.screenKeyNotDeleted(user, k));
   }
   if (had) {
     await dscl(["-create", `/Users/${user}`, "Password", "*"]);
-    out.did.push(`took ${user}'s screen password away`);
+    out.did.push(workspaces.screenPasswordTaken(user));
   }
   if (list?.members.includes(user)) {
-    if ((await dse(sys, ["-o", "edit", "-d", user, "-t", "user", SCREEN_SHARING_GROUP])).code === 0) out.did.push(`took ${user} off Screen Sharing's list`);
-    else out.failed.push(`${user} couldn't be taken off Screen Sharing's list`);
+    if ((await dse(sys, ["-o", "edit", "-d", user, "-t", "user", SCREEN_SHARING_GROUP])).code === 0) out.did.push(workspaces.screenTakenOff(user));
+    else out.failed.push(workspaces.screenNotTakenOff(user));
   }
   return out;
 }
@@ -72,15 +73,15 @@ export const KEY_KEEP_MS = 2 * 60_000;
 const RQ_FILE = /^rq_[0-9A-HJKMNP-TV-Z]{26}\.key$/;
 export const keysDir = (stateDir: string) => join(stateDir, "screen-keys");
 export const keyFile = (dir: string, id: string) => {
-  if (!RQ_FILE.test(`${id}.key`)) throw new Error("not a request's id");
+  if (!RQ_FILE.test(`${id}.key`)) throw new Error(workspaces.screenIdBad);
   return join(dir, `${id}.key`);
 };
 
 export function writeKey(dir: string, id: string, key: string, o: { owner?: number; reader: number; chown?: (p: string, u: number, g: number) => void; now: number }): void {
-  if (!KEY_RE.test(key)) throw new Error("not a key taskbox makes");
+  if (!KEY_RE.test(key)) throw new Error(workspaces.screenKeyNotMade);
   try {
     const st = lstatSync(dir);
-    if (!st.isDirectory() || st.uid !== (o.owner ?? 0) || (st.mode & 0o7777) !== 0o711) throw new Error(`${dir} isn't root's at 711`);
+    if (!st.isDirectory() || st.uid !== (o.owner ?? 0) || (st.mode & 0o7777) !== 0o711) throw new Error(workspaces.screenFolderNot711(dir));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     mkdirSync(dir, { mode: 0o711 });

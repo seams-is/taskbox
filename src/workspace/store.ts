@@ -4,6 +4,7 @@ import { AGENT, BOOT, FINAL, isSize, isState, KEEPS, MAX_WORKSPACES, NAME, NAME_
 
 import { CLAIM } from "./claim.ts";
 import { CLEARING_MAX } from "./signedclear.ts";
+import { workspaces as workspacesText } from "../copy/index.ts";
 
 export const STATE_MAX = 512 * 1024;
 
@@ -26,7 +27,7 @@ const wordOk = (v: unknown) => isObj(v) && time(v.at) && str(v.text, WORDS_RE) &
 const wordsOrEmpty = (v: unknown) => v === "" || str(v, WORDS_RE);
 
 export function workspaceProblem(w: unknown): string | undefined {
-  if (!isObj(w) || !has(w, WS_KEYS)) return "a workspace is missing a field";
+  if (!isObj(w) || !has(w, WS_KEYS)) return workspacesText.stateFieldMissing;
   const bad = (
     [
       ["name", str(w.name, NAME) && typeof w.agent === "string" && (w.name as string).startsWith(`${w.agent}-`)],
@@ -53,18 +54,18 @@ export function workspaceProblem(w: unknown): string | undefined {
       ["rq", orNull(w.rq, (q) => str(q, RQ))],
     ] as const
   ).find(([, ok]) => !ok);
-  if (bad) return `a workspace's ${bad[0]} isn't one taskbox reads`;
+  if (bad) return workspacesText.stateFieldBad(bad[0]);
   const flows = flowsProblem(w);
-  if (flows) return `a workspace's ${flows} isn't one taskbox reads`;
+  if (flows) return workspacesText.stateFlowsBad(flows);
   const st = w.state as Workspace["state"];
   // What each state carries: an account from approval on (approved may wait for one), none in a
   // request; a hold only while it holds room; an order only in the queue; a boot while open.
-  if (st === "requested" && (w.user !== null || w.approvedAt !== null)) return `${w.name} is a request with an account or an approval`;
-  if (KEEPS.includes(st) && st !== "approved" && w.user === null) return `${w.name}'s account doesn't match its state`;
-  if ((st === "approved") !== (w.order !== null)) return `${w.name}'s place in the queue doesn't match its state`;
-  if ((["starting", "ready", "saving"] as const).some((x) => x === st) && w.hold === null) return `${w.name} holds room without a hold`;
-  if (OPEN.includes(st) && w.boot === null) return `${w.name} is open with no boot`;
-  if ((st === "saving") !== (w.saveAskedAt !== null)) return `${w.name}'s save doesn't match its state`;
+  if (st === "requested" && (w.user !== null || w.approvedAt !== null)) return workspacesText.stateRequestHasAccount(w.name);
+  if (KEEPS.includes(st) && st !== "approved" && w.user === null) return workspacesText.stateAccountMismatch(w.name);
+  if ((st === "approved") !== (w.order !== null)) return workspacesText.stateQueueMismatch(w.name);
+  if ((["starting", "ready", "saving"] as const).some((x) => x === st) && w.hold === null) return workspacesText.stateHoldMissing(w.name);
+  if (OPEN.includes(st) && w.boot === null) return workspacesText.stateOpenNoBoot(w.name);
+  if ((st === "saving") !== (w.saveAskedAt !== null)) return workspacesText.stateSaveMismatch(w.name);
   return undefined;
 }
 
@@ -88,27 +89,27 @@ function notesOk(n: unknown): boolean {
 }
 
 function stateProblem(v: Record<string, unknown>): string | undefined {
-  if (!has(v, STATE_KEYS)) return `the state is missing ${STATE_KEYS.find((k) => !Object.hasOwn(v, k))}`;
-  if (!orNull(v.boot, (b) => str(b, BOOT)) || !orNull(v.beat, time)) return "the state's boot or heartbeat isn't one taskbox reads";
-  if (!count(v.nameSeq, NAME_SEQ_MAX) || !count(v.orderSeq, Number.MAX_SAFE_INTEGER)) return "the state's counters aren't ones taskbox reads";
-  if (!Array.isArray(v.workspaces) || v.workspaces.length > MAX_WORKSPACES) return "the state's workspaces aren't a list taskbox reads";
+  if (!has(v, STATE_KEYS)) return workspacesText.stateKeyMissing(STATE_KEYS.find((k) => !Object.hasOwn(v, k)));
+  if (!orNull(v.boot, (b) => str(b, BOOT)) || !orNull(v.beat, time)) return workspacesText.stateBootBad;
+  if (!count(v.nameSeq, NAME_SEQ_MAX) || !count(v.orderSeq, Number.MAX_SAFE_INTEGER)) return workspacesText.stateCountersBad;
+  if (!Array.isArray(v.workspaces) || v.workspaces.length > MAX_WORKSPACES) return workspacesText.stateListBad;
   for (const w of v.workspaces) {
     const p = workspaceProblem(w);
     if (p) return p;
   }
   const ws = v.workspaces as Workspace[];
-  if (new Set(ws.map((w) => w.name)).size !== ws.length) return "two workspaces have one name";
+  if (new Set(ws.map((w) => w.name)).size !== ws.length) return workspacesText.stateNameTwice;
   const keeping = ws.filter((w) => w.user && KEEPS.includes(w.state)).map((w) => w.user);
-  if (new Set(keeping).size !== keeping.length) return "two workspaces keep one account";
+  if (new Set(keeping).size !== keeping.length) return workspacesText.stateAccountTwice;
   const live = ws.filter((w) => ["starting", "ready", "saving", "ending"].includes(w.state));
-  if (live.some((w) => w.size === "whole") && live.length > 1) return "a Whole holds the box beside another workspace";
-  if (!isObj(v.accounts) || Object.keys(v.accounts).length > 8 || !Object.entries(v.accounts).every(([u, a]) => POOL_USER.test(u) && isObj(a) && str(a.agent, AGENT) && time(a.usedAt))) return "the state's accounts aren't ones taskbox reads";
-  if (!ws.every((w) => w.user === null || w.own === true || FINAL.includes(w.state) || (v.accounts as Record<string, { agent: string }>)[w.user]?.agent === w.agent)) return "a workspace's account isn't recorded as its agent's";
-  if (Object.hasOwn(v, "fence") && !(isObj(v.fence) && typeof v.fence.ok === "boolean" && line(v.fence.why, 240))) return "the state's fence note isn't one taskbox reads";
-  if (Object.hasOwn(v, "proof") && !(isObj(v.proof) && str(v.proof.user, POOL_USER) && time(v.proof.at) && typeof v.proof.ok === "boolean" && line(v.proof.why, 240))) return "the state's proof note isn't one taskbox reads";
-  if (Object.hasOwn(v, "notes") && !notesOk(v.notes)) return "the state's notes aren't ones taskbox reads";
-  if (!Object.values(v.accounts as Record<string, Record<string, unknown>>).every((a) => !Object.hasOwn(a, "key") || str(a.key, CLAIM))) return "an account's claim key isn't one taskbox reads";
-  if (Object.hasOwn(v, "clearing") && !(Array.isArray(v.clearing) && v.clearing.length <= CLEARING_MAX && v.clearing.every((a) => str(a, AGENT)))) return "the state's clears aren't ones taskbox reads";
+  if (live.some((w) => w.size === "whole") && live.length > 1) return workspacesText.stateWholeBeside;
+  if (!isObj(v.accounts) || Object.keys(v.accounts).length > 8 || !Object.entries(v.accounts).every(([u, a]) => POOL_USER.test(u) && isObj(a) && str(a.agent, AGENT) && time(a.usedAt))) return workspacesText.stateAccountsBad;
+  if (!ws.every((w) => w.user === null || w.own === true || FINAL.includes(w.state) || (v.accounts as Record<string, { agent: string }>)[w.user]?.agent === w.agent)) return workspacesText.stateAccountNotAgents;
+  if (Object.hasOwn(v, "fence") && !(isObj(v.fence) && typeof v.fence.ok === "boolean" && line(v.fence.why, 240))) return workspacesText.stateFenceNoteBad;
+  if (Object.hasOwn(v, "proof") && !(isObj(v.proof) && str(v.proof.user, POOL_USER) && time(v.proof.at) && typeof v.proof.ok === "boolean" && line(v.proof.why, 240))) return workspacesText.stateProofNoteBad;
+  if (Object.hasOwn(v, "notes") && !notesOk(v.notes)) return workspacesText.stateNotesBad;
+  if (!Object.values(v.accounts as Record<string, Record<string, unknown>>).every((a) => !Object.hasOwn(a, "key") || str(a.key, CLAIM))) return workspacesText.stateClaimKeyBad;
+  if (Object.hasOwn(v, "clearing") && !(Array.isArray(v.clearing) && v.clearing.length <= CLEARING_MAX && v.clearing.every((a) => str(a, AGENT)))) return workspacesText.stateClearsBad;
   return undefined;
 }
 
@@ -125,11 +126,11 @@ export function parseState(text: string): StateRead {
   try {
     v = JSON.parse(text);
   } catch {
-    return { kind: "bad", why: "the state doesn't parse", torn: true };
+    return { kind: "bad", why: workspacesText.stateNotParsed, torn: true };
   }
-  if (!isObj(v)) return { kind: "bad", why: "the state isn't an object" };
-  if (Number.isSafeInteger(v.v) && (v.v as number) > STATE_V) return { kind: "newer", v: v.v as number, why: `the state is version ${v.v}, from a newer taskbox. Type taskbox update.` };
-  if (v.v !== STATE_V) return { kind: "bad", why: "the state's version isn't one taskbox reads" };
+  if (!isObj(v)) return { kind: "bad", why: workspacesText.stateNotObject };
+  if (Number.isSafeInteger(v.v) && (v.v as number) > STATE_V) return { kind: "newer", v: v.v as number, why: workspacesText.stateNewer(v.v) };
+  if (v.v !== STATE_V) return { kind: "bad", why: workspacesText.stateVersionBad };
   const p = stateProblem(v);
   return p ? { kind: "bad", why: p } : { kind: "ok", state: v as unknown as WsState };
 }
@@ -147,29 +148,29 @@ export interface FileRead {
 // hold every workspace shut for good.
 export function readState(f: FileRead | null, rootUid = 0): StateRead {
   if (f === null) return { kind: "missing" };
-  if (!f.isFile) return { kind: "bad", why: "the state isn't a plain file" };
-  if (f.uid !== rootUid) return { kind: "bad", why: "the state isn't root's" };
-  if ((f.mode & 0o022) !== 0) return { kind: "bad", why: "others can write the state" };
-  if (f.bytes.length > STATE_MAX) return { kind: "bad", why: "the state is too big", torn: true };
+  if (!f.isFile) return { kind: "bad", why: workspacesText.stateNotPlain };
+  if (f.uid !== rootUid) return { kind: "bad", why: workspacesText.stateNotRoots };
+  if ((f.mode & 0o022) !== 0) return { kind: "bad", why: workspacesText.stateOthersWrite };
+  if (f.bytes.length > STATE_MAX) return { kind: "bad", why: workspacesText.stateTooBig, torn: true };
   try {
     return parseState(new TextDecoder("utf-8", { fatal: true }).decode(f.bytes));
   } catch {
-    return { kind: "bad", why: "the state isn't UTF-8", torn: true };
+    return { kind: "bad", why: workspacesText.stateNotUtf8, torn: true };
   }
 }
 
 // Both a bad and a newer state shut the gate and stop every pool process. A newer one holds no VM.
 export function failMode(r: StateRead): { holdAll: boolean; gateShut: boolean; stopPool: boolean; check: string | null } {
-  if (r.kind === "bad") return { holdAll: true, gateShut: true, stopPool: true, check: `The workspaces state can't be read: ${r.why}.` };
-  if (r.kind === "newer") return { holdAll: false, gateShut: true, stopPool: true, check: `The workspaces state is from a newer taskbox (version ${r.v}). Type taskbox update.` };
+  if (r.kind === "bad") return { holdAll: true, gateShut: true, stopPool: true, check: workspacesText.stateCantRead(r.why) };
+  if (r.kind === "newer") return { holdAll: false, gateShut: true, stopPool: true, check: workspacesText.stateFromNewer(r.v) };
   return { holdAll: false, gateShut: false, stopPool: false, check: null };
 }
 
 // A state the readers would refuse is never written: this throws.
 export function stateText(s: WsState): string {
   const text = `${JSON.stringify({ ...s, v: STATE_V })}\n`;
-  if (Buffer.byteLength(text) > STATE_MAX) throw new Error("the workspaces state would be too big");
+  if (Buffer.byteLength(text) > STATE_MAX) throw new Error(workspacesText.stateWouldBeTooBig);
   const r = parseState(text);
-  if (r.kind !== "ok") throw new Error(`the workspaces state would not read back: ${r.kind === "missing" ? "missing" : r.why}`);
+  if (r.kind !== "ok") throw new Error(workspacesText.stateReadBack(r.kind === "missing" ? "missing" : r.why));
   return text;
 }

@@ -1,5 +1,6 @@
 import { BUG, isBug } from "../bug.ts";
 import type { BoxCtx, CommandSpec } from "../command.ts";
+import { cli, setup } from "../copy/index.ts";
 
 export const REPO_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
@@ -13,12 +14,12 @@ export async function install(c: BoxCtx): Promise<number> {
   const p = c.p;
   const guest = c.opts["guest-test"] === true;
   if (c.uid !== 0 || typeof c.opts.bootstrap !== "string" || typeof c.opts.settings !== "string") {
-    say("Type sh taskbox/install.sh --settings ORG/REPO, in the folder the release is in.");
+    say(setup.installNeedsScript);
     return 1;
   }
   const owner = c.env.SUDO_USER;
   if (!owner || owner === "root") {
-    say("Type sh taskbox/install.sh --settings ORG/REPO as your admin user.");
+    say(setup.installNeedsAdminUser);
     return 1;
   }
   const log = new Log();
@@ -28,18 +29,18 @@ export async function install(c: BoxCtx): Promise<number> {
     const offline = !(e instanceof Stop) && cantReach(e);
     const why = e instanceof Stop ? e.message : offline ? CANT_REACH : log.redact((e as Error).message);
     say(why);
-    const next = isBug(why) ? "Report it as the line above says." : (e instanceof Stop && e.owner) || offline ? "The step in the line above, then run the install again." : e instanceof Stop && /You typed/.test(why) ? "Nothing to do." : BUG;
-    for (const l of footer(await stateNow(c.ops), "Not installed.", next)) say(l);
+    const next = isBug(why) ? setup.installNextBug : (e instanceof Stop && e.owner) || offline ? setup.installNextStepThenAgain : e instanceof Stop && /You typed/.test(why) ? setup.installNextNothing : BUG;
+    for (const l of footer(await stateNow(c.ops), setup.installFooterNot, next)) say(l);
     return 1;
   }
-  for (const l of footer(await stateNow(c.ops), "Installed.", guest ? "Nothing to do: this was a guest test." : `Log in as ${c.S}. From the controller: taskbox box add, then taskbox connect github.`)) say(l);
+  for (const l of footer(await stateNow(c.ops), setup.installFooterDone, guest ? setup.installNextGuestTest : setup.installNextLogIn(c.S))) say(l);
   return 0;
 }
 
 export const commands: CommandSpec[] = [
   {
     path: ["install"],
-    summary: "The first install, from install.sh: a signed release and the settings repo's taskbox.json.",
+    summary: cli.summaryInstall,
     who: ["admin"],
     internal: true,
     options: [{ name: "--bootstrap", value: "FOLDER" }, { name: "--settings", value: "ORG/REPO", check: (v) => REPO_SHAPE.test(v) }, { name: "--guest-test" }],

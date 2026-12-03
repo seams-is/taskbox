@@ -1,6 +1,7 @@
 // A package that adds a check row adds a file of rows, and never edits checks.ts, the loop or the
 // install. prestart rows run before every VM start; preflight rows run before an install, as root.
 import type { Check, CheckContext } from "../checks.ts";
+import { guard } from "../copy/index.ts";
 
 export type RowFn = (c: CheckContext) => Promise<Omit<Check, "name">>;
 export const PLACES = ["prestart", "check", "away", "preflight"] as const;
@@ -28,9 +29,9 @@ export function rowsProblem(rows: readonly Row[]): string | undefined {
     const names = new Set<string>();
     const orders = new Set<number>();
     for (const r of here) {
-      if (!Number.isSafeInteger(r.order) || r.order < 0) return `the row ${r.name} has no place`;
-      if (names.has(r.name)) return `two rows in ${place} are named ${r.name}`;
-      if (orders.has(r.order)) return `two rows in ${place} have the place ${r.order}`;
+      if (!Number.isSafeInteger(r.order) || r.order < 0) return guard.rowNoPlace(r.name);
+      if (names.has(r.name)) return guard.rowTwice(place, r.name);
+      if (orders.has(r.order)) return guard.rowPlaceTwice(place, r.order);
       names.add(r.name);
       orders.add(r.order);
     }

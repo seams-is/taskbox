@@ -9,6 +9,7 @@ import { realSys, type Sys } from "../sys.ts";
 import { migrateEnv } from "./box.ts";
 import { readJournal } from "./journal.ts";
 import { runMigration } from "./run.ts";
+import { update } from "../copy/index.ts";
 
 export const MIGRATE_CHILD = "/opt/taskbox/app/src/migrate/child.ts";
 export const MIGRATE_EVENTS = ["takeover."];
@@ -30,12 +31,12 @@ export async function runMigrateChild(c: MigrateChildRun): Promise<number> {
   const state = rootStateIn(dirname(p.installId));
   const rec = readOp({ dir: state.ops, owner: c.rootUid ?? 0 }, c.op);
   if (rec.kind !== "ok" || rec.value.type !== "migrate-v3" || rec.value.state !== "running") {
-    c.send({ end: { state: "failed", why: "the child's op isn't a running migrate-v3" } });
+    c.send({ end: { state: "failed", why: update.childOpNotRunning } });
     return 1;
   }
   const j = readJournal(state.dir, c.rootUid ?? 0);
   if (j.kind !== "ok" || j.value.tag !== rec.value.params.tag) {
-    c.send({ end: { state: "failed", why: "the child's op is for another upgrade than the journal's" } });
+    c.send({ end: { state: "failed", why: update.childOpOtherUpgrade } });
     return 1;
   }
   try {
@@ -46,8 +47,8 @@ export async function runMigrateChild(c: MigrateChildRun): Promise<number> {
     return end.state === "succeeded" ? 0 : 1;
   } catch (e) {
     const why = String((e as Error)?.message ?? e).replace(/[^\x20-\x7e]/g, " ").slice(0, 200);
-    c.out(`the upgrade to v3 stopped: ${why}`);
-    c.send({ end: { state: "failed", why: `the upgrade to v3 stopped: ${why}` } });
+    c.out(update.logUpgradeStopped(why));
+    c.send({ end: { state: "failed", why: update.upgradeStoppedChild(why) } });
     return 1;
   }
 }

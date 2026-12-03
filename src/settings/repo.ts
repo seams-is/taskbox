@@ -14,11 +14,12 @@ import { hopSettings } from "../migrate/v2settings.ts";
 import { settingsFiles } from "./inforce.ts";
 import type { SettingsDeps } from "./op.ts";
 import { readFileSync } from "node:fs";
+import { settings } from "../copy/index.ts";
 
 export const BOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export function thisBox(name: string = hostname()): string {
   const n = name.split(".")[0]!.toLowerCase();
-  if (!BOX_NAME.test(n)) throw new Error("this Mac's name isn't one a box can have in the tailnet");
+  if (!BOX_NAME.test(n)) throw new Error(settings.macNameNotTailnet);
   return n;
 }
 

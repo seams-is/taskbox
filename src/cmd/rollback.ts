@@ -1,10 +1,11 @@
 import type { CommandSpec } from "../command.ts";
 import { VERSION_WORD } from "./update.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["rollback"],
-    summary: "Goes back to the install before, or to a kept one with --to. --dry-run says where it would go, or why it can't.",
+    summary: cli.summaryRollback,
     who: ["owner", "admin"],
     flags: ["json", "timeout", "force", "detach", "yes", "dryRun", "signed"],
     options: [{ name: "--to", value: "VERSION", check: VERSION_WORD }],

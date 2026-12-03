@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Paths } from "../config.ts";
 import type { Config } from "./core.ts";
+import { settings } from "../copy/index.ts";
 
 export type SourceSettings = { type: "github-actions"; appId: number; repos: string[]; app?: string } | { type: "none" };
 
@@ -69,53 +70,53 @@ const EVENT = /^[a-z][a-z_]{0,40}$/;
 export function checkScheduling(c: Config, warn: (line: string) => void = () => {}): void {
   if ("sources" in c) {
     const s: unknown = c.sources;
-    if (!Array.isArray(s) || s.length > 1) throw new Error("taskbox.json: sources is a list of one job source, for now");
+    if (!Array.isArray(s) || s.length > 1) throw new Error(settings.sourcesList);
     for (const x of s as Record<string, unknown>[]) {
-      if (!x || typeof x !== "object") throw new Error("taskbox.json: each source is an object");
+      if (!x || typeof x !== "object") throw new Error(settings.sourceObject);
       if (x.type === "none") continue;
-      if (x.type !== "github-actions") throw new Error("taskbox.json: a source's type is github-actions or none");
-      if (!Number.isInteger(x.appId) || (x.appId as number) <= 0 || x.appId === c.appId) throw new Error("taskbox.json: a github-actions source's appId is its own read-only App's ID, never the first App's");
+      if (x.type !== "github-actions") throw new Error(settings.sourceType);
+      if (!Number.isInteger(x.appId) || (x.appId as number) <= 0 || x.appId === c.appId) throw new Error(settings.sourceAppId);
       const repos = x.repos;
       const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-      if (!Array.isArray(repos) || repos.length < 1 || repos.length > 2) throw new Error("taskbox.json: a github-actions source's repos is jobsFrom");
+      if (!Array.isArray(repos) || repos.length < 1 || repos.length > 2) throw new Error(settings.sourceReposJobsFrom);
       const plain = repos.filter((r) => typeof r === "string");
-      if (plain.length !== 1 || !REPO.test(plain[0] as string) || plain[0] !== c.jobsFrom) throw new Error("taskbox.json: a github-actions source's repos names jobsFrom, the repo the runner group may list, once");
-      if (c.actionsAppId !== undefined && c.actionsAppId !== x.appId) throw new Error("taskbox.json: actionsAppId and the source's appId differ");
-      if ("app" in x && (typeof x.app !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(x.app))) throw new Error("taskbox.json: a source's app is the App's slug");
-      for (const k of Object.keys(x)) if (!["type", "appId", "repos", "app"].includes(k)) throw new Error(`taskbox.json: a source has no setting ${k.slice(0, 30)}`);
+      if (plain.length !== 1 || !REPO.test(plain[0] as string) || plain[0] !== c.jobsFrom) throw new Error(settings.sourceReposNamesJobsFrom);
+      if (c.actionsAppId !== undefined && c.actionsAppId !== x.appId) throw new Error(settings.sourceAppIdsDiffer);
+      if ("app" in x && (typeof x.app !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(x.app))) throw new Error(settings.sourceApp);
+      for (const k of Object.keys(x)) if (!["type", "appId", "repos", "app"].includes(k)) throw new Error(settings.sourceNoSetting(k.slice(0, 30)));
     }
   }
   if ("classes" in c) {
     const cl: unknown = c.classes;
-    if (!Array.isArray(cl) || cl.length > 8) throw new Error("taskbox.json: classes is a list of at most 8 rules");
+    if (!Array.isArray(cl) || cl.length > 8) throw new Error(settings.classesList);
     const names = new Set<string>(["jobs"]);
     for (const r of cl as Record<string, unknown>[]) {
-      if (!r || typeof r !== "object" || typeof r.name !== "string" || !CLASS_NAME.test(r.name) || names.has(r.name)) throw new Error("taskbox.json: each class has its own short name, never jobs");
+      if (!r || typeof r !== "object" || typeof r.name !== "string" || !CLASS_NAME.test(r.name) || names.has(r.name)) throw new Error(settings.className);
       names.add(r.name);
-      for (const k of Object.keys(r)) if (!["name", "when"].includes(k)) throw new Error(`taskbox.json: class ${r.name} has no setting ${k.slice(0, 30)}`);
+      for (const k of Object.keys(r)) if (!["name", "when"].includes(k)) throw new Error(settings.classNoSetting(r.name, k.slice(0, 30)));
       const w = r.when as Record<string, unknown> | undefined;
-      if (!w || typeof w !== "object" || (w.event === undefined && w.label === undefined)) throw new Error(`taskbox.json: class ${r.name} needs when.event, when.label or both`);
+      if (!w || typeof w !== "object" || (w.event === undefined && w.label === undefined)) throw new Error(settings.classNeedsWhen(r.name));
       // A typo such as events would make a label-only rule, which any pull request can match.
-      for (const k of Object.keys(w)) if (!["event", "label"].includes(k)) throw new Error(`taskbox.json: class ${r.name}'s when has no setting ${k.slice(0, 30)}`);
-      if (w.event !== undefined && (!Array.isArray(w.event) || !w.event.length || w.event.some((e) => typeof e !== "string" || !EVENT.test(e)))) throw new Error(`taskbox.json: class ${r.name}'s when.event is a list of event names, such as merge_group`);
+      for (const k of Object.keys(w)) if (!["event", "label"].includes(k)) throw new Error(settings.classWhenNoSetting(r.name, k.slice(0, 30)));
+      if (w.event !== undefined && (!Array.isArray(w.event) || !w.event.length || w.event.some((e) => typeof e !== "string" || !EVENT.test(e)))) throw new Error(settings.classWhenEvent(r.name));
       if (w.label !== undefined) {
         const m = w.label as Record<string, unknown>;
         const keys = m && typeof m === "object" ? Object.keys(m) : [];
-        if (keys.length !== 1 || !["equals", "startsWith", "endsWith"].includes(keys[0]!) || typeof m[keys[0]!] !== "string" || !/^[A-Za-z0-9._-]{1,50}$/.test(m[keys[0]!] as string)) throw new Error(`taskbox.json: class ${r.name}'s when.label is one of equals, startsWith or endsWith, with a label's characters`);
+        if (keys.length !== 1 || !["equals", "startsWith", "endsWith"].includes(keys[0]!) || typeof m[keys[0]!] !== "string" || !/^[A-Za-z0-9._-]{1,50}$/.test(m[keys[0]!] as string)) throw new Error(settings.classWhenLabel(r.name));
       }
     }
   }
   if ("timings" in c) {
     const t = c.timings as Record<string, unknown>;
-    if (!t || typeof t !== "object" || Array.isArray(t)) throw new Error("taskbox.json: timings is an object");
+    if (!t || typeof t !== "object" || Array.isArray(t)) throw new Error(settings.timingsObject);
     for (const [k, v] of Object.entries(t)) {
       const b = TIMING_BOUNDS[k as keyof Timings];
       if (!b) {
-        warn(`taskbox.json: timings has no setting ${k.replace(/[^\x20-\x7e]/g, "").slice(0, 30)} that this release reads, so it is passed over`);
+        warn(settings.timingsNoSetting(k.replace(/[^\x20-\x7e]/g, "").slice(0, 30)));
         delete t[k];
         continue;
       }
-      if (!Number.isInteger(v) || (v as number) < b[0] || (v as number) > b[1]) throw new Error(`taskbox.json: timings.${k} is ${b[0]} to ${b[1]}`);
+      if (!Number.isInteger(v) || (v as number) < b[0] || (v as number) > b[1]) throw new Error(settings.timingsRange(k, b[0], b[1]));
     }
   }
 }

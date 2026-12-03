@@ -4,15 +4,16 @@ import { holdOf } from "../update/auto.ts";
 import { clockOf, FINAL, fresh, quietFor, type Rules, SIZE_WORD, stateLine, type Workspace, type WsState } from "./model.ts";
 import { readStateFile } from "./read.ts";
 import type { StateRead } from "./store.ts";
+import { workspaces } from "../copy/index.ts";
 
 export const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
 export const day = (at: number, now: number) => (new Date(at).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? clock(at) : `${new Date(at).toUTCString().slice(8, 11)} ${new Date(at).toISOString().slice(8, 10)} ${clock(at)}`);
-export const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
-const gib = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+export const gb = (bytes: number) => workspaces.gigabytes((bytes / 1e9).toFixed(1));
+const gib = (mb: number) => workspaces.gigabytes((mb / 1024).toFixed(1));
 
 export function problem(r: StateRead): string | undefined {
   if (r.kind === "missing") return undefined;
-  if (r.kind !== "ok") return `The workspaces state can't be read: ${r.why}. Every workspace stays closed.`;
+  if (r.kind !== "ok") return workspaces.listStateUnreadable(r.why);
   return undefined;
 }
 export const stateOf = (r: StateRead): WsState | undefined => (r.kind === "ok" ? r.state : undefined);
@@ -60,29 +61,29 @@ export function shown(s: WsState, now: number, state?: string): Workspace[] {
 
 export function listLines(s: WsState | undefined, now: number, state?: string): string[] {
   const out: string[] = [];
-  if (s && !fresh(s, now)) out.push(`The guard hasn't made a pass for 3 minutes${s.beat ? ` (its last was at ${day(s.beat, now)} UTC)` : ""}, so every workspace stays closed.`);
+  if (s && !fresh(s, now)) out.push(workspaces.listGuardBehind(s.beat ? workspaces.listLastBeat(day(s.beat, now)) : ""));
   const list = s ? shown(s, now, state) : [];
-  if (!list.length) return [...out, state ? `No workspace is ${state}.` : "No workspaces on this box now."];
+  if (!list.length) return [...out, state ? workspaces.listNone(state) : workspaces.listNoWorkspaces];
   for (const w of list) out.push(`${w.name}  ${w.agent}  ${SIZE_WORD[w.size]}${screenWord(w)}  ${w.user ?? "-"}  ${stateLine(w)}  ${w.why}`.slice(0, 120));
   return out;
 }
 
-const screenWord = (w: Workspace) => (w.screen === "granted" ? "+screen" : w.screen === "asked" ? "+screen?" : "");
+const screenWord = (w: Workspace) => (w.screen === "granted" ? "+screen" : w.screen === "asked" ? workspaces.listScreenColumn : "");
 
 export function statusLines(s: WsState, w: Workspace, now: number): string[] {
-  const out = [`${w.name}: ${stateLine(w)}.`, `Agent ${w.agent}, ${SIZE_WORD[w.size]}${w.size !== w.asked ? ` (asked for ${SIZE_WORD[w.asked]})` : ""}, account ${w.user ?? "not given yet"}.`, `Why: ${w.why}`];
+  const out = [workspaces.showHeading(w.name, stateLine(w)), workspaces.showAgent(w.agent, SIZE_WORD[w.size], w.size !== w.asked ? workspaces.showAsked(SIZE_WORD[w.asked]) : "", w.user ?? workspaces.showNotGivenYet), workspaces.showWhy(w.why)];
   const wait = waitingWhy(s, w);
-  if (wait) out.push(`Waiting for: ${wait}.`);
-  if (w.hold && w.size !== "whole") out.push(`Holds ${gib(w.hold.memoryMB)} and ${w.hold.cpus} CPUs of the VM budget.`);
-  if (w.size === "whole" && w.hold) out.push("Holds the whole box: CI is paused for it.");
-  if (w.usage && (w.state === "ready" || w.state === "saving")) out.push(`Uses ${gib(w.usage.memoryMB)} and ${w.usage.cpu.toFixed(1)} CPUs${w.size === "whole" ? "" : ` of ${SIZE_WORD[w.size]}'s ${gib(w.hold?.memoryMB ?? 0)} and ${w.hold?.cpus ?? 0}`}, at ${clock(w.usage.at)} UTC.`);
-  if (w.screen === "asked") out.push(`Asks for a screen: a desktop session as its account, which only approve --screen gives.`);
-  if (w.screen === "granted") out.push(`Has a screen: a desktop session as ${w.user ?? "its account"} while it is ready or saving.`);
-  if (w.by) out.push(`Approved ${day(w.approvedAt ?? w.at, now)} UTC by ${w.by}.`);
-  if (w.word) out.push(`Last word, ${day(w.word.at, now)} UTC: ${w.word.text}${w.word.step ? ` (${w.word.step.n}/${w.word.step.m})` : ""}`);
+  if (wait) out.push(workspaces.showWaitingFor(wait));
+  if (w.hold && w.size !== "whole") out.push(workspaces.showHolds(gib(w.hold.memoryMB), w.hold.cpus));
+  if (w.size === "whole" && w.hold) out.push(workspaces.showHoldsWhole);
+  if (w.usage && (w.state === "ready" || w.state === "saving")) out.push(workspaces.showUses(gib(w.usage.memoryMB), w.usage.cpu.toFixed(1), w.size === "whole" ? "" : workspaces.showUsesOf(SIZE_WORD[w.size], gib(w.hold?.memoryMB ?? 0), w.hold?.cpus ?? 0), clock(w.usage.at)));
+  if (w.screen === "asked") out.push(workspaces.showAsksScreen);
+  if (w.screen === "granted") out.push(workspaces.showHasScreen(w.user ?? workspaces.itsAccount));
+  if (w.by) out.push(workspaces.showApproved(day(w.approvedAt ?? w.at, now), w.by));
+  if (w.word) out.push(workspaces.showLastWord(day(w.word.at, now), w.word.text, w.word.step ? workspaces.showStep(w.word.step.n, w.word.step.m) : ""));
   const q = quietFor(w, now);
-  if (q !== null && q >= 10 * 60_000) out.push(`No word from ${w.agent} for ${Math.round(q / 60_000)} m.`);
-  if (w.state === "saving" && w.saveAskedAt) out.push(`Save asked at ${clockOf(w.saveAskedAt)}.`);
+  if (q !== null && q >= 10 * 60_000) out.push(workspaces.showNoWord(w.agent, Math.round(q / 60_000)));
+  if (w.state === "saving" && w.saveAskedAt) out.push(workspaces.showSaveAsked(clockOf(w.saveAskedAt)));
   return out.map((l) => l.slice(0, 120));
 }
 
@@ -90,16 +91,16 @@ export function statusBlock(s: WsState | undefined): string[] {
   if (!s) return [];
   const live = s.workspaces.filter((w) => !FINAL.includes(w.state));
   if (!live.length) return [];
-  const use = (w: Workspace) => (w.usage && (w.state === "ready" || w.state === "saving") ? `, using ${gib(w.usage.memoryMB)} and ${w.usage.cpu.toFixed(1)} CPUs` : "");
-  return ["Workspaces:", ...live.map((w) => `  ${w.name} (${SIZE_WORD[w.size]}, ${w.agent}): ${stateLine(w)}${use(w)}${waitingWhy(s, w) ? `, waiting for ${waitingWhy(s, w)}` : ""}`.slice(0, 120))];
+  const use = (w: Workspace) => (w.usage && (w.state === "ready" || w.state === "saving") ? workspaces.statusUsing(gib(w.usage.memoryMB), w.usage.cpu.toFixed(1)) : "");
+  return [workspaces.statusWorkspaces, ...live.map((w) => workspaces.statusLine(w.name, SIZE_WORD[w.size], w.agent, stateLine(w), use(w), waitingWhy(s, w) ? workspaces.statusWaitingFor(waitingWhy(s, w)) : "").slice(0, 120))];
 }
 
 export function workspacesBlock(path: string, now: number, rootUid = 0): string[] {
   const r = readStateFile(path, rootUid);
   const p = problem(r);
-  if (p) return [`Workspaces: ${p}`];
+  if (p) return [workspaces.statusLineAll(p)];
   const s = stateOf(r);
   // A Whole or Heavy holds the box's updates (update/auto.ts).
   const h = s ? holdOf(s, now) : undefined;
-  return [...statusBlock(s), ...(h ? [`Updates:   held by ${h.line} until ${new Date(h.until).toISOString().slice(11, 16)} UTC at the latest`] : [])];
+  return [...statusBlock(s), ...(h ? [workspaces.statusUpdatesHeld(h.line, new Date(h.until).toISOString().slice(11, 16))] : [])];
 }

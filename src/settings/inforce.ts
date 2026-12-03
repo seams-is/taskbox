@@ -4,6 +4,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isObj, plain, readOwnedJson, type Read, time, updateOwnedJson, writeOwnedText, type WriteRules } from "../core/rootfile.ts";
 import { type Change, WORDS_MAX } from "./guarded.ts";
+import { settings as settingsText } from "../copy/index.ts";
 
 export const SETTINGS_V = 1;
 export const DOC_MAX = 256 * 1024;
@@ -23,7 +24,7 @@ export function settingsFiles(stateDir: string): SettingsFiles {
     dir,
     commits: join(dir, "commits"),
     commit: (sha) => {
-      if (!SHA.test(sha)) throw new Error("not a commit's SHA");
+      if (!SHA.test(sha)) throw new Error(settingsText.shaBad);
       return join(dir, "commits", `${sha}.json`);
     },
     inForce: join(dir, "inforce.json"),
@@ -88,16 +89,16 @@ export const noState = (): SettingsState => ({ v: 1 });
 const strings = (v: unknown, n: number, max: number) => Array.isArray(v) && v.length <= n && v.every((x) => plain(x, max));
 
 export function parseValidated(v: unknown): Validated | string {
-  if (!isObj(v) || v.v !== SETTINGS_V || typeof v.sha !== "string" || !SHA.test(v.sha) || typeof v.repo !== "string" || !REPO.test(v.repo) || !plain(v.box, 63)) return "it isn't a validated commit taskbox reads";
-  if (!isObj(v.product) || !(v.overlay === null || isObj(v.overlay)) || !isObj(v.doc)) return "its files aren't objects";
-  if (!strings(v.unknown, 200, 60) || !strings(v.overlayIgnored, 200, 60) || !(v.overlayProblem === undefined || plain(v.overlayProblem, 240)) || !time(v.readAt)) return "its notes aren't ones taskbox reads";
+  if (!isObj(v) || v.v !== SETTINGS_V || typeof v.sha !== "string" || !SHA.test(v.sha) || typeof v.repo !== "string" || !REPO.test(v.repo) || !plain(v.box, 63)) return settingsText.validatedNotRead;
+  if (!isObj(v.product) || !(v.overlay === null || isObj(v.overlay)) || !isObj(v.doc)) return settingsText.filesNotObjects;
+  if (!strings(v.unknown, 200, 60) || !strings(v.overlayIgnored, 200, 60) || !(v.overlayProblem === undefined || plain(v.overlayProblem, 240)) || !time(v.readAt)) return settingsText.notesNotRead;
   return v as unknown as Validated;
 }
 
 export function parseInForce(v: unknown): InForce | string {
-  if (!isObj(v) || v.v !== SETTINGS_V || typeof v.sha !== "string" || !SHA.test(v.sha) || !time(v.at)) return "it isn't settings in force taskbox reads";
-  if (!isObj(v.doc) || !strings(v.held, 100, 60) || !strings(v.overlayKeys, 100, 60) || !strings(v.overlayIgnored, 200, 60) || !strings(v.unknown, 200, 60)) return "its settings aren't ones taskbox reads";
-  if (!(v.overlayProblem === undefined || plain(v.overlayProblem, 240))) return "its overlay note isn't a short line";
+  if (!isObj(v) || v.v !== SETTINGS_V || typeof v.sha !== "string" || !SHA.test(v.sha) || !time(v.at)) return settingsText.inForceNotRead;
+  if (!isObj(v.doc) || !strings(v.held, 100, 60) || !strings(v.overlayKeys, 100, 60) || !strings(v.overlayIgnored, 200, 60) || !strings(v.unknown, 200, 60)) return settingsText.settingsNotRead;
+  if (!(v.overlayProblem === undefined || plain(v.overlayProblem, 240))) return settingsText.overlayNoteBad;
   return v as unknown as InForce;
 }
 
@@ -105,22 +106,22 @@ function changeOk(c: unknown): boolean {
   return isObj(c) && plain(c.path, 60) && (c.tier === 1 || c.tier === 2) && typeof c.narrows === "boolean" && plain(c.words, WORDS_MAX);
 }
 export function parseState(v: unknown): SettingsState | string {
-  if (!isObj(v) || v.v !== SETTINGS_V) return "it isn't a settings state taskbox reads";
-  if (v.repo !== undefined && !(typeof v.repo === "string" && REPO.test(v.repo))) return "its repo isn't one";
-  if (v.head !== undefined && !(isObj(v.head) && typeof v.head.sha === "string" && SHA.test(v.head.sha) && (v.head.etag === undefined || plain(v.head.etag, 200)) && time(v.head.readAt))) return "its head isn't one taskbox reads";
-  if (v.inUse !== undefined && !(typeof v.inUse === "string" && SHA.test(v.inUse))) return "its commit in use isn't a SHA";
-  if (v.problem !== undefined && !(isObj(v.problem) && plain(v.problem.why, 240) && time(v.problem.at) && (v.problem.sha === undefined || (typeof v.problem.sha === "string" && SHA.test(v.problem.sha))))) return "its problem isn't one taskbox reads";
+  if (!isObj(v) || v.v !== SETTINGS_V) return settingsText.stateNotRead;
+  if (v.repo !== undefined && !(typeof v.repo === "string" && REPO.test(v.repo))) return settingsText.stateRepoBad;
+  if (v.head !== undefined && !(isObj(v.head) && typeof v.head.sha === "string" && SHA.test(v.head.sha) && (v.head.etag === undefined || plain(v.head.etag, 200)) && time(v.head.readAt))) return settingsText.stateHeadBad;
+  if (v.inUse !== undefined && !(typeof v.inUse === "string" && SHA.test(v.inUse))) return settingsText.stateInUseBad;
+  if (v.problem !== undefined && !(isObj(v.problem) && plain(v.problem.why, 240) && time(v.problem.at) && (v.problem.sha === undefined || (typeof v.problem.sha === "string" && SHA.test(v.problem.sha))))) return settingsText.stateProblemBad;
   const w = v.waiting;
   if (w !== undefined) {
-    if (!isObj(w) || typeof w.sha !== "string" || !SHA.test(w.sha) || typeof w.op !== "string" || !/^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(w.op)) return "what waits isn't one taskbox reads";
-    if ((w.phase !== "needs-owner" && w.phase !== "needs-confirm") || typeof w.first !== "boolean" || !Array.isArray(w.changes) || w.changes.length > 60 || !w.changes.every(changeOk)) return "what waits isn't one taskbox reads";
-    if ((w.pending !== undefined && !(typeof w.pending === "string" && /^pc_[0-9A-HJKMNP-TV-Z]{26}$/.test(w.pending))) || (w.appliedBy !== undefined && !plain(w.appliedBy, 120)) || (w.shown !== undefined && !(typeof w.shown === "string" && /^[0-9a-f]{64}$/.test(w.shown))) || (w.askedAt !== undefined && !time(w.askedAt))) return "what waits isn't one taskbox reads";
+    if (!isObj(w) || typeof w.sha !== "string" || !SHA.test(w.sha) || typeof w.op !== "string" || !/^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(w.op)) return settingsText.stateWaitsBad;
+    if ((w.phase !== "needs-owner" && w.phase !== "needs-confirm") || typeof w.first !== "boolean" || !Array.isArray(w.changes) || w.changes.length > 60 || !w.changes.every(changeOk)) return settingsText.stateWaitsBad;
+    if ((w.pending !== undefined && !(typeof w.pending === "string" && /^pc_[0-9A-HJKMNP-TV-Z]{26}$/.test(w.pending))) || (w.appliedBy !== undefined && !plain(w.appliedBy, 120)) || (w.shown !== undefined && !(typeof w.shown === "string" && /^[0-9a-f]{64}$/.test(w.shown))) || (w.askedAt !== undefined && !time(w.askedAt))) return settingsText.stateWaitsBad;
   }
-  if (v.confirmed !== undefined && !(Array.isArray(v.confirmed) && v.confirmed.length <= 20 && v.confirmed.every((c) => isObj(c) && typeof c.pending === "string" && typeof c.sha === "string" && SHA.test(c.sha) && plain(c.by, 120) && time(c.at) && typeof c.yes === "boolean"))) return "its confirmations aren't ones taskbox reads";
-  if (v.readNow !== undefined && typeof v.readNow !== "boolean") return "its readNow isn't true or false";
-  if (v.passed !== undefined && !(typeof v.passed === "string" && SHA.test(v.passed))) return "its passed commit isn't a SHA";
+  if (v.confirmed !== undefined && !(Array.isArray(v.confirmed) && v.confirmed.length <= 20 && v.confirmed.every((c) => isObj(c) && typeof c.pending === "string" && typeof c.sha === "string" && SHA.test(c.sha) && plain(c.by, 120) && time(c.at) && typeof c.yes === "boolean"))) return settingsText.stateConfirmationsBad;
+  if (v.readNow !== undefined && typeof v.readNow !== "boolean") return settingsText.stateReadNowBad;
+  if (v.passed !== undefined && !(typeof v.passed === "string" && SHA.test(v.passed))) return settingsText.statePassedBad;
   const df = v.deferred;
-  if (df !== undefined && !(isObj(df) && typeof df.sha === "string" && SHA.test(df.sha) && typeof df.op === "string" && /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(df.op) && Array.isArray(df.held) && df.held.length <= 60 && df.held.every((h) => plain(h, 120)) && (df.drained === undefined || typeof df.drained === "boolean") && (df.keep === undefined || typeof df.keep === "boolean"))) return "what is deferred isn't one taskbox reads";
+  if (df !== undefined && !(isObj(df) && typeof df.sha === "string" && SHA.test(df.sha) && typeof df.op === "string" && /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(df.op) && Array.isArray(df.held) && df.held.length <= 60 && df.held.every((h) => plain(h, 120)) && (df.drained === undefined || typeof df.drained === "boolean") && (df.keep === undefined || typeof df.keep === "boolean"))) return settingsText.stateDeferredBad;
   return v as unknown as SettingsState;
 }
 
@@ -145,7 +146,7 @@ export function makeFolders(f: SettingsFiles, w: Writer): void {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
     const st = lstatSync(d);
-    if (!st.isDirectory() || st.uid !== (w.rootUid ?? 0) || (st.mode & 0o022) !== 0) throw new Error(`${d} isn't root's alone`);
+    if (!st.isDirectory() || st.uid !== (w.rootUid ?? 0) || (st.mode & 0o022) !== 0) throw new Error(settingsText.boxJsonDirNotRoots(d));
   }
 }
 
@@ -156,7 +157,7 @@ export function writeValidated(f: SettingsFiles, v: Validated, w: Writer): void 
 export function writeInForce(f: SettingsFiles, v: InForce, w: Writer): void {
   makeFolders(f, w);
   const back = parseInForce(JSON.parse(JSON.stringify(v)));
-  if (typeof back === "string") throw new Error(`the settings in force would not read back: ${back}`);
+  if (typeof back === "string") throw new Error(settingsText.inForceReadBack(back));
   writeOwnedText(f.inForce, `${JSON.stringify(v)}\n`, rules(w));
 }
 export function updateState<O>(f: SettingsFiles, w: Writer, change: (s: SettingsState) => Promise<{ state: SettingsState; out: O }> | { state: SettingsState; out: O }): Promise<O> {
@@ -165,7 +166,7 @@ export function updateState<O>(f: SettingsFiles, w: Writer, change: (s: Settings
     const r = await change(s);
     if (r.state !== s) {
       const back = parseState(JSON.parse(JSON.stringify(r.state)));
-      if (typeof back === "string") throw new Error(`the settings state would not read back: ${back}`);
+      if (typeof back === "string") throw new Error(settingsText.stateReadBack(back));
     }
     return r;
   }, rules(w));

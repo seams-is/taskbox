@@ -1,9 +1,10 @@
+import { workspaces as workspacesText } from "../copy/index.ts";
 // The workspace state and its rules, with no I/O. The guard is the only writer. Approver steps arrive
 // signed; the agent's are unsigned, and none gives anyone more of the box.
 
 export const SIZES = ["light", "heavy", "whole"] as const;
 export type Size = (typeof SIZES)[number];
-export const SIZE_WORD: Record<Size, string> = { light: "Light", heavy: "Heavy", whole: "Whole" };
+export const SIZE_WORD: Record<Size, string> = { light: workspacesText.sizeLight, heavy: workspacesText.sizeHeavy, whole: workspacesText.sizeWhole };
 const RANK: Record<Size, number> = { light: 1, heavy: 2, whole: 3 };
 export const isSize = (v: unknown): v is Size => typeof v === "string" && (SIZES as readonly string[]).includes(v);
 export const fitsIn = (a: Size, b: Size) => RANK[a] <= RANK[b];
@@ -20,7 +21,7 @@ export const KEEPS: readonly State[] = ["approved", "starting", "ready", "saving
 // off and noboot are the box's own, with no signature. Only a signed resume brings it back.
 export const PAUSED_BY = ["owner", "restart", "disk", "memory", "quiet", "off", "noboot"] as const;
 export type PausedBy = (typeof PAUSED_BY)[number];
-export const PAUSED_WORD: Record<PausedBy, string> = { owner: "by an approver", restart: "by a restart", disk: "with the disk below the floor", memory: "for its memory", quiet: "with no word from its agent", off: "while workspaces were off", noboot: "while the box couldn't read its boot" };
+export const PAUSED_WORD: Record<PausedBy, string> = { owner: workspacesText.pausedByApprover, restart: workspacesText.pausedByRestart, disk: workspacesText.pausedDiskFloor, memory: workspacesText.pausedMemory, quiet: workspacesText.pausedNoWord, off: workspacesText.pausedWorkspacesOff, noboot: workspacesText.pausedBootUnread };
 
 // A label, never a proof: every agent on the controller shares one user.
 export const AGENT = /^[a-z][a-z0-9]{0,15}$/;
@@ -37,7 +38,7 @@ export const WORDS_MAX = 100;
 export const STEP_MAX = 1_000_000_000;
 export const RQ = /^rq_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-export const NO_KEY = "workspaces need an approver key on this box. An admin types taskbox key trust approver at the box.";
+export const NO_KEY = workspacesText.noKey;
 
 export const MAX_WORKSPACES = 100;
 export const FRESH_MS = 3 * 60_000;
@@ -170,24 +171,24 @@ export function cleanWords(v: string): string | undefined {
 
 const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const hours = (ms: number) => Math.max(1, Math.round(ms / 3_600_000));
-export const clockOf = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
-const label = (w: Pick<Workspace, "name" | "size">) => `${w.name} (${SIZE_WORD[w.size]})`;
-const gbOf = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+export const clockOf = (at: number) => workspacesText.clockUtc(new Date(at).toISOString().slice(11, 16));
+const label = (w: Pick<Workspace, "name" | "size">) => workspacesText.labelOf(w.name, SIZE_WORD[w.size]);
+const gbOf = (mb: number) => workspacesText.gigabytes((mb / 1024).toFixed(1));
 
 export function request(s: WsState, o: { agent: string; size: Size; why: string; rq?: string; screen?: boolean }, r: Rules, now: number): Result {
-  if (!AGENT.test(o.agent)) return no("An agent's name is a-z and 0-9, starting with a letter, at most 16 characters.", "usage");
-  if (RESERVED.includes(o.agent)) return no(`An agent can't ask as ${o.agent}: an unsigned request never speaks for an approver or the box.`, "usage");
-  if (!isSize(o.size)) return no(`The size is ${SIZES.join(", ")}.`, "usage");
+  if (!AGENT.test(o.agent)) return no(workspacesText.agentNameFormat, "usage");
+  if (RESERVED.includes(o.agent)) return no(workspacesText.agentIsApprover(o.agent), "usage");
+  if (!isSize(o.size)) return no(workspacesText.sizesAre(SIZES.join(", ")), "usage");
   const why = cleanWords(o.why);
-  if (!why) return no(`The why takes letters, digits, spaces and plain punctuation, at most ${WORDS_MAX} characters.`, "usage");
+  if (!why) return no(workspacesText.whyFormat(WORDS_MAX), "usage");
   const waiting = s.workspaces.filter((w) => w.state === "requested").length;
-  if (waiting >= r.maxRequests) return no(`${waiting} requests already wait for an approver, at most ${r.maxRequests}. Ask again once one is decided.`, "busy");
-  if (s.workspaces.filter((w) => !isFinal(w)).length >= MAX_WORKSPACES) return no(`${MAX_WORKSPACES} workspaces are live on this box already.`, "busy");
+  if (waiting >= r.maxRequests) return no(workspacesText.requestsWait(waiting, r.maxRequests), "busy");
+  if (s.workspaces.filter((w) => !isFinal(w)).length >= MAX_WORKSPACES) return no(workspacesText.workspacesLive(MAX_WORKSPACES), "busy");
   const n = s.nameSeq + 1;
-  if (n > NAME_SEQ_MAX) return no("taskbox has used every workspace number on this box.", "busy");
+  if (n > NAME_SEQ_MAX) return no(workspacesText.numbersUsed, "busy");
   const w: Workspace = { name: `${o.agent}-${n}`, agent: o.agent, asked: o.size, size: o.size, why, state: "requested", user: null, clear: false, hold: null, at: now, changedAt: now, approvedAt: null, by: null, order: null, saveAskedAt: null, pausedBy: null, saved: null, reason: null, endedBy: null, boot: null, word: null, rq: o.rq !== undefined && RQ.test(o.rq) ? o.rq : null, ...(o.screen ? { screen: "asked" as const } : {}) };
   const st = trim({ ...s, nameSeq: n, workspaces: [...s.workspaces, w] });
-  return yes(st, w.name, `${w.name} asks for ${SIZE_WORD[o.size]}${o.screen ? " with a screen" : ""}. It expires at ${clockOf(now + r.requestMs)} unless it is approved.`, [{ name: w.name, type: "requested", text: `${o.agent} asked for ${label(w)}: ${why}`.slice(0, 240) }]);
+  return yes(st, w.name, workspacesText.requestAsks(w.name, SIZE_WORD[o.size], o.screen ? workspacesText.withScreen : "", clockOf(now + r.requestMs)), [{ name: w.name, type: "requested", text: workspacesText.requestEvent(o.agent, label(w), why).slice(0, 240) }]);
 }
 
 function trim(s: WsState): WsState {
@@ -198,85 +199,85 @@ function trim(s: WsState): WsState {
 
 export function approve(s: WsState, o: { name: string; size: Size; by: string; pool: readonly string[]; screen?: boolean }, r: Rules, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.state !== "requested") return no(`${w.name} is ${w.state}, so there is nothing to approve.`, w.state === "expired" ? "expired" : undefined);
-  if (now - w.at > r.requestMs) return no(`${w.name} expired: nobody approved it within ${hours(r.requestMs)} h.`, "expired");
-  if (!isSize(o.size) || !fitsIn(o.size, w.asked)) return no(`${w.name} asked for ${SIZE_WORD[w.asked]}: it can be approved at that size or a smaller one.`, "usage");
-  if (o.screen && w.screen !== "asked") return no(`${w.name} didn't ask for a screen, so none can be approved.`, "usage");
-  if (!o.pool.length) return no("This box has no pool account, so no workspace can start.");
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
+  if (w.state !== "requested") return no(workspacesText.nothingToApprove(w.name, w.state), w.state === "expired" ? "expired" : undefined);
+  if (now - w.at > r.requestMs) return no(workspacesText.expiredNobody(w.name, hours(r.requestMs)), "expired");
+  if (!isSize(o.size) || !fitsIn(o.size, w.asked)) return no(workspacesText.approveAtAsked(w.name, SIZE_WORD[w.asked]), "usage");
+  if (o.screen && w.screen !== "asked") return no(workspacesText.noScreenAsked(w.name), "usage");
+  if (!o.pool.length) return no(workspacesText.noPoolAccountStart);
   const screen = w.screen === "asked" ? { screen: o.screen ? ("granted" as const) : null } : {};
   const next = move(w, "approved", now, { size: o.size, approvedAt: now, by: o.by.slice(0, 120), order: s.orderSeq + 1, ...screen });
-  const smaller = `${o.size !== w.asked ? ` as ${SIZE_WORD[o.size]} (${w.agent} asked for ${SIZE_WORD[w.asked]})` : ""}${w.screen === "asked" ? (o.screen ? ", with a screen: a desktop session as its account" : ", with no screen") : ""}`;
+  const smaller = workspacesText.approvedHow(o.size !== w.asked ? workspacesText.approvedSmaller(SIZE_WORD[o.size], w.agent, SIZE_WORD[w.asked]) : "", w.screen === "asked" ? (o.screen ? workspacesText.withDesktop : workspacesText.withNoScreen) : "");
   const st = assign(put({ ...s, orderSeq: s.orderSeq + 1 }, next), o.pool, now);
   const got = find(st.state, w.name)!;
   const last = got.user ? own(s.accounts, got.user)?.agent : undefined;
-  const where = got.user ? ` in ${got.user}${got.clear ? `; clears ${last ?? "its last agent"}'s files in ${got.user} first` : ""}` : ": every pool account is in use, so it waits for one";
-  return yes(st.state, w.name, `${w.name} approved${smaller}${where}. It starts when its room is free.`, [{ name: w.name, type: "approved", text: `${w.name} approved${smaller} by ${o.by}`.slice(0, 240) }, ...st.steps]);
+  const where = got.user ? workspacesText.approvedWhere(got.user, got.clear ? workspacesText.approvedClears(last ?? workspacesText.lastAgent, got.user) : "") : workspacesText.approvedPoolFull;
+  return yes(st.state, w.name, workspacesText.approvedText(w.name, smaller, where), [{ name: w.name, type: "approved", text: workspacesText.approvedEvent(w.name, smaller, o.by).slice(0, 240) }, ...st.steps]);
 }
 
 // No signature: a denial gives nobody anything, so the box can't tell whose it is.
 export function deny(s: WsState, o: { name: string; reason: string }, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.state !== "requested") return no(`${w.name} is ${w.state}. Deny is for a request.`);
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
+  if (w.state !== "requested") return no(workspacesText.denyNotRequest(w.name, w.state));
   const reason = o.reason === "" ? "" : cleanWords(o.reason);
-  if (reason === undefined) return no(`A reason takes letters, digits, spaces and plain punctuation, at most ${WORDS_MAX} characters.`, "usage");
+  if (reason === undefined) return no(workspacesText.reasonFormat(WORDS_MAX), "usage");
   const st = put(s, move(w, "denied", now, { reason }));
-  return yes(st, w.name, `${w.name} denied (unsigned)${reason ? `: ${reason}` : ""}.`, [{ name: w.name, type: "denied", text: `${w.name} denied, unsigned${reason ? `: ${reason}` : ""}` }]);
+  return yes(st, w.name, workspacesText.deniedText(w.name, reason ? workspacesText.stateDeniedReason(reason) : ""), [{ name: w.name, type: "denied", text: workspacesText.deniedEvent(w.name, reason ? workspacesText.stateDeniedReason(reason) : "") }]);
 }
 
 export function end(s: WsState, o: { name: string; by: "owner" | "agent"; agent?: string }, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (o.by === "agent" && o.agent !== w.agent) return no(`${w.name} is ${w.agent}'s. ${o.agent} can't act on it.`);
-  if (isFinal(w)) return no(`${w.name} is ${w.state} already.`);
-  if (w.state === "ending") return no(`${w.name} is ending already: its processes are stopping.`);
-  const who = o.by === "owner" ? "an approver" : w.agent;
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
+  if (o.by === "agent" && o.agent !== w.agent) return no(workspacesText.notYours(w.name, w.agent, o.agent));
+  if (isFinal(w)) return no(workspacesText.endedAlready(w.name, w.state));
+  if (w.state === "ending") return no(workspacesText.endingAlready(w.name));
+  const who = o.by === "owner" ? workspacesText.anApprover : w.agent;
   if (w.state === "requested" || w.state === "approved" || w.state === "starting") {
     const st = put(s, move(w, "withdrawn", now, { endedBy: o.by, order: null, hold: null, saveAskedAt: null }));
-    return yes(st, w.name, `${w.name} withdrawn by ${who}.`, [{ name: w.name, type: "withdrawn", text: `${w.name} withdrawn by ${who}` }]);
+    return yes(st, w.name, workspacesText.withdrawnText(w.name, who), [{ name: w.name, type: "withdrawn", text: workspacesText.withdrawnEvent(w.name, who) }]);
   }
   if (w.state === "paused") {
     const st = put(s, move(w, "ended", now, { endedBy: o.by, hold: null, saveAskedAt: null }));
-    return yes(st, w.name, `${w.name} ended by ${who}.${w.user ? ` Its files stay in ${w.user}.` : ""}`, [{ name: w.name, type: "ended", text: `${w.name} ended by ${who}` }]);
+    return yes(st, w.name, workspacesText.endedText(w.name, who, w.user ? workspacesText.filesStay(w.user) : ""), [{ name: w.name, type: "ended", text: workspacesText.endedEvent(w.name, who) }]);
   }
   const st = put(s, move(w, "ending", now, { endedBy: o.by, saveAskedAt: null }));
-  return yes(st, w.name, `${w.name} is ending: its processes stop now.${w.user ? ` Its files stay in ${w.user}.` : ""}`, [{ name: w.name, type: "ending", text: `${w.name} ending, by ${who}` }]);
+  return yes(st, w.name, workspacesText.endingText(w.name, w.user ? workspacesText.filesStay(w.user) : ""), [{ name: w.name, type: "ending", text: workspacesText.endingEvent(w.name, who) }]);
 }
 
 export function pause(s: WsState, o: { name: string }, r: Rules, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
   if (w.state === "ready") {
     const st = put(s, move(w, "saving", now, { saveAskedAt: now, pausedBy: "owner" }));
-    return yes(st, w.name, `Asked ${w.agent} to save ${w.name} and pause. CI is back by ${clockOf(now + r.progressMs + r.saveMs)} at the latest.`, [{ name: w.name, type: "saving", text: `${w.name} asked to save, by an approver` }]);
+    return yes(st, w.name, workspacesText.saveAsked(w.agent, w.name, clockOf(now + r.progressMs + r.saveMs)), [{ name: w.name, type: "saving", text: workspacesText.saveAskedEvent(w.name) }]);
   }
   if (w.state === "approved" || w.state === "starting") return pausedNow(s, w, "owner", now);
-  if (w.state === "saving") return no(`${w.name} is saving already.`);
-  return no(`${w.name} is ${w.state}, so there is nothing to pause.`);
+  if (w.state === "saving") return no(workspacesText.savingAlready(w.name));
+  return no(workspacesText.pauseNothing(w.name, w.state));
 }
 
 export function pausedNow(s: WsState, w: Workspace, by: PausedBy, now: number, saved: boolean | null = null): Result {
   const st = put(s, move(w, "paused", now, { pausedBy: by, order: null, hold: null, saved, saveAskedAt: null, ...(w.to ? { to: null } : {}) }));
-  return yes(st, w.name, `${w.name} paused ${PAUSED_WORD[by]}.`, [{ name: w.name, type: "paused", text: `${w.name} paused ${PAUSED_WORD[by]}${saved === false ? ", unsaved" : ""}` }]);
+  return yes(st, w.name, workspacesText.pausedText(w.name, PAUSED_WORD[by]), [{ name: w.name, type: "paused", text: workspacesText.pausedEvent(w.name, PAUSED_WORD[by], saved === false ? workspacesText.unsaved : "") }]);
 }
 
 export function saved(s: WsState, o: { name: string; agent: string }, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.agent !== o.agent) return no(`${w.name} is ${w.agent}'s. ${o.agent} can't act on it.`);
-  if (w.state !== "saving") return no(`${w.name} is ${w.state}. --saved answers a save the box asked for.`);
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
+  if (w.agent !== o.agent) return no(workspacesText.notYours(w.name, w.agent, o.agent));
+  if (w.state !== "saving") return no(workspacesText.savedNotAsked(w.name, w.state));
   const r = pausedNow(s, w, w.pausedBy ?? "owner", now, true);
-  return r.ok ? { ...r, said: `${w.name} saved and paused. CI has its room back.` } : r;
+  return r.ok ? { ...r, said: workspacesText.savedAndPaused(w.name) } : r;
 }
 
 export function resume(s: WsState, o: { name: string; by: string; pool: readonly string[] }, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.state !== "paused") return no(`${w.name} is ${w.state}. Resume is for a paused workspace.`);
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
+  if (w.state !== "paused") return no(workspacesText.resumeNotPaused(w.name, w.state));
   const next = move(w, "approved", now, { pausedBy: null, saved: null, order: s.orderSeq + 1, approvedAt: now, by: o.by.slice(0, 120) });
   const st = assign(put({ ...s, orderSeq: s.orderSeq + 1 }, next), o.pool, now);
-  return yes(st.state, w.name, `${w.name} resumes when its room is free.`, [{ name: w.name, type: "resumed", text: `${w.name} resumed by ${o.by}`.slice(0, 240) }, ...st.steps]);
+  return yes(st.state, w.name, workspacesText.resumesWhenFree(w.name), [{ name: w.name, type: "resumed", text: workspacesText.resumedEvent(w.name, o.by).slice(0, 240) }, ...st.steps]);
 }
 
 export type Do = "continue" | "save" | "downsize" | "stop";
@@ -289,15 +290,15 @@ export function doFor(w: Workspace | undefined): Do {
 
 export function progress(s: WsState, o: { name: string; agent: string; text: string; step: { n: number; m: number } | null }, now: number): Result {
   const w = find(s, o.name);
-  if (!w) return no(`No workspace ${o.name}.`, "not-found");
-  if (w.agent !== o.agent) return no(`${w.name} is ${w.agent}'s. ${o.agent} can't act on it.`);
+  if (!w) return no(workspacesText.noWorkspace(o.name), "not-found");
+  if (w.agent !== o.agent) return no(workspacesText.notYours(w.name, w.agent, o.agent));
   const text = cleanWords(o.text);
-  if (!text) return no(`The words take letters, digits, spaces and plain punctuation, at most ${WORDS_MAX} characters.`, "usage");
-  if (o.step && !(Number.isSafeInteger(o.step.n) && Number.isSafeInteger(o.step.m) && o.step.n >= 0 && o.step.m >= 1 && o.step.n <= o.step.m && o.step.m <= STEP_MAX)) return no("--step is N/M: whole numbers, N at most M.", "usage");
-  if (isFinal(w)) return yes(s, w.name, `${w.name} is ${w.state}: stop.`, []);
+  if (!text) return no(workspacesText.wordsFormat(WORDS_MAX), "usage");
+  if (o.step && !(Number.isSafeInteger(o.step.n) && Number.isSafeInteger(o.step.m) && o.step.n >= 0 && o.step.m >= 1 && o.step.n <= o.step.m && o.step.m <= STEP_MAX)) return no(workspacesText.stepFormat, "usage");
+  if (isFinal(w)) return yes(s, w.name, workspacesText.stopState(w.name, w.state), []);
   const st = put(s, { ...w, word: { at: now, text, step: o.step } });
   const d = doFor(w);
-  return yes(st, w.name, d === "save" ? `Save ${w.name}, then report with --saved.` : d === "downsize" ? `Drop ${w.name} to Light work, then report with --saved --downsized.` : d === "stop" ? `${w.name} is ${w.state}: stop.` : `Noted for ${w.name}. Carry on.`, []);
+  return yes(st, w.name, d === "save" ? workspacesText.saveThenReport(w.name) : d === "downsize" ? workspacesText.dropThenReport(w.name) : d === "stop" ? workspacesText.stopState(w.name, w.state) : workspacesText.notedFor(w.name), []);
 }
 
 export function assign(s: WsState, pool: readonly string[], now: number): { state: WsState; steps: Step[] } {
@@ -316,7 +317,7 @@ export function assign(s: WsState, pool: readonly string[], now: number): { stat
     const prev = own(st.accounts, user);
     const clear = prev !== undefined && !same(prev);
     st = put({ ...st, accounts: { ...st.accounts, [user]: { agent: w.agent, usedAt: now, ...(w.claim ? { key: w.claim.key } : {}) } } }, { ...w, user, clear });
-    steps.push({ name: w.name, type: "account", text: `${w.name} given ${user}${clear ? `; clears ${prev!.agent}'s files in ${user} before it opens` : ""}` });
+    steps.push({ name: w.name, type: "account", text: workspacesText.givenEvent(w.name, user, clear ? workspacesText.givenClears(prev!.agent, user) : "") });
   }
   return { state: st, steps };
 }
@@ -325,24 +326,24 @@ export function assign(s: WsState, pool: readonly string[], now: number): { stat
 export const OWNER_AGENT = "owner";
 export const PERSON = /^[a-z_][a-z0-9_.-]{0,31}$/;
 export function ownWhole(s: WsState, o: { user: string; why: string; by: string; rq?: string }, r: Rules, now: number): Result {
-  if (!PERSON.test(o.user)) return no("That isn't a person account's name.", "usage");
+  if (!PERSON.test(o.user)) return no(workspacesText.notPersonAccount, "usage");
   const why = cleanWords(o.why);
-  if (!why) return no(`The why takes letters, digits, spaces and plain punctuation, at most ${WORDS_MAX} characters.`, "usage");
-  if (s.workspaces.some((w) => w.own && !isFinal(w))) return no("The owner's own Whole is live on this box already: end it first.", "busy");
-  if (s.workspaces.filter((w) => !isFinal(w)).length >= MAX_WORKSPACES) return no(`${MAX_WORKSPACES} workspaces are live on this box already.`, "busy");
+  if (!why) return no(workspacesText.whyFormat(WORDS_MAX), "usage");
+  if (s.workspaces.some((w) => w.own && !isFinal(w))) return no(workspacesText.ownWholeLive, "busy");
+  if (s.workspaces.filter((w) => !isFinal(w)).length >= MAX_WORKSPACES) return no(workspacesText.workspacesLive(MAX_WORKSPACES), "busy");
   const n = s.nameSeq + 1;
-  if (n > NAME_SEQ_MAX) return no("taskbox has used every workspace number on this box.", "busy");
+  if (n > NAME_SEQ_MAX) return no(workspacesText.numbersUsed, "busy");
   const w: Workspace = { name: `${OWNER_AGENT}-${n}`, agent: OWNER_AGENT, asked: "whole", size: "whole", why, state: "approved", user: o.user, clear: false, hold: null, at: now, changedAt: now, approvedAt: now, by: o.by.slice(0, 120), order: s.orderSeq + 1, saveAskedAt: null, pausedBy: null, saved: null, reason: null, endedBy: null, boot: null, word: null, rq: o.rq !== undefined && RQ.test(o.rq) ? o.rq : null, own: true };
   const st = trim({ ...s, nameSeq: n, orderSeq: s.orderSeq + 1, workspaces: [...s.workspaces, w] });
   void r;
-  return yes(st, w.name, `${w.name} (Whole) approved in ${o.user}, the owner's own account. It starts once CI's jobs finish.`, [{ name: w.name, type: "approved", text: `${w.name} (Whole), the owner's own in ${o.user}, approved by ${o.by}`.slice(0, 240) }]);
+  return yes(st, w.name, workspacesText.wholeApproved(w.name, o.user), [{ name: w.name, type: "approved", text: workspacesText.wholeEvent(w.name, o.user, o.by).slice(0, 240) }]);
 }
 
 export function seen(s: WsState, name: string, text: string, now: number): WsState {
   const w = find(s, name);
   if (!w?.own || !OPEN.includes(w.state)) return s;
   if (w.word && now - w.word.at < 60_000) return s;
-  return put(s, { ...w, word: { at: now, text: cleanWords(text) ?? "in use", step: null } });
+  return put(s, { ...w, word: { at: now, text: cleanWords(text) ?? workspacesText.wordInUse, step: null } });
 }
 
 export const screenOpen = (w: Pick<Workspace, "screen" | "state" | "own">): boolean => w.screen === "granted" && OPEN.includes(w.state) && !w.own;
@@ -376,18 +377,18 @@ export function whyNotStart(s: WsState, w: Workspace, r: Rules): string | null {
   if (w.state !== "approved") return null;
   const live = s.workspaces.filter((x) => x.name !== w.name && HOLDS.includes(x.state));
   const ahead = queued(s).filter((x) => (x.order ?? 0) < (w.order ?? 0) && (x.size === w.size || x.size === "whole" || w.size === "whole"));
-  if (ahead.length) return `next after ${ahead.map((x) => x.name).join(", ")}`;
-  if (!w.user) return "every pool account is in use";
+  if (ahead.length) return workspacesText.nextAfter(ahead.map((x) => x.name).join(", "));
+  if (!w.user) return workspacesText.poolInUse;
   const whole = live.find((x) => x.size === "whole");
-  if (whole) return `${label(whole)} has the whole box`;
-  if (w.size === "whole" && live.length) return `${live.map(label).join(", ")} ${live.length === 1 ? "holds" : "hold"} room on the box`;
+  if (whole) return workspacesText.hasWholeBox(label(whole));
+  if (w.size === "whole" && live.length) return workspacesText.holdsRoom(live.map(label).join(", "), live.length === 1 ? "holds" : "hold");
   const same = live.filter((x) => x.size === w.size);
-  if (same.length >= r.sizes[w.size].maxAtOnce) return `${r.sizes[w.size].maxAtOnce} ${SIZE_WORD[w.size]} at once is the most, and ${same.map((x) => x.name).join(", ")} ${same.length === 1 ? "runs" : "run"}`;
+  if (same.length >= r.sizes[w.size].maxAtOnce) return workspacesText.atMostRuns(r.sizes[w.size].maxAtOnce, SIZE_WORD[w.size], same.map((x) => x.name).join(", "), same.length === 1 ? "runs" : "run");
   if (w.size !== "whole" && r.budget.memoryMB !== undefined) {
     const need = holdOf(w.size, r).memoryMB;
-    if (need > r.budget.memoryMB) return `${SIZE_WORD[w.size]}'s ${gbOf(need)} is more than the box's VM budget of ${gbOf(r.budget.memoryMB)}`;
+    if (need > r.budget.memoryMB) return workspacesText.sizeOverVmBudget(SIZE_WORD[w.size], gbOf(need), gbOf(r.budget.memoryMB));
     const h = held(s);
-    if (h.memoryMB + need > r.budget.memoryMB) return `workspaces hold ${gbOf(h.memoryMB)} of the box's ${gbOf(r.budget.memoryMB)} already`;
+    if (h.memoryMB + need > r.budget.memoryMB) return workspacesText.workspacesHold(gbOf(h.memoryMB), gbOf(r.budget.memoryMB));
   }
   return null;
 }
@@ -399,31 +400,31 @@ export function start(s: WsState, r: Rules, now: number): { state: WsState; step
     const cur = find(st, w.name)!;
     if (whyNotStart(st, cur, r) !== null) continue;
     st = put(st, move(cur, "starting", now, { order: null, hold: holdOf(cur.size, r) }));
-    steps.push({ name: w.name, type: "starting", text: `${label(cur)} starting: its room is held, and CI's jobs in the way finish` });
+    steps.push({ name: w.name, type: "starting", text: workspacesText.startingHeld(label(cur)) });
   }
   return { state: st, steps };
 }
 
 export function ready(s: WsState, name: string, boot: string, now: number): Result {
   const w = find(s, name);
-  if (!w) return no(`No workspace ${name}.`, "not-found");
-  if (w.state !== "starting") return no(`${w.name} is ${w.state}. It goes ready only from starting.`);
-  if (w.clear) return no(`${w.name}'s account still holds another agent's files.`);
+  if (!w) return no(workspacesText.noWorkspace(name), "not-found");
+  if (w.state !== "starting") return no(workspacesText.readyOnlyFromStarting(w.name, w.state));
+  if (w.clear) return no(workspacesText.accountHoldsFiles(w.name));
   const st = put(s, move(w, "ready", now, { boot, word: null }));
-  return yes(st, w.name, `${w.name} is ready.`, [{ name: w.name, type: "ready", text: `${label(w)} ready in ${w.user}` }]);
+  return yes(st, w.name, workspacesText.isReady(w.name), [{ name: w.name, type: "ready", text: workspacesText.readyEvent(label(w), w.user) }]);
 }
 
 export function ended(s: WsState, name: string, now: number): { state: WsState; steps: Step[] } {
   const w = find(s, name);
   if (!w || w.state !== "ending") return { state: s, steps: [] };
-  return { state: put(s, move(w, "ended", now, { hold: null })), steps: [{ name, type: "ended", text: `${name} ended by ${w.endedBy === "owner" ? "an approver" : w.agent}${w.user ? `; its files stay in ${w.user}` : ""}` }] };
+  return { state: put(s, move(w, "ended", now, { hold: null })), steps: [{ name, type: "ended", text: workspacesText.endedByEvent(name, w.endedBy === "owner" ? workspacesText.anApprover : w.agent, w.user ? workspacesText.filesStayShort(w.user) : "") }] };
 }
 
 export function failed(s: WsState, name: string, why: string, now: number): { state: WsState; steps: Step[] } {
   const w = find(s, name);
   if (!w || isFinal(w)) return { state: s, steps: [] };
-  const r = cleanWords(why.replace(/[^A-Za-z0-9 .,:_/'+=%@()-]/g, " ").slice(0, WORDS_MAX)) ?? "taskbox couldn't make it ready";
-  return { state: put(s, move(w, "failed", now, { reason: r, order: null, hold: null, saveAskedAt: null })), steps: [{ name, type: "failed", text: `${name} failed: ${r}` }] };
+  const r = cleanWords(why.replace(/[^A-Za-z0-9 .,:_/'+=%@()-]/g, " ").slice(0, WORDS_MAX)) ?? workspacesText.couldntMakeReady;
+  return { state: put(s, move(w, "failed", now, { reason: r, order: null, hold: null, saveAskedAt: null })), steps: [{ name, type: "failed", text: workspacesText.failedEvent(name, r) }] };
 }
 
 export function tick(s: WsState, r: Rules, now: number): { state: WsState; steps: Step[] } {
@@ -431,18 +432,18 @@ export function tick(s: WsState, r: Rules, now: number): { state: WsState; steps
   const steps: Step[] = [];
   for (const w of s.workspaces) {
     if (w.state === "requested" && now - w.at > r.requestMs) {
-      const why = `nobody approved it within ${hours(r.requestMs)} h`;
+      const why = workspacesText.nobodyApproved(hours(r.requestMs));
       st = put(st, move(w, "expired", now, { reason: why }));
-      steps.push({ name: w.name, type: "expired", text: `${w.name} expired: ${why}` });
+      steps.push({ name: w.name, type: "expired", text: workspacesText.expiredEvent(w.name, why) });
     } else if (w.state === "approved" && w.approvedAt !== null && now - w.approvedAt > r.approvalMs) {
-      const why = `its approval didn't start within ${hours(r.approvalMs)} h`;
+      const why = workspacesText.approvalDidntStart(hours(r.approvalMs));
       st = put(st, move(w, "expired", now, { order: null, reason: why }));
-      steps.push({ name: w.name, type: "expired", text: `${w.name} expired: ${why}` });
+      steps.push({ name: w.name, type: "expired", text: workspacesText.expiredEvent(w.name, why) });
     } else if (w.state === "ready") {
       const q = quietFor(w, now);
       if (q !== null && q >= r.quietMs) {
         st = put(st, move(w, "saving", now, { saveAskedAt: now, pausedBy: "quiet" }));
-        steps.push({ name: w.name, type: "saving", text: `${w.name} asked to save: no word from ${w.agent} for ${mins(q)} m` });
+        steps.push({ name: w.name, type: "saving", text: workspacesText.saveNoWord(w.name, w.agent, mins(q)) });
       }
     } else if (w.state === "saving" && w.saveAskedAt !== null && now - w.saveAskedAt > r.saveMs) {
       const p = pausedNow(st, w, w.pausedBy ?? "owner", now, false);
@@ -470,10 +471,10 @@ export function onBoot(s: WsState, boot: string, now: number): { state: WsState;
   for (const w of s.workspaces) {
     if (w.state === "starting" || OPEN.includes(w.state)) {
       st = put(st, move(w, "paused", now, { pausedBy: "restart", order: null, hold: null, saved: null, saveAskedAt: null }));
-      steps.push({ name: w.name, type: "paused", text: `${w.name} paused by a restart at ${clockOf(now)}` });
+      steps.push({ name: w.name, type: "paused", text: workspacesText.restartPaused(w.name, clockOf(now)) });
     } else if (w.state === "paused" && w.frozen) {
       st = put(st, move(w, "paused", now, { pausedBy: "restart", frozen: null, hold: null }));
-      steps.push({ name: w.name, type: "paused", text: `${w.name} paused by a restart at ${clockOf(now)}` });
+      steps.push({ name: w.name, type: "paused", text: workspacesText.restartPaused(w.name, clockOf(now)) });
     } else if (w.state === "ending") {
       const e = ended(st, w.name, now);
       st = e.state;
@@ -500,22 +501,22 @@ export function boxPause(s: WsState, by: "disk" | "off" | "noboot", now: number)
 }
 
 export function openFor(s: WsState, user: string, boot: string, now: number): { ws: Workspace } | { why: string } {
-  if (!fresh(s, now)) return { why: "The workspaces state is stale: the guard hasn't made a pass for 3 minutes." };
+  if (!fresh(s, now)) return { why: workspacesText.stateStale };
   const w = s.workspaces.find((x) => x.user === user && OPEN.includes(x.state));
   if (!w) {
     const k = s.workspaces.find((x) => x.user === user && KEEPS.includes(x.state));
-    return { why: k ? `${k.name} is ${k.state}.` : `No workspace is open for ${user}.` };
+    return { why: k ? workspacesText.isState(k.name, k.state) : workspacesText.noWorkspaceOpen(user) };
   }
-  if (w.boot !== boot) return { why: `${w.name} went ready before the last restart.` };
+  if (w.boot !== boot) return { why: workspacesText.wentReadyBefore(w.name) };
   return { ws: w };
 }
 
 export const fresh = (s: WsState, now: number) => s.beat !== null && now - s.beat <= FRESH_MS && s.beat - now <= FRESH_MS;
 
 export function floorWhy(freeBytes: number | undefined, floorGB: number | undefined, name: string): string | undefined {
-  if (floorGB === undefined) return "The box's settings can't be read, so its free-disk floor isn't known.";
-  if (freeBytes === undefined) return "Free disk can't be read.";
-  return freeBytes / 1e9 < floorGB ? `Free disk is below the box's floor of ${floorGB} GB, so ${name} is closed.` : undefined;
+  if (floorGB === undefined) return workspacesText.settingsUnreadableFloor;
+  if (freeBytes === undefined) return workspacesText.diskUnreadable;
+  return freeBytes / 1e9 < floorGB ? workspacesText.diskBelowFloor(floorGB, name) : undefined;
 }
 
 export function parseBoot(out: string): string | undefined {
@@ -524,13 +525,13 @@ export function parseBoot(out: string): string | undefined {
 }
 
 export function stateLine(w: Workspace): string {
-  if (w.state === "paused" && w.frozen) return `paused: stopped at once, ${w.frozen.text}`;
-  if (w.state === "paused" && w.pausedBy) return `paused ${PAUSED_WORD[w.pausedBy]}${w.saved === false ? ", unsaved" : ""}`;
-  if (w.state === "saving") return w.to ? "saving: asked to drop to Light" : w.pausedBy === "quiet" ? "saving: no word from its agent" : w.pausedBy === "memory" ? "saving: over its memory" : "saving: an approver asked";
+  if (w.state === "paused" && w.frozen) return workspacesText.statePausedStopped(w.frozen.text);
+  if (w.state === "paused" && w.pausedBy) return workspacesText.statePausedLine(PAUSED_WORD[w.pausedBy], w.saved === false ? workspacesText.unsaved : "");
+  if (w.state === "saving") return w.to ? workspacesText.stateSavingLight : w.pausedBy === "quiet" ? workspacesText.stateSavingNoWord : w.pausedBy === "memory" ? workspacesText.stateSavingMemory : workspacesText.stateSavingApprover;
   // A denial is unsigned (anyone in the agent account can send one), so its words say so.
-  if (w.state === "denied") return `denied (unsigned)${w.reason ? `: ${w.reason}` : ""}`;
-  if ((w.state === "expired" || w.state === "failed") && w.reason) return `${w.state}: ${w.reason}`;
-  if (w.state === "ended" || w.state === "withdrawn") return `${w.state} by ${w.endedBy === "owner" ? "an approver" : w.agent}`;
-  if (w.state === "approved" && w.size !== w.asked) return `approved as ${w.size} (asked for ${w.asked})`;
+  if (w.state === "denied") return workspacesText.stateDenied(w.reason ? workspacesText.stateDeniedReason(w.reason) : "");
+  if ((w.state === "expired" || w.state === "failed") && w.reason) return workspacesText.stateReason(w.state, w.reason);
+  if (w.state === "ended" || w.state === "withdrawn") return workspacesText.stateBy(w.state, w.endedBy === "owner" ? workspacesText.anApprover : w.agent);
+  if (w.state === "approved" && w.size !== w.asked) return workspacesText.stateApprovedAsked(w.size, w.asked);
   return w.state;
 }

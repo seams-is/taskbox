@@ -5,6 +5,7 @@ import { eventLog } from "../core/events.ts";
 import { loopState } from "../core/paths.ts";
 import { clean } from "../progress.ts";
 import { jobOfVm, keepJobLogs, LOG_MAX, LOGS_KEPT, readJobs, readLiveOne, readStop, removeLive, removeStop, REPO_SHAPE, runnerNameFor, stateOf, writeJobLog, writeLive } from "../jobs.ts";
+import { jobs } from "../copy/index.ts";
 
 const API = "https://api.github.com";
 export const TIE_TRIES_MS = [0, 20_000, 60_000, 180_000];
@@ -40,7 +41,7 @@ const within = (d: HookDeps, ms: number, signal?: AbortSignal) => (signal ? Abor
 
 async function getJson<T>(d: HookDeps, path: string, token: string, signal?: AbortSignal): Promise<T> {
   const res = await d.sys.fetch(API + path, { headers: HEADERS(token), redirect: "error", signal: within(d, 15_000, signal) });
-  if (!res.ok) throw new Answer(`GitHub answered ${res.status} for ${path.split("?")[0]}`, res.status);
+  if (!res.ok) throw new Answer(jobs.identityAnswered(res.status, path.split("?")[0]!), res.status);
   return (await res.json()) as T;
 }
 
@@ -63,7 +64,7 @@ export async function findByRunner(d: HookDeps, repo: string, runner: string, si
 
 // GitHub answers with a link to its log host; the link is followed with no token.
 export async function fetchJobLog(d: HookDeps, repo: string, githubJob: number): Promise<{ text: string } | { missing: string }> {
-  if (!d.tokens || !REPO_SHAPE.test(repo) || !ghId(githubJob)) return { missing: "no token source" };
+  if (!d.tokens || !REPO_SHAPE.test(repo) || !ghId(githubJob)) return { missing: jobs.identityNoTokenSource };
   const token = await d.tokens.actionsRead(repo);
   let res = await d.sys.fetch(`${API}/repos/${repo}/actions/jobs/${githubJob}/logs`, { headers: HEADERS(token), redirect: "manual", signal: d.sys.timeout(15_000) });
   if ([301, 302, 303, 307, 308].includes(res.status)) {
@@ -71,12 +72,12 @@ export async function fetchJobLog(d: HookDeps, repo: string, githubJob: number):
     try {
       url = new URL(res.headers.get("location") ?? "");
     } catch {
-      return { missing: "GitHub's link to the log isn't a link" };
+      return { missing: jobs.identityLinkNotLink };
     }
-    if (url.protocol !== "https:" || !LOG_HOST.test(url.hostname)) return { missing: "GitHub's link to the log isn't on GitHub's log hosts" };
+    if (url.protocol !== "https:" || !LOG_HOST.test(url.hostname)) return { missing: jobs.identityLinkNotOnHosts };
     res = await d.sys.fetch(url.toString(), { redirect: "error", signal: d.sys.timeout(60_000) });
   }
-  if (!res.ok) return { missing: `GitHub answered ${res.status}` };
+  if (!res.ok) return { missing: jobs.identityLogAnswered(res.status) };
   return { text: await newest(res, LOG_MAX) };
 }
 
@@ -100,7 +101,7 @@ function event(d: HookDeps, type: string, id: string, text: string, data?: Recor
   try {
     eventLog("loop", { dir: loopState(d.paths.state).events, owner: uid() }, d.sys).write({ type, subject: id, actor: "taskbox", text, ...(data ? { data } : {}) });
   } catch (e) {
-    d.log.write(`could not write ${type} for ${id}: ${why(e)}`);
+    d.log.write(jobs.identityCouldNotWrite(type, id, why(e)));
   }
 }
 
@@ -137,7 +138,7 @@ async function lookForTie(d: HookDeps, j: JobRunning, id: string, repo: string, 
       return;
     } catch (e) {
       if (signal.aborted) return;
-      d.log.write(`slot ${j.slot}: GitHub's job for ${id} couldn't be read: ${why(e)}`);
+      d.log.write(jobs.identityJobUnreadable(j.slot, id, why(e)));
       if (e instanceof Answer && (e.status === 403 || e.status === 429)) return void refused.add(id);
     }
   }
@@ -162,11 +163,11 @@ async function keepLog(d: HookDeps, id: string, repo: string, githubJob: number)
       missing = why(e);
     }
   }
-  d.log.write(`GitHub's log for job ${id} wasn't kept: ${missing}`);
+  d.log.write(jobs.identityLogNotKept(id, missing));
 }
 
 export const identityHook: PlacedHook = {
-  name: "the job's identity",
+  name: jobs.identityHookName,
   order: 100,
 
   async jobStarted(d: HookDeps, j: JobRunning) {
@@ -174,7 +175,7 @@ export const identityHook: PlacedHook = {
     if (!id) return;
     const repo = repoOf(d);
     writeLive(d.paths, { v: 1, id, vm: j.vm, slot: j.slot, kind: j.kind, labels: j.labels, ...(j.className ? { className: j.className } : {}), repo, state: "running", at: j.at, job: clean(j.name).slice(0, 120) });
-    event(d, "job.started", id, `Job ${id} started on slot ${j.slot}.`, { vm: j.vm, kind: j.kind });
+    event(d, "job.started", id, jobs.eventJobStarted(id, j.slot), { vm: j.vm, kind: j.kind });
     if (!d.tokens) return;
     const c = new AbortController();
     looking.set(id, c);
@@ -197,15 +198,15 @@ export const identityHook: PlacedHook = {
       const c = new AbortController();
       const off = d.sys.after(LAST_LOOK_MS, () => c.abort());
       tie = await findByRunner(d, live?.repo ?? repoOf(d), runnerNameFor(d.cfg, j.slot, j.vm), c.signal, true)
-        .catch((e) => (c.signal.aborted ? undefined : (d.log.write(`slot ${j.slot}: GitHub's job for ${id} couldn't be read: ${why(e)}`), undefined)))
+        .catch((e) => (c.signal.aborted ? undefined : (d.log.write(jobs.identityJobUnreadable(j.slot, id, why(e))), undefined)))
         .finally(off);
     }
     const s = stop ? { state: "stopped" as const, stoppedBy: stop.by } : stateOf({ ...rec, result: rec.result ?? (ran ? "finished" : "no job"), why: rec.why ?? (j.outcome === "done" ? undefined : j.outcome) });
     removeLive(d.paths, id);
     removeStop(d.paths, id);
     const ids = tie ? { githubJob: tie.githubJob, githubRun: tie.githubRun } : {};
-    if (stop) event(d, "job.stopped", id, `Job ${id} was stopped on the box, as ${stop.by} asked.`, { vm: j.vm, by: stop.by, ...ids });
-    else event(d, "job.finished", id, `Job ${id} ended: ${s.state}${"reason" in s && s.reason ? ` (${s.reason})` : ""}.`, { vm: j.vm, ...ids });
+    if (stop) event(d, "job.stopped", id, jobs.eventJobStopped(id, stop.by), { vm: j.vm, by: stop.by, ...ids });
+    else event(d, "job.finished", id, jobs.eventJobEnded(id, s.state, "reason" in s && s.reason ? jobs.eventJobEndedReason(s.reason) : ""), { vm: j.vm, ...ids });
     if (tie && d.tokens) void keepLog(d, id, live?.repo ?? repoOf(d), tie.githubJob).catch(() => {});
     return { ...s, ...(tie ?? {}) };
   },

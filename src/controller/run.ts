@@ -2,6 +2,7 @@
 // (no ssh agent, password helper, display, security-key helper, TS_ setting). No input unless given whole. Output is capped and every run has a time limit.
 import { realClock } from "../clock.ts";
 import { readCapped } from "../sys.ts";
+import { controller } from "../copy/index.ts";
 
 export const ENV: Readonly<Record<string, string>> = Object.freeze({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TERM: "dumb" });
 
@@ -30,8 +31,8 @@ export const EXTRA = ["SSH_SK_PROVIDER", "HOME", "GH_TOKEN", "GH_CONFIG_DIR", "S
 export type Runner = (argv: string[], o: RunOptions) => Promise<RunResult>;
 
 export const realRun: Runner = async (argv, o) => {
-  if (!argv[0]?.startsWith("/")) throw new Error("a program is run by its full path");
-  for (const k of Object.keys(o.env ?? {})) if (!(EXTRA as readonly string[]).includes(k)) throw new Error("a setting the controller doesn't pass on");
+  if (!argv[0]?.startsWith("/")) throw new Error(controller.runFullPath);
+  for (const k of Object.keys(o.env ?? {})) if (!(EXTRA as readonly string[]).includes(k)) throw new Error(controller.runSetting);
   const p = Bun.spawn(argv, { stdin: o.stdin ? new Blob([o.stdin]) : "ignore", stdout: "pipe", stderr: "pipe", env: { ...ENV, ...o.env }, ...(o.cwd ? { cwd: o.cwd } : {}) });
   let timedOut = false;
   let tooBig = false;

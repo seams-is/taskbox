@@ -4,9 +4,10 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeOwnedText } from "../core/rootfile.ts";
 import { readJournal } from "./journal.ts";
+import { update } from "../copy/index.ts";
 
 export const GATE_POLL_MS = 5_000;
-export const WAITING = "waiting for the upgrade to v3";
+export const WAITING = update.gateWaiting;
 
 export interface GateDeps {
   root: string;
@@ -54,7 +55,7 @@ export async function loopGate(d: GateDeps): Promise<number | undefined> {
     // A journal it can't read keeps the gate: only the guard's own word lifts it.
     const gated = j.kind === "ok" ? j.value.lifted !== true : j.kind === "bad" || !d.settingsReadable();
     if (!gated) return undefined;
-    if (!said) d.log(`The loop starts no VM yet: ${WAITING}.`);
+    if (!said) d.log(update.logGateNoVm(WAITING));
     said = true;
     await d.sleep(GATE_POLL_MS);
   }

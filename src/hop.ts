@@ -10,6 +10,7 @@ import { isTrial } from "./github.ts";
 import { AGENT_LABEL, GUARD_LABEL, LABEL_PREFIX, LAUNCHCTL_MS, type Paths, readStateJson, TAILSCALED_LABEL } from "./config.ts";
 import { SIGNATURE, STATEMENT, STATEMENT_MAX } from "./release.ts";
 import { readBodyCapped, type Sys } from "./sys.ts";
+import { update } from "./copy/index.ts";
 
 export const SIGNERS_IN_TREE = "signers/allowed_signers";
 
@@ -26,7 +27,7 @@ export function gitTreeSha(dir: string): string {
       const st = lstatSync(join(at, name));
       if (st.isDirectory()) entries.push({ name, key: `${name}/`, mode: "40000", id: tree(join(at, name)) });
       else if (st.isFile()) entries.push({ name, key: name, mode: st.mode & 0o111 ? "100755" : "100644", id: sha1("blob", new Uint8Array(readFileSync(join(at, name)))) });
-      else throw new Error(`${name} is not a plain file`);
+      else throw new Error(update.notAPlainFile(name));
     }
     entries.sort((a, b) => Buffer.compare(Buffer.from(a.key), Buffer.from(b.key)));
     return sha1("tree", Buffer.concat(entries.map((e) => Buffer.concat([Buffer.from(`${e.mode} ${e.name}\0`), e.id]))));
@@ -69,17 +70,17 @@ export function tarListProblem(listing: string, limit: number): string | undefin
   let n = 0;
   for (const line of listing.split("\n")) {
     if (!line.trim()) continue;
-    if (line[0] !== "-" && line[0] !== "d") return "it holds something other than plain files and folders";
+    if (line[0] !== "-" && line[0] !== "d") return update.tarNotPlain;
     const m = /^([-dlhcbps])[-rwxsStT]{9}[@+.]?\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\d+\s+\S+\s(.+)$/.exec(line);
-    if (!m) return "its listing has a line taskbox doesn't read";
-    if (m[1] !== "-" && m[1] !== "d") return "it holds something other than plain files and folders";
+    if (!m) return update.tarListingUnread;
+    if (m[1] !== "-" && m[1] !== "d") return update.tarNotPlain;
     const name = m[3]!;
-    if (name.startsWith("/") || name.split("/").includes("..") || / link to | -> /.test(name)) return "it holds a path outside its own folder";
+    if (name.startsWith("/") || name.split("/").includes("..") || / link to | -> /.test(name)) return update.tarPathOutside;
     total += Number(m[2]);
-    if (total > limit) return "its files are larger than taskbox takes";
-    if (++n > 100_000) return "it holds more files than taskbox takes";
+    if (total > limit) return update.tarTooLarge;
+    if (++n > 100_000) return update.tarTooMany;
   }
-  return n ? undefined : "it is empty";
+  return n ? undefined : update.tarEmpty;
 }
 
 // Root's tar would otherwise restore each entry's user and group, permissions beyond the mode, ACLs, extended
@@ -106,23 +107,23 @@ export async function publicRelease(sys: Sys, repo: string, tag: string): Promis
     signal: sys.timeout(CALL_LIMIT_MS),
     headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox" },
   });
-  if (res.status === 404) throw new HopStop(`There is no release ${tag} on ${repo}. Check the release in the update line you typed.`, true);
-  if (!res.ok) throw new HopStop(`GitHub answered ${res.status} for release ${tag} on ${repo}.`);
+  if (res.status === 404) throw new HopStop(update.noSuchRelease(tag, repo), true);
+  if (!res.ok) throw new HopStop(update.githubAnswered(res.status, tag, repo));
   const r = (await res.json()) as { tag_name?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown };
-  if (r.tag_name !== tag || r.draft !== false) throw new HopStop(`GitHub's release ${tag} on ${repo} isn't a published release of that tag.`);
-  if (r.prerelease !== isTrial(tag)) throw new HopStop(`${tag} is ${isTrial(tag) ? "a trial" : "a release"}, but ${repo} doesn't publish it as one.`);
+  if (r.tag_name !== tag || r.draft !== false) throw new HopStop(update.notPublished(tag, repo));
+  if (r.prerelease !== isTrial(tag)) throw new HopStop(update.trialMismatch(tag, isTrial(tag) ? update.aTrial : update.aRelease, repo));
   const assets = new Map<string, number>();
   for (const a of Array.isArray(r.assets) ? (r.assets as { name?: unknown; size?: unknown }[]) : []) {
     if (typeof a.name === "string" && Number.isInteger(a.size)) assets.set(a.name, a.size as number);
   }
   const get = async (name: string, limit: number, chunk: (b: Uint8Array) => void): Promise<void> => {
     const size = assets.get(name);
-    if (size === undefined) throw new HopStop(`release ${tag} on ${repo} has no ${name}.`);
-    if (size > limit) throw new HopStop(`release ${tag}'s ${name} is larger than taskbox takes.`);
+    if (size === undefined) throw new HopStop(update.releaseNoAsset(tag, repo, name));
+    if (size > limit) throw new HopStop(update.assetTooLarge(tag, name));
     const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
     const got = await sys.fetch(url, { redirect: "follow", signal: sys.timeout(DOWNLOAD_LIMIT_MS), headers: { "User-Agent": "taskbox" } });
-    if (!got.ok) throw new HopStop(`could not download ${name} of ${tag} (${got.status}).`);
-    await readBodyCapped(got, limit, chunk, () => new HopStop(`release ${tag}'s ${name} is larger than taskbox takes.`));
+    if (!got.ok) throw new HopStop(update.couldNotDownload(name, tag, got.status));
+    await readBodyCapped(got, limit, chunk, () => new HopStop(update.assetTooLarge(tag, name)));
   };
   const asset = async (name: string, limit = LIMITS.asset): Promise<Uint8Array> => {
     const parts: Uint8Array[] = [];
@@ -261,7 +262,7 @@ export async function placeRollbackWatch(sys: Sys, p: Pick<Paths, "guardPlist" |
   if (r.code !== 0) {
     rmSync(plist, { force: true });
     rmSync(file, { force: true });
-    throw new HopStop(`the rollback watcher didn't load (${r.stderr.trim().slice(0, 120) || `launchctl exit ${r.code}`}), so nothing was swapped.`);
+    throw new HopStop(update.rollbackWatcherNotLoaded(r.stderr.trim().slice(0, 120) || update.launchctlExit(r.code)));
   }
 }
 
@@ -290,7 +291,7 @@ export function laterDaemons(tag: unknown): string[] {
 // lists is booted out too, but selfOp's, whose child runs this.
 export async function bootOutUnknown(sys: Sys, p: Pick<Paths, "guardPlist" | "agentPlist"> & Partial<Pick<Paths, "installId">>, keep: string[] = KNOWN_DAEMONS, agentsUid?: number, missed: string[] = [], selfOp?: string): Promise<string[]> {
   const gone: string[] = [];
-  if (p.installId && existsSync(rootStateOf({ installId: p.installId }).ops)) missed.push(...(await bootOutListed(sys, selfOp ? new Set([jobLabel(selfOp)]) : undefined).catch(() => ["launchd's list of jobs couldn't be read"])));
+  if (p.installId && existsSync(rootStateOf({ installId: p.installId }).ops)) missed.push(...(await bootOutListed(sys, selfOp ? new Set([jobLabel(selfOp)]) : undefined).catch(() => [update.launchdListUnread])));
   for (const [dir, known, domain] of [
     [dirname(p.guardPlist), keep, "system"],
     [dirname(p.agentPlist), KNOWN_AGENTS, agentsUid === undefined ? undefined : `gui/${agentsUid}`],

@@ -2,6 +2,7 @@
 import type { PlacedMaker } from "../core/passes.ts";
 import { GUARD_TICK_MS } from "../guard.ts";
 import { type GpuFile, parseGpuBusy, readGpu, writeGpu } from "../measure.ts";
+import { jobs } from "../copy/index.ts";
 
 export const GPU_EVERY_MS = 60_000;
 export const POWERMETRICS = "/usr/bin/powermetrics";
@@ -19,7 +20,7 @@ export const gpuPass: PlacedMaker = {
       const r = await c.sys.run(POWERMETRICS, POWERMETRICS_ARGS, { timeoutMs: 10_000 }).catch(() => ({ code: -1, stdout: "" }));
       const busy = r.code === 0 ? parseGpuBusy(r.stdout) : undefined;
       const was: GpuFile = readGpu(c.p, root) ?? { v: 1, samples: [] };
-      const next: GpuFile = busy === undefined ? { v: 1, samples: was.samples, why: r.code === 0 ? "powermetrics gave no GPU line" : `powermetrics exited ${r.code}` } : { v: 1, samples: [...was.samples, { at: now, busy }] };
+      const next: GpuFile = busy === undefined ? { v: 1, samples: was.samples, why: r.code === 0 ? jobs.gpuNoLine : jobs.gpuExited(r.code) } : { v: 1, samples: [...was.samples, { at: now, busy }] };
       if (JSON.stringify(next) !== JSON.stringify(was)) writeGpu(c.p, next, root);
     };
     return {

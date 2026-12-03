@@ -1,6 +1,7 @@
 // Moves the release key to a security key in two signed signer transitions: an add signed by the old
 // key, then a remove signed by the new one. The credential is made with verify-required, so every
 // signature needs its PIN and a touch. Nothing is published here: each step is written for a PR.
+import { release } from "../copy/index.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "../controller/run.ts";
@@ -46,10 +47,10 @@ async function keygen(d: SetupDeps, args: string[], cwd: string) {
 // key on the security key. One there already is refused unless this controller knows it, or --force.
 async function credential(d: SetupDeps): Promise<string> {
   const handle = join(d.keyDir, FIDO_HANDLE);
-  d.out("The security key asks for its PIN, to list what it holds.");
+  d.out(release.setupKeyAskPin);
   const list = mkdtempSync(join(d.work, "resident-"));
   const k = await keygen(d, ["-K", "-N", ""], list);
-  if (k.code !== 0 && !/no keys/i.test(k.stderr)) throw new Stop(`the security key couldn't be read: ${clean(k.stderr) || `exit ${k.code}`}`);
+  if (k.code !== 0 && !/no keys/i.test(k.stderr)) throw new Stop(release.setupKeyNotRead(clean(k.stderr) || release.exitCode(k.code)));
   const held = readdirSync(list).filter((n) => n.endsWith(".pub")).map((n) => ({ name: n.slice(0, -4), line: pinnedLine(readFileSync(join(list, n), "utf8"), d.today) })).find((x) => !!x.line);
   if (held) {
     const fp = signerFingerprint(held.line!)!;
@@ -59,34 +60,34 @@ async function credential(d: SetupDeps): Promise<string> {
     } catch {}
     const known = (ours !== undefined && signerFingerprint(ours) === fp) || signerLines(d.pinned).some((l) => signerFingerprint(l) === fp);
     if (known || !d.force) {
-      if (!known) throw new Stop(`the security key holds a credential for ${RELEASE_APP} already (${fp}), and this controller doesn't know it. --force makes a new one in its place, and the old one can't sign again`);
+      if (!known) throw new Stop(release.setupKeyHeldUnknown(RELEASE_APP, fp));
       writeFileSync(handle, readFileSync(join(list, held.name)), { mode: 0o600 });
       writeFileSync(`${handle}.pub`, readFileSync(join(list, `${held.name}.pub`)), { mode: 0o644 });
       return held.line!;
     }
   }
-  d.out(`This makes the release key on the security key: resident, for ${RELEASE_APP}, with its PIN and a touch on every signature.`);
-  d.out("The security key asks for its PIN, then a touch.");
+  d.out(release.setupKeyMaking(RELEASE_APP));
+  d.out(release.setupKeyPinThenTouch);
   rmSync(handle, { force: true });
   rmSync(`${handle}.pub`, { force: true });
   const r = await keygen(d, ["-t", "ecdsa-sk", "-O", "resident", "-O", "verify-required", "-O", `application=${RELEASE_APP}`, "-N", "", "-C", "taskbox-release", "-f", handle], d.keyDir);
-  if (r.code !== 0) throw new Stop(`ssh-keygen didn't make the key: ${clean(r.stderr) || `exit ${r.code}`}`);
+  if (r.code !== 0) throw new Stop(release.setupKeyKeygenFailed(clean(r.stderr) || release.exitCode(r.code)));
   const line = pinnedLine(readFileSync(`${handle}.pub`, "utf8"), d.today);
-  if (!line) throw new Stop("the new key isn't a security key's P-256 key for taskbox's application");
+  if (!line) throw new Stop(release.setupKeyNotSecurityKey);
   return line;
 }
 
 export async function setupKey(d: SetupDeps): Promise<number> {
   try {
-    if (!d.tty) throw new Stop("taskbox sign --setup-key asks for the security key's PIN and a typed yes, so it runs only in your own terminal.");
-    if (!VERSION.test(d.version)) throw new Stop("--setup-key takes the version of the release that carries the change, such as 3.0.1");
+    if (!d.tty) throw new Stop(release.setupKeyNotTerminal);
+    if (!VERSION.test(d.version)) throw new Stop(release.setupKeyVersionArg);
     // The checkout must pin what this controller pins, or the change wouldn't apply.
     const file = join(d.into, "signers", "allowed_signers");
     let checkout: string;
     try {
       checkout = readFileSync(file, "utf8");
     } catch {
-      throw new Stop(`${d.into} has no signers/allowed_signers: name taskbox's checkout with --into`);
+      throw new Stop(release.setupKeyNoAllowedSigners(d.into));
     }
     const now = signerLines(d.pinned);
     const prints = now.map((l) => signerFingerprint(l)!).sort();
@@ -96,27 +97,27 @@ export async function setupKey(d: SetupDeps): Promise<number> {
     let by: KeySigner;
     let what: string;
     if (!prints.includes(ykFp)) {
-      if (now.length >= 2) throw new Stop("this controller pins two release keys already, and a third can't be added");
+      if (now.length >= 2) throw new Stop(release.setupKeyTwoPinned);
       next = [...now, yk];
       by = d.oldSigner;
-      what = `adds the security key ${ykFp}, signed by the key pinned now. Each box pins it 7 days after it takes ${d.version}`;
+      what = release.setupKeyAdds(ykFp, d.version);
     } else if (now.length > 1) {
       next = [now.find((l) => signerFingerprint(l) === ykFp)!];
       by = d.newSigner;
-      what = `removes ${prints.filter((f) => f !== ykFp).join(", ")}, signed by the security key. Each box drops it after taskbox confirm there`;
+      what = release.setupKeyRemoves(prints.filter((f) => f !== ykFp).join(", "));
     } else {
-      d.out(`The release key is the security key's already (${ykFp}). Nothing to do.`);
+      d.out(release.setupKeyAlready(ykFp));
       return 0;
     }
     const sameKeys = (a: string[], b: string[]) => a.map((l) => signerFingerprint(l)).sort().join() === b.map((l) => signerFingerprint(l)).sort().join();
-    if (!sameKeys(signerLines(checkout), now) && !sameKeys(signerLines(checkout), next)) throw new Stop(`${file} pins other keys than this controller`);
+    if (!sameKeys(signerLines(checkout), now) && !sameKeys(signerLines(checkout), next)) throw new Stop(release.setupKeyOtherKeys(file));
     const t: Transition = { v: 1, type: "signers", old: prints, new: next, fromVersion: d.version };
     const text = `${JSON.stringify(t)}\n`;
     const change = changeOf(d.pinned, parseTransition(text)!, d.version);
-    if (typeof change === "string") throw new Stop(`the change can't apply: ${change}`);
-    d.out(`This signer change ${what}:`);
-    for (const l of next) d.out(`  Pins: ${signerFingerprint(l)}`);
-    if ((await d.ask("Type yes to sign it: ")).trim().toLowerCase() !== "yes") throw new Stop("Not signed: you didn't type yes.");
+    if (typeof change === "string") throw new Stop(release.setupKeyCannotApply(change));
+    d.out(release.setupKeyShows(what));
+    for (const l of next) d.out(release.setupKeyRowPins(signerFingerprint(l)!));
+    if ((await d.ask(release.signAskYes)).trim().toLowerCase() !== "yes") throw new Stop(release.signNotSignedNoYes);
     const at = join(d.into, "signers", "transition.json");
     writeFileSync(at, text);
     const sig = await signFile({ run: d.run, signer: by, out: d.out }, at);
@@ -124,15 +125,15 @@ export async function setupKey(d: SetupDeps): Promise<number> {
     if (!v.ok) {
       rmSync(at, { force: true });
       rmSync(`${at}.sig`, { force: true });
-      throw new Stop(`the change isn't signed by a key this controller pins: ${v.why ?? "it doesn't verify"}`);
+      throw new Stop(release.setupKeyNotPinned(v.why ?? release.setupKeyDoesntVerify));
     }
     const head = checkout.split("\n").filter((l) => l.trim().startsWith("#") || !l.trim()).join("\n").replace(/\n+$/, "");
     writeFileSync(file, `${head ? `${head}\n` : ""}${next.join("\n")}\n`);
-    d.out(`Written to ${join(d.into, "signers")}: allowed_signers, transition.json and its .sig. Open a PR with them; ${d.version} carries the change.`);
+    d.out(release.setupKeyWritten(join(d.into, "signers"), d.version));
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
-    d.out(e.message.endsWith(".") ? e.message : `Not done: ${e.message}.`);
+    d.out(e.message.endsWith(".") ? e.message : release.setupKeyNotDone(e.message));
     return 1;
   }
 }

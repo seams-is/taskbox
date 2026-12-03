@@ -1,4 +1,5 @@
 import type { BoxCtx, CommandSpec, Outcome } from "../command.ts";
+import { cli } from "../copy/index.ts";
 
 const OP_ID = (v: string) => /^op_[0-9A-HJKMNP-TV-Z]{26}$/.test(v);
 const TYPE = (v: string) => /^[a-z][a-z-]{0,15}(\.[a-z][a-z-]{0,23})?$/.test(v);
@@ -37,15 +38,15 @@ async function eventsRun(c: BoxCtx): Promise<Outcome> {
     const r = readEvents(sources, from);
     return { events: subject ? r.events.filter((e) => e.subject === subject) : r.events, skipped: r.skipped };
   };
-  const line = (e: { at: string; type: string; actor: string; text: string; op?: string }) => `${e.at.slice(0, 19).replace("T", " ")}  ${e.text}  (${e.type}, ${e.actor}${e.op ? `, ${e.op}` : ""})`;
+  const line = (e: { at: string; type: string; actor: string; text: string; op?: string }) => cli.eventLine(e.at.slice(0, 19).replace("T", " "), e.text, e.type, e.actor, e.op ? cli.eventOp(e.op) : "");
   const first = read(filter);
-  const unread = [...new Set(first.skipped.map((s) => (s.startsWith(loopDir) ? "the loop's events" : "root's events")))];
+  const unread = [...new Set(first.skipped.map((s) => (s.startsWith(loopDir) ? cli.eventsLoops : cli.eventsRoots)))];
   const shown = c.flags.follow ? first.events.slice(-20) : first.events;
   if (!c.flags.follow) {
     for (const e of shown) c.say(line(e));
-    if (!shown.length) c.say("No events in that time.");
-    for (const u of unread) c.say(`This account can't read ${u}, so they aren't shown.`);
-    return { exit: 0, did: `Read ${shown.length} event${shown.length === 1 ? "" : "s"}.`, result: { events: shown, unread } };
+    if (!shown.length) c.say(cli.noEvents);
+    for (const u of unread) c.say(cli.eventsUnreadable(u));
+    return { exit: 0, did: cli.didReadEvents(shown.length, shown.length === 1 ? "" : "s"), result: { events: shown, unread } };
   }
   const seen = new Set(first.events.map((e) => `${e.writer} ${e.id}`));
   const put = (list: typeof shown) => {
@@ -54,7 +55,7 @@ async function eventsRun(c: BoxCtx): Promise<Outcome> {
     } else for (const e of list) c.say(line(e));
   };
   put(shown);
-  if (!c.stream) c.say("Following the event log. Ctrl-C stops.");
+  if (!c.stream) c.say(cli.followingEvents);
   let from = shown.length ? Date.parse(shown.at(-1)!.at) : now;
   for (;;) {
     await sys.sleep(FOLLOW_MS);
@@ -64,13 +65,13 @@ async function eventsRun(c: BoxCtx): Promise<Outcome> {
     if (next.length) from = Date.parse(next.at(-1)!.at);
     put(next);
   }
-  return { exit: 0, did: "Followed the event log." };
+  return { exit: 0, did: cli.didFollowedEvents };
 }
 
 export const commands: CommandSpec[] = [
   {
     path: ["events"],
-    summary: "The box's event log: every op, state change and job, as sentences. -f follows it.",
+    summary: cli.summaryEvents,
     who: ["anyone"],
     flags: ["json", "follow", "since", "until"],
     options: [

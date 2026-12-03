@@ -14,8 +14,9 @@ import { floorWhy, NO_KEY, openFor, parseBoot, POOL_USER, type Workspace } from 
 import { reachWhy } from "./workspace/flows.ts";
 import { freeBytesAt, readStateFile } from "./workspace/read.ts";
 import type { StateRead } from "./workspace/store.ts";
+import { workspaces } from "./copy/index.ts";
 
-export const GATE_CLOSED = "taskbox: this box has no workspaces yet, so this account opens no shell.";
+export const GATE_CLOSED = workspaces.gateNoWorkspaces;
 const APP = "/opt/taskbox/app";
 const STATE = "/opt/taskbox-state/workspaces.json";
 const POOL_RECORD = "/opt/taskbox-state/pool.json";
@@ -51,15 +52,15 @@ export function poolUserOf(pool: PoolRecord | "bad", uid: number): string | unde
 
 export function gateFor(i: GateInputs): GateDecision {
   const no = (why: string): GateDecision => ({ open: false, why });
-  const shut = "so this account opens no shell.";
-  if (i.pool === "bad") return no(`taskbox's record of its workspace accounts can't be read, ${shut}`);
+  const shut = workspaces.gateShut;
+  if (i.pool === "bad") return no(workspaces.gateRecordUnreadable(shut));
   const user = poolUserOf(i.pool, i.uid);
-  if (user === undefined) return no(`This account isn't one of taskbox's workspace accounts, ${shut}`);
-  if (!i.folderOk) return no(`The workspaces state's folder isn't root's alone, ${shut}`);
+  if (user === undefined) return no(workspaces.gateNotWorkspaceAccount(shut));
+  if (!i.folderOk) return no(workspaces.gateFolderNotRoots(shut));
   if (!i.keyPinned) return no(NO_KEY);
   if (i.read.kind === "missing") return no(GATE_CLOSED.slice("taskbox: ".length));
-  if (i.read.kind !== "ok") return no(`The workspaces state can't be used (${i.read.why}), ${shut}`);
-  if (i.boot === undefined) return no(`The box's boot can't be read, ${shut}`);
+  if (i.read.kind !== "ok") return no(workspaces.gateStateUnusable(i.read.why, shut));
+  if (i.boot === undefined) return no(workspaces.gateBootUnreadable(shut));
   const o = openFor(i.read.state, user, i.boot, i.now);
   if ("why" in o) return no(o.why);
   const unproved = reachWhy(o.ws, i.now);
@@ -203,7 +204,7 @@ export async function gate(argv: readonly string[], over: Partial<GateEnv> = {})
   const e = { ...boxEnv(), ...over };
   const args = gateArgs(argv);
   if (!args) {
-    console.log("taskbox: this account takes a session or one command, and nothing else.");
+    console.log(workspaces.gateSessionOrOne);
     return 1;
   }
   const pool = readPoolRecord(e.poolRecord, e.rootUid);
@@ -211,16 +212,16 @@ export async function gate(argv: readonly string[], over: Partial<GateEnv> = {})
   const home = named ? e.home(named) : "/var/empty";
   const d = gateFor({ uid: e.uid, pool, folderOk: folderOk(dirname(e.state), e.rootUid), read: readStateFile(e.state, e.rootUid), keyPinned: keyPinnedAt(e.approvers, e.rootUid), boot: e.boot(), now: e.now(), freeBytes: freeBytesAt(home), floorGB: e.floorGB() });
   if (!d.open) {
-    console.log(`taskbox: ${d.why}`);
+    console.log(workspaces.gateRefused(d.why));
     return 1;
   }
   if (!lowerNproc(e.nproc)) {
-    console.log("taskbox: the account's process limit can't be lowered, so it opens no shell.");
+    console.log(workspaces.gateProcessLimit);
     return 1;
   }
   const nice = e.nice(d.ws.size);
   if (nice === undefined || (nice > 0 && !e.setNice(nice))) {
-    console.log("taskbox: the account's priority can't be set to its size's, so it opens no shell.");
+    console.log(workspaces.gatePriority);
     return 1;
   }
   const env: Record<string, string> = { HOME: home, USER: d.user, LOGNAME: d.user, SHELL: e.shell, PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin", LANG: "en_US.UTF-8" };

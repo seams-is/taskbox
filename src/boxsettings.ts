@@ -2,6 +2,7 @@
 // are the last layer over the release's taskbox.json (settings/layers.ts), for local keys only.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { settings } from "./copy/index.ts";
 
 export type BoxFile = { settings?: Record<string, unknown>; problem?: string };
 
@@ -9,7 +10,7 @@ export type BoxFile = { settings?: Record<string, unknown>; problem?: string };
 export function readBoxFile(path: string, rootUid = 0): BoxFile {
   try {
     const dir = lstatSync(dirname(path));
-    if (!dir.isDirectory() || dir.uid !== rootUid || (dir.mode & 0o022) !== 0) return { problem: `${dirname(path)} isn't root's alone` };
+    if (!dir.isDirectory() || dir.uid !== rootUid || (dir.mode & 0o022) !== 0) return { problem: settings.boxJsonDirNotRoots(dirname(path)) };
   } catch {
     return {};
   }
@@ -17,21 +18,21 @@ export function readBoxFile(path: string, rootUid = 0): BoxFile {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : { problem: "box.json can't be read" };
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : { problem: settings.boxJsonUnreadable };
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || st.size > 100_000) return { problem: "box.json isn't a plain file" };
-    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return { problem: "box.json isn't root's alone" };
+    if (!st.isFile() || st.nlink !== 1 || st.size > 100_000) return { problem: settings.boxJsonNotPlain };
+    if (st.uid !== rootUid || (st.mode & 0o022) !== 0) return { problem: settings.boxJsonNotRoots };
     const v: unknown = JSON.parse(readFileSync(fd, "utf8"));
-    if (!v || typeof v !== "object" || Array.isArray(v)) return { problem: "box.json isn't an object" };
+    if (!v || typeof v !== "object" || Array.isArray(v)) return { problem: settings.boxJsonNotObject };
     return { settings: v as Record<string, unknown> };
   } catch {
-    return { problem: "box.json isn't JSON" };
+    return { problem: settings.boxJsonNotJson };
   } finally {
     closeSync(fd);
   }
 }
 
-export const BOX_FIX = "To keep or replace the job source, type taskbox connect github, or taskbox disconnect github to go without one.";
+export const BOX_FIX = settings.boxJobSourceFix;
 

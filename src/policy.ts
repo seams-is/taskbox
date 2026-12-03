@@ -2,6 +2,7 @@
 // no Tailscale key and applies nothing. Pure: the same settings always give the same bytes (docs/tailnet-policy.md).
 import { type Accounts, named, TAILNET_LOGIN } from "./access.ts";
 import { TAILNET_TAG, TAILNET_TAG_SHAPE } from "./config.ts";
+import { guard } from "./copy/index.ts";
 
 export const OWNER = "YOUR_LOGIN";
 export const ADMIN = "ADMIN";
@@ -33,19 +34,19 @@ export function policyFor(a: Accounts, inputs: PolicyInputs = {}, pool: readonly
   // root has its own deny line, so it isn't listed again as an admin.
   const given = (inputs.admins ?? []).filter((n) => n.toLowerCase() !== "root");
   const temp = inputs.adminSsh;
-  if (temp && (!TAILNET_LOGIN.test(temp.login) || !/^[A-Za-z_][A-Za-z0-9._-]{0,31}$/.test(temp.user) || temp.user.toLowerCase() === "root")) throw new Error("the temporary admin SSH names one person's Tailscale login and one admin user");
-  if (temp && [...named(a).map((n) => n.name), ...pool, ...(a.agent ? [a.agent] : [])].some((n) => n.toLowerCase() === temp.user.toLowerCase())) throw new Error(`${temp.user} has a taskbox role, so it can't have temporary admin SSH`);
-  if (temp && temp.login.toLowerCase() === owner.toLowerCase()) throw new Error("the temporary admin SSH names your own login, which every device you sign in shares, the controller and its agents among them: name the person's own login");
+  if (temp && (!TAILNET_LOGIN.test(temp.login) || !/^[A-Za-z_][A-Za-z0-9._-]{0,31}$/.test(temp.user) || temp.user.toLowerCase() === "root")) throw new Error(guard.tempAdminShape);
+  if (temp && [...named(a).map((n) => n.name), ...pool, ...(a.agent ? [a.agent] : [])].some((n) => n.toLowerCase() === temp.user.toLowerCase())) throw new Error(guard.tempAdminHasRole(temp.user));
+  if (temp && temp.login.toLowerCase() === owner.toLowerCase()) throw new Error(guard.tempAdminOwnLogin);
   const listed = given.length > 0 ? given : [ADMIN];
   const admins = temp ? listed.filter((n) => n.toLowerCase() !== temp.user.toLowerCase()) : listed;
   // An admin in a role would be both accepted and denied, which the console refuses with an unclear line.
   for (const { name, role } of named(a)) {
-    const what = role === "person" ? "a person's account" : `the ${role} account`;
-    if (admins.some((x) => x.toLowerCase() === name.toLowerCase())) throw new Error(`${name} is an admin, so it can't be ${what}; make it a standard user, or name another account`);
+    const what = role === "person" ? guard.policyPersonAccount : guard.policyRoleAccount(role);
+    if (admins.some((x) => x.toLowerCase() === name.toLowerCase())) throw new Error(guard.policyAdminInRole(name, what));
   }
-  for (const name of pool) if (admins.some((x) => x.toLowerCase() === name.toLowerCase())) throw new Error(`${name} is an admin, so it can't be the workspace account; make it a standard user`);
+  for (const name of pool) if (admins.some((x) => x.toLowerCase() === name.toLowerCase())) throw new Error(guard.policyAdminIsWorkspace(name));
   const tag = inputs.tag ?? TAILNET_TAG;
-  if (!TAG.test(tag)) throw new Error(`${tag.slice(0, 70)} isn't a tag: tag: then lowercase letters, digits and '-'`);
+  if (!TAG.test(tag)) throw new Error(guard.policyNotATag(tag.slice(0, 70)));
   const loginOf = (n: string) => {
     const l = a.tailnet?.[n];
     return l !== undefined && l.toLowerCase() !== owner.toLowerCase() ? l : undefined;
@@ -117,11 +118,11 @@ export function policyText(p: Policy): string {
 export function policyEntries(p: Policy): string {
   const one = (r: unknown) => JSON.stringify(r).replace(/":/g, '": ').replace(/,(?=["{\[])/g, ", ").replace(/^\{/, "{ ").replace(/\}$/, " }");
   const out: string[] = [];
-  out.push('In "tagOwners" (the install asked for this before the box signed in; add it only if it isn\'t there):');
+  out.push(guard.policyAddTagOwners);
   for (const [t, o] of Object.entries(p.tagOwners)) out.push(`  ${JSON.stringify(t)}: ${JSON.stringify(o).replace(/,/g, ", ")}`);
   for (const k of ["grants", "ssh", "sshTests", "tests"] as const) {
     if (p[k].length === 0) continue;
-    out.push("", `In "${k}", add:`);
+    out.push("", guard.policyInKeyAdd(k));
     for (const r of p[k]) out.push(`  ${one(r)}`);
   }
   out.push("");
@@ -135,13 +136,13 @@ const COMMON = JSON.stringify({ src: ["autogroup:member"], dst: ["autogroup:self
 
 export function policyBlock(boxes: readonly BoxPolicy[]): { text: string } | { refused: string[] } {
   const one = (r: unknown) => JSON.stringify(r).replace(/":/g, '": ').replace(/,(?=["{\[])/g, ", ").replace(/^\{/, "{ ").replace(/\}$/, " }");
-  for (const b of boxes) if (!INSTALL_ID.test(b.installId)) throw new Error("an install ID is letters, digits, '_' and '-'");
+  for (const b of boxes) if (!INSTALL_ID.test(b.installId)) throw new Error(guard.policyInstallIdBad);
   const sorted = [...boxes].sort((x, y) => (x.installId < y.installId ? -1 : x.installId > y.installId ? 1 : 0));
   const byTag = new Map<string, string[]>();
   for (const b of sorted) for (const t of Object.keys(b.policy.tagOwners)) byTag.set(t, [...(byTag.get(t) ?? []), b.installId]);
-  const shared = [...byTag].filter(([, ids]) => ids.length > 1).map(([t, ids]) => `${ids.join(", ")} share ${t}, so Tailscale would give each of them the others' SSH rules. Give each box a tag of its own in tailnetTag.`);
+  const shared = [...byTag].filter(([, ids]) => ids.length > 1).map(([t, ids]) => guard.policyTagShared(ids.join(", "), t));
   if (shared.length) return { refused: shared };
-  const out: string[] = ['In "tagOwners":'];
+  const out: string[] = [guard.policyInTagOwners];
   for (const b of sorted) {
     out.push(`  // taskbox:${b.installId}`);
     for (const [t, o] of Object.entries(b.policy.tagOwners)) out.push(`  ${JSON.stringify(t)}: ${JSON.stringify(o).replace(/,/g, ", ")},`);
@@ -150,7 +151,7 @@ export function policyBlock(boxes: readonly BoxPolicy[]): { text: string } | { r
     const rules = (b: BoxPolicy) => b.policy[k].filter((r) => k !== "grants" || JSON.stringify(r) !== COMMON);
     const common = k === "grants" && sorted.some((b) => b.policy.grants.some((r) => JSON.stringify(r) === COMMON));
     if (!common && sorted.every((b) => rules(b).length === 0)) continue;
-    out.push("", `In "${k}":`);
+    out.push("", guard.policyInKey(k));
     if (common) out.push("  // taskbox", `  ${one(JSON.parse(COMMON))},`);
     for (const b of sorted) {
       if (!rules(b).length) continue;
@@ -165,7 +166,7 @@ export function policyBlock(boxes: readonly BoxPolicy[]): { text: string } | { r
 export function policyAnswer(p: Policy, installId: string | undefined): Record<string, unknown> {
   const [tag, owners] = Object.entries(p.tagOwners)[0] ?? [TAILNET_TAG, [OWNER]];
   const text = JSON.stringify(p);
-  if (text.includes(`"${OWNER}`) || text.includes(`"${ADMIN}"`)) throw new Error("the policy still names YOUR_LOGIN or ADMIN, so it can't be answered: give --owner, and read the admin group");
+  if (text.includes(`"${OWNER}`) || text.includes(`"${ADMIN}"`)) throw new Error(guard.policyStillNamesPlaceholders);
   return { ...(installId ? { installId } : {}), tag, owners, rules: { grants: p.grants, ssh: p.ssh, sshTests: p.sshTests, tests: p.tests } };
 }
 
@@ -174,15 +175,15 @@ export function policyAnswer(p: Policy, installId: string | undefined): Record<s
 // source a login, never a tag, group or autogroup. pairedId: the install ID the controller paired with, used over the box's own.
 export function policyOfAnswer(a: unknown, pairedId: string, owner: string): BoxPolicy | string {
   const r = a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : undefined;
-  if (!r) return "the answer isn't an object";
-  if (!INSTALL_ID.test(pairedId)) return "the paired install ID isn't one";
-  if (r.installId !== undefined && r.installId !== pairedId) return "the answer names another box's install ID";
-  if (!TAILNET_LOGIN.test(owner)) return "the controller's login isn't a Tailscale login";
+  if (!r) return guard.policyAnswerNotObject;
+  if (!INSTALL_ID.test(pairedId)) return guard.policyAnswerInstallId;
+  if (r.installId !== undefined && r.installId !== pairedId) return guard.policyAnswerOtherBox;
+  if (!TAILNET_LOGIN.test(owner)) return guard.policyAnswerLogin;
   const tag = r.tag;
-  if (typeof tag !== "string" || tag.length > 64 || !TAILNET_TAG_SHAPE.test(tag)) return "its tag isn't a taskbox tag";
+  if (typeof tag !== "string" || tag.length > 64 || !TAILNET_TAG_SHAPE.test(tag)) return guard.policyTagNotTaskbox;
   const words = (v: unknown, max = 32) => (Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string" && /^[A-Za-z0-9._%+@:*-]{1,300}$/.test(x)) ? (v as string[]) : undefined);
-  if (JSON.stringify(words(r.owners, 4)) !== JSON.stringify([owner])) return "its tag isn't owned by your login";
-  if (/"(YOUR_LOGIN|ADMIN)[":]/.test(JSON.stringify(r.rules ?? {}))) return "it still names YOUR_LOGIN or ADMIN";
+  if (JSON.stringify(words(r.owners, 4)) !== JSON.stringify([owner])) return guard.policyTagNotOwned;
+  if (/"(YOUR_LOGIN|ADMIN)[":]/.test(JSON.stringify(r.rules ?? {}))) return guard.policyNamesPlaceholders;
   const rules = r.rules && typeof r.rules === "object" ? (r.rules as Record<string, unknown>) : {};
   const list = (k: string) => (Array.isArray(rules[k]) && (rules[k] as unknown[]).length <= 64 ? (rules[k] as unknown[]) : undefined);
   const out: Policy = { tagOwners: { [tag]: [owner] }, grants: [], ssh: [], sshTests: [], tests: [] };
@@ -190,18 +191,18 @@ export function policyOfAnswer(a: unknown, pairedId: string, owner: string): Box
   const person = (x: string) => x === owner || TAILNET_LOGIN.test(x);
   for (const k of ["grants", "ssh", "sshTests", "tests"] as const) {
     const l = list(k);
-    if (!l) return `its ${k} aren't a list`;
+    if (!l) return guard.policyKeyNotList(k);
     for (const x of l) {
-      if (!x || typeof x !== "object" || Array.isArray(x)) return `a rule in ${k} isn't an object`;
+      if (!x || typeof x !== "object" || Array.isArray(x)) return guard.policyRuleNotObject(k);
       const rule = x as Record<string, unknown>;
-      if (Object.keys(rule).some((key) => !KEYS[k].includes(key))) return `a rule in ${k} has a key taskbox doesn't write`;
+      if (Object.keys(rule).some((key) => !KEYS[k].includes(key))) return guard.policyRuleKey(k);
       const val = (key: string) => (typeof rule[key] === "string" ? [rule[key] as string] : words(rule[key]));
-      for (const key of Object.keys(rule)) if (key !== "action" && !val(key)) return `a rule in ${k} has a value taskbox doesn't write`;
+      for (const key of Object.keys(rule)) if (key !== "action" && !val(key)) return guard.policyRuleValue(k);
       const common = k === "grants" && JSON.stringify(rule) === COMMON;
-      if (!common && (k === "grants" || k === "ssh" || k === "sshTests") && JSON.stringify(rule.dst) !== JSON.stringify([tag])) return `a rule in ${k} reaches more than ${tag}`;
-      if (k === "ssh" && (!["accept", "check"].includes(rule.action as string) || (val("users") ?? []).some((u) => u === "root" || u.includes("*") || u.startsWith("autogroup:")))) return "an SSH rule lets in root or any user";
-      if ((k === "ssh" || (k === "grants" && !common) || k === "sshTests") && !(val("src") ?? []).every(person)) return `a rule in ${k} comes from more than people`;
-      if (k === "tests" && (val("accept") ?? []).some((t) => !t.startsWith(`${tag}:`))) return `a test accepts more than ${tag}`;
+      if (!common && (k === "grants" || k === "ssh" || k === "sshTests") && JSON.stringify(rule.dst) !== JSON.stringify([tag])) return guard.policyRuleReaches(k, tag);
+      if (k === "ssh" && (!["accept", "check"].includes(rule.action as string) || (val("users") ?? []).some((u) => u === "root" || u.includes("*") || u.startsWith("autogroup:")))) return guard.policyRuleSshAny;
+      if ((k === "ssh" || (k === "grants" && !common) || k === "sshTests") && !(val("src") ?? []).every(person)) return guard.policyRuleFrom(k);
+      if (k === "tests" && (val("accept") ?? []).some((t) => !t.startsWith(`${tag}:`))) return guard.policyTestAccepts(tag);
       (out[k] as Rule[]).push(rule);
     }
   }

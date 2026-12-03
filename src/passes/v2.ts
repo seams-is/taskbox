@@ -3,6 +3,7 @@ import { everyPass, type GuardPass, type PlacedMaker } from "../core/passes.ts";
 import { GUARD_FULL_MS, settler, tailscaledWatch, workspaceRunner } from "../guard.ts";
 import { FAST_GROWTH, TailscaledLogKeeper } from "../tslog.ts";
 import { newLoopWatch, watchLoop } from "../loopwatch.ts";
+import { update } from "../copy/index.ts";
 
 export const workspacesPass: PlacedMaker = {
   name: "workspaces",
@@ -43,7 +44,7 @@ export const tailscaledLogPass: PlacedMaker = {
           err = undefined;
         },
         (e: unknown) => {
-          const why = `couldn't keep tailscaled's log: ${String((e as Error)?.message ?? e).slice(0, 120)}`;
+          const why = update.logTailscaledLogNotKept(String((e as Error)?.message ?? e).slice(0, 120));
           if (why !== err) c.log.write(why);
           err = why;
         },

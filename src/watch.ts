@@ -9,6 +9,7 @@ import { activePull, clean, type PullState, pullLine, readPull } from "./progres
 import { computeState } from "./state.ts";
 import { stoppedLine } from "./availability.ts";
 import { type Clock, realClock } from "./clock.ts";
+import { status } from "./copy/index.ts";
 
 export interface LoopView {
   drainingSince?: number;
@@ -118,31 +119,31 @@ export function loopFrom(v: unknown): LoopView & { failing?: string } {
 
 function ago(ms: number): string {
   const s = Math.round(ms / 1000);
-  if (s < 90) return `${s} s`;
+  if (s < 90) return status.agoSeconds(s);
   const m = Math.round(s / 60);
-  return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`;
+  return m < 90 ? status.agoMinutes(m) : status.agoHours(Math.round(m / 60));
 }
 
 const SLOT_WORDS: Record<string, string> = {
-  "starting a VM": "Starting a fresh VM.",
-  "waiting for a job": "Ready, waiting for a job from GitHub.",
-  "proving Linux": "Proving a Linux VM under Softnet reaches nothing on the box or the LAN. It runs no job.",
-  "baking tools": "Baking the pinned tools into a base VM for jobs to clone. It runs no job.",
-  "running a job": "Running a job",
-  "cleaning up": "Deleting the VM after its job.",
-  idle: "Between jobs.",
-  "checks failed": "Not starting VMs: a check failed.",
-  "no public address": "Not starting VMs: the box can't read its public address. It tries again in a minute.",
-  waiting: "Waiting: no new VM for now.",
+  "starting a VM": status.slotStarting,
+  "waiting for a job": status.slotReady,
+  "proving Linux": status.slotProvingLinux,
+  "baking tools": status.slotBakingTools,
+  "running a job": status.slotRunning,
+  "cleaning up": status.slotCleaningUp,
+  idle: status.slotIdle,
+  "checks failed": status.slotChecksFailed,
+  "no public address": status.slotNoPublicAddress,
+  waiting: status.slotWaiting,
 };
 
 export function vmWords(loop: SlotView, now: number): string {
-  const waiting = loop.slot === "waiting" && loop.waitingFor ? `No new VM: ${clean(loop.waitingFor)}.` : undefined;
-  const words = waiting ?? (loop.slot ? (SLOT_WORDS[loop.slot] ?? loop.slot) : "Not started yet.");
-  const size = loop.vmSize ? `, ${clean(loop.vmSize)}${loop.beside?.length ? `, beside ${loop.beside.join(" and ")}` : ""}` : "";
-  const job = loop.slot === "running a job" && loop.job ? `: ${clean(loop.job)}${size}` : "";
-  const since = loop.slotAt ? ` (for ${ago(now - loop.slotAt)})` : "";
-  const kind = loop.slot && loop.slot !== "idle" && !waiting ? kindPrefix(loop).replace(/: $/, loop.size && loop.size !== "default" ? ` ${clean(loop.size)}: ` : ": ") : "";
+  const waiting = loop.slot === "waiting" && loop.waitingFor ? status.noNewVm(clean(loop.waitingFor)) : undefined;
+  const words = waiting ?? (loop.slot ? (SLOT_WORDS[loop.slot] ?? loop.slot) : status.slotNotStarted);
+  const size = loop.vmSize ? status.vmSize(clean(loop.vmSize), loop.beside?.length ? status.vmBeside(loop.beside.join(" and ")) : "") : "";
+  const job = loop.slot === "running a job" && loop.job ? status.vmJob(clean(loop.job), size) : "";
+  const since = loop.slotAt ? status.vmFor(ago(now - loop.slotAt)) : "";
+  const kind = loop.slot && loop.slot !== "idle" && !waiting ? kindPrefix(loop).replace(/: $/, loop.size && loop.size !== "default" ? status.kindSize(clean(loop.size)) : ": ") : "";
   return `${kind}${words}${job}${since}`;
 }
 
@@ -162,24 +163,24 @@ export function screen(o: { pullFile: string; pullLinuxFile?: string; loopFile: 
   const linux = o.pullLinuxFile ? readPull(o.pullLinuxFile) : undefined;
   const loop = readLoop(o.loopFile);
   const st = computeState({ now: o.now, loopRunning: o.loopRunning, stoppedAt: o.stoppedAt, pull: activePull(pull, linux), loop, others: o.others, unfinished: o.unfinished });
-  const lines = [`Now: ${st.word}. Next: ${st.next}`, "", `taskbox status -w, redrawn every 2 s. Last drawn ${clock(o.now)}. Ctrl-C stops watching; the box carries on.`, ""];
-  if (o.unfinished) lines.push("Update:    the update isn't finished.");
-  lines.push(`Download:  ${downloadLine(pull, loop, o.now, o.loopRunning, o.stoppedAt)}`);
-  if (linux) lines.push(`Linux:     ${pullLine(linux, o.now, o.loopRunning, o.stoppedAt)}`);
-  if (o.others?.length) lines.push(`Others:    ${o.others.join(" and ")} logged in too, sharing the box's memory and disk with the VM.`);
+  const lines = [status.watchHead(st.word, st.next), "", status.watchNote(clock(o.now)), ""];
+  if (o.unfinished) lines.push(status.watchUpdate);
+  lines.push(status.watchDownload(downloadLine(pull, loop, o.now, o.loopRunning, o.stoppedAt)));
+  if (linux) lines.push(status.watchLinux(pullLine(linux, o.now, o.loopRunning, o.stoppedAt)));
+  if (o.others?.length) lines.push(status.watchOthers(o.others.join(" and ")));
   if (o.loopRunning !== undefined) {
     const stopped = o.loopRunning === false && o.stoppedAt !== undefined;
-    lines.push(`Loop:      ${o.loopRunning ? "running" : stopped ? stoppedLine(o.stoppedAt!) : `not running. Type taskbox start, or log out and log in as ${serviceName()}.`}`);
+    lines.push(status.watchLoop(o.loopRunning ? status.loopRunning : stopped ? stoppedLine(o.stoppedAt!) : status.loopNotRunningAt(serviceName())));
   }
   const shown = slotsShown(loop);
-  const why = (s: SlotView) => (s.why ? [`${" ".repeat(11)}Why: ${clean(s.why)}.`] : []);
-  if (shown.length) for (const [k, s] of shown) lines.push(`${`VM ${k}:`.padEnd(11)}${vmWords(s, o.now)}`, ...why(s));
-  else if (pull?.state === "ready" || loop.slot) lines.push(`VM:        ${vmWords(loop, o.now)}`, ...why(loop));
-  if (loop.budget) lines.push(`Budget:    ${clean(loop.budget)}`);
-  if (loop.lastCheck === "FAIL") lines.push(`Checks:    FAIL: ${clean((loop.failed ?? []).join(", "))}. Type taskbox check for the fix.`);
-  else if (loop.lastCheck === "OK") lines.push("Checks:    all OK");
-  if (loop.cleanup && loop.cleanupAt && o.now - loop.cleanupAt < 24 * 3600_000) lines.push(`Cleanup:   ${clean(loop.cleanup)}`);
-  lines.push(`Last job:  ${loop.lastJob ? `${clean(loop.lastJob)}${loop.lastJobResult ? `, ${clean(loop.lastJobResult)}` : ""}` : "none yet"}`);
+  const why = (s: SlotView) => (s.why ? [`${" ".repeat(11)}${status.watchWhy(clean(s.why))}`] : []);
+  if (shown.length) for (const [k, s] of shown) lines.push(`${status.watchVmLabel(k).padEnd(11)}${vmWords(s, o.now)}`, ...why(s));
+  else if (pull?.state === "ready" || loop.slot) lines.push(status.watchVm(vmWords(loop, o.now)), ...why(loop));
+  if (loop.budget) lines.push(status.watchBudget(clean(loop.budget)));
+  if (loop.lastCheck === "FAIL") lines.push(status.watchChecksFailed(clean((loop.failed ?? []).join(", "))));
+  else if (loop.lastCheck === "OK") lines.push(status.watchChecksOk);
+  if (loop.cleanup && loop.cleanupAt && o.now - loop.cleanupAt < 24 * 3600_000) lines.push(status.watchCleanup(clean(loop.cleanup)));
+  lines.push(status.watchLastJob(loop.lastJob ? `${clean(loop.lastJob)}${loop.lastJobResult ? `, ${clean(loop.lastJobResult)}` : ""}` : status.noJobYet));
   return lines;
 }
 

@@ -15,6 +15,7 @@ import { asideJournal, finished, type Journal, readJournal, writeHeld, writeJour
 import { keptIsV2 } from "../migrate/v2settings.ts";
 import { opType } from "../optypes/index.ts";
 import type { Paths } from "../config.ts";
+import { update } from "../copy/index.ts";
 
 export const RESTARTS_PER_HOUR = 6;
 
@@ -36,8 +37,8 @@ export function nextMove(o: { journal: Journal; here: string | undefined; ops: r
     const child = isObj(running.child) ? (running.child as { boot?: unknown }) : undefined;
     return child && child.boot !== o.boot ? { kind: "restart", op: running } : { kind: "runs", op: running };
   }
-  if (o.journal.failed) return { kind: "wait", why: `the upgrade gave up (${o.journal.failed}); v2.6.1's watcher takes the box back` };
-  if (ours.filter((x) => o.now - x.startedAt < 3_600_000).length >= RESTARTS_PER_HOUR) return { kind: "wait", why: `the upgrade was started ${RESTARTS_PER_HOUR} times in the last hour, so it waits; v2.6.1's watcher acts at its deadline` };
+  if (o.journal.failed) return { kind: "wait", why: update.holdGaveUp(o.journal.failed) };
+  if (ours.filter((x) => o.now - x.startedAt < 3_600_000).length >= RESTARTS_PER_HOUR) return { kind: "wait", why: update.holdStartedTimes(RESTARTS_PER_HOUR) };
   return { kind: "start" };
 }
 
@@ -49,7 +50,7 @@ export const migratePass: PlacedMaker = {
     const s = rootStateOf(c.p);
     const root = c.rootUid ?? 0;
     const events = eventLog("guard", { dir: s.events, owner: root }, c.sys);
-    const log = (l: string) => c.log.write(`migrate: ${l}`);
+    const log = (l: string) => c.log.write(update.logMigratePrefix(l));
     const ops = { dir: s.ops, owner: root };
     let said = "";
     let tag = "";
@@ -66,13 +67,13 @@ export const migratePass: PlacedMaker = {
     const supersede = (j: Journal) => {
       for (const op of listOps(ops).ops) {
         if (op.type !== "migrate-v3" || op.state !== "running" || op.params.tag === j.tag) continue;
-        applyReport({ sys: c.sys, ops, events, log }, op, { end: { state: "failed", why: `superseded by the upgrade to ${j.tag}` } });
-        log(`${op.id}: superseded by the upgrade to ${j.tag}; its files are kept`);
+        applyReport({ sys: c.sys, ops, events, log }, op, { end: { state: "failed", why: update.supersededWhy(j.tag) } });
+        log(update.logSuperseded(op.id, j.tag));
       }
     };
     const step = async () => {
       let j = readJournal(s.dir, root);
-      if (j.kind === "bad") return hold(`the upgrade's journal can't be read (${j.why}), so the upgrade waits; v2.6.1's watcher acts at its deadline`);
+      if (j.kind === "bad") return hold(update.holdJournalUnreadable(j.why));
       // A journal for another install is a rolled-back try's; v2.6.1's rollback leaves it in place.
       const stale = j.kind === "ok" && j.value.to !== linkTarget(c.p.opt) ? j.value : undefined;
       if (j.kind === "missing" || stale) {
@@ -83,20 +84,20 @@ export const migratePass: PlacedMaker = {
         j = readJournal(s.dir, root);
         if (j.kind !== "ok") return;
         if (stale) {
-          log(`the upgrade to ${stale.tag} was rolled back; its journal is kept at ${aside}`);
-          events.write({ type: "takeover.again", actor: "taskbox", subject: "box", text: `The upgrade to ${hop.tag} starts afresh. The rolled-back try at ${stale.tag} is kept beside it.`.slice(0, 240), data: { tag: hop.tag, was: stale.tag } });
+          log(update.logRolledBackKept(stale.tag, aside as string));
+          events.write({ type: "takeover.again", actor: "taskbox", subject: "box", text: update.againEvent(hop.tag, stale.tag).slice(0, 240), data: { tag: hop.tag, was: stale.tag } });
         }
-        log(`the box upgrades from v2.6.1 to ${hop.tag}`);
+        log(update.logUpgrades(hop.tag));
       }
       if (finished(j.value) || linkTarget(c.p.opt) !== j.value.to) return;
       tag = j.value.tag;
       supersede(j.value);
       const boot = await bootId(c.sys);
-      if (!boot) return hold("this boot's time can't be read, so the upgrade waits");
+      if (!boot) return hold(update.holdNoBootTime);
       const all = listOps(ops).ops.filter((o) => o.type === "migrate-v3");
       const next = nextMove({ journal: j.value, here: linkTarget(c.p.opt), ops: all, boot, now: c.sys.now() });
       if (next.kind === "none") return;
-      if (next.kind === "runs") return hold(`its child ${next.op.id} runs`, false);
+      if (next.kind === "runs") return hold(update.holdChildRuns(next.op.id), false);
       if (next.kind === "wait") return hold(next.why);
       if (next.kind === "restart") {
         const op = next.op;
@@ -104,21 +105,21 @@ export const migratePass: PlacedMaker = {
         rmSync(progressPath(ops, op.id), { force: true });
         const { child: _, ...bare } = op;
         go();
-        await runChild({ sys: c.sys, ops, events, log, boot }, bare as typeof op, CHILD_BUN, [MIGRATE_CHILD], { events: MIGRATE_EVENTS }).catch((e: Error) => hold(`${op.id} couldn't start again: ${e.message.slice(0, 120)}. It tries again each minute`));
-        return log(`${op.id}: the upgrade carries on after the restart`);
+        await runChild({ sys: c.sys, ops, events, log, boot }, bare as typeof op, CHILD_BUN, [MIGRATE_CHILD], { events: MIGRATE_EVENTS }).catch((e: Error) => hold(update.holdCouldntStartAgain(op.id, e.message.slice(0, 120))));
+        return log(update.logCarriesOn(op.id));
       }
       const b = begin(listOps(ops).ops, opType("migrate-v3"), { subject: "box", params: { tag: j.value.tag }, actor: "taskbox" }, c.sys.now());
-      if (b.kind === "busy") return hold(`another op runs first: ${b.why}`);
+      if (b.kind === "busy") return hold(update.holdAnotherOp(b.why));
       if (b.kind === "start") writeOp(ops, b.op);
       go();
-      await runChild({ sys: c.sys, ops, events, log, boot }, b.op, CHILD_BUN, [MIGRATE_CHILD], { events: MIGRATE_EVENTS }).catch((e: Error) => hold(`the upgrade couldn't start: ${e.message.slice(0, 120)}. It tries again each minute`));
+      await runChild({ sys: c.sys, ops, events, log, boot }, b.op, CHILD_BUN, [MIGRATE_CHILD], { events: MIGRATE_EVENTS }).catch((e: Error) => hold(update.holdCouldntStart(e.message.slice(0, 120))));
     };
     // A throw here would reach only the guard's log; status shows it too.
     const job = async () => {
       try {
         await step();
       } catch (e) {
-        hold(`the upgrade couldn't start: ${String((e as Error)?.message ?? e).slice(0, 120)}. It tries again each minute`);
+        hold(update.holdCouldntStart(String((e as Error)?.message ?? e).slice(0, 120)));
         throw e;
       }
     };

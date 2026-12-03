@@ -2,6 +2,7 @@
 // under a job's network rules: fetched from the public repo with no token and verified as an update verifies it, then the VM takes the release's files and this box's
 // settings (no secrets) and runs install.sh --guest-test. The VM is always deleted. No GitHub job runs it.
 import { bare, SIGNATURE, STATEMENT, type Verdict } from "./release.ts";
+import { status } from "./copy/index.ts";
 import type { NetPolicy, VmEngine } from "./vm.ts";
 
 export const TRIAL_FOLDER = "taskbox-install";
@@ -37,26 +38,26 @@ const lastLines = (out: string, n = 3) => clean(out.split("\n").filter((l) => l.
 export async function tryRelease(e: TrialEnv, version: string): Promise<TrialResult> {
   const v = bare(version);
   const tag = `v${v}`;
-  e.progress(`reading ${tag} from the public repo`);
+  e.progress(status.trialReading(tag));
   let rel: TrialRelease;
   try {
     rel = await e.fetch(v);
   } catch (x) {
-    return { ok: false, notRun: true, detail: `${tag} couldn't be read: ${clean(String((x as Error)?.message ?? x)).slice(0, 120)}` };
+    return { ok: false, notRun: true, detail: status.trialUnreadable(tag, clean(String((x as Error)?.message ?? x)).slice(0, 120)) };
   }
-  e.progress(`checking ${tag}'s signature, as an update checks it`);
+  e.progress(status.trialChecking(tag));
   const verdict = await e.verify(rel, v);
-  if (!verdict.ok) return { ok: false, detail: `${tag} isn't a release this box would take: ${verdict.why}` };
+  if (!verdict.ok) return { ok: false, detail: status.trialNotTaken(tag, verdict.why) };
   const s = verdict.statement;
-  if (e.cancelled()) return { ok: false, notRun: true, detail: "cancelled" };
-  e.progress(`starting a macOS VM for ${tag}`);
-  if ((await e.engine.clone(e.image, e.vm)).code !== 0) return { ok: false, notRun: true, detail: "the macOS image couldn't be cloned" };
+  if (e.cancelled()) return { ok: false, notRun: true, detail: status.trialCancelled };
+  e.progress(status.trialStarting(tag));
+  if ((await e.engine.clone(e.image, e.vm)).code !== 0) return { ok: false, notRun: true, detail: status.trialNoClone };
   let proc: { exited: Promise<number>; kill(): void } | undefined;
   try {
-    if ((await e.engine.size(e.vm, e.cpus, e.memoryMB)).code !== 0) return { ok: false, notRun: true, detail: "the VM couldn't be sized" };
+    if ((await e.engine.size(e.vm, e.cpus, e.memoryMB)).code !== 0) return { ok: false, notRun: true, detail: status.trialNoSize };
     proc = e.engine.start(e.vm, e.net);
-    if (!(await e.ready(e.vm, proc.exited))) return { ok: false, notRun: true, detail: "the macOS guest never answered" };
-    if (e.cancelled()) return { ok: false, notRun: true, detail: "cancelled" };
+    if (!(await e.ready(e.vm, proc.exited))) return { ok: false, notRun: true, detail: status.trialNoGuest };
+    if (e.cancelled()) return { ok: false, notRun: true, detail: status.trialCancelled };
     const files: [string, Uint8Array | string][] = [
       [STATEMENT, rel.statement],
       [SIGNATURE, rel.signature],
@@ -65,17 +66,17 @@ export async function tryRelease(e: TrialEnv, version: string): Promise<TrialRes
       ["taskbox.json.commit", `${e.settings.sha}\n`],
     ];
     const mk = await e.engine.exec(e.vm, ["/bin/sh", "-c", `/bin/rm -rf "$HOME/${TRIAL_FOLDER}" && /bin/mkdir -m 700 "$HOME/${TRIAL_FOLDER}"`], undefined, FILE_MS);
-    if (mk.code !== 0) return { ok: false, notRun: true, detail: "the guest's folder couldn't be made" };
+    if (mk.code !== 0) return { ok: false, notRun: true, detail: status.trialNoFolder };
     for (const [name, body] of files) {
       const w = await e.engine.exec(e.vm, ["/bin/sh", "-c", `/bin/cat > "$HOME/${TRIAL_FOLDER}/$1"`, "sh", name], body, FILE_MS);
-      if (w.code !== 0) return { ok: false, notRun: true, detail: `${name} couldn't be copied into the guest` };
+      if (w.code !== 0) return { ok: false, notRun: true, detail: status.trialNoCopy(name) };
     }
-    e.progress(`installing ${tag} in the guest: install.sh --guest-test`);
+    e.progress(status.trialInstalling(tag));
     const run = `cd "$HOME/${TRIAL_FOLDER}" && /usr/bin/tar -xzf "$1" && /bin/sh taskbox/install.sh --settings "$2" --guest-test`;
     const r = await e.engine.exec(e.vm, ["/bin/sh", "-c", run, "sh", s.tarball, e.settings.repo], undefined, TRIAL_INSTALL_MS);
     const out = `${r.stdout}\n${r.stderr}`;
-    if (r.code === 0 && out.includes(`Installed ${v} as a guest test.`)) return { ok: true, detail: `${tag} installed in taskbox's own VM, as a guest test` };
-    return { ok: false, detail: `${tag}'s install in taskbox's own VM ended with exit ${r.code}: ${lastLines(out) || "no output"}` };
+    if (r.code === 0 && out.includes(`Installed ${v} as a guest test.`)) return { ok: true, detail: status.trialPassed(tag) };
+    return { ok: false, detail: status.trialFailed(tag, r.code, lastLines(out) || status.noOutput) };
   } finally {
     await e.engine.stop(e.vm, 30).catch(() => undefined);
     proc?.kill();

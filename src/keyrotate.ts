@@ -10,6 +10,7 @@ import { listOps, type Op, type OpFolder } from "./core/ops.ts";
 import { isObj, readOwnedJson, writeOwnedText, type WriteRules } from "./core/rootfile.ts";
 import { dropKey, promoteKey } from "./keys.ts";
 import { ROTATE } from "./optypes/keys.ts";
+import { github } from "./copy/index.ts";
 
 export const ROTATE_APP_MS = 60 * 60_000; // the manifest code's life on GitHub
 export type AppPhase = "making" | "installing" | "proving" | "switching" | "retiring";
@@ -38,7 +39,7 @@ export async function rotateApp(d: RotateDeps, role: AppRole): Promise<number> {
     return await rotateOnce(d, role);
   } catch (e) {
     if (!(e instanceof Ended)) throw e;
-    d.say("The rotation ended before it switched (its deadline, or op cancel). The old App is still in use.");
+    d.say(github.rotateEndedBeforeSwitch);
     return 1;
   }
 }
@@ -48,18 +49,18 @@ async function rotateOnce(d: RotateDeps, role: AppRole): Promise<number> {
   if (left !== undefined) return left;
   const f = asFlow(d);
   const kept = keptApp(d.cfg, role);
-  if (!kept?.inBox) return (d.say(`This box keeps no ${ROLE_NAME[role]} of its own yet, so there is no key to rotate. Type taskbox connect github first.`), 1);
+  if (!kept?.inBox) return (d.say(github.rotateNoOwnApp(ROLE_NAME[role])), 1);
   const oldPem = heldKey(d, role, kept.appId);
-  if (!oldPem) return (d.say(`${cap(ROLE_NAME[role])} (App ${kept.appId}) has no key with the GitHub key keeper. taskbox connect github makes a new App in its place.`), 1);
+  if (!oldPem) return (d.say(github.rotateNoKeyWithKeeper(cap(ROLE_NAME[role]), kept.appId)), 1);
   const w = wantsOf(d.cfg);
   // A new App an earlier rotation made is finished, not made again. One connect left is connect's.
   const pend = readPendingFile(d).apps[role];
   let target: { id: number; slug: string; pem: string } | undefined;
   if (pend) {
-    if (pend.replacing !== kept.appId) return (d.say(`A connect left ${ROLE_NAME[role]} ${pend.slug} unfinished. Type taskbox connect github to finish it, or taskbox op cancel to drop it, then rotate.`), 1);
+    if (pend.replacing !== kept.appId) return (d.say(github.rotateConnectUnfinished(ROLE_NAME[role], pend.slug)), 1);
     const pem = heldKey(d, role, pend.appId, true);
     if (pem) {
-      d.say(`The new App ${pend.slug} was made by an earlier rotation and isn't in use yet: taskbox finishes it.`);
+      d.say(github.rotateFinishingEarlier(pend.slug));
       const file = readPendingFile(d);
       file.apps[role] = { ...pend, ...(d.op ? { op: d.op } : {}) };
       writePendingFile(d, file);
@@ -68,37 +69,37 @@ async function rotateOnce(d: RotateDeps, role: AppRole): Promise<number> {
   }
   const other = keptApp(d.cfg, role === "runner" ? "source" : "runner")?.appId;
   if (!target) {
-    d.say(`${cap(ROLE_NAME[role])} ${kept.slug ?? `App ${kept.appId}`} stays in use until the new App is proved.`);
+    d.say(github.rotateStaysInUse(cap(ROLE_NAME[role]), kept.slug ?? github.rotateAppFallback(kept.appId)));
     target = await makeApp(f, role, other, kept.appId);
     if (!target) return 1;
   }
   const app = clientFor(d, target.id, target.pem);
   const first = await proveApp(d, role, app, repoWants(d, role, w));
-  if (d.live && !d.live()) throw new Ended("the rotation ended");
+  if (d.live && !d.live()) throw new Ended(github.rotateEnded);
   if (fixable(first)) {
     const page = fixPage(f, target.slug, first);
-    d.phase("installing", `open ${page}`);
+    d.phase("installing", github.rotateChildOpenUrl(page));
     d.open(page);
-    d.say(`On the next page, choose Only select repositories, pick ${repoWants(d, role, w).want.join(" and ")}, and click Install. Waiting up to 10 minutes.`);
+    d.say(github.rotateChooseRepos(repoWants(d, role, w).want.join(" and ")));
   } else d.phase("installing");
   const done = await waitTrue(f, role, app, w, first);
-  if (!done.ok) return (d.say(`Not rotated: ${done.why}. The old App is still in use. The new App ${target.slug} is kept for the next try: taskbox key rotate ${role} finishes it, or taskbox op cancel drops it.`), 1);
+  if (!done.ok) return (d.say(github.rotateNotRotated(done.why, target.slug, role)), 1);
   d.phase("proving");
-  d.event("key.proved", `The new ${ROLE_NAME[role]} ${done.slug} is installed and proved.`, { role, app: target.id, slug: done.slug });
+  d.event("key.proved", github.rotateProvedEvent(ROLE_NAME[role], done.slug), { role, app: target.id, slug: done.slug });
   // From here the op can't be cancelled.
-  if (d.live && !d.live()) throw new Ended("the rotation ended");
+  if (d.live && !d.live()) throw new Ended(github.rotateEnded);
   d.phase("switching");
   await d.confirmSwitching?.();
   const why = promoteKey(d.keys.dir, role, target.id);
-  if (why) return (d.say(`Not switched: ${why}. The old App is still in use; type taskbox key rotate ${role} again.`), 1);
+  if (why) return (d.say(github.rotateNotSwitched(why, role)), 1);
   writeBoxKeys(d, role === "runner" ? { runnerApp: { appId: target.id, app: done.slug } } : { sources: [sourceSettings(target.id, done.slug, w)] });
   const file = readPendingFile(d);
   delete file.apps[role];
   writePendingFile(d, file);
-  d.event("key.switched", `${cap(ROLE_NAME[role])} is now ${done.slug}, in place of App ${kept.appId}.`, { role, app: target.id, slug: done.slug, from: kept.appId });
-  d.say(`Switched: ${ROLE_NAME[role]} is now ${done.slug}. The loop takes it once no job runs.`);
+  d.event("key.switched", github.rotateSwitchedEvent(cap(ROLE_NAME[role]), done.slug, kept.appId), { role, app: target.id, slug: done.slug, from: kept.appId });
+  d.say(github.rotateSwitched(ROLE_NAME[role], done.slug));
   d.phase("retiring");
-  return retire(d, role, { appId: kept.appId, slug: kept.slug ?? `app-${kept.appId}` }, oldPem);
+  return retire(d, role, { appId: kept.appId, slug: kept.slug ?? github.rotateOldSlugFallback(kept.appId) }, oldPem);
 }
 
 export const RETIRE_TRIES = 5;
@@ -115,13 +116,13 @@ async function retire(d: RotateDeps, role: AppRole, old: { appId: number; slug: 
   const own = { owner: d.rootUid ?? 0, ...(d.chown ? { chown: d.chown } : {}) };
   addRetired(d.retiredFile, { role, appId: old.appId, slug: old.slug, at: d.sys.now(), uninstalled: gone }, own);
   if (!gone) {
-    d.event("key.retired", `The old ${ROLE_NAME[role]} (App ${old.appId}) couldn't be proved uninstalled, so its key is kept to try again.`, { role, app: old.appId, uninstalled: false });
-    d.say(`Switched, not finished: the old App ${old.slug} is still installed, and a copy of its key still works. Uninstall it on GitHub (${appPage(d.cfg.org, old.slug)}/installations), or type taskbox key rotate ${role} again, which tries once more with its key. ${deleteLine(d.cfg.org, old.slug)}`);
+    d.event("key.retired", github.rotateRetiredNotProvedEvent(ROLE_NAME[role], old.appId), { role, app: old.appId, uninstalled: false });
+    d.say(github.rotateSwitchedNotFinished(old.slug, `${appPage(d.cfg.org, old.slug)}/installations`, role, deleteLine(d.cfg.org, old.slug)));
     return 1;
   }
   dropKey(d.keys.dir, role, old.appId);
-  d.event("key.retired", `The old ${ROLE_NAME[role]} (App ${old.appId}) is uninstalled, proved gone, and its key is deleted.`, { role, app: old.appId, uninstalled: true });
-  d.say(`The old App ${old.slug} is uninstalled, and its key is deleted from this box. ${deleteLine(d.cfg.org, old.slug)}`);
+  d.event("key.retired", github.rotateRetiredEvent(ROLE_NAME[role], old.appId), { role, app: old.appId, uninstalled: true });
+  d.say(github.rotateOldUninstalled(old.slug, deleteLine(d.cfg.org, old.slug)));
   return 0;
 }
 
@@ -139,7 +140,7 @@ async function finishRetired(d: RotateDeps, role: AppRole): Promise<number | und
   if (!left) return undefined;
   const pem = heldKey(d, role, left.appId);
   if (!pem) {
-    d.say(`The old App ${left.slug} a rotation left installed has no key on this box to uninstall it with. Uninstall it on GitHub: ${appPage(d.cfg.org, left.slug)}/installations. ${deleteLine(d.cfg.org, left.slug)}`);
+    d.say(github.rotateLeftNoKey(left.slug, `${appPage(d.cfg.org, left.slug)}/installations`, deleteLine(d.cfg.org, left.slug)));
     return 1;
   }
   d.phase("retiring");
@@ -175,10 +176,10 @@ export type KeyCodeInbox = { v: 1; op: string; code: string };
 export const keyCodePath = (stateDir: string) => join(stateDir, "key-code.json");
 
 export function keyCodeProblem(body: Record<string, unknown>): string | undefined {
-  if (Object.keys(body).sort().join(",") !== "code,op,state") return "a key code carries its op, its state and its code alone";
-  if (typeof body.op !== "string" || !OP_ID.test(body.op)) return "a key code names its op";
-  if (typeof body.state !== "string" || !HEX64.test(body.state)) return "a key code carries its op's state";
-  return typeof body.code === "string" && CODE_RE.test(body.code) ? undefined : "a key code is one code";
+  if (Object.keys(body).sort().join(",") !== "code,op,state") return github.keyCodeShape;
+  if (typeof body.op !== "string" || !OP_ID.test(body.op)) return github.keyCodeNamesOp;
+  if (typeof body.state !== "string" || !HEX64.test(body.state)) return github.keyCodeNeedsState;
+  return typeof body.code === "string" && CODE_RE.test(body.code) ? undefined : github.keyCodeOneCode;
 }
 
 const same = (a: string, b: string) => {
@@ -190,11 +191,11 @@ const appTypes: readonly string[] = [ROTATE.runner, ROTATE.source];
 
 export function takeKeyCode(running: readonly Pick<Op, "id" | "type" | "state" | "phase" | "params">[], inbox: KeyCodeInbox | undefined, req: { op: string; state: string; code: string }): { inbox: KeyCodeInbox } | { why: string } {
   const op = running.find((o) => appTypes.includes(o.type) && o.state === "running" && o.id === req.op);
-  if (!op) return { why: "no key rotation by that op is open on this box" };
-  if (op.params.from !== "controller" || typeof op.params.stateHash !== "string" || !HEX64.test(op.params.stateHash)) return { why: "that rotation takes its code at the box" };
-  if (op.phase !== "making") return { why: "the open rotation isn't making its App now" };
-  if (!same(stateHash(req.state), op.params.stateHash)) return { why: "that code doesn't carry this rotation's state" };
-  if (inbox && inbox.op === op.id) return { why: "this rotation took its code already" };
+  if (!op) return { why: github.keyCodeNoRotation };
+  if (op.params.from !== "controller" || typeof op.params.stateHash !== "string" || !HEX64.test(op.params.stateHash)) return { why: github.keyCodeAtBox };
+  if (op.phase !== "making") return { why: github.keyCodeNotMaking };
+  if (!same(stateHash(req.state), op.params.stateHash)) return { why: github.keyCodeWrongState };
+  if (inbox && inbox.op === op.id) return { why: github.keyCodeTookAlready };
   return { inbox: { v: 1, op: op.id, code: req.code } };
 }
 
@@ -211,7 +212,7 @@ export const KEY_CODE_HANDLER: UnsignedHandler = {
     const t = takeKeyCode(listOps({ dir: c.state.ops, owner: c.rootUid }).ops, readKeyCode(path, c.rootUid), r.body as { op: string; state: string; code: string });
     if ("why" in t) return { ok: false, said: t.why, code: "denied" };
     writeOwnedText(path, `${JSON.stringify(t.inbox)}\n`, { mode: 0o600, owner: c.rootUid, ...(c.chown ? { chown: c.chown } : {}) });
-    return { ok: true, said: "The box took the code." };
+    return { ok: true, said: github.keyCodeTaken };
   },
 };
 
@@ -220,7 +221,7 @@ export function keyCodeWaiter(d: { sys: Pick<FlowDeps["sys"], "now" | "sleep">; 
     for (;;) {
       const c = readKeyCode(path, d.rootUid ?? 0);
       if (c && c.op === op) return { code: c.code };
-      if (d.sys.now() >= untilMs || (d.live && !d.live())) return { stop: "No App was made in time. The old App is still in use. Type taskbox key rotate again to start over." };
+      if (d.sys.now() >= untilMs || (d.live && !d.live())) return { stop: github.keyCodeNoAppInTime };
       await d.sys.sleep(1000);
     }
   };

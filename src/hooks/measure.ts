@@ -3,6 +3,7 @@
 import type { HookDeps, JobEnd, JobRunning, PlacedHook } from "../core/hooks.ts";
 import { folderMB, type Footprint, footprintMB, gpuShare, readGpu, rusageFootprint, swapUsedMB, vmFolder, vmPids } from "../measure.ts";
 import { type BoxUsage, MAX_SAMPLES, p90, SAMPLE_EVERY_MS } from "../usage.ts";
+import { jobs } from "../copy/index.ts";
 
 interface Watch {
   at: number;
@@ -26,7 +27,7 @@ export function measureHook(read: Footprint = rusageFootprint): PlacedHook {
   }
 
   return {
-    name: "the box's measures",
+    name: jobs.measureHookName,
     order: 200,
 
     async jobStarted(d: HookDeps, j: JobRunning) {

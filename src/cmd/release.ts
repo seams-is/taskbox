@@ -1,10 +1,11 @@
 import type { CommandSpec } from "../command.ts";
 import { VERSION_WORD } from "./update.ts";
+import { cli } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["release", "list"],
-    summary: "Signed releases on the box's channel, marked installed, kept or bad. --all shows every channel.",
+    summary: cli.summaryReleaseList,
     who: ["anyone"],
     flags: ["json"],
     options: [{ name: "--all" }],
@@ -13,7 +14,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["release", "show"],
-    summary: "A release's signed statement: version, channel, tarball SHA-256, PR, merge date, commit and notes.",
+    summary: cli.summaryReleaseShow,
     who: ["anyone"],
     flags: ["json"],
     args: { name: "VERSION", min: 1, max: 1, check: VERSION_WORD },

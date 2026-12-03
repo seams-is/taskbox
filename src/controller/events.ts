@@ -1,4 +1,5 @@
 // The controller's own event log at 0600, with one writer, this user (core/events.ts is root's).
+import { controller } from "../copy/index.ts";
 import { closeSync, constants, mkdirSync, openSync, readdirSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "../core/ids.ts";
@@ -18,7 +19,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 export const DAY_MAX = 8_000_000;
 
 export function appendEvent(h: Home, now: number, type: string, text: string, data: ControllerEvent["data"] = {}): void {
-  if (!TYPE.test(type)) throw new Error("not an event type");
+  if (!TYPE.test(type)) throw new Error(controller.eventNotAType);
   const at = new Date(now).toISOString();
   const e: ControllerEvent = { id: `ev_${ulid(now)}`, at, type, text: cleanLine(text), data };
   mkdirSync(h.events, { recursive: true, mode: 0o700 });

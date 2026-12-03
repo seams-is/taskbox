@@ -3,13 +3,14 @@ import { BUG, UPDATE_OR_BUG } from "../bug.ts";
 import { overSsh } from "../cmdkit.ts";
 import { type BoxCtx, type CommandSpec, duration, type ErrorBody, type Outcome } from "../command.ts";
 import { JOB_REF, JOB_STATES, type JobFilter, type JobView, RESULT_WORDS } from "../jobs.ts";
+import { cli, jobs } from "../copy/index.ts";
 export const WATCH_MS = 2_000;
 export const CANCEL_WAIT_MS = 60_000;
 export const LOG_WAIT_MS = 160_000;
-export const CANCELLED_BY = "job cancel, at the box";
+export const CANCELLED_BY = jobs.cancelledBy;
 
 const err = (code: ErrorBody["code"], message: string, fix: string | null, who: ErrorBody["who"] = null): ErrorBody => ({ code, message, fix, who });
-const UNREADABLE = `jobs.jsonl isn't the service account's alone, so no job is shown. ${BUG}`;
+const UNREADABLE = jobs.jobsUnreadable(BUG);
 
 async function load(c: BoxCtx): Promise<{ all: JobView[]; repo: string } | undefined> {
   const { allJobs } = await import("../jobs.ts");
@@ -103,7 +104,7 @@ async function list(c: BoxCtx): Promise<Outcome> {
     return 0;
   }
   for (const l of first.lines) c.say(l);
-  for (const l of footer(await stateNow(c.ops), `Listed ${first.shown} jobs.`)) c.say(l);
+  for (const l of footer(await stateNow(c.ops), jobs.jobsListed(first.shown))) c.say(l);
   return 0;
 }
 
@@ -140,12 +141,12 @@ async function pick(c: BoxCtx): Promise<{ job: JobView; repo: string } | { out: 
   }
   const f = findJob(got.all, ref);
   if ("none" in f) {
-    const line = `No job ${ref} on this box. taskbox job list shows the box's jobs.`;
+    const line = jobs.jobNone(ref);
     c.say(line);
-    return { out: { exit: 1, error: err("not-found", line, "taskbox job list") } };
+    return { out: { exit: 1, error: err("not-found", line, jobs.jobListFix) } };
   }
   if ("several" in f) {
-    const line = `GitHub job ${ref} matches ${f.several.length} jobs on this box: ${f.several.map((j) => j.id ?? "one from before v3").join(", ")}. Name one by its box id.`;
+    const line = jobs.jobSeveral(ref, f.several.length, f.several.map((j) => j.id ?? jobs.jobBeforeV3).join(", "));
     c.say(line);
     return { out: { exit: 1, error: err("usage", line, null) } };
   }
@@ -179,7 +180,7 @@ async function show(c: BoxCtx): Promise<Outcome> {
       () => isLive(j) && misses < 3,
     );
   } else for (const l of lines(j)) c.say(l);
-  for (const l of footer(await stateNow(c.ops), `Showed job ${j.id ?? j.githubJob ?? ""}.`)) c.say(l);
+  for (const l of footer(await stateNow(c.ops), jobs.jobShowed(j.id ?? j.githubJob ?? ""))) c.say(l);
   return { exit: 0, result: { job: asJson(j) } };
 }
 
@@ -195,7 +196,7 @@ async function boxLines(c: BoxCtx, id: string | undefined): Promise<{ lines: { a
     ],
     { type: "job" },
   );
-  const unread = [...new Set(r.skipped.map((s) => (s.startsWith(loopDir) ? "the loop's events" : "root's events")))];
+  const unread = [...new Set(r.skipped.map((s) => (s.startsWith(loopDir) ? jobs.jobLoopEvents : jobs.jobRootEvents)))];
   return { lines: r.events.filter((e) => e.subject === id).map((e) => ({ at: e.at, text: e.text })), unread };
 }
 
@@ -207,7 +208,7 @@ async function logs(c: BoxCtx): Promise<Outcome> {
     const { elevation, isAdmin } = await import("../elevate.ts");
     if ((await isAdmin(c.ops.sys, c.deps.user())) && !(await overSsh(c))) {
       const e = elevation("job logs", c.argv.slice(c.argv.indexOf("logs") + 1), true);
-      c.say(`GitHub's log is root's and the service account's. ${e.say}`);
+      c.say(jobs.jobLogsRoots(e.say));
       return c.tty(e.argv!);
     }
   }
@@ -222,14 +223,14 @@ async function logs(c: BoxCtx): Promise<Outcome> {
       const key = `${l.at} ${l.text}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      c.say(`${l.at.slice(0, 19).replace("T", " ")}  ${l.text}`);
+      c.say(jobs.jobBoxLine(l.at.slice(0, 19).replace("T", " "), l.text));
     }
     return b;
   };
-  c.say(`Job ${j.id ?? j.githubJob}: the box's lines.`);
+  c.say(jobs.jobBoxLines(j.id ?? j.githubJob));
   const first = await printBox();
-  if (!first.lines.length) c.say("  None yet.");
-  for (const u of first.unread) c.say(`  This account can't read ${u}, so their lines aren't shown.`);
+  if (!first.lines.length) c.say(jobs.jobNoneYet);
+  for (const u of first.unread) c.say(jobs.jobCantRead(u));
   if (c.flags.follow && isLive(j)) {
     let misses = 0;
     while (isLive(j) && misses < 3) {
@@ -247,12 +248,12 @@ async function logs(c: BoxCtx): Promise<Outcome> {
   let why: string | null = null;
   if (gh) {
     const shown = tail !== undefined ? gh.slice(-tail) : gh;
-    c.say(`GitHub's log${shown.length < gh.length ? `, its last ${shown.length} lines` : ""}:`);
+    c.say(jobs.jobGithubLog(shown.length < gh.length ? jobs.jobLastLines(shown.length) : ""));
     for (const l of shown) c.say(l);
   } else {
-    why = !mayRead ? "GitHub's log is kept for the service account and root alone, which an admin reaches at the box, so it isn't shown here."
-      : isLive(j) ? "GitHub's log shows here once the job ends." : !j.githubJob ? "GitHub's job for it isn't known, so its log can't be read." : "GitHub's log isn't on the box.";
-    c.say(`${why}${link ? ` GitHub has it at ${link}` : ""}`);
+    why = !mayRead ? jobs.jobLogNotShown
+      : isLive(j) ? jobs.jobLogOnceEnds : !j.githubJob ? jobs.jobLogUnknown : jobs.jobLogNotOnBox;
+    c.say(jobs.jobLogWhy(why, link ? jobs.jobGithubHas(link) : ""));
   }
   return { exit: 0, result: { job: asJson(j), box: first.lines, github: gh ?? null, why, link: link ?? null } };
 }
@@ -264,31 +265,31 @@ async function cancel(c: BoxCtx): Promise<Outcome> {
   const j = p.job;
   const link = githubLink(j);
   if (c.cu === undefined || c.uid !== c.cu) {
-    const line = `taskbox job cancel works at the box, as the service account. An agent stops a job with GitHub's Cancel button${link ? `, at ${link}` : ", on the job's page"}.`;
+    const line = jobs.jobCancelAtBox(link ? jobs.jobCancelAt(link) : jobs.jobCancelOnPage);
     c.say(line);
     return { exit: 1, error: err("denied", line, null, "at-the-box") };
   }
   if (j.state === "queued") {
-    const line = `Job ${j.githubJob} is queued on GitHub and on no VM here, so it is GitHub's to cancel${link ? `: ${link}` : "."}`;
+    const line = jobs.jobQueued(j.githubJob, link ? jobs.jobQueuedLink(link) : ".");
     c.say(line);
     return { exit: 1, error: err("not-found", line, null) };
   }
   if (!isLive(j)) {
-    c.say(`Job ${j.id ?? j.githubJob} already ended: ${j.state}${j.stoppedBy ? `, stopped by ${j.stoppedBy}` : ""}. Nothing to stop.`);
+    c.say(jobs.jobEnded(j.id ?? j.githubJob, j.state, j.stoppedBy ? jobs.jobStoppedBy(j.stoppedBy) : ""));
     return { exit: 0, changed: false, result: { job: asJson(j) } };
   }
   const id = j.id!;
   // A typed yes, after the checks above, so an agent hears why it can't, not how to skip the question.
   if (!c.flags.yes && c.deps.terminal?.() === false) {
-    const line = "taskbox job cancel asks a typed yes, and there is no terminal to type it. Add -y to stop the job without asking.";
+    const line = jobs.jobCancelNoTerminal;
     c.say(line);
     return { exit: 2, error: err("usage", line, null) };
   }
   if (!c.flags.yes) {
-    const said = (await c.ask(`Stop job ${id}${j.job ? ` (${j.job.slice(0, 60)})` : ""} on this box? GitHub then ends it as lost. Type yes: `)).trim();
+    const said = (await c.ask(jobs.jobCancelAsk(id, j.job ? jobs.jobCancelAskName(j.job.slice(0, 60)) : ""))).trim();
     if (said !== "yes") {
-      c.say("Nothing stopped.");
-      return { exit: 4, error: err("denied", "Nothing stopped: the answer wasn't yes.", null) };
+      c.say(jobs.jobNothingStopped);
+      return { exit: 4, error: err("denied", jobs.jobNothingStoppedNotYes, null) };
     }
   }
   const { loadConfig } = await import("../config.ts");
@@ -302,33 +303,33 @@ async function cancel(c: BoxCtx): Promise<Outcome> {
     if (!e || e.stoppedBy === CANCELLED_BY) return undefined;
     removeStop(c.own, id);
     const s = stateOf(e);
-    c.say(s.stoppedBy ? `Job ${id} was already stopped, by ${s.stoppedBy}. Nothing was stopped here.` : `Job ${id} ended on its own first: ${s.state}. Nothing was stopped.`);
+    c.say(s.stoppedBy ? jobs.jobAlreadyStopped(id, s.stoppedBy) : jobs.jobEndedFirst(id, s.state));
     return { exit: 0, changed: false, result: { id, stoppedBy: s.stoppedBy ?? null } };
   };
   if (!r.stopped) {
     const first = before();
     if (first) return first;
-    const line = `The VM ${j.vm} couldn't be stopped: ${r.why}.`;
+    const line = jobs.jobVmNotStopped(j.vm, r.why);
     c.say(line);
-    return { exit: 1, error: err("failed", line, "taskbox logs", "waits") };
+    return { exit: 1, error: err("failed", line, jobs.jobLogsFix, "waits") };
   }
   for (let waited = 0; waited < CANCEL_WAIT_MS && !ended(); waited += 1_000) await c.ops.sys.sleep(1_000);
   if (!ended()) {
     if (readLiveOne(c.own, id, c.cu) && (await t.list()).some((v) => v.name === j.vm)) {
       const del = await t.delete(j.vm!);
       if (del.code !== 0) {
-        const line = `The VM ${j.vm} is stopped but couldn't be deleted. taskbox prune removes it once no job runs.`;
+        const line = jobs.jobVmNotDeleted(j.vm);
         c.say(line);
-        return { exit: 1, error: err("failed", line, "taskbox prune", "waits") };
+        return { exit: 1, error: err("failed", line, jobs.jobPruneFix, "waits") };
       }
     }
-    c.say(`Stopped job ${id}, and deleted its VM. The loop hasn't written its line yet.`);
+    c.say(jobs.jobStoppedDeleted(id));
   } else {
     const first = before();
     if (first) return first;
-    c.say(`Stopped job ${id}: its VM is stopped and deleted.`);
+    c.say(jobs.jobStopped(id));
   }
-  c.say(`GitHub ends the job as lost. The rest of its run carries on.${link ? ` ${link}` : ""}`);
+  c.say(jobs.jobGithubEnds(link ? jobs.jobLinkAfter(link) : ""));
   return { exit: 0, changed: true, result: { id, githubJob: j.githubJob ?? null, stoppedBy: CANCELLED_BY } };
 }
 
@@ -344,7 +345,7 @@ async function timings(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, 
   const all = readJobs(p, c.cu);
   if (all === undefined) {
     if (json) return { v3: { answers: 3, kind: "error", error: "jobs-unreadable" }, exit: 1 };
-    c.say(`${p.jobsFile} isn't taskbox's, so it isn't shown. ${BUG}`);
+    c.say(jobs.timingsFileNotOurs(p.jobsFile, BUG));
     return { exit: 1 };
   }
   let cfg: ReturnType<typeof loadConfig>;
@@ -352,32 +353,32 @@ async function timings(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, 
     cfg = loadConfig(p.app, p.boxSettings);
   } catch {
     if (json) return { v3: { answers: 3, kind: "error", error: "unreadable" }, exit: 1 };
-    c.say(`taskbox.json can't be read, so the timings can't be shown. ${UPDATE_OR_BUG}`);
+    c.say(jobs.timingsSettingsUnreadable(UPDATE_OR_BUG));
     return { exit: 1 };
   }
-  const jobs = all;
-  const kinds = kindsOf(cfg).map((k) => kindTimings(jobs, k));
+  const ran = all;
+  const kinds = kindsOf(cfg).map((k) => kindTimings(ran, k));
   const st = readStateJson<{ gaveWay?: Record<string, unknown>; gaveWayLog?: unknown; kindChoice?: unknown }>(p.loopState) ?? {};
   const log = (Array.isArray(st.gaveWayLog) ? st.gaveWayLog : []).filter((x): x is { at: number } => !!x && typeof x === "object" && Number.isFinite((x as { at?: unknown }).at));
-  const accept = acceptance(cfg, jobs, log, c.ops.sys.now(), st.kindChoice === "source");
+  const accept = acceptance(cfg, ran, log, c.ops.sys.now(), st.kindChoice === "source");
   const { readRate } = await import("../sourcerate.ts");
   const rate = c.cu === undefined ? [] : readRate(p, c.cu);
-  if (json) return { v3: timingsAnswer(kinds, suggestions(cfg, kinds, { jobs, rate }), accept, labelUsage(jobs, TIMINGS_JOBS)) as unknown as Record<string, unknown>, exit: 0 };
+  if (json) return { v3: timingsAnswer(kinds, suggestions(cfg, kinds, { jobs: ran, rate }), accept, labelUsage(ran, TIMINGS_JOBS)) as unknown as Record<string, unknown>, exit: 0 };
   const gave = (st.gaveWay ?? {}) as Record<string, unknown>;
   const gaveWay = Object.fromEntries(Object.entries(gave).filter(([k, v]) => (k === "macos" || k === "linux") && Number.isInteger(v)));
-  for (const l of timingsScreen(cfg, jobs, gaveWay, accept, rate)) c.say(l);
-  for (const l of footer(await stateNow(c.ops), "Read the timings.")) c.say(l);
+  for (const l of timingsScreen(cfg, ran, gaveWay, accept, rate)) c.say(l);
+  for (const l of footer(await stateNow(c.ops), jobs.timingsRead)) c.say(l);
   return { exit: 0 };
 }
 
 const v3 = (r: { v3?: Record<string, unknown>; exit: number }) => ({ v3: r.v3!, exit: r.exit });
 const ID_ARG = { name: "ID", min: 1, max: 1, check: (v: string) => JOB_REF.test(v) };
-const noStream = (p: { flags: Partial<Record<string, string | true>> }) => (p.flags.json && (p.flags.watch || p.flags.follow) ? "-w and -f are for the text form; --json gives one answer" : undefined);
+const noStream = (p: { flags: Partial<Record<string, string | true>> }) => (p.flags.json && (p.flags.watch || p.flags.follow) ? jobs.jobNoStream : undefined);
 
 export const commands: CommandSpec[] = [
   {
     path: ["job", "list"],
-    summary: "One line per job, newest first: 20, or -n N, or --all.",
+    summary: cli.summaryJobList,
     who: ["anyone"],
     flags: ["json", "tail", "since", "watch"],
     options: [
@@ -396,7 +397,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "show"],
-    summary: "Every field of one job, by the box's id or GitHub's.",
+    summary: cli.summaryJobShow,
     who: ["anyone"],
     flags: ["json", "watch"],
     args: ID_ARG,
@@ -407,7 +408,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "logs"],
-    summary: "The box's lines for one job, then its log from GitHub (service account and root). -f follows to the end.",
+    summary: cli.summaryJobLogs,
     who: ["anyone"],
     flags: ["json", "follow", "tail"],
     args: ID_ARG,
@@ -418,17 +419,17 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["job", "cancel"],
-    summary: "Stops a running job's VM on this box. GitHub then ends the job as lost.",
+    summary: cli.summaryJobCancel,
     who: ["service"],
     flags: ["json", "yes"],
     args: ID_ARG,
-    check: (p) => (p.flags.json && !p.flags.yes ? "--json needs -y, since it can't ask" : undefined),
+    check: (p) => (p.flags.json && !p.flags.yes ? jobs.jobCancelJsonNeedsYes : undefined),
     shell: true,
     run: cancel,
   },
   {
     path: ["job", "timings"],
-    summary: "How long each phase takes, per kind, beside the timing settings.",
+    summary: cli.summaryJobTimings,
     who: ["anyone"],
     flags: ["json"],
     shell: true,

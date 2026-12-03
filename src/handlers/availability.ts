@@ -2,11 +2,12 @@
 import { uidOf } from "../accounts.ts";
 import { ACTIONS, type Action, argsProblem, changeControl, launchLoop, requestOf } from "../availability.ts";
 import type { Answer, HandlerCtx, SignedHandler } from "../core/dispatch.ts";
+import { availability } from "../copy/index.ts";
 
 async function apply(c: HandlerCtx, action: Action, args: Record<string, unknown>, actor: string): Promise<Answer> {
   const kick = async () => {
     const uid = await uidOf(c.sys, c.p.service).catch(() => undefined);
-    return uid === undefined ? "the service account's uid can't be read" : launchLoop({ sys: c.sys, paths: c.p, uid });
+    return uid === undefined ? availability.serviceUidUnreadable : launchLoop({ sys: c.sys, paths: c.p, uid });
   };
   const r = await changeControl({ sys: c.sys, state: c.state, rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}), events: c.events, log: c.log, kick }, requestOf(action, args, actor));
   return r.ok ? { ok: true, said: r.said, ...(r.op ? { op: r.op } : {}) } : { ok: false, said: r.said, code: r.code ?? "failed", ...(r.op ? { op: r.op } : {}) };

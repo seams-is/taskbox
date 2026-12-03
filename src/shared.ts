@@ -5,6 +5,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readSy
 import { dirname } from "node:path";
 import { join } from "node:path";
 import type { Paths } from "./config.ts";
+import { common } from "./copy/index.ts";
 import { clean } from "./progress.ts";
 
 const FILES = { loopState: "loop-state.json", pull: "pull.json", pullLinux: "pull-linux.json", log: "loop.log" } as const;
@@ -15,10 +16,10 @@ export function sharedPaths(p: Paths): Paths {
 }
 
 export function scrubText(s: string, serviceHome: string): string {
-  return clean(s.split(serviceHome).join("the service account's folder"))
-    .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted]")
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted]")
-    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[redacted]");
+  return clean(s.split(serviceHome).join(common.serviceFolder))
+    .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, common.redacted)
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, common.redacted)
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, common.redacted);
 }
 
 const COPIED: Record<Exclude<SharedKey, "log">, string[] | undefined> = {
@@ -92,7 +93,7 @@ export function mirrorLogLine(p: Paths, line: string): void {
 
 // Each file there must be the service's, not links, writable by the service only, in a parent that is root's alone.
 export function sharedProblem(p: Paths, serviceUid: number | undefined, rootUid = 0): string | undefined {
-  if (serviceUid === undefined) return "there is no service account";
+  if (serviceUid === undefined) return common.sharedNoServiceAccount;
   const ok = (path: string, dir: boolean): boolean => {
     const st = lstatSync(path);
     // No nlink test: a hard link someone else made gives them nothing to read, and would only let
@@ -101,15 +102,15 @@ export function sharedProblem(p: Paths, serviceUid: number | undefined, rootUid 
   };
   try {
     const parent = lstatSync(dirname(p.shared));
-    if (parent.isSymbolicLink() || !parent.isDirectory() || parent.uid !== rootUid || (parent.mode & 0o022) !== 0) return `${dirname(p.shared)} isn't root's alone`;
-    if (!ok(p.shared, true)) return `${p.shared} isn't the service account's alone`;
+    if (parent.isSymbolicLink() || !parent.isDirectory() || parent.uid !== rootUid || (parent.mode & 0o022) !== 0) return common.sharedParentNotRoots(dirname(p.shared));
+    if (!ok(p.shared, true)) return common.sharedFolderNotServices(p.shared);
   } catch {
-    return `${p.shared} isn't there`;
+    return common.sharedFolderMissing(p.shared);
   }
   for (const name of [...Object.values(FILES), "jobs.jsonl"]) {
     const f = join(p.shared, name);
     try {
-      if (!ok(f, false)) return `${f} isn't the service account's alone`;
+      if (!ok(f, false)) return common.sharedFileNotServices(f);
     } catch {}
   }
   return undefined;

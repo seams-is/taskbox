@@ -10,6 +10,7 @@ import type { PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { isObj, readOwnedJson, writeOwnedText } from "../core/rootfile.ts";
 import { GUARD_FULL_MS, GUARD_TICK_MS } from "../guard.ts";
+import { jobs } from "../copy/index.ts";
 
 export const PROBE_FAILURES = 3;
 export const PROBE_GAP_MS = 15 * 60_000;
@@ -17,17 +18,17 @@ export const PROBE_TIMEOUT_MS = 5_000;
 
 export type Probe = { is: "fine" } | { is: "stuck" | "unwell"; why: string };
 export function probeOf(code: number, stdout: string): Probe {
-  if (code !== 0) return { is: "stuck", why: `tailscale status exited ${code}` };
+  if (code !== 0) return { is: "stuck", why: jobs.probeExited(code) };
   let st: { BackendState?: unknown; Self?: { Online?: unknown } };
   try {
     st = JSON.parse(stdout);
   } catch {
-    return { is: "stuck", why: "its status couldn't be read" };
+    return { is: "stuck", why: jobs.probeStatusUnreadable };
   }
-  const state = typeof st.BackendState === "string" && /^[A-Za-z]{1,20}$/.test(st.BackendState) ? st.BackendState : "not known";
-  if (state === "Starting" || state === "NoState") return { is: "stuck", why: `its state is ${state}` };
-  if (state !== "Running") return { is: "unwell", why: state === "NeedsLogin" || state === "NeedsMachineAuth" ? `it needs a login (${state}), so it can't be reached from away. An admin at the box: taskbox update there signs it in` : `its state is ${state}` };
-  if (st.Self?.Online !== true) return { is: "unwell", why: "Tailscale's control server doesn't see the box online, which a restart can't change" };
+  const state = typeof st.BackendState === "string" && /^[A-Za-z]{1,20}$/.test(st.BackendState) ? st.BackendState : jobs.probeStateUnknown;
+  if (state === "Starting" || state === "NoState") return { is: "stuck", why: jobs.probeState(state) };
+  if (state !== "Running") return { is: "unwell", why: state === "NeedsLogin" || state === "NeedsMachineAuth" ? jobs.probeNeedsLogin(state) : jobs.probeState(state) };
+  if (st.Self?.Online !== true) return { is: "unwell", why: jobs.probeNotOnline };
   return { is: "fine" };
 }
 
@@ -58,10 +59,10 @@ export const probePass: PlacedMaker = {
       const now = probe.is === "unwell" ? probe.why : "";
       if (now !== told) {
         told = now;
-        c.log.write(now ? `tailscaled is unwell, and a restart can't fix it: ${now}.` : "tailscaled answers as it should.");
+        c.log.write(now ? jobs.probeUnwellLog(now) : jobs.probeAnswers);
         if (now)
           try {
-            events.write({ type: "guard.tailscaled-unwell", actor: "taskbox", text: `tailscaled is unwell: ${now}.` });
+            events.write({ type: "guard.tailscaled-unwell", actor: "taskbox", text: jobs.probeUnwellEvent(now) });
           } catch {}
       }
       if (probe.is !== "stuck") return void (stuck = 0);
@@ -75,7 +76,7 @@ export const probePass: PlacedMaker = {
       if (reauthRunning(listOps({ dir: s.ops, owner: root }).ops)) return;
       writeOwnedText(record, JSON.stringify({ boot, mono }), { mode: 0o644, owner: root });
       const k = await c.sys.run("/bin/launchctl", ["kickstart", "-k", `system/${TAILSCALED_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1 }));
-      const text = `tailscaled failed ${stuck} probes in a row (${probe.why}), so the guard restarted it${k.code === 0 ? "" : `, but launchctl refused (exit ${k.code})`}.`;
+      const text = jobs.probeRestarted(stuck, probe.why, k.code === 0 ? "" : jobs.probeRefused(k.code));
       c.log.write(text);
       stuck = 0;
       try {

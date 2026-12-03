@@ -8,6 +8,7 @@ import { rootStateOf } from "../core/paths.ts";
 import { FIRST_HIDDEN_ID, LAST_HIDDEN_ID, readPoolRecord } from "../pin.ts";
 import type { Sys } from "../sys.ts";
 import { NO_KEY, POOL_USER } from "./model.ts";
+import { workspaces } from "../copy/index.ts";
 
 export { NO_KEY };
 
@@ -34,10 +35,10 @@ export function keyPinned(p: Pick<Paths, "installId">, rootUid = 0): boolean {
 export type On = { on: true; pool: string[] } | { on: false; why: string; pool: [] };
 
 export function workspacesOn(d: { cfg: Config; p: Paths; rootUid?: number }, recorded: readonly string[] | undefined): On {
-  if (!keyPinned(d.p, d.rootUid ?? 0)) return { on: false, why: `${NO_KEY[0]!.toUpperCase()}${NO_KEY.slice(1)}`, pool: [] };
-  if (d.cfg.accounts.agent === undefined) return { on: false, why: "This box names no agent account, so no agent can ask for a workspace.", pool: [] };
+  if (!keyPinned(d.p, d.rootUid ?? 0)) return { on: false, why: workspaces.noKeyCapital(NO_KEY[0]!.toUpperCase(), NO_KEY.slice(1)), pool: [] };
+  if (d.cfg.accounts.agent === undefined) return { on: false, why: workspaces.noAgentAccount, pool: [] };
   const pool = recorded === undefined ? [] : poolNames(d.cfg.accounts).filter((n) => recorded.includes(n));
-  if (!pool.length) return { on: false, why: "This box has none of its pool accounts yet. As your admin user, type taskbox update.", pool: [] };
+  if (!pool.length) return { on: false, why: workspaces.noPoolAccounts, pool: [] };
   return { on: true, pool };
 }
 

@@ -2,6 +2,7 @@
 import { type Budget, capOf, kindCapOf, type Config, DEFAULT_QUIET_TURN_MINUTES, DEFAULT_TURN_IDLE_MINUTES, type Kind, KIND_WORD, kindsOf, labelsFor, runnerDefaults, sizeOf, sizesOf, timingsOf, warmSizeOf } from "./config.ts";
 import { decide, type KindHistory, type KindView, type SchedulerInput, type SlotState } from "./scheduler.ts";
 import type { JobSource, Snapshot } from "./source.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface Turn {
   kind: Kind;
@@ -43,7 +44,7 @@ function pauses(ev: TurnEvents) {
         if (n >= FAILS_TO_PAUSE) {
           fails.set(last.kind, FAILS_TO_PAUSE - 1);
           pausedUntil.set(last.kind, now + PAUSE_MS);
-          ev.paused?.(last.kind, now + PAUSE_MS, `${KIND_WORD[last.kind]} VMs ended ${n} times in a row (${last.outcome})`);
+          ev.paused?.(last.kind, now + PAUSE_MS, jobs.kindsEnded(KIND_WORD[last.kind], n, last.outcome));
         }
       } else if (last.outcome === "done" || last.outcome === "ceiling") {
         fails.set(last.kind, 0);
@@ -160,7 +161,7 @@ export function schedule(d: ScheduleDeps): KindChooser {
     return { now: d.ev.now(), slots: usable(), kinds: view(budget ?? {}), slotStates: states(skip), free, snapshot, classes, timings, history: d.history(), ...(budget ? { budget } : {}) };
   };
   const turnIdleMs = (d.cfg.turnIdleMinutes ?? DEFAULT_TURN_IDLE_MINUTES) * 60_000;
-  const mode = (s: Snapshot) => d.ev.mode?.(s.known ? "source" : d.slots === 1 ? `turns: ${s.why}` : `follow: ${s.why}`);
+  const mode = (s: Snapshot) => d.ev.mode?.(s.known ? "source" : d.slots === 1 ? jobs.kindsTurns(s.why) : jobs.kindsFollow(s.why));
   const giveWayFor = (me: number) => async (): Promise<boolean> => {
     if (me > usable()) return false;
     const snap = await d.source.read(d.ev.now());
@@ -188,7 +189,7 @@ export function schedule(d: ScheduleDeps): KindChooser {
     if (!snap.known && d.slots === 1) return turns(last, kinds);
     const mine = decide(input(snap, me, [me])).find((x) => x.slot === me);
     if (!mine || mine.do !== "start") {
-      d.ev.why?.(me, mine?.why ?? "nothing to start");
+      d.ev.why?.(me, mine?.why ?? jobs.kindsNothingToStart);
       return undefined;
     }
     const z = sizeOf(d.cfg, mine.kind, mine.size);

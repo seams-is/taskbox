@@ -10,6 +10,7 @@ import type { UsageSample } from "./usage.ts";
 import { IMAGE_GONE } from "./imagegone.ts";
 import { Evaluator, gatewayOf } from "./net/rules.ts";
 import type { EngineKit, NetPolicy, VmEngine, VmInfo } from "./vm.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface TartVM {
   Name: string;
@@ -32,7 +33,7 @@ export class Tart {
 
   async list(): Promise<TartVM[]> {
     const r = await this.run(["list", "--format", "json"]);
-    if (r.code !== 0) throw new Error("tart list failed");
+    if (r.code !== 0) throw new Error(jobs.tartListFailed);
     return JSON.parse(r.stdout || "[]") as TartVM[];
   }
 
@@ -96,23 +97,23 @@ export function cachedImageDir(tartHome: string, image: string): string | undefi
 // The manifest names every layer by its own digest, which Tart checks as it pulls, so a manifest matching the pin is the pinned image. Read without following a link.
 export function imageDigestProblem(tartHome: string, image: string): string | undefined {
   const dir = cachedImageDir(tartHome, image);
-  if (!dir) return "the image in taskbox.json has no digest";
+  if (!dir) return jobs.imageNoDigest;
   const want = image.split("@")[1]!;
   const file = join(dir, "manifest.json");
   let fd: number;
   try {
-    if (lstatSync(dir).isSymbolicLink()) return "the cached image is a link";
+    if (lstatSync(dir).isSymbolicLink()) return jobs.imageIsLink;
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? IMAGE_GONE : "the cached image's manifest can't be read";
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? IMAGE_GONE : jobs.imageManifestUnreadable;
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > 1_000_000) return "the cached image's manifest isn't a plain file";
+    if (!st.isFile() || st.size > 1_000_000) return jobs.imageManifestNotPlain;
     const buf = Buffer.alloc(st.size);
     readSync(fd, buf, 0, st.size, 0);
     const got = `sha256:${createHash("sha256").update(buf).digest("hex")}`;
-    return got === want ? undefined : "the cached image's manifest doesn't match the pinned digest";
+    return got === want ? undefined : jobs.imageManifestMismatch;
   } finally {
     closeSync(fd);
   }
@@ -162,7 +163,7 @@ export async function rootSoftnets(sys: Sys, service: string): Promise<RootSoftn
     if (!m) continue;
     parsed++;
     if (!TASKBOX_SOFTNET.test(m[6]!)) continue;
-    if ((m[4] === service || m[4] === "root") && (m[3] === "root" || m[5] === "0")) out.push({ pid: Number(m[1]), ageS: etimeSeconds(m[2]!), line: `pid ${m[1]}, running ${m[2]}, user ${m[3]}, real user ${m[4]}, saved ID ${m[5]}` });
+    if ((m[4] === service || m[4] === "root") && (m[3] === "root" || m[5] === "0")) out.push({ pid: Number(m[1]), ageS: etimeSeconds(m[2]!), line: jobs.softnetPsLine(m[1]!, m[2]!, m[3]!, m[4]!, m[5]!) });
   }
   return parsed ? out : undefined;
 }
@@ -172,11 +173,11 @@ export async function rootSoftnets(sys: Sys, service: string): Promise<RootSoftn
 export async function softnetRootProblem(sys: Sys, service: string): Promise<{ why: string; halt: boolean } | undefined> {
   for (let i = 0; i < SOFTNET_CHECK_TRIES; i++) {
     const root = await rootSoftnets(sys, service);
-    if (root === undefined) return { why: "taskbox couldn't tell whether Softnet dropped root: ps couldn't be read", halt: false };
+    if (root === undefined) return { why: jobs.softnetPsUnreadable, halt: false };
     const stuck = root.filter((p) => p.ageS !== undefined && p.ageS >= SOFTNET_DROP_GRACE_S);
-    if (stuck.length) return { why: `Softnet runs as root (${stuck.map((p) => p.line).join("; ")})`, halt: true };
+    if (stuck.length) return { why: jobs.softnetRunsAsRoot(stuck.map((p) => p.line).join("; ")), halt: true };
     const unread = root.filter((p) => p.ageS === undefined);
-    if (unread.length) return { why: `taskbox couldn't tell how long Softnet has run as root (${unread.map((p) => p.line).join("; ")})`, halt: false };
+    if (unread.length) return { why: jobs.softnetAgeUnknown(unread.map((p) => p.line).join("; ")), halt: false };
     if (!root.length) return undefined;
     const youngest = Math.min(...root.map((p) => p.ageS!));
     if (i < SOFTNET_CHECK_TRIES - 1) await sys.sleep((SOFTNET_DROP_GRACE_S - youngest + 1) * 1000);
@@ -242,9 +243,9 @@ async function softnetRow(c: { paths: Paths; uid?: number; serviceUid?: number }
     dir = lstatSync(dirname(c.paths.softnet));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    return { status: "FAIL", detail: "softnet has no folder of its own yet. Nothing to do: the guard moves it there within a minute" };
+    return { status: "FAIL", detail: jobs.softnetNoFolder };
   }
-  if (dir.isSymbolicLink() || !dir.isDirectory()) return { status: "FAIL", detail: "softnet's folder isn't a folder" };
+  if (dir.isSymbolicLink() || !dir.isDirectory()) return { status: "FAIL", detail: jobs.softnetFolderNotFolder };
   let st;
   try {
     st = statSync(c.paths.softnet);
@@ -253,14 +254,14 @@ async function softnetRow(c: { paths: Paths; uid?: number; serviceUid?: number }
     if ((e as NodeJS.ErrnoException).code !== "EACCES") throw e;
   }
   // A hard link keeps the file, so one made while Softnet was reachable would be a setuid Softnet outside its folder.
-  if (st && st.nlink !== 1) return { status: "FAIL", detail: "softnet has another hard link, which may be outside its folder" };
-  if ((dir.mode & 0o077) !== 0) return { status: "FAIL", detail: "softnet's folder is open to other users" };
-  if (dir.uid !== 0) return { status: "FAIL", detail: "softnet's folder is not root's" };
-  if (!st) return c.uid !== undefined && c.uid === c.serviceUid ? { status: "FAIL", detail: `${c.paths.service} can't reach softnet in its folder` } : { status: "OK", detail: `in root's folder, ${c.paths.service} only` };
-  if (st.uid !== 0) return { status: "FAIL", detail: "softnet is not owned by root" };
-  if ((st.mode & 0o022) !== 0) return { status: "FAIL", detail: "softnet is writable by others" };
-  if ((st.mode & 0o4000) === 0) return { status: "FAIL", detail: "softnet has no setuid bit" };
-  return { status: "OK", detail: `root-owned, in root's folder, ${c.paths.service} only` };
+  if (st && st.nlink !== 1) return { status: "FAIL", detail: jobs.softnetHardLink };
+  if ((dir.mode & 0o077) !== 0) return { status: "FAIL", detail: jobs.softnetFolderOpen };
+  if (dir.uid !== 0) return { status: "FAIL", detail: jobs.softnetFolderNotRoots };
+  if (!st) return c.uid !== undefined && c.uid === c.serviceUid ? { status: "FAIL", detail: jobs.softnetServiceCantReach(c.paths.service) } : { status: "OK", detail: jobs.softnetInRootsFolder(c.paths.service) };
+  if (st.uid !== 0) return { status: "FAIL", detail: jobs.softnetNotRoots };
+  if ((st.mode & 0o022) !== 0) return { status: "FAIL", detail: jobs.softnetWritable };
+  if ((st.mode & 0o4000) === 0) return { status: "FAIL", detail: jobs.softnetNoSetuid };
+  return { status: "OK", detail: jobs.softnetRootOwned(c.paths.service) };
 }
 
 async function closeFolder(folder: string, service: string, run: (cmd: string, args: string[]) => Promise<void>): Promise<void> {
@@ -285,13 +286,13 @@ export const TART_KIT: EngineKit = {
     const softnet = softnetIn(prev);
     if (existsSync(softnet) && !lstatSync(softnet).isSymbolicLink()) {
       const r = await sys.run("/bin/chmod", ["u-s", softnet]);
-      if (r.code !== 0) throw new Error(`chmod failed on ${softnet}: ${r.stderr.trim().slice(0, 200)}`);
+      if (r.code !== 0) throw new Error(jobs.softnetChmodFailed(softnet, r.stderr.trim().slice(0, 200)));
     }
   },
   async finish(dir, service, setuid, run) {
     const softnet = softnetIn(dir);
     if (softnet.endsWith("bin/softnet")) return setuid(softnet);
-    if (!lstatSync(dirname(softnet)).isDirectory()) throw new Error(`${dirname(softnet)} isn't a folder`);
+    if (!lstatSync(dirname(softnet)).isDirectory()) throw new Error(jobs.storeNotFolder(dirname(softnet)));
     await closeFolder(dirname(softnet), service, run);
     await setuid(softnet);
   },
@@ -319,6 +320,6 @@ export const TART_KIT: EngineKit = {
     rmSync(from);
     return true;
   },
-  checks: [["Softnet", softnetRow]],
+  checks: [[jobs.rowSoftnet, softnetRow]],
   open: (sys, paths) => new TartEngine(sys, paths),
 };

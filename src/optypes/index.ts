@@ -11,6 +11,7 @@ import * as settings from "./settings.ts";
 import * as tools from "./tools.ts";
 import * as update from "./update.ts";
 import * as workspace from "./workspace.ts";
+import { guard } from "../copy/index.ts";
 
 export const opTypeFiles: readonly { file: string; optypes: readonly OpDecl[] }[] = [
   { file: "availability.ts", optypes: availability.optypes },
@@ -29,12 +30,12 @@ export const opTypeFiles: readonly { file: string; optypes: readonly OpDecl[] }[
 export const opDecls = (): OpDecl[] => {
   const all = opTypeFiles.flatMap((f) => f.optypes);
   const names = all.map((d) => d.type);
-  if (new Set(names).size !== names.length) throw new Error("two files declare one op type");
+  if (new Set(names).size !== names.length) throw new Error(guard.opTypesShareFile);
   return all;
 };
 export const declOf = (type: string): OpDecl | undefined => opDecls().find((d) => d.type === type);
 export function opType(type: string): OpDecl {
   const d = declOf(type);
-  if (!d) throw new Error(`the ${type} op type isn't declared in src/optypes`);
+  if (!d) throw new Error(guard.opTypeNotDeclared(type));
   return d;
 }

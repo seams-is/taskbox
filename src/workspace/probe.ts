@@ -4,6 +4,7 @@
 import { createSocket } from "node:dgram";
 import { connect, createServer } from "node:net";
 import { type Clock, realClock } from "../clock.ts";
+import { workspaces, workspaces as workspacesText } from "../copy/index.ts";
 
 export const PROBE_TIMEOUT_MS = 3_000;
 // A UDP refusal is the ICMP unreachable the runtime reports on a connected socket as ECONNREFUSED.
@@ -35,58 +36,58 @@ export interface ProbeDeps {
 export type Proof = { ok: true } | { ok: false; why: string };
 
 export async function proveFence(d: ProbeDeps, o: { user: string; lan: { v4?: string; v6?: string; ts?: string; v6global?: boolean } }): Promise<Proof> {
-  if (!o.lan.v4) return { ok: false, why: "the box has no LAN address to prove the fence on" };
-  const noIcmp = { ok: false as const, why: "taskbox's bun doesn't report a refused UDP try, so the fence can't be proved over UDP" };
+  if (!o.lan.v4) return { ok: false, why: workspaces.proofNoLan };
+  const noIcmp = { ok: false as const, why: workspaces.proofNoUdpRefusal };
   let check: Listener;
   try {
     check = await d.listen("127.0.0.1", "udp");
   } catch (e) {
-    return { ok: false, why: `the guard couldn't listen on 127.0.0.1 for UDP: ${String((e as Error).message ?? e).slice(0, 80)}` };
+    return { ok: false, why: workspaces.proofUdpListen(String((e as Error).message ?? e).slice(0, 80)) };
   }
   const port = check.port;
   check.close();
   if ((await d.runAs("nobody", ["udp", "127.0.0.1", String(port), d.token()])) !== BLOCKED) return noIcmp;
-  const hosts: [string, string][] = [["IPv4", o.lan.v4]];
-  if (o.lan.v6) hosts.push(["IPv6", o.lan.v6]);
-  if (o.lan.ts) hosts.push(["Tailscale", o.lan.ts]);
+  const hosts: [string, string][] = [[workspacesText.familyIPv4, o.lan.v4]];
+  if (o.lan.v6) hosts.push([workspacesText.familyIPv6, o.lan.v6]);
+  if (o.lan.ts) hosts.push([workspacesText.familyTailscale, o.lan.ts]);
   for (const [fam, host] of hosts) {
     for (const proto of ["tcp", "udp"] as const) {
       let l: Listener;
       try {
         l = await d.listen(host, proto);
       } catch (e) {
-        return { ok: false, why: `the guard couldn't listen on ${host} for ${proto.toUpperCase()}: ${String((e as Error).message ?? e).slice(0, 80)}` };
+        return { ok: false, why: workspaces.proofListen(host, proto.toUpperCase(), String((e as Error).message ?? e).slice(0, 80)) };
       }
       try {
         const control = d.token();
         const pool = d.token();
         const c = await d.runAs("nobody", [proto, host, String(l.port), control]);
-        if (c !== 0 || !l.got(control)) return { ok: false, why: `the control didn't reach the box's own ${fam} address over ${proto.toUpperCase()} as nobody, so the fence can't be proved` };
+        if (c !== 0 || !l.got(control)) return { ok: false, why: workspaces.proofControlNoReach(fam, proto.toUpperCase()) };
         const p = await d.runAs(o.user, [proto, host, String(l.port), pool]);
-        if (p === 0 || l.got(pool)) return { ok: false, why: `${o.user} reached the box's own ${fam} address over ${proto.toUpperCase()}, so the fence isn't holding` };
-        if (p !== BLOCKED) return { ok: false, why: `${o.user}'s try at the box's own ${fam} address over ${proto.toUpperCase()} wasn't refused (exit ${p}), so the fence isn't proved` };
+        if (p === 0 || l.got(pool)) return { ok: false, why: workspaces.proofReached(o.user, fam, proto.toUpperCase()) };
+        if (p !== BLOCKED) return { ok: false, why: workspaces.proofNotRefused(o.user, fam, proto.toUpperCase(), p) };
         const again = d.token();
         const c2 = await d.runAs("nobody", [proto, host, String(l.port), again]);
-        if (c2 !== 0 || !l.got(again)) return { ok: false, why: `the control didn't reach the box's own ${fam} address over ${proto.toUpperCase()} again after ${o.user}'s try, so its refusal can't be told from a closed port` };
+        if (c2 !== 0 || !l.got(again)) return { ok: false, why: workspaces.proofControlGone(fam, proto.toUpperCase(), o.user) };
       } finally {
         l.close();
       }
     }
   }
-  const out: [string, string][] = [["IPv4", INTERNET_V4]];
+  const out: [string, string][] = [[workspacesText.familyIPv4, INTERNET_V4]];
   // A ULA alone has no route out.
-  if (o.lan.v6global) out.push(["IPv6", INTERNET_V6]);
+  if (o.lan.v6global) out.push([workspacesText.familyIPv6, INTERNET_V6]);
   for (const [fam, host] of out) {
     for (const proto of ["tcp", "udp"] as const) {
       const r = await d.runAs(o.user, [proto === "tcp" ? "tcp-open" : "dns", host, proto === "tcp" ? "443" : "53", d.token()]);
-      if (r !== 0) return { ok: false, why: `${o.user} couldn't reach the internet over ${fam} ${proto.toUpperCase()}, so its workspace wouldn't work` };
+      if (r !== 0) return { ok: false, why: workspaces.proofNoInternet(o.user, fam, proto.toUpperCase()) };
     }
   }
   return { ok: true };
 }
 
 export function realListen(host: string, proto: Proto, clock: Clock = realClock): Promise<Listener> {
-  if (process.env.TASKBOX_TEST === "1" && !host.startsWith("127.")) throw new Error("a real listener off loopback inside a test");
+  if (process.env.TASKBOX_TEST === "1" && !host.startsWith("127.")) throw new Error(workspaces.proofListenerInTest);
   const seen = new Set<string>();
   const got = (t: string) => seen.has(t);
   if (proto === "tcp") {

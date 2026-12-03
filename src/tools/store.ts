@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, createReadStream, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NAME, type ToolCacheSpec, type ToolEntry, type ToolOs } from "./settings.ts";
+import { jobs } from "../copy/index.ts";
 
 export interface Store {
   root: string;
@@ -23,7 +24,7 @@ export const MANIFEST_MAX = 256 * 1024;
 function folder(path: string): void {
   try {
     const st = lstatSync(path);
-    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${path} isn't a folder`);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(jobs.storeNotFolder(path));
     return;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -67,12 +68,12 @@ export async function blobProblem(s: Store, hex: string): Promise<string | undef
   try {
     st = lstatSync(p);
   } catch {
-    return "missing";
+    return jobs.blobMissing;
   }
-  if (st.isSymbolicLink() || !st.isFile()) return "isn't a plain file";
+  if (st.isSymbolicLink() || !st.isFile()) return jobs.blobNotPlain;
   const got = await hashFile(p);
-  if (!got) return "can't be read";
-  return got.hex === hex ? undefined : "its hash doesn't match";
+  if (!got) return jobs.blobUnreadable;
+  return got.hex === hex ? undefined : jobs.blobHashMismatch;
 }
 
 export async function dropBadBlobs(s: Store): Promise<string[]> {
@@ -159,7 +160,7 @@ function readSmall(path: string, max: number): string | undefined {
 }
 
 export async function generationProblem(s: Store, id: string, os: ToolOs): Promise<string | undefined> {
-  if (!HEX.test(id)) return "its id isn't a SHA-256";
+  if (!HEX.test(id)) return jobs.genId;
   const top = join(s.gen, id);
   const dir = join(top, os);
   for (const p of [top, dir, join(dir, "sha256"), join(dir, "by-name")]) {
@@ -167,38 +168,38 @@ export async function generationProblem(s: Store, id: string, os: ToolOs): Promi
     try {
       st = lstatSync(p);
     } catch {
-      return "it is missing a folder";
+      return jobs.genMissingFolder;
     }
-    if (st.isSymbolicLink() || !st.isDirectory()) return "a folder in it isn't a folder";
-    if ((st.mode & 0o777) !== 0o555) return "a folder in it can be written";
+    if (st.isSymbolicLink() || !st.isDirectory()) return jobs.genFolderNotFolder;
+    if ((st.mode & 0o777) !== 0o555) return jobs.genFolderWritable;
   }
-  if (readdirSync(top).join(",") !== os) return "it holds more than its own os";
-  if (readdirSync(dir).sort().join(",") !== "by-name,manifest.json,sha256") return "it holds files it shouldn't";
+  if (readdirSync(top).join(",") !== os) return jobs.genMoreThanOs;
+  if (readdirSync(dir).sort().join(",") !== "by-name,manifest.json,sha256") return jobs.genExtraFiles;
   const text = readSmall(join(dir, "manifest.json"), MANIFEST_MAX);
-  if (text === undefined) return "its manifest can't be read";
-  if (genIdOf(text) !== id) return "its manifest isn't the one its id names";
+  if (text === undefined) return jobs.genManifestUnreadable;
+  if (genIdOf(text) !== id) return jobs.genManifestWrongId;
   let m: Manifest;
   try {
     m = JSON.parse(text) as Manifest;
   } catch {
-    return "its manifest isn't JSON";
+    return jobs.genManifestNotJson;
   }
-  if (m.os !== os || !Array.isArray(m.entries)) return "its manifest is for another os";
+  if (m.os !== os || !Array.isArray(m.entries)) return jobs.genManifestOtherOs;
   const hexes = [...new Set(m.entries.map((e) => e.sha256))].sort();
-  if (readdirSync(join(dir, "sha256")).sort().join(",") !== hexes.join(",")) return "its files aren't the manifest's";
-  if (readdirSync(join(dir, "by-name")).sort().join(",") !== m.entries.map((e) => e.name).sort().join(",")) return "its names aren't the manifest's";
+  if (readdirSync(join(dir, "sha256")).sort().join(",") !== hexes.join(",")) return jobs.genFilesNotManifest;
+  if (readdirSync(join(dir, "by-name")).sort().join(",") !== m.entries.map((e) => e.name).sort().join(",")) return jobs.genNamesNotManifest;
   const ino = new Map<string, number>();
   for (const hex of hexes) {
     const p = join(dir, "sha256", hex);
-    if ((lstatSync(p).mode & 0o222) !== 0) return "a file in it can be written";
+    if ((lstatSync(p).mode & 0o222) !== 0) return jobs.genFileWritable;
     const got = await hashFile(p);
-    if (!got || got.hex !== hex) return `${hex.slice(0, 12)} doesn't match its hash`;
+    if (!got || got.hex !== hex) return jobs.genFileHash(hex.slice(0, 12));
     ino.set(hex, got.ino);
   }
   for (const e of m.entries) {
     const st = lstatSync(join(dir, "by-name", e.name));
-    if (st.isSymbolicLink() || !st.isFile() || st.ino !== ino.get(e.sha256)) return `${e.name} isn't its hash's file`;
-    if (st.size !== e.bytes) return `${e.name} isn't the size its manifest says`;
+    if (st.isSymbolicLink() || !st.isFile() || st.ino !== ino.get(e.sha256)) return jobs.genNotHashFile(e.name);
+    if (st.size !== e.bytes) return jobs.genWrongSize(e.name);
   }
   return undefined;
 }
@@ -209,7 +210,7 @@ export async function buildGeneration(s: Store, os: ToolOs, entries: ToolEntry[]
   const missing: string[] = [];
   for (const e of entries.filter((x) => x.os === os)) {
     // Checked again here: the name becomes a path in by-name.
-    if (!NAME.test(e.name) || e.name.includes("..")) throw new Error(`not a pin's name: ${e.name.replace(/[^\x20-\x7e]/g, "").slice(0, 40)}`);
+    if (!NAME.test(e.name) || e.name.includes("..")) throw new Error(jobs.storeNotPinName(e.name.replace(/[^\x20-\x7e]/g, "").slice(0, 40)));
     const p = blobPath(s, e.sha256);
     let st;
     try {
@@ -261,7 +262,7 @@ export async function buildGeneration(s: Store, os: ToolOs, entries: ToolEntry[]
   const why = await generationProblem(s, id, os);
   if (why) {
     removeTree(join(s.gen, id));
-    throw new Error(`the new generation failed its own check: ${why}`);
+    throw new Error(jobs.genFailedCheck(why));
   }
   return { gen, missing };
 }

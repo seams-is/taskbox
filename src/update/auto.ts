@@ -8,6 +8,7 @@ import { type Listed, pick } from "./pick.ts";
 import type { Marks } from "./records.ts";
 import { HOLDS, type WsState } from "../workspace/model.ts";
 import { readStateFile } from "../workspace/read.ts";
+import { update } from "../copy/index.ts";
 
 export const CHECK_EVERY_MS = 3_600_000;
 
@@ -29,7 +30,7 @@ export function holdOf(s: WsState, now: number): UpdateHold | undefined {
     const until = since + HOLD_MAX_MS;
     if (now >= until) continue;
     const name = w.name.replace(/[^A-Za-z0-9-]/g, "").slice(0, 40);
-    return { name, size: w.size, state: w.state, since, until, line: `workspace ${name} (${w.size}, ${w.state})` };
+    return { name, size: w.size, state: w.state, since, until, line: update.holdWorkspace(name, w.size, w.state) };
   }
   return undefined;
 }
@@ -54,23 +55,23 @@ export interface AutoInput {
 }
 
 export type AutoStep = { kind: "idle"; why: string } | { kind: "list" } | { kind: "start"; version: string; timeout: string; key: string } | { kind: "held"; line: string } | { kind: "bad"; version: string; why: string };
-export const TRIAL_FAILED = "it failed its trial in taskbox's own VM";
+export const TRIAL_FAILED = update.trialFailed;
 
 export function autoStep(o: AutoInput): AutoStep {
-  if (!o.u.auto) return { kind: "idle", why: "update.auto is off" };
+  if (!o.u.auto) return { kind: "idle", why: update.autoOff };
   const w = inWindow(o.u.window, o.now, o.offsetMin);
-  if (!w.open) return { kind: "idle", why: `outside its window, ${o.u.window}` };
+  if (!w.open) return { kind: "idle", why: update.autoOutsideWindow(o.u.window) };
   const busy = o.running.find((x) => x.state === "running" && (BOX_EXCLUSIVE as readonly string[]).includes(x.type));
-  if (busy) return { kind: "idle", why: `a ${busy.type} is running` };
+  if (busy) return { kind: "idle", why: update.autoBusy(busy.type) };
   if (!o.listed) return { kind: "list" };
   const p = pick({ listed: o.listed, installed: o.installed, channel: o.channel, marks: o.marks, auto: { now: o.now, delayHours: o.u.delayHours } });
   if (p.kind !== "take") return { kind: "idle", why: p.why };
   const says = o.trial && channelOf(p.version) === "beta" ? o.trial(p.version) : "passed";
   if (says === "failed") return { kind: "bad", version: p.version, why: TRIAL_FAILED };
-  if (says === "none") return { kind: "held", line: `update ${p.version} waits for its trial in taskbox's own VM` };
-  if (o.hold) return { kind: "held", line: `update ${p.version} held by ${o.hold}` };
+  if (says === "none") return { kind: "held", line: update.autoWaitsForTrial(p.version) };
+  if (o.hold) return { kind: "held", line: update.autoHeldBy(p.version, o.hold) };
   const key = `${p.version}@${w.endsAt}`;
-  if (o.tried.has(key)) return { kind: "idle", why: `${p.version} was tried in this window` };
+  if (o.tried.has(key)) return { kind: "idle", why: update.autoTriedInWindow(p.version) };
   const left = Math.max(1, Math.floor((w.endsAt! - o.now) / 60_000));
   return { kind: "start", version: p.version, timeout: `${Math.min(o.u.drainMinutes, left)}m`, key };
 }

@@ -1,6 +1,7 @@
 // A root command typed by an admin re-runs itself through sudo; anyone else is told to switch users,
 // since sudo asks for the typing user's password. Both paths are fixed: nothing looks up PATH, and
 // no environment passes through.
+import { common } from "./copy/index.ts";
 import type { Sys } from "./sys.ts";
 
 export const TASKBOX = "/opt/taskbox/bin/taskbox";
@@ -10,8 +11,8 @@ export type Elevation = { say: string; argv?: string[] };
 
 // Root parses the line again after the re-run.
 export function elevation(path: string, rest: string[], admin: boolean): Elevation {
-  if (!admin) return { say: `Switch to your admin user and type taskbox ${path}.` };
-  return { say: `taskbox ${path} needs your admin password.`, argv: [SUDO, "-p", "Password for %u: ", "--", TASKBOX, ...path.split(" "), ...rest] };
+  if (!admin) return { say: common.switchToAdmin(path) };
+  return { say: common.needsAdminPassword(path), argv: [SUDO, "-p", common.sudoPasswordPrompt, "--", TASKBOX, ...path.split(" "), ...rest] };
 }
 
 // dseditgroup says 0 for a member and 67 for a non-member. Anything else is "unknown", so checks fail closed.

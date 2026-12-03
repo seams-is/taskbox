@@ -1,5 +1,6 @@
 // Kept apart from config.ts's Paths, so packages that add state add it here without editing config.ts.
 import { dirname, join } from "node:path";
+import { guard } from "../copy/index.ts";
 
 export interface RootState {
   dir: string; // /opt/taskbox-state: root's, 755
@@ -29,7 +30,7 @@ export function rootStateIn(dir: string): RootState {
     control: join(dir, "control.json"),
     polls: join(dir, "polls.json"),
     outcomes: (spool: string) => {
-      if (!/^(agent|service|admin|pool-[1-9][0-9]?)$/.test(spool)) throw new Error("not a spool's name");
+      if (!/^(agent|service|admin|pool-[1-9][0-9]?)$/.test(spool)) throw new Error(guard.spoolNameBad);
       return join(dir, "outcomes", spool);
     },
     ops: join(dir, "ops"),

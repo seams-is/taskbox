@@ -1,3 +1,4 @@
+import { jobs } from "../copy/index.ts";
 // Whether Softnet 0.25.0 lets a VM's packet through, from the exact lists taskbox passes it, so the two
 // can't drift in code. The selftest's agreement table checks Softnet enforces what this says.
 
@@ -66,7 +67,7 @@ function target(s: string): Target | undefined {
 
 // As rule.pest reads it: taskbox passes nothing Softnet would refuse.
 export function parseRule(text: string): Rule {
-  const bad = () => new Error(`not a Softnet rule: ${text.replace(/[^\x20-\x7e]/g, "").slice(0, 60)}`);
+  const bad = () => new Error(jobs.notSoftnetRule(text.replace(/[^\x20-\x7e]/g, "").slice(0, 60)));
   if (!/^(in|out)( |$)/.test(text)) {
     const t = target(text);
     if (!t) throw bad();
@@ -91,16 +92,16 @@ export function parseRule(text: string): Rule {
 export function nonGlobal(a: number): string | undefined {
   const o = [a >>> 24, (a >>> 16) & 255, (a >>> 8) & 255, a & 255] as const;
   if (o[0] === 192 && o[1] === 0 && o[2] === 0 && (o[3] === 9 || o[3] === 10)) return undefined;
-  if (o[0] === 0) return "this network (0.0.0.0/8)";
-  if (o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)) return "a private range";
-  if (o[0] === 192 && o[1] === 0 && o[2] === 0) return "IETF protocol assignments (192.0.0.0/24)";
-  if (o[0] === 100 && (o[1] & 0xc0) === 64) return "the carrier-grade NAT range (100.64.0.0/10)";
-  if (o[0] === 127) return "loopback";
-  if (o[0] === 169 && o[1] === 254) return "link-local";
-  if (a === 0xffffffff) return "broadcast";
-  if ((o[0] === 192 && o[1] === 0 && o[2] === 2) || (o[0] === 198 && o[1] === 51 && o[2] === 100) || (o[0] === 203 && o[1] === 0 && o[2] === 113)) return "a documentation range";
-  if (o[0] === 198 && (o[1] & 0xfe) === 18) return "the benchmarking range (198.18.0.0/15)";
-  if ((o[0] & 0xf0) === 240) return "a reserved range (240.0.0.0/4)";
+  if (o[0] === 0) return jobs.rangeThisNetwork;
+  if (o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)) return jobs.rangePrivate;
+  if (o[0] === 192 && o[1] === 0 && o[2] === 0) return jobs.rangeIetf;
+  if (o[0] === 100 && (o[1] & 0xc0) === 64) return jobs.rangeCgnat;
+  if (o[0] === 127) return jobs.rangeLoopback;
+  if (o[0] === 169 && o[1] === 254) return jobs.rangeLinkLocal;
+  if (a === 0xffffffff) return jobs.rangeBroadcast;
+  if ((o[0] === 192 && o[1] === 0 && o[2] === 2) || (o[0] === 198 && o[1] === 51 && o[2] === 100) || (o[0] === 203 && o[1] === 0 && o[2] === 113)) return jobs.rangeDocumentation;
+  if (o[0] === 198 && (o[1] & 0xfe) === 18) return jobs.rangeBenchmarking;
+  if ((o[0] & 0xf0) === 240) return jobs.rangeReserved;
   return undefined;
 }
 

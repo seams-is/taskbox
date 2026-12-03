@@ -12,6 +12,7 @@ import { ROTATE, type Which } from "./optypes/keys.ts";
 import { join } from "node:path";
 import { isObj, readOwnedJson, writeOwnedText, type WriteRules } from "./core/rootfile.ts";
 import { SEAL_KEY, seal, TS_ROTATE_MS } from "./tsrotate.ts";
+import { github } from "./copy/index.ts";
 
 export const CHILD_FILE = "/opt/taskbox/app/src/keychild.ts";
 export const EVENTS = ["key.", "connect."];
@@ -21,16 +22,16 @@ const folder = (c: Pick<HandlerCtx, "state" | "rootUid" | "chown">): OpFolder =>
 
 export function rotateArgsProblem(a: Record<string, unknown>): string | undefined {
   const w0 = Array.isArray(a.words) && a.words.length === 1 ? a.words[0] : undefined;
-  if (w0 !== "runner" && w0 !== "source" && w0 !== "approver" && w0 !== "tailscale") return "key rotate takes one of runner, source, approver and tailscale";
+  if (w0 !== "runner" && w0 !== "source" && w0 !== "approver" && w0 !== "tailscale") return github.rotateTakesOneOf;
   const w: Which = w0;
   const want = ({ runner: "state", source: "state", approver: "new", tailscale: "seal" } as const)[w];
   const extra = Object.keys(a).filter((k) => k !== "words" && k !== "timeout" && k !== want);
-  if (extra.length) return `key rotate ${w} takes no --${extra[0]}`;
-  if (a.timeout !== undefined && typeof a.timeout !== "string") return "--timeout is a duration";
+  if (extra.length) return github.rotateTakesNoFlag(w, extra[0]!);
+  if (a.timeout !== undefined && typeof a.timeout !== "string") return github.rotateTimeoutIsDuration;
   const v = a[want];
-  if (want === "state" && !(typeof v === "string" && HEX64.test(v))) return `key rotate ${w} from the controller carries its state's hash (--state)`;
-  if (want === "seal" && !(typeof v === "string" && SEAL_KEY.test(v))) return "key rotate tailscale from the controller carries the key that seals its link (--seal)";
-  if (want === "new" && typeof v !== "string") return "key rotate approver takes --new, the new key's base64";
+  if (want === "state" && !(typeof v === "string" && HEX64.test(v))) return github.rotateNeedsStateHash(w);
+  if (want === "seal" && !(typeof v === "string" && SEAL_KEY.test(v))) return github.rotateNeedsSealKey;
+  if (want === "new" && typeof v !== "string") return github.rotateApproverNeedsNew;
   return undefined;
 }
 
@@ -38,11 +39,11 @@ export async function startAppRotation(c: HandlerCtx, role: AppRole, stateHash: 
   const ops = folder(c);
   const other = appOpRunning(ops);
   const t = opType(ROTATE[role]);
-  if (other && other.type !== t.type) return { ok: false, code: "busy", said: `A ${other.type} (${other.id}) is running. taskbox op show ${other.id} -w follows it.`, op: other.id };
+  if (other && other.type !== t.type) return { ok: false, code: "busy", said: github.rotateOtherOpRunning(other.type, other.id), op: other.id };
   const b = begin(listOps(ops).ops, t, { subject: "box", params: { from: "controller", stateHash }, actor, deadline: c.now + ROTATE_APP_MS }, c.now);
   if (b.kind === "busy") return { ok: false, code: "busy", said: b.why, op: b.op.id };
-  if (b.kind === "attach") return { ok: true, said: `The ${role} rotation ${b.op.id} is running already.`, op: b.op.id };
-  return started(c, b.op, run, `The ${role} rotation started: the controller's browser makes the new App. The old App stays in use until the new one is proved.`);
+  if (b.kind === "attach") return { ok: true, said: github.rotateAppAlreadyRunning(role, b.op.id), op: b.op.id };
+  return started(c, b.op, run, github.rotateAppStarted(role));
 }
 
 async function started(c: HandlerCtx, op: Op, run: typeof runChild, said: string): Promise<Answer> {
@@ -53,10 +54,10 @@ async function started(c: HandlerCtx, op: Op, run: typeof runChild, said: string
   const boot = await bootId(c.sys);
   try {
     const after = await run({ sys: c.sys, ops, events: c.events, log: c.log, boot: boot ?? "" }, op, CHILD_BUN, [CHILD_FILE], { events: EVENTS });
-    if (after.state !== "running") return { ok: false, code: "failed", said: `The rotation couldn't start: ${after.why ?? "its job didn't start"}.`, op: op.id };
+    if (after.state !== "running") return { ok: false, code: "failed", said: github.rotateCouldntStart(after.why ?? github.rotateJobDidntStart), op: op.id };
   } catch (err) {
-    c.log(`the rotation ${op.id}'s child didn't start: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
-    return { ok: false, code: "failed", said: "The rotation couldn't start its job on the box. taskbox logs at the box says why.", op: op.id };
+    c.log(github.rotateChildDidntStartLog(op.id, String((err as Error)?.message ?? err).slice(0, 200)));
+    return { ok: false, code: "failed", said: github.rotateCouldntStartJob, op: op.id };
   }
   return { ok: true, said, op: op.id };
 }
@@ -67,8 +68,8 @@ export async function startTsRotation(c: HandlerCtx, sealTo: string, actor: stri
   const ops = folder(c);
   const b = begin(listOps(ops).ops, opType(ROTATE.tailscale), { subject: "box", params: { from: "controller", seal: sealTo }, actor, deadline: c.now + TS_ROTATE_MS }, c.now);
   if (b.kind === "busy") return { ok: false, code: "busy", said: b.why, op: b.op.id };
-  if (b.kind === "attach") return { ok: false, code: "busy", said: `A Tailscale rotation (${b.op.id}) is running, and its link went to the controller that asked. taskbox op cancel ${b.op.id} ends it.`, op: b.op.id };
-  return started(c, b.op, o.run ?? runChild, "The Tailscale rotation started: the box drains, then signs in again. Its sign-in link comes back to this controller alone.");
+  if (b.kind === "attach") return { ok: false, code: "busy", said: github.rotateTsRunning(b.op.id), op: b.op.id };
+  return started(c, b.op, o.run ?? runChild, github.rotateTsStarted);
 }
 
 // Ciphertext only, so it may be readable by the account op show runs as. Gone when the rotation ends.
@@ -84,11 +85,11 @@ export function readLink(path: string, op: string, rootUid = 0): string | undefi
 export function openAtBox(o: { ops: OpFolder; which: Which; now: number; boot: string; actor: string; params: Record<string, Json> }): { op: Op; send: (r: Report) => void } | { why: string } {
   if (o.which === "runner" || o.which === "source") {
     const other = appOpRunning(o.ops);
-    if (other && other.type !== ROTATE[o.which]) return { why: `A ${other.type} (${other.id}) is running. taskbox op show ${other.id} -w follows it.` };
+    if (other && other.type !== ROTATE[o.which]) return { why: github.rotateOtherOpRunning(other.type, other.id) };
   }
   const limit = limitOf(o.which);
   const b = begin(listOps(o.ops).ops, opType(ROTATE[o.which]), { subject: "box", params: o.params, actor: o.actor, deadline: o.now + limit }, o.now);
-  if (b.kind !== "start") return { why: b.kind === "busy" ? b.why : `A ${o.which} rotation (${b.op.id}) is running already. taskbox op show ${b.op.id} -w follows it.` };
+  if (b.kind !== "start") return { why: b.kind === "busy" ? b.why : github.rotateAtBoxRunning(o.which, b.op.id) };
   const op = { ...b.op, child: { label: jobLabel(b.op.id), boot: o.boot, spawnedAt: o.now, applied: 0, events: EVENTS, limitMs: limit } };
   writeOp(o.ops, op);
   const r = reporter({ op: op.id, reports: reportsPath(o.ops, op.id), progress: progressPath(o.ops, op.id), lease: leasePath(o.ops, op.id), exit: (code) => process.exit(code) });
@@ -100,9 +101,9 @@ export async function recorded(d: { sys: { now(): number; sleep(ms: number): Pro
   const until = d.sys.now() + 60_000;
   for (;;) {
     const op = d.read();
-    if (!op || op.state !== "running") throw new Ended("the rotation ended");
+    if (!op || op.state !== "running") throw new Ended(github.rotateEnded);
     if (op.phase === phase) return;
-    if (d.sys.now() >= until) throw new Ended(`the guard didn't record the ${phase} phase`);
+    if (d.sys.now() >= until) throw new Ended(github.rotateGuardDidntRecord(phase));
     await d.sys.sleep(1000);
   }
 }

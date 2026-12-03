@@ -5,8 +5,9 @@ import type { VerifyDeps } from "../workspace/approval.ts";
 import { currentNonce, readNonces, rotated, updateNonces } from "./nonces.ts";
 import type { WriteRules } from "./rootfile.ts";
 import { type Checked, checkSigned, Verified, type Want } from "./statement.ts";
+import { guard } from "../copy/index.ts";
 
-const STALE = "The statement's nonce isn't the box's current one: another signed request applied first.";
+const STALE = guard.signedNonceMoved;
 
 export async function consumeSigned(d: VerifyDeps, o: { word: string; keys: readonly string[]; installId: string; now: number; want: Want; nonces: string; rootUid?: number; chown?: WriteRules["chown"] }): Promise<Checked> {
   const snap = readNonces(o.nonces, o.rootUid ?? 0);

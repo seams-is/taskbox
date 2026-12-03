@@ -11,6 +11,7 @@ import { everyPass, type PlacedMaker } from "../core/passes.ts";
 import { rootStateOf } from "../core/paths.ts";
 import { GUARD_FULL_MS } from "../guard.ts";
 import { tidyRetired } from "../retired.ts";
+import { update } from "../copy/index.ts";
 
 export const keepingPass: PlacedMaker = {
   name: "keeping",
@@ -28,7 +29,7 @@ export const keepingPass: PlacedMaker = {
       const now = c.sys.now();
       if (!tidied) {
         tidied = true;
-        for (const what of await tidyRetired({ sys: c.sys, paths: c.p, rootUid: root }).catch(() => [] as string[])) c.log.write(`keeping: removed ${what}, which taskbox no longer has`);
+        for (const what of await tidyRetired({ sys: c.sys, paths: c.p, rootUid: root }).catch(() => [] as string[])) c.log.write(update.logKeepingRemoved(what));
       }
       boot ??= await bootId(c.sys);
       const mono = await monoNow(c.sys);
@@ -39,7 +40,7 @@ export const keepingPass: PlacedMaker = {
         const { lapseWaiting } = await import("../confirmapply.ts");
         await lapseWaiting({ sys: c.sys, p: c.p, rootUid: root, events }, at);
       } catch (e) {
-        problems.push(`the changes waiting for confirm can't be read: ${String((e as Error).message).replace(/^.*can't be read: /, "")}`);
+        problems.push(update.keepingConfirmUnreadable(String((e as Error).message).replace(/^.*can't be read: /, "")));
       }
       flushEvents();
       keepEvents({ dir: s.events, owner: root });
@@ -56,7 +57,7 @@ export const keepingPass: PlacedMaker = {
       sweepTemps(s.dir, pidAlive);
       sweepTemps(s.ops, pidAlive);
       const now2 = problems.join("; ");
-      if (now2 !== said) c.log.write(now2 ? `keeping: ${now2}` : "keeping: nothing is wrong now");
+      if (now2 !== said) c.log.write(now2 ? update.logKeepingProblem(now2) : update.logKeepingClear);
       said = now2;
     });
   },
