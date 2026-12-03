@@ -15,6 +15,7 @@ import { ROTATE } from "../src/optypes/keys.ts";
 import { settleTsRotation, tsBox } from "../src/tsbox.ts";
 import { BACKUP_FILE, openSealed, rotateTailscale, sealPair, type TsBox, type TsDeps, upArgs } from "../src/tsrotate.ts";
 import { DIR_ENTRY, keepSocket, lockPath, newSocketMemory, readLock, SOCKET_ENTRY } from "../src/tssocket.ts";
+import { commandFor } from "../src/shell.ts";
 import { FakeSys } from "./fake.ts";
 import { CFG, tempRoot, testBox } from "./helpers.ts";
 
@@ -246,5 +247,16 @@ describe("from the controller", () => {
     expect(readLink(linkPath(b.state.dir), "op_01JD8Q4ZZZZZZZZZZZZZZZZZZZ", me)).toBeUndefined();
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [readFileSync(join(d, e.name), "utf8")]));
     expect(files(b.state.dir).join("\n")).not.toContain("login.tailscale.com");
+  });
+});
+
+describe("the seal key on the line", () => {
+  test("never starts with a dash, so the box's shell reads it as --seal's key, never a flag", () => {
+    for (let i = 0; i < 1000; i++) {
+      const pub = sealPair().pub;
+      expect(pub.startsWith("-")).toBe(false);
+      expect(commandFor(`key rotate tailscale --seal ${pub} --json`)).toHaveProperty("args");
+    }
+    expect(commandFor("key rotate tailscale --seal -z7hZQ8vMK543n_JXsMHqAsb_U2OA6ptltUzOlJ5YwY --json")).toHaveProperty("no");
   });
 });
