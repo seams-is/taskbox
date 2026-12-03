@@ -5,7 +5,7 @@ import { beatState } from "./beat.ts";
 import { bootId, monoNow } from "./core/boot.ts";
 import { rootStateOf } from "./core/paths.ts";
 import { lapse, readPending } from "./core/pending.ts";
-import { BROKER_ACCOUNT, BROKER_LABEL, beatState as beatNowOf, RESTARTS_PER_HOUR, STALE_MS, watchPaths } from "./guardwatch.ts";
+import { BROKER_ACCOUNT, BROKER_LABEL, keeperNeeded, beatState as beatNowOf, RESTARTS_PER_HOUR, STALE_MS, watchPaths } from "./guardwatch.ts";
 import type { Check, CheckContext } from "./checks.ts";
 import { awayOf, GUARD_LABEL, sourceOf } from "./config.ts";
 import { sourceNext } from "./sourcefail.ts";
@@ -16,6 +16,7 @@ import { UPDATE_FIX } from "./state.ts";
 import { readLoop } from "./watch.ts";
 import { hhmm } from "./clock.ts";
 import { KEEPER_FIX, keeperDown } from "./keeperback.ts";
+import { brokerPathsOf } from "./keys.ts";
 import { status } from "./copy/index.ts";
 
 type Row = Omit<Check, "name">;
@@ -146,7 +147,8 @@ export const guardBeatRow = (c: CheckContext) => beatRow(c, status.theGuard, GUA
 
 export async function brokerBeatRow(c: CheckContext): Promise<Row> {
   const w = watchPaths(c.paths);
-  if (!isFile(w.brokerPlist)) return skip(status.noKeyBroker);
+  const needed = keeperNeeded(brokerPathsOf(c.paths).keys, c.paths.boxSettings, c.rootUid ?? 0);
+  if (!isFile(w.brokerPlist)) return needed ? fail(status.keeperPlistGone, KEEPER_FIX) : skip(status.noKeyBroker);
   const r = await c.sys.run("/usr/bin/id", ["-u", BROKER_ACCOUNT], { timeoutMs: 5_000 }).catch(() => ({ code: 1, stdout: "" }));
   if (r.code !== 0 || !/^\d+$/.test(r.stdout.trim())) return fail(status.brokerNoAccount(UPDATE_FIX));
   return beatRow(c, status.theKeyBroker, BROKER_LABEL, w.brokerBeat, Number(r.stdout.trim()));

@@ -11,7 +11,7 @@ import { eventLog } from "../core/events.ts";
 import type { RootState } from "../core/paths.ts";
 import { isObj, readOwnedJson } from "../core/rootfile.ts";
 import { clientFor, wantsOf, writeBoxKeys, sourceSettings } from "../connectflow.ts";
-import { BROKER_LABEL, GUARDWATCH_LABEL, readBeat, runningPid, watchPaths } from "../guardwatch.ts";
+import { BROKER_LABEL, GUARDWATCH_LABEL, keeperNeeded, readBeat, runningPid, watchPaths } from "../guardwatch.ts";
 import { readRollbackWatch, removeRollbackWatch, writeRollbackWatch } from "../hop.ts";
 import { keepAgent, retirePrevious, setSetuid } from "../install.ts";
 import { FETCHED, fetchTool } from "./tools.ts";
@@ -291,7 +291,8 @@ export function migrateEnv(d: MigrateBoxDeps): MigrateEnv {
       before ??= {};
       const w = watchPaths(d.p);
       const keeperUid = await uidOf(d.sys, BROKER_ACCOUNT).catch(() => undefined);
-      const need: BeatName[] = ["guard", ...(existsSync(w.brokerPlist) ? (["keeper"] as const) : []), "loop"];
+      // From the box's state, never the plist: a plist an undo removed must not drop the keeper from the proof.
+      const need: BeatName[] = ["guard", ...(existsSync(w.brokerPlist) || keeperNeeded(brokerPathsOf(d.p).keys, d.p.boxSettings, root) ? (["keeper"] as const) : []), "loop"];
       const recent = (jobs: ReturnType<typeof jobsNow>) => jobs.some((j) => isTestJob(j) && j.endedAt > d.sys.now() - 7 * 86_400_000);
       const testJob = recent(jobsNow(boxDeps(d)));
       for (;;) {

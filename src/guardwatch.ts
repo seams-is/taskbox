@@ -1,6 +1,7 @@
 // Restarts the guard or key broker when its beat stands still, at most RESTARTS_PER_HOUR, then stops
 // and says so. Ages are on the monotonic clock in one boot. It acts on two constant labels only.
-import { appendFileSync, lstatSync } from "node:fs";
+import { appendFileSync, lstatSync, readdirSync } from "node:fs";
+import { readBoxFile } from "./boxsettings.ts";
 import { dirname, join } from "node:path";
 import { GUARD_LABEL, LABEL_PREFIX } from "./config.ts";
 import { bootId, isBootId, monoNow } from "./core/boot.ts";
@@ -102,10 +103,13 @@ export async function guardwatchOnce(d: WatchDeps): Promise<string[]> {
   const before = JSON.stringify(rec);
   const said: string[] = [];
   const daemons: { label: string; what: string; beat: string; owner: () => Promise<number | undefined> }[] = [{ label: GUARD_LABEL, what: guardText.guardWhat, beat: w.guardBeat, owner: async () => owner }];
-  if (isFile(w.brokerPlist)) daemons.push({ label: BROKER_LABEL, what: guardText.brokerWhat, beat: w.brokerBeat, owner: () => uidOf(d.sys, BROKER_ACCOUNT) });
+  const keeper = keeperNeeded(join(d.root, "private/var/db/taskbox-broker/keys"), join(d.root, "opt/taskbox-state/box.json"), owner);
+  if (keeper || isFile(w.brokerPlist)) daemons.push({ label: BROKER_LABEL, what: guardText.brokerWhat, beat: w.brokerBeat, owner: () => uidOf(d.sys, BROKER_ACCOUNT) });
   for (const x of daemons) {
     const print = await d.sys.run("/bin/launchctl", ["print", `system/${x.label}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
     const pid = print.code === 0 ? runningPid(print.stdout) : undefined;
+    // A keeper the box needs that launchd doesn't hold can't be restarted from here: said, for the guard's keeping pass to put back.
+    if (print.code !== 0 && x.label === BROKER_LABEL && keeper) said.push(guardText.guardwatchProblem(guardText.guardwatchKeeperNotLoaded));
     if (pid === undefined) continue;
     if (rec.seen[x.label]?.pid !== pid) rec.seen[x.label] = { pid, mono };
     const uid = await x.owner();
@@ -129,6 +133,20 @@ export async function guardwatchOnce(d: WatchDeps): Promise<string[]> {
       appendFileSync(w.log, `${new Date(d.sys.now()).toISOString()} ${l}\n`);
     } catch {}
   return said;
+}
+
+// Whether the box needs its key keeper comes from its state, never from the plist: App keys in the keeper's folder,
+// or a runner App in box.json. A plist an undo removed once dropped the keeper from watching and from the proof.
+const HELD_KEY = /^(runner|source)-[1-9][0-9]{0,11}\.pem$/;
+export function keeperNeeded(keysDir: string, boxFile: string, rootUid = 0): boolean {
+  try {
+    if (readdirSync(keysDir).some((n) => HELD_KEY.test(n))) return true;
+  } catch {}
+  try {
+    return readBoxFile(boxFile, rootUid).settings?.runnerApp !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 const isFile = (path: string) => {

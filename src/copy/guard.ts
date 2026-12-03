@@ -591,6 +591,7 @@ export const guard = {
   guardwatchNoBeat: (what: string, secs: number) => `${what} has run for ${secs} s without writing a beat`,
   guardwatchLeftAlone: (why: string, times: number) => `${why}, but guardwatch has restarted it ${times} times this hour, so it leaves it alone. At the box: as your admin user, type taskbox update`,
   guardwatchProblem: (why: string) => `guardwatch: ${why}.`,
+  guardwatchKeeperNotLoaded: "the key broker isn't loaded in launchd though the box holds App keys; the guard puts it back",
   guardwatchRefused: (code: number) => `, but launchctl refused (exit ${code})`,
   guardwatchRestarted: (why: string, refused: string) => `guardwatch: ${why}, so it was restarted${refused}.`,
   redacted: "[redacted]",

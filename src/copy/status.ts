@@ -461,6 +461,7 @@ export const status = {
   beatNoGuardwatch: (what: string, fix: string) => `${what} beats, but guardwatch, which restarts it when stuck, isn't installed. ${fix}`,
   beatOk: (what: string, seconds: number) => `${what} beat ${seconds} s ago`,
   noKeyBroker: "this box has no key broker yet",
+  keeperPlistGone: "the box holds App keys, but the key broker's plist is gone, so launchd never starts it",
   brokerNoAccount: (fix: string) => `the key broker's account isn't on the box, so no VM gets a runner. ${fix}`,
   // Check --away: macOS updates, power and the restart plan
   profileFix: "a configuration profile turns on automatic macOS updates, and taskbox can't change it. Ask whoever manages this Mac to turn it off, or remove the profile in System Settings, General, Device Management.",

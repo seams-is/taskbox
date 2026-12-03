@@ -7,8 +7,7 @@ import { uidOf } from "./accounts.ts";
 import { LAUNCHCTL_MS, type Paths } from "./config.ts";
 import { writeOwnedText } from "./core/rootfile.ts";
 import { type Asker, askerFor, brokerHere } from "./broker.ts";
-import { BROKER_ACCOUNT, BROKER_LABEL, GUARDWATCH_LABEL, runningPid, watchPaths } from "./guardwatch.ts";
-import { readBoxFile } from "./boxsettings.ts";
+import { BROKER_ACCOUNT, BROKER_LABEL, GUARDWATCH_LABEL, keeperNeeded, runningPid, watchPaths } from "./guardwatch.ts";
 import { brokerPathsOf } from "./keys.ts";
 import { BUG } from "./bug.ts";
 import type { Sys } from "./sys.ts";
@@ -42,7 +41,7 @@ const isFile = (path: string) => {
 // A plist that is there but not loaded is left for one pass, so an update's own reload is never raced:
 // unloaded says whether it was so on the pass before.
 export async function keeperBack(d: KeeperDeps, unloaded = false): Promise<{ did?: string; problem?: string; unloaded?: true }> {
-  if (!holdsKeys(d.p)) return {};
+  if (typeof d.p.loginsSeen !== "string" || !keeperNeeded(brokerPathsOf(d.p).keys, d.p.boxSettings, d.rootUid ?? 0)) return {};
   const plist = watchPaths(d.p).brokerPlist;
   const loaded = (await d.sys.run("/bin/launchctl", ["print", `system/${BROKER_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: 1 }))).code === 0;
   if (loaded && isFile(plist)) return {};
@@ -131,8 +130,7 @@ export async function githubReach(d: ReachDeps): Promise<{ ok: true } | { ok: fa
 // What is wrong with the key keeper, as any user can see it, or undefined. A box with no runner App in its
 // settings has no keeper. Another user's launchctl print may not read the daemon, so only root's counts there.
 export async function keeperDown(c: { sys: Sys; paths: Paths; uid: number; rootUid?: number }): Promise<string | undefined> {
-  const box = readBoxFile(c.paths.boxSettings, c.rootUid ?? 0).settings;
-  if (box?.runnerApp === undefined) return undefined;
+  if (!keeperNeeded(brokerPathsOf(c.paths).keys, c.paths.boxSettings, c.rootUid ?? 0)) return undefined;
   if (!isFile(watchPaths(c.paths).brokerPlist)) return words.keeperDaemonGone;
   const print = await c.sys.run("/bin/launchctl", ["print", `system/${BROKER_LABEL}`], { timeoutMs: LAUNCHCTL_MS }).catch(() => ({ code: -1, stdout: "", stderr: "" }));
   if (print.code === 0 ? runningPid(print.stdout) === undefined : c.uid === 0) return words.keeperStopped;
