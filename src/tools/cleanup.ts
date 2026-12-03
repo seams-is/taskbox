@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { VmEngine } from "../vm.ts";
 import { type BaseRecord, dropBase, isBaseVm, readBases } from "./base.ts";
 import { listGenerations, removeTree, type Store } from "./store.ts";
+import { jobs } from "../copy/index.ts";
 
 export async function cleanup(d: { engine: VmEngine; log(line: string): void }, s: Store, keep: { bases: Set<string>; gens: Set<string>; blobs: Set<string> }): Promise<{ removed: string[]; failed: string[] }> {
   const removed: string[] = [];
@@ -39,13 +40,13 @@ export async function cleanup(d: { engine: VmEngine; log(line: string): void }, 
   const { ids, leftovers } = listGenerations(s);
   for (const id of [...ids.filter((i) => !gens.has(i)), ...leftovers]) {
     removeTree(join(s.gen, id));
-    removed.push(`generation ${id.slice(0, 7)}`);
+    removed.push(jobs.toolCacheGeneration(id.slice(0, 7)));
   }
   for (const name of readdirSync(s.blobs)) {
     if (keep.blobs.has(name)) continue;
     rmSync(join(s.blobs, name), { force: true, recursive: true });
-    removed.push(`blob ${name.slice(0, 12)}`);
+    removed.push(jobs.toolCacheBlob(name.slice(0, 12)));
   }
-  for (const r of removed) d.log(`tool cache: removed ${r}`);
+  for (const r of removed) d.log(jobs.toolCacheRemoved(r));
   return { removed, failed };
 }

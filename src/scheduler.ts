@@ -4,6 +4,7 @@ import { LAST_CLASS, ranked } from "./classes.ts";
 import type { Budget, ClassRule, Kind, Timings } from "./config.ts";
 import { DEFAULT_QUIET_TURN_MINUTES, DEFAULT_SIZE, KIND_WORD } from "./config.ts";
 import type { Snapshot, WaitingItem } from "./source.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface SlotState {
   slot: number;
@@ -65,9 +66,9 @@ export type Decision =
 
 const mins = (ms: number) => {
   const m = Math.floor(ms / 60_000);
-  return m < 1 ? "under a minute" : `${m} min`;
+  return m < 1 ? jobs.schedUnderAMinute : jobs.schedMinutes(m);
 };
-const aJob = (className: string) => (className === LAST_CLASS ? "a job" : `a ${className} job`);
+const aJob = (className: string) => (className === LAST_CLASS ? jobs.schedAJob : jobs.schedAClassJob(className));
 
 export function sizesIn(k: KindView): SizeView[] {
   const all = k.sizes?.length ? k.sizes : [{ name: DEFAULT_SIZE, labels: k.labels, cpus: 0, memoryMB: 0, cap: k.cap }];
@@ -120,7 +121,7 @@ export function assign(items: ReturnType<typeof ranked>, slotStates: SlotState[]
 }
 
 const gb = (mb: number) => (mb / 1024).toFixed(1);
-const word = (k: KindView, z?: SizeView) => (!z || !k.sizes?.length || z.name === DEFAULT_SIZE ? KIND_WORD[k.kind] : `${KIND_WORD[k.kind]} ${z.name}`);
+const word = (k: KindView, z?: SizeView) => (!z || !k.sizes?.length || z.name === DEFAULT_SIZE ? KIND_WORD[k.kind] : jobs.schedKindSize(KIND_WORD[k.kind], z.name));
 type Held = { mem: number; cpus: number; vms: number };
 const NONE: Held = { mem: 0, cpus: 0, vms: 0 };
 const heldBy = (xs: SlotState[]): Held => ({ mem: xs.reduce((n, x) => n + (x.memoryMB ?? 0), 0), cpus: xs.reduce((n, x) => n + (x.cpus ?? 0), 0), vms: xs.length });
@@ -166,8 +167,8 @@ export function decide(s: SchedulerInput): Decision[] {
   const giveWayMs = t.giveWayMinutes * 60_000;
   const floorMs = t.floorMinutes * 60_000;
   const idleFor = (x: SlotState) => (x.state === "waiting" && x.readySince !== undefined ? s.now - x.readySince : -1);
-  const holds = () => (known ? `the VMs hold ${gb(used.mem)} of ${gb(b!.memoryMB!)} GB${b!.cpus !== undefined ? ` and ${used.cpus} of ${b!.cpus} CPUs` : ""}` : "the box can't read its memory, so no VM starts beside another");
-  const needs = (z: SizeView) => (known ? ` and needs ${gb(z.memoryMB)} GB and ${z.cpus} CPUs` : "");
+  const holds = () => (known ? jobs.schedHolds(gb(used.mem), gb(b!.memoryMB!), b!.cpus !== undefined ? jobs.schedHoldsCpus(used.cpus, b!.cpus) : "") : jobs.schedHoldsUnreadable);
+  const needs = (z: SizeView) => (known ? jobs.schedNeeds(gb(z.memoryMB), z.cpus) : "");
 
   if (s.snapshot.known) {
     const items = ranked(s.snapshot.items, s.classes)
@@ -210,20 +211,20 @@ export function decide(s: SchedulerInput): Decision[] {
       if (i >= 0) {
         const it = queue.splice(i, 1)[0]!;
         const why = head
-          ? `${jobWord(it)} for ${word(it.kv, it.size)} has waited ${mins(s.now - it.queuedAt)}, and fits beside the VMs; ${jobWord(head)} for ${word(head.kv, head.size)} has waited ${mins(s.now - head.queuedAt)}${needs(head.size)}, and ${holds()}`
-          : `${jobWord(it)} for ${word(it.kv, it.size)} has waited ${mins(s.now - it.queuedAt)}, and no VM can take it`;
+          ? jobs.schedFitsBeside(jobWord(it), word(it.kv, it.size), mins(s.now - it.queuedAt), jobWord(head), word(head.kv, head.size), mins(s.now - head.queuedAt), needs(head.size), holds())
+          : jobs.schedNoVmCanTake(jobWord(it), word(it.kv, it.size), mins(s.now - it.queuedAt));
         start(slot, it.kv, it.size, [...it.register], why, { key: it.key, queuedAt: it.queuedAt, className: it.className });
         continue;
       }
       if (head) {
-        out.push({ slot, do: "wait", why: `${jobWord(head)} for ${word(head.kv, head.size)} has waited ${mins(s.now - head.queuedAt)}${needs(head.size)}, and ${holds()}` });
+        out.push({ slot, do: "wait", why: jobs.schedHeadWaits(jobWord(head), word(head.kv, head.size), mins(s.now - head.queuedAt), needs(head.size), holds()) });
         continue;
       }
       const w = warmKind();
-      if (w) start(slot, w, warmOf(w), registers(w, warmOf(w).name), `nothing waits that no VM can take, so a ${word(w, warmOf(w))} VM waits ready for the next job`);
+      if (w) start(slot, w, warmOf(w), registers(w, warmOf(w).name), jobs.schedWarmNothingWaits(word(w, warmOf(w))));
       else {
         const big = queue.find((it) => never(it.size));
-        out.push({ slot, do: "wait", why: big ? `${jobWord(big)} for ${word(big.kv, big.size)} waits for a size that can't fit: it needs ${gb(big.size.memoryMB)} GB and ${big.size.cpus} CPUs, and the VMs get ${gb(b!.memoryMB!)} GB${b!.cpus !== undefined ? ` and ${b!.cpus} CPUs` : ""}` : queue.length ? "the jobs that wait are for a kind or size at its limit" : "every kind has a VM waiting, and nothing waits that no VM can take" });
+        out.push({ slot, do: "wait", why: big ? jobs.schedBigWaits(jobWord(big), word(big.kv, big.size), gb(big.size.memoryMB), big.size.cpus, gb(b!.memoryMB!), b!.cpus !== undefined ? jobs.schedGetCpus(b!.cpus) : "") : queue.length ? jobs.schedAtLimit : jobs.schedEveryKindAndNothing });
       }
     }
     // One waiting VM gives way to the first job that can't get a VM. A VM no job needs goes first; else a ready one held for a worse class. A VM held
@@ -252,8 +253,8 @@ export function decide(s: SchedulerInput): Decision[] {
       );
       const v = cands[0];
       if (!v) continue;
-      const held = matched.has(v.slot) ? "this VM waits for a job of a lower class" : "no waiting job needs this VM";
-      const why = noSlot && !noRoom ? `${jobWord(it)} for ${word(it.kv, it.size)} has waited ${mins(s.now - it.queuedAt)}, every slot is taken, and ${held}` : `${jobWord(it)} for ${word(it.kv, it.size)} has waited ${mins(s.now - it.queuedAt)}${needs(it.size)}, ${holds()}, and ${held}, so it gives way to make room`;
+      const held = matched.has(v.slot) ? jobs.schedHeldLowerClass : jobs.schedHeldNoJobNeeds;
+      const why = noSlot && !noRoom ? jobs.schedGiveWayNoSlot(jobWord(it), word(it.kv, it.size), mins(s.now - it.queuedAt), held) : jobs.schedGiveWayRoom(jobWord(it), word(it.kv, it.size), mins(s.now - it.queuedAt), needs(it.size), holds(), held);
       out.push({ slot: v.slot, do: "give-way", why });
       break;
     }
@@ -292,29 +293,29 @@ export function decide(s: SchedulerInput): Decision[] {
   for (const slot of free) {
     const floor = s.kinds.find((k) => fitsNow(k, warmOf(k)) && starved(k));
     if (floor) {
-      start(slot, floor, warmOf(floor), registers(floor, warmOf(floor).name), `the box is busy and ${KIND_WORD[floor.kind]} has had no VM for ${mins(s.now - s.history[floor.kind]!.noVmSince!)}, so one waits for its jobs`);
+      start(slot, floor, warmOf(floor), registers(floor, warmOf(floor).name), jobs.schedFloor(KIND_WORD[floor.kind], mins(s.now - s.history[floor.kind]!.noVmSince!)));
       continue;
     }
     const turn = s.kinds.flatMap((k) => above(k).filter((z) => fitsNow(k, z) && sizeDue(k, z)).map((z) => ({ k, z })))[0];
     if (turn) {
-      start(slot, turn.k, turn.z, registers(turn.k, turn.z.name), `the box can't see the queue, and ${word(turn.k, turn.z)} has had no VM for ${mins(s.now - sizeHist(turn.k, turn.z)!.noVmSince!)}, so one waits for its jobs`);
+      start(slot, turn.k, turn.z, registers(turn.k, turn.z.name), jobs.schedTurn(word(turn.k, turn.z), mins(s.now - sizeHist(turn.k, turn.z)!.noVmSince!)));
       continue;
     }
     const hot = s.kinds.filter((k) => fitsNow(k, hotSize(k)) && busy(k.kind)).sort((a, b) => (count.get(a.kind) ?? 0) - (count.get(b.kind) ?? 0));
     if (hot[0]) {
       const z = hotSize(hot[0]);
-      start(slot, hot[0], z, registers(hot[0], z.name), `${word(hot[0], z)} is busy: a VM took a job within ${t.busyWithinSeconds} s of being ready, ${mins(s.now - (z.name === warmOf(hot[0]).name ? s.history[hot[0].kind]!.fastAt! : sizeHist(hot[0], z)!.fastAt!))} ago`);
+      start(slot, hot[0], z, registers(hot[0], z.name), jobs.schedHot(word(hot[0], z), t.busyWithinSeconds, mins(s.now - (z.name === warmOf(hot[0]).name ? s.history[hot[0].kind]!.fastAt! : sizeHist(hot[0], z)!.fastAt!))));
       continue;
     }
     const w = warmKind();
-    if (w) start(slot, w, warmOf(w), registers(w, warmOf(w).name), `the box can't see the queue, so a ${word(w, warmOf(w))} VM waits ready for the next job`);
-    else out.push({ slot, do: "wait", why: "every kind has a VM waiting" });
+    if (w) start(slot, w, warmOf(w), registers(w, warmOf(w).name), jobs.schedNoQueueWarm(word(w, warmOf(w))));
+    else out.push({ slot, do: "wait", why: jobs.schedEveryKind });
   }
   for (const x of s.slotStates) {
     const k = s.kinds.find((v) => v.kind === x.kind);
     const z = k && sizesIn(k).find((v) => v.name === x.size);
     if (!k || !z || !above(k).includes(z) || idleFor(x) < giveWayMs || sizeBusy(k, z) || out.some((d) => d.slot === x.slot)) continue;
-    out.push({ slot: x.slot, do: "give-way", why: `no job came for ${mins(idleFor(x))} since it was ready, so this ${word(k, z)} VM's turn is over` });
+    out.push({ slot: x.slot, do: "give-way", why: jobs.schedTurnOver(mins(idleFor(x)), word(k, z)) });
     return out;
   }
   // One VM that has waited ready for giveWayMinutes with no job gives way when another kind is busy or past its floor.
@@ -325,12 +326,12 @@ export function decide(s: SchedulerInput): Decision[] {
     const others = s.kinds.filter((k) => k.kind !== w.kind && k.open && (count.get(k.kind) ?? 0) < k.cap && room(warmOf(k), heldBy([w])));
     const want = others.find((k) => starved(k)) ?? others.find((k) => busy(k.kind));
     if (want && !busy(w.kind)) {
-      out.push({ slot: w.slot, do: "give-way", why: `no job came for ${mins(idleFor(w))} since it was ready, and ${KIND_WORD[want.kind]} ${starved(want) ? "has had no VM too long" : "is busy"}` });
+      out.push({ slot: w.slot, do: "give-way", why: jobs.schedGiveWayOtherKind(mins(idleFor(w)), KIND_WORD[want.kind], starved(want) ? jobs.schedStarved : jobs.schedIsBusy) });
       return out;
     }
     const none = others.find((k) => !count.get(k.kind));
     if (none && !busy(w.kind) && waitingOf(w.kind) > 1) {
-      out.push({ slot: w.slot, do: "give-way", why: `no job came for ${mins(idleFor(w))} since it was ready, another ${KIND_WORD[w.kind]} VM waits too, and ${KIND_WORD[none.kind]} has none` });
+      out.push({ slot: w.slot, do: "give-way", why: jobs.schedGiveWayAnother(mins(idleFor(w)), KIND_WORD[w.kind], KIND_WORD[none.kind]) });
       return out;
     }
   }

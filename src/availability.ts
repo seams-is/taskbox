@@ -17,6 +17,7 @@ import { serviceName } from "./names.ts";
 import { opType } from "./optypes/index.ts";
 import { clean } from "./progress.ts";
 import type { Sys } from "./sys.ts";
+import { availability } from "./copy/index.ts";
 
 export interface StopDeps {
   sys: Sys;
@@ -53,13 +54,13 @@ export function readStopped(paths: Pick<Paths, "installId">, rootUid = 0): { at:
 
 export function stoppedLine(at: number): string {
   const t = new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  return `stopped by taskbox stop at ${t}. Type taskbox start as ${serviceName()}, or from the controller, and it carries on.`;
+  return availability.stoppedLine(t, serviceName());
 }
 
 // Only the guard writes control.json, so the next login runs the loop if it says active.
 export async function stopHere(d: StopDeps): Promise<number> {
   if (!(await loadedLabels(d.sys, d.uid, [AGENT_LABEL])).length) {
-    d.say("The loop isn't running here already.");
+    d.say(availability.loopNotRunningHere);
     return 0;
   }
   // Counted in passes, so a slow launchctl can't stretch it far past STOP_WAIT_MS and no clock step moves it.
@@ -69,31 +70,31 @@ export async function stopHere(d: StopDeps): Promise<number> {
     const loaded = await loadedLabels(d.sys, d.uid, [AGENT_LABEL]);
     if (!loaded.length) break;
     if (pass >= STOP_WAIT_MS / 1_000) {
-      const why = refused ?? `launchd still has it ${STOP_WAIT_MS / 1000} s after it was taken out`;
-      d.log?.(`stop: ${loaded.map((l) => `${l.label} (${l.state})`).join(", ")} still loaded: ${why}`);
-      d.say(`Could not stop the loop (${why}). Log out ${d.paths.service}: that stops it too.`);
+      const why = refused ?? availability.launchdStillHas(STOP_WAIT_MS / 1000);
+      d.log?.(availability.stopStillLoaded(loaded.map((l) => availability.loadedLabel(l.label, l.state)).join(", "), why));
+      d.say(availability.couldNotStop(why, d.paths.service));
       return 1;
     }
     for (const { label } of loaded.filter((l) => l.state !== "SIGTERMed")) {
       const r = await d.sys.run("/bin/launchctl", ["bootout", `${domain(d.uid)}/${label}`], { timeoutMs: LAUNCHCTL_MS });
-      if (r.code !== 0 && refused === undefined) refused = clean(r.stderr.trim()).slice(0, 120) || `launchctl exit ${r.code}`;
+      if (r.code !== 0 && refused === undefined) refused = clean(r.stderr.trim()).slice(0, 120) || availability.launchctlExit(r.code);
     }
     if (!told && pass >= 2) {
-      d.say("Waiting for the loop to end.");
+      d.say(availability.waitingForLoop);
       told = true;
     }
     await d.sys.sleep(1_000);
   }
   // Only now: a VM is never removed while a loop may still use it.
   if (d.cleanVms) {
-    const r = await d.cleanVms().catch((e: unknown) => (d.log?.(`stop: checking for the loop's VMs failed: ${e instanceof Error ? e.message : String(e)}`), undefined));
-    if (!r) d.say("Couldn't check for VMs the loop left. taskbox logs says why.");
+    const r = await d.cleanVms().catch((e: unknown) => (d.log?.(availability.stopCheckVmsFailed(e instanceof Error ? e.message : String(e))), undefined));
+    if (!r) d.say(availability.couldNotCheckVms);
     else {
-      if (r.removed) d.say(`Removed the ${r.removed === 1 ? "VM" : `${r.removed} VMs`} the loop left.`);
-      if (r.failed) d.say(`${r.failed === 1 ? "A VM" : `${r.failed} VMs`} the loop left couldn't be removed. Type taskbox prune to try again.`);
+      if (r.removed) d.say(availability.removedVms(r.removed === 1 ? availability.oneVm : availability.manyVms(r.removed)));
+      if (r.failed) d.say(availability.vmsNotRemoved(r.failed === 1 ? availability.aVm : availability.manyVms(r.failed)));
     }
   }
-  d.say(`Stopped here, at the box. control.json isn't changed while the guard is down, so logging in as ${d.paths.service} again starts the loop.`);
+  d.say(availability.stoppedHere(d.paths.service));
   return 0;
 }
 
@@ -103,7 +104,7 @@ export async function launchLoop(d: Pick<StopDeps, "sys" | "paths" | "uid">): Pr
   if (boot.code !== 0) await d.sys.run("/bin/launchctl", ["kickstart", `${domain(d.uid)}/${AGENT_LABEL}`], { timeoutMs: LAUNCHCTL_MS });
   for (let i = 0; i < 10 && !(await loopRunning(d.sys, d.uid)); i++) await d.sys.sleep(500);
   if (await loopRunning(d.sys, d.uid)) return undefined;
-  return clean(boot.stderr.trim()).slice(0, 120) || `launchctl exit ${boot.code}`;
+  return clean(boot.stderr.trim()).slice(0, 120) || availability.launchctlExit(boot.code);
 }
 
 // The note counts only while it was written with the guard down and the guard hasn't beaten since.
@@ -115,7 +116,7 @@ export interface StartedHere {
   mono: number;
 }
 export const startedHereFile = (p: Pick<Paths, "loopState">) => join(dirname(p.loopState), "started-here.json");
-const hereOf = (v: unknown): StartedHere | string => (isObj(v) && Object.keys(v).sort().join(",") === "boot,gen,mono,v" && v.v === 1 && Number.isSafeInteger(v.gen) && isBootId(v.boot) && Number.isSafeInteger(v.mono) ? (v as unknown as StartedHere) : "it isn't a start note taskbox writes");
+const hereOf = (v: unknown): StartedHere | string => (isObj(v) && Object.keys(v).sort().join(",") === "boot,gen,mono,v" && v.v === 1 && Number.isSafeInteger(v.gen) && isBootId(v.boot) && Number.isSafeInteger(v.mono) ? (v as unknown as StartedHere) : availability.startNoteInvalid);
 export function readStartedHere(p: Pick<Paths, "loopState">, owner: number): StartedHere | undefined {
   const r = readOwnedJson(startedHereFile(p), { owner, max: 256 }, hereOf);
   return r.kind === "ok" ? r.value : undefined;
@@ -131,15 +132,15 @@ export async function startHere(d: StopDeps & { rootUid?: number }): Promise<num
   const [boot, mono] = [await bootId(d.sys), await monoNow(d.sys)];
   if (c.kind === "ok" && c.value.availability !== "active" && boot && mono !== undefined) writeOwnedText(startedHereFile(d.paths), JSON.stringify({ v: 1, gen: c.value.gen, boot, mono }), { mode: 0o644, owner: d.uid });
   if (await loopRunning(d.sys, d.uid)) {
-    d.say("The loop runs already. It takes jobs as if active until the guard is back, which then writes the start.");
+    d.say(availability.loopRunsAlready);
     return 0;
   }
   const why = await launchLoop(d);
   if (why) {
-    d.say(`Could not start the loop (${why}). Log out ${d.paths.service} and log in again: that starts it.`);
+    d.say(availability.couldNotStart(why, d.paths.service));
     return 1;
   }
-  d.say("Started here, at the box. The guard writes the start in control.json once it is back.");
+  d.say(availability.startedHere);
   return 0;
 }
 
@@ -175,23 +176,23 @@ export const initialControl = (): Control => ({ v: 1, availability: "active", ge
 
 const ACTOR = /^[a-z][a-z0-9 ,.():+/=_-]{0,119}$/i;
 export function parseControl(v: unknown): Control | string {
-  if (!isObj(v)) return "it isn't an object";
+  if (!isObj(v)) return availability.controlNotObject;
   const allowed = new Set(["v", "availability", "gen", "since", "actor", "reason", "op", "stop", "force", "timeout", "forceAt", "forcing"]);
-  if (!Object.keys(v).every((k) => allowed.has(k))) return "it has fields taskbox doesn't write";
-  if (v.v !== CONTROL_V) return "its version isn't one taskbox reads";
-  if (!(AVAILABILITY as readonly unknown[]).includes(v.availability)) return "its availability isn't one taskbox reads";
-  if (!Number.isSafeInteger(v.gen) || (v.gen as number) < 0) return "its gen isn't a count";
-  if (!Number.isSafeInteger(v.since) || (v.since as number) < 0) return "its since isn't a time";
-  if (typeof v.actor !== "string" || !ACTOR.test(v.actor)) return "its actor isn't a short line";
-  if (v.reason !== undefined && !plain(v.reason, REASON_MAX)) return "its reason isn't a short line";
-  if (v.op !== undefined && !isId("op", v.op)) return "its op isn't an op id";
-  for (const k of ["stop", "force", "forcing"] as const) if (v[k] !== undefined && v[k] !== true) return `its ${k} isn't true`;
-  if (v.timeout !== undefined && (typeof v.timeout !== "string" || duration(v.timeout) === undefined)) return "its timeout isn't a duration";
-  if (v.forceAt !== undefined && !(isObj(v.forceAt) && isBootId(v.forceAt.boot) && Number.isSafeInteger(v.forceAt.mono) && Object.keys(v.forceAt).length === 2)) return "its forceAt isn't a point on the box's clock";
+  if (!Object.keys(v).every((k) => allowed.has(k))) return availability.controlExtraFields;
+  if (v.v !== CONTROL_V) return availability.controlVersion;
+  if (!(AVAILABILITY as readonly unknown[]).includes(v.availability)) return availability.controlAvailability;
+  if (!Number.isSafeInteger(v.gen) || (v.gen as number) < 0) return availability.controlGen;
+  if (!Number.isSafeInteger(v.since) || (v.since as number) < 0) return availability.controlSince;
+  if (typeof v.actor !== "string" || !ACTOR.test(v.actor)) return availability.controlActor;
+  if (v.reason !== undefined && !plain(v.reason, REASON_MAX)) return availability.controlReason;
+  if (v.op !== undefined && !isId("op", v.op)) return availability.controlOp;
+  for (const k of ["stop", "force", "forcing"] as const) if (v[k] !== undefined && v[k] !== true) return availability.controlNotTrue(k);
+  if (v.timeout !== undefined && (typeof v.timeout !== "string" || duration(v.timeout) === undefined)) return availability.controlTimeout;
+  if (v.forceAt !== undefined && !(isObj(v.forceAt) && isBootId(v.forceAt.boot) && Number.isSafeInteger(v.forceAt.mono) && Object.keys(v.forceAt).length === 2)) return availability.controlForceAt;
   const draining = v.availability === "draining";
-  if ((v.op !== undefined) !== draining) return "only a drain or a stop in progress has an op";
-  if (!draining && (v.stop || v.force || v.forceAt || v.forcing || v.timeout)) return "only a drain or a stop in progress is forced or stops";
-  if (v.force && !v.forceAt) return "a forced one has no deadline";
+  if ((v.op !== undefined) !== draining) return availability.controlOnlyDrainHasOp;
+  if (!draining && (v.stop || v.force || v.forceAt || v.forcing || v.timeout)) return availability.controlOnlyDrainForced;
+  if (v.force && !v.forceAt) return availability.controlNoDeadline;
   return v as unknown as Control;
 }
 
@@ -213,11 +214,11 @@ export type ControlRequest =
 const TAKES: Record<Action, readonly string[]> = { pause: ["reason"], drain: ["timeout", "force", "reason"], resume: [], stop: ["timeout", "force"], start: [] };
 export function argsProblem(action: Action, args: Record<string, unknown>): string | undefined {
   const takes = TAKES[action];
-  for (const k of Object.keys(args)) if (!takes.includes(k)) return takes.length ? `${action} takes ${takes.map((t) => `--${t}`).join(", ")} only` : `${action} takes no flags`;
-  if (args.reason !== undefined && (!plain(args.reason, REASON_MAX) || !String(args.reason).trim())) return `--reason is a line of at most ${REASON_MAX} printable characters`;
-  if (args.force !== undefined && args.force !== true) return "--force takes no value";
-  if (args.timeout !== undefined && (typeof args.timeout !== "string" || duration(args.timeout) === undefined)) return "--timeout takes a duration, such as 30m";
-  if (action === "drain" && args.force === true && (args.timeout === undefined || duration(String(args.timeout)) === 0)) return "drain --force needs --timeout: it stops what is left when that runs out";
+  for (const k of Object.keys(args)) if (!takes.includes(k)) return takes.length ? availability.takesOnly(action, takes.map((t) => `--${t}`).join(", ")) : availability.takesNoFlags(action);
+  if (args.reason !== undefined && (!plain(args.reason, REASON_MAX) || !String(args.reason).trim())) return availability.reasonLine(REASON_MAX);
+  if (args.force !== undefined && args.force !== true) return availability.forceNoValue;
+  if (args.timeout !== undefined && (typeof args.timeout !== "string" || duration(args.timeout) === undefined)) return availability.timeoutDuration;
+  if (action === "drain" && args.force === true && (args.timeout === undefined || duration(String(args.timeout)) === 0)) return availability.drainForceNeedsTimeout;
   return undefined;
 }
 
@@ -265,54 +266,54 @@ export function applyControl(s: Control, r: ControlRequest, now: ControlNow): Ap
   const ending = (why: string, state: "succeeded" | "cancelled" = "cancelled") => (s.op ? { ended: { op: s.op, state, why } } : {});
   switch (r.kind) {
     case "pause": {
-      if (s.availability === "active") return { state: next("paused", r.actor, r.reason ? { reason: r.reason } : {}), changed: true, ok: true, said: "Paused: the box takes no new jobs, and running jobs carry on. taskbox resume undoes it.", events: [{ type: "pause.paused", text: `The box was paused by ${r.actor}${r.reason ? `: ${r.reason}` : ""}.` }] };
-      return same(s, s.availability === "stopped" ? "The loop is stopped already. taskbox start starts it." : `The box is ${s.availability} already, so it takes no new jobs.`);
+      if (s.availability === "active") return { state: next("paused", r.actor, r.reason ? { reason: r.reason } : {}), changed: true, ok: true, said: availability.saidPaused, events: [{ type: "pause.paused", text: availability.eventPaused(r.actor, r.reason ? availability.eventReason(r.reason) : "") }] };
+      return same(s, s.availability === "stopped" ? availability.stoppedAlready : availability.boxIsAlready(s.availability));
     }
     case "drain":
     case "stop": {
       const want = paramsOf(r);
       // A forced one is timed on this boot's mono: with no reading it is refused, never accepted to force nothing.
-      if (r.force && !now.at) return { state: s, changed: false, ok: false, code: "failed", said: `The box's clock can't be read, so a forced ${r.kind} can't be timed. Ask again in a minute, or without --force.`, events: [] };
-      if (s.availability === "stopped") return same(s, "The loop is stopped already. taskbox start starts it.");
-      if (r.kind === "drain" && s.availability === "drained") return same(s, "Drained already: no job runs, and none starts until taskbox resume.");
+      if (r.force && !now.at) return { state: s, changed: false, ok: false, code: "failed", said: availability.clockUnreadable(r.kind), events: [] };
+      if (s.availability === "stopped") return same(s, availability.stoppedAlready);
+      if (r.kind === "drain" && s.availability === "drained") return same(s, availability.drainedAlready);
       if (s.availability === "draining") {
         const mine = r.kind === whatOf(s);
         if (r.kind === "stop" && !s.stop) {
-          return { state: next("draining", r.actor, { stop: true, ...forceOf(r) }), changed: true, ok: true, said: "Stopping: running jobs finish, then the loop stops. taskbox start cancels it.", start: { type: "stop", params: want }, ...ending("taskbox stop took it over"), events: [{ type: "stop.started", text: `${r.actor} started a stop, which takes the drain over.` }] };
+          return { state: next("draining", r.actor, { stop: true, ...forceOf(r) }), changed: true, ok: true, said: availability.saidStopping, start: { type: "stop", params: want }, ...ending(availability.opStopTookOver), events: [{ type: "stop.started", text: availability.eventStopTookOver(r.actor) }] };
         }
-        if (!mine) return busy(s, `A stop (${s.op}) is running. taskbox start cancels it.`);
+        if (!mine) return busy(s, availability.stopRunning(s.op));
         const had: Forced = { ...(s.force ? { force: true } : {}), ...(s.timeout !== undefined ? { timeout: s.timeout } : {}) };
-        if (sameAsk(had, r)) return same(s, `The ${r.kind} (${s.op}) is running already.`, { ok: true });
-        if (!s.force && r.force) return { state: { ...s, gen: s.gen + 1, ...forceOf(r) }, changed: true, ok: true, params: want, said: `The ${r.kind} now stops what is left ${r.timeoutMs ? `in ${r.timeout}` : "at once"}.`, events: [{ type: `${r.kind}.forced`, text: `${r.actor} made the ${r.kind} stop what is left ${r.timeoutMs ? `in ${r.timeout}` : "at once"}.` }] };
-        return busy(s, `A ${r.kind} (${s.op}) is running with other settings. taskbox op show ${s.op} -w follows it.`);
+        if (sameAsk(had, r)) return same(s, availability.runningAlready(r.kind, s.op), { ok: true });
+        if (!s.force && r.force) return { state: { ...s, gen: s.gen + 1, ...forceOf(r) }, changed: true, ok: true, params: want, said: availability.nowStops(r.kind, r.timeoutMs ? availability.inTime(r.timeout) : availability.atOnce), events: [{ type: `${r.kind}.forced`, text: availability.eventMadeStop(r.actor, r.kind, r.timeoutMs ? availability.inTime(r.timeout) : availability.atOnce) }] };
+        return busy(s, availability.runningOtherSettings(r.kind, s.op));
       }
       const reason = r.kind === "drain" && r.reason ? { reason: r.reason } : s.reason && s.availability === "paused" ? { reason: s.reason } : {};
       const state = next("draining", r.actor, { ...reason, ...(r.kind === "stop" ? { stop: true as const } : {}), ...forceOf(r) });
-      const said = r.kind === "stop" ? "Stopping: running jobs finish, then the loop stops. taskbox start cancels it." : "Draining: running jobs finish, and no new one starts. taskbox resume cancels it.";
-      return { state, changed: true, ok: true, said, start: { type: r.kind, params: want }, events: [{ type: `${r.kind}.started`, text: `${r.actor} started a ${r.kind}${r.kind === "drain" && r.reason ? `: ${r.reason}` : ""}.` }] };
+      const said = r.kind === "stop" ? availability.saidStopping : availability.saidDraining;
+      return { state, changed: true, ok: true, said, start: { type: r.kind, params: want }, events: [{ type: `${r.kind}.started`, text: availability.eventStarted(r.actor, r.kind, r.kind === "drain" && r.reason ? availability.eventReason(r.reason) : "") }] };
     }
     case "resume": {
-      if (s.availability === "active") return same(s, "The box is active already.");
-      if (s.availability === "stopped") return { state: s, changed: false, ok: false, code: "failed", said: "The loop is stopped. taskbox start starts it.", events: [] };
-      if (s.availability === "draining" && s.stop) return busy(s, `A stop (${s.op}) is running. taskbox start cancels it.`);
-      return { state: next("active", r.actor), changed: true, ok: true, said: s.availability === "draining" ? "Drain cancelled: the box takes new jobs again." : "Resumed: the box takes new jobs again.", ...ending(`cancelled by ${r.actor}`), events: [{ type: "resume.resumed", text: `${r.actor} resumed the box${s.availability === "draining" ? ", which cancels the drain" : ""}.` }] };
+      if (s.availability === "active") return same(s, availability.activeAlready);
+      if (s.availability === "stopped") return { state: s, changed: false, ok: false, code: "failed", said: availability.stoppedStartIt, events: [] };
+      if (s.availability === "draining" && s.stop) return busy(s, availability.stopRunning(s.op));
+      return { state: next("active", r.actor), changed: true, ok: true, said: s.availability === "draining" ? availability.saidDrainCancelled : availability.saidResumed, ...ending(availability.opCancelledBy(r.actor)), events: [{ type: "resume.resumed", text: availability.eventResumed(r.actor, s.availability === "draining" ? availability.eventCancelsDrain : "") }] };
     }
     case "start": {
-      if (s.availability === "active") return same(s, "The box is active already.", { kick: true });
-      const cancels = s.availability === "draining" ? `, which cancels the ${whatOf(s)}` : "";
-      const said = s.availability === "stopped" ? "Starting the loop: the box takes new jobs again." : s.availability === "draining" ? `${s.stop ? "Stop" : "Drain"} cancelled: the box takes new jobs again.` : "Started: the box takes new jobs again.";
-      return { state: next("active", r.actor), changed: true, ok: true, said, kick: true, ...ending(`cancelled by ${r.actor}`), events: [{ type: "start.started", text: `${r.actor} started the box${cancels}.` }] };
+      if (s.availability === "active") return same(s, availability.activeAlready, { kick: true });
+      const cancels = s.availability === "draining" ? availability.eventCancelsWhat(whatOf(s)) : "";
+      const said = s.availability === "stopped" ? availability.saidStartingLoop : s.availability === "draining" ? availability.saidCancelled(s.stop ? availability.wordStop : availability.wordDrain) : availability.saidStarted;
+      return { state: next("active", r.actor), changed: true, ok: true, said, kick: true, ...ending(availability.opCancelledBy(r.actor)), events: [{ type: "start.started", text: availability.eventStartedBox(r.actor, cancels) }] };
     }
     case "empty": {
       if (s.availability !== "draining" || r.gen !== s.gen) return same(s, "");
-      if (s.stop) return { state: next("stopped", s.actor), changed: true, ok: true, said: "Stopped: every job finished, and the loop stops.", ...ending("the loop stopped", "succeeded"), events: [{ type: "stop.stopped", text: "Every job finished, so the loop stops until taskbox start." }] };
-      return { state: next("drained", s.actor, s.reason ? { reason: s.reason } : {}), changed: true, ok: true, said: "Drained: no job runs.", ...ending("drained", "succeeded"), events: [{ type: "drain.drained", text: "Every job finished: the box is drained, and takes none until taskbox resume." }] };
+      if (s.stop) return { state: next("stopped", s.actor), changed: true, ok: true, said: availability.saidStoppedEmpty, ...ending(availability.opLoopStopped, "succeeded"), events: [{ type: "stop.stopped", text: availability.eventStopped }] };
+      return { state: next("drained", s.actor, s.reason ? { reason: s.reason } : {}), changed: true, ok: true, said: availability.saidDrainedEmpty, ...ending(availability.opDrained, "succeeded"), events: [{ type: "drain.drained", text: availability.eventDrained }] };
     }
     case "tick": {
       if (s.availability !== "draining" || !s.force || s.forcing || !s.forceAt) return same(s, "");
       // Another boot: the restart ended every job already, so there is nothing to force.
       if (!now.at || now.at.boot !== s.forceAt.boot || now.at.mono < s.forceAt.mono) return same(s, "");
-      return { state: { ...s, gen: s.gen + 1, forcing: true }, changed: true, ok: true, said: "", events: [{ type: `${whatOf(s)}.forcing`, text: `The ${whatOf(s)} reached its deadline, so the box stops the jobs still running.` }] };
+      return { state: { ...s, gen: s.gen + 1, forcing: true }, changed: true, ok: true, said: "", events: [{ type: `${whatOf(s)}.forcing`, text: availability.eventDeadline(whatOf(s)) }] };
     }
   }
 }
@@ -321,41 +322,41 @@ export function running(slots: unknown): string[] {
   if (!slots || typeof slots !== "object" || Array.isArray(slots)) return [];
   return Object.values(slots as Record<string, { slot?: unknown; job?: unknown }>)
     .filter((x) => x && x.slot === "running a job")
-    .map((x) => (typeof x.job === "string" ? x.job.replace(/[^\x20-\x7e]/g, " ").slice(0, 40) : "a job"));
+    .map((x) => (typeof x.job === "string" ? x.job.replace(/[^\x20-\x7e]/g, " ").slice(0, 40) : availability.aJob));
 }
 
 export interface Gate {
   wait?: { key: "paused"; text: string };
   gen: number;
   stopped: boolean;
-  forcing?: "a forced drain" | "a forced stop";
+  forcing?: typeof availability.forcedDrain | typeof availability.forcedStop;
 }
 export function controlGate(path: string, rootUid = 0, startedHere?: number): Gate {
   const r = readControl(path, rootUid);
   if (r.kind === "missing") return { gen: 0, stopped: false };
   if (r.kind === "ok" && startedHere === r.value.gen && r.value.availability !== "active") return { gen: r.value.gen, stopped: false };
-  if (r.kind === "bad") return { wait: { key: "paused", text: `the box's control.json can't be read (${r.why}), so no VM starts. The guard puts it right; taskbox check says why` }, gen: -1, stopped: false };
+  if (r.kind === "bad") return { wait: { key: "paused", text: availability.gateUnreadable(r.why) }, gen: -1, stopped: false };
   const c = r.value;
-  const why = c.reason ? ` (${clean(c.reason).slice(0, REASON_MAX)})` : "";
+  const why = c.reason ? availability.gateReason(clean(c.reason).slice(0, REASON_MAX)) : "";
   const text: Record<Availability, string> = {
     active: "",
-    paused: `taskbox pause${why}: no new jobs until taskbox resume`,
-    draining: c.stop ? "taskbox stop: running jobs finish, then the loop stops" : `taskbox drain${why}: running jobs finish, and no new one starts`,
-    drained: `drained${why}: no new jobs until taskbox resume`,
-    stopped: "taskbox stop: the loop stops until taskbox start",
+    paused: availability.gatePaused(why),
+    draining: c.stop ? availability.gateStopping : availability.gateDraining(why),
+    drained: availability.gateDrained(why),
+    stopped: availability.gateStopped,
   };
-  return { ...(c.availability !== "active" ? { wait: { key: "paused" as const, text: text[c.availability] } } : {}), gen: c.gen, stopped: c.availability === "stopped", ...(c.forcing ? { forcing: c.stop ? ("a forced stop" as const) : ("a forced drain" as const) } : {}) };
+  return { ...(c.availability !== "active" ? { wait: { key: "paused" as const, text: text[c.availability] } } : {}), gen: c.gen, stopped: c.availability === "stopped", ...(c.forcing ? { forcing: c.stop ? availability.forcedStop : availability.forcedDrain } : {}) };
 }
 
 export function availabilityLine(path: string, rootUid = 0): string | undefined {
   const r = readControl(path, rootUid);
   if (r.kind === "missing") return undefined;
-  if (r.kind === "bad") return `not known: control.json can't be read (${r.why}), so no new job starts`;
+  if (r.kind === "bad") return availability.lineUnreadable(r.why);
   const c = r.value;
   if (c.availability === "active") return undefined;
   const t = new Date(c.since).toISOString().slice(11, 16);
-  const what = c.availability === "draining" && c.stop ? "stopping" : c.availability;
-  return `${what} since ${t} UTC, by ${clean(c.actor).slice(0, 60)}${c.reason ? `: ${clean(c.reason).slice(0, REASON_MAX)}` : ""}${c.op ? ` (${c.op})` : ""}${c.forcing ? ", stopping the jobs left" : ""}`;
+  const what = c.availability === "draining" && c.stop ? availability.lineStopping : c.availability;
+  return availability.lineState(what, t, clean(c.actor).slice(0, 60), c.reason ? availability.lineReason(clean(c.reason).slice(0, REASON_MAX)) : "", c.op ? availability.lineOp(c.op) : "", c.forcing ? availability.lineForcing : "");
 }
 
 export interface ControlDeps {
@@ -393,21 +394,21 @@ export async function changeControl(d: ControlDeps, r: ControlRequest, now?: Con
   const actor = "actor" in r ? r.actor : "taskbox";
   const out = await withLock(d.state.control, async (): Promise<Changed & { kick?: true }> => {
     const got = readControl(d.state.control, d.rootUid);
-    if (got.kind === "bad") throw new Error(`control.json can't be read: ${got.why}`);
+    if (got.kind === "bad") throw new Error(availability.applyUnreadable(got.why));
     const s = got.kind === "ok" ? got.value : initialControl();
     if ((r.kind === "resume" || r.kind === "start") && r.onlyOp !== undefined && s.op !== r.onlyOp) {
       const was = readOp(ops, r.onlyOp);
       if (was.kind === "ok" && was.value.state === "running") {
-        const done = endOp(was.value, "cancelled", at.wall, { why: `cancelled by ${actor}; control.json didn't name it` });
+        const done = endOp(was.value, "cancelled", at.wall, { why: availability.opCancelledNotNamed(actor) });
         writeOp(ops, done);
         tell(d, opEvent(was.value, done));
       }
-      return { ok: true, said: `The ${was.kind === "ok" ? was.value.type : "op"} ${r.onlyOp} is cancelled. control.json didn't name it, so the box's availability is as it was.`, changed: false, state: s };
+      return { ok: true, said: availability.opCancelledAsWas(was.kind === "ok" ? was.value.type : availability.wordOp, r.onlyOp), changed: false, state: s };
     }
     // An update or a rollback past its drain holds the box down until it ends.
     if (r.kind === "start" || r.kind === "resume") {
       const holding = listOps(ops).ops.find((x) => x.state === "running" && (x.type === "update" || x.type === "rollback") && x.phases.indexOf(x.phase) > x.phases.indexOf("draining") && r.actor !== `${x.type} ${x.id}`);
-      if (holding) return { ok: false, code: "busy", said: `The box is down for the ${holding.type} ${holding.id}, which is ${holding.phase}, and starts again when it ends. taskbox op show ${holding.id} -w follows it.`, changed: false, state: s, op: holding.id };
+      if (holding) return { ok: false, code: "busy", said: availability.downForOp(holding.type, holding.id, holding.phase), changed: false, state: s, op: holding.id };
     }
     const a = applyControl(s, r, at);
     if (!a.changed) return { ok: a.ok, ...(a.code ? { code: a.code } : {}), said: a.said, changed: false, ...(s.op ? { op: s.op } : {}), state: s, ...(a.kick ? { kick: true as const } : {}) };
@@ -416,7 +417,7 @@ export async function changeControl(d: ControlDeps, r: ControlRequest, now?: Con
     if (a.start) {
       const running = listOps(ops).ops.filter((x) => x.state === "running" && x.id !== s.op);
       const b = begin(running, opType(a.start.type), { subject: "box", params: a.start.params, actor }, at.wall, d.rand ?? realRand);
-      if (b.kind !== "start") return { ok: false, code: "busy", said: b.kind === "busy" ? b.why : `A ${b.op.type} (${b.op.id}) is running already.`, changed: false, state: s };
+      if (b.kind !== "start") return { ok: false, code: "busy", said: b.kind === "busy" ? b.why : availability.opRunningAlready(b.op.type, b.op.id), changed: false, state: s };
       begun = b.op;
       state = { ...state, op: b.op.id };
     }
@@ -430,7 +431,7 @@ export async function changeControl(d: ControlDeps, r: ControlRequest, now?: Con
         const done = endOp(was.value, a.ended.state, at.wall, { why: a.ended.why });
         writeOp(ops, done);
         tell(d, opEvent(was.value, done));
-      } else d.log(`the ${a.ended.op} record couldn't be read (${was.kind === "bad" ? was.why : "missing"}); the next pass ends it if it runs`);
+      } else d.log(availability.opRecordUnreadable(a.ended.op, was.kind === "bad" ? was.why : availability.wordMissing));
     }
     if (begun) {
       const op = carried ? withProgress(begun, carried) : begun;
@@ -441,7 +442,7 @@ export async function changeControl(d: ControlDeps, r: ControlRequest, now?: Con
       const was = readOp(ops, state.op);
       if (was.kind === "ok" && was.value.state === "running") {
         let moved: Op = a.params ? { ...was.value, params: a.params } : was.value;
-        if (state.forcing && !s.forcing) moved = toPhase(moved, "forcing", { text: "stopping the jobs still running" });
+        if (state.forcing && !s.forcing) moved = toPhase(moved, "forcing", { text: availability.progressStoppingJobs });
         writeOp(ops, moved);
         tell(d, opEvent(was.value, moved));
       }
@@ -452,7 +453,7 @@ export async function changeControl(d: ControlDeps, r: ControlRequest, now?: Con
   const { kick, ...rest } = out;
   if (kick && d.kick && o.kick !== false) {
     const why = await d.kick().catch((e: unknown) => String((e as Error)?.message ?? e).slice(0, 120));
-    if (why) return { ...rest, ok: false, code: "failed", said: `${rest.said} But the loop couldn't be started: ${why}. Log out the service account and log in again: that starts it.`.slice(0, 240) };
+    if (why) return { ...rest, ok: false, code: "failed", said: availability.loopCouldNotBeStarted(rest.said, why).slice(0, 240) };
   }
   return rest;
 }
@@ -461,7 +462,7 @@ export async function cancelControlOp(c: HandlerCtx, op: Op, verb: "resume" | "s
   const { uidOf } = await import("./accounts.ts");
   const kick = async () => {
     const uid = await uidOf(c.sys, c.p.service).catch(() => undefined);
-    return uid === undefined ? "the service account's uid can't be read" : launchLoop({ sys: c.sys, paths: c.p, uid });
+    return uid === undefined ? availability.serviceUidUnreadable : launchLoop({ sys: c.sys, paths: c.p, uid });
   };
   const x = await changeControl({ sys: c.sys, state: c.state, rootUid: c.rootUid, ...(c.chown ? { chown: c.chown } : {}), events: c.events, log: c.log, kick }, { kind: verb, actor, onlyOp: op.id });
   return x.ok ? { ok: true, said: x.said } : { ok: false, code: x.code ?? "failed", said: x.said };
@@ -475,10 +476,10 @@ export function reconcileOps(d: Pick<ControlDeps, "state" | "rootUid" | "chown" 
   const did: string[] = [];
   for (const op of listOps(ops).ops) {
     if (op.state !== "running" || (op.type !== "drain" && op.type !== "stop") || op.id === named) continue;
-    const done = endOp(op, "failed", now, { why: "control.json doesn't name it: the box stopped between two writes, or control.json was written again" });
+    const done = endOp(op, "failed", now, { why: availability.opNotNamed });
     writeOp(ops, done);
     tell(d, opEvent(op, done));
-    did.push(`ended the ${op.type} ${op.id}, which control.json doesn't name`);
+    did.push(availability.reconcileEnded(op.type, op.id));
   }
   if (named && ctl.kind === "ok" && readOp(ops, named).kind === "missing") {
     const c = ctl.value;
@@ -488,7 +489,7 @@ export function reconcileOps(d: Pick<ControlDeps, "state" | "rootUid" | "chown" 
       const op: Op = { ...b.op, id: named, ...(c.forcing ? { phase: "forcing" } : {}) };
       writeOp(ops, op);
       tell(d, opEvent(undefined, op));
-      did.push(`wrote the ${op.type} ${named} control.json names, which had no record`);
+      did.push(availability.reconcileWrote(op.type, named));
     }
   }
   return did;
@@ -499,7 +500,7 @@ function tell(d: Pick<ControlDeps, "events" | "log">, e: { type: string; text: s
   try {
     d.events.write({ ...e, text: e.text.slice(0, 240) });
   } catch (x) {
-    d.log(`an event wasn't written (${e.type}): ${String((x as Error)?.message ?? x).slice(0, 120)}`);
+    d.log(availability.eventNotWritten(e.type, String((x as Error)?.message ?? x).slice(0, 120)));
   }
 }
 
@@ -507,10 +508,10 @@ function tell(d: Pick<ControlDeps, "events" | "log">, e: { type: string; text: s
 export function healControl(d: Pick<ControlDeps, "state" | "rootUid" | "chown" | "events" | "log">, now: number): boolean {
   const r = readControl(d.state.control, d.rootUid);
   if (r.kind !== "bad") return false;
-  d.log(`control.json couldn't be read (${r.why}), so it is written again as paused`);
-  const s: Control = { v: 1, availability: "paused", gen: Math.max(1, now), since: now, actor: "taskbox", reason: "control.json couldn't be read" };
+  d.log(availability.controlRewritten(r.why));
+  const s: Control = { v: 1, availability: "paused", gen: Math.max(1, now), since: now, actor: "taskbox", reason: availability.rewrittenReason };
   writeControl(d, s);
-  tell(d, { type: "pause.paused", text: `The box paused itself: control.json couldn't be read (${r.why}). taskbox resume undoes it.`, subject: "box", actor: "taskbox" });
+  tell(d, { type: "pause.paused", text: availability.eventPausedItself(r.why), subject: "box", actor: "taskbox" });
   for (const l of reconcileOps(d, now)) d.log(l);
   return true;
 }

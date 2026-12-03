@@ -1,4 +1,5 @@
 import type { BoxCtx, CommandSpec, ErrorBody } from "../command.ts";
+import { jobs } from "../copy/index.ts";
 
 async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unknown>; exit: number }> {
   const { readStateJson } = await import("../config.ts");
@@ -8,7 +9,7 @@ async function list(c: BoxCtx, json: boolean): Promise<{ v3?: Record<string, unk
   const t = toolsStateOf(readStateJson<{ tools?: unknown }>(c.p.loopState)?.tools);
   if (json) return { v3: { answers: 3, kind: "tools", ...(t ?? { enabled: null }) } as unknown as Record<string, unknown>, exit: 0 };
   for (const l of toolsScreen(t)) c.say(l);
-  for (const l of footer(await stateNow(c.ops), t ? `Listed ${t.pins.length} pinned tools.` : "Nothing.")) c.say(l);
+  for (const l of footer(await stateNow(c.ops), t ? jobs.toolsListed(t.pins.length) : jobs.toolsNothing)) c.say(l);
   return { exit: 0 };
 }
 
@@ -16,9 +17,9 @@ const err = (code: ErrorBody["code"], message: string, fix: string | null, who: 
 
 async function refresh(c: BoxCtx): Promise<{ exit: number; result?: Record<string, unknown>; error?: ErrorBody }> {
   if (c.cu === undefined || c.uid !== c.cu) {
-    const line = `taskbox tool refresh is the service account's, at the box. The loop refreshes the tools by itself after a settings change and at its start.`;
+    const line = jobs.toolRefreshNotYours;
     if (!c.json) c.say(line);
-    return { exit: 1, error: err("denied", line, "taskbox tool refresh as the service account", "at-the-box") };
+    return { exit: 1, error: err("denied", line, jobs.toolRefreshFix, "at-the-box") };
   }
   const { loopState } = await import("../core/paths.ts");
   const { readOp } = await import("../core/ops.ts");
@@ -37,26 +38,26 @@ async function refresh(c: BoxCtx): Promise<{ exit: number; result?: Record<strin
   }
   const id = got.op.id;
   const say = (l: string) => (c.json ? c.err(l) : c.say(l));
-  say(`${got.attached ? "Watching the tool refresh in progress" : "Asked the loop to refresh the tools"}: ${id}. It re-checks every hash, fetches what is missing, and bakes each kind's base VM again if its tools changed. taskbox op cancel ${id} stops it.`);
+  say(jobs.toolRefreshAsked(got.attached ? jobs.toolRefreshWatching : jobs.toolRefreshAskedLoop, id));
   const { loopRunning } = await import("../availability.ts");
-  if (!(await loopRunning(sys, c.uid).catch(() => true))) say("The loop isn't running, so the refresh starts when it does: taskbox start.");
+  if (!(await loopRunning(sys, c.uid).catch(() => true))) say(jobs.toolRefreshLoopDown);
   if (c.flags.detach) return { exit: 0, result: { op: id } };
   const limit = typeof c.flags.timeout === "string" ? (duration(c.flags.timeout) ?? 0) : 0;
   const until = limit ? sys.now() + limit : Infinity;
   let shown = "";
   for (;;) {
     const r = readOp(f, id);
-    if (r.kind !== "ok") return { exit: 1, error: err("failed", "the refresh's record can't be read", null) };
+    if (r.kind !== "ok") return { exit: 1, error: err("failed", jobs.toolRefreshRecordUnreadable, null) };
     const op = r.value;
-    const line = `${op.phase}${op.progress?.text ? `: ${op.progress.text}` : ""}`;
+    const line = jobs.toolRefreshPhase(op.phase, op.progress?.text ? jobs.toolRefreshProgress(op.progress.text) : "");
     if (line !== shown && op.state === "running") say((shown = line));
     if (op.state !== "running") {
-      const text = op.state === "succeeded" ? `The tool refresh is ${String(op.result?.text ?? "done")}.` : `The tool refresh ${op.state}${op.why ? `: ${op.why}` : "."}`;
+      const text = op.state === "succeeded" ? jobs.toolRefreshSucceeded(String(op.result?.text ?? jobs.toolRefreshDone)) : jobs.toolRefreshEnded(op.state, op.why ? jobs.toolRefreshWhy(op.why) : ".");
       say(text);
       return op.state === "succeeded" ? { exit: 0, result: { op: id, state: op.state } } : { exit: 1, result: { op: id, state: op.state }, error: err("failed", text, null) };
     }
     if (sys.now() >= until) {
-      say(`Stopped watching after ${String(c.flags.timeout)}. The refresh carries on. taskbox op show ${id} -w watches it again.`);
+      say(jobs.toolRefreshStoppedWatching(String(c.flags.timeout), id));
       return { exit: 3, result: { op: id, state: "running" } };
     }
     await sys.sleep(2_000);
@@ -66,7 +67,7 @@ async function refresh(c: BoxCtx): Promise<{ exit: number; result?: Record<strin
 export const commands: CommandSpec[] = [
   {
     path: ["tool", "list"],
-    summary: "Each pinned tool: state, size, hash, and the base VM each kind's jobs clone.",
+    summary: jobs.toolListSummary,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
@@ -79,7 +80,7 @@ export const commands: CommandSpec[] = [
   },
   {
     path: ["tool", "refresh"],
-    summary: "Re-checks every pinned tool, fetches what is missing, and bakes each kind's base VM. Never changes pins.",
+    summary: jobs.toolRefreshSummary,
     who: ["service"],
     flags: ["json", "timeout", "detach"],
     run: async (c) => {

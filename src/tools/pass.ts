@@ -12,6 +12,7 @@ import { readRefresh, type RefreshSteps } from "./refresh.ts";
 import { entriesFor, type ToolOs, type ToolsView } from "./settings.ts";
 import type { PinView, ToolsState } from "./state.ts";
 import { blobPath, buildGeneration, dropBadBlobs, ensureStore, type Generation, type Store, storeBytes } from "./store.ts";
+import { jobs } from "../copy/index.ts";
 
 export const VERIFY_EVERY_MS = 24 * 3600_000;
 export const RETRY_MS = 30 * 60_000;
@@ -93,7 +94,7 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
     if (verify) {
       steps?.phase("verifying");
       const bad = await dropBadBlobs(t.store);
-      for (const b of bad) t.event("tool.failed", `A stored tool, ${b.slice(0, 12)}, didn't match its hash, so it is fetched again.`, { sha256: b });
+      for (const b of bad) t.event("tool.failed", jobs.passStoredToolBad(b.slice(0, 12)), { sha256: b });
       run.verifiedAt = now();
     }
     steps?.phase("fetching");
@@ -107,19 +108,19 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
         continue;
       }
       const stop = t.stopIf();
-      if (stop) throw new Error(`stopped: ${stop}`);
+      if (stop) throw new Error(jobs.stoppedBecause(stop));
       const left = fetchUntil - now();
       if (left <= 0) {
-        run.pinWhy.set(key, "waits for the next pass: this pass's time for downloads ran out");
+        run.pinWhy.set(key, jobs.passWaitsNextPass);
         continue;
       }
       const room = await t.roomBytes();
       if (room === undefined || room <= 0) {
-        run.pinWhy.set(key, room === undefined ? "waits: the free disk can't be read" : "has no room: the cache is at maxGB or the disk at its floor");
+        run.pinWhy.set(key, room === undefined ? jobs.passWaitsDiskUnreadable : jobs.passNoRoom);
         continue;
       }
-      show(`fetching ${e.name}`);
-      steps?.progress(`fetching ${e.name}`);
+      show(jobs.passFetching(e.name));
+      steps?.progress(jobs.passFetching(e.name));
       let shown = 0;
       const r = await fetchBlob(
         t.fetch,
@@ -129,18 +130,18 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
         (bytes) => {
           if (bytes - shown < 50e6) return;
           shown = bytes;
-          steps?.progress(`fetching ${e.name}, ${Math.round(bytes / 1e6)} MB`);
+          steps?.progress(jobs.passFetchingMb(e.name, Math.round(bytes / 1e6)));
         },
         Math.min(FETCH_CEILING_MS, left),
       );
       if (r.ok) {
         run.pinWhy.delete(key);
-        t.log(`fetched ${e.name} (${r.bytes} bytes)`);
-        t.event("tool.fetched", `Fetched ${e.name}, ${Math.round(r.bytes / 1e6)} MB, and its hash matched.`, { name: e.name, os: e.os, sha256: e.sha256, bytes: r.bytes });
+        t.log(jobs.passFetchedLog(e.name, r.bytes));
+        t.event("tool.fetched", jobs.passFetchedEvent(e.name, Math.round(r.bytes / 1e6)), { name: e.name, os: e.os, sha256: e.sha256, bytes: r.bytes });
       } else {
         run.pinWhy.set(key, r.why);
-        t.log(`could not fetch ${e.name}: ${r.why}`);
-        t.event("tool.failed", `${e.name} wasn't fetched: ${r.why}. Its jobs download it as before.`, { name: e.name, os: e.os, sha256: e.sha256 });
+        t.log(jobs.passFetchFailedLog(e.name, r.why));
+        t.event("tool.failed", jobs.passFetchFailedEvent(e.name, r.why), { name: e.name, os: e.os, sha256: e.sha256 });
       }
     }
     steps?.phase("building");
@@ -149,7 +150,7 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
       const { gen } = await buildGeneration(t.store, os, entriesFor(t.view, os));
       if (gen) run.gens[os] = gen;
       else delete run.gens[os];
-      if (gen && gen.id !== was) t.event("tool.generation", `Generation ${gen.id.slice(0, 7)} holds ${gen.manifest.entries.length} ${os} tools.`, { os, gen: gen.id, tools: gen.manifest.entries.length });
+      if (gen && gen.id !== was) t.event("tool.generation", jobs.passGeneration(gen.id.slice(0, 7), gen.manifest.entries.length, os), { os, gen: gen.id, tools: gen.manifest.entries.length });
       if (gen?.id !== was) run.cleanupOwed = true;
     }
     steps?.phase("baking");
@@ -163,40 +164,40 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
       }
       if (!asked && backedOff(run, kind, gen, now())) continue;
       const stop = t.stopIf();
-      if (stop) throw new Error(`stopped: ${stop}`);
+      if (stop) throw new Error(jobs.stoppedBecause(stop));
       const noRoom = await t.bakeRoom(gen);
       if (noRoom) {
-        const why = `waits: no room for the bake: ${noRoom}`;
-        if (run.bakeWhy[kind] !== why) t.event("tool.failed", `The ${kind} bake waits: there is no room for it on the disk (${noRoom}). Its jobs clone the last good base, or the image.`, { kind, gen: gen.id });
+        const why = jobs.passBakeNoRoom(noRoom);
+        if (run.bakeWhy[kind] !== why) t.event("tool.failed", jobs.passBakeNoRoomEvent(kind, noRoom), { kind, gen: gen.id });
         run.bakeWhy[kind] = why;
         continue;
       }
       const got = await t.claim(kind);
       if (typeof got === "string") {
-        run.bakeWhy[kind] = `waits: ${got}`;
+        run.bakeWhy[kind] = jobs.passBakeWaits(got);
         continue;
       }
       held = true;
       try {
-        show(`baking ${kind}`);
-        steps?.progress(`baking ${kind}`);
+        show(jobs.passBaking(kind));
+        steps?.progress(jobs.passBaking(kind));
         const r = await bake({ engine: t.engine, sys: t.sys, log: t.log, size: got.size, guest: t.guestOf(kind), gate: t.gate, stopIf: t.stopIf, step: (x) => steps?.progress(x) }, t.store, kind, image, gen);
         if (r.ok) {
           delete run.bakeWhy[kind];
           delete run.bakeFails[kind];
           run.cleanupOwed = true;
-          t.event("tool.baked", `Baked ${r.base.name}: ${gen.manifest.entries.length} tools, gen ${gen.id.slice(0, 7)}.`, { kind, base: r.base.name, gen: gen.id, image });
+          t.event("tool.baked", jobs.passBaked(r.base.name, gen.manifest.entries.length, gen.id.slice(0, 7)), { kind, base: r.base.name, gen: gen.id, image });
         } else if (r.stopped) {
           run.bakeWhy[kind] = r.why;
-          t.event("tool.failed", `The ${kind} bake stopped: ${r.why}. Its jobs clone the last good base, or the image.`, { kind, gen: gen.id });
-          throw new Error(`stopped: ${r.why}`);
+          t.event("tool.failed", jobs.passBakeStoppedEvent(kind, r.why), { kind, gen: gen.id });
+          throw new Error(jobs.stoppedBecause(r.why));
         } else {
           const was = run.bakeFails[kind];
           const n = was && was.gen === gen.id ? was.n + 1 : 1;
           const wait = Math.min(RETRY_MS * 2 ** (n - 1), BAKE_BACKOFF_MAX_MS);
           run.bakeFails[kind] = { gen: gen.id, n, next: now() + wait };
-          run.bakeWhy[kind] = `failed ${n === 1 ? "once" : `${n} times`}: ${r.why}; it tries again in ${Math.round(wait / 60_000)} min`;
-          t.event("tool.failed", `The ${kind} bake failed${n > 1 ? ` ${n} times in a row` : ""}: ${r.why}. Its jobs clone the last good base, or the image.`, { kind, gen: gen.id, failures: n });
+          run.bakeWhy[kind] = jobs.passBakeFailed(n === 1 ? jobs.passOnce : jobs.passTimes(n), r.why, Math.round(wait / 60_000));
+          t.event("tool.failed", jobs.passBakeFailedEvent(kind, n > 1 ? jobs.passTimesInARow(n) : "", r.why), { kind, gen: gen.id, failures: n });
         }
       } finally {
         got.release();
@@ -224,8 +225,8 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
             const r = await cleanup({ engine: t.engine, log: t.log }, t.store, { bases: keepBases, gens, blobs: new Set(t.view.entries.map((e) => e.sha256)) });
             if (r.failed.length) {
               run.cleanupFails++;
-              run.cleanupWhy = `couldn't remove ${r.failed.join(", ")}`;
-              t.event("tool.failed", `The tool cache couldn't remove ${r.failed.join(", ")}, which still take disk.`, { failed: r.failed });
+              run.cleanupWhy = jobs.passCleanupWhy(r.failed.join(", "));
+              t.event("tool.failed", jobs.passCleanupEvent(r.failed.join(", ")), { failed: r.failed });
             } else {
               run.cleanupOwed = false;
               run.cleanupFails = 0;
@@ -242,11 +243,11 @@ export async function toolsPass(t: ToolsLoop, run: ToolsRun): Promise<boolean> {
     const waits = [...(retry ? [now() + RETRY_MS] : []), ...Object.values(run.bakeFails).map((f) => f!.next)];
     run.next = waits.length ? Math.min(...waits) : 0;
     const left = [...run.pinWhy.keys(), ...Object.keys(run.bakeWhy)];
-    steps?.done(left.length ? `done, with ${left.join(", ")} still waiting` : "done");
+    steps?.done(left.length ? jobs.passDoneWaiting(left.join(", ")) : jobs.passDone);
   } catch (e) {
     run.why = (e as Error).message;
     run.next = now() + RETRY_MS;
-    t.log(`the tool cache: ${run.why}`);
+    t.log(jobs.passLog(run.why));
     steps?.fail(run.why);
   } finally {
     run.busy = false;

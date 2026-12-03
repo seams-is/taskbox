@@ -1,10 +1,11 @@
 import type { CommandSpec } from "../command.ts";
 import { REASON } from "./resume.ts";
+import { availability } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["pause"],
-    summary: "Takes no new jobs. Running jobs carry on. taskbox resume undoes it.",
+    summary: availability.pauseSummary,
     who: ["owner", "service"],
     flags: ["json", "signed"],
     options: [REASON],

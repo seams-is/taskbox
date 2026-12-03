@@ -3,6 +3,7 @@
 import { BUG_IF_STAYS } from "./bug.ts";
 import { serviceName } from "./names.ts";
 import { hhmm } from "./clock.ts";
+import { jobs } from "./copy/index.ts";
 
 export interface Beat {
   at: number;
@@ -55,19 +56,19 @@ export function restartsState(loop: { selfRestartCount?: number; selfRestartSinc
   const n = loop.selfRestartCount ?? 0;
   const since = loop.selfRestartSince;
   if (n < RESTARTS_TO_REPORT || since === undefined || now - since > RESTARTS_WINDOW_MS) return undefined;
-  return { word: "Failing", detail: `the loop has been restarted ${n} times since ${hhmm(since)}, because it kept stopping`, next: `At the box: as ${serviceName()}, type taskbox stop, then taskbox start. ${BUG_IF_STAYS}` };
+  return { word: "Failing", detail: jobs.loopRestartedTimes(n, hhmm(since)), next: jobs.loopRestartedNext(serviceName(), BUG_IF_STAYS) };
 }
 
-export const staleRestart = () => `At the box: as ${serviceName()}, type taskbox stop, then taskbox start.`;
+export const staleRestart = () => jobs.loopStaleRestart(serviceName());
 export function beatState(loop: Parameters<typeof staleBeat>[0] & { endingAt?: number }, now: number): { word: "Failing"; detail: string; next: string } | undefined {
   const st = staleBeat(loop, now);
   if (!st) return undefined;
-  const which = (loop.slotCount ?? 1) > 1 ? `slot ${st.slot}, ` : "";
-  const detail = `the loop hasn't moved since ${hhmm(st.beat.at)} (${which}${st.beat.phase})`;
-  if (loop.endingAt !== undefined) return { word: "Failing", detail: `${detail}, while it was ending`, next: staleRestart() };
+  const which = (loop.slotCount ?? 1) > 1 ? jobs.loopHungSlot(st.slot) : "";
+  const detail = jobs.loopHung(hhmm(st.beat.at), which, st.beat.phase);
+  if (loop.endingAt !== undefined) return { word: "Failing", detail: jobs.loopHungEnding(detail), next: staleRestart() };
   return {
     word: "Failing",
     detail,
-    next: `Waits by itself: the loop restarts itself within a minute or two, and if it is frozen, the guard restarts it a few minutes later. If this stays, at the box: as ${serviceName()}, type taskbox stop, then taskbox start.`,
+    next: jobs.loopHungNext(serviceName()),
   };
 }

@@ -1,13 +1,14 @@
 import type { CommandSpec } from "../command.ts";
+import { jobs } from "../copy/index.ts";
 
 export const commands: CommandSpec[] = [
   {
     path: ["connect", "status"],
-    summary: "Both GitHub Apps, their keys' ages, and an unfinished connect.",
+    summary: jobs.connectStatusSummary,
     who: ["anyone"],
     flags: ["json"],
     shell: true,
-    did: "Showed the GitHub Apps.",
+    did: jobs.connectStatusDid,
     async run(c) {
       const { dirname, join } = await import("node:path");
       const { loadConfig } = await import("../config.ts");
@@ -20,9 +21,9 @@ export const commands: CommandSpec[] = [
       const s = connectStatus({ cfg, sys: c.ops.sys, keys: { dir: brokerPathsOf(c.p).keys, ownerUid: -1, ownerGid: -1 }, pendingFile: join(dirname(c.p.boxSettings), "connect-pending.json") });
       for (const a of s.apps) {
         const name = ROLE_NAME[a.role];
-        if (!a.appId) c.say(`${name}: none. Type taskbox connect github.`);
-        else c.say(`${name}: ${a.slug ?? `App ${a.appId}`} (App ${a.appId}), key ${a.key === "unseen" ? "with the GitHub key keeper, which this user can't list" : a.key}${a.keyAgeDays !== undefined ? `, ${a.keyAgeDays} days old` : ""}.`);
-        if (a.pending) c.say(`  Unfinished: ${a.pending.slug} (App ${a.pending.appId}) waits for its install. taskbox connect github finishes it.`);
+        if (!a.appId) c.say(jobs.connectAppNone(name));
+        else c.say(jobs.connectAppLine(name, a.slug ?? jobs.connectAppId(a.appId), a.appId, a.key === "unseen" ? jobs.connectKeyUnseen : a.key, a.keyAgeDays !== undefined ? jobs.connectKeyAge(a.keyAgeDays) : ""));
+        if (a.pending) c.say(jobs.connectAppUnfinished(a.pending.slug, a.pending.appId));
       }
       return { exit: 0, result: { apps: s.apps, unfinished: s.unfinished, org: cfg.org, jobsFrom: cfg.jobsFrom } };
     },
