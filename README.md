@@ -10,7 +10,7 @@ Taskbox opens in the menu bar and walks you through setup, Tailscale included: i
 
 - **One account per Mac:** taskbox runs as the account that installed it, while it's logged in. It never creates or switches accounts.
 - **No macOS settings changed:** sleep, the firewall, updates and sharing stay as you set them. Taskbox shows each one that matters as a check, with a button that opens its Settings pane.
-- **FileVault on or off:** either works.
+- **FileVault on or off:** either works. A FileVault Mac that restarts waits at its unlock screen; the other Macs say so.
 - **Reboots:** while a Mac restarts, or waits for someone to log in after it, the other Macs show it as offline or waiting for login. Work that was running fails as interrupted; nothing runs twice by itself.
 
 ## Add a Mac
@@ -21,7 +21,7 @@ Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu, 
 taskbox pair taskbox-1
 ```
 
-Both Macs show a code: confirm it matches.
+Both Macs show a code: in each Mac's menu, type the code the other shows, with Touch ID or the Mac's password.
 
 ## Run a job
 
@@ -53,6 +53,10 @@ taskbox run --kind linux --no-secrets -- make test
 
 The first sets it for the Mac you type it on, the second for one job.
 
+## GitHub jobs
+
+`taskbox setup --offer vm,github` and then `taskbox connect github ORG` make this Mac's own GitHub App. Its VMs then take jobs as one-job runners labelled `self-hosted, taskbox` (or `taskbox-no-secrets` on a Mac that takes none).
+
 ## Serve
 
 ```
@@ -62,6 +66,10 @@ taskbox serve ./site 8080 --for 2h
 That gives a public URL for a server in its own Linux VM, closed after `--for`. The menu shows each service's URL and time left, with Extend and Close.
 
 `taskbox help` lists every command.
+
+## Remove
+
+**Remove…** in the menu takes everything away with one admin approval and lists what it removed. Tart images in `~/.tart` stay.
 
 ## Build
 
