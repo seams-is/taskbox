@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTar } from "../src/controller/unpack.ts";
-import { gitTreeSha } from "../src/hop.ts";
+import { readTar } from "../src/release/unpack.ts";
+import { gitTreeSha } from "../src/release/tree.ts";
 import { describeStatement, NAMESPACE, parseStatement, SIGNATURE, signerPrints, STATEMENT, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
 import { listOf, REVOKES } from "../src/release/revokes.ts";
 

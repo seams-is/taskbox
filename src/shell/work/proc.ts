@@ -1,7 +1,7 @@
 // The one seam between the work executors and the machine: start a process, wait for it, read its lines.
 // Tests give a fake; nothing here inherits the agent's environment, so each child gets only what it is given.
 import { closeSync, openSync } from "node:fs";
-import { type Clock, realClock } from "../../clock.ts";
+import { type Clock, realClock } from "../clock.ts";
 
 export type Exit = { code: number } | { signal: string };
 export const exitText = (e: Exit) => ("code" in e ? `exit ${e.code}` : `signal ${e.signal}`);

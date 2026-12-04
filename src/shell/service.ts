@@ -3,8 +3,8 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { type Clock, realClock } from "../clock.ts";
-import { realRun } from "../controller/run.ts";
+import { type Clock, realClock } from "./clock.ts";
+import { realRun } from "./run.ts";
 import { type Offers, status } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
@@ -17,12 +17,11 @@ import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, setup, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
-import { EMBEDDED } from "../embedded.ts";
+import { EMBEDDED } from "./embedded.ts";
 import { APP } from "./update/app.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, tartPath } from "./setup/tart.ts";
-import { proveGithub } from "./setup/github.ts";
-import { realSys } from "../sys.ts";
+import { proveGithub, realGithubSys } from "./setup/github.ts";
 
 export const SHELL_VERSION = "4.0.0-rc.1";
 
@@ -173,10 +172,9 @@ export async function runAgent(): Promise<never> {
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, gui: false, noSecrets: false };
   const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
-  const sys = realSys(home);
   const tools = {
     tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
-    github: () => proveGithub(sys, paths.dir),
+    github: () => proveGithub(realGithubSys, paths.dir),
   };
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
   let updater: Updater | undefined;

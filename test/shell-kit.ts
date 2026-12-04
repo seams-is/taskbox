@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, sign as ecSign } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Clock } from "../src/clock.ts";
+import type { Clock } from "../src/shell/clock.ts";
 import type { Facts } from "../src/engine/index.ts";
 import { Agent, type Host, type Transport } from "../src/shell/agent.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";

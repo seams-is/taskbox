@@ -4,8 +4,8 @@
 // sends only to them. There is no taskbox-owned tailscaled: it is the Mac's own Tailscale.
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { Clock } from "../clock.ts";
-import { isTailscaleAddress } from "../controller/tailscale.ts";
+import type { Clock } from "./clock.ts";
+import { isTailscaleAddress } from "./tailnet.ts";
 import type { Agent, Transport } from "./agent.ts";
 import { BODY_MAX, PEER_PORT } from "./wire.ts";
 

@@ -4,10 +4,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Fetch } from "../../controller/releases.ts";
-import { get } from "../../controller/releases.ts";
-import type { Runner } from "../../controller/run.ts";
-import { EMBEDDED } from "../../embedded.ts";
+import { type Fetch, get } from "../fetch.ts";
+import type { Runner } from "../run.ts";
+import { EMBEDDED } from "../embedded.ts";
 
 export const TAR = "/usr/bin/tar";
 export interface Pin {

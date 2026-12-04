@@ -1,15 +1,13 @@
 // Setup's GitHub step: one GitHub App for this Mac, made from a manifest in the person's own browser and
-// installed by them on their org, with the code taskbox's v3 connect uses (src/connect.ts, src/listen.ts,
-// src/github.ts). The App's key stays in the user's own taskbox folder (0700, the key 0600); nothing of it is
-// sent anywhere but GitHub. The agent proves it at each setup pass: the App answers, installed once, on the
+// installed by them on their org (github-app.ts, listen.ts). The App's key stays in the user's own taskbox
+// folder (0700, the key 0600); nothing of it is sent anywhere but GitHub. The agent proves it at each setup pass: the App answers, installed once, on the
 // org, on selected repositories, with its own rights and no more.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appName, conversionProblem, hookProblem, installationProblem, installationsOf, installPage, publicProblem } from "../../connect.ts";
-import { AppClient, apiCall, bodyOf } from "../../github.ts";
-import { type ListenEvent, serveOnce } from "../../listen.ts";
-import type { Sys } from "../../sys.ts";
+import { realClock } from "../clock.ts";
+import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationsOf, installPage, publicProblem } from "./github-app.ts";
+import { type ListenEvent, serveOnce } from "./listen.ts";
 
 export const ROLE = "runner" as const;
 export const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -22,7 +20,8 @@ export interface GithubRecord {
   slug: string;
 }
 
-export type GithubSys = Pick<Sys, "fetch" | "timeout" | "now" | "sleep">;
+export type { GithubSys };
+export const realGithubSys: GithubSys = { ...realClock, fetch: (url, init) => fetch(url, init) };
 const quiet = { secret: () => {} };
 
 export const githubDir = (support: string) => join(support, "github");

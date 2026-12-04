@@ -4,7 +4,7 @@
 // the install's own handlers. Nothing else changes the model: the CLI and peers send events here.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Clock } from "../clock.ts";
+import type { Clock } from "./clock.ts";
 import {
   type By, type Command, create, type Effect, type Event, type Facts, type Fact, type Model, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";

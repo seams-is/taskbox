@@ -1,14 +1,16 @@
 // This Mac's device key: a P-256 key made in the Secure Enclave by Apple's sc_auth, used through Apple's
-// ssh-keygen and its Secure Enclave provider (as the approver key on main is). It is presence-free, so the
+// ssh-keygen and its Secure Enclave provider. It is presence-free, so the
 // background process can sign every read and answer; it says which Mac signed, never that a person was there.
 // The handle file names the enclave key and holds no secret: copied to another Mac it signs nothing.
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { approverKeyProblem } from "../approver.ts";
-import { labelHashes, pointHash, SC_AUTH, SK_PROVIDER, SSH_KEYGEN } from "../controller/signer.ts";
-import type { Runner } from "../controller/run.ts";
-import { signsInProcess } from "../core/statement.ts";
+import type { Runner } from "./run.ts";
+import { signsInProcess, skKeyProblem } from "./sshsig.ts";
 
+export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
+export const SC_AUTH = "/usr/sbin/sc_auth";
+export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
 export const DEVICE_LABEL = "taskbox-device";
 export const PEER_NS = "taskbox-peer";
 const SIGN_MS = 20_000;
@@ -31,7 +33,7 @@ export async function enclaveKey(run: Runner, dir: string): Promise<DeviceKey | 
     if (made) return { why: made };
   }
   const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
-  if (approverKeyProblem(key)) return { why: `${handle}.pub isn't a Secure Enclave key` };
+  if (skKeyProblem(key)) return { why: `${handle}.pub isn't a Secure Enclave key` };
   return {
     key,
     async sign(message) {
@@ -60,7 +62,7 @@ async function makeKey(run: Runner, dir: string, handle: string): Promise<string
     const got = await run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: 60_000, maxBytes: 64_000, cwd: tmp, env: { SSH_SK_PROVIDER: SK_PROVIDER, SSH_ASKPASS: "/usr/bin/true", SSH_ASKPASS_REQUIRE: "force" } });
     if (got.code !== 0) return `ssh-keygen couldn't read the new key (exit ${got.code})`;
     const lineOf = (f: string) => readFileSync(join(tmp, f), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
-    const pub = readdirSync(tmp).find((f) => f.endsWith(".pub") && !approverKeyProblem(lineOf(f)) && pointHash(lineOf(f)) === made[0]);
+    const pub = readdirSync(tmp).find((f) => f.endsWith(".pub") && !skKeyProblem(lineOf(f)) && pointHash(lineOf(f)) === made[0]);
     if (!pub) return "ssh-keygen didn't list the new key";
     renameSync(join(tmp, pub.slice(0, -4)), handle);
     renameSync(join(tmp, pub), `${handle}.pub`);
@@ -69,4 +71,31 @@ async function makeKey(run: Runner, dir: string, handle: string): Promise<string
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+// The 40-hex hashes sc_auth list-ctk-identities shows for keys with this label.
+export function labelHashes(out: string, label: string): string[] {
+  const hashes = new Set<string>();
+  for (const line of out.split("\n").slice(0, 1000)) {
+    const w = line.trim().split(/\s+/);
+    if (!w.includes(label)) continue;
+    const h = w.filter((x) => /^[0-9A-Fa-f]{40}$/.test(x));
+    if (h.length === 1) hashes.add(h[0]!.toUpperCase());
+  }
+  return [...hashes];
+}
+
+// The hash sc_auth names a key by: SHA-1 of its EC point.
+export function pointHash(key: string): string {
+  const blob = Buffer.from(key.split(" ")[1]!, "base64");
+  let at = 0;
+  const next = () => {
+    const n = blob.readUInt32BE(at);
+    const v = blob.subarray(at + 4, at + 4 + n);
+    at += 4 + n;
+    return v;
+  };
+  next();
+  next();
+  return createHash("sha1").update(next()).digest("hex").toUpperCase();
 }

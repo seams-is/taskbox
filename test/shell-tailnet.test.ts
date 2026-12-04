@@ -1,0 +1,51 @@
+// This Mac's Tailscale, read through the app's CLI: whether it is up, its own address, and its peers.
+import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { realRun, type Runner } from "../src/shell/run.ts";
+import { isTailscaleAddress, readTailnet } from "../src/shell/tailnet.ts";
+
+const APP = "/Applications/Tailscale.app";
+const ok = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
+
+function tailscale(status: unknown): { run: Runner; calls: string[][] } {
+  const calls: string[][] = [];
+  return { calls, run: async (argv) => (calls.push(argv), ok(JSON.stringify(status))) };
+}
+const peer = (x: Record<string, unknown> = {}) => ({ ID: "nAbc123", Online: true, TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"], ...x });
+
+describe("reading Tailscale", () => {
+  test("runs the CLI inside the app, and only reads status", async () => {
+    const t = tailscale({ BackendState: "Running", Peer: {} });
+    await readTailnet({ run: t.run, app: APP, exists: () => true });
+    expect(t.calls).toEqual([[`${APP}/Contents/MacOS/Tailscale`, "status", "--json"]]);
+  });
+
+  test("this Mac's address and its peers; a peer with an odd ID is dropped, and only Tailscale addresses count", async () => {
+    const t = tailscale({ BackendState: "Running", Self: { TailscaleIPs: ["fd7a::2", "100.64.0.7"] }, Peer: { a: peer(), b: peer({ ID: "bad id!" }), c: peer({ ID: "nOther1", Online: false, TailscaleIPs: ["192.168.1.2", "100.128.0.1"] }) } });
+    const r = await readTailnet({ run: t.run, app: APP, exists: () => true });
+    expect(r).toEqual({ ok: true, state: { running: true, backendState: "Running", self: "100.64.0.7", peers: [{ node: "nAbc123", online: true, address: "100.101.102.103" }, { node: "nOther1", online: false, address: null }] } });
+  });
+
+  test("no app, a failed or odd answer, each says so", async () => {
+    expect(await readTailnet({ run: tailscale({}).run, app: APP, exists: () => false })).toEqual({ ok: false, why: "no-app", detail: "" });
+    expect(await readTailnet({ run: async () => ({ ...ok(""), code: 1, stderr: "denied\u001b[31m" }), app: APP, exists: () => true })).toEqual({ ok: false, why: "unreadable", detail: "denied [31m" });
+    expect(await readTailnet({ run: async () => ({ ...ok(""), code: null, timedOut: true }), app: APP, exists: () => true })).toEqual({ ok: false, why: "timeout", detail: "" });
+    expect(await readTailnet({ run: async () => ok("[]"), app: APP, exists: () => true })).toEqual({ ok: false, why: "not-json", detail: "" });
+  });
+
+  test("a Tailscale address is 100.64.0.0/10, written plainly", () => {
+    expect(isTailscaleAddress("100.64.0.1")).toBe(true);
+    expect(isTailscaleAddress("100.127.255.254")).toBe(true);
+    for (const a of ["100.63.0.1", "100.128.0.1", "10.0.0.1", "100.64.0.01", "100.64.0.256", "fd7a::1", "taskbox-1", 7]) expect(isTailscaleAddress(a)).toBe(false);
+  });
+
+  test("the CLI as a real process, run from inside the app with status --json", async () => {
+    const app = mkdtempSync(join(process.env.HOME!, "app-"));
+    mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+    const cli = join(app, "Contents", "MacOS", "Tailscale");
+    writeFileSync(cli, `#!/bin/sh\n[ "$*" = "status --json" ] || exit 3\necho '{"BackendState":"Running","Peer":{}}'\n`);
+    chmodSync(cli, 0o755);
+    expect(await readTailnet({ run: realRun, app })).toEqual({ ok: true, state: { running: true, backendState: "Running", peers: [] } });
+  });
+});

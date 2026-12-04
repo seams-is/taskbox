@@ -2,7 +2,7 @@
 // holds new work back, VM work needs the pkg's Softnet, and a paired Mac needs Tailscale up.
 import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
-import type { Runner } from "../src/controller/run.ts";
+import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
 import { PRESSURE_MS, realHost, softnetReady, SYSCTL } from "../src/shell/host.ts";
 
