@@ -179,7 +179,9 @@ agent_answers() {
   end=$(($(/bin/date +%s) + 120))
   until tb_view > /dev/null; do [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
   /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1 || { echo "launchd has no is.seams.taskbox.agent"; return 1; }
-  /usr/bin/grep -q "$APP/Contents/Helpers/taskbox" "$LOGS/agent.print" || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
+  # SMAppService's record names the program inside the app's bundle, by bundle ID and relative path.
+  { /usr/bin/grep -q "managed_by = com.apple.xpc.ServiceManagement" "$LOGS/agent.print" && /usr/bin/grep -q "program identifier = Contents/Helpers/taskbox" "$LOGS/agent.print" &&
+    /usr/bin/grep -q "parent bundle identifier = is.seams.taskbox$" "$LOGS/agent.print"; } || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
   echo "the agent answers, registered by the app (it runs $APP/Contents/Helpers/taskbox)"
 }
 set_up() { "$TB" setup --offer none --yes; }
