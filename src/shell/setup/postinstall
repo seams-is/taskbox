@@ -55,11 +55,24 @@ if [ -d "$APP" ]; then
   /usr/sbin/chown -R "$uid:staff" "$APP"
   say "gave Taskbox.app to $user, so it updates without an admin"
 fi
-if [ -e "$DIR/softnet/softnet" ]; then
-  /usr/sbin/chown root:wheel "$DIR/softnet/softnet"
-  /bin/chmod 4755 "$DIR/softnet/softnet"
-  /usr/sbin/chown "$uid:staff" "$DIR/softnet"
-  /bin/chmod 700 "$DIR/softnet"
+# Softnet's folder is the account's, so the account could put a link where softnet should be. The folder is
+# taken back while softnet is checked, and a symlink or hard link is refused, never followed: no other file
+# ever becomes root's and setuid.
+SN="$DIR/softnet"
+if [ -e "$SN/softnet" ] || [ -L "$SN/softnet" ]; then
+  if [ -L "$SN" ]; then
+    say "$SN is a symlink, so Softnet wasn't set up: delete it, then install taskbox again"
+  else
+    /usr/sbin/chown -h root:wheel "$SN" && /bin/chmod -h 700 "$SN"
+    if [ ! -L "$SN/softnet" ] && [ -f "$SN/softnet" ] && [ "$(/usr/bin/stat -f %l "$SN/softnet")" = 1 ]; then
+      /usr/sbin/chown -h root:wheel "$SN/softnet"
+      /bin/chmod -h 4755 "$SN/softnet"
+    else
+      say "$SN/softnet is a link, not the file taskbox installed, so Softnet wasn't set up: delete $SN, then install taskbox again"
+    fi
+    /usr/sbin/chown -h "$uid:staff" "$SN"
+    /bin/chmod -h 700 "$SN"
+  fi
 fi
 # Open the app for the person at the screen: it registers taskbox's background process and opens setup.
 if [ "$VOLUME" = "" ] && [ "$(/usr/bin/stat -f %Su /dev/console)" = "$user" ]; then

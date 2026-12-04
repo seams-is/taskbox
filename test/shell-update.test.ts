@@ -197,6 +197,34 @@ describe("the marker and the account record", () => {
     const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
     expect(spawnSync("/bin/sh", ["-n", join(import.meta.dir, "..", "src/shell/setup/postinstall")]).status).toBe(0);
   });
+
+  // Its Softnet step, run on its own with chown and chmod as recording stand-ins.
+  test("the postinstall never makes a linked file root's and setuid: a symlink or hard link where softnet goes is refused", () => {
+    const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+    const { linkSync, readFileSync } = require("node:fs") as typeof import("node:fs");
+    const text = readFileSync(join(import.meta.dir, "..", "src/shell/setup/postinstall"), "utf8");
+    const step = text.slice(text.indexOf("fi\n", text.indexOf("gave Taskbox.app")) + 3, text.indexOf("# Open the app"));
+    const run = (plant: (sn: string) => void) => {
+      const d = mkdtempSync(join(tmpdir(), "postinstall-"));
+      mkdirSync(join(d, "softnet"));
+      writeFileSync(join(d, "elsewhere"), "someone else's");
+      plant(join(d, "softnet"));
+      const log = join(d, "calls.log");
+      for (const n of ["chown", "chmod"]) writeFileSync(join(d, n), `#!/bin/sh\necho "${n} $*" >> "${log}"\n`, { mode: 0o755 });
+      const body = step.replaceAll("/usr/sbin/chown", join(d, "chown")).replaceAll("/bin/chmod", join(d, "chmod"));
+      const r = spawnSync("/bin/sh", ["-c", `DIR='${d}' uid=501\nsay() { echo "$*"; }\n${body}`], { encoding: "utf8" });
+      const calls = existsSync(log) ? readFileSync(log, "utf8") : "";
+      return { out: r.stdout, onSoftnet: calls.split("\n").filter((l) => l.endsWith("/softnet/softnet")), calls };
+    };
+    const real = run((sn) => writeFileSync(join(sn, "softnet"), "softnet"));
+    expect(real.onSoftnet).toEqual([expect.stringMatching(/^chown -h root:wheel /), expect.stringMatching(/^chmod -h 4755 /)]);
+    for (const plant of [(sn: string) => symlinkSync(join(sn, "..", "elsewhere"), join(sn, "softnet")), (sn: string) => linkSync(join(sn, "..", "elsewhere"), join(sn, "softnet"))]) {
+      const r = run(plant);
+      expect(r.onSoftnet).toEqual([]);
+      expect(r.out).toContain("is a link, not the file taskbox installed");
+      expect(r.calls).toMatch(/^chown -h root:wheel .*\/softnet$/m); // the folder taken back while it's checked
+    }
+  });
 });
 
 describe("setup's Tools step", () => {
