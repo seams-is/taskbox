@@ -18,7 +18,7 @@ import { type Binding, fileBinding, setup, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
-import { APP } from "./update/app.ts";
+import { APP, TEAM } from "./update/app.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, tartPath } from "./setup/tart.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
@@ -202,7 +202,7 @@ export async function runAgent(): Promise<never> {
     process.exit(0);
   };
   updater = new Updater({
-    run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"],
+    run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], team: TEAM,
     log, notify: (t) => log(`notice: ${t}`), restart,
     probe: async () => {
       await base.facts();

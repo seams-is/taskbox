@@ -23,14 +23,29 @@ export async function versionIn(run: Runner, contents: string): Promise<string |
   return r.code === 0 && /^[0-9][0-9A-Za-z.-]{0,40}$/.test(v) ? v : undefined;
 }
 
-// A bundle whose signature holds: the team that signed it, "" for an ad-hoc signature (a build that was never
-// signed with a Developer ID), or undefined when the signature is broken or missing.
-export async function signedBy(run: Runner, bundle: string): Promise<string | undefined> {
-  if (!(await out(run, [CODESIGN, "--verify", "--deep", "--strict", bundle])).ok) return undefined;
+// The Developer ID team that signs taskbox's releases: pinned here, never read from an app. Blank in a build
+// that isn't a release (a test's, the VM self-test's): those are signed ad hoc and take only ad hoc builds. The
+// signer refuses to sign a release built with any other team, so a release never takes an ad hoc build.
+export const TEAM = "";
+export const SPCTL = "/usr/sbin/spctl";
+const TEAM_ID = /^[A-Z0-9]{10}$/;
+// Apple's requirement for a Developer ID application, of this team.
+export const requirement = (team: string) =>
+  `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${team}"`;
+
+// Why a bundle isn't signed by team, or undefined when it is: sealed, signed with team's Developer ID, and
+// accepted by Gatekeeper. With team "" only an ad hoc signature, sealed, passes.
+export async function signatureProblem(run: Runner, bundle: string, team: string): Promise<string | undefined> {
+  if (team) {
+    if (!TEAM_ID.test(team)) return `taskbox pins the team "${team}", which isn't a Developer ID team. This is a bug to report.`;
+    if (!(await out(run, [CODESIGN, "--verify", "--deep", "--strict", "-R", `=${requirement(team)}`, bundle])).ok) return `its signature isn't sound, or isn't taskbox's Developer ID (team ${team})`;
+    const g = await out(run, [SPCTL, "--assess", "--type", "execute", bundle]);
+    return g.ok ? undefined : `Gatekeeper refuses it (${g.text.trim().replace(/\s+/g, " ").slice(0, 120)})`;
+  }
+  if (!(await out(run, [CODESIGN, "--verify", "--deep", "--strict", bundle])).ok) return "its signature isn't sound";
   const d = await out(run, [CODESIGN, "-dv", "--verbose=2", bundle]);
-  if (!d.ok) return undefined;
-  const team = /^TeamIdentifier=(.+)$/m.exec(d.text)?.[1]?.trim();
-  return !team || team === "not set" ? "" : /^[A-Z0-9]{10}$/.test(team) ? team : undefined;
+  const t = /^TeamIdentifier=(.+)$/m.exec(d.text)?.[1]?.trim();
+  return d.ok && /^Signature=adhoc$/m.test(d.text) && (!t || t === "not set") ? undefined : "it isn't signed ad hoc, as a build that isn't a release is";
 }
 
 // The team that signed a pkg, "" when it isn't signed.

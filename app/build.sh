@@ -21,6 +21,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/La
   -o "$app/Contents/MacOS/Taskbox" "$here"/Sources/*.swift
 sed "s/VERSION/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 cp "$here/is.seams.taskbox.agent.plist" "$app/Contents/Library/LaunchAgents/"
+# The release keys the engine pins, and a change of them signed by the keys before, for the updater to check.
+mkdir -p "$app/Contents/Resources/signers"
+for f in allowed_signers transition.json transition.json.sig; do
+  [ ! -f "$repo/signers/$f" ] || cp "$repo/signers/$f" "$app/Contents/Resources/signers/"
+done
 /usr/bin/xattr -cr "$app"
 
 # Inside out: the engine with its one entitlement, then the app around it.

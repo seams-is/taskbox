@@ -11,7 +11,7 @@ import type { Clock } from "../clock.ts";
 import type { Fetch } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 import { type CheckId, cmpVersion, type Command, type Effect, type Fact, type Model } from "../../engine/index.ts";
-import { copies, KEPT, signedBy, versionIn } from "./app.ts";
+import { copies, KEPT, signatureProblem, versionIn } from "./app.ts";
 import { firstAct, type Marker, readMarker, writeMarker } from "./marker.ts";
 import { checkRelease, download, pkgName } from "./release.ts";
 import { swapFolders } from "./swap.ts";
@@ -27,6 +27,7 @@ export interface UpdaterDeps {
   marker: string;
   version: string; // the running engine's
   pinned: string; // the release key this engine carries
+  team: string; // the Developer ID team this engine pins (TEAM), "" in a build that isn't a release
   root?: string; // "/", or a test's stand-in
   repo?: string;
   log(line: string): void;
@@ -56,17 +57,10 @@ export class Updater {
     return this.admin ? ["admin"] : [];
   }
 
-  // The team the installed app is signed by: a release must be signed by the same.
-  private async team(): Promise<string | undefined> {
-    if (!existsSync(join(this.d.app, "Contents"))) return undefined;
-    return signedBy(this.d.run, this.d.app);
-  }
-
-  // A release folder (statement.json, its signature, Taskbox-vX.pkg) checked and kept as a copy beside the app.
+  // A release folder (statement.json, its signature, the revoke list, Taskbox-vX.pkg) checked and kept beside the app.
   async stage(folder: string): Promise<Staged> {
-    const team = await this.team();
-    if (team === undefined) return { ok: false, why: `taskbox isn't installed at ${this.d.app} with a sound signature, so it can't update itself. Install it from its pkg.` };
-    const c = await checkRelease({ run: this.d.run, pinned: this.d.pinned, work: this.d.store, ...(this.d.root ? { root: this.d.root } : {}) }, folder, { version: this.d.version, team });
+    if (!existsSync(join(this.d.app, "Contents"))) return { ok: false, why: `taskbox isn't installed at ${this.d.app}, so it can't update itself. Install it from its pkg.` };
+    const c = await checkRelease({ run: this.d.run, pinned: this.d.pinned, team: this.d.team, work: this.d.store, ...(this.d.root ? { root: this.d.root } : {}) }, folder, this.d.version);
     if (!c.ok) return c;
     try {
       if (c.system.length) {
@@ -222,11 +216,13 @@ export class Updater {
     }
   }
 
-  // The new version proves itself: it is what the app holds, the app's signature holds, and it reads this Mac.
+  // The new version proves itself: it is what the app holds, the app is signed by the pinned team (never ad hoc
+  // in a release), and it reads this Mac.
   private async proof(): Promise<string | undefined> {
     const v = await this.installed();
     if (v !== this.d.version) return `the app holds v${v ?? "nothing"}, and v${this.d.version} is running`;
-    if ((await signedBy(this.d.run, this.d.app)) === undefined) return "the app's signature doesn't hold";
+    const bad = await signatureProblem(this.d.run, this.d.app, this.d.team);
+    if (bad) return `the app isn't taskbox's: ${bad}`;
     return this.d.probe();
   }
 }
