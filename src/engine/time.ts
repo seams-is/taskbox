@@ -17,6 +17,13 @@ export const BEAT_GRACE_MS = 5 * M; // a heartbeat past its deadline plus this r
 export const RESTARTS_TO_REPORT = 3; // restarts within the window read Failing (beat.ts)
 export const RESTARTS_WINDOW_MS = 6 * H;
 export const SKEW_MS = 5 * M; // a signed request more than 5 min off is refused
+// Services: a set lifetime, required, with a default and a ceiling; live only while outside checks pass.
+export const SERVICE_DEFAULT_MS = 1 * H; // how long a service lives unless asked otherwise
+export const SERVICE_MIN_MS = 1 * M;
+export const SERVICE_MAX_MS = 24 * H; // never further than this from now, extended or not
+export const SERVICE_START_MS = 5 * M; // live within this, or it fails
+export const SERVICE_CHECK_MS = 2 * M; // live with no passing outside check this long: it fails
+export const SERVICE_CLOSING_MS = 5 * M; // closing's own deadline: then the VM is force-stopped
 export const MEMORY_SPARE_GB = 4; // memory.ts
 export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
 

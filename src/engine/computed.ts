@@ -2,7 +2,7 @@
 // so there is nothing to go stale. Their declared transitions cover every change between their states.
 import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Offers, WorkKind } from "./types.ts";
-import { isActive } from "./types.ts";
+import { isActive, isOpenService } from "./types.ts";
 
 export const CAPACITY_TRANSITIONS = [
   { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
@@ -32,19 +32,22 @@ export interface Load {
   outside: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
 }
 
-// What runs now: taskbox's items and warm VMs by what they declared, and every VM process taskbox doesn't own
-// (the person's own and leaked ones) by what the host reports.
+// What runs now: taskbox's items, services (each a Linux VM) and warm VMs by what they declared, and every VM
+// process taskbox doesn't own (the person's own and leaked ones) by what the host reports. One memory guard.
 export function load(m: Model): Load {
   const active = Object.values(m.items).filter((i) => isActive(i.state));
+  const services = Object.values(m.services).filter((s) => isOpenService(s.state));
   const warm = Object.values(m.warm);
-  const ours = new Set([...active.map((i) => i.vm), ...warm.map((w) => w.vm)].filter((v): v is string => !!v));
+  const ours = new Set([...active.map((i) => i.vm), ...services.map((s) => s.vm), ...warm.map((w) => w.vm)].filter((v): v is string => !!v));
   const outside = m.facts.vms.filter((v) => !ours.has(v.name));
   const perKind: Record<WorkKind, number> = { macos: 0, linux: 0, host: 0 };
   for (const i of active) perKind[i.kind]++;
+  perKind.linux += services.length;
   for (const w of warm) perKind[w.kind]++;
   return {
     macosVms: perKind.macos + outside.filter((v) => v.os === "macos").length,
-    memoryGB: active.reduce((s, i) => s + i.memoryGB, 0) + warm.reduce((s, w) => s + w.memoryGB, 0) + outside.reduce((s, v) => s + v.memoryGB, 0),
+    memoryGB:
+      active.reduce((s, i) => s + i.memoryGB, 0) + services.reduce((s, v) => s + v.memoryGB, 0) + warm.reduce((s, w) => s + w.memoryGB, 0) + outside.reduce((s, v) => s + v.memoryGB, 0),
     wholeMac: active.some((i) => i.wholeMac),
     perKind,
     outside,

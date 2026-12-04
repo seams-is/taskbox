@@ -1,6 +1,8 @@
 // The new taskbox entry: `taskbox agent run` is the background process the LaunchAgent starts; every other
 // command is the thin client (main.ts). src/cli.ts stays the v2 CLI until the release that deletes it.
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { realClock } from "../clock.ts";
 import { realRun } from "../controller/run.ts";
@@ -34,6 +36,14 @@ if (argv[0] === "agent" && argv[1] === "run") {
       },
       agent: async (what) => (what === "install" ? install({ run: realRun, uid, home: homedir() }, [...self, "agent", "run"], paths.log) : (await remove({ run: realRun, uid, home: homedir() }), { ok: true })),
       sleep: (ms) => realClock.sleep(ms),
+      folder: (p) => {
+        try {
+          return statSync(p).isDirectory() ? resolve(p) : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+      env: (name) => process.env[name],
     },
     () => realClock.now(),
   );

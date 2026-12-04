@@ -2,8 +2,8 @@
 // step refused for breaking an invariant (that would mean a guard let something through), the invariants hold
 // on the model as it stands, and every Mac's view shows one of the nine words.
 import { expect, test } from "bun:test";
-import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, SETUP_STEPS, type StepState, step, view, WORDS } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, BOX, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
+import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, view, WORDS } from "../src/engine/index.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -26,6 +26,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
   let now = start.now;
   let taken = 0;
   let refused = 0;
+  let stepped = now;
   const by = () => {
     const mac = pick([BOX, BOX, MAC_B, MAC_C]);
     const key = r() < 0.9 ? (mac === MAC_B ? KEY_B : mac === MAC_C ? KEY_C : undefined) : "wrong";
@@ -35,6 +36,21 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     const kind = pick(["macos", "linux", "host"] as const);
     const shape = pick(["job", "workspace"] as const);
     return { id: pick(ids), kind, shape, memoryGB: pick([0, 4, 8, 16, 40]), rank: pick([0, 1, 2]), ...(kind === "host" && shape === "workspace" && r() < 0.5 ? { wholeMac: true } : {}), ...(r() < 0.1 ? { secrets: true } : {}), ...(r() < 0.1 ? { github: true } : {}) };
+  };
+  const svcs = ["s1", "s2", "s3"];
+  const serviceSpec = (): ServiceSpec => {
+    // Mostly one that can start, sometimes one each guard refuses.
+    const odd = r() < 0.3;
+    const exit = odd ? pick(["cloudflare-named", "tailscale-serve", "tailscale-funnel"] as const) : "cloudflare-quick";
+    const named = exit === "cloudflare-named" || (odd && r() < 0.2);
+    return {
+      id: pick(odd ? [...svcs, "a"] : svcs), port: odd ? pick([8000, 0]) : 8000, memoryGB: odd ? pick([1, 40]) : 2, forMs: odd ? pick([M, 25 * H]) : pick([2 * M, 30 * M, 2 * H]), exit,
+      ...(named ? { domain: "app.example.com", token: r() < 0.9 } : {}), ...(odd && r() < 0.3 ? { noSecrets: true } : {}),
+    };
+  };
+  const svcIn = (...states: string[]) => {
+    const open = Object.values(m.services).filter((x) => states.includes(x.state));
+    return open.length && r() < 0.8 ? pick(open).id : pick(svcs);
   };
   // Mostly an id in a state the event applies to, so the walk goes deep; sometimes any id, to try the refusals.
   const idIn = (...states: string[]) => {
@@ -81,6 +97,17 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "item-lost", id: idIn("running"), reason: pick(["vm", "runner", "process"] as const) }),
     () => ({ type: "item-beat", id: idIn("starting", "running"), until: now + pick([M, 10 * M]) }),
     () => ({ type: "cleaned-up", id: idIn("ending") }),
+    () => ({ type: "serve", by: by(), service: serviceSpec() }),
+    () => ({ type: "serve", by: by(), service: serviceSpec() }),
+    () => ({ type: "service-live", id: svcIn("starting"), url: pick(["https://a-b.trycloudflare.com", "https://app.example.com", "http://no"]) }),
+    () => ({ type: "service-live", id: svcIn("starting"), url: "https://a-b.trycloudflare.com" }),
+    () => ({ type: "service-check", id: svcIn("live"), ok: r() < 0.8 }),
+    () => ({ type: "service-check", id: svcIn("live"), ok: true }),
+    () => ({ type: "service-start-failed", id: svcIn("starting"), reason: "the guest didn't answer in time" }),
+    () => ({ type: "service-lost", id: svcIn("starting", "live"), reason: pick(["vm", "server", "tunnel"] as const) }),
+    () => ({ type: "service-closed", id: svcIn("closing") }),
+    () => ({ type: pick(["close", "extend"] as const), by: by(), id: svcIn("starting", "live"), forMs: pick([M, 30 * M, 2 * H, 30 * H]) }),
+    () => ({ type: "agent-started", version: version(), alive: svcs.filter(() => r() < 0.5) }),
     () => ({ type: "warm-wanted", vm: pick(vms), kind: pick(["macos", "linux"] as const), memoryGB: 8 }),
     () => ({ type: "warm-gone", vm: pick(vms) }),
     () => ({ type: "warm-took-job", vm: r() < 0.7 && Object.keys(m.warm).length ? pick(Object.keys(m.warm)) : pick(vms), item: { ...spec(), id: `gh-${Math.floor(r() * 50)}` }, repoUsesSecrets: r() < 0.3 }),
@@ -100,11 +127,12 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     if (res.refused?.why.startsWith("would break")) throw new Error(`seed ${seed}, step ${i}, ${JSON.stringify(e)}: ${res.refused.why}`);
     for (const f of res.fired) fired.add(f.replace(/\(.*\)$/, ""));
     if (res.refused) refused++;
-    else taken++;
+    else (taken++, (stepped = now));
     m = res.model;
     // Removed or trashed: a person installs it again, as a set-up box, so the walk spends its steps on work.
-    if (m.install.state === "not-installed" && r() < 0.2) m = start.m;
-    expect(checkInvariants(m, { prev: m, now, event: { type: "tick" }, effects: [] })).toEqual([]);
+    if (m.install.state === "not-installed" && r() < 0.2) (m = start.m), (stepped = now);
+    // As of its last step: a refused event changes nothing, and the next turn's tick catches up with the time.
+    expect(checkInvariants(m, { prev: m, now: stepped, event: { type: "tick" }, effects: [] })).toEqual([]);
     const v = view(m, now);
     expect(WORDS).toContain(v.self.word);
     for (const p of v.peers) if (p.headline) expect(WORDS).toContain(p.headline.word);

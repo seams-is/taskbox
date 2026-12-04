@@ -71,6 +71,9 @@ export class Agent {
   private stops: (() => void)[] = [];
   private turning = false;
   private shown = ""; // the last view sent to watchers: they hear only of changes
+  // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
+  // fails the service as interrupted anyway). Dropped once the service ends.
+  private tokens = new Map<string, string>();
 
   constructor(readonly d: AgentDeps) {}
 
@@ -152,22 +155,25 @@ export class Agent {
   }
 
   // A person's or agent's command at this Mac.
-  local(body: CommandBody, person: boolean, payload?: Payload): Answer {
-    return this.command({ ...body, by: { mac: this.model.self.name, at: this.now, person } } as Command, payload);
+  local(body: CommandBody, person: boolean, payload?: Payload, token?: string): Answer {
+    return this.command({ ...body, by: { mac: this.model.self.name, at: this.now, person } } as Command, payload, token);
   }
 
-  private command(c: Command, payload?: Payload): Answer {
-    const id = c.type === "submit" ? c.item.id : undefined;
-    const fresh = id !== undefined && !this.model.items[id];
+  private command(c: Command, payload?: Payload, token?: string): Answer {
+    const id = c.type === "submit" ? c.item.id : c.type === "serve" ? c.service.id : undefined;
+    const fresh = id !== undefined && !this.model.items[id] && !this.model.services[id];
+    if (c.type === "serve" && !!c.service.token !== (typeof token === "string" && token.length > 0)) return { ok: false, why: "a service with a token needs the token, and only then" };
+    if (c.type !== "serve" && token !== undefined) return { ok: false, why: "only a service takes a token" };
     if (fresh && payload) {
       const why = this.savePayload(id!, payload);
       if (why) return { ok: false, why };
     }
     const r = this.apply(c);
     if (r.refused) {
-      if (fresh && payload && !this.model.items[id!]) rmSync(this.itemDir(id!), { recursive: true, force: true });
+      if (fresh && payload && !this.model.items[id!] && !this.model.services[id!]) rmSync(this.itemDir(id!), { recursive: true, force: true });
       return { ok: false, why: r.refused.why };
     }
+    if (c.type === "serve" && token) this.tokens.set(c.service.id, token);
     return { ok: true, fired: r.fired, status: status(this.model, this.now) };
   }
 
@@ -179,6 +185,7 @@ export class Agent {
     try {
       await this.observe();
       this.apply({ type: "tick" });
+      for (const id of this.tokens.keys()) if (!["starting", "live"].includes(this.model.services[id]?.state ?? "")) this.tokens.delete(id);
     } finally {
       this.turning = false;
     }
@@ -217,7 +224,12 @@ export class Agent {
   readonly ctx: ExecutorCtx = {
     now: () => this.now,
     item: (id) => this.model.items[id],
-    payload: (id) => this.readPayload(id),
+    service: (id) => this.model.services[id],
+    payload: (id) => {
+      const p = this.readPayload(id);
+      const t = this.tokens.get(id);
+      return p && t ? { ...p, token: t } : p;
+    },
     dir: (id) => {
       const d = this.itemDir(id);
       mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -276,6 +288,8 @@ export class Agent {
     // Nothing here runs this kind: say so at once rather than leave it to its lease.
     if (e.do === "start-item") return this.report({ type: "item-start-failed", id: e.id, reason: "prestart" });
     if (e.do === "clean-up") return this.report({ type: "cleaned-up", id: e.id });
+    if (e.do === "start-service") return this.report({ type: "service-start-failed", id: e.id, reason: "nothing on this Mac runs services" });
+    if (e.do === "close-service") return this.report({ type: "service-closed", id: e.id });
     this.d.log(`bug: nothing on this Mac takes ${e.do}`);
   }
 
@@ -356,10 +370,11 @@ export class Agent {
 
   // A command for a paired Mac, signed here. A placement whose reply is lost is retried with the same id
   // for 2 min; the box answers "already have it", so the item exists once or not at all (3.3).
-  async remote(peer: string, body: CommandBody, person: boolean, payload?: Payload): Promise<Answer> {
+  // A token rides in the signed body, over the tailnet only, which WireGuard encrypts.
+  async remote(peer: string, body: CommandBody, person: boolean, payload?: Payload, token?: string): Promise<Answer> {
     const until = this.now + PLACE_RETRY_MS;
     for (;;) {
-      const a = await this.send(peer, "command", { event: body, person, ...(payload ? { payload } : {}) });
+      const a = await this.send(peer, "command", { event: body, person, ...(payload ? { payload } : {}), ...(token !== undefined ? { token } : {}) });
       if (a.ok) {
         void this.readPeer(peer);
         return { ok: true, fired: Array.isArray(a.body.fired) ? (a.body.fired as string[]) : [], status: a.body.status as ReturnType<typeof status> };
@@ -408,7 +423,8 @@ export class Agent {
         const ev = m.body.event as CommandBody | undefined;
         if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return reply({ refused: "not a command" });
         const payload = m.body.payload as Payload | undefined;
-        const a = this.command({ ...ev, by: { mac: m.from, key: o.key, at: m.at, person: m.body.person === true } } as Command, payload);
+        const token = typeof m.body.token === "string" ? m.body.token : undefined;
+        const a = this.command({ ...ev, by: { mac: m.from, key: o.key, at: m.at, person: m.body.person === true } } as Command, payload, token);
         return reply(a.ok ? { fired: a.fired, status: a.status } : { refused: a.why });
       }
       case "announce":

@@ -4,14 +4,16 @@
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
 import { blockedBy, failingNow, load, offeredKinds, room } from "./computed.ts";
 import { reach } from "./observed.ts";
-import { ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, START_MS, cmpVersion } from "./time.ts";
-import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, isCommand, isFinal, ITEM, SETUP_STEPS, WORK_KINDS } from "./types.ts";
+import {
+  ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS, cmpVersion,
+} from "./time.ts";
+import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
+import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
 
 export type Trigger = EventType | "cascade";
-export type RowDim = "install" | "setup" | "admission" | "item" | "warm" | "pairing" | "session" | "box";
+export type RowDim = "install" | "setup" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
 export interface Cascade {
-  to: "done" | "failed" | "cancelled";
+  to: "done" | "failed" | "cancelled" | "closed";
   reason: string;
 }
 export interface Ctx {
@@ -45,6 +47,9 @@ const ALL_INSTALL = ["not-installed", "setting-up", "installed", "updating:waiti
 const ALL_ITEM: readonly ItemState[] = ITEM;
 const takesWork = (m: Model) => m.install.state === "installed" || m.install.state === "updating";
 const activeItems = (m: Model) => Object.values(m.items).filter((i) => ACTIVE.includes(i.state));
+export const openServices = (m: Model) => Object.values(m.services).filter((s) => isOpenService(s.state));
+// What runs: an update waits for it, and removal ends it first.
+const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
 
 export function stateOf(m: Model, dim: RowDim, key: string): string {
   switch (dim) {
@@ -56,6 +61,8 @@ export function stateOf(m: Model, dim: RowDim, key: string): string {
       return m.admission.state;
     case "item":
       return m.items[key]?.state ?? "none";
+    case "service":
+      return m.services[key]?.state ?? "none";
     case "warm":
       return m.warm[key] ? "warm" : "none";
     case "pairing":
@@ -95,6 +102,14 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
       if (isFinal(it.state)) delete it.lease;
       return;
     }
+    case "service": {
+      const sv = m.services[key];
+      if (!sv) return;
+      if (sv.state !== to) sv.since = now;
+      sv.state = to as ServiceState;
+      if (!isOpenService(sv.state)) delete sv.lease;
+      return;
+    }
     case "warm":
       if (to === "none") delete m.warm[key];
       return;
@@ -118,7 +133,7 @@ const startUpdate = (c: Ctx, to: string, rollback: boolean) => {
   delete c.m.install.pending;
   for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "updating" });
 };
-const idle = (m: Model) => activeItems(m).length === 0;
+const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
 export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
   for (const it of Object.values(c.m.items)) {
@@ -127,6 +142,11 @@ export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): v
     const id = via[it.state];
     if (id) c.go(id, it.id, { to: cause === "cancel" || it.state === "asking" || it.state === "waiting" ? "cancelled" : "failed", reason });
   }
+  closeServices(c, cause === "cancel" ? "closed" : "failed", reason);
+}
+// Closes every service that is starting or live, through its own declared row (SV13).
+export function closeServices(c: Ctx, to: "closed" | "failed", reason: string, only: (s: Service) => boolean = () => true): void {
+  for (const sv of Object.values(c.m.services)) if ((sv.state === "starting" || sv.state === "live") && only(sv)) c.go("SV13", sv.id, { to, reason });
 }
 
 const installRows: Row[] = [
@@ -255,7 +275,7 @@ const installRows: Row[] = [
   {
     id: "I8", dim: "install", on: ["remove"], from: ["installed"], to: "removing",
     guard: (c) => {
-      const n = activeItems(c.m).length;
+      const n = busyWith(c.m);
       return n && !E<"remove">(c).now ? `${n} running. Remove now cancels ${n === 1 ? "it" : "them"} first.` : undefined;
     },
     run: (c) => {
@@ -266,7 +286,7 @@ const installRows: Row[] = [
   },
   {
     id: "I9", dim: "install", on: ["removal-done"], from: ["removing"], to: "not-installed",
-    guard: (c) => (activeItems(c.m).length ? "still cleaning up" : undefined),
+    guard: (c) => (busyWith(c.m) ? "still cleaning up" : undefined),
     run: (c) => {
       delete c.m.install.account;
       c.m.install.setup = freshSetup();
@@ -327,7 +347,7 @@ const installRows: Row[] = [
 
 // The VM leak sweep: stop taskbox-named VMs that no open item or warm VM owns. Never touches the person's own.
 export function sweep(c: Ctx): void {
-  const owned = new Set([...Object.values(c.m.items).filter((i) => !isFinal(i.state)).map((i) => i.vm), ...Object.keys(c.m.warm)]);
+  const owned = new Set([...Object.values(c.m.items).filter((i) => !isFinal(i.state)).map((i) => i.vm), ...openServices(c.m).map((s) => s.vm), ...Object.keys(c.m.warm)]);
   for (const v of c.m.facts.vms) if (v.taskbox && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: "leak: no item owns it" });
 }
 
@@ -367,6 +387,7 @@ const pausable = (c: Ctx) => (takesWork(c.m) ? undefined : "taskbox isn't set up
 // Pause cancels only what runs: waiting items stay queued while paused.
 const endRunning = (c: Ctx) => {
   for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: `by ${who(c)} (pause now)` });
+  closeServices(c, "closed", `by ${who(c)} (pause now)`);
 };
 const admissionRows: Row[] = [
   { id: "A1", dim: "admission", on: ["pause"], from: ["open"], to: "paused", guard: pausable, run: pause },
@@ -393,6 +414,7 @@ const admissionRows: Row[] = [
 
 function accepts(m: Model, s: ItemSpec): string | undefined {
   if (!ID.test(s.id)) return "an item id is 1 to 64 letters, digits, dots, dashes or underscores";
+  if (m.services[s.id]) return `${s.id} is a service's id`;
   if (!takesWork(m)) return "taskbox isn't set up on this Mac, so it takes no work";
   const o = m.settings.offers;
   if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
@@ -420,7 +442,7 @@ export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github"
 }
 const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
   const it = item(c);
-  it.ending = { to, reason };
+  it.ending = { to: to === "closed" ? "cancelled" : to, reason };
   it.lease = c.now + ENDING_MS;
   c.out.push({ do: "clean-up", id: it.id });
 };
@@ -589,6 +611,120 @@ const itemRows: Row[] = [
   },
 ];
 
+// --- Services (a server in its own Linux VM, reached from outside for a set time) ------------------------
+
+const EXIT_NOT_BUILT = "would put the service's VM on your tailnet, which taskbox's VM fence forbids, so it isn't offered. Use the default Cloudflare quick tunnel, or --domain with a tunnel token.";
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
+  if (!ID.test(s.id)) return "a service id is 1 to 64 letters, digits, dots, dashes or underscores";
+  if (m.items[s.id]) return `${s.id} is an item's id`;
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return "the port is a number from 1 to 65535";
+  if (!Number.isFinite(s.memoryGB) || s.memoryGB <= 0) return "memory must be some GB";
+  if (!Number.isFinite(s.forMs) || s.forMs < SERVICE_MIN_MS || s.forMs > SERVICE_MAX_MS) return "a service lives from 1 minute to 24 hours";
+  if (!SERVICE_EXITS.includes(s.exit)) return `the way out is one of ${SERVICE_EXITS.join(", ")}`;
+  if (s.exit === "tailscale-serve" || s.exit === "tailscale-funnel") return `${s.exit} ${EXIT_NOT_BUILT}`;
+  if (s.exit === "cloudflare-named" && !(s.domain && HOSTNAME.test(s.domain) && s.token)) return "your own domain needs its hostname and the token of the tunnel that routes it";
+  if (s.exit === "cloudflare-quick" && (s.domain || s.token)) return "a quick tunnel takes no domain or token";
+  if (s.token && (m.settings.offers.noSecrets || s.noSecrets)) return "a tunnel token is a secret, and this box (or the service) is set to take none";
+  return undefined;
+}
+const svc = (c: Ctx) => c.m.services[c.key]!;
+const closeTo = (c: Ctx, to: "closed" | "failed", reason: string) => {
+  const sv = svc(c);
+  sv.ending = { to, reason };
+  sv.lease = c.now + SERVICE_CLOSING_MS;
+  c.out.push({ do: "close-service", id: sv.id });
+};
+const closedAs = (c: Ctx) => {
+  const sv = svc(c);
+  sv.reason = sv.ending!.reason;
+  delete sv.ending;
+  if (sv.from !== c.m.self.name) c.out.push({ do: "tell", mac: sv.from, id: sv.id, text: sv.reason });
+};
+const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease current");
+const OPEN: readonly ServiceState[] = ["starting", "live"];
+
+const serviceRows: Row[] = [
+  {
+    // No waiting: like ngrok, a service starts now or says why not.
+    id: "SV1", dim: "service", on: ["serve"], from: ["none"], to: "starting",
+    guard: (c) => {
+      const s = E<"serve">(c).service;
+      const why = serviceProblem(c.m, s);
+      if (why) return why;
+      const no = canStart(c.m, { kind: "linux", memoryGB: s.memoryGB }, c.now);
+      return no ? `${c.m.self.name} can't start a service now: ${no}` : undefined;
+    },
+    run: (c) => {
+      const s = E<"serve">(c).service;
+      const sv: Service = { ...s, state: "starting", holder: c.m.self.name, from: who(c), since: c.now, startedAt: c.now, until: c.now + s.forMs, vm: `tb-${s.id}`, lease: c.now + SERVICE_START_MS };
+      c.m.services[s.id] = sv;
+      c.out.push({ do: "start-service", id: sv.id, vm: sv.vm });
+    },
+  },
+  {
+    // Live only once a check from outside reached the server through its URL.
+    id: "SV2", dim: "service", on: ["service-live"], from: ["starting"], to: "live",
+    guard: (c) => (/^https:\/\/[^\s/]+\/?$/.test(E<"service-live">(c).url) ? undefined : "a service's URL is https://HOST"),
+    run: (c) => {
+      const sv = svc(c);
+      sv.url = E<"service-live">(c).url;
+      sv.checkedAt = c.now;
+      sv.lease = c.now + SERVICE_CHECK_MS;
+    },
+  },
+  {
+    // Each later check: a pass renews the lease; a fail leaves it to run out.
+    id: "SV3", dim: "service", on: ["service-check"], from: ["live", "closing"], to: KEEP,
+    run: (c) => {
+      const sv = svc(c);
+      if (sv.state !== "live" || !E<"service-check">(c).ok) return;
+      sv.checkedAt = c.now;
+      sv.lease = c.now + SERVICE_CHECK_MS;
+    },
+  },
+  {
+    id: "SV4", dim: "service", on: ["extend"], from: OPEN, to: KEEP,
+    guard: (c) => {
+      const ms = E<"extend">(c).forMs;
+      if (!Number.isFinite(ms) || ms <= 0) return "extend by some minutes or hours";
+      return svc(c).until + ms - c.now > SERVICE_MAX_MS ? "a service closes within 24 hours of now: extend it by less" : undefined;
+    },
+    run: (c) => {
+      svc(c).until += E<"extend">(c).forMs;
+    },
+  },
+  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
+  { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
+  { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
+  { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "its URL stopped answering from outside for 2 min") },
+  { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
+  { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
+  {
+    id: "SV11", dim: "service", on: ["service-closed"], from: ["closing"], to: (c) => svc(c).ending!.to,
+    run: closedAs,
+  },
+  {
+    // Cleanup has its own deadline: then the VM is force-stopped, and the sweep stops it if it survives.
+    id: "SV12", dim: "service", on: ["tick"], from: ["closing"], to: (c) => svc(c).ending!.to, guard: svcPastLease,
+    run: (c) => {
+      c.out.push({ do: "force-stop", vm: svc(c).vm });
+      closedAs(c);
+    },
+  },
+  { id: "SV13", dim: "service", on: ["cascade"], from: OPEN, to: "closing", run: (c) => closeTo(c, c.data!.to === "closed" ? "closed" : "failed", c.data!.reason) },
+  {
+    // At agent start: a service whose VM is gone was interrupted. Its token went with the old process.
+    id: "SV14", dim: "service", on: ["agent-started"], from: ["starting", "live", "closing"], to: (c) => svc(c).ending?.to ?? "failed",
+    guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still running" : undefined),
+    run: (c) => {
+      const sv = svc(c);
+      sv.ending = { to: "failed", reason: sv.ending?.reason ?? "interrupted" };
+      closedAs(c);
+    },
+  },
+];
+
 // --- Warm VMs (they hold capacity; GitHub turns one into an item, W16) ------------------------------------
 
 const warmRows: Row[] = [
@@ -719,6 +855,8 @@ const boxRows: Row[] = [
       const caps = E<"set-offers">(c).caps;
       if (caps) c.m.settings.caps = { ...caps };
       if (!c.m.settings.offers.github) for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "GitHub jobs turned off" });
+      // A token never stays on a box that now takes no secrets: its services close.
+      if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
     },
   },
   {
@@ -741,12 +879,14 @@ const boxRows: Row[] = [
   },
 ];
 
-export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...warmRows, ...pairingRows, ...sessionRows, ...boxRows];
+export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...sessionRows, ...boxRows];
 
 // Which instance an event acts on, for each dimension.
 export function keyOf(dim: RowDim, e: Event): string | undefined {
-  const x = e as Partial<{ id: string; item: ItemSpec; vm: string; peer: string; step: SetupStep }>;
+  const x = e as Partial<{ id: string; item: ItemSpec; service: ServiceSpec; vm: string; peer: string; step: SetupStep }>;
   switch (dim) {
+    case "service":
+      return x.id ?? x.service?.id;
     case "item":
       return e.type === "warm-took-job" ? x.item?.id : (x.id ?? x.item?.id);
     case "warm":

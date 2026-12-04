@@ -1,7 +1,7 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import type { Headline, ItemSpec, Offers, View, WorkKind } from "../engine/index.ts";
+import { type Headline, type ItemSpec, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
 
 export interface Io {
@@ -12,6 +12,9 @@ export interface Io {
   prompt(q: string): Promise<string>;
   agent(what: "install" | "remove"): Promise<{ ok: boolean; why?: string }>;
   sleep(ms: number): Promise<void>;
+  // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
+  folder?(path: string): string | undefined;
+  env?(name: string): string | undefined;
 }
 
 export const USAGE = `taskbox: share this Mac's compute with your other Macs.
@@ -24,6 +27,13 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox resume [MAC]
   taskbox run --kind macos|linux|host --memory GB [--image IMAGE] [--id ID] [--workspace] [--whole-mac] [--on MAC] -- COMMAND...
   taskbox job list|show|cancel|end [ID] [MAC]
+  taskbox serve DIR|REPO@REF PORT [--for 1h] [--domain HOST] [--on MAC] [-- COMMAND...]
+                                         a public URL for a server in its own Linux VM, closed after --for
+                                         (1 min to 24 h). Default: a Cloudflare quick tunnel, no account;
+                                         --domain HOST uses your own tunnel, its token in TUNNEL_TOKEN.
+                                         With no COMMAND, the files are served as they are.
+  taskbox services                       every Mac's services and their URLs
+  taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
   taskbox approve ID [MAC] / taskbox deny ID [MAC]
   taskbox pair HOST                      pair with the Mac at HOST, its tailnet name (a code shows on both)
   taskbox pair confirm MAC CODE          type the code the other Mac shows
@@ -33,7 +43,7 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox agent install|remove           start or stop taskbox's background process`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image"]);
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "via"]);
 export function parse(argv: string[]): Args {
   const words: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -89,6 +99,29 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
 }
 
 const kinds: WorkKind[] = ["macos", "linux", "host"];
+
+// "90s", "30m", "2h": a service's time.
+export function durationOf(t: string): number | undefined {
+  const m = /^(\d+)(s|m|h)$/.exec(t.trim());
+  return m ? Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as "s" | "m" | "h"] : undefined;
+}
+
+// owner/name@ref or https://host/path@ref: a public git repo at a commit, branch or tag.
+export function repoOf(spec: string): { repo: string; ref: string } | undefined {
+  const at = spec.lastIndexOf("@");
+  if (at <= 0) return undefined;
+  const [name, ref] = [spec.slice(0, at), spec.slice(at + 1)];
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(ref) || ref.startsWith("-")) return undefined;
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name)) return { repo: `https://github.com/${name}.git`, ref };
+  return /^https:\/\/[^\s'"@]+$/.test(name) ? { repo: name, ref } : undefined;
+}
+
+type ServiceRow = NonNullable<StatusAnswer["services"]>[number];
+// Every service this Mac knows of: its own, and each paired Mac's at its last read.
+const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[] => [
+  ...((v.services as ServiceRow[] | undefined) ?? []).map((s) => ({ mac: v.name as string, s })),
+  ...Object.entries((v.peerServices as Record<string, ServiceRow[]> | undefined) ?? {}).flatMap(([mac, list]) => list.map((s) => ({ mac, s }))),
+];
 
 class Stop extends Error {}
 
@@ -208,6 +241,31 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (sub === "cancel" || sub === "end") return answer(await send({ type: sub, id }, on), `${sub === "end" ? "Ending" : "Cancelling"} ${id}`);
       return fail("taskbox job list, show, cancel or end");
     }
+    case "serve":
+      return serve(io, now, rest, flags);
+    case "services": {
+      const v = await view();
+      const list = servicesOf(v).filter((x) => !rest[0] || x.mac === rest[0]);
+      if (!list.length) return io.out("No services."), 0;
+      for (const { mac, s } of list) {
+        const open = s.state === "starting" || s.state === "live";
+        io.out(`${mac.padEnd(14)} ${s.id.padEnd(16)} ${s.state.padEnd(9)} ${s.url ?? ""}${open ? `  closes ${hhmm(s.until)}` : s.reason ? `  ${s.reason}` : ""}`);
+      }
+      return 0;
+    }
+    case "close":
+    case "extend": {
+      const [id, time] = rest;
+      if (!id || (cmd === "extend" && !time)) return fail(cmd === "close" ? "taskbox close ID" : "taskbox extend ID TIME, such as 30m or 2h");
+      const forMs = cmd === "extend" ? durationOf(time!) : 0;
+      if (forMs === undefined) return fail(`${time} isn't a time: use 90s, 30m or 2h`);
+      const v = await view();
+      const held = servicesOf(v).find((x) => x.s.id === id && (x.s.state === "starting" || x.s.state === "live"));
+      if (!held) return fail(`No open service ${id} on this Mac or a paired one. taskbox services lists them.`);
+      const on = held.mac === v.name ? undefined : held.mac;
+      if (cmd === "close") return answer(await send({ type: "close", id }, on), `Closing ${id} on ${held.mac}`);
+      return answer(await send({ type: "extend", id, forMs }, on), `${id} on ${held.mac} now closes ${forMs >= 60_000 ? `${Math.round(forMs / 60_000)} min` : `${forMs / 1000} s`} later`);
+    }
     case "approve":
     case "deny": {
       const { on, ws } = await macOf(rest);
@@ -251,6 +309,50 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       return answer(await send({ type: "remove", ...(flags.now ? { now: true } : {}) }), "Removing taskbox from this Mac. taskbox status shows each step.");
     default:
       return fail(`taskbox doesn't know "${cmd}".\n\n${USAGE}`);
+  }
+}
+
+// taskbox serve: the service starts at once or says why not, then this waits for its URL to answer from
+// outside and prints it, with how long it took.
+async function serve(io: Io, now: () => number, rest: string[], flags: Record<string, string | true>): Promise<number> {
+  const fail = (why: string) => (io.out(why), 1);
+  const [from, portText] = rest;
+  if (!from || !portText) return fail("taskbox serve DIR|REPO@REF PORT: a folder on this Mac, or a public repo at a commit, and the server's port");
+  const port = Number(portText);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return fail(`${portText} isn't a port: 1 to 65535`);
+  const forMs = typeof flags.for === "string" ? durationOf(flags.for) : SERVICE_DEFAULT_MS;
+  if (forMs === undefined) return fail(`--for ${flags.for} isn't a time: use 30m or 2h (at most 24h)`);
+  const on = typeof flags.on === "string" ? flags.on : undefined;
+  const dir = io.folder?.(from);
+  const repo = dir ? undefined : repoOf(from);
+  if (!dir && !repo) return fail(`${from} is neither a folder on this Mac nor a repo at a commit (owner/name@COMMIT)`);
+  if (dir && on) return fail(`A folder is served from this Mac only. Push it, then: taskbox serve OWNER/REPO@COMMIT ${port} --on ${on}`);
+  const domain = typeof flags.domain === "string" ? flags.domain.toLowerCase() : undefined;
+  const exit = (domain ? "cloudflare-named" : typeof flags.via === "string" ? flags.via : "cloudflare-quick") as ServiceExit;
+  const token = domain ? io.env?.("TUNNEL_TOKEN") : undefined;
+  if (domain && !token) return fail(`--domain needs your tunnel's token in TUNNEL_TOKEN (cloudflared's own variable), and the tunnel routing ${domain} to http://localhost:${port}`);
+  const memoryGB = flags.memory === undefined ? 2 : Number(flags.memory);
+  if (!(memoryGB > 0)) return fail("--memory GB: how much memory its VM gets");
+  const id = typeof flags.id === "string" ? flags.id : `svc-${randomBytes(3).toString("hex")}`;
+  const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
+  const service: ServiceSpec = { id, port, memoryGB, forMs, exit, ...(domain ? { domain, token: true } : {}) };
+  const payload = { image: typeof flags.image === "string" ? flags.image : "ghcr.io/cirruslabs/ubuntu:latest", ...(dir ? { source: { dir } } : { source: repo }), ...(command.length ? { command } : {}) };
+  const t0 = now();
+  const r = await io.call({ op: "command", event: { type: "serve", service }, person: io.tty, payload, ...(on ? { on } : {}), ...(token ? { token } : {}) });
+  if (!r.ok) return fail(String(r.why));
+  const where = on ?? "this Mac";
+  io.out(`${id}: starting on ${where} in its own Linux VM...`);
+  for (;;) {
+    await io.sleep(on ? 2_000 : 1_000);
+    const v = await io.call(on ? { op: "read", peer: on } : { op: "view" });
+    const s = servicesOf(v).find((x) => x.s.id === id && x.mac === (on ?? v.name))?.s;
+    if (s?.state === "live") {
+      io.out(s.url!);
+      io.out(`  live in ${((now() - t0) / 1000).toFixed(1)} s on ${where}; closes at ${hhmm(s.until)}. taskbox close ${id}, or taskbox extend ${id} 30m`);
+      return 0;
+    }
+    if (s && s.state !== "starting") return fail(`${id} didn't go live: ${s.reason ?? s.state}`);
+    if (now() - t0 > 6 * 60_000) return fail(`${id} isn't live after 6 min. taskbox services shows it; taskbox close ${id} ends it.`);
   }
 }
 

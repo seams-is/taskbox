@@ -84,7 +84,8 @@ export function load(path: string, self: { name: string; uid: number }, version:
   const m = v?.model;
   if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !INSTALL.includes(m.install?.state) || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(`${path} isn't a taskbox state this version reads`);
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs).
-  const model: Model = { ...m, self: { name: m.self.name, uid: self.uid }, facts: create(self, version).facts } as Model;
+  // A state saved before services existed has none.
+  const model: Model = { ...m, services: m.services ?? {}, self: { name: m.self.name, uid: self.uid }, facts: create(self, version).facts } as Model;
   const broken = checkInvariants(model, { prev: model, now, event: { type: "tick" }, effects: [] });
   if (broken.length) throw new Unreadable(`${path} breaks invariant ${broken.map((b) => `${b.n} (${b.text})`).join(", ")}`);
   return { model, shell: { ...freshShell(), ...v.shell } };

@@ -1,5 +1,5 @@
-// The engine's vocabulary: the eight dimensions and their states, the model one Mac keeps, the events it
-// takes and the effects it hands back. Plain data, no I/O. The spec is state-machine.md (taskbox v3 notes).
+// The engine's vocabulary: the nine dimensions (the spec's eight, and services) and their states, the model one
+// Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. The spec is state-machine.md (taskbox v3 notes).
 
 // Stored: written by this Mac only, through declared transitions.
 export const INSTALL = ["not-installed", "setting-up", "installed", "updating", "removing"] as const;
@@ -7,6 +7,8 @@ export const UPDATE_PHASES = ["waiting-for-work", "replacing", "proving", "swapp
 export const ADMISSION = ["open", "paused"] as const;
 export const ITEM = ["asking", "waiting", "starting", "running", "ending", "done", "failed", "cancelled", "denied"] as const;
 export const PAIRING = ["not-paired", "pairing", "paired", "key-changed"] as const;
+// A service: a short-lived server in its own Linux VM, reached from outside through a tunnel.
+export const SERVICE = ["starting", "live", "closing", "closed", "failed"] as const;
 // Observed (macOS's) and computed fresh each turn: never stored.
 export const SESSION = ["down", "logged-out", "logged-in"] as const;
 export const CAPACITY = ["idle", "busy", "full"] as const;
@@ -18,17 +20,20 @@ export type UpdatePhase = (typeof UPDATE_PHASES)[number];
 export type AdmissionState = (typeof ADMISSION)[number];
 export type ItemState = (typeof ITEM)[number];
 export type PairingState = (typeof PAIRING)[number];
+export type ServiceState = (typeof SERVICE)[number];
 export type SessionState = (typeof SESSION)[number];
 export type CapacityState = (typeof CAPACITY)[number];
 export type HealthState = (typeof HEALTH)[number];
 export type ReachState = (typeof REACH)[number];
 
-export type Dim = "install" | "admission" | "item" | "pairing" | "session" | "capacity" | "health" | "reach";
+export type Dim = "install" | "admission" | "item" | "service" | "pairing" | "session" | "capacity" | "health" | "reach";
 
 export const FINAL: readonly ItemState[] = ["done", "failed", "cancelled", "denied"];
 export const ACTIVE: readonly ItemState[] = ["starting", "running", "ending"];
 export const isFinal = (s: ItemState) => FINAL.includes(s);
 export const isActive = (s: ItemState) => ACTIVE.includes(s);
+export const SERVICE_FINAL: readonly ServiceState[] = ["closed", "failed"];
+export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 
 // The nine words every Mac shows for a box.
 export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline"] as const;
@@ -62,6 +67,38 @@ export interface ItemSpec {
   rank?: number;
   className?: string;
   movedFrom?: string;
+}
+
+// The way out from the service's VM. The two Cloudflare ones are built; the Tailscale ones would put the VM
+// on the tailnet, which the VM's fence forbids, so they are refused with that reason.
+export const SERVICE_EXITS = ["cloudflare-quick", "cloudflare-named", "tailscale-serve", "tailscale-funnel"] as const;
+export type ServiceExit = (typeof SERVICE_EXITS)[number];
+
+export interface ServiceSpec {
+  id: string;
+  port: number; // the server's port inside its VM
+  memoryGB: number;
+  forMs: number; // how long it lives: it closes by itself then
+  exit: ServiceExit;
+  domain?: string; // cloudflare-named: the hostname the token's tunnel routes to this port
+  token?: boolean; // it carries a tunnel token, a secret scoped to this one service
+  noSecrets?: boolean;
+}
+
+export interface Service extends ServiceSpec {
+  state: ServiceState;
+  holder: string; // always this Mac
+  from: string; // the Mac that asked for it
+  since: number;
+  startedAt: number;
+  until: number; // it closes at this time, and never later
+  vm: string;
+  // Starting: live by then. Live: the next passing outside check by then. Closing: cleanup's deadline.
+  lease?: number;
+  url?: string;
+  checkedAt?: number; // the last outside check that passed
+  ending?: { to: "closed" | "failed"; reason: string };
+  reason?: string;
 }
 
 export interface Item extends ItemSpec {
@@ -141,6 +178,8 @@ export interface StatusAnswer {
   fullKinds: WorkKind[];
   outsideVms: number;
   items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string }[];
+  // Older Macs leave it out.
+  services?: { id: string; state: ServiceState; from: string; until: number; url?: string; reason?: string }[];
 }
 
 export interface Peer {
@@ -189,6 +228,7 @@ export interface Model {
   install: InstallRec;
   admission: AdmissionRec;
   items: Record<string, Item>;
+  services: Record<string, Service>;
   warm: Record<string, Warm>;
   peers: Record<string, Peer>;
   settings: Settings;
@@ -219,6 +259,9 @@ export type Command =
   | { type: "cancel"; by: By; id: string }
   | { type: "move"; by: By; id: string; to: string }
   | { type: "end"; by: By; id: string }
+  | { type: "serve"; by: By; service: ServiceSpec }
+  | { type: "close"; by: By; id: string }
+  | { type: "extend"; by: By; id: string; forMs: number }
   | { type: "run-elsewhere"; by: By; peer: string; id: string }
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
   | { type: "set-host-policy"; by: By; mac: string; policy: "ask" | "allow" }
@@ -252,6 +295,12 @@ export type Fact =
   | { type: "item-lost"; id: string; reason: "vm" | "runner" | "process" }
   | { type: "item-beat"; id: string; until: number }
   | { type: "cleaned-up"; id: string }
+  // A service's facts: live once an outside check passed, then each later check; or it failed or ended.
+  | { type: "service-live"; id: string; url: string }
+  | { type: "service-check"; id: string; ok: boolean }
+  | { type: "service-start-failed"; id: string; reason: string }
+  | { type: "service-lost"; id: string; reason: "vm" | "server" | "tunnel" }
+  | { type: "service-closed"; id: string }
   | { type: "warm-wanted"; vm: string; kind: "macos" | "linux"; memoryGB: number }
   | { type: "warm-gone"; vm: string }
   | { type: "warm-took-job"; vm: string; item: ItemSpec; repoUsesSecrets?: boolean }
@@ -284,6 +333,8 @@ export type Effect =
   | { do: "tell"; mac: string; id: string; text: string }
   | { do: "start-item"; id: string; vm?: string }
   | { do: "clean-up"; id: string }
+  | { do: "start-service"; id: string; vm: string }
+  | { do: "close-service"; id: string }
   | { do: "force-stop"; vm: string }
   | { do: "stop-vm"; vm: string; why: string }
   | { do: "start-warm"; vm: string; kind: "macos" | "linux" }
@@ -297,6 +348,6 @@ export type Effect =
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files", "write-marker", "delete-marker", "swap-app", "swap-back", "run-proof", "prune-copies",
-  "run-removal", "trash-app", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "force-stop", "stop-vm",
+  "run-removal", "trash-app", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
   "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "send-cancel", "log", "log-bug",
 ];
