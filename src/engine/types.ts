@@ -248,6 +248,8 @@ export type Fact =
   | { type: "item-no-room"; id: string }
   | { type: "item-finished"; id: string; result: string }
   | { type: "item-over-limit"; id: string; reason: "memory" | "disk" }
+  // Its VM, runner or process ended by itself while it ran: it fails at once as "lost: <reason>".
+  | { type: "item-lost"; id: string; reason: "vm" | "runner" | "process" }
   | { type: "item-beat"; id: string; until: number }
   | { type: "cleaned-up"; id: string }
   | { type: "warm-wanted"; vm: string; kind: "macos" | "linux"; memoryGB: number }
@@ -281,7 +283,6 @@ export type Effect =
   | { do: "ask-approval"; id: string }
   | { do: "tell"; mac: string; id: string; text: string }
   | { do: "start-item"; id: string; vm?: string }
-  | { do: "connect-on"; id: string }
   | { do: "clean-up"; id: string }
   | { do: "force-stop"; vm: string }
   | { do: "stop-vm"; vm: string; why: string }
@@ -296,6 +297,6 @@ export type Effect =
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files", "write-marker", "delete-marker", "swap-app", "swap-back", "run-proof", "prune-copies",
-  "run-removal", "trash-app", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "connect-on", "clean-up", "force-stop", "stop-vm",
+  "run-removal", "trash-app", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "force-stop", "stop-vm",
   "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "send-cancel", "log", "log-bug",
 ];

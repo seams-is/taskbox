@@ -46,6 +46,7 @@ export interface TailnetState {
   running: boolean;
   backendState: string;
   peers: Peer[];
+  self?: string; // this Mac's own tailnet IPv4 address
 }
 
 export type StatusRead = { ok: true; state: TailnetState } | { ok: false; why: "no-app" | "unreadable" | "timeout" | "not-json"; detail: string };
@@ -113,7 +114,9 @@ export async function readTailnet(d: TailscaleDeps): Promise<StatusRead> {
     const peer = peerOf(p as Record<string, unknown>);
     if (peer) peers.push(peer);
   }
-  return { ok: true, state: { running: backendState === "Running", backendState, peers } };
+  const me = v.Self && typeof v.Self === "object" && !Array.isArray(v.Self) ? (v.Self as Record<string, unknown>).TailscaleIPs : undefined;
+  const self = Array.isArray(me) ? (me.find(isTailscaleAddress) as string | undefined) : undefined;
+  return { ok: true, state: { running: backendState === "Running", backendState, peers, ...(self ? { self } : {}) } };
 }
 
 // This Mac's own name in the tailnet, as Tailscale names it; then its ComputerName. Never the DNS host name.

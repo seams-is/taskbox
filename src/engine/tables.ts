@@ -502,7 +502,6 @@ const itemRows: Row[] = [
       const it = item(c);
       it.ran = true;
       it.lease = c.now + RUN_LEASE_MS;
-      if (it.shape === "workspace") c.out.push({ do: "connect-on", id: it.id });
     },
   },
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },
@@ -513,6 +512,8 @@ const itemRows: Row[] = [
   { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", `ended ${by(c)}`) },
   { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W10", dim: "item", on: ["item-over-limit"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-over-limit">(c).reason) },
+  // Its VM, runner or process ended by itself: failed at once with the true reason, not at its lease.
+  { id: "W10", dim: "item", on: ["item-lost"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", `lost: ${E<"item-lost">(c).reason}`) },
   { id: "W10", dim: "item", on: ["tick"], from: ["running"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "timed-out") },
   {
     id: "W10", dim: "item", on: ["tick"], from: ["running"], to: "ending",

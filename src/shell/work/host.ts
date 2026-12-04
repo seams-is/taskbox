@@ -123,6 +123,11 @@ export class HostExecutor implements Executor {
         this.forget(id);
         if (run.cleaning) return;
         if (!started) return this.failed(run, `the command didn't start (${exitText(exit)})`);
+        // Ended by a signal taskbox didn't send (the person, macOS's memory killer): lost, never Done.
+        if ("signal" in exit) {
+          this.note(run, `ended by a signal from outside taskbox (${exitText(exit)})`);
+          return ctx.report({ type: "item-lost", id, reason: "process" });
+        }
         this.note(run, `finished: ${exitText(exit)}`);
         ctx.report({ type: "item-finished", id, result: exitText(exit) });
       });

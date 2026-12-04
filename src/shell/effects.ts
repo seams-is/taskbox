@@ -4,12 +4,12 @@
 import type { Effect, Fact, Facts, Item } from "../engine/index.ts";
 
 // The effects that run work. Every other effect (network, notices, the install's own) is the shell's.
-export const WORK_EFFECTS = ["start-item", "connect-on", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
+export const WORK_EFFECTS = ["start-item", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
 export type WorkEffectName = (typeof WORK_EFFECTS)[number];
 export type WorkEffect = Extract<Effect, { do: WorkEffectName }>;
 
 // The facts an executor may report. Anything else it sends is refused by the shell as a bug.
-export const WORK_FACTS = ["item-up", "item-start-failed", "item-no-room", "item-finished", "item-over-limit", "item-beat", "cleaned-up", "warm-wanted", "warm-gone", "warm-took-job"] as const;
+export const WORK_FACTS = ["item-up", "item-start-failed", "item-no-room", "item-finished", "item-over-limit", "item-lost", "item-beat", "cleaned-up", "warm-wanted", "warm-gone", "warm-took-job"] as const;
 export type WorkFact = Extract<Fact, { type: (typeof WORK_FACTS)[number] }>;
 
 // What the person or agent submitted to run, beside the engine's item: the command, image and inputs.

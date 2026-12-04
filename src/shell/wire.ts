@@ -1,5 +1,5 @@
 // What Macs send each other: one JSON message, signed by the sender's device key, as the body of a plain
-// HTTP POST over the tailnet or the LAN. A message names its sender and receiver, carries its time and a
+// HTTP POST, only over the tailnet (net.ts). A message names its sender and receiver, carries its time and a
 // fresh id, and works once: a copy replayed, sent to another Mac, or older than 5 min is refused.
 import { createHash, randomBytes } from "node:crypto";
 import { signatureKey } from "../core/statement.ts";

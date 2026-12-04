@@ -22,10 +22,10 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox offer LIST [MAC]               change what a Mac offers
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
-  taskbox run --kind macos|linux|host --memory GB [--id ID] [--workspace] [--whole-mac] [--on MAC] -- COMMAND...
+  taskbox run --kind macos|linux|host --memory GB [--image IMAGE] [--id ID] [--workspace] [--whole-mac] [--on MAC] -- COMMAND...
   taskbox job list|show|cancel|end [ID] [MAC]
   taskbox approve ID [MAC] / taskbox deny ID [MAC]
-  taskbox pair HOST                      pair with the Mac at HOST (a code shows on both)
+  taskbox pair HOST                      pair with the Mac at HOST, its tailnet name (a code shows on both)
   taskbox pair confirm MAC CODE          type the code the other Mac shows
   taskbox add HOST                       wait for a new Mac's setup, then pair with it
   taskbox unpair MAC / taskbox forget MAC
@@ -33,7 +33,7 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox agent install|remove           start or stop taskbox's background process`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on"]);
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image"]);
 export function parse(argv: string[]): Args {
   const words: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -181,10 +181,11 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const memoryGB = Number(flags.memory);
       if (!Number.isFinite(memoryGB) || memoryGB <= 0) return fail("--memory GB: how much memory it needs");
       const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
+      if (kind !== "host" && typeof flags.image !== "string") return fail("--image IMAGE: the Tart image a VM runs, such as ghcr.io/cirruslabs/ubuntu:latest");
       const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(4).toString("hex")}`;
       const item: ItemSpec = { id, kind, memoryGB, shape: flags.workspace || flags["whole-mac"] ? "workspace" : "job", ...(flags["whole-mac"] ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}) };
       const on = typeof flags.on === "string" ? flags.on : undefined;
-      const r = await send({ type: "submit", item }, on, { payload: { command } });
+      const r = await send({ type: "submit", item }, on, { payload: { command, ...(kind !== "host" ? { image: flags.image } : {}) } });
       return answer(r, `${id} placed on ${on ?? "this Mac"}: taskbox job show ${id}${on ? ` ${on}` : ""}`);
     }
     case "job": {

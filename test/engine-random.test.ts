@@ -78,6 +78,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "item-no-room", id: idIn("starting") }),
     () => ({ type: "item-finished", id: idIn("running"), result: pick(["exit 0", "exit 1"]) }),
     () => ({ type: "item-over-limit", id: idIn("running"), reason: pick(["memory", "disk"] as const) }),
+    () => ({ type: "item-lost", id: idIn("running"), reason: pick(["vm", "runner", "process"] as const) }),
     () => ({ type: "item-beat", id: idIn("starting", "running"), until: now + pick([M, 10 * M]) }),
     () => ({ type: "cleaned-up", id: idIn("ending") }),
     () => ({ type: "warm-wanted", vm: pick(vms), kind: pick(["macos", "linux"] as const), memoryGB: 8 }),

@@ -1,23 +1,26 @@
 // Two agents over real HTTP on this Mac's loopback: hello, pairing, a signed read and a signed change.
 import { expect, test } from "bun:test";
 import { realClock } from "../src/clock.ts";
-import { httpTransport, serve } from "../src/shell/net.ts";
+import { httpTransport, peerListener, serve } from "../src/shell/net.ts";
 import { FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
+
+// These Macs share loopback, so they let it in; a real one answers and sends only on the tailnet.
+const loopback = (ip: string) => ip === "127.0.0.1";
 
 test("pair, read and pause over HTTP, every body signed", async () => {
   const clock = new FakeClock();
   const a = mac("mac-a", { clock });
   const b = mac("mac-b", { clock });
-  for (const m of [a, b]) (m.agent.d as { transport: unknown }).transport = httpTransport(realClock);
+  for (const m of [a, b]) (m.agent.d as { transport: unknown }).transport = httpTransport(realClock, loopback);
   await a.agent.start({ loop: false });
   await b.agent.start({ loop: false });
   installed(a.agent);
   installed(b.agent);
-  const sb = serve(b.agent, { port: 0, hostname: "127.0.0.1" });
+  const sb = serve(b.agent, { port: 0, hostname: "127.0.0.1", allow: loopback });
   try {
     const at = `127.0.0.1:${sb.port}`;
-    expect(await httpTransport(realClock).hello(at, 5_000)).toMatchObject({ taskbox: 1, name: "mac-b", install: "installed" });
+    expect(await httpTransport(realClock, loopback).hello(at, 5_000)).toMatchObject({ taskbox: 1, name: "mac-b", install: "installed" });
     const r = await a.agent.pair(at);
     if (!r.ok) throw new Error(r.why);
     expect(a.agent.confirm("mac-b", b.agent.pairing()[0]!.code, true).ok).toBe(true);
@@ -34,6 +37,43 @@ test("pair, read and pause over HTTP, every body signed", async () => {
     expect(other.status).toBe(404);
   } finally {
     void sb.stop(true);
+  }
+});
+
+test("off the tailnet nothing is answered or sent: a request from outside it is refused, and so is a LAN address", async () => {
+  const a = mac("mac-a", { clock: new FakeClock() });
+  await a.agent.start({ loop: false });
+  const s = serve(a.agent, { port: 0, hostname: "127.0.0.1" });
+  try {
+    expect((await fetch(`http://127.0.0.1:${s.port}/v1/hello`)).status).toBe(403);
+    expect(httpTransport(realClock).hello(`127.0.0.1:${s.port}`, 5_000)).rejects.toThrow(/only over Tailscale/);
+  } finally {
+    void s.stop(true);
+  }
+});
+
+test("the listener follows the tailnet address: none while Tailscale is down, then only on that address", async () => {
+  const a = mac("mac-a", { clock: new FakeClock() });
+  await a.agent.start({ loop: false });
+  let at: string | undefined;
+  const logs: string[] = [];
+  const l = peerListener(a.agent, () => at, { port: 0, allow: loopback, log: (x) => void logs.push(x) });
+  try {
+    l.sync();
+    expect(l.port).toBeUndefined();
+    expect(logs).toEqual(["not answering other Macs: Tailscale isn't up on this Mac"]);
+    at = "127.0.0.1";
+    l.sync();
+    const port = l.port!;
+    expect(((await (await fetch(`http://127.0.0.1:${port}/v1/hello`)).json()) as { name: string }).name).toBe("mac-a");
+    l.sync();
+    expect(l.port).toBe(port); // the same address: the same listener
+    at = undefined;
+    l.sync();
+    expect(l.port).toBeUndefined();
+    expect(fetch(`http://127.0.0.1:${port}/v1/hello`)).rejects.toThrow();
+  } finally {
+    l.stop();
   }
 });
 
@@ -62,7 +102,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     const out: string[] = [];
     const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", agent: async () => ({ ok: true }), sleep: async () => {} };
     expect(await main(["setup", "--offer", "vm", "--yes"], io, () => clock.now())).toBe(0);
-    expect(await main(["run", "--kind", "linux", "--memory", "2", "--id", "e2e", "--", "true"], io, () => clock.now())).toBe(0);
+    expect(await main(["run", "--kind", "linux", "--memory", "2", "--image", "ubuntu", "--id", "e2e", "--", "true"], io, () => clock.now())).toBe(0);
     await settle();
     expect(await main(["status"], io, () => clock.now())).toBe(0);
     expect(out.some((l) => /^box +Running: 1 job$/.test(l))).toBe(true);

@@ -83,7 +83,7 @@ export class VmExecutor implements Executor {
 
   takes(e: WorkEffect, ctx: ExecutorCtx): boolean {
     if (e.do === "start-item" || e.do === "clean-up") return ctx.item(e.id)?.kind !== "host";
-    return e.do !== "connect-on";
+    return true;
   }
 
   handle(e: WorkEffect, ctx: ExecutorCtx): Promise<void> {
@@ -226,10 +226,11 @@ export class VmExecutor implements Executor {
     void boot.exited.then((exit) => {
       run.ended = true;
       if (run.cleaning) return;
-      // The VM stopped by itself. Its lease stops, so the engine ends the item as timed out, never Done.
+      // The VM stopped by itself: its running item is lost, Failed at once and never Done.
       for (const s of run.stops.splice(0)) s();
       run.cmd?.kill("KILL");
       this.note(run, `the VM stopped by itself (${exitText(exit)})`);
+      if (run.id && run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "vm" });
       if (!run.id && this.runs.get(run.vm) === run) void this.endWarm(run);
     });
     for (let i = 0; i < GUEST_UP_TRIES && !run.cleaning; i++) {
@@ -357,9 +358,11 @@ export class VmExecutor implements Executor {
           run.ctx.log(`${run.vm}: the runner ended with no job (${exitText(exit)})`);
           return void this.endWarm(run);
         }
-        // It took a job and ended with no result line: lost. The lease stops, so the engine fails it.
+        // It took a job and ended with no result line: the job is lost, Failed at once.
         for (const s of run.stops.splice(0)) s();
-        if (!run.result) this.note(run, `the runner ended without a result (${exitText(exit)})`);
+        if (run.result) return;
+        this.note(run, `the runner ended without a result (${exitText(exit)})`);
+        if (run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "runner" });
       });
     } finally {
       this.d.guard.release(run.vm);

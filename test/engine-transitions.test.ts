@@ -349,11 +349,11 @@ describe("Item", () => {
     expect(b.item("vmjob")).toMatchObject({ state: "waiting", reason: "a VM outside taskbox is using a slot" });
   });
 
-  test("W8: up and running; a workspace turns Connect on; beats renew the lease", () => {
+  test("W8: up and running (a workspace's Connect is its Running state); beats renew the lease", () => {
     const b = installed();
     b.submit({ id: "ws", shape: "workspace" });
     const r = b.ok({ type: "item-up", id: "ws" });
-    expect(r.effects).toEqual([{ do: "connect-on", id: "ws" }]);
+    expect(r.effects).toEqual([]);
     expect(b.item("ws")).toMatchObject({ state: "running", ran: true });
     b.ok({ type: "item-beat", id: "ws", until: b.now + 10 * M });
     b.no({ type: "item-beat", id: "ws", until: b.now - 1 }, /past now/);
@@ -374,9 +374,9 @@ describe("Item", () => {
     expect(b.item("t").ending).toEqual({ to: "failed", reason: "prestart" });
   });
 
-  test("W10: finished, ended, cancelled, over its memory, silent past its lease, or the newest at the disk floor", () => {
+  test("W10: finished, ended, cancelled, over its memory, lost, silent past its lease, or the newest at the disk floor", () => {
     const b = installed(ALL_OFFERS, MANY);
-    for (const id of ["fin", "end", "can", "mem", "quiet", "old", "new"]) {
+    for (const id of ["fin", "end", "can", "mem", "lost", "quiet", "old", "new"]) {
       b.at(S).submit({ id, memoryGB: 1 });
       b.ok({ type: "item-up", id });
       if (id !== "quiet") b.ok({ type: "item-beat", id, until: b.now + H });
@@ -385,6 +385,9 @@ describe("Item", () => {
     b.ok({ type: "end", by: b.me(), id: "end" });
     b.ok({ type: "cancel", by: b.me(), id: "can" });
     b.ok({ type: "item-over-limit", id: "mem", reason: "memory" });
+    const lost = b.ok({ type: "item-lost", id: "lost", reason: "vm" });
+    expect(lost.fired).toEqual(["W10(lost)"]);
+    expect(lost.effects).toEqual([{ do: "clean-up", id: "lost" }]);
     b.tick(4 * M);
     expect(b.item("quiet").ending).toEqual({ to: "failed", reason: "timed-out" });
     b.ok({ type: "facts", facts: { failing: ["disk-hard"] } });
@@ -396,6 +399,7 @@ describe("Item", () => {
     expect(b.item("end").ending).toEqual({ to: "done", reason: "ended by taskbox-1" });
     expect(b.item("can").ending?.to).toBe("cancelled");
     expect(b.item("mem").ending).toEqual({ to: "failed", reason: "memory" });
+    expect(b.item("lost").ending).toEqual({ to: "failed", reason: "lost: vm" });
   });
 
   test("W11, W12, W13: cleanup leads where Ending said; past its 15 min the VM is force-stopped", () => {

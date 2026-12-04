@@ -1,21 +1,22 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { realClock } from "../clock.ts";
+import { type Clock, realClock } from "../clock.ts";
 import { realRun } from "../controller/run.ts";
 import type { Offers } from "../engine/index.ts";
-import { Agent, type CommandBody } from "./agent.ts";
+import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
-import { realHost, type SetupHost } from "./host.ts";
-import { enclaveKey } from "./keys.ts";
+import { findTart, realHost, SOFTNET, type SetupHost, TART_PATHS } from "./host.ts";
+import { type DeviceKey, enclaveKey } from "./keys.ts";
 import { remove } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
-import { httpTransport, serve } from "./net.ts";
+import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, setup, steps } from "./setup.ts";
-import { pathsFor } from "./store.ts";
+import { type Paths, pathsFor } from "./store.ts";
+import { realProcs, workExecutors } from "./work/index.ts";
 
 export const SHELL_VERSION = "4.0.0-rc.1";
 
@@ -73,41 +74,87 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
   };
 }
 
-// The LaunchAgent's process. Work executors are passed in (src/shell/work/); with none, starts fail at once.
-export async function runAgent(executors: Executor[] = []): Promise<never> {
+// Everything the background process is made of. runAgent passes the real ones; tests pass temp folders, a
+// test key, a fake Mac and loopback.
+export interface ShellParts {
+  paths: Paths;
+  clock: Clock;
+  uid: number;
+  key: DeviceKey;
+  host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined };
+  executors: Executor[];
+  transport: Transport;
+  binding: Binding;
+  unregister(): Promise<void>;
+  log(line: string): void;
+  peerPort?: number;
+  allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
+}
+
+// Starts the agent, the CLI's socket and the listener for other Macs, which follows the tailnet address.
+export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPort(): number | undefined; stop(): void }> {
+  const notify = (t: string) => p.log(`notice: ${t}`);
+  const agent = new Agent({
+    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version: SHELL_VERSION, key: p.key, host: p.host, transport: p.transport, executors: p.executors,
+    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify }), notify, log: p.log,
+  });
+  await agent.start();
+  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, SHELL_VERSION), p.log);
+  const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
+  peers.sync();
+  const unsync = p.clock.every(TURN_MS, () => peers.sync());
+  p.log(`taskbox ${SHELL_VERSION} started as ${agent.model.self.name}`);
+  return {
+    agent,
+    peerPort: () => peers.port,
+    stop: () => {
+      unsync();
+      agent.stop();
+      local.stop(true);
+      peers.stop();
+    },
+  };
+}
+
+// The LaunchAgent's process, put together from this Mac's real parts.
+export async function runAgent(): Promise<never> {
   const home = homedir();
   const paths = pathsFor(home);
   const uid = process.getuid!();
   mkdirSync(dirname(paths.log), { recursive: true });
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
-  const notify = (t: string) => log(`notice: ${t}`);
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, gui: false, noSecrets: false };
-  const paired = () => Object.values(agent?.model.peers ?? {}).filter((p) => p.pairing === "paired").length;
+  const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
   const host = realHost(realRun, home, offers, paired);
   const key = await enclaveKey(realRun, paths.key);
   if ("why" in key) {
     log(`taskbox can't start: ${key.why}. This is a bug to report.`);
     process.exit(1);
   }
-  const unregister = () => remove({ run: realRun, uid, home });
-  agent = new Agent({
-    paths, clock: realClock, self: { name: await host.name(), uid }, version: SHELL_VERSION, key, host, transport: httpTransport(realClock), executors,
-    lifecycle: lifecycle({ paths, unregister, log, notify }), notify, log,
+  // Tart is looked for when a VM starts, so one installed after the agent started is found. VM work waits on
+  // the softnet check until the pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
+  let tart: string | undefined;
+  const work = workExecutors({
+    procs: realProcs(realClock),
+    tart: { get bin() { return (tart ??= findTart()) ?? TART_PATHS[0]!; }, home, softnet: SOFTNET },
+    uid,
+    state: join(paths.dir, "work"),
+    noSecrets: () => offers().noSecrets,
   });
+  let shell: Awaited<ReturnType<typeof startShell>>;
   try {
-    await agent.start();
+    shell = await startShell({
+      paths, clock: realClock, uid, key, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      unregister: () => remove({ run: realRun, uid, home }), log,
+    });
   } catch (e) {
     log(`taskbox can't start: ${(e as Error).message}. This is a bug to report; the state file is left as it is.`);
     process.exit(1);
   }
-  const local = listen(paths.socket, uid, localHandler(agent, host, fileBinding(paths.binding), SHELL_VERSION), log);
-  const net = serve(agent);
-  log(`taskbox ${SHELL_VERSION} started as ${agent.model.self.name}`);
+  agent = shell.agent;
   const stop = () => {
-    agent!.stop();
-    local.stop(true);
-    void net.stop(true);
+    shell.stop();
     process.exit(0);
   };
   process.on("SIGTERM", stop);
