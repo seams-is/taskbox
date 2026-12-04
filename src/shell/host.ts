@@ -18,6 +18,11 @@ export const SCUTIL = "/usr/sbin/scutil";
 export const SNTP = "/usr/bin/sntp";
 // The clock is read against the time server this often, not every turn: one UDP query.
 export const CLOCK_EVERY_MS = 30 * 60_000;
+// FileVault rarely changes: read once an hour, and announced to peers (an unlock screen looks like Offline).
+export const FILEVAULT_EVERY_MS = 60 * 60_000;
+
+// fdesetup status: "FileVault is On." or "FileVault is Off."; anything else is unknown.
+export const fileVaultOf = (out: string | undefined): boolean | undefined => (/^FileVault is On\b/m.test(out ?? "") ? true : /^FileVault is Off\b/m.test(out ?? "") ? false : undefined);
 const GB = 1024 ** 3;
 export const DISK_FLOOR_GB = 50;
 export const DISK_HARD_GB = 10;
@@ -96,6 +101,11 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     clock = { at: now(), off: ms === undefined ? (clock?.off ?? false) : Math.abs(ms) > SKEW_MS };
     return clock.off;
   };
+  let fv: { at: number; on: boolean | undefined } | undefined;
+  const fileVault = async () => {
+    if (!fv || now() - fv.at >= FILEVAULT_EVERY_MS) fv = { at: now(), on: fileVaultOf(await read(run, [FDESETUP, "status"])) ?? fv?.on };
+    return fv.on;
+  };
   // kern.memorystatus_vm_pressure_level: 1 normal, 2 high, 4 very high (src/memory.ts).
   const pressureHigh = async () => {
     const level = Number(await read(run, [SYSCTL, "-n", "kern.memorystatus_vm_pressure_level"]));
@@ -136,6 +146,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
         ramGB: Number.isFinite(ram) ? Math.floor(ram) : 0,
         failing,
         sleeps: sleep !== undefined && sleep !== "0",
+        ...(await fileVault().then((on) => (on === undefined ? {} : { fileVault: on }))),
         tailnet: { selfOnline: up, peers: {} },
         addresses,
       };

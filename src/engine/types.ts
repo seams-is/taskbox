@@ -163,6 +163,8 @@ export interface StatusAnswer {
   version: string;
   protocol: number;
   sleeps: boolean;
+  // FileVault is on: once quiet, the box may be at its unlock screen, which no network reaches. Older Macs leave it out.
+  fileVault?: boolean;
   install: InstallState;
   phase?: UpdatePhase;
   updateTo?: string;
@@ -224,6 +226,7 @@ export interface Facts {
   restarts?: { count: number; since: number };
   tailnet: { selfOnline: boolean; peers: Record<string, boolean> };
   sleeps: boolean;
+  fileVault?: boolean; // unknown until fdesetup answers
 }
 
 export interface Model {
