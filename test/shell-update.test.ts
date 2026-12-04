@@ -3,7 +3,7 @@
 // that can't start is put back by its own first act, and anything root's needs an admin. The machine's own
 // Taskbox.app, launchd and taskbox install are never touched: the app, "/" and the agent's folder are temp.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appRelease, buildApp } from "../release/appkit.ts";
@@ -103,6 +103,9 @@ describe("the updater", () => {
     expect((await u.stage(w.release("4.1.0"))).ok).toBe(true);
     expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }, true).ok).toBe(true);
     await until("the swap", async () => w.restarts() === 1);
+    // No kept copy looks like an app to macOS, or SMAppService could start the agent from it.
+    const kept = join(w.paths.dir, "app");
+    for (const n of readdirSync(kept)) expect([n, existsSync(join(kept, n, "Contents"))]).toEqual([n, false]);
     w.setProbe("Tart: it doesn't run");
     ({ agent, u } = await w.start("4.1.0"));
     await until("the swap back", async () => w.restarts() === 2);

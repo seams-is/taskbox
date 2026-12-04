@@ -41,8 +41,12 @@ export async function pkgSignedBy(run: Runner, pkg: string): Promise<string | un
   return /Developer ID Installer: .*\(([A-Z0-9]{10})\)/.exec(r.text)?.[1];
 }
 
+// A kept copy's Contents folder is named this, never "Contents": a folder holding Contents/Info.plist is an app
+// to macOS, and SMAppService would start the agent from whichever copy of is.seams.taskbox it found.
+export const KEPT = "Kept";
+
 export interface Copy {
-  dir: string; // the folder that holds it: dir/Contents
+  dir: string; // the folder that holds it: dir/Kept
   version: string;
 }
 
@@ -53,7 +57,7 @@ export async function copies(run: Runner, root: string): Promise<Copy[]> {
   const found: Copy[] = [];
   for (const n of readdirSync(root)) {
     if (n.startsWith(".")) continue;
-    const v = await versionIn(run, join(root, n, "Contents"));
+    const v = await versionIn(run, join(root, n, KEPT));
     if (v) found.push({ dir: join(root, n), version: v });
   }
   return found;

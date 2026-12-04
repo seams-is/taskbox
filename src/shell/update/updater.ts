@@ -11,7 +11,7 @@ import type { Clock } from "../clock.ts";
 import type { Fetch } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 import { type CheckId, cmpVersion, type Command, type Effect, type Fact, type Model } from "../../engine/index.ts";
-import { copies, signedBy, versionIn } from "./app.ts";
+import { copies, KEPT, signedBy, versionIn } from "./app.ts";
 import { firstAct, type Marker, readMarker, writeMarker } from "./marker.ts";
 import { checkRelease, download, pkgName } from "./release.ts";
 import { swapFolders } from "./swap.ts";
@@ -80,7 +80,7 @@ export class Updater {
       if (!this.ready.has(c.version)) {
         const dir = join(this.d.store, randomBytes(6).toString("hex"));
         mkdirSync(dir, { mode: 0o700 });
-        renameSync(c.contents, join(dir, "Contents"));
+        renameSync(c.contents, join(dir, KEPT));
         this.ready.add(c.version);
       }
       if (this.admin && cmpVersion(this.admin.version, c.version) <= 0) delete this.admin;
@@ -143,7 +143,7 @@ export class Updater {
     const c = (await copies(this.d.run, this.d.store)).find((x) => x.version === version);
     if (!c) return `no copy of v${version} is kept`;
     const was = await this.installed();
-    swapFolders(join(this.d.app, "Contents"), join(c.dir, "Contents"));
+    swapFolders(join(this.d.app, "Contents"), join(c.dir, KEPT));
     this.ready.delete(version);
     if (was) this.ready.add(was);
     return undefined;
@@ -239,7 +239,7 @@ export async function rescue(o: { run: Runner; app: string; store: string; marke
   const m: Marker = f.marker;
   const c = (await copies(o.run, o.store)).find((x) => x.version === m.from);
   if (!c) return "go"; // nothing to go back to: carry on, and the engine's proof decides
-  swapFolders(join(o.app, "Contents"), join(c.dir, "Contents"));
+  swapFolders(join(o.app, "Contents"), join(c.dir, KEPT));
   writeMarker(o.marker, { ...m, back: true });
   return "restart";
 }
