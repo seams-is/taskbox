@@ -27,6 +27,7 @@ export interface Deps {
   work: string;
   gh(args: string[]): Promise<Run>;
   keygen(args: string[]): Promise<Run>; // /usr/bin/ssh-keygen with the Secure Enclave provider
+  git(args: string[]): Promise<Run>; // /usr/bin/git in the clone the signer runs from
   verify: VerifyDeps;
   out(line: string): void;
   sleep(ms: number): Promise<void>;
@@ -64,10 +65,20 @@ async function draftOf(d: Deps, tag: string): Promise<{ isDraft: boolean; url: s
 }
 
 // Step 1: the tag, on main's latest commit when that is a PR's merge, which is all the release run takes.
+// No root-owned copy guards the signer, so it runs only as the commit it releases: this clone's HEAD is
+// that commit, which GitHub shows is on main, and nothing under signer/ or src/ differs from it.
+async function cloneMatches(d: Deps, commit: string): Promise<void> {
+  const head = (await d.git(["rev-parse", "HEAD"])).stdout.trim();
+  if (head !== commit) throw new Stop(`this clone is at ${clean(head).slice(0, 7) || "no commit"}, and the release is ${commit.slice(0, 7)}. Run git switch main && git pull, then run this again.`);
+  const st = await d.git(["status", "--porcelain", "--untracked-files=all", "--", "signer", "src"]);
+  if (st.code !== 0 || st.stdout.trim()) throw new Stop(`this clone has changes under signer/ or src/ (git status shows them), so it isn't the code being released. Commit or remove them, then run this again.`);
+}
+
 async function tagMain(d: Deps, tag: string): Promise<string> {
   const had = await tagCommit(d, tag);
   if (had) return done(d, `${tag} is tagged at ${had.slice(0, 7)}`), had;
   const head = (await api(d, `repos/${d.repo}/commits/${MAIN}`, `read ${MAIN}`)).sha as string;
+  await cloneMatches(d, head);
   const pulls = JSON.parse(await gh(d, ["api", `repos/${d.repo}/commits/${head}/pulls`], "list the commit's PRs")) as Record<string, any>[];
   const pr = pulls.find((p) => p.merged_at && p.base?.ref === MAIN && p.merge_commit_sha === head);
   if (!pr) throw new Stop(`${MAIN}'s latest commit ${head.slice(0, 7)} isn't a PR's merge, and the release run takes only that. Merge the release PR, then run this again.`);
@@ -137,6 +148,7 @@ async function check(d: Deps, tag: string, dir: string, names: string[]) {
   const cmp = await api(d, `repos/${d.repo}/compare/${MAIN}...${s.commit}`, `compare with ${MAIN}`);
   if (cmp.status !== "identical" && cmp.status !== "behind") throw new Stop(`${s.commit.slice(0, 7)} isn't on ${MAIN}. Delete the draft and the tag.`);
   if (!(await runsOf(d, tag, s.commit)).some((r) => r.conclusion === "success")) throw new Stop(`no finished release run made this draft from ${tag}. Delete the draft and the tag, then run this again.`);
+  await cloneMatches(d, s.commit);
   d.out(`         ${tag} on ${d.repo}, checked against GitHub:`);
   for (const l of describeStatement(s)) d.out(`       ${l}`);
   d.out(`         PR title: "${clean(pr.title)}" by ${clean(pr.user?.login)}`);
@@ -252,7 +264,7 @@ if (import.meta.main) {
   }
   const work = mkdtempSync(join(tmpdir(), "taskbox-signer-"));
   const verify: VerifyDeps = { run: (c, a, o) => spawn([c, ...a], env, o?.stdin) };
-  const code = await release({ repo, key: KEY, work, gh: (a) => spawn([ghPath, ...a], process.env), keygen, verify, out: say, sleep: (ms) => Bun.sleep(ms) }, arg);
+  const code = await release({ repo, key: KEY, work, gh: (a) => spawn([ghPath, ...a], process.env), keygen, git: (a) => spawn(["/usr/bin/git", "-C", import.meta.dir, ...a], env), verify, out: say, sleep: (ms) => Bun.sleep(ms) }, arg);
   rmSync(work, { recursive: true, force: true });
   process.exit(code);
 }

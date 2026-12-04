@@ -34,8 +34,10 @@ function world() {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(4);
   const keyFile = join(dir, "id_ecdsa_sk_rk_taskbox-release");
-  writeFileSync(keyFile, `-----BEGIN OPENSSH PRIVATE KEY-----\n${Buffer.concat([Buffer.from("openssh-key-v1\0"), len, Buffer.from("none")]).toString("base64")}\n-----END OPENSSH PRIVATE KEY-----\n`);
+  writeFileSync(keyFile, `-----BEGIN TEST-----\n${Buffer.concat([Buffer.from("openssh-key-v1\0"), len, Buffer.from("none")]).toString("base64")}\n-----END TEST-----\n`);
 
+  const clone = { head: COMMIT, status: "" };
+  const git = async (a: string[]): Promise<Run> => ok(a[0] === "rev-parse" ? `${clone.head}\n` : clone.status);
   const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, touches: 0, tags: 0 };
   const said: string[] = [];
   const gh = async (a: string[]): Promise<Run> => {
@@ -76,8 +78,8 @@ function world() {
     writeFileSync(`${a[6]}.sig`, sshsig(key, new Uint8Array(readFileSync(a[6]!)), { namespace: NAMESPACE }));
     return ok();
   };
-  const d = { repo: REPO, key: keyFile, work: dir, gh, keygen, verify: realKeygen, out: (l: string) => void said.push(l), sleep: async () => {} };
-  return { d, g, said, s, tgz };
+  const d = { repo: REPO, key: keyFile, work: dir, gh, keygen, git, verify: realKeygen, out: (l: string) => void said.push(l), sleep: async () => {} };
+  return { d, g, said, s, tgz, clone };
 }
 
 test("tags, waits for approval, checks, signs once, publishes: and a box takes what it published", async () => {
@@ -103,4 +105,20 @@ test("run again after a failed publish: no second tag, no second touch", async (
   // And once published, a third run changes nothing.
   expect(await release(w.d, "3.0.1")).toBe(0);
   expect(w.said.at(-1)).toStartWith("done     v3.0.1 is already published");
+}, 30_000);
+
+test("signs only from a clean clone at the release's commit", async () => {
+  const w = world();
+  w.clone.head = "e".repeat(40);
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said.at(-1)).toBe("failed   this clone is at eeeeeee, and the release is ddddddd. Run git switch main && git pull, then run this again.");
+  expect(w.g.tags).toBe(0);
+  w.clone.head = COMMIT;
+  w.clone.status = "?? signer/extra.ts\n";
+  w.g.tag = COMMIT;
+  w.g.polls = 2;
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said.at(-1)).toStartWith("failed   this clone has changes under signer/ or src/");
+  expect(w.said.some((l) => l.includes("checked against GitHub"))).toBe(false);
+  expect(w.g.touches).toBe(0);
 }, 30_000);
