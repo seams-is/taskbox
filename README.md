@@ -28,6 +28,10 @@ Install at the Mac's screen instead? Unpack the release tarball and type `sh tas
 
 Type `taskbox help` for every command. Add `--help` to a command for its flags. `taskbox status` shows the box now. `taskbox check` lists each check with its fix.
 
+## The Mac app
+
+`app/` holds Taskbox.app, the menu-bar app over the engine. `app/build.sh` builds it (with `IDENTITY` set, signed with Developer ID). `bun app/dev.ts` runs two background processes on temp folders to try it against.
+
 ## Licences
 
 MIT ([LICENSE](LICENSE)). Tart, Softnet and Tailscale have their own licences ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). taskbox never bundles Tart.

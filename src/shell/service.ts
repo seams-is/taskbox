@@ -30,7 +30,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     generation: a.model.admission.generation,
     generations: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.generation]] : []))),
     pairing: a.pairing(),
-    items: Object.values(a.model.items).map((i) => ({ id: i.id, state: i.state, kind: i.kind, from: i.from, since: i.since, ...(i.reason ? { reason: i.reason } : {}) })),
+    items: Object.values(a.model.items).map((i) => ({ id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(i.reason ? { reason: i.reason } : {}) })),
     peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
     services: status(a.model, a.now).services ?? [],
     peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
