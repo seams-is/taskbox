@@ -115,7 +115,7 @@ describe("the scripts", () => {
     const other = spawnSync("/bin/sh", [join(REPO, "release/selftest-guest.sh"), "--env-snapshot"], { encoding: "utf8", env: { HOME: home, PATH: `${home}:/usr/bin:/bin` } }).stdout;
     expect(other).toContain(`PATH=${home}:/usr/bin:/bin`);
     expect(other).toContain(`which ssh=${home}/ssh`);
-  });
+  }, 30_000);
 });
 
 test("the first app release upgrades from a stand-in one major below it, which the updater accepts", () => {

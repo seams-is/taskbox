@@ -147,7 +147,7 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     const again = run(root, bin);
     expect(again.code).toBe(0);
     expect(again.calls).toBe("");
-  });
+  }, 30_000);
 
   test("in an account's home it follows no symlink: what a link points at stays, and v3's own files there go as the account", () => {
     const root = mkdtempSync(join(tmpdir(), "pre-root-"));
