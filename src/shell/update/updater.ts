@@ -15,6 +15,7 @@ import { copies, KEPT, signatureProblem, versionIn } from "./app.ts";
 import { firstAct, type Marker, readMarker, writeMarker } from "./marker.ts";
 import { checkRelease, download, pkgName } from "./release.ts";
 import { swapFolders } from "./swap.ts";
+import { BUG } from "../report.ts";
 
 export const CHECK_EVERY_MS = 60 * 60_000;
 
@@ -156,7 +157,7 @@ export class Updater {
           }
           if (why) {
             this.d.log(`bug: the update to v${e.to} can't swap: ${why}`);
-            this.d.notify(`The update to v${e.to} is stuck: ${why}. This is a bug to report.`);
+            this.d.notify(`The update to v${e.to} is stuck: ${why}. This is ${BUG}.`);
             return true;
           }
           this.d.log(`swapped in v${e.to}; restarting on it`);
@@ -169,7 +170,7 @@ export class Updater {
           const why = await this.swapTo(e.to);
           if (why) {
             this.d.log(`bug: the swap back to v${e.to} can't happen: ${why}`);
-            this.d.notify(`taskbox can't go back to v${e.to}: ${why}. This is a bug to report.`);
+            this.d.notify(`taskbox can't go back to v${e.to}: ${why}. This is ${BUG}.`);
             return true;
           }
           this.d.log(`swapped back to v${e.to}; restarting on it`);

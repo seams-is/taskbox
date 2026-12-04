@@ -14,6 +14,7 @@ import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseState
 import { listOf, REVOKES, REVOKES_MAX, type RevokeList } from "../../release/revokes.ts";
 import { changeOf, parseTransition, shaOf, TRANSITION, TRANSITION_SIG } from "../../release/signers.ts";
 import { CODESIGN, PKGUTIL, pkgSignedBy, signatureProblem, versionIn } from "./app.ts";
+import { BUG } from "../report.ts";
 
 export { pkgName };
 // Where the app sits inside the pkg's payload (pkgbuild --root with the app at Applications/Taskbox.app).
@@ -131,11 +132,11 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: stri
   if (!message || !signature) return no(`${folder} holds no ${STATEMENT} and ${SIGNATURE}: it isn't a taskbox release`);
   mkdirSync(d.work, { recursive: true, mode: 0o700 });
   const sig = await verifySigned(keygen(d.run), { message, signature, pinned: d.pinned, workRoot: d.work });
-  if (!sig.ok) return no(`the release isn't signed by taskbox's release key (${sig.why}), so nothing was installed. This is a bug to report.`);
+  if (!sig.ok) return no(`the release isn't signed by taskbox's release key (${sig.why}), so nothing was installed. This is ${BUG}.`);
   const text = new TextDecoder().decode(message);
   const sv = statementVersion(text);
   const s: Statement | undefined = parseStatement(text);
-  if (!s) return no(sv !== undefined && sv !== 1 ? `the release's statement is a newer format: update in steps, through the release before it` : "the release's statement can't be read. This is a bug to report.");
+  if (!s) return no(sv !== undefined && sv !== 1 ? `the release's statement is a newer format: update in steps, through the release before it` : `the release's statement can't be read. This is ${BUG}.`);
   const c = compareVersions(s.version, installed);
   if (c <= 0) return no(c === 0 ? `v${s.version} is installed already` : `v${s.version} is older than v${installed}: use taskbox rollback to go back`);
   if (parseVersion(s.version)!.major - parseVersion(installed)!.major > MAX_MAJOR_JUMP) return no(`v${s.version} is more than one major version past v${installed}: update to the release between first`);
@@ -146,20 +147,20 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: stri
   if (lstatSync(pkg).size > PKG_MAX || sha(new Uint8Array(readFileSync(pkg))) !== s.assets[name]) return no(`${name} isn't the one the signed statement names, so nothing was installed. Download it again.`);
   // Every release names its revoke list, so one that is gone, or another, is seen.
   const list = listOf(s, small(join(folder, REVOKES), REVOKES_MAX));
-  if (typeof list === "string") return no(`${list}, so nothing was installed. Download it again; if it stays, this is a bug to report.`);
+  if (typeof list === "string") return no(`${list}, so nothing was installed. Download it again; if it stays, this is ${BUG}.`);
   const pkgTeam = await pkgSignedBy(d.run, pkg);
-  if (pkgTeam !== d.team) return no(`${name} is signed by ${pkgTeam ? `team ${pkgTeam}` : "no Developer ID"}, not by ${d.team ? `taskbox's team ${d.team}` : "no one, as a build that isn't a release is"}, so nothing was installed. This is a bug to report.`);
+  if (pkgTeam !== d.team) return no(`${name} is signed by ${pkgTeam ? `team ${pkgTeam}` : "no Developer ID"}, not by ${d.team ? `taskbox's team ${d.team}` : "no one, as a build that isn't a release is"}, so nothing was installed. This is ${BUG}.`);
   const incoming = join(d.work, `.incoming-${randomBytes(6).toString("hex")}`);
   const r = await d.run([PKGUTIL, "--expand-full", pkg, incoming], { limitMs: 300_000, maxBytes: 256_000 });
   const fail = (why: string): Checked => (rmSync(incoming, { recursive: true, force: true }), no(why));
   if (r.code !== 0) return fail(`${name} couldn't be opened (pkgutil: ${r.stderr.trim().slice(0, 160)})`);
   const payload = payloadOf(incoming);
   const app = join(payload, PAYLOAD_APP);
-  if ((await versionIn(d.run, join(app, "Contents"))) !== s.version) return fail(`${name} doesn't hold Taskbox.app v${s.version}. This is a bug to report.`);
+  if ((await versionIn(d.run, join(app, "Contents"))) !== s.version) return fail(`${name} doesn't hold Taskbox.app v${s.version}. This is ${BUG}.`);
   const bad = await signatureProblem(d.run, app, d.team);
-  if (bad) return fail(`the app in ${name} isn't taskbox's: ${bad}. Nothing was installed. This is a bug to report.`);
+  if (bad) return fail(`the app in ${name} isn't taskbox's: ${bad}. Nothing was installed. This is ${BUG}.`);
   const pin = await pinProblem(d, app, s.version, list);
-  if (pin) return fail(`the app in ${name} ${pin}, so nothing was installed. This is a bug to report.`);
+  if (pin) return fail(`the app in ${name} ${pin}, so nothing was installed. This is ${BUG}.`);
   const root = d.root ?? "/";
   const system: string[] = [];
   for (const p of systemChanges(payload, root)) if (!(await sameCode(d.run, join(payload, p), join(root, p)))) system.push(p);

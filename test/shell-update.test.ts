@@ -2,6 +2,7 @@
 // is checked and staged, the swap waits for work, the new version proves itself or is swapped back, a version
 // that can't start is put back by its own first act, and anything root's needs an admin. The machine's own
 // Taskbox.app, launchd and taskbox install are never touched: the app, "/" and the agent's folder are temp.
+import { BUG } from "../src/shell/report.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -197,7 +198,7 @@ describe("the updater", () => {
       return s.ok ? "" : s.why;
     };
     w.signing.pkg = "OTHER12345";
-    expect(await why()).toBe(`${pkgName("4.1.0")} is signed by team OTHER12345, not by taskbox's team ${TEAM}, so nothing was installed. This is a bug to report.`);
+    expect(await why()).toBe(`${pkgName("4.1.0")} is signed by team OTHER12345, not by taskbox's team ${TEAM}, so nothing was installed. This is ${BUG}.`);
     w.signing.pkg = TEAM;
     // The team is pinned, never read from an app: another team's app, or an ad hoc one, is refused.
     for (const team of ["OTHER12345", ""]) {
@@ -241,7 +242,7 @@ describe("the updater", () => {
     const none = w.release("4.1.0", { name: "none" });
     const pkg = join(none, pkgName("4.1.0"));
     signRelease(w.key, "4.1.0", pkg, { assets: { [pkgName("4.1.0")]: new Bun.CryptoHasher("sha256").update(readFileSync(pkg)).digest("hex") } });
-    expect(await why(none)).toBe("4.1.0's statement names no revoke list, so nothing was installed. Download it again; if it stays, this is a bug to report.");
+    expect(await why(none)).toBe(`4.1.0's statement names no revoke list, so nothing was installed. Download it again; if it stays, this is ${BUG}.`);
     const other = w.release("4.1.0", { name: "other" });
     writeFileSync(join(other, REVOKES), '{"transitions":[],"type":"revokes","v":1}\n ');
     expect(await why(other)).toStartWith("4.1.0's revoke list isn't the one its statement names");

@@ -35,7 +35,7 @@ the Mac named as its last word.
   taskbox watch --json                   the same, a line each time it changes
   taskbox check [MAC]                    what needs fixing, and how
   taskbox log [MAC]                      the last lines of taskbox's own log
-  taskbox setup [--offer LIST] [--yes]   set this Mac up; LIST: vm,host,github,gui,no-secrets or none
+  taskbox setup [--offer LIST] [--yes]   set this Mac up; LIST: vm,host,github,no-secrets or none
   taskbox offer LIST [MAC]               change what a Mac offers; no-secrets: it never takes secrets
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
@@ -97,15 +97,14 @@ export function parse(argv: string[]): Args {
 }
 
 export function offersOf(list: string): Offers | string {
-  const o: Offers = { vm: false, host: false, github: false, gui: false, noSecrets: false };
+  const o: Offers = { vm: false, host: false, github: false, noSecrets: false };
   if (list === "none") return o;
   for (const w of list.split(",").map((x) => x.trim())) {
     if (w === "vm") o.vm = true;
     else if (w === "host") o.host = true;
     else if (w === "github") o.github = true;
-    else if (w === "gui") o.gui = o.host = true;
     else if (w === "no-secrets") o.noSecrets = true;
-    else return `"${w}" isn't something a Mac offers: vm, host, github, gui, no-secrets or none`;
+    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets or none`;
   }
   return o;
 }
@@ -217,7 +216,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
         if (!io.tty) return fail(`Setup needs answers: taskbox setup --offer LIST${ask.account ? " --yes" : ""}`);
         if (ask.offers && !offers) {
-          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, gui, no-secrets, or none: ")).trim() || "none");
+          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, no-secrets, or none: ")).trim() || "none");
           if (typeof offers === "string") return fail(offers);
         }
         if (ask.account && !account) {

@@ -9,6 +9,7 @@ import {
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
 import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
+import { BUG } from "./report.ts";
 
 export type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -190,7 +191,7 @@ const installRows: Row[] = [
     guard: (c) => {
       const e = E<"update-now">(c);
       if (e.rollback && e.by.mac !== c.m.self.name) return "rollback is done at the Mac itself";
-      if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is a bug in the release to report.`;
+      if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is ${BUG}.`;
       if (c.m.install.bad.includes(e.version) && !e.rollback) return `v${e.version} failed its check here before. Update to a newer release.`;
       const d = cmpVersion(e.version, c.m.install.version);
       if (d === 0) return `already on v${e.version}`;
@@ -272,7 +273,7 @@ const installRows: Row[] = [
       c.m.install.version = u.from;
       c.m.install.bad = [...new Set([...c.m.install.bad, u.to])];
       if (c.m.install.pending?.version === u.to) delete c.m.install.pending;
-      c.out.push({ do: "delete-marker" }, { do: "notify", text: `v${u.to} failed its check; back on v${u.from}. This is a bug in taskbox to report.` });
+      c.out.push({ do: "delete-marker" }, { do: "notify", text: `v${u.to} failed its check; back on v${u.from}. This is ${BUG}.` });
     },
   },
   {
@@ -359,13 +360,14 @@ export function sweep(c: Ctx): void {
 
 // --- Setup steps -----------------------------------------------------------------------------------------
 
+// A step may stay where it is with a new detail (what it waits for, or why it failed, changed); done is final.
 const STEP_MOVES: Record<StepState, StepState[]> = {
   pending: ["doing", "waiting-on-you", "failed", "done", "skipped"],
-  doing: ["waiting-on-you", "failed", "done", "skipped"],
-  "waiting-on-you": ["doing", "failed", "done", "skipped"],
-  failed: ["doing", "waiting-on-you", "done", "skipped"],
+  doing: ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  "waiting-on-you": ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  failed: ["doing", "waiting-on-you", "failed", "done", "skipped"],
   done: [],
-  skipped: ["doing", "done"],
+  skipped: ["doing", "skipped", "done"],
 };
 const setupRows: Row[] = [
   {
@@ -424,7 +426,6 @@ function accepts(m: Model, s: ItemSpec): string | undefined {
   if (!takesWork(m)) return "taskbox isn't set up on this Mac, so it takes no work";
   const o = m.settings.offers;
   if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
-  if (s.gui && !o.gui) return "this Mac doesn't offer GUI host work";
   if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
   if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
   if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
@@ -436,7 +437,7 @@ const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   c.m.items[s.id] = it;
   return it;
 };
-export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "gui" | "wholeMac">, now: number): string | undefined {
+export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
   if (m.install.state !== "installed") return m.install.state === "updating" ? "updating" : "not installed";
   if (m.facts.session !== "logged-in") return "the box's user isn't logged in";
   if (m.admission.state === "paused") return "paused";

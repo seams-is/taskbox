@@ -8,7 +8,7 @@ const BOX_KEY = "key-box-1";
 // taskbox-1 and mac-b, paired both ways, clocks together; mac-c paired with mac-b only.
 function pair2() {
   const box = paired(installed(ALL_OFFERS, MANY));
-  const b = paired(installed({ vm: false, host: false, github: false, gui: false, noSecrets: false }, undefined, MAC_B), [[BOX, BOX_KEY]]);
+  const b = paired(installed({ vm: false, host: false, github: false, noSecrets: false }, undefined, MAC_B), [[BOX, BOX_KEY]]);
   const tick = (dt: number) => {
     box.at(dt).ok({ type: "tick" });
     b.at(dt).ok({ type: "tick" });
@@ -51,7 +51,7 @@ describe("failure walks", () => {
     tick(41 * S); // the box is down: no answers
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Running", grey: true, asOf: b.now - 41 * S });
     tick(3 * M);
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: expect.stringContaining("sleep is on") });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake taskbox-1, or turn its sleep off in System Settings" });
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j", peer: BOX }));
     // It boots to the login window: its Tailscale is up, taskbox isn't.
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
@@ -78,7 +78,7 @@ describe("failure walks", () => {
     b.ok({ type: "run-elsewhere", by: b.me(), peer: BOX, id: "j" });
     c.submit({ id: "j" }, c.from(MAC_B));
     relay(c, b, "key-c-1");
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j" }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: taskbox job cancel j MAC$/) }));
     // Meanwhile the box finishes it. The split heals; the waiting cancel goes, and is told it came too late.
     box.ok({ type: "item-finished", id: "j", result: "exit 0" });
     box.ok({ type: "cleaned-up", id: "j" });
@@ -142,8 +142,8 @@ describe("failure walks", () => {
     box.submit({ id: "mac", kind: "macos" });
     expect(box.item("mac").state).toBe("waiting");
     expect(word(box.m, box.now)).toMatchObject({ word: "Running", detail: "2 VMs outside taskbox; macOS full" });
-    box.ok({ type: "facts", facts: { failing: ["vm-stuck"] } });
-    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", action: "Stop it" });
+    box.ok({ type: "facts", facts: { failing: ["admin"] } });
+    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", action: "Ask an admin" });
     box.ok({ type: "facts", facts: { failing: [], vms: [] } });
     expect(box.item("mac").state).toBe("starting");
   });
@@ -181,12 +181,10 @@ describe("failure walks", () => {
     box.ok({ type: "account-read", account: { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "newname" } });
     relay(box, b, BOX_KEY);
     expect(b.m.peers[BOX]?.read?.status.account).toBe("newname");
-    // Demoted to standard: nothing changes; a revoked permission is Needs you, and other work still runs.
-    box.ok({ type: "facts", facts: { failing: ["account-permission"] } });
+    // Demoted to standard: nothing changes; something only an admin can do is Needs you, and work still runs.
+    box.ok({ type: "facts", facts: { failing: ["admin"] } });
     box.submit({ id: "j" }, box.from(MAC_B));
     expect(box.item("j").state).toBe("starting");
-    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", detail: "re-allow taskbox in System Settings" });
-    box.ok({ type: "facts", facts: { failing: ["admin"] } });
     expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", detail: "an admin must approve" });
     box.ok({ type: "facts", facts: { failing: [] } });
     box.ok({ type: "item-up", id: "j" });
@@ -235,7 +233,7 @@ describe("headlines of the combined states (section 6)", () => {
     s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     s.ok({ type: "setup-step", step: "offers", state: "done" });
     s.ok({ type: "setup-step", step: "account", state: "waiting-on-you", detail: "confirm the account" });
-    expect(view(s.m, s.now).self).toEqual({ word: "Setting up", detail: "step 2 of 9: waiting for confirm the account" });
+    expect(view(s.m, s.now).self).toEqual({ word: "Setting up", detail: "step 2 of 8: waiting for confirm the account" });
     expect(view(s.m, s.now).needsYou).toEqual([{ mac: BOX, text: "confirm the account", action: "account" }]);
   });
 
@@ -252,7 +250,9 @@ describe("headlines of the combined states (section 6)", () => {
   test("a peer: key changed, version mismatch and this Mac offline", () => {
     const { b } = pair2();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is newer than this Mac's: update this Mac", action: "Update" });
+    b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is older than this Mac's: update it", action: "Update" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
     b.at(10 * M);
     const v = view(b.m, b.now);

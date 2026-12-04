@@ -373,7 +373,7 @@ describe("warm runner VMs", () => {
 
 describe("with the engine", () => {
   test("a host job placed by a peer runs to Done through the engine's effects and the executor's events", async () => {
-    const b = installed({ vm: true, host: true, github: false, gui: false, noSecrets: false });
+    const b = installed({ vm: true, host: true, github: false, noSecrets: false });
     b.ok({ type: "set-host-policy", by: b.me(), mac: "taskbox-1", policy: "allow" });
     const r = rig();
     let effects = b.submit({ id: "e1", kind: "host", memoryGB: 4 }).effects;

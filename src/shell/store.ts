@@ -3,7 +3,7 @@
 // crash or power cut leaves the old file or the new one, never half of either.
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkInvariants, create, INSTALL, type Model, stored } from "../engine/index.ts";
+import { checkInvariants, create, INSTALL, type Model, SETUP_STEPS, stored } from "../engine/index.ts";
 
 export interface Paths {
   dir: string; // ~/Library/Application Support/taskbox: the user's own, 0700
@@ -86,7 +86,12 @@ export function load(path: string, self: { name: string; uid: number }, version:
   if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !INSTALL.includes(m.install?.state) || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(`${path} isn't a taskbox state this version reads`);
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs).
   // A state saved before services existed has none.
-  const model: Model = { ...m, services: m.services ?? {}, self: { name: m.self.name, uid: self.uid }, facts: create(self, version).facts } as Model;
+  // A state saved by an earlier candidate may hold a setup step or offer since cut (permissions, gui): dropped.
+  const fresh = create(self, version);
+  const setup = Object.fromEntries(SETUP_STEPS.map((s) => [s, m.install.setup?.[s] ?? fresh.install.setup[s]]));
+  const { vm, host, github, noSecrets } = m.settings?.offers ?? fresh.settings.offers;
+  const settings = { ...m.settings, offers: { vm, host, github, noSecrets } };
+  const model: Model = { ...m, install: { ...m.install, setup }, settings, services: m.services ?? {}, self: { name: m.self.name, uid: self.uid }, facts: fresh.facts } as Model;
   const broken = checkInvariants(model, { prev: model, now, event: { type: "tick" }, effects: [] });
   if (broken.length) throw new Unreadable(`${path} breaks invariant ${broken.map((b) => `${b.n} (${b.text})`).join(", ")}`);
   return { model, shell: { ...freshShell(), ...v.shell } };

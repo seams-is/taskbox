@@ -10,6 +10,7 @@ import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
+import { BUG } from "../src/shell/report.ts";
 import { ACCOUNT, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
@@ -83,7 +84,7 @@ describe("setup from the CLI", () => {
     expect(await c.go("setup")).toBe(0);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, gui: false, noSecrets: false });
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
     expect(c.out.at(-1)).toBe("taskbox is set up on this Mac.");
@@ -112,6 +113,27 @@ describe("setup from the CLI", () => {
     c.h.failed = [];
     await c.go("setup");
     expect(a.agent.model.install.state).toBe("installed");
+  });
+
+  test("a step that fails again for another reason shows the new reason, never the old one", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    await c.go("setup", "--offer", "vm", "--yes");
+    c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
+    await c.go("setup");
+    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update (FileVault is On: shown, not changed)" });
+  });
+
+  test("setup says so when the engine won't record a step, rather than carrying on", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    const fact = a.agent.fact.bind(a.agent);
+    a.agent.fact = (f) => (f.type === "setup-step" && f.step === "checks" ? { ok: false, why: "refused in a test" } : fact(f));
+    expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(1);
+    expect(c.out.at(-1)).toBe(`setup couldn't record its checks step (refused in a test): ${BUG}`);
   });
 
   test("a renamed account keeps its binding: the new name reaches peers with the next status", async () => {
@@ -217,8 +239,8 @@ describe("commands", () => {
 
 describe("parsing", () => {
   test("offers and flags", () => {
-    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, gui: false, noSecrets: true });
-    expect(offersOf("gui")).toMatchObject({ gui: true, host: true });
+    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true });
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets or none`);
     expect(typeof offersOf("lasers")).toBe("string");
     expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
   });

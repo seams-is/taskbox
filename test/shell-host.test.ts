@@ -1,12 +1,14 @@
 // What the background process reads from this Mac, with Apple's tools faked: memory pressure held for 10 min
-// holds new work back, VM work needs the pkg's Softnet, and a paired Mac needs Tailscale up.
+// holds new work back, VM work needs the pkg's Softnet, a paired Mac needs Tailscale up, and the clock is checked.
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
-import { PRESSURE_MS, realHost, softnetReady, SYSCTL } from "../src/shell/host.ts";
+import { CLOCK_EVERY_MS, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
 
-const OFFERS: Offers = { vm: true, host: true, github: false, gui: false, noSecrets: false };
+const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false };
 
 function fakeMac() {
   const m = { pressure: "1", now: 0, softnet: true, paired: 0 };
@@ -49,4 +51,37 @@ test("Macs talk only over the tailnet: without Tailscale up there is no address 
   expect(f.failing).not.toContain("tailscale");
   m.paired = 1;
   expect((await host.facts()).failing).toContain("tailscale");
+});
+
+test("the clock check: the time server's offset past 5 min fails it, read every 30 min, and no answer keeps the last reading", async () => {
+  const m = { now: 0, offset: "+0.012345", answers: 0 };
+  const run: Runner = async (argv) => {
+    if (argv[0] === SNTP) {
+      m.answers++;
+      return m.offset ? { code: 0, stdout: `${m.offset} +/- 0.011702 time.apple.com 17.253.28.45\n`, stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "no answer", timedOut: false, tooBig: false };
+    }
+    return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
+  };
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => m.now, () => true);
+  expect((await host.facts()).failing).not.toContain("clock");
+  m.offset = "-301.5";
+  expect((await host.facts()).failing).not.toContain("clock");
+  expect(m.answers).toBe(1);
+  m.now += CLOCK_EVERY_MS;
+  expect((await host.facts()).failing).toContain("clock");
+  m.offset = "";
+  m.now += CLOCK_EVERY_MS;
+  expect((await host.facts()).failing).toContain("clock");
+  m.offset = "+299.0";
+  m.now += CLOCK_EVERY_MS;
+  expect((await host.facts()).failing).not.toContain("clock");
+  expect(sntpOffsetMs("garbage")).toBeUndefined();
+});
+
+test("the time server is the one macOS uses, else Apple's", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ntp-"));
+  writeFileSync(join(dir, "ntp.conf"), "server time.euro.apple.com\n");
+  expect(timeServer(join(dir, "ntp.conf"))).toBe("time.euro.apple.com");
+  expect(timeServer(join(dir, "none"))).toBe("time.apple.com");
+  rmSync(dir, { recursive: true });
 });

@@ -5,6 +5,7 @@ import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, SETUP_STEPS } from "./types.ts";
+import { BUG } from "./report.ts";
 
 export interface Headline {
   word: Word;
@@ -50,11 +51,11 @@ const KIND_WORD = { macos: "macOS", linux: "Linux", host: "host" } as const;
 export function headline(s: StatusAnswer): Headline {
   const active = s.items.filter((i) => isActive(i.state));
   if (s.install === "not-installed") return { word: "Setting up", detail: "taskbox isn't set up on this Mac yet", action: "Set up" };
-  if (s.install === "setting-up") return { word: "Setting up", detail: `step ${s.setup?.n ?? 1} of ${s.setup?.of ?? 9}${s.setup?.waiting ? `: waiting for ${s.setup.waiting}` : ""}` };
+  if (s.install === "setting-up") return { word: "Setting up", detail: `step ${s.setup?.n ?? 1} of ${s.setup?.of ?? SETUP_STEPS.length - 1}${s.setup?.waiting ? `: waiting for ${s.setup.waiting}` : ""}` };
   if (s.install === "updating")
     return { word: "Updating", detail: `to v${s.updateTo}: ${s.phase === "waiting-for-work" ? `waiting for ${plural(active.length, "job")}` : s.phase === "swapping-back" ? "going back" : s.phase === "proving" ? "proving" : "replacing"}` };
   if (s.install === "removing") return { word: "Removing", detail: "" };
-  if (s.health === "failing") return { word: "Needs you", detail: "taskbox stopped moving: a bug", action: "Report a bug" };
+  if (s.health === "failing") return { word: "Needs you", detail: `taskbox stopped moving: ${BUG}`, action: "Report a bug" };
   if (s.health === "needs-you") {
     const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou);
     return { word: "Needs you", detail: c?.text ?? "a check failed", ...(c?.fix ? { action: c.fix } : {}) };
@@ -76,9 +77,13 @@ export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefin
   const r = reach(p, f, now);
   if (!r) return undefined;
   const since = p.read?.at ?? p.watchingSince;
-  if (r === "offline") return { word: "Offline", detail: p.read?.status.sleeps ? "asleep, or off (sleep is on)" : "asleep, off, locked or off the network", since };
+  if (r === "offline")
+    return { word: "Offline", detail: p.read?.status.sleeps ? `asleep, or off (sleep is on): wake ${p.name}, or turn its sleep off in System Settings` : `off, asleep or off the network: check ${p.name} is on and signed in to Tailscale`, since };
   if (r === "not-answering") return { word: "Waiting for login", detail: `log in on ${p.name}, or taskbox isn't running`, since };
-  if (r === "version-mismatch") return { word: "Needs you", detail: `runs protocol ${p.read!.protocol}; this Mac speaks ${PROTOCOL}`, action: "Update" };
+  if (r === "version-mismatch")
+    return p.read!.protocol < PROTOCOL
+      ? { word: "Needs you", detail: `taskbox on ${p.name} is older than this Mac's: update it`, action: "Update" }
+      : { word: "Needs you", detail: `taskbox on ${p.name} is newer than this Mac's: update this Mac`, action: "Update" };
   if (!p.read) return { word: "Offline", detail: "no answer yet", grey: true, asOf: p.watchingSince };
   const h = headline(p.read.status);
   return r === "stale" ? { ...h, grey: true, asOf: p.read.at } : h;
@@ -133,8 +138,8 @@ export function view(m: Model, now: number): View {
   const hold = (id: string, mac: string) => holders.set(id, [...(holders.get(id) ?? []), mac]);
   for (const i of Object.values(m.items)) if (!isFinal(i.state)) hold(i.id, m.self.name);
   for (const p of Object.values(m.peers)) if (p.pairing === "paired") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
-  for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: `${id} is open on ${macs.join(" and ")}: it may run twice` });
-  if (mine.health === "failing") alarms.push({ kind: "failing", text: "taskbox stopped moving on this Mac: a bug to report" });
+  for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: `${id} is open on ${macs.join(" and ")}: it may run twice. Cancel it on one: taskbox job cancel ${id} MAC` });
+  if (mine.health === "failing") alarms.push({ kind: "failing", text: `taskbox stopped moving on this Mac: ${BUG}` });
   const offline = !m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired");
   if (offline) alarms.push({ kind: "this-mac-offline", text: "This Mac is offline: sign in to Tailscale" });
   return { self, peers, needsYou, alarms, ...(offline ? { banner: "This Mac is offline: sign in to Tailscale" } : {}) };

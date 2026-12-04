@@ -103,6 +103,23 @@ describe("the agent", () => {
     expect(readFileSync(a.agent.d.paths.state, "utf8")).toBe('{"v":1,"model":');
   });
 
+  test("a state from an earlier candidate loads without the setup step and offer since cut", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.stop();
+    const saved = JSON.parse(readFileSync(a.agent.d.paths.state, "utf8"));
+    saved.model.install.setup.permissions = { state: "waiting-on-you", detail: "old" };
+    saved.model.settings.offers.gui = true;
+    writeFileSync(a.agent.d.paths.state, JSON.stringify(saved));
+    const b = mac("box", { clock, dir: a.dir, key: a.key });
+    await b.agent.start({ loop: false });
+    expect(Object.keys(b.agent.model.install.setup)).not.toContain("permissions");
+    expect(b.agent.model.settings.offers).not.toHaveProperty("gui");
+    expect(b.agent.model.install.state).toBe("installed");
+  });
+
   test("a half-written temp file from a power cut is ignored; the last whole state loads", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });

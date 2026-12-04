@@ -1,11 +1,11 @@
 // What the background process reads from this Mac, with Apple's own tools by full path. Read only: every
 // macOS setting is shown as a check, never changed. Tests use a fake Host.
-import { statfsSync, statSync } from "node:fs";
+import { readFileSync, statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
 import { readTailnet } from "./tailnet.ts";
-import type { Account, CheckId, Facts, Offers } from "../engine/index.ts";
+import { type Account, type CheckId, type Facts, type Offers, SKEW_MS } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
 
 export const SW_VERS = "/usr/bin/sw_vers";
@@ -14,6 +14,10 @@ export const PMSET = "/usr/bin/pmset";
 export const FDESETUP = "/usr/bin/fdesetup";
 export const DSCL = "/usr/bin/dscl";
 export const SCUTIL = "/usr/sbin/scutil";
+// Asks the Mac's own time server for the offset and prints it; it sets nothing (that needs -S and root).
+export const SNTP = "/usr/bin/sntp";
+// The clock is read against the time server this often, not every turn: one UDP query.
+export const CLOCK_EVERY_MS = 30 * 60_000;
 const GB = 1024 ** 3;
 export const DISK_FLOOR_GB = 50;
 export const DISK_HARD_GB = 10;
@@ -28,6 +32,21 @@ export function softnetReady(path = SOFTNET): boolean {
   } catch {
     return false;
   }
+}
+
+// The time server macOS itself uses (Date & Time settings write it to /etc/ntp.conf).
+export function timeServer(conf = "/etc/ntp.conf"): string {
+  try {
+    const s = readFileSync(conf, "utf8").match(/^\s*server\s+([A-Za-z0-9.-]{1,253})\s*$/m)?.[1];
+    if (s) return s;
+  } catch {}
+  return "time.apple.com";
+}
+
+// sntp's answer, "+0.012345 +/- 0.011702 time.apple.com 17.253.28.45", as the offset in ms; undefined if none.
+export function sntpOffsetMs(out: string | undefined): number | undefined {
+  const m = out?.match(/^\s*([+-]?\d+(?:\.\d+)?)\s+\+\/-/m);
+  return m ? Number(m[1]) * 1000 : undefined;
 }
 
 const read = async (run: Runner, argv: string[]): Promise<string | undefined> => {
@@ -68,6 +87,15 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
   const tailnet = () => readTailnet({ run });
   let address: string | undefined;
   let highSince: number | undefined;
+  // The clock's last reading: off by more than SKEW_MS fails signed requests between Macs and Touch ID proofs.
+  // No answer (offline) keeps the last reading rather than guessing.
+  let clock: { at: number; off: boolean } | undefined;
+  const clockOff = async () => {
+    if (clock && now() - clock.at < CLOCK_EVERY_MS) return clock.off;
+    const ms = sntpOffsetMs(await read(run, [SNTP, "-t", "5", timeServer()]));
+    clock = { at: now(), off: ms === undefined ? (clock?.off ?? false) : Math.abs(ms) > SKEW_MS };
+    return clock.off;
+  };
   // kern.memorystatus_vm_pressure_level: 1 normal, 2 high, 4 very high (src/memory.ts).
   const pressureHigh = async () => {
     const level = Number(await read(run, [SYSCTL, "-n", "kern.memorystatus_vm_pressure_level"]));
@@ -94,6 +122,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if ((o.vm || o.github) && (await macos()) < 26) failing.push("macos");
       if ((o.vm || o.github) && !softnet()) failing.push("softnet");
       if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
+      if (await clockOff()) failing.push("clock");
       const t = await tailnet();
       const up = t.ok && t.state.running;
       address = up ? t.state.self : undefined;

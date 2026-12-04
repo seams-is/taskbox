@@ -6,7 +6,7 @@
 
 One Mac's model holds nine dimensions:
 
-- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's ten steps), Admission, each Item, each Service, and Pairing with each Mac.
+- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's nine steps), Admission, each Item, each Service, and Pairing with each Mac.
 - **Observed**: Session (macOS's) and Reach (this Mac's view of each paired Mac).
 - **Computed** fresh from the model, never stored: Capacity and Health.
 
@@ -36,6 +36,19 @@ Time is always passed in. Staleness (40 s), lost contact (3 min), leases, the 3-
 ## The shell
 
 `src/shell/` runs the engine. `taskbox agent run` is the background process: a per-user LaunchAgent, no root. It owns the one model, saved atomically in `~/Library/Application Support/taskbox/state.json` before any effect runs, and recovers at each start through `agent-started`. Each turn (5 s) it sends facts and a tick; every 15 s it reads each paired Mac. Work effects go to executors (`src/shell/effects.ts`); the rest are the shell's. The CLI (`src/shell/main.ts`) is a thin client on a 0700 socket that only the same uid may use. Macs talk HTTP on port 47821 only over the tailnet, so WireGuard encrypts it: the agent listens on its tailnet address alone, and answers and sends only to tailnet addresses. Every body is signed by the sender's Secure Enclave device key. A running item whose VM, runner or process ends by itself fails at once as `lost: <reason>` (`item-lost`).
+
+## State outside the engine
+
+A few things live in the shell, not the model, each for a reason:
+
+- **The shell's record** (`ShellRecord`, saved in the same atomic `state.json`): each paired Mac's address, the agent's crash restarts and boot, and the pinned person key. Addresses come from the network, not from a transition; restarts feed the Health facts.
+- **A pairing's nonces**, in memory for 5 min. The engine keeps the keys and code (P1); a restart drops the nonces, and the person pairs again.
+- **A service's tunnel token**, in memory only, so it is never on disk. A restart fails the service as interrupted (SV14).
+- **The account binding** (`binding.json`): the pkg's root-owned record of the box's one account, read at setup. The engine keeps the account it confirmed.
+- **The order of setup's steps** (`src/shell/setup.ts`): the engine records each step's state; a rerun resumes at the first step not done.
+- **Each item's order** (`items/ID/payload.json`, with its code's archive): written before the submit is applied and deleted if it's refused. Its secrets go once it runs or ends. Executors keep their own records of what runs (`work/`), and `agent-started` reconciles them.
+
+None of these can move a state by itself: each reaches the model only as an event.
 
 ## Services
 

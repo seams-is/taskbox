@@ -39,8 +39,8 @@ export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline"] as const;
 export type Word = (typeof WORDS)[number];
 
-// Setup: ten steps, the Installer's and taskbox's nine.
-export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "permissions", "pair"] as const;
+// Setup: nine steps, the Installer's and taskbox's eight.
+export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 // "pending" is a step not reached yet: the app lists every step from the start.
 export const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
@@ -58,7 +58,6 @@ export interface ItemSpec {
   shape: "job" | "workspace";
   memoryGB: number;
   wholeMac?: boolean;
-  gui?: boolean;
   github?: boolean;
   // It carries secret values; noSecrets: it must never receive any.
   secrets?: boolean;
@@ -202,7 +201,6 @@ export interface Offers {
   vm: boolean;
   host: boolean;
   github: boolean;
-  gui: boolean;
   noSecrets: boolean;
 }
 
@@ -212,7 +210,8 @@ export interface Settings {
   hostPolicy: Record<string, "ask" | "allow">; // host work from each Mac; default ask
 }
 
-export const CHECKS = ["tailscale", "github", "softnet", "image-macos", "image-linux", "disk", "disk-hard", "memory", "macos", "clock", "vm-stuck", "permissions", "account-permission", "admin"] as const;
+// Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "admin"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
