@@ -14,9 +14,9 @@ R=${R%/}
 # TASKBOX_PREINSTALL_TEST=DIR: the system commands are DIR's stand-ins (test/preinstall.test.ts).
 B=${TASKBOX_PREINSTALL_TEST:-}
 if [ -n "$B" ]; then
-  LAUNCHCTL=$B/launchctl PFCTL=$B/pfctl SYSADMINCTL=$B/sysadminctl DSCL=$B/dscl DSEDITGROUP=$B/dseditgroup PKILL=$B/pkill
+  LAUNCHCTL=$B/launchctl PFCTL=$B/pfctl SYSADMINCTL=$B/sysadminctl DSCL=$B/dscl DSEDITGROUP=$B/dseditgroup PKILL=$B/pkill SUDO=$B/sudo
 else
-  LAUNCHCTL=/bin/launchctl PFCTL=/sbin/pfctl SYSADMINCTL=/usr/sbin/sysadminctl DSCL=/usr/bin/dscl DSEDITGROUP=/usr/sbin/dseditgroup PKILL=/usr/bin/pkill
+  LAUNCHCTL=/bin/launchctl PFCTL=/sbin/pfctl SYSADMINCTL=/usr/sbin/sysadminctl DSCL=/usr/bin/dscl DSEDITGROUP=/usr/sbin/dseditgroup PKILL=/usr/bin/pkill SUDO=/usr/bin/sudo
 fi
 DIR="$R/Library/Application Support/Taskbox"
 REPORT="$DIR/moved-from-v3.txt"
@@ -27,6 +27,21 @@ V3_USER_FILES="bin current releases config.json known_hosts.d update-check.json 
 removed="" kept="" missed=""
 add() { eval "$1=\"\${$1}- \$2
 \""; }
+# In an account's home, root follows nothing the account controls. owned HOME REL: HOME and each folder of REL
+# below it is a real folder (no symlink) of HOME's owner, whose UID it sets in owner. as_owner runs a command
+# as that account, so a folder swapped for a symlink after the check still reaches no further than it can.
+owned() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  owner=$(stat -f %u "$1") p=$1 ifs=$IFS ok=0
+  IFS=/
+  for c in $2; do
+    p=$p/$c
+    if [ -L "$p" ] || [ ! -d "$p" ] || [ "$(stat -f %u "$p")" != "$owner" ]; then ok=1; break; fi
+  done
+  IFS=$ifs
+  return $ok
+}
+as_owner() { "$SUDO" -n -u "#$owner" -- "$@"; }
 
 # Is there a v3 here at all?
 found=""
@@ -63,10 +78,11 @@ for f in "$R"/Library/LaunchAgents/local.taskbox.*.plist; do
 done
 for f in "$R"/Users/*/Library/LaunchAgents/local.taskbox.*.plist; do
   [ -e "$f" ] || continue
+  home=${f%/Library/LaunchAgents/*}
+  owned "$home" Library/LaunchAgents || { add missed "$f wasn't deleted: a folder on its way is a symlink or isn't the account's own. Delete it yourself if it is taskbox v3's"; continue; }
   label=$(basename "$f" .plist)
-  owner=$(stat -f %u "$f")
   "$LAUNCHCTL" bootout "gui/$owner/$label" > /dev/null 2>&1
-  rm -f "$f" && add removed "the LaunchAgent $label in $(dirname "$(dirname "$(dirname "$f")")")" || add missed "$f couldn't be deleted"
+  as_owner /bin/rm -f "$f" && add removed "the LaunchAgent $label in $home" || add missed "$f couldn't be deleted"
 done
 # What v3 started from /opt/taskbox and is still running (its job VMs among them) ends with it.
 if "$PKILL" -f "^$R/opt/taskbox" > /dev/null 2>&1; then add removed "taskbox v3's processes that were still running, its job VMs among them"; fi
@@ -128,9 +144,10 @@ if [ -L "$link" ] && [ "$(readlink "$link")" != /Applications/Taskbox.app/Conten
 # 5. v3's files in each account's Library (the controller's install). v4's files there have other names.
 for d in "$R"/Users/*/"Library/Application Support/taskbox"; do
   [ -d "$d/current" ] || [ -d "$d/releases" ] || continue
+  owned "${d%/Library/Application Support/taskbox}" "Library/Application Support/taskbox" || { add missed "taskbox v3's files in $d weren't deleted: a folder on its way is a symlink or isn't the account's own. Delete them yourself if they are taskbox v3's"; continue; }
   n=0
   for name in $V3_USER_FILES; do
-    if [ -e "$d/$name" ] || [ -L "$d/$name" ]; then rm -rf "$d/$name" && n=$((n + 1)); fi
+    if [ -e "$d/$name" ] || [ -L "$d/$name" ]; then as_owner /bin/rm -rf -- "$d/$name" && n=$((n + 1)); fi
   done
   [ $n -gt 0 ] && add removed "taskbox v3's install and records in $d"
 done

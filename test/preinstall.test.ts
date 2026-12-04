@@ -30,6 +30,7 @@ function stubs(dir: string, users: Record<string, { uid: number; guid: string; h
     sysadminctl: rec,
     dseditgroup: rec,
     pkill: `${rec}\nexit 1`,
+    sudo: `${rec}\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"`, // runs it as this test's user
     pfctl: `${rec}\ncase "$*" in *250.taskbox*"-s rules"*) echo "block drop in proto tcp to port 5900" ;; esac`,
     dscl: `${rec}
 if [ "$2" = -list ]; then awk '{ print $1, $2 }' "${dir}/users"; exit 0; fi
@@ -146,5 +147,30 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     const again = run(root, bin);
     expect(again.code).toBe(0);
     expect(again.calls).toBe("");
+  });
+
+  test("in an account's home it follows no symlink: what a link points at stays, and v3's own files there go as the account", () => {
+    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
+    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
+    dirs.push(root, bin);
+    stubs(bin, {});
+    const v3 = ["Library/LaunchAgents/local.taskbox.notify.plist", "Library/Application Support/taskbox/current/bun", "Library/Application Support/taskbox/config.json"];
+    // mallory's Library, and carol's taskbox folder, are links to files that aren't theirs (root's, here a stand-in).
+    for (const f of v3) put(root, `private/var/root/${f}`);
+    mkdirSync(join(root, "Users/mallory"), { recursive: true });
+    symlinkSync(join(root, "private/var/root/Library"), join(root, "Users/mallory/Library"));
+    put(root, "Users/carol/Library/LaunchAgents/keep");
+    mkdirSync(join(root, "Users/carol/Library/Application Support"), { recursive: true });
+    symlinkSync(join(root, "private/var/root/Library/Application Support/taskbox"), join(root, "Users/carol/Library/Application Support/taskbox"));
+    for (const f of v3) put(root, `Users/alice/${f}`);
+    const r = run(root, bin);
+    expect(r.code).toBe(0);
+    for (const f of v3) expect([f, there(root, `private/var/root/${f}`)]).toEqual([f, true]);
+    for (const f of v3) expect([f, there(root, `Users/alice/${f}`)]).toEqual([f, false]);
+    expect(r.calls).toContain(`sudo -n -u #${process.getuid!()} -- /bin/rm -rf -- ${root}/Users/alice/Library/Application Support/taskbox/current`);
+    const report = readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8");
+    expect(report).toContain(`${root}/Users/mallory/Library/LaunchAgents/local.taskbox.notify.plist wasn't deleted: a folder on its way is a symlink`);
+    expect(report).toContain(`taskbox v3's files in ${root}/Users/mallory/Library/Application Support/taskbox weren't deleted`);
+    expect(report).toContain(`taskbox v3's files in ${root}/Users/carol/Library/Application Support/taskbox weren't deleted`);
   });
 });
