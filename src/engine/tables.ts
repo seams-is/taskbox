@@ -613,7 +613,6 @@ const itemRows: Row[] = [
 
 // --- Services (a server in its own Linux VM, reached from outside for a set time) ------------------------
 
-const EXIT_NOT_BUILT = "would put the service's VM on your tailnet, which taskbox's VM fence forbids, so it isn't offered. Use the default Cloudflare quick tunnel, or --domain with a tunnel token.";
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
   if (!ID.test(s.id)) return "a service id is 1 to 64 letters, digits, dots, dashes or underscores";
@@ -622,7 +621,6 @@ function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
   if (!Number.isFinite(s.memoryGB) || s.memoryGB <= 0) return "memory must be some GB";
   if (!Number.isFinite(s.forMs) || s.forMs < SERVICE_MIN_MS || s.forMs > SERVICE_MAX_MS) return "a service lives from 1 minute to 24 hours";
   if (!SERVICE_EXITS.includes(s.exit)) return `the way out is one of ${SERVICE_EXITS.join(", ")}`;
-  if (s.exit === "tailscale-serve" || s.exit === "tailscale-funnel") return `${s.exit} ${EXIT_NOT_BUILT}`;
   if (s.exit === "cloudflare-named" && !(s.domain && HOSTNAME.test(s.domain) && s.token)) return "your own domain needs its hostname and the token of the tunnel that routes it";
   if (s.exit === "cloudflare-quick" && (s.domain || s.token)) return "a quick tunnel takes no domain or token";
   if (s.token && (m.settings.offers.noSecrets || s.noSecrets)) return "a tunnel token is a secret, and this box (or the service) is set to take none";

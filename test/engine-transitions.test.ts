@@ -675,8 +675,7 @@ describe("Service", () => {
     no({ port: 0 }, /port/);
     no({ forMs: 25 * H }, /1 minute to 24 hours/);
     no({ forMs: 0 }, /1 minute to 24 hours/);
-    no({ exit: "tailscale-serve" }, /tailscale-serve would put the service's VM on your tailnet/);
-    no({ exit: "tailscale-funnel" }, /tailscale-funnel .*Cloudflare quick tunnel/);
+    no({ exit: "elsewhere" }, /the way out is one of cloudflare-quick, cloudflare-named/);
     no({ exit: "cloudflare-named", domain: "app.example.com" }, /hostname and the token/);
     no({ exit: "cloudflare-named", domain: "not a host", token: true }, /hostname and the token/);
     no({ token: true }, /quick tunnel takes no domain or token/);

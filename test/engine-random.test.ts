@@ -41,7 +41,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
   const serviceSpec = (): ServiceSpec => {
     // Mostly one that can start, sometimes one each guard refuses.
     const odd = r() < 0.3;
-    const exit = odd ? pick(["cloudflare-named", "tailscale-serve", "tailscale-funnel"] as const) : "cloudflare-quick";
+    const exit = odd ? pick(["cloudflare-named", "cloudflare-quick"] as const) : "cloudflare-quick";
     const named = exit === "cloudflare-named" || (odd && r() < 0.2);
     return {
       id: pick(odd ? [...svcs, "a"] : svcs), port: odd ? pick([8000, 0]) : 8000, memoryGB: odd ? pick([1, 40]) : 2, forMs: odd ? pick([M, 25 * H]) : pick([2 * M, 30 * M, 2 * H]), exit,

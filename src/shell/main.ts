@@ -47,7 +47,7 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox remove [--now]                 take taskbox off this Mac`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "via", "from"]);
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "from"]);
 export function parse(argv: string[]): Args {
   const words: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -352,7 +352,7 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   if (!dir && !repo) return fail(`${from} is neither a folder on this Mac nor a repo at a commit (owner/name@COMMIT)`);
   if (dir && on) return fail(`A folder is served from this Mac only. Push it, then: taskbox serve OWNER/REPO@COMMIT ${port} --on ${on}`);
   const domain = typeof flags.domain === "string" ? flags.domain.toLowerCase() : undefined;
-  const exit = (domain ? "cloudflare-named" : typeof flags.via === "string" ? flags.via : "cloudflare-quick") as ServiceExit;
+  const exit: ServiceExit = domain ? "cloudflare-named" : "cloudflare-quick";
   const token = domain ? io.env?.("TUNNEL_TOKEN") : undefined;
   if (domain && !token) return fail(`--domain needs your tunnel's token in TUNNEL_TOKEN (cloudflared's own variable), and the tunnel routing ${domain} to http://localhost:${port}`);
   const memoryGB = flags.memory === undefined ? 2 : Number(flags.memory);

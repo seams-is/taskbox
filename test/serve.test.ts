@@ -102,7 +102,7 @@ describe("the service executor", () => {
     await r.work.handle({ do: "close-service", id: "named" });
   });
 
-  test("refused before anything starts: a token on a no-secrets box, a token gone, a peer's folder, a Tailscale way out, a bad order", async () => {
+  test("refused before anything starts: a token on a no-secrets box, a token gone, a peer's folder, a bad order", async () => {
     const r = rig();
     r.services.set("a", service("a", { exit: "cloudflare-named", domain: "app.example.com", token: true, noSecrets: true }));
     r.orders.set("a", { image: "ubuntu", token: "t" } as never);
@@ -110,16 +110,13 @@ describe("the service executor", () => {
     r.orders.set("b", { image: "ubuntu" } as never);
     r.services.set("c", service("c", { from: "mac-b" }));
     r.orders.set("c", { image: "ubuntu", source: { dir: "/Users/builder/.ssh" } } as never);
-    r.services.set("d", service("d", { exit: "tailscale-funnel" }));
-    r.orders.set("d", { image: "ubuntu" } as never);
     r.services.set("e", service("e"));
     r.orders.set("e", { image: "ubuntu", cmd: ["x"] } as never);
-    for (const id of ["a", "b", "c", "d", "e"]) await r.work.handle({ do: "start-service", id, vm: `tb-${id}` });
+    for (const id of ["a", "b", "c", "e"]) await r.work.handle({ do: "start-service", id, vm: `tb-${id}` });
     expect(of(r, "service-start-failed").map((e) => [e.id, e.reason])).toEqual([
       ["a", "a tunnel token is a secret, and this box (or the service) takes none"],
       ["b", "its tunnel token isn't on this Mac any more (taskbox restarted): serve it again"],
       ["c", "a folder is served only by the Mac it's on, not from mac-b"],
-      ["d", "tailscale-funnel isn't offered: it would put the VM on the tailnet"],
       ["e", "the order has an unknown field, cmd"],
     ]);
     expect(r.mac.tartArgvs("clone")).toEqual([]);
@@ -251,7 +248,7 @@ describe("the CLI", () => {
     expect(folderThere.out.at(-1)).toMatch(/A folder is served from this Mac only/);
   });
 
-  test("your own domain needs TUNNEL_TOKEN; the token stays in memory and off disk; Tailscale ways say why not", async () => {
+  test("your own domain needs TUNNEL_TOKEN; the token stays in memory and off disk", async () => {
     const clock = new FakeClock();
     const box = mac("taskbox-1", { clock });
     await box.agent.start({ loop: false });
@@ -265,8 +262,6 @@ describe("the CLI", () => {
     expect(box.exec.ctx!.payload("named")).toMatchObject({ token: "tok-SECRET" });
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [readFileSync(join(d, e.name), "utf8")]));
     expect(files(box.dir).join("\n")).not.toContain("tok-SECRET");
-    expect(await c.go("serve", "/s", "8000", "--via", "tailscale-serve")).toBe(1);
-    expect(c.out.at(-1)).toMatch(/tailscale-serve would put the service's VM on your tailnet/);
     expect(await c.go("serve", "/nowhere", "8000")).toBe(1);
     expect(c.out.at(-1)).toMatch(/neither a folder on this Mac nor a repo/);
   });

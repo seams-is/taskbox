@@ -71,7 +71,7 @@ export interface ItemSpec {
 
 // The way out from the service's VM. The two Cloudflare ones are built; the Tailscale ones would put the VM
 // on the tailnet, which the VM's fence forbids, so they are refused with that reason.
-export const SERVICE_EXITS = ["cloudflare-quick", "cloudflare-named", "tailscale-serve", "tailscale-funnel"] as const;
+export const SERVICE_EXITS = ["cloudflare-quick", "cloudflare-named"] as const;
 export type ServiceExit = (typeof SERVICE_EXITS)[number];
 
 export interface ServiceSpec {

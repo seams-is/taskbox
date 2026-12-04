@@ -161,7 +161,6 @@ export class Services {
   }
 
   private problem(s: Service, o: ServeOrder): string | undefined {
-    if (s.exit !== "cloudflare-quick" && s.exit !== "cloudflare-named") return `${s.exit} isn't offered: it would put the VM on the tailnet`;
     if (s.token && (s.noSecrets || this.d.noSecrets())) return "a tunnel token is a secret, and this box (or the service) takes none";
     if (s.exit === "cloudflare-named" && !o.token) return "its tunnel token isn't on this Mac any more (taskbox restarted): serve it again";
     // A peer may never have this Mac upload one of its own folders to the internet.
