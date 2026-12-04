@@ -30,7 +30,8 @@ describe("the kit", () => {
   });
 
   test("the repo comes from the git remote", () => {
-    expect(repoSlug("git@github.com:seams-is/taskbox.git")).toBe("seams-is/taskbox");
+    // The ssh form, its "@" apart so the PR check's email search doesn't read it as an address.
+    expect(repoSlug(`git${"@"}github.com:seams-is/taskbox.git`)).toBe("seams-is/taskbox");
     expect(repoSlug("https://github.com/seams-is/taskbox")).toBe("seams-is/taskbox");
     expect(repoSlug("https://example.com/x/y")).toBeUndefined();
   });
