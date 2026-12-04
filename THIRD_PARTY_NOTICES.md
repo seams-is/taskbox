@@ -4,7 +4,7 @@ taskbox's own code is MIT licensed (LICENSE). This repo holds no third-party cod
 
 ## Tailscale
 
-The box runs `tailscale` and `tailscaled`, built from Tailscale's open source code by `.github/workflows/build-tailscale.yml` and published as `tailscale.tar.gz` on a release of this repo. The tarball carries Tailscale's licence as `LICENSE-tailscale` and Go's as `LICENSE-go`. The binaries also hold Go modules, each under its own licence (`go version -m tailscaled` lists them).
+The taskbox pkg ships no Tailscale: taskbox uses the Tailscale app. `.github/workflows/build-tailscale.yml` builds `tailscale` and `tailscaled` from Tailscale's open source code for taskbox v3 boxes, published as `tailscale.tar.gz` on this repo's v3 releases with Tailscale's licence as `LICENSE-tailscale` and Go's as `LICENSE-go`. The binaries also hold Go modules, each under its own licence (`go version -m tailscaled` lists them).
 
 ```
 BSD 3-Clause License
@@ -37,6 +37,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Tart, Softnet and others
+## Softnet, Tart and Bun
 
-taskbox never bundles Tart, Softnet, Bun or the GitHub Actions runner. The install downloads each from its own release, pinned in `versions.json`. Tart and Softnet are under the Functional Source License 1.1 with the Apache 2.0 future licence. Read each project's `LICENSE` before you install.
+The taskbox pkg ships Softnet, at the version pinned in `versions.json`, re-signed with taskbox's Developer ID and with its own `LICENSE` beside it in `/Library/Application Support/Taskbox/softnet/`. taskbox never bundles Tart: setup downloads it from its own release, pinned by hash in `versions.json`. Tart and Softnet are under the Functional Source License 1.1 with the Apache 2.0 future licence; read each project's `LICENSE`. The `taskbox` engine is compiled with Bun (MIT), which it carries inside.

@@ -1,6 +1,6 @@
 # The engine
 
-`src/engine/` is the state machine the Mac app and the CLI both run. It is pure: no files, clock, network or processes. The shell around it (not built yet) reads the world, sends events, and does the effects it hands back.
+`src/engine/` is the state machine the Mac app and the CLI both run. It is pure: no files, clock, network or processes. The shell around it (`src/shell/`) reads the world, sends events, and does the effects it hands back.
 
 ## The model
 

@@ -1,41 +1,46 @@
 # taskbox
 
-taskbox turns a spare Apple silicon Mac, the box, into a GitHub Actions runner host. Each job runs in a fresh Tart VM that is deleted afterwards.
-
-Every job on a box is untrusted code. A box never runs a job that holds secrets. Those stay on GitHub's hosted runners.
+taskbox shares your Apple silicon Macs' compute. Each Mac on your tailnet runs work for the others: macOS or Linux jobs in fresh Tart VMs, deleted afterwards, and short-lived public URLs for a server. Every Mac is a peer: it runs work and manages the others. Jobs are untrusted code and never hold secrets.
 
 ## Install
 
-You need an Apple silicon Mac for the box and macOS's own tools, `/usr/bin/ssh` and `/usr/bin/ssh-keygen`, which taskbox calls by full path. It never asks you to install, replace or reconfigure anything outside itself: no Homebrew OpenSSH, no PATH changes, no edits to `~/.ssh/config`. Installing never involves signing; only the maintainer signs releases ([docs/release.md](docs/release.md)).
+You need macOS on Apple silicon and the [Tailscale app](https://tailscale.com/download/mac), signed in.
 
-1. Make a private settings repo in your organisation. Copy `taskbox.example.json` to `taskbox.json` there. Set `org`, `jobsFrom` (the one repo whose jobs the box runs), `appId` and `runnerGroup`.
-2. Make a runner group, limited to selected private repos, that lists the one repo.
-3. Install taskbox for the controller on your own Mac from the [release page](https://github.com/seams-is/taskbox/releases).
+Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/taskbox/releases) and open it. Installer asks for an admin password once. It places Taskbox.app, the `taskbox` command, and Softnet (the VMs' network filter, the one part that runs as root). If taskbox v3 was on the Mac, the installer removes it and Taskbox shows what it removed.
 
-## First steps
+Taskbox opens in the menu bar and walks you through setup. Updates install themselves from the app. taskbox never runs `sudo`.
 
-Turn on Remote Login on the new Mac (System Settings, General, Sharing). Then, from the controller:
+## Add a Mac
 
-`taskbox box install ADMIN@MAC --settings ORG/REPO`
+Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu, or type `taskbox add HOST` (its tailnet name). Both Macs show a code: confirm it matches.
 
-It checks the signed release, copies it and your settings to the Mac, and installs over ssh. It asks for each password in your terminal. It shows the release and the key that signed it, and waits for your `yes`. Then the Mac restarts.
+## Run a job
 
-At the Mac's screen, log in as your admin user and type `taskbox confirm`. Answer `yes` to each release key only if `taskbox sign --fingerprint` on the signing Mac shows the same. Back at the controller, press Return. That runs `taskbox box add` and `taskbox connect github`.
+```
+taskbox run --kind linux --memory 4 -- make test
+taskbox run --kind macos --memory 8 --on MAC -- xcodebuild test
+```
 
-Install at the Mac's screen instead? Unpack the release tarball and type `sh taskbox/install.sh --settings ORG/REPO`.
+`taskbox status` shows what each Mac is doing. `taskbox job list` lists the jobs.
 
-## Help
+## Serve
 
-Type `taskbox help` for every command. Add `--help` to a command for its flags. `taskbox status` shows the box now. `taskbox check` lists each check with its fix.
+```
+taskbox serve ./site 8080 --for 2h
+```
 
-## The Mac app
+That gives a public URL for a server in its own Linux VM, closed after `--for`. The menu shows each service's URL and time left, with Extend and Close.
 
-`app/` holds Taskbox.app, the menu-bar app over the engine. `app/build.sh` builds it (with `IDENTITY` set, signed with Developer ID). `bun app/dev.ts` runs two background processes on temp folders to try it against.
+`taskbox help` lists every command.
+
+## Build
+
+`app/build.sh` builds Taskbox.app, and `release/pkg.sh APP OUT [--notarize]` builds the installer. [docs/engine.md](docs/engine.md) describes the state machine both run. `bun test` runs the tests.
 
 ## Licences
 
-MIT ([LICENSE](LICENSE)). Tart, Softnet and Tailscale have their own licences ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). taskbox never bundles Tart.
+MIT ([LICENSE](LICENSE)). Softnet, Tart and Bun have their own ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). taskbox never bundles Tart.
 
 ## Contributing
 
-A comment in `src/` says why, never what. Keep only a security invariant, a non-obvious reason, an upstream or OS behaviour, or a format the code parses. No history: no version numbers, "was", "used to", "renamed", "earlier". No narration, step numbers or restated names. A file header is at most 3 lines, and a comment over 3 lines needs a reason to be that long.
+A comment in `src/` says why, never what: a security invariant, a non-obvious reason, an upstream or OS behaviour, or a format the code parses. No history in comments. A file header is at most 3 lines.
