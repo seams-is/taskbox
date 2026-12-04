@@ -1,5 +1,14 @@
 # Releases
 
+## How a release is made
+
+1. Merge the release PR into `main`. `SHELL_VERSION` in `src/shell/service.ts` is the version.
+2. Run `bun signer/release.ts VERSION` on the signing Mac. It tags the merge, and the tag starts `.github/workflows/release.yml`. Approve the run in GitHub when the signer asks.
+3. The run builds the engine, Taskbox.app and the pkg unsigned (`release/build.sh`) and puts the tarball, the revoke list and an unsigned `statement.json` on a draft release.
+4. The signer checks the draft against GitHub and builds again here, from the same commit. The engine must match the run's byte for byte. It signs the app and the pkg with the keychain's Developer ID identities and notarizes and staples the pkg (keychain profile `taskbox-notary`). It adds `Taskbox-vVERSION.pkg` to the statement, signs the statement with the release key (Touch ID) and publishes.
+
+The app's updater downloads `statement.json`, `statement.json.sig` and `Taskbox-vVERSION.pkg` from the newest release on its channel.
+
 ## Signing releases (maintainers only)
 
 Only the person publishing taskbox releases signs them, with `bun signer/release.ts VERSION`, a maintainer tool apart from the app and the CLI. People who install and use taskbox never sign anything and need none of its tooling.

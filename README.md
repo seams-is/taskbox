@@ -35,7 +35,7 @@ That gives a public URL for a server in its own Linux VM, closed after `--for`. 
 
 ## Build
 
-`app/build.sh` builds Taskbox.app, and `release/pkg.sh APP OUT [--notarize]` builds the installer. [docs/engine.md](docs/engine.md) describes the state machine both run. `bun test` runs the tests.
+`release/build.sh OUT` builds Taskbox.app and the installer pkg; [docs/release.md](docs/release.md) says how a release is signed and published. [docs/engine.md](docs/engine.md) describes the state machine both run. `bun test` runs the tests.
 
 ## Licences
 

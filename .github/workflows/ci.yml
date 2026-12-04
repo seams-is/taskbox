@@ -51,7 +51,8 @@ jobs:
           bun build --compile src/shell/bin.ts --outfile "$RUNNER_TEMP/taskbox"
           cd / && "$RUNNER_TEMP/taskbox" help < /dev/null
 
-  # Taskbox.app, signed ad hoc: the Swift menu-bar app compiles with the engine inside it.
+  # The release build, unsigned (release/build.sh, as the release run makes it): Taskbox.app, signed ad
+  # hoc, with the engine inside it, in the installer pkg.
   app:
     runs-on: macos-26
     timeout-minutes: 15
@@ -61,11 +62,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/bun
       - run: bun install --frozen-lockfile
-      - name: Build the app and run its engine
+      - name: Build the app and the pkg, and run the engine
         shell: bash
         run: |
           set -euo pipefail
-          app/build.sh
+          release/build.sh "$RUNNER_TEMP/build"
           cd / && "$GITHUB_WORKSPACE/app/build/Taskbox.app/Contents/Helpers/taskbox" help < /dev/null
 
   typecheck:

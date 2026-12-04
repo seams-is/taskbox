@@ -9,10 +9,10 @@ import { join, relative } from "node:path";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 
-import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, RELEASE_TAG, SIGNATURE, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
+import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
 import { CODESIGN, PKGUTIL, pkgSignedBy, signedBy, versionIn } from "./app.ts";
 
-export const pkgName = (version: string) => `Taskbox-v${bare(version)}.pkg`;
+export { pkgName };
 // Where the app sits inside the pkg's payload (pkgbuild --root with the app at Applications/Taskbox.app).
 export const PAYLOAD_APP = "Applications/Taskbox.app";
 export const PKG_MAX = 400_000_000;

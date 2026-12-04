@@ -112,6 +112,8 @@ export const channelOf = (version: string): Channel => (parseVersion(version)?.r
 export const onChannel = (version: string, channel: Channel) => channel === "beta" || channelOf(version) === "stable";
 export const tagOf = (version: string) => `v${bare(version)}`;
 export const tarballName = (version: string) => `taskbox-v${bare(version)}.tar.gz`;
+// The app's installer pkg on a release, which the statement names and the updater downloads.
+export const pkgName = (version: string) => `Taskbox-v${bare(version)}.pkg`;
 
 // Read alone, so a statement of an unknown format is told apart from one that doesn't read.
 export function statementVersion(text: string): number | undefined {

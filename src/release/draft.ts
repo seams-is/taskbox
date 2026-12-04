@@ -15,7 +15,9 @@ const ANSWERS_V = 4;
 
 export const SETTINGS_SCHEMA: [number, number] = [4, 4];
 export const ANSWERS: [number, number] = [ANSWERS_V - 1, ANSWERS_V];
-export const MIN_FROM = "2.6.1";
+// The app updates only from the app: a v3 box that sees a v4 release refuses it ("needs v4.0.0-rc.1 or later
+// first") rather than install its tarball, and moves to v4 through the pkg.
+export const MIN_FROM = "4.0.0-rc.1";
 
 export function draftStatement(o: { version: string; commit: string; tree: string; sha256: string; assets: Record<string, string>; pr: number; mergedAt: string; notes: string }): string {
   if (!parseVersion(o.version)) throw new Error(words.draftNotAVersion(o.version));
