@@ -6,6 +6,7 @@ import type { Agent } from "./agent.ts";
 import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
 import type { Binding } from "./setup/binding.ts";
+import { BUG } from "./report.ts";
 
 export { type Binding, fileBinding, MACHINE_BINDING } from "./setup/binding.ts";
 
@@ -42,21 +43,25 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   }
   if (m().install.state !== "setting-up") return { ok: true, steps: steps(a), installed: m().install.state === "installed" };
 
-  const put = (step: SetupStep, state: StepState, detail?: string) => {
+  // Why the engine refused to record the step, or undefined once it shows state and detail as they are now.
+  const put = (step: SetupStep, state: StepState, detail?: string): string | undefined => {
     const cur = m().install.setup[step];
-    if (cur.state === state && cur.detail === detail) return true;
-    if (cur.state === state) return true; // a detail alone can't change (the engine's step moves)
-    return a.fact({ type: "setup-step", step, state, ...(detail ? { detail } : {}) }).ok;
+    if (cur.state === state && cur.detail === detail) return undefined;
+    const r = a.fact({ type: "setup-step", step, state, ...(detail ? { detail } : {}) });
+    return r.ok ? undefined : `setup couldn't record its ${step} step (${r.why}): ${BUG}`;
   };
+  const failed = (why: string): SetupResult => ({ ok: false, why });
   const ask: { account?: string; offers?: boolean } = {};
 
   if (ans.offers) {
     const r = a.local({ type: "set-offers", offers: ans.offers });
     if (!r.ok) return r;
-    put("offers", "done");
+    const no = put("offers", "done");
+    if (no) return failed(no);
   }
   if (m().install.setup.offers.state !== "done") {
-    put("offers", "waiting-on-you", "choose what this Mac offers: VM work, host work, GitHub jobs, no secrets");
+    const no = put("offers", "waiting-on-you", "choose what this Mac offers: VM work, host work, GitHub jobs, no secrets");
+    if (no) return failed(no);
     ask.offers = true;
   }
   const me = await h.account();
@@ -65,17 +70,18 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   const rec = b.machine() ? b.read() : undefined;
   if (b.machine() && (!rec || rec.uid !== me.uid || rec.guid !== me.guid)) {
     const why = rec ? `taskbox on this Mac runs as ${rec.name}. Log in as ${rec.name} and open Taskbox there; to use ${me.name} instead, remove taskbox and install it again from ${me.name}.` : "the installer's record of this Mac's account can't be read: install taskbox again.";
-    put("account", "waiting-on-you", why);
-    return { ok: false, why };
+    return failed(put("account", "waiting-on-you", why) ?? why);
   }
   if (ans.account && m().install.setup.account.state !== "done") {
     b.write(me);
     const r = a.fact({ type: "account-read", account: me });
     if (!r.ok) return r;
-    put("account", "done", `work runs as ${me.name}`);
+    const no = put("account", "done", `work runs as ${me.name}`);
+    if (no) return failed(no);
   }
   if (m().install.setup.account.state !== "done") {
-    put("account", "waiting-on-you", `run work as ${me.name}?`);
+    const no = put("account", "waiting-on-you", `run work as ${me.name}?`);
+    if (no) return failed(no);
     ask.account = me.name;
   }
   if (ask.offers || ask.account) return { ok: true, steps: steps(a), installed: false, ask };
@@ -123,9 +129,11 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   for (const [step, judge] of order) {
     const cur = m().install.setup[step].state;
     if (cur === "done") continue;
-    if (cur === "pending") put(step, "doing");
+    const no = cur === "pending" ? put(step, "doing") : undefined;
+    if (no) return failed(no);
     const [state, detail] = await judge();
-    put(step, state, detail);
+    const not = put(step, state, detail);
+    if (not) return failed(not);
     if (state !== "done" && state !== "skipped") break;
   }
   return { ok: true, steps: steps(a), installed: m().install.state === "installed" };

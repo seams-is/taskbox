@@ -8,3 +8,4 @@ export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, capacity, health,
 export { SESSION_TRANSITIONS, REACH_TRANSITIONS, reach } from "./observed.ts";
 export { INVARIANTS, checkInvariants, checkTables } from "./invariants.ts";
 export { status, headline, peerHeadline, view, type Headline, type View, type Alarm, type NeedsYou } from "./view.ts";
+export { BUG, ISSUES, LOG_PATH } from "./report.ts";

@@ -9,6 +9,7 @@ import {
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
 import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
+import { BUG } from "./report.ts";
 
 export type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -190,7 +191,7 @@ const installRows: Row[] = [
     guard: (c) => {
       const e = E<"update-now">(c);
       if (e.rollback && e.by.mac !== c.m.self.name) return "rollback is done at the Mac itself";
-      if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is a bug in the release to report.`;
+      if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is ${BUG}.`;
       if (c.m.install.bad.includes(e.version) && !e.rollback) return `v${e.version} failed its check here before. Update to a newer release.`;
       const d = cmpVersion(e.version, c.m.install.version);
       if (d === 0) return `already on v${e.version}`;
@@ -272,7 +273,7 @@ const installRows: Row[] = [
       c.m.install.version = u.from;
       c.m.install.bad = [...new Set([...c.m.install.bad, u.to])];
       if (c.m.install.pending?.version === u.to) delete c.m.install.pending;
-      c.out.push({ do: "delete-marker" }, { do: "notify", text: `v${u.to} failed its check; back on v${u.from}. This is a bug in taskbox to report.` });
+      c.out.push({ do: "delete-marker" }, { do: "notify", text: `v${u.to} failed its check; back on v${u.from}. This is ${BUG}.` });
     },
   },
   {
@@ -359,13 +360,14 @@ export function sweep(c: Ctx): void {
 
 // --- Setup steps -----------------------------------------------------------------------------------------
 
+// A step may stay where it is with a new detail (what it waits for, or why it failed, changed); done is final.
 const STEP_MOVES: Record<StepState, StepState[]> = {
   pending: ["doing", "waiting-on-you", "failed", "done", "skipped"],
-  doing: ["waiting-on-you", "failed", "done", "skipped"],
-  "waiting-on-you": ["doing", "failed", "done", "skipped"],
-  failed: ["doing", "waiting-on-you", "done", "skipped"],
+  doing: ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  "waiting-on-you": ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  failed: ["doing", "waiting-on-you", "failed", "done", "skipped"],
   done: [],
-  skipped: ["doing", "done"],
+  skipped: ["doing", "skipped", "done"],
 };
 const setupRows: Row[] = [
   {

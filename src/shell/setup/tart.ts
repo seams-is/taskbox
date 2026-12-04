@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 import { EMBEDDED } from "../embedded.ts";
+import { BUG } from "../report.ts";
 
 export const TAR = "/usr/bin/tar";
 export interface Pin {
@@ -42,14 +43,14 @@ export async function ensureTart(d: TartDeps): Promise<{ ok: true; path: string;
   mkdirSync(tools, { recursive: true, mode: 0o700 });
   const g = await get(d.fetch, pin.url, TART_MAX, 900_000);
   if (!g.ok) return { ok: false, why: `Tart ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection, then run taskbox setup again.` };
-  if (createHash("sha256").update(g.value).digest("hex") !== pin.sha256) return { ok: false, why: `the Tart ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's a bug to report.` };
+  if (createHash("sha256").update(g.value).digest("hex") !== pin.sha256) return { ok: false, why: `the Tart ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's ${BUG}.` };
   const tmp = join(tools, `.tart-${randomBytes(6).toString("hex")}`);
   try {
     mkdirSync(tmp, { mode: 0o700 });
     writeFileSync(join(tmp, "tart.tar.gz"), g.value, { mode: 0o600 });
     const x = await d.run([TAR, "-xzf", join(tmp, "tart.tar.gz"), "-C", tmp], { limitMs: 300_000, maxBytes: 64_000 });
     rmSync(join(tmp, "tart.tar.gz"), { force: true });
-    if (x.code !== 0 || !(await versionOk(d.run, join(tmp, "tart.app", "Contents", "MacOS", "tart"), pin))) return { ok: false, why: `Tart ${pin.version} didn't unpack and run here. This is a bug to report.` };
+    if (x.code !== 0 || !(await versionOk(d.run, join(tmp, "tart.app", "Contents", "MacOS", "tart"), pin))) return { ok: false, why: `Tart ${pin.version} didn't unpack and run here. This is ${BUG}.` };
     const final = join(tools, `tart-${pin.version}`);
     rmSync(final, { recursive: true, force: true });
     renameSync(tmp, final);

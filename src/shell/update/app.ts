@@ -3,6 +3,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "../run.ts";
+import { BUG } from "../report.ts";
 
 // The pkg places the app here, owned by the user it was installed for, so the user can replace it.
 export const APP = "/Applications/Taskbox.app";
@@ -37,7 +38,7 @@ export const requirement = (team: string) =>
 // accepted by Gatekeeper. With team "" only an ad hoc signature, sealed, passes.
 export async function signatureProblem(run: Runner, bundle: string, team: string): Promise<string | undefined> {
   if (team) {
-    if (!TEAM_ID.test(team)) return `taskbox pins the team "${team}", which isn't a Developer ID team. This is a bug to report.`;
+    if (!TEAM_ID.test(team)) return `taskbox pins the team "${team}", which isn't a Developer ID team. This is ${BUG}.`;
     if (!(await out(run, [CODESIGN, "--verify", "--deep", "--strict", "-R", `=${requirement(team)}`, bundle])).ok) return `its signature isn't sound, or isn't taskbox's Developer ID (team ${team})`;
     const g = await out(run, [SPCTL, "--assess", "--type", "execute", bundle]);
     return g.ok ? undefined : `Gatekeeper refuses it (${g.text.trim().replace(/\s+/g, " ").slice(0, 120)})`;

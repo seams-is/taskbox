@@ -5,6 +5,7 @@ import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, SETUP_STEPS } from "./types.ts";
+import { BUG } from "./report.ts";
 
 export interface Headline {
   word: Word;
@@ -54,7 +55,7 @@ export function headline(s: StatusAnswer): Headline {
   if (s.install === "updating")
     return { word: "Updating", detail: `to v${s.updateTo}: ${s.phase === "waiting-for-work" ? `waiting for ${plural(active.length, "job")}` : s.phase === "swapping-back" ? "going back" : s.phase === "proving" ? "proving" : "replacing"}` };
   if (s.install === "removing") return { word: "Removing", detail: "" };
-  if (s.health === "failing") return { word: "Needs you", detail: "taskbox stopped moving: a bug", action: "Report a bug" };
+  if (s.health === "failing") return { word: "Needs you", detail: `taskbox stopped moving: ${BUG}`, action: "Report a bug" };
   if (s.health === "needs-you") {
     const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou);
     return { word: "Needs you", detail: c?.text ?? "a check failed", ...(c?.fix ? { action: c.fix } : {}) };
@@ -138,7 +139,7 @@ export function view(m: Model, now: number): View {
   for (const i of Object.values(m.items)) if (!isFinal(i.state)) hold(i.id, m.self.name);
   for (const p of Object.values(m.peers)) if (p.pairing === "paired") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
   for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: `${id} is open on ${macs.join(" and ")}: it may run twice. Cancel it on one: taskbox job cancel ${id} MAC` });
-  if (mine.health === "failing") alarms.push({ kind: "failing", text: "taskbox stopped moving on this Mac: a bug to report" });
+  if (mine.health === "failing") alarms.push({ kind: "failing", text: `taskbox stopped moving on this Mac: ${BUG}` });
   const offline = !m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired");
   if (offline) alarms.push({ kind: "this-mac-offline", text: "This Mac is offline: sign in to Tailscale" });
   return { self, peers, needsYou, alarms, ...(offline ? { banner: "This Mac is offline: sign in to Tailscale" } : {}) };

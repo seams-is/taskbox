@@ -1,5 +1,6 @@
 // Every declared transition of the engine fires, and every guard refuses what it should, leaving the model
 // as it was. The last check: each row of the table fired in at least one test.
+import { BUG } from "../src/engine/report.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
@@ -46,8 +47,12 @@ describe("Install", () => {
     b.no({ type: "account-read", account: { ...ACCOUNT, uid: 502 } }, /the one at the screen/);
     b.ok({ type: "setup-step", step: "tailscale", state: "waiting-on-you", detail: "Tailscale sign-in" });
     b.ok({ type: "setup-step", step: "tailscale", state: "failed", detail: "VPN not approved" });
+    b.ok({ type: "setup-step", step: "tailscale", state: "failed", detail: "Tailscale isn't installed" });
+    expect(b.m.install.setup.tailscale).toEqual({ state: "failed", detail: "Tailscale isn't installed" });
     b.ok({ type: "setup-step", step: "tailscale", state: "doing" });
     expect(b.m.install.setup.tailscale).toEqual({ state: "doing", detail: undefined });
+    b.ok({ type: "setup-step", step: "checks", state: "done" });
+    b.no({ type: "setup-step", step: "checks", state: "done", detail: "again" }, /can't go from done to done/);
   });
 
   test("I3: cancel setup removes taskbox's own files", () => {
@@ -124,7 +129,7 @@ describe("Install", () => {
       expect(b.m.install.updating?.phase).toBe("swapping-back");
       const r = b.ok({ type: "swapped-back" });
       expect(b.m.install).toMatchObject({ state: "installed", version: "4.0.0", bad: ["4.1.0"] });
-      expect(r.effects.find((e) => e.do === "notify")).toMatchObject({ text: expect.stringContaining("bug in taskbox to report") });
+      expect(r.effects.find((e) => e.do === "notify")).toMatchObject({ text: expect.stringContaining(BUG) });
       b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: true }, /failed its check here before/);
     }
   });
