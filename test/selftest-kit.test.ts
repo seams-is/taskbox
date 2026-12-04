@@ -12,7 +12,9 @@ import { buildRelease, lastGood, newKey, repoSlug, signersText, standIn } from "
 import { realKeygen } from "./release-fixture.ts";
 
 const REPO = spawnSync("/usr/bin/git", ["rev-parse", "--show-toplevel"]).stdout.toString().trim();
-const HEAD = spawnSync("/usr/bin/git", ["-C", REPO, "rev-parse", "HEAD"]).stdout.toString().trim();
+// buildRelease builds a v3 release (the move from v3 starts from one), so it needs a v3 tag in this clone.
+const V3 = spawnSync("/usr/bin/git", ["-C", REPO, "tag", "-l", "v3.*", "--sort=-v:refname"]).stdout.toString().split("\n")[0]?.trim() ?? "";
+const V3_COMMIT = V3 ? spawnSync("/usr/bin/git", ["-C", REPO, "rev-parse", `${V3}^{commit}`]).stdout.toString().trim() : "";
 const sh = (file: string, ...args: string[]) => spawnSync("/bin/sh", [join(REPO, "release", file), ...args], { encoding: "utf8" });
 
 describe("the kit", () => {
@@ -39,11 +41,11 @@ describe("the kit", () => {
   // test.serial, as each test here past 50 ms alone (test/setup.ts): beside others' spawnSync, ssh-keygen's
   // time limit in verifyRelease could fire before its answer is read. git, gzip and two bun runs take a
   // few seconds alone and far longer beside the whole suite.
-  test.serial("a built release passes install's checks against its own signers file, and only that file changed", async () => {
+  test.serial.skipIf(!V3)("a built v3 release passes install's checks against its own signers file, and only that file changed", async () => {
     {
       const out = mkdtempSync(join(tmpdir(), "taskbox-kit-test-"));
       const key = newKey();
-      const { tree } = buildRelease(REPO, "9.9.9-rc.9", key, out, HEAD);
+      const { tree } = buildRelease(REPO, "9.9.9-rc.9", key, out, V3_COMMIT);
       const statement = new Uint8Array(readFileSync(join(out, "statement.json")));
       const s = parseStatement(new TextDecoder().decode(statement));
       expect(s?.version).toBe("9.9.9-rc.9");
@@ -56,9 +58,9 @@ describe("the kit", () => {
       const dir = mkdtempSync(join(tmpdir(), "taskbox-kit-x-"));
       spawnSync("/usr/bin/tar", ["-xzf", join(out, "taskbox-v9.9.9-rc.9.tar.gz"), "-C", dir, "--strip-components", "1"]);
       expect(gitTreeSha(dir)).toBe(tree);
-      const diff = spawnSync("/usr/bin/git", ["-C", REPO, "diff", "--name-only", HEAD, tree]).stdout.toString().trim();
+      const diff = spawnSync("/usr/bin/git", ["-C", REPO, "diff", "--name-only", V3_COMMIT, tree]).stdout.toString().trim();
       expect(diff).toBe("signers/allowed_signers");
-      expect(readFileSync(join(out, "taskbox.json.commit"), "utf8").trim()).toBe(HEAD);
+      expect(readFileSync(join(out, "taskbox.json.commit"), "utf8").trim()).toBe(V3_COMMIT);
       expect(readFileSync(join(out, "settings-repo"), "utf8").trim()).toMatch(/^[^/\s]+\/[^/\s]+$/);
     }
   }, 180_000);
