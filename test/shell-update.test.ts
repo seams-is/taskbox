@@ -3,12 +3,15 @@
 // that can't start is put back by its own first act, and anything root's needs an admin. The machine's own
 // Taskbox.app, launchd and taskbox install are never touched: the app, "/" and the agent's folder are temp.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appRelease, buildApp } from "../release/appkit.ts";
-import { realRun } from "../src/shell/run.ts";
-import { RELEASE_APP } from "../src/release.ts";
+import { appRelease, buildApp, type Pin, signRelease } from "../release/appkit.ts";
+import { type Runner, realRun } from "../src/shell/run.ts";
+import { NAMESPACE, RELEASE_APP, signerFingerprint, signerLines } from "../src/release.ts";
+import { REVOKES } from "../src/release/revokes.ts";
+import { shaOf } from "../src/release/signers.ts";
+import { pkgName } from "../src/shell/update/release.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
 import { fileBinding, parseBinding, readMachineBinding } from "../src/shell/setup/binding.ts";
@@ -17,7 +20,7 @@ import { copies, versionIn } from "../src/shell/update/app.ts";
 import { firstAct, MAX_LAUNCHES, readMarker, writeMarker } from "../src/shell/update/marker.ts";
 import { rescue, Updater } from "../src/shell/update/updater.ts";
 import { FakeClock, FakeExecutor, FakeHost, installed, Net, testKey } from "./shell-kit.ts";
-import { keyPair } from "./sshsig.ts";
+import { keyPair, sshsig } from "./sshsig.ts";
 
 const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 20_000) => {
   const end = Date.now() + ms;
@@ -27,7 +30,31 @@ const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 20
   }
 };
 
-function world() {
+// What Apple's tools say of a Developer ID build, which a test can't make: the app as signed by app's team ("" ad
+// hoc), the pkg by pkg's, and Gatekeeper's verdict. codesign still checks the seal for real.
+interface Signing {
+  app: string;
+  pkg: string;
+  gatekeeper: boolean;
+}
+const TEAM = "TEAM123456";
+function signedAs(s: Signing): Runner {
+  const ok = { code: 0, stdout: "", stderr: "", timedOut: false, tooBig: false };
+  return async (argv, o) => {
+    if (argv[0] === "/usr/bin/codesign" && argv.includes("-R")) {
+      const req = argv[argv.indexOf("-R") + 1]!;
+      const seal = await realRun(argv.filter((a) => a !== "-R" && a !== req), o);
+      return seal.code === 0 && s.app && req.includes(`leaf[subject.OU] = "${s.app}"`) ? ok : { ...ok, code: 3, stderr: "test-requirement: code failed to satisfy specified code requirement(s)" };
+    }
+    if (argv[0] === "/usr/sbin/spctl") return s.gatekeeper && s.app ? ok : { ...ok, code: 3, stderr: `${argv.at(-1)}: rejected` };
+    if (argv[0] === "/usr/sbin/pkgutil" && argv[1] === "--check-signature") return s.pkg ? { ...ok, stdout: `   Status: signed by a developer certificate issued by Apple for distribution\n   1. Developer ID Installer: Test (${s.pkg})\n` } : { ...ok, code: 1, stdout: "   Status: no signature\n" };
+    return realRun(argv, o);
+  };
+}
+
+function world(o: { team?: string } = {}) {
+  const signing: Signing = { app: o.team ?? "", pkg: o.team ?? "", gatekeeper: true };
+  const run = o.team ? signedAs(signing) : realRun;
   const dir = mkdtempSync(join(tmpdir(), "taskbox-update-"));
   const root = join(dir, "root"); // stands in for "/": the CLI link the installed pkg placed
   mkdirSync(join(root, "usr", "local", "bin"), { recursive: true });
@@ -45,7 +72,7 @@ function world() {
   // One start of the agent at version: what launchd does after each restart.
   const start = async (version: string) => {
     const u = new Updater({
-      run: realRun, fetch: async () => new Response("", { status: 404 }), clock, app, store: join(paths.dir, "app"), marker: paths.marker, version, pinned: key.line, root,
+      run, fetch: async () => new Response("", { status: 404 }), clock, app, store: join(paths.dir, "app"), marker: paths.marker, version, pinned: key.line, team: o.team ?? "", root,
       log: (l) => void log.push(l), notify: (l) => void log.push(`notice: ${l}`), restart: () => (restarts++, agent!.stop()), probe: async () => probe,
       model: () => agent!.model, fact: (f) => void agent!.fact(f),
     });
@@ -59,8 +86,8 @@ function world() {
     u.afterStart();
     return { agent, u };
   };
-  const release = (version: string) => appRelease(key, "/bin/echo", version, join(dir, `release-${version}`));
-  return { dir, app, root, paths, key, log, start, release, restarts: () => restarts, setProbe: (p?: string) => void (probe = p), installedVersion: () => versionIn(realRun, join(app, "Contents")) };
+  const release = (version: string, r: { pin?: Pin; revokes?: string[]; name?: string } = {}) => appRelease(key, "/bin/echo", version, join(dir, r.name ?? `release-${version}`), r);
+  return { dir, app, root, paths, key, log, start, release, signing, restarts: () => restarts, setProbe: (p?: string) => void (probe = p), installedVersion: () => versionIn(realRun, join(app, "Contents")) };
 }
 
 describe("the updater", () => {
@@ -159,6 +186,76 @@ describe("the updater", () => {
     expect(o.ok ? "" : o.why).toContain("isn't signed by taskbox's release key");
     expect(agent.local({ type: "update-now", version: "4.2.0", verified: true }, true).ok).toBe(false);
   }, 60_000);
+
+  test.serial("a release is taken only when its app and pkg are the pinned team's and Gatekeeper accepts the app", async () => {
+    const w = world({ team: TEAM });
+    const { agent, u } = await w.start("4.0.0");
+    installed(agent);
+    const rel = w.release("4.1.0");
+    const why = async () => {
+      const s = await u.stage(rel);
+      return s.ok ? "" : s.why;
+    };
+    w.signing.pkg = "OTHER12345";
+    expect(await why()).toBe(`${pkgName("4.1.0")} is signed by team OTHER12345, not by taskbox's team ${TEAM}, so nothing was installed. This is a bug to report.`);
+    w.signing.pkg = TEAM;
+    // The team is pinned, never read from an app: another team's app, or an ad hoc one, is refused.
+    for (const team of ["OTHER12345", ""]) {
+      w.signing.app = team;
+      expect(await why()).toContain(`isn't taskbox's: its signature isn't sound, or isn't taskbox's Developer ID (team ${TEAM})`);
+    }
+    w.signing.app = TEAM;
+    w.signing.gatekeeper = false;
+    expect(await why()).toContain("isn't taskbox's: Gatekeeper refuses it");
+    w.signing.gatekeeper = true;
+    expect(await u.stage(rel)).toEqual({ ok: true, version: "4.1.0" });
+  }, 60_000);
+
+  test.serial("a new version whose app is signed ad hoc fails its proof and is swapped back", async () => {
+    const w = world({ team: TEAM });
+    let { agent, u } = await w.start("4.0.0");
+    installed(agent);
+    expect((await u.stage(w.release("4.1.0"))).ok).toBe(true);
+    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }, true).ok).toBe(true);
+    await until("the swap", async () => w.restarts() === 1);
+    w.signing.app = "";
+    ({ agent, u } = await w.start("4.1.0"));
+    await until("the swap back", async () => w.restarts() === 2);
+    expect(w.log).toContain(`v4.1.0 failed its proof: the app isn't taskbox's: its signature isn't sound, or isn't taskbox's Developer ID (team ${TEAM})`);
+    expect(await w.installedVersion()).toBe("4.0.0");
+    w.signing.app = TEAM;
+    ({ agent, u } = await w.start("4.0.0"));
+    await until("back on 4.0.0", () => agent.model.install.state === "installed");
+    expect(agent.model.install.bad).toContain("4.1.0");
+  }, 60_000);
+
+  test.serial("the revoke list is required, and the release keys change only by a change the pinned keys signed that isn't revoked", async () => {
+    const w = world();
+    const { agent, u } = await w.start("4.0.0");
+    installed(agent);
+    const why = async (folder: string) => {
+      const s = await u.stage(folder);
+      return s.ok ? "" : s.why;
+    };
+    // A statement that names no revoke list, and a list that isn't the one named.
+    const none = w.release("4.1.0", { name: "none" });
+    const pkg = join(none, pkgName("4.1.0"));
+    signRelease(w.key, "4.1.0", pkg, { assets: { [pkgName("4.1.0")]: new Bun.CryptoHasher("sha256").update(readFileSync(pkg)).digest("hex") } });
+    expect(await why(none)).toBe("4.1.0's statement names no revoke list, so nothing was installed. Download it again; if it stays, this is a bug to report.");
+    const other = w.release("4.1.0", { name: "other" });
+    writeFileSync(join(other, REVOKES), '{"transitions":[],"type":"revokes","v":1}\n ');
+    expect(await why(other)).toStartWith("4.1.0's revoke list isn't the one its statement names");
+    // The app pins another key: only with a change the pinned key signed.
+    const key2 = keyPair({ app: RELEASE_APP });
+    const signers = `${w.key.line}${key2.line}`;
+    const transition = `${JSON.stringify({ v: 1, type: "signers", old: [signerFingerprint(w.key.line)], new: signerLines(signers), fromVersion: "4.1.0" })}\n`;
+    const sign = (k: typeof key2) => sshsig(k, new TextEncoder().encode(transition), { namespace: NAMESPACE, flags: 0x05 });
+    expect(await why(w.release("4.1.0", { name: "bare", pin: { signers: key2.line } }))).toContain("changes taskbox's release keys without a change signed by the keys this version pins");
+    expect(await why(w.release("4.1.0", { name: "thief", pin: { signers, transition, sig: sign(key2) } }))).toContain("the change isn't signed by the keys this version pins");
+    expect(await why(w.release("4.1.0", { name: "revoked", pin: { signers, transition, sig: sign(w.key) }, revokes: [shaOf(transition)] }))).toContain("changes taskbox's release keys with a change that was revoked");
+    expect(await why(w.release("4.1.0", { name: "mismatch", pin: { signers: key2.line, transition, sig: sign(w.key) } }))).toContain("pins release keys other than the ones its signed change names");
+    expect(await u.stage(w.release("4.1.0", { name: "signed", pin: { signers, transition, sig: sign(w.key) } }))).toEqual({ ok: true, version: "4.1.0" });
+  }, 120_000);
 });
 
 describe("the marker and the account record", () => {

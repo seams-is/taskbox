@@ -14,6 +14,7 @@ import { readTar } from "../src/release/unpack.ts";
 import { gitTreeSha } from "../src/release/tree.ts";
 import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, signerPrints, STATEMENT, statementText, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
 import { listOf, REVOKES } from "../src/release/revokes.ts";
+import { TEAM } from "../src/shell/update/app.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
 const KEYGEN = "/usr/bin/ssh-keygen";
@@ -130,6 +131,9 @@ async function check(d: Deps, tag: string, dir: string, names: string[]) {
   const pkg = pkgName(s.version);
   const extra = names.filter((n) => n !== STATEMENT && n !== SIGNATURE && n !== pkg && n !== s.tarball && s.assets[n] === undefined);
   if (extra.length) throw new Stop(`the draft holds ${clean(extra.join(", "))}, which the statement doesn't name, and boxes refuse that. Delete it from the draft, then run this again.`);
+  // The revoke list among them: the updater takes no release without it.
+  const missing = Object.keys(s.assets).filter((n) => n !== pkg && !names.includes(n));
+  if (missing.length) throw new Stop(`the draft has no ${clean(missing.join(", "))}, which its statement names, and the updater refuses a release without it. Delete the draft and re-run the release run.`);
   const tgz = file(s.tarball);
   if (sha(tgz) !== s.sha256) throw new Stop(`the draft's tarball isn't the one its statement names. Delete the draft and re-run the release run.`);
   for (const [n, h] of Object.entries(s.assets)) if (n !== pkg && sha(file(n)) !== h) throw new Stop(`the draft's ${clean(n)} isn't the one its statement names. Delete the draft and re-run the release run.`);
@@ -261,9 +265,10 @@ export async function release(d: Deps, version: string): Promise<number> {
   }
 }
 
-// The keychain's Developer ID identities to sign with: of one team, the one that expires last of each kind.
-// found: security find-identity -v's lines; certs: security find-certificate -a -Z -p's output.
-export function pickIdentities(found: string, certs: string): { app: string; installer: string } | string {
+// The keychain's Developer ID identities to sign with: of the team the app pins (TEAM), the one that expires last
+// of each kind. found: security find-identity -v's lines; certs: security find-certificate -a -Z -p's output.
+export function pickIdentities(found: string, certs: string, team: string): { app: string; installer: string } | string {
+  if (!team) return `taskbox pins no Developer ID team, so its app would take updates signed ad hoc. Set TEAM in src/shell/update/app.ts to your team's ID in a PR, merge it, then release that.`;
   const expires = new Map<string, number>();
   for (const m of certs.matchAll(/SHA-1 hash: ([0-9A-F]{40})\s+(-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----)/g)) {
     try {
@@ -273,6 +278,7 @@ export function pickIdentities(found: string, certs: string): { app: string; ins
   const ids = [...found.matchAll(/^\s*\d+\) ([0-9A-F]{40}) "Developer ID (Application|Installer): [^"]*\(([A-Z0-9]{10})\)"$/gm)].map((m) => ({ sha1: m[1]!, kind: m[2]!, team: m[3]!, until: expires.get(m[1]!) ?? 0 }));
   const teams = [...new Set(ids.map((i) => i.team))];
   if (teams.length > 1) return `the keychain holds Developer ID identities of more than one team (${teams.join(", ")}), and a release is signed by one. Remove the others from this Mac's keychain.`;
+  if (teams.length && teams[0] !== team) return `the keychain's Developer ID identities are team ${teams[0]}, and taskbox pins team ${team} (TEAM in src/shell/update/app.ts), so the updater would refuse the release. Sign on the Mac with team ${team}'s identities.`;
   const last = (kind: string) => ids.filter((i) => i.kind === kind).sort((a, b) => b.until - a.until)[0]?.sha1;
   const app = last("Application");
   const installer = last("Installer");
@@ -322,7 +328,7 @@ if (import.meta.main) {
   // The build runs Apple's tools with the user's home, for the keychain, the notary profile and the build cache.
   const build = async (out: string) => {
     const security = (a: string[]) => spawn(["/usr/bin/security", ...a], { ...env, HOME: homedir() });
-    const ids = pickIdentities((await security(["find-identity", "-v"])).stdout, (await security(["find-certificate", "-a", "-Z", "-p", "-c", "Developer ID"])).stdout);
+    const ids = pickIdentities((await security(["find-identity", "-v"])).stdout, (await security(["find-certificate", "-a", "-Z", "-p", "-c", "Developer ID"])).stdout, TEAM);
     if (typeof ids === "string") return say(`failed   ${ids}`), 1;
     const p = Bun.spawn(["/bin/sh", join(import.meta.dir, "..", "release", "build.sh"), out, "--notarize"], { env: { ...env, HOME: homedir(), IDENTITY: ids.app, INSTALLER: ids.installer }, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     return await p.exited;

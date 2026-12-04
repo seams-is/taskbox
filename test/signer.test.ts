@@ -151,7 +151,27 @@ test("signs with one team's Developer ID identities, one of each kind", () => {
   const line = (n: number, sha1: string, name: string) => `  ${n}) ${sha1} "${name}"`;
   const app = line(1, "A".repeat(40), "Developer ID Application: Pat Example (TEAM123456)");
   const inst = line(2, "B".repeat(40), "Developer ID Installer: Pat Example (TEAM123456)");
-  expect(pickIdentities([app, inst, "     2 valid identities found"].join("\n"), "")).toEqual({ app: "A".repeat(40), installer: "B".repeat(40) });
-  expect(pickIdentities(app, "")).toStartWith(`the keychain has no "Developer ID Installer" identity`);
-  expect(pickIdentities([app, inst, line(3, "C".repeat(40), "Developer ID Installer: Other (TEAM999999)")].join("\n"), "")).toStartWith("the keychain holds Developer ID identities of more than one team (TEAM123456, TEAM999999)");
+  expect(pickIdentities([app, inst, "     2 valid identities found"].join("\n"), "", "TEAM123456")).toEqual({ app: "A".repeat(40), installer: "B".repeat(40) });
+  expect(pickIdentities(app, "", "TEAM123456")).toStartWith(`the keychain has no "Developer ID Installer" identity`);
+  expect(pickIdentities([app, inst, line(3, "C".repeat(40), "Developer ID Installer: Other (TEAM999999)")].join("\n"), "", "TEAM123456")).toStartWith("the keychain holds Developer ID identities of more than one team (TEAM123456, TEAM999999)");
 });
+
+test("signs only with the Developer ID team the app pins", () => {
+  const line = (n: number, sha1: string, name: string) => `  ${n}) ${sha1} "${name}"`;
+  const ids = [line(1, "A".repeat(40), "Developer ID Application: Pat Example (TEAM123456)"), line(2, "B".repeat(40), "Developer ID Installer: Pat Example (TEAM123456)")].join("\n");
+  expect(pickIdentities(ids, "", "TEAM999999")).toStartWith("the keychain's Developer ID identities are team TEAM123456, and taskbox pins team TEAM999999");
+  expect(pickIdentities(ids, "", "")).toStartWith("taskbox pins no Developer ID team");
+});
+
+test("a draft without the revoke list its statement names stops the release: nothing signed", async () => {
+  const w = world();
+  const gh = w.d.gh;
+  w.d.gh = async (a) => {
+    const r = await gh(a);
+    w.g.draft?.delete(REVOKES);
+    return r;
+  };
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said.at(-1)).toBe(`failed   the draft has no ${REVOKES}, which its statement names, and the updater refuses a release without it. Delete the draft and re-run the release run.`);
+  expect([w.g.touches, w.g.published]).toEqual([0, false]);
+}, 30_000);

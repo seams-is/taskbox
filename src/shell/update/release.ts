@@ -1,16 +1,19 @@
 // A release of the app, checked before anything in it is used: the statement's signature against the release
-// key this engine carries (src/release.ts, the code every box verifies with), the pkg's hash in that
-// statement, the pkg's and the app's signatures by the same Developer ID team as the installed app, and the
-// app's own version. Then what the pkg would place outside the app is compared with what is installed: any
-// difference is root's to place, so it needs an admin and the updater doesn't touch it.
+// key this engine carries (src/release.ts, the code every box verifies with), the pkg's and the revoke list's
+// hashes in that statement, the pkg's and the app's signatures by the Developer ID team this engine pins, the
+// app's own version, and the release keys the app pins: these, or a change these signed that isn't revoked.
+// Then what the pkg would place outside the app is compared with what is installed: any difference is root's
+// to place, so it needs an admin and the updater doesn't touch it.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 
-import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
-import { CODESIGN, PKGUTIL, pkgSignedBy, signedBy, versionIn } from "./app.ts";
+import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, signerLines, signersProblem, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
+import { listOf, REVOKES, REVOKES_MAX, type RevokeList } from "../../release/revokes.ts";
+import { changeOf, parseTransition, shaOf, TRANSITION, TRANSITION_SIG } from "../../release/signers.ts";
+import { CODESIGN, PKGUTIL, pkgSignedBy, signatureProblem, versionIn } from "./app.ts";
 
 export { pkgName };
 // Where the app sits inside the pkg's payload (pkgbuild --root with the app at Applications/Taskbox.app).
@@ -21,6 +24,7 @@ export const RELEASES_REPO = "seams-is/taskbox";
 export interface CheckDeps {
   run: Runner;
   pinned: string; // the release key this engine carries
+  team: string; // the Developer ID team this engine pins ("" in a build that isn't a release)
   work: string; // a folder of the user's own, on the app's volume
   root?: string; // "/", or a test's folder standing in for it
 }
@@ -92,9 +96,35 @@ async function sameCode(run: Runner, a: string, b: string): Promise<boolean> {
   return x !== undefined && x === (await cd(b));
 }
 
-// A release folder: statement.json, its signature and Taskbox-vX.pkg. installed: the running version and its
-// team ("" for a build that was never Developer ID signed: it takes only builds like itself).
-export async function checkRelease(d: CheckDeps, folder: string, installed: { version: string; team: string }): Promise<Checked> {
+// Where app/build.sh puts the release keys the app pins, and a change of them, in its Resources.
+export const SIGNERS = "signers/allowed_signers";
+const same = (a: string, b: string) => signerLines(a).sort().join("\n") === signerLines(b).sort().join("\n");
+
+// Why the release keys the new app pins can't be taken: they must be this engine's, or a change this engine's
+// keys signed that the release's revoke list doesn't name.
+async function pinProblem(d: CheckDeps, app: string, version: string, list: RevokeList): Promise<string | undefined> {
+  const at = join(app, "Contents", "Resources");
+  const read = (f: string) => {
+    const b = small(join(at, f), 16_384);
+    return b && new TextDecoder().decode(b);
+  };
+  const carried = read(SIGNERS);
+  if (!carried || signersProblem(carried)) return "doesn't carry release keys taskbox reads";
+  if (same(carried, d.pinned)) return undefined;
+  const text = read(TRANSITION);
+  const sig = small(join(at, TRANSITION_SIG), 16_384);
+  if (!text || !sig) return "changes taskbox's release keys without a change signed by the keys this version pins";
+  const v = await verifySigned(keygen(d.run), { message: new TextEncoder().encode(text), signature: sig, pinned: d.pinned, workRoot: d.work });
+  if (!v.ok) return `changes taskbox's release keys, and the change isn't signed by the keys this version pins (${v.why})`;
+  if (list.transitions.includes(shaOf(text))) return "changes taskbox's release keys with a change that was revoked";
+  const t = parseTransition(text);
+  const c = t ? changeOf(d.pinned, t, version) : "it isn't one taskbox reads";
+  if (typeof c === "string") return `changes taskbox's release keys with a change that can't apply here: ${c}`;
+  return same(c.newText, carried) ? undefined : "pins release keys other than the ones its signed change names";
+}
+
+// A release folder: statement.json, its signature, the revoke list and Taskbox-vX.pkg. installed: the running version.
+export async function checkRelease(d: CheckDeps, folder: string, installed: string): Promise<Checked> {
   const no = (why: string): Checked => ({ ok: false, why });
   const message = small(join(folder, STATEMENT), 16_384);
   const signature = small(join(folder, SIGNATURE), 16_384);
@@ -106,16 +136,19 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: { ve
   const sv = statementVersion(text);
   const s: Statement | undefined = parseStatement(text);
   if (!s) return no(sv !== undefined && sv !== 1 ? `the release's statement is a newer format: update in steps, through the release before it` : "the release's statement can't be read. This is a bug to report.");
-  const c = compareVersions(s.version, installed.version);
-  if (c <= 0) return no(c === 0 ? `v${s.version} is installed already` : `v${s.version} is older than v${installed.version}: use taskbox rollback to go back`);
-  if (parseVersion(s.version)!.major - parseVersion(installed.version)!.major > MAX_MAJOR_JUMP) return no(`v${s.version} is more than one major version past v${installed.version}: update to the release between first`);
-  if (compareVersions(s.minFrom, installed.version) > 0) return no(`v${s.version} needs v${s.minFrom} or later first: update to that release first`);
+  const c = compareVersions(s.version, installed);
+  if (c <= 0) return no(c === 0 ? `v${s.version} is installed already` : `v${s.version} is older than v${installed}: use taskbox rollback to go back`);
+  if (parseVersion(s.version)!.major - parseVersion(installed)!.major > MAX_MAJOR_JUMP) return no(`v${s.version} is more than one major version past v${installed}: update to the release between first`);
+  if (compareVersions(s.minFrom, installed) > 0) return no(`v${s.version} needs v${s.minFrom} or later first: update to that release first`);
   const name = pkgName(s.version);
   const pkg = join(folder, name);
   if (!s.assets[name] || !existsSync(pkg)) return no(`the release has no ${name}`);
   if (lstatSync(pkg).size > PKG_MAX || sha(new Uint8Array(readFileSync(pkg))) !== s.assets[name]) return no(`${name} isn't the one the signed statement names, so nothing was installed. Download it again.`);
+  // Every release names its revoke list, so one that is gone, or another, is seen.
+  const list = listOf(s, small(join(folder, REVOKES), REVOKES_MAX));
+  if (typeof list === "string") return no(`${list}, so nothing was installed. Download it again; if it stays, this is a bug to report.`);
   const pkgTeam = await pkgSignedBy(d.run, pkg);
-  if (pkgTeam !== installed.team) return no(`${name} is signed by ${pkgTeam ? `team ${pkgTeam}` : "no Developer ID"}, not by the installed app's ${installed.team ? `team ${installed.team}` : "build"}. This is a bug to report.`);
+  if (pkgTeam !== d.team) return no(`${name} is signed by ${pkgTeam ? `team ${pkgTeam}` : "no Developer ID"}, not by ${d.team ? `taskbox's team ${d.team}` : "no one, as a build that isn't a release is"}, so nothing was installed. This is a bug to report.`);
   const incoming = join(d.work, `.incoming-${randomBytes(6).toString("hex")}`);
   const r = await d.run([PKGUTIL, "--expand-full", pkg, incoming], { limitMs: 300_000, maxBytes: 256_000 });
   const fail = (why: string): Checked => (rmSync(incoming, { recursive: true, force: true }), no(why));
@@ -123,8 +156,10 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: { ve
   const payload = payloadOf(incoming);
   const app = join(payload, PAYLOAD_APP);
   if ((await versionIn(d.run, join(app, "Contents"))) !== s.version) return fail(`${name} doesn't hold Taskbox.app v${s.version}. This is a bug to report.`);
-  const team = await signedBy(d.run, app);
-  if (team !== installed.team) return fail(`the app in ${name} ${team === undefined ? "has a broken signature" : `is signed by ${team ? `team ${team}` : "no Developer ID"}`}, not by the installed app's ${installed.team ? `team ${installed.team}` : "build"}. This is a bug to report.`);
+  const bad = await signatureProblem(d.run, app, d.team);
+  if (bad) return fail(`the app in ${name} isn't taskbox's: ${bad}. Nothing was installed. This is a bug to report.`);
+  const pin = await pinProblem(d, app, s.version, list);
+  if (pin) return fail(`the app in ${name} ${pin}, so nothing was installed. This is a bug to report.`);
   const root = d.root ?? "/";
   const system: string[] = [];
   for (const p of systemChanges(payload, root)) if (!(await sameCode(d.run, join(payload, p), join(root, p)))) system.push(p);
@@ -151,7 +186,7 @@ export async function download(o: { fetch: Fetch; work: string; installed: strin
   const version = bare(best.tag_name as string);
   if (!o.want && compareVersions(version, o.installed) <= 0) return { ok: false, none: true, why: `v${o.installed} is the newest` };
   const tag = `v${version}`;
-  const names = [STATEMENT, SIGNATURE, pkgName(version)];
+  const names = [STATEMENT, SIGNATURE, REVOKES, pkgName(version)];
   const links = new Map<string, string>();
   for (const a of Array.isArray(best.assets) ? (best.assets as Record<string, unknown>[]) : []) {
     if (typeof a?.name === "string" && names.includes(a.name) && a.browser_download_url === `https://github.com/${repo}/releases/download/${tag}/${a.name}`) links.set(a.name, a.browser_download_url);
@@ -160,7 +195,7 @@ export async function download(o: { fetch: Fetch; work: string; installed: strin
   const folder = join(o.work, `.download-${randomBytes(6).toString("hex")}`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   for (const n of names) {
-    const g = await get(o.fetch, links.get(n)!, n.endsWith(".pkg") ? PKG_MAX : 16_384, 600_000);
+    const g = await get(o.fetch, links.get(n)!, n.endsWith(".pkg") ? PKG_MAX : n === REVOKES ? REVOKES_MAX : 16_384, 600_000);
     if (!g.ok) {
       rmSync(folder, { recursive: true, force: true });
       return { ok: false, why: `${n} of v${version} couldn't be downloaded (${g.why}): taskbox tries again in an hour` };

@@ -4,7 +4,7 @@
 // made for this run only, which signs both statements. The VM trusts that key and nothing else, so no
 // real release key is needed and none is used. The key's private half lives only in memory.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareVersions, NAMESPACE, parseVersion, RELEASE_APP } from "../src/release.ts";
@@ -54,10 +54,10 @@ const commitOf = (repo: string, ref: string) => {
   }
 };
 
-// From v4 on a release is Taskbox.app in a pkg: OUT holds statement.json, its signature and the pkg, as the
-// updater takes them. The app and the pkg are built from ref's tree, as a release builds them (app/build.sh,
-// release/pkg.sh), ad hoc and unsigned, with the run's key as the signers and the version set to version, so
-// a stand-in for an older release can be built from the candidate's own tree.
+// From v4 on a release is Taskbox.app in a pkg: OUT holds statement.json, its signature, the revoke list and the
+// pkg, as the updater takes them. The app and the pkg are built from ref's tree, as a release builds them
+// (app/build.sh, release/pkg.sh), ad hoc and unsigned, with the run's key as the signers, no team and the version
+// set to version, so a stand-in for an older release can be built from the candidate's own tree.
 export function buildAppRelease(repo: string, ref: string, version: string, key: Key, out: string): void {
   const work = mkdtempSync(join(tmpdir(), "taskbox-appkit-"));
   try {
@@ -72,6 +72,9 @@ export function buildAppRelease(repo: string, ref: string, version: string, key:
     const set = text.replace(/export const SHELL_VERSION = "[^"]*";/, `export const SHELL_VERSION = "${version}";`);
     if (set === text && !text.includes(`SHELL_VERSION = "${version}"`)) throw new Error(`${ref} has no SHELL_VERSION in src/shell/service.ts, so it isn't an app release`);
     writeFileSync(service, set);
+    // Its app is signed ad hoc, so it pins no Developer ID team, as a build that isn't a release doesn't.
+    const app = join(src, "src/shell/update/app.ts");
+    if (existsSync(app)) writeFileSync(app, readFileSync(app, "utf8").replace(/^export const TEAM = "[^"]*";$/m, 'export const TEAM = "";'));
     // The tree's own build: no IDENTITY or INSTALLER, so the app is signed ad hoc and the pkg left unsigned.
     const env = { BUN: process.execPath, IDENTITY: "", INSTALLER: "" };
     run("/bin/bash", [join(src, "app/build.sh")], { cwd: src, env });
