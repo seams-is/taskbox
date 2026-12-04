@@ -48,6 +48,8 @@ enum Remove {
   }
 
   private static func unregister(_ r: inout Report) {
+    // The menu-bar app starts the agent again whenever it stops answering, so it quits first.
+    quitOthers()
     let service = SMAppService.agent(plistName: Background.plist)
     if service.status == .enabled || service.status == .requiresApproval {
       do {
@@ -63,6 +65,16 @@ enum Remove {
       close(fd)
       Thread.sleep(forTimeInterval: 0.25)
     }
+  }
+
+  private static func quitOthers() {
+    let me = ProcessInfo.processInfo.processIdentifier
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "is.seams.taskbox").filter { $0.processIdentifier != me }
+    for a in others { a.terminate() }
+    // isTerminated needs a run loop, which this instance doesn't run yet: ask the kernel instead.
+    let alive = { (a: NSRunningApplication) in kill(a.processIdentifier, 0) == 0 }
+    for _ in 0..<20 where others.contains(where: alive) { Thread.sleep(forTimeInterval: 0.25) }
+    for a in others where alive(a) { a.forceTerminate() }
   }
 
   // The GitHub App setup made, by its name, before its record goes with the folder.
