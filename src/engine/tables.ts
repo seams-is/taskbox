@@ -39,6 +39,8 @@ type Of<T extends EventType> = Extract<Event, { type: T }>;
 const E = <T extends EventType>(c: Ctx) => c.e as Of<T>;
 const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.mac : "taskbox");
 const item = (c: Ctx) => c.m.items[c.key]!;
+// Only from this Mac itself, never from a paired Mac: what it offers, removal, rollback and pairing.
+const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : why);
 // A row whose "to" is KEEP leaves the state as it is and changes data only.
 export const KEEP = "=";
 
@@ -187,6 +189,7 @@ const installRows: Row[] = [
     id: "I4", dim: "install", on: ["update-now"], from: ["installed"], to: "updating:waiting-for-work",
     guard: (c) => {
       const e = E<"update-now">(c);
+      if (e.rollback && e.by.mac !== c.m.self.name) return "rollback is done at the Mac itself";
       if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is a bug in the release to report.`;
       if (c.m.install.bad.includes(e.version) && !e.rollback) return `v${e.version} failed its check here before. Update to a newer release.`;
       const d = cmpVersion(e.version, c.m.install.version);
@@ -275,6 +278,9 @@ const installRows: Row[] = [
   {
     id: "I8", dim: "install", on: ["remove"], from: ["installed"], to: "removing",
     guard: (c) => {
+      const e = E<"remove">(c);
+      if (e.by.mac !== c.m.self.name) return "taskbox is removed at the Mac itself";
+      if (!e.by.person) return "removing taskbox needs Touch ID, in Taskbox's menu";
       const n = busyWith(c.m);
       return n && !E<"remove">(c).now ? `${n} running. Remove now cancels ${n === 1 ? "it" : "them"} first.` : undefined;
     },
@@ -453,6 +459,8 @@ const finish = (c: Ctx, reason: string) => {
   if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
 };
 const by = (c: Ctx) => `by ${who(c)}`;
+// An item is cancelled only by the Mac that placed it, or by the box that holds it.
+const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : `only ${item(c).from}, which placed ${c.key}, or ${c.m.self.name} can cancel it`);
 const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "not this outcome");
 const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease current");
 const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state === "running").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
@@ -479,17 +487,17 @@ const itemRows: Row[] = [
   },
   {
     id: "W3", dim: "item", on: ["approve"], from: ["asking"], to: "waiting",
-    guard: (c) => (E<"approve">(c).by.person ? undefined : "approving needs Touch ID or this Mac's password"),
+    guard: (c) => (E<"approve">(c).by.person ? undefined : "approving needs Touch ID, in Taskbox's menu"),
     run: (c) => {
       item(c).approvedBy = who(c);
       delete item(c).lease;
     },
   },
-  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs Touch ID or this Mac's password"), run: (c) => finish(c, `denied by ${who(c)}`) },
+  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs Touch ID, in Taskbox's menu"), run: (c) => finish(c, `denied by ${who(c)}`) },
   { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, "nobody answered in 24 h") },
-  { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", run: (c) => finish(c, `withdrawn ${by(c)}`) },
+  { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `withdrawn ${by(c)}`) },
   { id: "W5", dim: "item", on: ["cascade"], from: ["asking"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
-  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, `cancelled ${by(c)}`) },
+  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `cancelled ${by(c)}`) },
   {
     id: "W7", dim: "item", on: ["move"], from: ["waiting", "asking"], to: "cancelled",
     guard: (c) => (E<"move">(c).to === c.m.self.name ? "it is already here" : undefined),
@@ -527,12 +535,12 @@ const itemRows: Row[] = [
     },
   },
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },
-  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
+  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
   { id: "W10", dim: "item", on: ["item-finished"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", E<"item-finished">(c).result) },
   { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", `ended ${by(c)}`) },
-  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
+  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W10", dim: "item", on: ["item-over-limit"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-over-limit">(c).reason) },
   // Its VM, runner or process ended by itself: failed at once with the true reason, not at its lease.
   { id: "W10", dim: "item", on: ["item-lost"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", `lost: ${E<"item-lost">(c).reason}`) },
@@ -745,39 +753,49 @@ const warmRows: Row[] = [
 
 // --- Pairing ---------------------------------------------------------------------------------------------
 
-const local = (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : "pairing is done by a person at this Mac");
+const local = here("pairing is done by a person at this Mac");
 const pairable = (c: Ctx) => (c.key === c.m.self.name ? "a Mac can't pair with itself" : takesWork(c.m) ? undefined : "set up taskbox first");
-const startPairing = (c: Ctx, code: string) => {
+// The keys the code was computed over are kept with it: confirming pins those, never a key named later.
+const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }) => {
   const p = c.m.peers[c.key] ?? { name: c.key, pairing: "not-paired" as const, watchingSince: c.now, pendingCancels: [] };
-  c.m.peers[c.key] = { ...p, code, codeSince: c.now };
-  c.out.push({ do: "show-code", peer: c.key, code });
+  c.m.peers[c.key] = { ...p, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}) };
+  if (!e.person) delete c.m.peers[c.key]!.askedPerson;
+  c.out.push({ do: "show-code", peer: c.key, code: e.code });
 };
 const unpaired = (c: Ctx) => {
   const p = c.m.peers[c.key];
   if (!p) return;
   delete p.key;
+  delete p.personKey;
   delete p.newKey;
   delete p.code;
   delete p.codeSince;
+  delete p.askedKey;
+  delete p.askedPerson;
   delete p.read;
 };
 const pairingRows: Row[] = [
-  { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c).code) },
-  { id: "P1", dim: "pairing", on: ["pair-asked"], from: ["not-paired"], to: "pairing", guard: pairable, run: (c) => startPairing(c, E<"pair-asked">(c).code) },
+  { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c)) },
+  { id: "P1", dim: "pairing", on: ["pair-asked"], from: ["not-paired"], to: "pairing", guard: pairable, run: (c) => startPairing(c, E<"pair-asked">(c)) },
   {
     id: "P2", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "paired",
     guard: (c) => {
       const p = c.m.peers[c.key]!;
-      if (!E<"confirm-code">(c).by.person) return "confirm the code with Touch ID or this Mac's password";
+      if (!E<"confirm-code">(c).by.person) return "confirm the code with Touch ID, in Taskbox's menu";
       if (c.now - (p.codeSince ?? 0) > CODE_MS) return "the code expired";
+      if (!p.askedKey) return "no key came with this pairing: start again";
       return E<"confirm-code">(c).theirCode === p.code ? (local(c) ?? undefined) : "the codes don't match";
     },
     run: (c) => {
       const p = c.m.peers[c.key]!;
-      p.key = E<"confirm-code">(c).key;
+      p.key = p.askedKey!;
+      if (p.askedPerson) p.personKey = p.askedPerson;
+      else delete p.personKey;
       p.watchingSince = c.now;
       delete p.code;
       delete p.codeSince;
+      delete p.askedKey;
+      delete p.askedPerson;
       delete p.newKey;
       c.out.push({ do: "pin-key", peer: c.key, key: p.key });
     },
@@ -803,7 +821,7 @@ const pairingRows: Row[] = [
       for (const id of p.pendingCancels) c.out.push({ do: "send-cancel", peer: c.key, id });
     },
   },
-  { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c).code) },
+  { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c)) },
   { id: "P7", dim: "pairing", on: ["forget"], from: ["key-changed"], to: "not-paired", guard: local, run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
   {
     // Run again elsewhere: the cancel for the lost box waits here and is sent when it answers.
@@ -843,6 +861,8 @@ const boxRows: Row[] = [
     id: "B.offers", dim: "box", on: ["set-offers"], from: ["box"], to: "box",
     guard: (c) => {
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
+      const away = here("what a Mac offers is set at that Mac")(c);
+      if (away) return away;
       const caps = E<"set-offers">(c).caps;
       // A cap only bounds new starts: lowering it below what runs would leave the box over it.
       const l = load(c.m);

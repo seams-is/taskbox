@@ -186,7 +186,11 @@ export interface Peer {
   name: string;
   pairing: PairingState;
   key?: string; // pinned public key
+  personKey?: string; // its pinned person key (Touch ID there), if it has one
   newKey?: string; // the different key it answered with (Key changed)
+  // While Pairing: the keys the code was computed over. Confirming pins exactly these.
+  askedKey?: string;
+  askedPerson?: string;
   code?: string;
   codeSince?: number;
   watchingSince: number;
@@ -236,7 +240,7 @@ export interface Model {
 }
 
 // Who sent a command: the Mac it was signed at, the key the shell verified, when it was signed, and
-// whether a person confirmed it there (Touch ID or the Mac's password).
+// whether a person confirmed it there: set only by the shell, from a Touch ID proof it checked (person.ts).
 export interface By {
   mac: string;
   key?: string;
@@ -265,8 +269,8 @@ export type Command =
   | { type: "run-elsewhere"; by: By; peer: string; id: string }
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
   | { type: "set-host-policy"; by: By; mac: string; policy: "ask" | "allow" }
-  | { type: "pair"; by: By; peer: string; code: string }
-  | { type: "confirm-code"; by: By; peer: string; theirCode: string; key: string }
+  | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
+  | { type: "confirm-code"; by: By; peer: string; theirCode: string }
   | { type: "cancel-pairing"; by: By; peer: string }
   | { type: "unpair"; by: By; peer: string }
   | { type: "forget"; by: By; peer: string };
@@ -304,7 +308,7 @@ export type Fact =
   | { type: "warm-wanted"; vm: string; kind: "macos" | "linux"; memoryGB: number }
   | { type: "warm-gone"; vm: string }
   | { type: "warm-took-job"; vm: string; item: ItemSpec; repoUsesSecrets?: boolean }
-  | { type: "pair-asked"; peer: string; code: string }
+  | { type: "pair-asked"; peer: string; code: string; key: string; person?: string }
   | { type: "peer-answered"; peer: string; key: string; protocol: number; status: StatusAnswer }
   | { type: "peer-removed"; peer: string }
   | { type: "cancel-delivered"; peer: string; id: string };

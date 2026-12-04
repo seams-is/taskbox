@@ -6,13 +6,16 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, type Effect, type Event, type Facts, type Fact, type Model, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import type { DeviceKey } from "./keys.ts";
+import { skKeyProblem } from "./sshsig.ts";
 import { writeMarker } from "./update/marker.ts";
 import { freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
+import { needsPerson, type Proof, proofProblem } from "./person.ts";
+import { sha256, SOURCE_FILE, SOURCE_MAX } from "./work/order.ts";
 import { randomBytes } from "node:crypto";
 
 export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeouts and starts
@@ -44,6 +47,7 @@ export interface AgentDeps {
   self: { name: string; uid: number };
   version: string;
   key: DeviceKey;
+  person?: string; // this Mac's person key (Touch ID), if it could make one: pinned at the first start
   host: Host;
   transport: Transport;
   executors: Executor[];
@@ -59,6 +63,7 @@ export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof sta
 
 interface Pending {
   theirKey: string;
+  theirPerson?: string;
   address: string;
   theirCommit?: string;
   myNonce?: string;
@@ -96,6 +101,8 @@ export class Agent {
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);
     this.shell.running = true;
     this.shell.boot = boot;
+    // Pinned once: a key file swapped later is never taken.
+    if (!this.shell.person && this.d.person) this.shell.person = this.d.person;
     this.persist(this.model);
     await this.observe();
     const alive = (await Promise.all(this.d.executors.map((x) => x.alive(this.ctx).catch(() => [] as string[])))).flat();
@@ -130,7 +137,9 @@ export class Agent {
         return { ...r, model: this.model, effects: [], refused: { why: `taskbox couldn't save its state (${(x as Error).message}): free disk space, then try again`, bug: true } };
       }
     }
+    const before = this.model;
     this.model = r.model;
+    for (const it of Object.values(r.model.items)) if (it.state !== before.items[it.id]?.state && (it.state === "running" || isFinal(it.state))) this.dropSecrets(it.id);
     for (const f of r.effects) queueMicrotask(() => void this.run(f));
     if (this.watchers.size) {
       const v = this.view();
@@ -157,20 +166,38 @@ export class Agent {
     return () => this.watchers.delete(f);
   }
 
-  // A person's or agent's command at this Mac.
-  local(body: CommandBody, person: boolean, payload?: Payload, token?: string): Answer {
-    return this.command({ ...body, by: { mac: this.model.self.name, at: this.now, person } } as Command, payload, token);
+  // A person's or agent's command at this Mac. proof: a person's Touch ID, made by Taskbox.app (person.ts).
+  local(body: CommandBody, proof?: Proof, payload?: Payload, token?: string, archive?: string): Answer {
+    return this.command({ ...body, by: { mac: this.model.self.name, at: this.now } } as Command, proof, payload, token, archive);
   }
 
-  private command(cmd: Command, payload?: Payload, token?: string): Answer {
-    const c = this.d.vet ? this.d.vet(cmd) : cmd;
-    if (typeof c === "string") return { ok: false, why: c };
+  // Whether a person at by.mac said yes, by Touch ID there. Nothing a caller says counts but the proof. A Mac with
+  // no person key (no Touch ID) can't prove a person: its own commands stand on its account alone, since
+  // whatever can act as that account already holds this Mac. A paired Mac's commands always need its proof.
+  private person(c: Command, proof: unknown): string | undefined {
+    const me = this.model.self.name;
+    const here = c.by.mac === me;
+    if (here && !this.shell.person) return undefined;
+    const key = here ? this.shell.person : this.model.peers[c.by.mac]?.pairing === "paired" ? this.model.peers[c.by.mac]!.personKey : undefined;
+    return proofProblem(c, proof, { box: me, mac: c.by.mac, key, now: this.now });
+  }
+
+  private command(cmd: Command, proof?: unknown, payload?: Payload, token?: string, archive?: string): Answer {
+    const v = this.d.vet ? this.d.vet(cmd) : cmd;
+    if (typeof v === "string") return { ok: false, why: v };
+    let c = v;
+    if (needsPerson(c)) {
+      const why = this.person(c, proof);
+      if (why) return { ok: false, why };
+      c = { ...c, by: { ...c.by, person: true } };
+    }
     const id = c.type === "submit" ? c.item.id : c.type === "serve" ? c.service.id : undefined;
     const fresh = id !== undefined && !this.model.items[id] && !this.model.services[id];
     if (c.type === "serve" && !!c.service.token !== (typeof token === "string" && token.length > 0)) return { ok: false, why: "a service with a token needs the token, and only then" };
     if (c.type !== "serve" && token !== undefined) return { ok: false, why: "only a service takes a token" };
+    if (archive !== undefined && !(c.type === "submit" && fresh && payload)) return { ok: false, why: "only a new job takes its code's archive" };
     if (fresh && payload) {
-      const why = this.savePayload(id!, payload);
+      const why = this.savePayload(id!, payload, c.type === "submit", archive);
       if (why) return { ok: false, why };
     }
     const r = this.apply(c);
@@ -260,7 +287,7 @@ export class Agent {
         case "notify":
           return this.d.notify(e.text);
         case "ask-approval":
-          return this.d.notify(`${e.id} from ${this.model.items[e.id]?.from ?? "?"} asks to run on ${this.model.self.name}: taskbox approve ${e.id}`);
+          return this.d.notify(`${e.id} from ${this.model.items[e.id]?.from ?? "?"} asks to run on ${this.model.self.name}: Approve or Deny it in Taskbox's menu, with Touch ID`);
         case "show-code":
           return this.d.notify(`Pairing with ${e.peer}: the code is ${e.code}. Check it shows the same there.`);
         case "pin-key":
@@ -302,13 +329,36 @@ export class Agent {
     return join(this.d.paths.items, id);
   }
 
-  private savePayload(id: string, p: Payload): string | undefined {
+  // The order, and the code's archive when it names one: the bytes sent with it (base64), checked against the
+  // size and hash it names, kept in the item's own folder. A job never names a path on this Mac.
+  private savePayload(id: string, p: Payload, job: boolean, archive?: string): string | undefined {
     const text = JSON.stringify(p);
     if (!p || typeof p !== "object" || Array.isArray(p) || text.length > PAYLOAD_MAX) return `what to run must be a JSON object of at most ${PAYLOAD_MAX / 1024} KB`;
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id)) return "an item id is 1 to 64 letters, digits, dots, dashes or underscores";
+    const s = p.source as { size?: unknown; sha256?: unknown } | undefined;
+    let bytes: Buffer | undefined;
+    if (job && (s !== undefined || archive !== undefined)) {
+      if (typeof archive !== "string" || !s || typeof s !== "object") return "a job's code comes as its archive's bytes, with its commit, size and sha256";
+      bytes = Buffer.from(archive, "base64");
+      if (bytes.length > SOURCE_MAX) return `the code's archive is over ${SOURCE_MAX / 1024} KB: fetch larger code from its repo in the command`;
+      if (bytes.length !== s.size || sha256(bytes) !== s.sha256) return "the code's archive doesn't match its size and sha256";
+    }
     mkdirSync(this.itemDir(id), { recursive: true, mode: 0o700 });
+    if (bytes) writeFileSync(join(this.itemDir(id), SOURCE_FILE), bytes, { mode: 0o600 });
     writeFileSync(join(this.itemDir(id), "payload.json"), text, { mode: 0o600 });
     return undefined;
+  }
+
+  // Once the work runs, or ends without running, its secrets have been delivered or never will be: they leave the disk.
+  private dropSecrets(id: string): void {
+    const p = this.readPayload(id);
+    if (!p || p.secrets === undefined) return;
+    const { secrets: _, ...rest } = p;
+    try {
+      writeFileSync(join(this.itemDir(id), "payload.json"), JSON.stringify(rest), { mode: 0o600 });
+    } catch (x) {
+      this.d.log(`bug: ${id}'s secrets couldn't be removed from its order: ${(x as Error).message}`);
+    }
   }
 
   private readPayload(id: string): Payload | undefined {
@@ -376,10 +426,10 @@ export class Agent {
   // A command for a paired Mac, signed here. A placement whose reply is lost is retried with the same id
   // for 2 min; the box answers "already have it", so the item exists once or not at all (3.3).
   // A token rides in the signed body, over the tailnet only, which WireGuard encrypts.
-  async remote(peer: string, body: CommandBody, person: boolean, payload?: Payload, token?: string): Promise<Answer> {
+  async remote(peer: string, body: CommandBody, proof?: Proof, payload?: Payload, token?: string, archive?: string): Promise<Answer> {
     const until = this.now + PLACE_RETRY_MS;
     for (;;) {
-      const a = await this.send(peer, "command", { event: body, person, ...(payload ? { payload } : {}), ...(token !== undefined ? { token } : {}) });
+      const a = await this.send(peer, "command", { event: body, ...(proof ? { proof } : {}), ...(payload ? { payload } : {}), ...(token !== undefined ? { token } : {}), ...(archive !== undefined ? { archive } : {}) });
       if (a.ok) {
         void this.readPeer(peer);
         return { ok: true, fired: Array.isArray(a.body.fired) ? (a.body.fired as string[]) : [], status: a.body.status as ReturnType<typeof status> };
@@ -406,21 +456,22 @@ export class Agent {
     try {
       peek = JSON.parse((raw as Envelope).m) as Message;
     } catch {}
+    // A Mac still pairing is checked against the key its code was computed over, so nothing is said to anyone else.
     const keyOf = (m: Message): string | undefined => {
       if (m.kind === "pair-ask") return typeof m.key === "string" && m.key === signedBy(raw as Envelope) ? m.key : undefined;
       if (m.kind === "pair-reveal") return this.pending.get(m.from)?.theirKey;
       const p = this.model.peers[m.from];
-      return p?.pairing === "paired" ? p.key : undefined;
+      return p?.pairing === "paired" ? p.key : p?.pairing === "pairing" ? p.askedKey : undefined;
     };
-    // Paired on this side's screen but not confirmed here yet: say so, so the other Mac doesn't take it for unpaired.
-    if (peek && peek.kind !== "pair-ask" && peek.kind !== "pair-reveal" && this.model.peers[peek.from]?.pairing === "pairing")
-      return seal(this.d.key, { kind: "reply", from: me, to: peek.from, at: this.now, re: peek.id, body: { refused: `${me} is still pairing with ${peek.from}: confirm the code on ${me}` } });
     const o = open(raw, me, this.now, keyOf);
     const reply = (body: Record<string, unknown>, extra: Partial<Message> = {}) =>
       seal(this.d.key, { kind: "reply", from: me, to: peek && typeof peek.from === "string" ? peek.from : "?", at: this.now, re: peek?.id ?? "", body, ...extra });
     if (!o.ok) return reply({ refused: o.why });
     if (!this.seen.fresh(o.m.id, this.now)) return reply({ refused: "this message was already used" });
     const m = o.m;
+    // Paired on the other Mac's screen but not confirmed here yet: say so, now that its signature checked, so it
+    // doesn't take this Mac for unpaired.
+    if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.model.peers[m.from]?.pairing === "pairing") return reply({ refused: `${me} is still pairing with ${m.from}: confirm the code on ${me}` });
     switch (m.kind) {
       case "status":
         return reply({ protocol: PROTOCOL, status: status(this.model, this.now) });
@@ -429,7 +480,8 @@ export class Agent {
         if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return reply({ refused: "not a command" });
         const payload = m.body.payload as Payload | undefined;
         const token = typeof m.body.token === "string" ? m.body.token : undefined;
-        const a = this.command({ ...ev, by: { mac: m.from, key: o.key, at: m.at, person: m.body.person === true } } as Command, payload, token);
+        const archive = typeof m.body.archive === "string" ? m.body.archive : undefined;
+        const a = this.command({ ...ev, by: { mac: m.from, key: o.key, at: m.at } } as Command, m.body.proof, payload, token, archive);
         return reply(a.ok ? { fired: a.fired, status: a.status } : { refused: a.why });
       }
       case "announce":
@@ -441,18 +493,23 @@ export class Agent {
         return reply({});
       case "pair-ask": {
         if (typeof m.body.commit !== "string" || !/^[0-9a-f]{64}$/.test(m.body.commit)) return reply({ refused: "not a pairing request" });
+        const theirPerson = m.body.person;
+        if (theirPerson !== undefined && skKeyProblem(theirPerson)) return reply({ refused: "not a pairing request" });
+        // One pairing per name at a time, and only with a Mac that isn't paired: a second ask never replaces the first.
+        if (this.pending.has(m.from) || (this.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return reply({ refused: `${me} is already pairing or paired with ${m.from}: unpair or wait 5 min, then pair again` });
         if (this.pending.size >= 4) return reply({ refused: `${me} is already pairing: try again in 5 min` });
         const myNonce = randomBytes(16).toString("hex");
-        this.pending.set(m.from, { theirKey: o.key, address: from, theirCommit: m.body.commit, myNonce, at: this.now });
+        this.pending.set(m.from, { theirKey: o.key, ...(typeof theirPerson === "string" ? { theirPerson } : {}), address: from, theirCommit: m.body.commit, myNonce, at: this.now });
         this.d.clock.after(5 * 60_000, () => this.pending.get(m.from)?.myNonce === myNonce && this.pending.delete(m.from));
-        return reply({ nonce: myNonce }, { key: this.d.key.key });
+        return reply({ nonce: myNonce, ...(this.shell.person ? { person: this.shell.person } : {}) }, { key: this.d.key.key });
       }
       case "pair-reveal": {
         const p = this.pending.get(m.from)!;
         const nonce = m.body.nonce;
-        if (typeof nonce !== "string" || commit(p.theirKey, nonce) !== p.theirCommit) return reply({ refused: "the pairing request didn't match what it promised" });
-        const c = pairCode({ key: p.theirKey, nonce }, { key: this.d.key.key, nonce: p.myNonce! });
-        const r = this.apply({ type: "pair-asked", peer: m.from, code: c });
+        if (typeof nonce !== "string" || commit(ident(p.theirKey, p.theirPerson), nonce) !== p.theirCommit) return reply({ refused: "the pairing request didn't match what it promised" });
+        const c = pairCode({ key: ident(p.theirKey, p.theirPerson), nonce }, { key: ident(this.d.key.key, this.shell.person), nonce: p.myNonce! });
+        const r = this.apply({ type: "pair-asked", peer: m.from, code: c, key: p.theirKey, ...(p.theirPerson ? { person: p.theirPerson } : {}) });
+        if (r.refused) this.pending.delete(m.from);
         return reply(r.refused ? { refused: r.refused.why } : {});
       }
       default:
@@ -473,8 +530,13 @@ export class Agent {
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: `${address} isn't taskbox` };
     if (peer === this.model.self.name) return { ok: false, why: "that's this Mac" };
+    if ((this.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: `${this.model.self.name} is already pairing with ${peer}: confirm or cancel that first` };
     const mine = randomBytes(16).toString("hex");
-    const ask = await seal(this.d.key, { kind: "pair-ask", from: this.model.self.name, to: peer, at: this.now, key: this.d.key.key, body: { commit: commit(this.d.key.key, mine) } });
+    const myPerson = this.shell.person;
+    const ask = await seal(this.d.key, {
+      kind: "pair-ask", from: this.model.self.name, to: peer, at: this.now, key: this.d.key.key,
+      body: { commit: commit(ident(this.d.key.key, myPerson), mine), ...(myPerson ? { person: myPerson } : {}) },
+    });
     const askId = (JSON.parse(ask.m) as Message).id;
     let raw: unknown;
     try {
@@ -487,7 +549,8 @@ export class Agent {
     if (o.m.re !== askId || o.m.from !== peer) return { ok: false, why: `${peer}'s answer isn't for this request` };
     if (typeof o.m.body.refused === "string") return { ok: false, why: o.m.body.refused };
     const theirs = o.m.body.nonce;
-    if (typeof theirs !== "string" || !/^[0-9a-f]{32}$/.test(theirs)) return { ok: false, why: `${peer} didn't answer a pairing request` };
+    const theirPerson = o.m.body.person;
+    if (typeof theirs !== "string" || !/^[0-9a-f]{32}$/.test(theirs) || (theirPerson !== undefined && skKeyProblem(theirPerson))) return { ok: false, why: `${peer} didn't answer a pairing request` };
     const reveal = await seal(this.d.key, { kind: "pair-reveal", from: this.model.self.name, to: peer, at: this.now, body: { nonce: mine } });
     try {
       const back = await this.d.transport.post(address, reveal, READ_TIMEOUT_MS);
@@ -497,19 +560,22 @@ export class Agent {
     } catch (x) {
       return { ok: false, why: `${peer} didn't answer: ${(x as Error).message}` };
     }
-    const c = pairCode({ key: this.d.key.key, nonce: mine }, { key: o.key, nonce: theirs });
-    const a = this.local({ type: "pair", peer, code: c }, true);
+    const tp = typeof theirPerson === "string" ? theirPerson : undefined;
+    const c = pairCode({ key: ident(this.d.key.key, myPerson), nonce: mine }, { key: ident(o.key, tp), nonce: theirs });
+    const a = this.local({ type: "pair", peer, code: c, key: o.key, ...(tp ? { person: tp } : {}) });
     if (!a.ok) return { ok: false, why: a.why };
-    this.pending.set(peer, { theirKey: o.key, address, at: this.now });
+    this.pending.set(peer, { theirKey: o.key, ...(tp ? { theirPerson: tp } : {}), address, at: this.now });
     this.d.clock.after(5 * 60_000, () => this.pending.get(peer)?.theirKey === o.key && this.pending.delete(peer));
     return { ok: true, peer, code: c };
   }
 
-  // The person typed the code the other Mac shows. Only then is its key pinned and its address kept.
-  confirm(peer: string, theirCode: string, person: boolean): Answer {
+  // The person typed the code the other Mac shows, with Touch ID here. Only then is the key the code was
+  // computed over pinned (the engine keeps it), and the address it came from kept.
+  confirm(peer: string, theirCode: string, proof?: Proof): Answer {
     const p = this.pending.get(peer);
     if (!p) return { ok: false, why: `${this.model.self.name} isn't pairing with ${peer}: start again with taskbox pair` };
-    const a = this.local({ type: "confirm-code", peer, theirCode, key: p.theirKey }, person);
+    if (this.model.peers[peer]?.askedKey !== p.theirKey) return { ok: false, why: `${this.model.self.name}'s pairing with ${peer} changed: cancel it and pair again` };
+    const a = this.local({ type: "confirm-code", peer, theirCode }, proof);
     if (a.ok || this.model.peers[peer]?.pairing !== "pairing") this.pending.delete(peer);
     if (a.ok && this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `The codes don't match, so nothing was paired. Start again with taskbox pair, and check the code on ${peer}.` };
     if (a.ok) {
@@ -531,6 +597,9 @@ export class Agent {
   }
 
 }
+
+// What pairing's commit and code are computed over: the device key, and the person key when there is one.
+export const ident = (key: string, person?: string): string => (person ? `${key}\n${person}` : key);
 
 // "100.64.0.2:47821" or "[fd7a::1]:47821" to its host part.
 export const host = (address: string): string => address.replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1");

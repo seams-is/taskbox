@@ -1,7 +1,7 @@
 // Macs talking: pairing with six digits, signed reads every 15 s, grey at 40 s, Offline or Waiting for login at
 // 3 min, signed changes, and every way a message that shouldn't count is refused.
 import { describe, expect, test } from "bun:test";
-import { FakeClock, installed, mac, Net, settle, testKey, type Mac } from "./shell-kit.ts";
+import { FakeClock, installed, mac, Net, personKey, proof, settle, testKey, type Mac } from "./shell-kit.ts";
 import { seal } from "../src/shell/wire.ts";
 
 async function pairedPair(o: { setup?: boolean } = {}) {
@@ -23,8 +23,8 @@ async function pair(a: Mac, b: Mac) {
   if (!r.ok) throw new Error(r.why);
   const theirs = b.agent.pairing().find((p) => p.peer === "mac-a")!.code;
   expect(theirs).toBe(r.code); // both screens show the same six digits
-  expect(a.agent.confirm("mac-b", theirs, true).ok).toBe(true);
-  expect(b.agent.confirm("mac-a", r.code, true).ok).toBe(true);
+  expect(a.agent.confirm("mac-b", theirs).ok).toBe(true);
+  expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
   await settle();
 }
 
@@ -47,16 +47,30 @@ describe("pairing", () => {
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     const wrong = r.code === "000000" ? "111111" : "000000";
-    expect(a.agent.confirm("mac-b", wrong, true).ok).toBe(false); // P3: not paired
+    expect(a.agent.confirm("mac-b", wrong).ok).toBe(false); // P3: not paired
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("not-paired");
     expect(b.agent.model.peers["mac-a"]!.pairing).toBe("pairing");
   });
 
-  test("confirming needs a person", async () => {
-    const { a, b } = await pairedPair();
+  test("confirming needs a person's Touch ID where the Mac has it: the caller's word counts for nothing", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net, person: personKey() });
+    const b = mac("mac-b", { clock, net });
+    for (const m of [a, b]) await m.agent.start(), installed(m.agent);
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
-    expect(a.agent.confirm("mac-b", b.agent.pairing()[0]!.code, false).ok).toBe(false);
+    const code = b.agent.pairing()[0]!.code;
+    expect(a.agent.confirm("mac-b", code).ok).toBe(false);
+    expect(a.agent.confirm("mac-b", code, { person: true } as never).ok).toBe(false);
+    const at = clock.now();
+    expect(a.agent.confirm("mac-b", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "approve", id: "mac-b", at })).ok).toBe(false);
+    expect(a.agent.confirm("mac-b", code, await proof(testKey(1, "taskbox-person"), { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(false);
+    expect(a.agent.model.peers["mac-b"]!.pairing).toBe("pairing");
+    expect(a.agent.confirm("mac-b", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(true);
+    // mac-b has no Touch ID: its own confirm stands on its account. It pins mac-a's person key, sent at pairing.
+    expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
+    expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key, personKey: a.person!.key });
   });
 
   test("a Mac not set up yet can't pair, and says so", async () => {
@@ -121,17 +135,17 @@ describe("signed changes", () => {
   test("a pause from a paired Mac applies, signed by it; a resume carries the generation it saw", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
-    const p = await a.agent.remote("mac-b", { type: "pause" }, true);
+    const p = await a.agent.remote("mac-b", { type: "pause" });
     expect(p.ok).toBe(true);
     expect(b.agent.model.admission.state).toBe("paused");
     expect(b.agent.model.admission.by).toBe("mac-a");
     await a.agent.readPeers();
     const seen = a.agent.model.peers["mac-b"]!.read!.status.generation;
-    b.agent.local({ type: "pause-now" }, true); // someone paused again since
-    const stale = await a.agent.remote("mac-b", { type: "resume", generation: seen }, true);
+    b.agent.local({ type: "pause-now" }); // someone paused again since
+    const stale = await a.agent.remote("mac-b", { type: "resume", generation: seen });
     expect(stale.ok).toBe(false);
     if (!stale.ok) expect(stale.why).toMatch(/paused again/);
-    const ok = await a.agent.remote("mac-b", { type: "resume", generation: b.agent.model.admission.generation }, true);
+    const ok = await a.agent.remote("mac-b", { type: "resume", generation: b.agent.model.admission.generation });
     expect(ok.ok).toBe(true);
   });
 
@@ -162,14 +176,14 @@ describe("signed changes", () => {
     await a.agent.readPeers();
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("key-changed");
     expect(a.agent.view().peers[0]!.headline?.word).toBe("Needs you");
-    const r = await a.agent.remote("mac-b", { type: "pause" }, true);
+    const r = await a.agent.remote("mac-b", { type: "pause" });
     expect(r.ok).toBe(false);
   });
 
   test("unpaired on one side: the other's next read gets its signed word and forgets it too", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
-    expect(b.agent.local({ type: "unpair", peer: "mac-a" }, true).ok).toBe(true);
+    expect(b.agent.local({ type: "unpair", peer: "mac-a" }).ok).toBe(true);
     await a.agent.readPeers();
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("not-paired");
   });
@@ -177,7 +191,7 @@ describe("signed changes", () => {
   test("a removed Mac tells its peers", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
-    b.agent.local({ type: "remove" }, true);
+    b.agent.local({ type: "remove" });
     await settle();
     await settle();
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("not-paired");
@@ -189,7 +203,7 @@ describe("placing work", () => {
     const { clock, net, a, b } = await pairedPair();
     await pair(a, b);
     net.loseReplies = 1;
-    const p = a.agent.remote("mac-b", { type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 4 } }, false, { command: ["make"] });
+    const p = a.agent.remote("mac-b", { type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 4 } }, undefined, { command: ["make"] });
     await settle();
     await clock.advance(5_000);
     const r = await p;
@@ -203,7 +217,7 @@ describe("placing work", () => {
     const { clock, net, a, b } = await pairedPair();
     await pair(a, b);
     net.down.add("mac-b");
-    const p = a.agent.remote("mac-b", { type: "submit", item: { id: "j2", kind: "linux", shape: "job", memoryGB: 4 } }, false);
+    const p = a.agent.remote("mac-b", { type: "submit", item: { id: "j2", kind: "linux", shape: "job", memoryGB: 4 } });
     await clock.advance(2 * 60_000 + 5_000);
     const r = await p;
     expect(r.ok).toBe(false);
@@ -213,7 +227,7 @@ describe("placing work", () => {
   test("host work from a peer asks a person at the box first", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
-    const r = await a.agent.remote("mac-b", { type: "submit", item: { id: "h1", kind: "host", shape: "job", memoryGB: 4 } }, false);
+    const r = await a.agent.remote("mac-b", { type: "submit", item: { id: "h1", kind: "host", shape: "job", memoryGB: 4 } });
     expect(r.ok).toBe(true);
     expect(b.agent.model.items.h1!.state).toBe("asking");
     expect(b.notices.some((n) => /h1 from mac-a asks to run/.test(n))).toBe(true);

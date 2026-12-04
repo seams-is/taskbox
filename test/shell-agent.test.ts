@@ -14,7 +14,7 @@ describe("the agent", () => {
     const a = mac("box", { clock });
     await a.agent.start();
     installed(a.agent);
-    const r = a.agent.local(job("j1"), false, { command: ["make"] });
+    const r = a.agent.local(job("j1"), undefined, { command: ["make"] });
     expect(r.ok).toBe(true);
     await settle();
     expect(a.exec.seen.map((e) => e.do)).toEqual(["delete-stale-runners", "start-item"]);
@@ -35,7 +35,7 @@ describe("the agent", () => {
     installed(a.agent);
     await settle();
     exec.seen.length = 0;
-    a.agent.local(job("j1"), false);
+    a.agent.local(job("j1"));
     const path = a.agent.d.paths.state;
     const onDisk = JSON.parse(readFileSync(path, "utf8"));
     expect(exec.seen).toEqual([]); // not yet: effects run after the save
@@ -51,9 +51,9 @@ describe("the agent", () => {
     const a = mac("box", { clock, exec });
     await a.agent.start();
     installed(a.agent);
-    a.agent.local(job("gone", 30), false);
-    a.agent.local(job("kept", 30), false);
-    a.agent.local(job("queued", 30), false); // no room: 64 GB, 4 spare
+    a.agent.local(job("gone", 30));
+    a.agent.local(job("kept", 30));
+    a.agent.local(job("queued", 30)); // no room: 64 GB, 4 spare
     await settle();
     expect(a.agent.model.items.queued!.state).toBe("waiting");
     // The process dies without a clean stop; "gone"'s VM died with it, "kept"'s still runs.
@@ -120,7 +120,7 @@ describe("the agent", () => {
     const a = mac("box", { clock, exec });
     await a.agent.start();
     installed(a.agent);
-    a.agent.local(job("slow"), false);
+    a.agent.local(job("slow"));
     await settle();
     exec.ctx!.report({ type: "item-up", id: "slow" });
     await settle();
@@ -136,7 +136,7 @@ describe("the agent", () => {
     a.agent.d.executors.splice(0);
     await a.agent.start({ loop: false });
     installed(a.agent);
-    a.agent.local(job("j"), false);
+    a.agent.local(job("j"));
     await settle();
     await settle();
     expect(a.agent.model.items.j!.state).toBe("failed");
@@ -158,7 +158,7 @@ describe("the agent", () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
-    const r = a.agent.local(job("j"), false, { command: ["x"] }); // not set up: refused
+    const r = a.agent.local(job("j"), undefined, { command: ["x"] }); // not set up: refused
     expect(r.ok).toBe(false);
     expect(existsSync(join(a.agent.d.paths.items, "j"))).toBe(false);
   });
@@ -168,7 +168,7 @@ describe("the agent", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
-    expect(a.agent.local({ type: "remove" }, true).ok).toBe(true);
+    expect(a.agent.local({ type: "remove" }).ok).toBe(true);
     await settle();
     await settle();
     expect(a.agent.model.install.state).toBe("not-installed");

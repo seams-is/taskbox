@@ -13,6 +13,9 @@ export const SC_AUTH = "/usr/sbin/sc_auth";
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
 export const DEVICE_LABEL = "taskbox-device";
 export const PEER_NS = "taskbox-peer";
+// The person key: a second Secure Enclave key, made with -t bio, so each signature needs Touch ID at this Mac.
+// Only Taskbox.app signs with it (person.ts). A Mac with no Touch ID can't make one, and has none.
+export const PERSON_LABEL = "taskbox-person";
 const SIGN_MS = 20_000;
 
 export interface DeviceKey {
@@ -29,7 +32,7 @@ export async function enclaveKey(run: Runner, dir: string): Promise<DeviceKey | 
   chmodSync(dir, 0o700);
   const handle = join(dir, "device");
   if (!existsSync(`${handle}.pub`)) {
-    const made = await makeKey(run, dir, handle);
+    const made = await makeKey(run, dir, handle, DEVICE_LABEL, "none");
     if (made) return { why: made };
   }
   const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
@@ -44,18 +47,31 @@ export async function enclaveKey(run: Runner, dir: string): Promise<DeviceKey | 
   };
 }
 
-async function makeKey(run: Runner, dir: string, handle: string): Promise<string | undefined> {
+// This Mac's person key, as a public key line: the one pinned before, else one made now in dir/person. undefined
+// when this Mac can't make one: sc_auth -t bio needs Touch ID set up (it fails without, though it exits 0).
+export async function personKey(run: Runner, dir: string, log: (l: string) => void): Promise<string | undefined> {
+  const handle = join(dir, "person");
+  if (!existsSync(`${handle}.pub`)) {
+    const why = await makeKey(run, dir, handle, PERSON_LABEL, "bio");
+    if (why) return void log(`no person key on this Mac, so approvals happen at a Mac with Touch ID: ${why}`);
+  }
+  const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
+  return skKeyProblem(key) ? void log(`${handle}.pub isn't a Secure Enclave key: a bug to report`) : key;
+}
+
+// type none: no Touch ID per signature, so the background process can sign (the device key). bio: Touch ID for
+// every signature (the person key). Only an identity made just now is taken, never one already listed.
+async function makeKey(run: Runner, dir: string, handle: string, label: string, type: "none" | "bio"): Promise<string | undefined> {
   const list = async () => {
     const r = await run([SC_AUTH, "list-ctk-identities"], { limitMs: 30_000, maxBytes: 200_000 });
-    return r.code === 0 ? labelHashes(r.stdout, DEVICE_LABEL) : undefined;
+    return r.code === 0 ? labelHashes(r.stdout, label) : undefined;
   };
   const before = await list();
   if (!before) return "sc_auth can't list this Mac's keys";
-  // -t none: no Touch ID per signature, so the background process can sign; a person's yes is asked apart.
-  const r = await run([SC_AUTH, "create-ctk-identity", "-l", DEVICE_LABEL, "-k", "p-256-ne", "-t", "none"], { limitMs: 60_000, maxBytes: 64_000 });
+  const r = await run([SC_AUTH, "create-ctk-identity", "-l", label, "-k", "p-256-ne", "-t", type], { limitMs: 60_000, maxBytes: 64_000 });
   if (r.code !== 0) return `sc_auth couldn't make a Secure Enclave key (exit ${r.code})`;
   const made = ((await list()) ?? []).filter((h) => !before.includes(h));
-  if (made.length !== 1) return `sc_auth made ${made.length} keys labelled ${DEVICE_LABEL}, expected 1`;
+  if (made.length !== 1) return made.length ? `sc_auth made ${made.length} keys labelled ${label}, expected 1` : type === "bio" ? "Touch ID isn't set up on this Mac" : `sc_auth made no key labelled ${label}`;
   const tmp = mkdtempSync(join(dir, "export-"));
   try {
     // -K writes every key the provider holds into the folder it runs in; only this one's pair is kept.
@@ -66,7 +82,7 @@ async function makeKey(run: Runner, dir: string, handle: string): Promise<string
     if (!pub) return "ssh-keygen didn't list the new key";
     renameSync(join(tmp, pub.slice(0, -4)), handle);
     renameSync(join(tmp, pub), `${handle}.pub`);
-    writeFileSync(join(dir, "made"), `${made[0]}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, label === DEVICE_LABEL ? "made" : `${label}.made`), `${made[0]}\n`, { mode: 0o600 });
     return undefined;
   } finally {
     rmSync(tmp, { recursive: true, force: true });

@@ -23,11 +23,11 @@ test("pair, read and pause over HTTP, every body signed", async () => {
     expect(await httpTransport(realClock, loopback).hello(at, 5_000)).toMatchObject({ taskbox: 1, name: "mac-b", install: "installed" });
     const r = await a.agent.pair(at);
     if (!r.ok) throw new Error(r.why);
-    expect(a.agent.confirm("mac-b", b.agent.pairing()[0]!.code, true).ok).toBe(true);
-    expect(b.agent.confirm("mac-a", r.code, true).ok).toBe(true);
+    expect(a.agent.confirm("mac-b", b.agent.pairing()[0]!.code).ok).toBe(true);
+    expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
     await a.agent.readPeers();
     expect(a.agent.view().peers[0]!.headline?.word).toBe("Ready");
-    expect((await a.agent.remote("mac-b", { type: "pause" }, true)).ok).toBe(true);
+    expect((await a.agent.remote("mac-b", { type: "pause" })).ok).toBe(true);
     expect(b.agent.model.admission.state).toBe("paused");
     await settle();
     // Anything but a signed body is turned away.
@@ -103,7 +103,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     const out: string[] = [];
     const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {} };
     expect(await main(["setup", "--offer", "vm", "--yes"], io, () => clock.now())).toBe(0);
-    expect(await main(["run", "--kind", "linux", "--memory", "2", "--image", "ubuntu", "--id", "e2e", "--", "true"], io, () => clock.now())).toBe(0);
+    expect(await main(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e", "--", "true"], io, () => clock.now())).toBe(0);
     await settle();
     expect(await main(["status"], io, () => clock.now())).toBe(0);
     expect(out.some((l) => /^box +Running: 1 job$/.test(l))).toBe(true);

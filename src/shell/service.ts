@@ -9,7 +9,8 @@ import { type Offers, status } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
-import { type DeviceKey, enclaveKey } from "./keys.ts";
+import { type DeviceKey, enclaveKey, personKey } from "./keys.ts";
+import type { Proof } from "./person.ts";
 import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
@@ -43,7 +44,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
   });
   return async (req, write, end) => {
-    const person = req.person === true;
+    // A person's yes is a Touch ID proof made by Taskbox.app (person.ts), checked by the agent. "person" is ignored.
+    const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
       case "view":
         write(viewOf());
@@ -57,7 +59,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         const payload = req.payload as Payload | undefined;
         const token = typeof req.token === "string" ? req.token : undefined;
         const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
-        write(on ? await a.remote(on, event, person, payload, token) : a.local(event, person, payload, token));
+        const archive = typeof req.archive === "string" ? req.archive : undefined;
+        write(on ? await a.remote(on, event, proof, payload, token, archive) : a.local(event, proof, payload, token, archive));
         return end();
       }
       case "read":
@@ -69,7 +72,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(await a.pair(String(req.address)));
         return end();
       case "confirm":
-        write(a.confirm(String(req.peer), String(req.code), person));
+        write(a.confirm(String(req.peer), String(req.code), proof));
         return end();
       case "hello":
         try {
@@ -87,16 +90,16 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         if (!s.ok) write(s);
         else if ("none" in s) write({ ok: true, none: s.none });
         else if (req.check === true) write({ ok: true, ready: s.version });
-        else write({ ...a.local({ type: "update-now", version: s.version, verified: true }, person), version: s.version });
+        else write({ ...a.local({ type: "update-now", version: s.version, verified: true }), version: s.version });
         return end();
       }
       case "rollback": {
         const prev = a.model.install.previous;
-        write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }, person), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
+        write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
         return end();
       }
       case "setup":
-        write(await setup(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}) }));
+        write(await setup(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}) }, proof));
         return end();
       default:
         write({ ok: false, why: `taskbox's background process doesn't take ${String(req.op)}` });
@@ -112,6 +115,7 @@ export interface ShellParts {
   clock: Clock;
   uid: number;
   key: DeviceKey;
+  person?: string; // this Mac's person key, if it has Touch ID
   host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined };
   executors: Executor[];
   transport: Transport;
@@ -131,7 +135,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const version = p.version ?? SHELL_VERSION;
   const u = p.updater;
   const agent = new Agent({
-    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, host: p.host, transport: p.transport, executors: p.executors,
+    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), host: p.host, transport: p.transport, executors: p.executors,
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify, ...(u ? { updater: u } : {}) }), notify, log: p.log,
     ...(u ? { vet: (c) => u.vet(c) } : {}),
   });
@@ -187,6 +191,7 @@ export async function runAgent(): Promise<never> {
     log(`taskbox can't start: ${key.why}. This is a bug to report.`);
     process.exit(1);
   }
+  const person = await personKey(realRun, paths.key, log);
   // Only the pinned Tart that setup downloaded, by its full path. VM work waits on the softnet check until the
   // pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
   const work = workExecutors({
@@ -216,7 +221,7 @@ export async function runAgent(): Promise<never> {
   });
   try {
     shell = await startShell({
-      paths, clock: realClock, uid, key, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      paths, clock: realClock, uid, key, ...(person ? { person } : {}), host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       unregister: () => unregisterViaApp({ run: realRun }, log), log, updater, made: (a) => void (agent = a),
     });
   } catch (e) {

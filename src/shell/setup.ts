@@ -3,6 +3,7 @@
 // is done or skipped. Steps are idempotent, so running setup again resumes at the first step not done.
 import { type Offers, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
 import type { Agent } from "./agent.ts";
+import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
 import type { Binding } from "./setup/binding.ts";
 
@@ -23,14 +24,14 @@ export type SetupResult = { ok: true; steps: StepView[]; installed: boolean; ask
 
 // One pass: the pkg's stand-in (I1), the person's answers, then every step it can judge, in order, stopping at
 // the first one that waits on the person or failed.
-export async function setup(a: Agent, h: SetupHost, b: Binding, version: string, ans: SetupAnswers): Promise<SetupResult> {
+export async function setup(a: Agent, h: SetupHost, b: Binding, version: string, ans: SetupAnswers, proof?: Proof): Promise<SetupResult> {
   const m = () => a.model;
   const bound = m().install.account;
   if (bound && bound.uid !== m().self.uid) {
     const me = await h.account();
     if ("why" in me) return { ok: false, why: me.why };
     const gone = await h.accountGone(bound);
-    const r = a.local({ type: "set-up-again", account: me, boundAccountGone: gone }, true);
+    const r = a.local({ type: "set-up-again", account: me, boundAccountGone: gone }, proof);
     if (!r.ok) return r;
   }
   if (m().install.state === "not-installed") {
@@ -50,7 +51,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   const ask: { account?: string; offers?: boolean } = {};
 
   if (ans.offers) {
-    const r = a.local({ type: "set-offers", offers: ans.offers }, true);
+    const r = a.local({ type: "set-offers", offers: ans.offers });
     if (!r.ok) return r;
     put("offers", "done");
   }

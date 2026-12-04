@@ -23,7 +23,7 @@ struct TaskboxApp: App {
     .menuBarExtraStyle(.window)
     Window("Set up taskbox", id: "setup") { SetupView(feed: feed) }
       .windowResizability(.contentSize)
-    WindowGroup("Add a Mac", id: "add", for: String.self) { $host in AddMacView(host: host ?? "") }
+    WindowGroup("Add a Mac", id: "add", for: String.self) { $host in AddMacView(feed: feed, host: host ?? "") }
       .windowResizability(.contentSize)
   }
 }

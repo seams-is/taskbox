@@ -88,8 +88,8 @@ export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, n
 // The box with mac-b (and mac-c) paired.
 export function paired(b: Box, macs: [string, string][] = [[MAC_B, KEY_B]]): Box {
   for (const [mac, key] of macs) {
-    b.ok({ type: "pair", by: b.me(), peer: mac, code: "123456" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: mac, theirCode: "123456", key });
+    b.ok({ type: "pair", by: b.me(), peer: mac, code: "123456", key: key });
+    b.ok({ type: "confirm-code", by: b.me(), peer: mac, theirCode: "123456" });
   }
   return b;
 }

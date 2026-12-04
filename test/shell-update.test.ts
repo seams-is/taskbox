@@ -98,8 +98,8 @@ describe("the updater", () => {
     const s = await u.stage(w.release("4.1.0"));
     expect(s).toEqual({ ok: true, version: "4.1.0" });
     // A running job holds the update back: invariant 5.
-    expect(agent.local({ type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 1 } }, true).ok).toBe(true);
-    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }, true).ok).toBe(true);
+    expect(agent.local({ type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 1 } }).ok).toBe(true);
+    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }).ok).toBe(true);
     expect(agent.model.install.updating?.phase).toBe("waiting-for-work");
     expect(await w.installedVersion()).toBe("4.0.0");
     agent.fact({ type: "item-finished", id: "j1", result: "exit 0" });
@@ -115,7 +115,7 @@ describe("the updater", () => {
     await until("the marker gone", () => !existsSync(w.paths.marker));
     await until("the prune", async () => (await copies(realRun, join(w.paths.dir, "app"))).map((c) => c.version).join() === "4.0.0");
     // Rollback to the kept copy.
-    expect(agent.local({ type: "update-now", version: "4.0.0", verified: false, rollback: true }, true).ok).toBe(true);
+    expect(agent.local({ type: "update-now", version: "4.0.0", verified: false, rollback: true }).ok).toBe(true);
     await until("the swap back", async () => w.restarts() === 2);
     ({ agent, u } = await w.start("4.0.0"));
     await until("the rollback's proof", () => agent.model.install.state === "installed");
@@ -128,7 +128,7 @@ describe("the updater", () => {
     let { agent, u } = await w.start("4.0.0");
     installed(agent);
     expect((await u.stage(w.release("4.1.0"))).ok).toBe(true);
-    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }, true).ok).toBe(true);
+    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }).ok).toBe(true);
     await until("the swap", async () => w.restarts() === 1);
     // No kept copy looks like an app to macOS, or SMAppService could start the agent from it.
     const kept = join(w.paths.dir, "app");
@@ -142,7 +142,7 @@ describe("the updater", () => {
     await until("back on 4.0.0", () => agent.model.install.state === "installed");
     expect(agent.model.install.version).toBe("4.0.0");
     expect(agent.model.install.bad).toContain("4.1.0");
-    expect(agent.local({ type: "update-now", version: "4.1.0", verified: true }, true).ok).toBe(false);
+    expect(agent.local({ type: "update-now", version: "4.1.0", verified: true }).ok).toBe(false);
   }, 60_000);
 
   test.serial("a power cut after the swap, and a new version that can't start: its own first act puts the old one back", async () => {
@@ -150,7 +150,7 @@ describe("the updater", () => {
     let { agent, u } = await w.start("4.0.0");
     installed(agent);
     expect((await u.stage(w.release("4.1.0"))).ok).toBe(true);
-    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }, true).ok).toBe(true);
+    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }).ok).toBe(true);
     await until("the swap", async () => w.restarts() === 1);
     // The new version starts and dies before it reads its state, again and again.
     const store = join(w.paths.dir, "app");
@@ -178,13 +178,13 @@ describe("the updater", () => {
     expect(s.ok).toBe(false);
     expect(s.ok ? "" : s.why).toContain("/usr/local/bin/taskbox");
     expect(u.failing()).toEqual(["admin"]);
-    const r = agent.local({ type: "update-now", version: "4.1.0", verified: true }, true);
+    const r = agent.local({ type: "update-now", version: "4.1.0", verified: true });
     expect(r.ok ? "" : r.why).toContain("an admin must approve");
     // Another key.
     const other = appRelease(keyPair({ app: RELEASE_APP }), "/bin/echo", "4.2.0", join(w.dir, "other"));
     const o = await u.stage(other);
     expect(o.ok ? "" : o.why).toContain("isn't signed by taskbox's release key");
-    expect(agent.local({ type: "update-now", version: "4.2.0", verified: true }, true).ok).toBe(false);
+    expect(agent.local({ type: "update-now", version: "4.2.0", verified: true }).ok).toBe(false);
   }, 60_000);
 
   test.serial("a release is taken only when its app and pkg are the pinned team's and Gatekeeper accepts the app", async () => {
@@ -216,7 +216,7 @@ describe("the updater", () => {
     let { agent, u } = await w.start("4.0.0");
     installed(agent);
     expect((await u.stage(w.release("4.1.0"))).ok).toBe(true);
-    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }, true).ok).toBe(true);
+    expect(agent.local({ type: "update-now", version: "4.1.0", verified: false }).ok).toBe(true);
     await until("the swap", async () => w.restarts() === 1);
     w.signing.app = "";
     ({ agent, u } = await w.start("4.1.0"));

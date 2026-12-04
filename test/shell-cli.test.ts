@@ -150,27 +150,29 @@ describe("commands", () => {
     await a.agent.start({ loop: false });
     installed(a.agent);
     const c = cli(a.agent);
-    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "ubuntu", "--id", "j1", "--", "make", "test")).toBe(0);
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "j1", "--", "make", "test")).toBe(0);
     await settle();
-    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"], image: "ubuntu" });
+    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"], image: "ghcr.io/cirruslabs/ubuntu:latest" });
     expect(await c.go("run", "--kind", "linux", "--memory", "4", "--", "make")).toBe(1); // a VM needs its image
     await c.go("job", "list");
     expect(c.out.at(-1)).toMatch(/^j1 +running +linux +from box$/);
     expect(await c.go("job", "show", "nope")).toBe(1);
   });
 
-  test("approving needs a person at a terminal", async () => {
+  test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
-    a.agent.local({ type: "submit", item: { id: "w", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } }, false);
+    a.agent.local({ type: "submit", item: { id: "w", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } });
     expect(a.agent.model.items.w!.state).toBe("asking");
-    const agentCli = cli(a.agent, { tty: false });
-    expect(await agentCli.go("approve", "w")).toBe(1);
-    const person = cli(a.agent, { tty: true });
-    expect(await person.go("approve", "w")).toBe(0);
-    expect(a.agent.model.items.w!.state).not.toBe("asking");
+    for (const tty of [false, true])
+      for (const verb of ["approve", "deny"]) {
+        const c = cli(a.agent, { tty });
+        expect(await c.go(verb, "w")).toBe(1);
+        expect(c.out.at(-1)).toMatch(/can't .*Touch ID.*Taskbox's menu/);
+      }
+    expect(a.agent.model.items.w!.state).toBe("asking");
   });
 
   test("a command for another Mac names it last, and goes there signed", async () => {
@@ -188,7 +190,7 @@ describe("commands", () => {
     expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(0);
     await settle(); // its first read finds mac-b still pairing: nothing is forgotten
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("paired");
-    expect(b.agent.confirm("mac-a", r.code, true).ok).toBe(true);
+    expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
     await settle();
     expect(await ca.go("pause", "mac-b")).toBe(0);
     expect(b.agent.model.admission.state).toBe("paused");

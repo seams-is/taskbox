@@ -16,7 +16,7 @@ One Mac's model holds nine dimensions:
 
 `step(model, event, now)` is the only way to change a model. It returns `{ model, effects, fired, refused? }`.
 
-1. A command (a person's or a peer's request) must come from this Mac, or from a paired Mac with its pinned key, signed within 5 min. An engine running as another user than the box's takes nothing.
+1. A command (a person's or a peer's request) must come from this Mac, or from a paired Mac with its pinned key, signed within 5 min. An engine running as another user than the box's takes nothing. Approve, deny, confirming a pairing, setting up again and removing also need a person's Touch ID, checked by the shell (src/shell/person.ts), which alone sets `by.person`.
 2. The event fires the first declared row in `tables.ts` that leaves the current state and whose guard passes. A row may fire other declared rows (Pause now cancels what runs through W9 and W10).
 3. Every row with a `tick` trigger whose guard passes then fires, so automatic moves follow at once: a start when there is room, a timeout, an update at the first idle moment.
 4. The 17 invariants are checked on the result. A step that would break one is refused, and the model is left as it was.

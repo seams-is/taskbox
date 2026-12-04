@@ -88,9 +88,9 @@ enum Agent {
     }.value
   }
 
-  // An event for the engine, here or on the Mac named. person: Touch ID or this Mac's password just passed.
-  @MainActor static func send(_ event: [String: Any], on mac: String? = nil, person: Bool = false) async -> Reply {
-    var req: [String: Any] = ["op": "command", "event": event, "person": person]
+  // An event for the engine, here or on the Mac named.
+  @MainActor static func send(_ event: [String: Any], on mac: String? = nil) async -> Reply {
+    var req: [String: Any] = ["op": "command", "event": event]
     if let mac { req["on"] = mac }
     return await ask(req)
   }

@@ -2,7 +2,7 @@
 // refused. A row that slipped past its guard is caught at runtime too: the step is refused as a bug.
 import { describe, expect, test } from "bun:test";
 import { checkInvariants, checkTables, type Event, INVARIANTS, type Model, ROWS, type Row, step, view } from "../src/engine/index.ts";
-import { ALL_OFFERS, answer, Box, BOX, H, installed, M, MAC_B, MAC_C, paired, S } from "./engine-kit.ts";
+import { ALL_OFFERS, answer, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, paired, S } from "./engine-kit.ts";
 
 const tick: Event = { type: "tick" };
 const broken = (prev: Model, next: Model, event: Event = tick, effects: { do: string }[] = []) =>
@@ -29,7 +29,7 @@ describe("1. One writer per fact", () => {
     const b = paired(installed());
     answer(b, MAC_B, { items: [{ id: "theirs", state: "running", from: MAC_B, kind: "linux" }] });
     expect(b.m.items).toEqual({});
-    b.no({ type: "pair", by: b.me(), peer: BOX, code: "1" }, /itself/);
+    b.no({ type: "pair", by: b.me(), peer: BOX, code: "1", key: KEY_B }, /itself/);
   });
 });
 

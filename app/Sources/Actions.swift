@@ -1,16 +1,53 @@
-// What a button does outside the engine: Touch ID for a person's approval, and opening the Mac's own apps
+// What a button does outside the engine: Touch ID for a person's yes, and opening the Mac's own apps
 // and Settings panes. taskbox changes no macOS setting; it only opens the pane where the person can.
 import AppKit
-import LocalAuthentication
 import ServiceManagement
 
 enum Person {
-  // Touch ID, or this Mac's password where there is none. True only if it passed just now.
-  static func confirm(_ reason: String) async -> Bool {
-    let context = LAContext()
-    var error: NSError?
-    guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
-    return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+  // This Mac's person key (src/shell/keys.ts): made by the agent with -t bio, so every signature needs Touch ID.
+  static let handle = URL(fileURLWithPath: Agent.socketPath).deletingLastPathComponent().appendingPathComponent("key/person").path
+
+  // A person's proof for the engine (src/shell/person.ts): Touch ID signs what the person said yes to, here.
+  // .none: this Mac has no Touch ID key, so it sends none and the agent judges. .failed: Touch ID didn't pass.
+  enum Proof { case signed([String: Any]), none, failed(String) }
+  struct Failure: Error { let why: String }
+
+  static func proof(me: String, on: String, action: String, id: String) async -> Proof {
+    guard FileManager.default.fileExists(atPath: handle) else { return .none }
+    let at = Int64(Date().timeIntervalSince1970 * 1000)
+    let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
+    let signed = await Task.detached { () -> Result<String, Failure> in
+      let p = Process()
+      p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+      p.arguments = ["-Y", "sign", "-n", "taskbox-person", "-f", handle]
+      p.environment = ["SSH_SK_PROVIDER": "/usr/lib/ssh-keychain.dylib", "PATH": "/usr/bin:/bin"]
+      let input = Pipe(), output = Pipe()
+      p.standardInput = input
+      p.standardOutput = output
+      p.standardError = FileHandle.nullDevice
+      do { try p.run() } catch { return .failure(Failure(why: "Touch ID couldn't be asked for: \(error.localizedDescription)")) }
+      input.fileHandleForWriting.write(Data(text.utf8))
+      try? input.fileHandleForWriting.close()
+      let sig = output.fileHandleForReading.readDataToEndOfFile()
+      p.waitUntilExit()
+      guard p.terminationStatus == 0, let s = String(data: sig, encoding: .utf8), !s.isEmpty else { return .failure(Failure(why: "Touch ID didn't pass, so nothing was done.")) }
+      return .success(s)
+    }.value
+    switch signed {
+    case let .success(sig): return .signed(["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": sig])
+    case let .failure(f): return .failed(f.why)
+    }
+  }
+
+  // A request that needs a person: with this Mac's Touch ID proof added, or why not.
+  @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String) async -> Reply {
+    var req = request
+    switch await proof(me: me, on: on, action: action, id: id) {
+    case let .signed(p): req["proof"] = p
+    case .none: break
+    case let .failed(why): return Reply(why: why)
+    }
+    return await Agent.ask(req)
   }
 }
 

@@ -45,6 +45,10 @@ struct SetupView: View {
   private func pass(_ answers: [String: Any] = [:]) async {
     busy = true
     reply = await Agent.ask(answers.merging(["op": "setup"]) { a, _ in a })
+    // Setting up again for a new account needs a person here: Touch ID, then the same pass again.
+    if let r = reply, !r.ok, r.why?.hasPrefix("Setting up again needs Touch ID") == true, let me = feed.snapshot?.name {
+      reply = await Person.ask(answers.merging(["op": "setup"]) { a, _ in a }, me: me, on: me, action: "set-up-again", id: me)
+    }
     busy = false
   }
 
@@ -133,6 +137,7 @@ let stepNames = [
 
 // Adding a Mac: wait for taskbox's setup on it, then pair with the 6-digit code shown on both screens.
 struct AddMacView: View {
+  let feed: Feed
   @State var host: String
   @Environment(\.dismiss) private var dismiss
   @State private var phase = Phase.pick
@@ -210,8 +215,8 @@ struct AddMacView: View {
   private func confirm(_ peer: String, _ mine: String) {
     let code = theirs.filter(\.isNumber)
     Task { @MainActor in
-      guard await Person.confirm("pair with \(peer)") else { why = "Not paired: Touch ID or the password didn't pass."; return }
-      let r = await Agent.ask(["op": "confirm", "peer": peer, "code": code, "person": true])
+      guard let me = feed.snapshot?.name else { why = "taskbox isn't answering on this Mac yet: try again in a moment."; return }
+      let r = await Person.ask(["op": "confirm", "peer": peer, "code": code], me: me, on: me, action: "confirm-code", id: peer)
       if r.ok { why = nil; phase = .done(peer: peer, mine: mine) } else { why = r.why }
     }
   }

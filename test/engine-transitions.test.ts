@@ -5,7 +5,7 @@ import {
   CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
   type Model,
 } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
 afterAll(() => {
   const missing = [...new Set(ROWS.map((r) => r.id))].filter((id) => !FIRED.has(id));
@@ -468,29 +468,29 @@ describe("Item", () => {
 describe("Pairing", () => {
   test("P1 to P2: a code on both screens, confirmed by a person here, pins the key", () => {
     const b = installed();
-    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1" }, /person at this Mac/);
-    let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913" });
+    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /person at this Mac/);
+    let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
     expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913" }]);
-    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, theirCode: "482913", key: KEY_B }, /Touch ID/);
-    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913", key: KEY_B });
+    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, theirCode: "482913" }, /Touch ID/);
+    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B });
     expect(r.effects).toEqual([{ do: "pin-key", peer: MAC_B, key: KEY_B }]);
     const asked = installed();
-    asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111" });
+    asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
     expect(asked.m.peers[MAC_C]?.pairing).toBe("pairing");
-    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1" }, /set up taskbox first/);
+    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up taskbox first/);
   });
 
   test("P3: a mismatch, a cancel or 5 minutes ends pairing with nothing kept", () => {
     const b = installed();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "222222", key: KEY_B });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "222222" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "not-paired" });
     expect(b.m.peers[MAC_B]?.key).toBeUndefined();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
     b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_B });
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111" });
-    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "111111", key: KEY_B }, /expired/);
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "111111" }, /expired/);
     b.tick();
     expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
   });
@@ -510,8 +510,8 @@ describe("Pairing", () => {
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "key-changed", newKey: "key-b-2" });
     b.no({ type: "pause", by: b.from(MAC_B, KEY_B) }, /doesn't trust/);
     b.no({ type: "pause", by: b.from(MAC_B, "key-b-2") }, /doesn't trust/);
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "333333" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "333333", key: "key-b-2" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "333333", key: "key-b-2" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "333333" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: "key-b-2" });
     answer(b, MAC_B, {}, "key-b-3");
     b.ok({ type: "forget", by: b.me(), peer: MAC_B });
@@ -831,5 +831,42 @@ describe("Service", () => {
     b.ok({ type: "cancel", by: b.me(), id: "j" });
     b.tick();
     expect(b.m.install.updating?.phase).toBe("replacing");
+  });
+});
+
+describe("security review fixes", () => {
+  test("C1: confirming pins the key the code was computed over; a second ask can't replace it", () => {
+    const b = installed();
+    b.ok({ type: "pair-asked", peer: MAC_B, code: "482913", key: KEY_B, person: "person-b" });
+    // Another Mac asking under the same name while this pairing is open is refused: the first ask stands.
+    b.no({ type: "pair-asked", peer: MAC_B, code: "482913", key: "key-evil" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B, personKey: "person-b" });
+    expect(b.m.peers[MAC_B]?.askedKey).toBeUndefined();
+    // A paired Mac's name can't be asked for again from the tailnet.
+    b.no({ type: "pair-asked", peer: MAC_B, code: "000000", key: "key-evil" });
+  });
+
+  test("M2: offers, removal and rollback are set at the Mac itself, never by a paired Mac", () => {
+    const b = paired(installed());
+    b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /set at that Mac/);
+    b.no({ type: "remove", by: b.from(MAC_B), now: true }, /at the Mac itself/);
+    b.no({ type: "update-now", by: b.from(MAC_B), version: "3.9.0", verified: true, rollback: true }, /at the Mac itself/);
+    b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+  });
+
+  test("H1: removing taskbox needs a person's proof, even at the Mac", () => {
+    const b = installed();
+    b.no({ type: "remove", by: b.me(false) }, /Touch ID/);
+    b.ok({ type: "remove", by: b.me() });
+  });
+
+  test("M2: an item is cancelled only by the Mac that placed it, or by the box", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.submit({ id: "j1" }, b.from(MAC_B));
+    b.no({ type: "cancel", by: b.from(MAC_C), id: "j1" }, /only mac-b/);
+    b.ok({ type: "cancel", by: b.from(MAC_B), id: "j1" });
+    b.submit({ id: "j2" }, b.from(MAC_B));
+    b.ok({ type: "cancel", by: b.me(), id: "j2" });
   });
 });

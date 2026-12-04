@@ -33,6 +33,7 @@ export interface ShellRecord {
   starts: number[]; // starts that followed a crash, not a clean stop or a reboot (Health: restart loop)
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash
+  person?: string; // this Mac's person key, pinned the first time the agent had one: Touch ID proofs check against it
 }
 
 export interface Saved {

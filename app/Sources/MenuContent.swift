@@ -7,6 +7,7 @@ struct MenuContent: View {
   let feed: Feed
   @Environment(\.openWindow) private var openWindow
   @State private var note: String?
+  @State private var removing = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -25,6 +26,12 @@ struct MenuContent: View {
         Button("Add a Mac…") { show("add") }
         if let s = feed.snapshot, s.install != "installed" { Button("Set up…") { show("setup") } }
         Spacer()
+        if let s = feed.snapshot, s.install == "installed" {
+          Button("Remove…") { removing = true }
+            .confirmationDialog("Remove taskbox from \(s.name)?", isPresented: $removing) {
+              Button("Remove taskbox", role: .destructive) { remove(s.name) }
+            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID confirms it.") }
+        }
         Button("Quit") { NSApp.terminate(nil) }
       }
     }
@@ -43,7 +50,7 @@ struct MenuContent: View {
       Text("Needs you").font(.headline)
       ForEach(s.view.needsYou) { n in needs(n, s) }
     }
-    ForEach(s.pairing ?? []) { p in PairingRow(pairing: p, act: act) }
+    ForEach(s.pairing ?? []) { p in PairingRow(pairing: p, me: s.name, act: act) }
     if !s.view.alarms.isEmpty {
       Divider()
       ForEach(s.view.alarms) { a in
@@ -58,8 +65,8 @@ struct MenuContent: View {
       Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").fixedSize(horizontal: false, vertical: true)
       HStack {
         if let item = n.item {
-          Button("Approve") { approve(item, on: on, yes: true) }.buttonStyle(.borderedProminent)
-          Button("Deny") { approve(item, on: on, yes: false) }
+          Button("Approve") { approve(item, on: on, me: s.name, yes: true) }.buttonStyle(.borderedProminent)
+          Button("Deny") { approve(item, on: on, me: s.name, yes: false) }
         } else if n.action == "Resume" {
           Button("Resume") { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
         } else if n.action == "Pair again" {
@@ -82,11 +89,16 @@ struct MenuContent: View {
     }
   }
 
-  private func approve(_ item: String, on mac: String?, yes: Bool) {
-    act {
-      guard await Person.confirm("\(yes ? "approve" : "deny") \(item)") else { return Reply(why: "Not \(yes ? "approved" : "denied"): Touch ID or the password didn't pass.") }
-      return await Agent.send(["type": yes ? "approve" : "deny", "id": item], on: mac, person: true)
-    }
+  // Touch ID here signs the yes or no for this item on that box, which checks it against this Mac's pinned key.
+  private func approve(_ item: String, on mac: String?, me: String, yes: Bool) {
+    let action = yes ? "approve" : "deny"
+    var req: [String: Any] = ["op": "command", "event": ["type": action, "id": item]]
+    if let mac { req["on"] = mac }
+    act { await Person.ask(req, me: me, on: mac ?? me, action: action, id: item) }
+  }
+
+  private func remove(_ me: String) {
+    act { await Person.ask(["op": "command", "event": ["type": "remove"]], me: me, on: me, action: "remove", id: me) }
   }
 
   private func act(_ send: @escaping @MainActor () async -> Reply) {
@@ -182,6 +194,7 @@ struct ServiceLine: View {
 
 struct PairingRow: View {
   let pairing: PairingCode
+  let me: String
   let act: (@escaping @MainActor () async -> Reply) -> Void
   @State private var theirs = ""
 
@@ -192,10 +205,7 @@ struct PairingRow: View {
         TextField("The code \(pairing.peer) shows", text: $theirs).textFieldStyle(.roundedBorder)
         Button("Confirm") {
           let code = theirs.filter(\.isNumber)
-          act {
-            guard await Person.confirm("pair with \(pairing.peer)") else { return Reply(why: "Not paired: Touch ID or the password didn't pass.") }
-            return await Agent.ask(["op": "confirm", "peer": pairing.peer, "code": code, "person": true])
-          }
+          act { await Person.ask(["op": "confirm", "peer": pairing.peer, "code": code], me: me, on: me, action: "confirm-code", id: pairing.peer) }
         }.disabled(theirs.filter(\.isNumber).count != 6)
       }
     }

@@ -11,6 +11,7 @@ import { Agent, type Host, type Transport } from "../src/shell/agent.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
+import { PERSON_NS, type Proof, proofText } from "../src/shell/person.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope } from "../src/shell/wire.ts";
 
@@ -75,7 +76,7 @@ const mpint = (b: Buffer) => {
 const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 
 // A P-256 key that signs as Apple's Secure Enclave provider does through ssh-keygen -Y sign.
-export function testKey(flags = 0): DeviceKey & { blob: Buffer } {
+export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer } {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
   const q = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
@@ -86,14 +87,14 @@ export function testKey(flags = 0): DeviceKey & { blob: Buffer } {
     key: `${SK} ${blob.toString("base64")}`,
     async sign(message: string) {
       const digest = createHash("sha512").update(message).digest();
-      const signed = Buffer.concat([Buffer.from("SSHSIG"), str(PEER_NS), str(""), str("sha512"), str(digest)]);
+      const signed = Buffer.concat([Buffer.from("SSHSIG"), str(ns), str(""), str("sha512"), str(digest)]);
       const counter = Buffer.alloc(4);
       const sk = Buffer.concat([createHash("sha256").update(app).digest(), Buffer.from([flags]), counter, createHash("sha256").update(signed).digest()]);
       const rs = ecSign("sha256", sk, { key: privateKey, dsaEncoding: "ieee-p1363" });
       const sig = Buffer.concat([str(SK), str(Buffer.concat([mpint(rs.subarray(0, 32)), mpint(rs.subarray(32))])), Buffer.from([flags]), counter]);
       const version = Buffer.alloc(4);
       version.writeUInt32BE(1);
-      const all = Buffer.concat([Buffer.from("SSHSIG"), version, str(blob), str(PEER_NS), str(""), str("sha512"), str(sig)]);
+      const all = Buffer.concat([Buffer.from("SSHSIG"), version, str(blob), str(ns), str(""), str("sha512"), str(sig)]);
       return `-----BEGIN SSH SIGNATURE-----\n${all.toString("base64").match(/.{1,70}/g)!.join("\n")}\n-----END SSH SIGNATURE-----\n`;
     },
   };
@@ -165,6 +166,7 @@ export class Net {
 
 export interface Mac {
   agent: Agent;
+  person?: DeviceKey; // its person key, as Touch ID would sign with it
   host: FakeHost;
   exec: FakeExecutor;
   key: DeviceKey;
@@ -173,7 +175,7 @@ export interface Mac {
   logs: string[];
 }
 
-export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number } = { clock: new FakeClock() }): Mac {
+export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), `shell-${name}-`));
   const paths = pathsFor(dir, join(dir, "state"));
   const key = o.key ?? testKey();
@@ -185,11 +187,18 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
   const notify = (t: string) => void notices.push(t);
   const net = o.net ?? new Net();
   const agent = new Agent({
-    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, host, transport: net.transportFor(name), executors: [exec],
+    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, ...(o.person ? { person: o.person.key } : {}), host, transport: net.transportFor(name), executors: [exec],
     lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log,
   });
   net.agents.set(name, agent);
-  return { agent, host, exec, key, dir, notices, logs };
+  return { agent, host, exec, key, dir, notices, logs, ...(o.person ? { person: o.person } : {}) };
+}
+
+// A person key, as Touch ID signs: the user-present flag set, under taskbox-person.
+export const personKey = () => testKey(1, PERSON_NS);
+// What Taskbox.app sends for a person's yes at mac, to do action on box.
+export async function proof(person: DeviceKey, p: Omit<Proof, "sig">): Promise<Proof> {
+  return { ...p, sig: await person.sign(proofText(p)) };
 }
 
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
@@ -201,7 +210,7 @@ export function installed(a: Agent, offers = OFFERS): void {
     if (!r.ok) throw new Error(r.why);
   };
   ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
-  ok(a.local({ type: "set-offers", offers }, true));
+  ok(a.local({ type: "set-offers", offers }));
   ok(a.fact({ type: "account-read", account: ACCOUNT }));
   for (const s of ["offers", "account", "checks", "tailscale", "tools", "agent", "github", "permissions", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
 }

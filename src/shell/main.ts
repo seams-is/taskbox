@@ -3,13 +3,14 @@
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
 import { type Headline, type ItemSpec, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
+import { imageProblem } from "./work/order.ts";
 import { resolve } from "node:path";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
   stream(req: Record<string, unknown>, onLine: (v: Record<string, unknown>) => boolean | void): Promise<void>;
   out(line: string): void;
-  tty: boolean; // a person at a terminal: what "a person confirmed it" means until Touch ID comes with the app
+  tty: boolean; // a person at a terminal, who can answer prompts. It proves nothing: a person's yes is Touch ID, in the app
   prompt(q: string): Promise<string>;
   sleep(ms: number): Promise<void>;
   // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
@@ -37,7 +38,7 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
                                          With no COMMAND, the files are served as they are.
   taskbox services                       every Mac's services and their URLs
   taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
-  taskbox approve ID [MAC] / taskbox deny ID [MAC]
+  (approve and deny are in Taskbox's menu: they need Touch ID)
   taskbox pair HOST                      pair with the Mac at HOST, its tailnet name (a code shows on both)
   taskbox pair confirm MAC CODE          type the code the other Mac shows
   taskbox add HOST                       wait for a new Mac's setup, then pair with it
@@ -157,7 +158,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     const last = ws[ws.length - 1];
     return { v, on: last && names.includes(last) ? last : undefined, ws: last && names.includes(last) ? ws.slice(0, -1) : ws };
   };
-  const send = async (event: Record<string, unknown>, on?: string, extra: Record<string, unknown> = {}) => io.call({ op: "command", event, person: io.tty, ...(on ? { on } : {}), ...extra });
+  const send = async (event: Record<string, unknown>, on?: string, extra: Record<string, unknown> = {}) => io.call({ op: "command", event, ...(on ? { on } : {}), ...extra });
 
   if (cmd === undefined && flags.version === true) return io.out(io.version ?? "unknown"), 0;
   switch (cmd) {
@@ -218,6 +219,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!Number.isFinite(memoryGB) || memoryGB <= 0) return fail("--memory GB: how much memory it needs");
       const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
       if (kind !== "host" && typeof flags.image !== "string") return fail("--image IMAGE: the Tart image a VM runs, such as ghcr.io/cirruslabs/ubuntu:latest");
+      if (kind !== "host" && imageProblem(flags.image)) return fail(`--image ${flags.image}: ${imageProblem(flags.image)}`);
       const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(4).toString("hex")}`;
       const item: ItemSpec = { id, kind, memoryGB, shape: flags.workspace || flags["whole-mac"] ? "workspace" : "job", ...(flags["whole-mac"] ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}) };
       const on = typeof flags.on === "string" ? flags.on : undefined;
@@ -271,17 +273,16 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     }
     case "approve":
     case "deny": {
-      const { on, ws } = await macOf(rest);
-      if (!ws[0]) return fail(`taskbox ${cmd} ID`);
-      if (!io.tty) return fail(`${cmd === "approve" ? "Approving" : "Denying"} needs a person at a terminal (Touch ID comes with the app).`);
-      return answer(await send({ type: cmd, id: ws[0] }, on), `${cmd === "approve" ? "Approved" : "Denied"} ${ws[0]}`);
+      const { ws } = await macOf(rest);
+      // Only a person's Touch ID approves, and only Taskbox.app can ask for it: any process can run the CLI.
+      return fail(`The CLI can't ${cmd}: it needs a person's Touch ID. Open Taskbox's menu in the menu bar and choose ${cmd === "approve" ? "Approve" : "Deny"}${ws[0] ? ` under ${ws[0]}` : ""}, in "Needs you".`);
     }
     case "pair": {
       if (rest[0] === "confirm") {
         const [, peer, code] = rest;
         if (!peer || !code) return fail("taskbox pair confirm MAC CODE");
         if (!io.tty) return fail("Confirming a pairing needs a person at a terminal.");
-        return answer(await io.call({ op: "confirm", peer, code, person: true }), `Paired with ${peer} here. Confirm this Mac's code on ${peer} too, if you haven't.`);
+        return answer(await io.call({ op: "confirm", peer, code }), `Paired with ${peer} here. Confirm this Mac's code on ${peer} too, if you haven't.`);
       }
       if (rest[0] === "cancel") return answer(await send({ type: "cancel-pairing", peer: rest[1] }), `Stopped pairing with ${rest[1]}`);
       if (!rest[0]) {
@@ -312,14 +313,14 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       io.out(io.version ?? "unknown");
       return 0;
     case "update": {
-      const r = await io.call({ op: "update", person: io.tty, ...(typeof flags.from === "string" ? { from: resolve(flags.from) } : {}), ...(flags.check ? { check: true } : {}) });
+      const r = await io.call({ op: "update", ...(typeof flags.from === "string" ? { from: resolve(flags.from) } : {}), ...(flags.check ? { check: true } : {}) });
       if (!r.ok) return fail(String(r.why));
       if (typeof r.none === "string") return io.out(`Nothing to update: ${r.none}.`), 0;
       if (typeof r.ready === "string") return io.out(`v${r.ready} is downloaded and checked. taskbox update installs it once no work runs.`), 0;
       return io.out(`Updating to v${r.version}: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).`), 0;
     }
     case "rollback": {
-      const r = await io.call({ op: "rollback", person: io.tty });
+      const r = await io.call({ op: "rollback" });
       return answer(r, `Going back to v${r.version}: once no work runs. taskbox status shows it.`);
     }
     case "connect": {
@@ -363,7 +364,7 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const service: ServiceSpec = { id, port, memoryGB, forMs, exit, ...(domain ? { domain, token: true } : {}) };
   const payload = { image: typeof flags.image === "string" ? flags.image : "ghcr.io/cirruslabs/ubuntu:latest", ...(dir ? { source: { dir } } : { source: repo }), ...(command.length ? { command } : {}) };
   const t0 = now();
-  const r = await io.call({ op: "command", event: { type: "serve", service }, person: io.tty, payload, ...(on ? { on } : {}), ...(token ? { token } : {}) });
+  const r = await io.call({ op: "command", event: { type: "serve", service }, payload, ...(on ? { on } : {}), ...(token ? { token } : {}) });
   if (!r.ok) return fail(String(r.why));
   const where = on ?? "this Mac";
   io.out(`${id}: starting on ${where} in its own Linux VM...`);
@@ -388,7 +389,7 @@ async function pair(io: Io, host: string): Promise<number> {
   io.out(`${r.peer} and this Mac both show a code. This Mac's: ${r.code}`);
   if (!io.tty) return io.out(`Type the code ${r.peer} shows: taskbox pair confirm ${r.peer} CODE`), 0;
   const theirs = (await io.prompt(`Type the code ${r.peer} shows: `)).trim();
-  const c = await io.call({ op: "confirm", peer: r.peer, code: theirs, person: true });
+  const c = await io.call({ op: "confirm", peer: r.peer, code: theirs });
   if (!c.ok) return io.out(String(c.why)), 1;
   const me = (await io.call({ op: "view" })).name;
   io.out(`Paired here. On ${r.peer}, type this Mac's code: taskbox pair confirm ${me} ${r.code}`);
