@@ -1,0 +1,68 @@
+// Taskbox.app: a menu-bar app over the background process. It draws what the engine shows and sends the
+// events a person makes; the engine (Contents/Helpers/taskbox, also the CLI) owns every state.
+import AppKit
+import SwiftUI
+
+@main
+struct TaskboxApp: App {
+  @State private var feed = Feed.shared
+
+  init() { Feed.shared.start() }
+
+  var body: some Scene {
+    MenuBarExtra {
+      MenuContent(feed: feed)
+    } label: {
+      MenuIcon(feed: feed)
+    }
+    .menuBarExtraStyle(.window)
+    Window("Set up taskbox", id: "setup") { SetupView(feed: feed) }
+      .windowResizability(.contentSize)
+    WindowGroup("Add a Mac", id: "add", for: String.self) { $host in AddMacView(host: host ?? "") }
+      .windowResizability(.contentSize)
+  }
+}
+
+struct MenuIcon: View {
+  let feed: Feed
+  @Environment(\.openWindow) private var openWindow
+  @State private var offeredSetup = false
+
+  private var attention: Bool {
+    guard let s = feed.snapshot else { return feed.problem != nil }
+    return !s.view.needsYou.isEmpty || !s.view.alarms.isEmpty
+  }
+
+  var body: some View {
+    Image(systemName: attention ? "exclamationmark.triangle.fill" : "shippingbox")
+      // A Mac that isn't set up opens setup once, at launch.
+      .onChange(of: feed.snapshot?.install) { _, install in
+        guard let install, !offeredSetup else { return }
+        offeredSetup = true
+        if install != "installed" {
+          openWindow(id: "setup")
+          NSApp.activate()
+        }
+      }
+      .task { await Snapshotter.runIfAsked(feed) }
+  }
+}
+
+// TASKBOX_SNAPSHOT=PATH writes the menu, as it shows now, to a PNG: a picture of the app with no Screen
+// Recording permission. For development only.
+@MainActor
+enum Snapshotter {
+  static func runIfAsked(_ feed: Feed) async {
+    guard let path = ProcessInfo.processInfo.environment["TASKBOX_SNAPSHOT"] else { return }
+    for _ in 0..<100 where feed.snapshot == nil { try? await Task.sleep(for: .milliseconds(200)) }
+    try? await Task.sleep(for: .seconds(1))
+    let view = NSHostingView(rootView: MenuContent(feed: feed).background(Color(nsColor: .windowBackgroundColor)))
+    view.frame.size = view.fittingSize
+    let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = view
+    view.layoutSubtreeIfNeeded()
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+  }
+}

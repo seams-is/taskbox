@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["src", "test", "release", "signer"],
+  "include": ["src", "test", "release", "signer", "app"],
   "exclude": ["test/fixtures"]
 }
