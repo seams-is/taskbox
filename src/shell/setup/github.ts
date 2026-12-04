@@ -64,7 +64,7 @@ export interface ConnectDeps {
   sys: GithubSys;
   support: string;
   mac: string; // this Mac's name, for the App's name
-  open(url: string): void; // the browser, with /usr/bin/open
+  open(urlOrFile: string): void; // the browser, with /usr/bin/open
   say(line: string): void;
 }
 
@@ -76,14 +76,11 @@ export async function connectGithub(d: ConnectDeps, org: string): Promise<boolea
   const pageToken = randomBytes(32).toString("hex");
   const name = appName(org, d.mac, ROLE, randomBytes(2).toString("hex"));
   const code = await new Promise<ListenEvent>((resolve) => {
-    let port = 0;
-    serveOnce({ role: ROLE, org, appName: name, state, pageToken, minutes: 10, watch: process.pid }, (e) => {
-      if ("port" in e) {
-        port = e.port;
-        d.say(`You need to be an owner of ${org}. Your browser opens GitHub to make ${name}: click Create GitHub App. Waiting up to 10 minutes.`);
-        d.open(`http://127.0.0.1:${port}/start/${pageToken}`);
-      } else resolve(e);
-    });
+    // The page's token goes to the browser in a private file, never on open's command line.
+    serveOnce({ role: ROLE, org, appName: name, state, pageToken, minutes: 10, watch: process.pid, open: true }, (e) => {
+      if ("port" in e) d.say(`You need to be an owner of ${org}. Your browser opens GitHub to make ${name}: click Create GitHub App. Waiting up to 10 minutes.`);
+      else resolve(e);
+    }, { opener: (f) => d.open(f) });
   });
   if (!("code" in code)) return d.say("GitHub didn't send the App back within 10 minutes. Run taskbox connect github again."), false;
   const res = await apiCall(d.sys, "POST", `/app-manifests/${encodeURIComponent(code.code)}/conversions`).catch(() => undefined);

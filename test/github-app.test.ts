@@ -2,8 +2,10 @@
 // answers checked, and the listener on 127.0.0.1.
 import { describe, expect, test } from "bun:test";
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectGithub } from "../src/shell/setup/github.ts";
 import { appJwt, appName, conversionProblem, hookProblem, installationProblem, installationsOf, manifestFor, publicProblem, startPage } from "../src/shell/setup/github-app.ts";
 import { type ListenEvent, serveOnce, setupProblem } from "../src/shell/setup/listen.ts";
 import { FakeClock } from "./shell-kit.ts";
@@ -175,5 +177,27 @@ describe("the App's JWT", () => {
     const body = JSON.parse(Buffer.from(b!, "base64url").toString());
     expect(body.iss).toBe("1234");
     expect(body.exp - body.iat).toBeLessThanOrEqual(600);
+  });
+});
+
+describe("taskbox connect github", () => {
+  test("the start page's token goes to the browser in a private file, never on open's command line", async () => {
+    const support = mkdtempSync(join(tmpdir(), "connect-"));
+    const opened: string[] = [];
+    let got: (f: string) => void = () => {};
+    const first = new Promise<string>((r) => (got = r));
+    const sys = { now: () => SINCE, sleep: async () => {}, timeout: () => AbortSignal.timeout(1000), fetch: async () => new Response("", { status: 500 }) };
+    const done = connectGithub({ sys, support, mac: "taskbox-1", say: () => {}, open: (u) => (opened.push(u), got(u)) }, "example-org");
+    const file = await first;
+    const url = /url=([^"]+)"/.exec(readFileSync(file, "utf8"))![1]!;
+    const token = url.split("/start/")[1]!;
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(opened.join(" ")).not.toContain(token);
+    // The page works, and GitHub's answer ends the wait.
+    const page = await (await fetch(url)).text();
+    const state = /state=([0-9a-f]{64})/.exec(page)![1]!;
+    await fetch(`${new URL(url).origin}/done?code=abc&state=${state}`);
+    expect(await done).toBe(false);
+    rmSync(support, { recursive: true, force: true });
   });
 });
