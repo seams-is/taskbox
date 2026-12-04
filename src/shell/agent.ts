@@ -10,6 +10,7 @@ import {
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import type { DeviceKey } from "./keys.ts";
+import { writeMarker } from "./update/marker.ts";
 import { freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 import { randomBytes } from "node:crypto";
@@ -49,6 +50,8 @@ export interface AgentDeps {
   lifecycle: Lifecycle;
   notify(text: string): void;
   log(line: string): void;
+  // Judges a command before the engine sees it, from here or a paired Mac (the updater: what "verified" means).
+  vet?(c: Command): Command | string;
 }
 
 export type CommandBody = Command extends infer C ? (C extends { by: By } ? Omit<C, "by"> : never) : never;
@@ -159,7 +162,9 @@ export class Agent {
     return this.command({ ...body, by: { mac: this.model.self.name, at: this.now, person } } as Command, payload, token);
   }
 
-  private command(c: Command, payload?: Payload, token?: string): Answer {
+  private command(cmd: Command, payload?: Payload, token?: string): Answer {
+    const c = this.d.vet ? this.d.vet(cmd) : cmd;
+    if (typeof c === "string") return { ok: false, why: c };
     const id = c.type === "submit" ? c.item.id : c.type === "serve" ? c.service.id : undefined;
     const fresh = id !== undefined && !this.model.items[id] && !this.model.services[id];
     if (c.type === "serve" && !!c.service.token !== (typeof token === "string" && token.length > 0)) return { ok: false, why: "a service with a token needs the token, and only then" };
@@ -271,7 +276,7 @@ export class Agent {
           return;
         }
         case "write-marker":
-          return writeFileSync(this.d.paths.marker, `${JSON.stringify({ to: e.to, from: e.from, since: e.since })}\n`, { mode: 0o600 });
+          return writeMarker(this.d.paths.marker, { to: e.to, from: e.from, since: e.since });
         case "delete-marker":
           return rmSync(this.d.paths.marker, { force: true });
         default:

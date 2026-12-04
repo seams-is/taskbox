@@ -96,6 +96,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
       checks: async () => ({ failed: [], shown: [] }),
       tailscale: async () => "no-app" as const,
       tools: async () => ({ state: "done" as const, detail: "" }),
+      github: async () => ({ state: "done" as const, detail: "GitHub" }),
     };
     const path = join(dir, "agent.sock");
     const srv = listen(path, process.getuid!(), localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0"), () => {});

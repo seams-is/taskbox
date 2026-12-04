@@ -3,6 +3,7 @@
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
 import { type Headline, type ItemSpec, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
+import { resolve } from "node:path";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -15,6 +16,8 @@ export interface Io {
   // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
   folder?(path: string): string | undefined;
   env?(name: string): string | undefined;
+  connectGithub?(org: string, mac: string): Promise<boolean>; // runs here: the person's browser makes the App
+  version?: string;
 }
 
 export const USAGE = `taskbox: share this Mac's compute with your other Macs.
@@ -39,11 +42,14 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox pair confirm MAC CODE          type the code the other Mac shows
   taskbox add HOST                       wait for a new Mac's setup, then pair with it
   taskbox unpair MAC / taskbox forget MAC
+  taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
+  taskbox rollback                       go back to the version kept from the last update
+  taskbox connect github ORG             make and install this Mac's GitHub App (setup's GitHub step)
   taskbox remove [--now]                 take taskbox off this Mac
   taskbox agent install|remove           start or stop taskbox's background process`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "via"]);
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "via", "from"]);
 export function parse(argv: string[]): Args {
   const words: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -154,6 +160,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   };
   const send = async (event: Record<string, unknown>, on?: string, extra: Record<string, unknown> = {}) => io.call({ op: "command", event, person: io.tty, ...(on ? { on } : {}), ...extra });
 
+  if (cmd === undefined && flags.version === true) return io.out(io.version ?? "unknown"), 0;
   switch (cmd) {
     case undefined:
     case "help":
@@ -305,6 +312,28 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "forget":
       if (!rest[0]) return fail(`taskbox ${cmd} MAC`);
       return answer(await send({ type: cmd, peer: rest[0] }), `${cmd === "unpair" ? "Unpaired from" : "Forgot"} ${rest[0]}`);
+    case "version":
+      io.out(io.version ?? "unknown");
+      return 0;
+    case "update": {
+      const r = await io.call({ op: "update", person: io.tty, ...(typeof flags.from === "string" ? { from: resolve(flags.from) } : {}), ...(flags.check ? { check: true } : {}) });
+      if (!r.ok) return fail(String(r.why));
+      if (typeof r.none === "string") return io.out(`Nothing to update: ${r.none}.`), 0;
+      if (typeof r.ready === "string") return io.out(`v${r.ready} is downloaded and checked. taskbox update installs it once no work runs.`), 0;
+      return io.out(`Updating to v${r.version}: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).`), 0;
+    }
+    case "rollback": {
+      const r = await io.call({ op: "rollback", person: io.tty });
+      return answer(r, `Going back to v${r.version}: once no work runs. taskbox status shows it.`);
+    }
+    case "connect": {
+      if (rest[0] !== "github" || !rest[1]) return fail("taskbox connect github ORG: the GitHub organisation whose jobs this Mac runs");
+      if (!io.connectGithub || !io.tty) return fail("Connect GitHub needs a person at this Mac's screen: its browser makes the App.");
+      const v = await view();
+      if (!(await io.connectGithub(rest[1], String(v.name)))) return 1;
+      const r = await io.call({ op: "setup" });
+      return r.ok ? (io.out(r.installed ? "taskbox is set up on this Mac." : "taskbox setup shows the next step."), 0) : fail(String(r.why));
+    }
     case "remove":
       return answer(await send({ type: "remove", ...(flags.now ? { now: true } : {}) }), "Removing taskbox from this Mac. taskbox status shows each step.");
     default:

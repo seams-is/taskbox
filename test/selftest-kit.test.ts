@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitTreeSha } from "../src/hop.ts";
 import { parseStatement, verifyRelease } from "../src/release.ts";
-import { buildRelease, lastGood, newKey, repoSlug, signersText } from "../release/selftest-kit.ts";
+import { buildRelease, lastGood, newKey, repoSlug, signersText, standIn } from "../release/selftest-kit.ts";
 import { realKeygen } from "./release-fixture.ts";
 
 const REPO = spawnSync("/usr/bin/git", ["rev-parse", "--show-toplevel"]).stdout.toString().trim();
@@ -116,6 +116,11 @@ describe("the scripts", () => {
   });
 });
 
+test("the first app release upgrades from a stand-in one major below it, which the updater accepts", () => {
+  expect(standIn("4.0.0-rc.1")).toBe("3.999.0");
+  expect(standIn("5.2.0")).toBe("4.999.0");
+});
+
 // selftest-box.sh against a fake Tart and taskbox: the slot, the VMs and the cleanup, with no box.
 describe("the box's side", () => {
   function box(o: { state?: string; guest?: "passed" | "failed"; limit?: number }) {
@@ -128,6 +133,7 @@ describe("the box's side", () => {
     for (const f of ["versions", "selftest-guest.sh"]) writeFileSync(join(kit, f), "x\n");
     mkdirSync(join(kit, "candidate"));
     mkdirSync(join(kit, "lastgood"));
+    mkdirSync(join(kit, "app"));
     writeFileSync(join(kit, "selftest-box.sh"), readFileSync(join(REPO, "release/selftest-box.sh")));
     const fake = (name: string, body: string) => {
       writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${calls}"\n${body}\n`);

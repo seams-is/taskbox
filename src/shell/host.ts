@@ -1,6 +1,6 @@
 // What the background process reads from this Mac, with Apple's own tools by full path. Read only: every
 // macOS setting is shown as a check, never changed. Tests use a fake Host.
-import { existsSync, statfsSync, statSync } from "node:fs";
+import { statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { realClock } from "../clock.ts";
 import type { Runner } from "../controller/run.ts";
@@ -19,9 +19,6 @@ export const DISK_FLOOR_GB = 50;
 export const DISK_HARD_GB = 10;
 // Memory pressure above normal this long holds new work back (a reason, never Needs you).
 export const PRESSURE_MS = 10 * 60_000;
-// Where taskbox looks for Tart, until setup's Tools step downloads its own pinned copy.
-export const TART_PATHS = ["/opt/homebrew/bin/tart", "/usr/local/bin/tart"];
-export const findTart = (exists: (p: string) => boolean = existsSync): string | undefined => TART_PATHS.find(exists);
 // The root-owned setuid Softnet the pkg places. VM work needs it: without it a VM could reach the LAN.
 export const SOFTNET = "/Library/Application Support/Taskbox/softnet/softnet";
 export function softnetReady(path = SOFTNET): boolean {
@@ -46,6 +43,13 @@ export interface SetupHost {
   checks(o: Offers): Promise<{ failed: { text: string; fix: string }[]; shown: string[] }>;
   tailscale(): Promise<"up" | "no-app" | "not-up">;
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
+  github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
+}
+
+// What setup's Tools and GitHub steps do on a real Mac (setup/tart.ts, setup/github.ts); tests pass fakes.
+export interface SetupTools {
+  tart(): Promise<{ ok: true; path: string; fetched: boolean } | { ok: false; why: string }>;
+  github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
 }
 
 export interface RealHost extends Host, SetupHost {
@@ -54,7 +58,7 @@ export interface RealHost extends Host, SetupHost {
   tailnetAddress(): string | undefined;
 }
 
-export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady): RealHost {
+export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools): RealHost {
   const macos = async () => Number((await read(run, [SW_VERS, "-productVersion"]))?.split(".")[0] ?? 0);
   const disk = () => {
     const s = statfsSync(home);
@@ -136,10 +140,16 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       const t = await tailnet();
       return t.ok ? (t.state.running ? "up" : "not-up") : t.why === "no-app" ? "no-app" : "not-up";
     },
-    // Tart is downloaded by taskbox (pinned by hash in versions.json) in a later step; here it is only looked for.
+    // The pinned Tart, downloaded by hash into taskbox's own folder; Softnet is the pkg's.
     async tools() {
-      for (const p of TART_PATHS) if ((await run([p, "--version"], { limitMs: 10_000, maxBytes: 4_000 }).catch(() => undefined))?.code === 0) return { state: "done", detail: `Tart at ${p}` };
-      return { state: "failed", detail: "Tart isn't on this Mac: taskbox's own Tart download isn't built yet" };
+      if (!tools) return { state: "failed", detail: "taskbox's Tart download isn't wired here" };
+      const t = await tools.tart();
+      if (!t.ok) return { state: "failed", detail: t.why };
+      if (!softnet()) return { state: "failed", detail: `Tart is ready, but Softnet isn't at ${SOFTNET}: VM work needs it. Install taskbox again from its pkg (an admin must approve).` };
+      return { state: "done", detail: `Tart ${t.fetched ? "downloaded" : "ready"} at ${t.path}; Softnet in place` };
+    },
+    async github() {
+      return tools ? tools.github() : { state: "failed", detail: "Connect GitHub isn't wired here" };
     },
   };
   return self;

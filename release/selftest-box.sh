@@ -121,7 +121,7 @@ for mode in fresh upgrade; do
     /bin/sleep 5
   done
   echo "done: $mode VM started"
-  /usr/bin/tar -C "$KIT" -cf - versions candidate lastgood selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
+  /usr/bin/tar -C "$KIT" -cf - versions candidate lastgood app selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
   # In the background and waited for, so a ^C, a dropped ssh or the time limit acts at once.
   "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh "$mode" &
   wait $! || result=1
