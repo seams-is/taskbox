@@ -43,6 +43,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
     notices: a.notices,
+    offers: a.model.settings.offers,
   });
   return async (req, write, end) => {
     // A person's yes is a proof made by Taskbox.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.

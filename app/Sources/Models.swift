@@ -72,6 +72,13 @@ struct Step: Decodable, Identifiable {
   var id: String { step }
 }
 
+// Something the person should see (src/shell/agent.ts notice): at is ms since 1970.
+struct Notice: Decodable, Identifiable {
+  let id: String
+  let at: Double
+  let text: String
+}
+
 struct PairingCode: Decodable, Identifiable {
   let peer: String
   let code: String
@@ -91,6 +98,8 @@ struct Snapshot: Decodable {
   let services: [ServiceRow]?
   let peerServices: [String: [ServiceRow]]?
   let steps: [Step]?
+  let notices: [Notice]?
+  let offers: [String: Bool]? // what this Mac offers: vm, host, github, noSecrets
 }
 
 // Any other answer: a command's, setup's, hello's or pairing's.
@@ -103,6 +112,10 @@ struct Reply: Decodable {
   var peer: String?
   var code: String?
   var hello: Hello?
+  // update's answers: nothing newer, a release downloaded and checked, or the version it's updating to.
+  var none: String?
+  var ready: String?
+  var version: String?
 
   struct Ask: Decodable { let account: String?; let offers: Bool? }
   struct Hello: Decodable {
