@@ -28,6 +28,7 @@ export function status(m: Model, now: number): StatusAnswer {
     version: m.install.version,
     protocol: PROTOCOL,
     sleeps: m.facts.sleeps,
+    ...(m.facts.fileVault !== undefined ? { fileVault: m.facts.fileVault } : {}),
     install: m.install.state,
     ...(m.install.updating ? { phase: m.install.updating.phase, updateTo: m.install.updating.to } : {}),
     ...(m.install.state === "setting-up" ? { setup: { n: at < 0 ? steps.length : at + 1, of: steps.length, ...(step?.state === "waiting-on-you" ? { waiting: step.detail ?? steps[at]! } : {}) } } : {}),
@@ -77,9 +78,14 @@ export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefin
   const r = reach(p, f, now);
   if (!r) return undefined;
   const since = p.read?.at ?? p.watchingSince;
-  if (r === "offline")
-    return { word: "Offline", detail: p.read?.status.sleeps ? `asleep, or off (sleep is on): wake ${p.name}, or turn its sleep off in System Settings` : `off, asleep or off the network: check ${p.name} is on and signed in to Tailscale`, since };
-  if (r === "not-answering") return { word: "Waiting for login", detail: `log in on ${p.name}, or taskbox isn't running`, since };
+  const unlock = `unlock ${p.name} at its screen or through Screen Sharing`;
+  if (r === "offline") {
+    const s = p.read?.status;
+    if (s?.fileVault) return { word: "Offline", detail: `may be waiting for its disk to be unlocked: ${unlock}${s.sleeps ? `, or wake it (sleep is on)` : ""}`, since };
+    return { word: "Offline", detail: s?.sleeps ? `asleep, or off (sleep is on): wake ${p.name}, or turn its sleep off in System Settings` : `off, asleep or off the network: check ${p.name} is on and signed in to Tailscale`, since };
+  }
+  if (r === "not-answering")
+    return { word: "Waiting for login", detail: p.read?.status.fileVault ? `may be waiting for its disk to be unlocked: ${unlock}, or log in there` : `log in on ${p.name}, or taskbox isn't running`, since };
   if (r === "version-mismatch")
     return p.read!.protocol < PROTOCOL
       ? { word: "Needs you", detail: `taskbox on ${p.name} is older than this Mac's: update it`, action: "Update" }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
-import { CLOCK_EVERY_MS, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
 
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false };
 
@@ -84,4 +84,26 @@ test("the time server is the one macOS uses, else Apple's", () => {
   expect(timeServer(join(dir, "ntp.conf"))).toBe("time.euro.apple.com");
   expect(timeServer(join(dir, "none"))).toBe("time.apple.com");
   rmSync(dir, { recursive: true });
+});
+
+test("FileVault is read from fdesetup once an hour and announced; an unreadable answer keeps the last one", async () => {
+  const m = { now: 0, out: "FileVault is On.\n", reads: 0 };
+  const run: Runner = async (argv) => {
+    if (argv[0] === FDESETUP) {
+      m.reads++;
+      return m.out ? { code: 0, stdout: m.out, stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "no", timedOut: false, tooBig: false };
+    }
+    return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
+  };
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => m.now, () => true);
+  expect((await host.facts()).fileVault).toBe(true);
+  m.out = "FileVault is Off.\n";
+  expect((await host.facts()).fileVault).toBe(true);
+  expect(m.reads).toBe(1);
+  m.now += FILEVAULT_EVERY_MS;
+  expect((await host.facts()).fileVault).toBe(false);
+  m.out = "";
+  m.now += FILEVAULT_EVERY_MS;
+  expect((await host.facts()).fileVault).toBe(false);
+  expect(fileVaultOf("garbage")).toBeUndefined();
 });

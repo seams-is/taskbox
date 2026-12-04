@@ -41,6 +41,26 @@ describe("failure walks", () => {
     expect(box.item("k").state).toBe("waiting");
   });
 
+  test("a FileVault box that goes quiet may be at its unlock screen: peers say to unlock it; one that didn't announce it shows plain Offline", () => {
+    const { box, b, tick } = pair2();
+    relay(box, b, BOX_KEY);
+    expect(b.m.peers[BOX]!.read!.status).not.toHaveProperty("fileVault");
+    box.ok({ type: "facts", facts: { fileVault: true } });
+    relay(box, b, BOX_KEY);
+    expect(b.m.peers[BOX]!.read!.status.fileVault).toBe(true);
+    tick(41 * S);
+    tick(3 * M);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing" });
+    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing, or log in there" });
+    const other = pair2();
+    other.box.ok({ type: "facts", facts: { fileVault: false } });
+    relay(other.box, other.b, BOX_KEY);
+    other.tick(41 * S);
+    other.tick(3 * M);
+    expect(word(other.b.m, other.b.now, BOX)).toMatchObject({ word: "Offline", detail: "off, asleep or off the network: check taskbox-1 is on and signed in to Tailscale" });
+  });
+
   test("power cut: Stale, Offline with lost contact, Waiting for login, then the work shows interrupted", () => {
     const { box, b, tick } = pair2();
     box.ok({ type: "facts", facts: { sleeps: true } });
