@@ -36,8 +36,10 @@ describe("the kit", () => {
     expect(repoSlug("https://example.com/x/y")).toBeUndefined();
   });
 
-  // git archive, gzip and two bun runs: a few seconds alone, far longer beside the whole suite.
-  test("a built release passes install's checks against its own signers file, and only that file changed", async () => {
+  // test.serial, as each test here past 50 ms alone (test/setup.ts): beside others' spawnSync, ssh-keygen's
+  // time limit in verifyRelease could fire before its answer is read. git, gzip and two bun runs take a
+  // few seconds alone and far longer beside the whole suite.
+  test.serial("a built release passes install's checks against its own signers file, and only that file changed", async () => {
     {
       const out = mkdtempSync(join(tmpdir(), "taskbox-kit-test-"));
       const key = newKey();
@@ -49,7 +51,7 @@ describe("the kit", () => {
       const tarball = new Uint8Array(readFileSync(join(out, "taskbox-v9.9.9-rc.9.tar.gz")));
       const { createHash } = await import("node:crypto");
       const v = await verifyRelease(realKeygen, { statement, signature: new Uint8Array(readFileSync(join(out, "statement.json.sig"))), pinned: signersText(key), workRoot: mkdtempSync(join(tmpdir(), "taskbox-kit-v-")), installed: null, tarballSha256: createHash("sha256").update(tarball).digest("hex") });
-      expect(v.ok).toBe(true);
+      expect(v.ok ? "verified" : v.why).toBe("verified");
       // The unpacked tree hashes to the signed tree, and differs from the commit only in the signers file.
       const dir = mkdtempSync(join(tmpdir(), "taskbox-kit-x-"));
       spawnSync("/usr/bin/tar", ["-xzf", join(out, "taskbox-v9.9.9-rc.9.tar.gz"), "-C", dir, "--strip-components", "1"]);
@@ -86,7 +88,7 @@ describe("the scripts", () => {
     expect(r.stdout + r.stderr).toContain("release/selftest.sh VERSION");
   });
 
-  test("the terminal types each answer only once its prompt shows, and every key arrives", () => {
+  test.serial("the terminal types each answer only once its prompt shows, and every key arrives", () => {
     const kit = mkdtempSync(join(tmpdir(), "taskbox-pty-"));
     const log = join(kit, "t.tty");
     // A sudo-like prompt with echo off after a pause, then a typed yes.
@@ -98,7 +100,7 @@ describe("the scripts", () => {
     expect(r.status).toBe(0);
   }, 30_000);
 
-  test("the guest's environment snapshot sees a changed PATH, a new file in ~/.ssh and a new ssh first on PATH", () => {
+  test.serial("the guest's environment snapshot sees a changed PATH, a new file in ~/.ssh and a new ssh first on PATH", () => {
     const home = mkdtempSync(join(tmpdir(), "taskbox-env-"));
     const snap = () => spawnSync("/bin/sh", [join(REPO, "release/selftest-guest.sh"), "--env-snapshot"], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } }).stdout;
     const before = snap();
@@ -141,7 +143,7 @@ esac`);
     return { r, calls: existsSync(calls) ? readFileSync(calls, "utf8") : "", kitGone: !existsSync(kit) };
   }
 
-  test("it pauses the box, runs both VMs, deletes them, resumes the box and removes the kit", () => {
+  test.serial("it pauses the box, runs both VMs, deletes them, resumes the box and removes the kit", () => {
     const b = box({});
     expect(b.r.status).toBe(0);
     expect(b.calls).toContain("taskbox pause --reason taskbox release self-test");
@@ -151,14 +153,14 @@ esac`);
     expect(b.kitGone).toBe(true);
   }, 40_000);
 
-  test("a failed scenario fails the run, and the VMs and the pause are still undone", () => {
+  test.serial("a failed scenario fails the run, and the VMs and the pause are still undone", () => {
     const b = box({ guest: "failed" });
     expect(b.r.status).toBe(1);
     expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(2);
     expect(b.calls).toContain("taskbox resume");
   }, 40_000);
 
-  test("a box someone else paused is waited for, never used or resumed", () => {
+  test.serial("a box someone else paused is waited for, never used or resumed", () => {
     const b = box({ state: "Paused by you since 14:02", limit: 2 });
     expect(b.r.status).not.toBe(0);
     expect(b.r.stdout).toContain("waiting: the box is paused by someone else");
