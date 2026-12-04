@@ -1,0 +1,97 @@
+// The background process's local socket, as the CLI uses it (src/shell/socket.ts): one JSON line in, JSON
+// lines out, same user only. The app keeps no state of its own: it shows the last answer and sends events.
+import Foundation
+
+enum Agent {
+  // TASKBOX_SOCKET points the app at a background process on temp folders (app/dev.ts) and stops it
+  // registering the real one.
+  static let override = ProcessInfo.processInfo.environment["TASKBOX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
+  static let socketPath = override ?? FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/taskbox/agent.sock").path
+  static let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/taskbox/agent.log").path
+
+  struct Failure: Error { let why: String }
+
+  static func connect(timeout: Int = 0) throws -> Int32 {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw Failure(why: String(cString: strerror(errno))) }
+    var on: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    if timeout > 0 {
+      var tv = timeval(tv_sec: timeout, tv_usec: 0)
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let path = Array(socketPath.utf8)
+    guard path.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+      close(fd)
+      throw Failure(why: "the socket path is too long: \(socketPath)")
+    }
+    withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }
+    let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+    let r = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, size) } }
+    guard r == 0 else {
+      let why = String(cString: strerror(errno))
+      close(fd)
+      throw Failure(why: why)
+    }
+    return fd
+  }
+
+  // Sends one request; hands each answer line to `line` until it returns false or the agent closes.
+  static func exchange(_ request: Data, timeout: Int = 0, line: (Data) -> Bool) throws {
+    let fd = try connect(timeout: timeout)
+    defer { close(fd) }
+    var out = request
+    out.append(0x0A)
+    try out.withUnsafeBytes { raw in
+      var sent = 0
+      while sent < raw.count {
+        let n = write(fd, raw.baseAddress! + sent, raw.count - sent)
+        if n <= 0 { throw Failure(why: String(cString: strerror(errno))) }
+        sent += n
+      }
+    }
+    var buf = Data()
+    var chunk = [UInt8](repeating: 0, count: 65536)
+    while true {
+      let n = read(fd, &chunk, chunk.count)
+      if n == 0 { return }
+      if n < 0 { throw Failure(why: errno == EAGAIN ? "taskbox didn't answer in time" : String(cString: strerror(errno))) }
+      buf.append(chunk, count: n)
+      while let nl = buf.firstIndex(of: 0x0A) {
+        let one = buf[buf.startIndex..<nl]
+        buf.removeSubrange(buf.startIndex...nl)
+        if !line(Data(one)) { return }
+      }
+    }
+  }
+
+  // One request and its first answer. Never throws: a failure comes back as { ok: false, why }.
+  @MainActor static func ask(_ request: [String: Any]) async -> Reply {
+    guard let data = try? JSONSerialization.data(withJSONObject: request) else { return Reply(why: "bug: a request the app couldn't write") }
+    return await Task.detached {
+      var got: Reply?
+      do {
+        // Setup's checks can take a while; nothing else comes near this.
+        try exchange(data, timeout: 120) { l in
+          got = (try? JSONDecoder().decode(Reply.self, from: l)) ?? Reply(why: "bug: an answer the app couldn't read")
+          return false
+        }
+      } catch let e as Failure {
+        return Reply(why: "taskbox isn't answering on this Mac (\(e.why)). Its log is \(logPath).")
+      } catch {
+        return Reply(why: error.localizedDescription)
+      }
+      return got ?? Reply(why: "taskbox closed the connection without answering")
+    }.value
+  }
+
+  // An event for the engine, here or on the Mac named. person: Touch ID or this Mac's password just passed.
+  @MainActor static func send(_ event: [String: Any], on mac: String? = nil, person: Bool = false) async -> Reply {
+    var req: [String: Any] = ["op": "command", "event": event, "person": person]
+    if let mac { req["on"] = mac }
+    return await ask(req)
+  }
+}

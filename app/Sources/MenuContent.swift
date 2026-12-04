@@ -1,0 +1,193 @@
+// The menu: this Mac and each paired Mac with its word, its live work, what needs you, and the alarms.
+// Every button sends one event to the engine; what changes comes back through the feed.
+import AppKit
+import SwiftUI
+
+struct MenuContent: View {
+  let feed: Feed
+  @Environment(\.openWindow) private var openWindow
+  @State private var note: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if let s = feed.snapshot {
+        content(s)
+      } else if let p = feed.problem {
+        problem(p)
+      } else {
+        Text("Connecting to taskbox…").foregroundStyle(.secondary)
+      }
+      if let note {
+        Text(note).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+      }
+      Divider()
+      HStack {
+        Button("Add a Mac…") { show("add") }
+        if let s = feed.snapshot, s.install != "installed" { Button("Set up…") { show("setup") } }
+        Spacer()
+        Button("Quit") { NSApp.terminate(nil) }
+      }
+    }
+    .padding(14)
+    .frame(width: 360)
+  }
+
+  @ViewBuilder private func content(_ s: Snapshot) -> some View {
+    if let banner = s.view.banner { Label(banner, systemImage: "wifi.slash").foregroundStyle(.orange) }
+    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act)
+    ForEach(s.view.peers) { p in
+      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act)
+    }
+    if !s.view.needsYou.isEmpty {
+      Divider()
+      Text("Needs you").font(.headline)
+      ForEach(s.view.needsYou) { n in needs(n, s) }
+    }
+    ForEach(s.pairing ?? []) { p in PairingRow(pairing: p, act: act) }
+    if !s.view.alarms.isEmpty {
+      Divider()
+      ForEach(s.view.alarms) { a in
+        Label(a.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
+      }
+    }
+  }
+
+  @ViewBuilder private func needs(_ n: NeedsYou, _ s: Snapshot) -> some View {
+    let on = n.mac == s.name ? nil : n.mac
+    VStack(alignment: .leading, spacing: 4) {
+      Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").fixedSize(horizontal: false, vertical: true)
+      HStack {
+        if let item = n.item {
+          Button("Approve") { approve(item, on: on, yes: true) }.buttonStyle(.borderedProminent)
+          Button("Deny") { approve(item, on: on, yes: false) }
+        } else if n.action == "Resume" {
+          Button("Resume") { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
+        } else if n.action == "Pair again" {
+          Button("Pair again") { show("add", n.mac) }
+        } else if setupSteps.contains(n.action) {
+          Button("Open setup") { show("setup") }
+        } else if !n.action.isEmpty {
+          Button(n.action) { if !Open.fix(n.action) { note = "Do this on \(n.mac): \(n.action)." } }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func problem(_ p: Feed.Problem) -> some View {
+    Text(p.text).fixedSize(horizontal: false, vertical: true)
+    switch p.action {
+    case .openLoginItems: Button("Open Login Items") { Open.loginItems() }
+    case .showLog: Button("Show the log") { Open.log() }
+    case nil: EmptyView()
+    }
+  }
+
+  private func approve(_ item: String, on mac: String?, yes: Bool) {
+    act {
+      guard await Person.confirm("\(yes ? "approve" : "deny") \(item)") else { return Reply(why: "Not \(yes ? "approved" : "denied"): Touch ID or the password didn't pass.") }
+      return await Agent.send(["type": yes ? "approve" : "deny", "id": item], on: mac, person: true)
+    }
+  }
+
+  private func act(_ send: @escaping @MainActor () async -> Reply) {
+    note = nil
+    Task { @MainActor in
+      let r = await send()
+      if !r.ok { note = r.why ?? "taskbox refused, without a reason: a bug to report" }
+    }
+  }
+
+  private func show(_ id: String, _ value: String? = nil) {
+    if let value { openWindow(id: id, value: value) } else { openWindow(id: id) }
+    NSApp.activate()
+  }
+}
+
+let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "permissions", "pair"]
+
+struct MacRow: View {
+  let name: String
+  let here: Bool
+  let headline: Headline?
+  let items: [ItemRow]
+  let services: [ServiceRow]
+  let generation: Int?
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 6) {
+        Circle().fill(headline?.color ?? .gray).frame(width: 8, height: 8)
+        Text(name).font(.headline)
+        if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
+        Spacer()
+        control
+      }
+      TimelineView(.periodic(from: .now, by: 5)) { t in
+        Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
+      }
+      ForEach(items.filter(\.live)) { i in
+        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      ForEach(services.filter { $0.state != "closed" && $0.state != "failed" }) { sv in
+        if let u = sv.url, let url = URL(string: u) { Link("Service \(sv.id): \(u)", destination: url).font(.caption) } else { Text("Service \(sv.id): \(sv.state)").font(.caption).foregroundStyle(.secondary) }
+      }
+    }
+  }
+
+  @ViewBuilder private var control: some View {
+    let on = here ? nil : name
+    if let h = headline, h.grey != true {
+      if h.word == "Paused", let g = generation {
+        Button("Resume") { act { await Agent.send(["type": "resume", "generation": g], on: on) } }.controlSize(.small)
+      } else if ["Ready", "Running", "Needs you"].contains(h.word) {
+        Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
+      }
+    }
+  }
+}
+
+struct PairingRow: View {
+  let pairing: PairingCode
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+  @State private var theirs = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Pairing with \(pairing.peer). This Mac's code: \(pairing.code)").font(.callout)
+      HStack {
+        TextField("The code \(pairing.peer) shows", text: $theirs).textFieldStyle(.roundedBorder)
+        Button("Confirm") {
+          let code = theirs.filter(\.isNumber)
+          act {
+            guard await Person.confirm("pair with \(pairing.peer)") else { return Reply(why: "Not paired: Touch ID or the password didn't pass.") }
+            return await Agent.ask(["op": "confirm", "peer": pairing.peer, "code": code, "person": true])
+          }
+        }.disabled(theirs.filter(\.isNumber).count != 6)
+      }
+    }
+  }
+}
+
+extension Headline {
+  func line(_ now: Date) -> String {
+    let clock = Date.FormatStyle().hour().minute()
+    var tail = detail.isEmpty ? [] : [detail]
+    if let since { tail.append("since \(Date(timeIntervalSince1970: since / 1000).formatted(clock))") }
+    if grey == true, let asOf { tail.append("as of \(max(0, Int(now.timeIntervalSince1970 - asOf / 1000))) s ago") }
+    return tail.isEmpty ? word : "\(word): \(tail.joined(separator: ", "))"
+  }
+
+  var color: Color {
+    if grey == true { return .gray }
+    switch word {
+    case "Ready": return .green
+    case "Running": return .blue
+    case "Needs you": return .orange
+    case "Paused": return .yellow
+    case "Offline", "Waiting for login": return .gray
+    default: return .purple
+    }
+  }
+}
