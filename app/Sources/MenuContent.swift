@@ -115,7 +115,7 @@ struct MenuContent: View {
   }
 }
 
-let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "permissions", "pair"]
+let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"]
 
 struct MacRow: View {
   let name: String

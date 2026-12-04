@@ -9,7 +9,7 @@ struct SetupView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var reply: Reply?
   @State private var busy = false
-  @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "gui": false, "noSecrets": false]
+  @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false]
   @State private var wrongAccount = false
 
   private var installed: Bool { feed.snapshot?.install == "installed" || reply?.installed == true }
@@ -58,15 +58,12 @@ struct SetupView: View {
         .fixedSize(horizontal: false, vertical: true)
       Toggle("VM work: Linux and macOS VMs that reach the internet, never this Mac or your network", isOn: bind("vm"))
       Toggle("Host work: commands and whole-Mac workspaces in this account", isOn: bind("host"))
-      Toggle("GUI host work: other Macs may drive apps on this screen", isOn: bind("gui"))
       Toggle("GitHub jobs, in VMs", isOn: bind("github"))
       Toggle("No secrets: work here never receives secret values", isOn: bind("noSecrets"))
       HStack {
         Spacer()
         Button("Continue") {
-          var o = offers
-          if o["gui"] == true { o["host"] = true }
-          Task { await pass(["offers": o]) }
+          Task { await pass(["offers": offers]) }
         }.keyboardShortcut(.defaultAction)
       }
     }
@@ -131,7 +128,6 @@ let stepNames = [
   "tools": "Tools for VMs",
   "agent": "taskbox in the background",
   "github": "GitHub",
-  "permissions": "Screen Recording and Accessibility",
   "pair": "Your other Macs",
 ]
 
