@@ -16,10 +16,6 @@ import { listedReleases, type Listed } from "../update/pick.ts";
 import { readMarks, writeMarks } from "../update/records.ts";
 import { CHILD_FILE, startUpdateOp, UPDATE_EVENTS } from "../update/start.ts";
 import { trustWaiting } from "../trust.ts";
-import { trialOf } from "../trialresult.ts";
-import { loopState } from "../core/paths.ts";
-import { uidOf } from "../accounts.ts";
-import { markBad } from "../update/records.ts";
 import { update } from "../copy/index.ts";
 
 export const updatePass: PlacedMaker = {
@@ -87,11 +83,8 @@ export const updatePass: PlacedMaker = {
       }
       const u = updateOf(c.cfg, installed);
       const offsetMin = -new Date(now).getTimezoneOffset();
-      // The loop's own record of its trials, the service account's; one that can't be read waits.
-      const svc = await uidOf(c.sys, c.p.service).catch(() => undefined);
-      const trial = (v: string) => (svc === undefined ? ("none" as const) : trialOf({ dir: loopState(c.p.state).events, owner: svc }, v));
       const fresh = now - listedAt < CHECK_EVERY_MS ? listed : undefined;
-      let step = autoStep({ now, offsetMin, u, channel: u.channel, installed, marks, running: all, hold: workspaceHold(c.p.workspaces, root, now), listed: fresh, tried, trial });
+      let step = autoStep({ now, offsetMin, u, channel: u.channel, installed, marks, running: all, hold: workspaceHold(c.p.workspaces, root, now), listed: fresh, tried });
       if (step.kind === "list") {
         if (!c.cfg.publicRepo) return;
         try {
@@ -106,7 +99,7 @@ export const updatePass: PlacedMaker = {
           listed = [];
           return;
         }
-        step = autoStep({ now, offsetMin, u, channel: u.channel, installed, marks, running: all, hold: workspaceHold(c.p.workspaces, root, now), listed, tried, trial });
+        step = autoStep({ now, offsetMin, u, channel: u.channel, installed, marks, running: all, hold: workspaceHold(c.p.workspaces, root, now), listed, tried });
       }
       if (step.kind === "held" && step.line !== heldSaid) {
         heldSaid = step.line;
@@ -114,12 +107,6 @@ export const updatePass: PlacedMaker = {
         try {
           events.write({ type: "update.held", actor: "taskbox", subject: "box", text: update.heldEvent(`${step.line[0]!.toUpperCase()}${step.line.slice(1)}`, HOLD_MAX_MS / 3600_000).slice(0, 240) });
         } catch {}
-      }
-      if (step.kind === "bad") {
-        writeMarks(updateFiles(s).marks, markBad(readMarks(updateFiles(s).marks, root), step.version, step.why, now), { rootUid: root });
-        log(update.logTrialBad(step.version, step.why));
-        events.write({ type: "update.trial-failed", actor: "taskbox", subject: "box", text: update.trialFailedEvent(step.version).slice(0, 240), data: { version: step.version } });
-        return;
       }
       if (step.kind !== "start") return;
       tried.add(step.key);
