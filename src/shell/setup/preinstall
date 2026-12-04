@@ -87,6 +87,7 @@ del_account() {
   [ -n "$got_uid" ] || return 0
   if [ "$got_uid" != "$uid" ] || { [ -n "$guid" ] && [ "$got_guid" != "$guid" ]; }; then add kept "the account $name: it isn't the one taskbox v3 made, so it was left alone"; return 0; fi
   home=$("$DSCL" . -read "/Users/$name" NFSHomeDirectory 2> /dev/null | awk '{ print $2 }')
+  case "$home" in /var/empty | /private/var/empty | /dev/null) home="" ;; esac
   if "$SYSADMINCTL" -deleteUser "$name" -keepHome > /dev/null 2>&1; then
     add removed "the account $name, which taskbox v3 made${home:+ (its home folder $home is kept: delete it when you no longer need what is in it)}"
   else add missed "the account $name couldn't be deleted: delete it in System Settings, Users & Groups"; fi

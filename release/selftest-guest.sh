@@ -240,7 +240,7 @@ v3_installed() {
   [ -s "$LOGS/v3.parts" ] || { echo "install.sh placed nothing this test knows to look for"; return 1; }
   /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2 >= 400 && $2 < 500' > "$LOGS/v3.accounts"
   echo "taskbox v3 is installed; its accounts:"; /bin/cat "$LOGS/v3.accounts"
-  echo mine > "/Users/$TUSER/mine.txt"
+  echo mine | /usr/bin/sudo -n /usr/bin/tee "/Users/$TUSER/mine.txt" > /dev/null
 }
 moved() {
   ok=0

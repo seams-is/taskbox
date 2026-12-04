@@ -83,6 +83,7 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
       ci: { uid: 502, guid: G(1) },
       "taskbox-agent": { uid: 470, guid: G(2), home: "/private/var/taskbox-agent" },
       taskboxpool1: { uid: 471, guid: G(3) },
+      taskboxnet: { uid: 473, guid: G(7), home: "/var/empty" },
       _taskboxgh: { uid: 999, guid: G(4) }, // not the account v3 recorded
       bob: { uid: 501, guid: G(5) },
       "taskbox-agents": { uid: 401, guid: G(6), realName: "taskbox agents" },
@@ -94,6 +95,7 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
         "taskbox-agent": { role: "agent", uid: 470, guid: G(2).toLowerCase() },
         taskboxpool1: { role: "pool", uid: 471, guid: G(3) },
         _taskboxgh: { role: "gh", uid: 472, guid: G(4) },
+        taskboxnet: { role: "net", uid: 473, guid: G(7) },
         bob: { role: "person", uid: 501, guid: G(5) },
       },
       groups: { "taskbox-pool": { gid: 480 } },
@@ -128,12 +130,13 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     expect(r.calls).toContain("pfctl -a com.apple/250.taskbox -F all");
     expect(r.calls).not.toContain("pfctl -a com.apple/240.taskbox-ws -F all");
     const deleted = r.calls.split("\n").filter((l) => l.startsWith("sysadminctl")).sort();
-    expect(deleted).toEqual(["sysadminctl -deleteUser taskbox-agent -keepHome", "sysadminctl -deleteUser taskbox-agents -keepHome", "sysadminctl -deleteUser taskboxpool1 -keepHome"]);
+    expect(deleted).toEqual(["sysadminctl -deleteUser taskbox-agent -keepHome", "sysadminctl -deleteUser taskbox-agents -keepHome", "sysadminctl -deleteUser taskboxnet -keepHome", "sysadminctl -deleteUser taskboxpool1 -keepHome"]);
     expect(r.calls).toContain("dseditgroup -o delete taskbox-pool");
     // The report, which the app shows once.
     const report = readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8");
     expect(report).toContain("the LaunchDaemon local.taskbox.guard");
     expect(report).toContain("the account taskboxpool1, which taskbox v3 made (its home folder /Users/taskboxpool1 is kept");
+    expect(report).toContain("- the account taskboxnet, which taskbox v3 made\n"); // no home folder worth a word
     expect(report).toContain("the account _taskboxgh: it isn't the one taskbox v3 made, so it was left alone");
     expect(report).toContain("the account ci, which ran taskbox v3's work");
     expect(report).toContain('marked "added by taskbox"');
