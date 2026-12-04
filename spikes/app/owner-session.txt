@@ -1,0 +1,49 @@
+taskbox app spikes: the owner's hands-on session (4 Dec 2026)
+
+In this folder: TaskboxSpike.pkg (v1, Developer ID signed, notarized, stapled), v2/ (the v2 app, notarized,
+for the self-update test), owner.sh, before-login.sh (spike 3), headless.sh (spike 9).
+The certificate and the notary profile are done; nothing here asks for them again.
+Run everything in Terminal from this folder:   cd ~/Desktop/taskbox-spike
+
+1. Install (one Installer approval)
+   open TaskboxSpike.pkg
+   Click through and approve once with your password or Touch ID.
+   Places: /Applications/TaskboxSpike.app (should end up owned by you),
+   /Library/Application Support/TaskboxSpike/softnet (root setuid stand-in), /usr/local/bin/taskbox-spike.
+
+2. Verify, and the self-update test
+   ./owner.sh verify v2
+   Expect: PASS owned by you, PASS setuid runs as root, PASS link, spctl accepted,
+   "REPLACED ok" then version=2.0. The last line shows whether Terminal itself may write into the
+   app (App Management); if macOS asks to allow Terminal to modify apps, choose Don't Allow and note it.
+
+3. Touch ID, notification, Local Network (each pops a system prompt: answer it, note what you saw)
+   /Applications/TaskboxSpike.app/Contents/MacOS/TaskboxSpike se-presence
+       touch the sensor; expect "valid=true" twice
+   open -W /Applications/TaskboxSpike.app --args notify --log=/tmp/n.log; cat /tmp/n.log
+       allow notifications, click Approve on the banner; note whether it asked for Touch ID or password
+   open -W /Applications/TaskboxSpike.app --args lan IP_OF_ANOTHER_MAC_ON_THE_LAN 22 --log=/tmp/l.log; cat /tmp/l.log
+       a "find devices on local networks" prompt should appear; Allow, and expect "lan state=ready"
+
+4. Spike 3 on taskbox-1 (Tailscale before login; Offline vs Waiting for login)
+   ssh taskbox-1 'bash -s box' < before-login.sh              (facts, read-only)
+   ./before-login.sh watch taskbox-1 LAN_IP_OF_TASKBOX_1       (leave running)
+   Restart taskbox-1 (Apple menu > Restart, at the box or over Screen Sharing). Leave it at the login
+   window 5 minutes, then log in. Ctrl-C the watch. The log is ~/taskbox-spike3-*.log; send it back.
+
+5. Spike 9 on taskbox-1 (headless Blender/Unreal, screenshot, click, type). It uses the installed app,
+   so do it before step 6.
+   ssh taskbox-1 mkdir -p spike9 && scp -r /Applications/TaskboxSpike.app headless.sh taskbox-1:spike9/
+   On taskbox-1's screen (Screen Sharing): System Settings > Privacy & Security > Screen & System Audio
+   Recording, and Accessibility: + > ~/spike9/TaskboxSpike.app, turn both on. Then disconnect Screen Sharing.
+   ssh taskbox-1 'bash spike9/headless.sh ~/spike9'
+   It prints a /tmp/taskbox-spike9.* folder with the log and screenshots; copy it back with scp.
+   If nothing renders or captures with no display, fit an HDMI dummy display and run it again.
+   Clean up: ssh taskbox-1 'tccutil reset All is.seams.taskbox.spike; rm -rf ~/spike9 /tmp/taskbox-spike9.*'
+
+6. Remove everything (after 4 and 5), reset its permissions
+   sudo sh -c "$(./owner.sh remove | sed 's/sudo //g')"
+   tccutil reset All is.seams.taskbox.spike
+   rm -f /tmp/n.log /tmp/l.log
+   Then drag this folder to the Bin.
+
