@@ -68,8 +68,6 @@ export class FakeMac implements Procs {
   // Tart processes this account's Tart doesn't know: the person's own, or another account's.
   foreign: { name: string; uid: number }[] = [];
   freeGB = 40;
-  ramGB = 64;
-  pressure = 1;
   hostRssKB = 1_000_000;
   // How a job's command behaves, by the command's first word. Default: starts, prints, exits 0.
   commands = new Map<string, Behave>();
@@ -128,11 +126,6 @@ export class FakeMac implements Procs {
     const [cmd, ...a] = argv;
     const err = (s: string) => (c as { stderr?: string[] }).stderr?.push(s) ?? c.line(s);
     if (cmd === TART) return this.tart(a, c, err);
-    if (cmd === "/usr/sbin/sysctl") {
-      if (a[1] === "hw.memsize") c.line(String(this.ramGB * 1e9));
-      if (a[1] === "kern.memorystatus_vm_pressure_level") c.line(String(this.pressure));
-      return c.exit();
-    }
     if (cmd === "/usr/bin/vm_stat") {
       c.line("Mach Virtual Memory Statistics: (page size of 16384 bytes)");
       for (const k of ["Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"]) c.line(`${k}: ${k === "Pages free" ? Math.round((this.freeGB * 1e9) / 16384) : 0}.`);
@@ -250,8 +243,7 @@ export class Work {
   }
   alive = async () => [...(await this.vm.alive()), ...(await this.host.alive())];
   async observe() {
-    const facts = await this.vm.observe(this.ctx);
-    return { facts, checks: this.guard.checks(this.guard.last!), ramGB: this.guard.last?.ramGB };
+    return this.vm.observe(this.ctx);
   }
   outputs(id: string) {
     const f = folderIn(this.ctx.dir(id)).outputs;
@@ -275,11 +267,11 @@ export interface Rig {
   hub: RunnerHub & { deleted: number[]; jits: string[] };
 }
 
-export function rig(o: { disk?: { freeGB: number; totalGB: number } } = {}): Rig {
+export function rig(): Rig {
   const mac = new FakeMac();
   const root = mkdtempSync(join(tmpdir(), "work-"));
   const tart = new Tart(mac, { bin: TART, home: "/Users/builder", softnet: SOFTNET });
-  const guard = new Guard({ procs: mac, tart, uid: UID, disk: root, statfs: () => o.disk ?? { freeGB: 400, totalGB: 1000 } });
+  const guard = new Guard({ procs: mac, tart, uid: UID });
   const r: Rig = {
     mac,
     events: [],

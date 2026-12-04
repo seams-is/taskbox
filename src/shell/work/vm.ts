@@ -125,7 +125,7 @@ export class VmExecutor implements Executor {
       ctx.log(`${v.Name}: deleting a stopped taskbox clone nothing owns`);
       await this.d.tart.delete(v.Name);
     }
-    return { vms: Guard.facts(r).vms ?? [] };
+    return Guard.facts(r);
   }
 
   private byId = (id: string) => [...this.runs.values()].find((r) => r.id === id);

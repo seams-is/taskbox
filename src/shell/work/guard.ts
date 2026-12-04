@@ -1,8 +1,8 @@
-// The one resource guard VM work and host work share. It reads the host as it is (RAM, disk, and every Tart
-// VM from the real processes, the person's own and leaked ones included) and re-checks right before each
-// start, so a slot taken from outside taskbox sends the item back to Waiting (W15) instead of failing.
-import { statfsSync } from "node:fs";
-import type { CheckId, Facts, WorkKind } from "../../engine/index.ts";
+// The one resource guard VM work and host work share. It reads the host as it is (free memory, and every
+// Tart VM from the real processes, the person's own and leaked ones included) and re-checks right before
+// each start, so room taken from outside taskbox sends the item back to Waiting (W15) instead of failing.
+// Disk floors and the RAM the engine budgets are the shell's facts (src/shell/host.ts).
+import type { Facts, WorkKind } from "../../engine/index.ts";
 import { MACOS_VM_LIMIT, MEMORY_SPARE_GB } from "../../engine/index.ts";
 import { parseVmStat } from "../../memory.ts";
 import type { Procs } from "./proc.ts";
@@ -10,13 +10,6 @@ import type { Tart } from "./tart.ts";
 
 // Every VM taskbox starts is named tb-<item id>, or tb-warm-<n> for a runner waiting for GitHub.
 export const OWN_VM = /^tb-[A-Za-z0-9._-]{1,64}$/;
-
-// Disk: no new work under max(50 GB, 10%) free (the spec's floor); under 20 GB the newest running item ends.
-export const DISK_FLOOR_GB = 50;
-export const DISK_FLOOR_SHARE = 0.1;
-export const DISK_HARD_GB = 20;
-// Memory pressure that stays high this long holds new work back; it clears by itself.
-export const PRESSURE_MS = 10 * 60_000;
 
 export interface SeenVm {
   name: string;
@@ -28,11 +21,7 @@ export interface SeenVm {
 
 export interface Reading {
   at: number;
-  ramGB?: number;
-  freeRamGB?: number;
-  pressure?: number; // kern.memorystatus_vm_pressure_level: 1 normal, 2 high, 4 very high
-  freeDiskGB?: number;
-  diskGB?: number;
+  freeRamGB?: number; // what macOS can give at once: free, inactive, speculative and purgeable pages
   vms?: SeenVm[]; // undefined: the process list couldn't be read
 }
 
@@ -40,21 +29,9 @@ export interface GuardDeps {
   procs: Procs;
   tart: Tart;
   uid: number;
-  // The volume work goes on. Read with statfs, which starts no process.
-  disk: string;
-  statfs?: (path: string) => { freeGB: number; totalGB: number } | undefined;
 }
 
 const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
-
-function realStatfs(path: string) {
-  try {
-    const s = statfsSync(path);
-    return { freeGB: (s.bavail * s.bsize) / 1e9, totalGB: (s.blocks * s.bsize) / 1e9 };
-  } catch {
-    return undefined;
-  }
-}
 
 // One line of ps: a Tart VM's run, by whoever started it. tart run <name> [flags].
 export function tartRun(command: string): string | undefined {
@@ -66,17 +43,10 @@ export function tartRun(command: string): string | undefined {
 export class Guard {
   private reserved = new Map<string, { kind: WorkKind; memoryGB: number }>();
   private known = new Map<string, { os: "macos" | "linux"; memoryGB: number }>(); // by name and pid
-  private highSince?: number;
   private lock: Promise<unknown> = Promise.resolve();
   last?: Reading;
 
   constructor(private d: GuardDeps) {}
-
-  private async sysctl(name: string): Promise<number | undefined> {
-    const r = await this.d.procs.run({ argv: ["/usr/sbin/sysctl", "-n", name], env: SYS_ENV, timeoutMs: 5_000 });
-    const n = Number(r.stdout.trim());
-    return r.ok && Number.isFinite(n) ? n : undefined;
-  }
 
   // Every running Tart VM. A VM in another account's Tart can't be asked its OS, so it counts as macOS,
   // which errs toward Apple's limit of 2.
@@ -104,43 +74,15 @@ export class Guard {
   }
 
   async read(): Promise<Reading> {
-    const p = this.d.procs;
-    const [mem, level, vmstat, vms] = await Promise.all([
-      this.last?.ramGB !== undefined ? this.last.ramGB * 1e9 : this.sysctl("hw.memsize"),
-      this.sysctl("kern.memorystatus_vm_pressure_level"),
-      p.run({ argv: ["/usr/bin/vm_stat"], env: SYS_ENV, timeoutMs: 5_000 }),
-      this.vms(),
-    ]);
-    const disk = (this.d.statfs ?? realStatfs)(this.d.disk);
-    const at = p.now();
-    const pressure = level === 1 || level === 2 || level === 4 ? level : undefined;
-    if (pressure !== undefined && pressure > 1) this.highSince ??= at;
-    else if (pressure === 1) this.highSince = undefined;
-    this.last = {
-      at,
-      ...(mem && mem >= 1e9 ? { ramGB: mem / 1e9 } : {}),
-      ...(vmstat.ok && parseVmStat(vmstat.stdout) !== undefined ? { freeRamGB: parseVmStat(vmstat.stdout) } : {}),
-      ...(pressure !== undefined ? { pressure } : {}),
-      ...(disk ? { freeDiskGB: disk.freeGB, diskGB: disk.totalGB } : {}),
-      ...(vms ? { vms } : {}),
-    };
+    const [vmstat, vms] = await Promise.all([this.d.procs.run({ argv: ["/usr/bin/vm_stat"], env: SYS_ENV, timeoutMs: 5_000 }), this.vms()]);
+    const free = vmstat.ok ? parseVmStat(vmstat.stdout) : undefined;
+    this.last = { at: this.d.procs.now(), ...(free !== undefined ? { freeRamGB: free } : {}), ...(vms ? { vms } : {}) };
     return this.last;
   }
 
-  // What the engine is told: every running VM, and the RAM it budgets against.
-  static facts(r: Reading): Partial<Facts> {
-    return { ...(r.vms ? { vms: r.vms.map(({ name, os, taskbox, memoryGB }) => ({ name, os, taskbox, memoryGB })) } : {}), ...(r.ramGB ? { ramGB: r.ramGB } : {}) };
-  }
-
-  // The checks this guard owns, failing now. Unread values fail nothing here; a start re-checks them.
-  checks(r: Reading): CheckId[] {
-    const out: CheckId[] = [];
-    if (r.freeDiskGB !== undefined && r.diskGB !== undefined) {
-      if (r.freeDiskGB < Math.max(DISK_FLOOR_GB, r.diskGB * DISK_FLOOR_SHARE)) out.push("disk");
-      if (r.freeDiskGB < DISK_HARD_GB) out.push("disk-hard");
-    }
-    if (this.highSince !== undefined && r.at - this.highSince >= PRESSURE_MS) out.push("memory");
-    return out;
+  // What the engine is told: every running VM.
+  static facts(r: Reading): Pick<Facts, "vms"> | Record<string, never> {
+    return r.vms ? { vms: r.vms.map(({ name, os, taskbox, memoryGB }) => ({ name, os, taskbox, memoryGB })) } : {};
   }
 
   // Right before a start: room on the host as it is now, counting starts not yet visible as processes. When

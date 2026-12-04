@@ -1,15 +1,20 @@
 // The work executors against a fake Mac: host jobs, VM jobs and sandboxes, warm runner VMs, the shared guard,
 // and what they report to the engine. test/work-real.test.ts runs one real Linux VM, by choice.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installed } from "./engine-kit.ts";
+import { FakeClock, FakeHost, installed as installShell, Net, testKey } from "./shell-kit.ts";
+import { Agent } from "../src/shell/agent.ts";
+import { lifecycle } from "../src/shell/lifecycle.ts";
+import { pathsFor } from "../src/shell/store.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { WORK_EFFECTS, type WorkEffect } from "../src/shell/effects.ts";
 import { orderProblem } from "../src/shell/work/order.ts";
 import { tartRun } from "../src/shell/work/guard.ts";
 import { netArgs } from "../src/shell/work/tart.ts";
-import { item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
+import { FakeVm, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
 
 const archive = (root: string) => {
   const f = join(root, "code.tar");
@@ -270,26 +275,21 @@ describe("the shared guard", () => {
     expect(types(r)).toEqual(["item-no-room"]);
   });
 
-  test("observations: every running VM, leaks marked as taskbox's, the RAM; disk and pressure as checks", async () => {
-    const r = rig({ disk: { freeGB: 15, totalGB: 1000 } });
+  test("observations: every running VM by its process, taskbox's marked, others counted; stopped clones go", async () => {
+    const r = rig();
     r.items.set("a", item("a", { kind: "linux", shape: "workspace" }));
     r.orders.set("a", { image: "ubuntu", command: [] });
     await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
     r.mac.foreign.push({ name: "persons-vm", uid: UID }, { name: "tb-other-account", uid: 502 });
-    r.mac.vms.set("tb-stopped", new (r.mac.vms.get("tb-a")!.constructor as new (os: string) => never)("linux"));
-    r.mac.pressure = 2;
+    r.mac.vms.set("tb-stopped", new FakeVm("linux"));
     const o = await r.work.observe();
-    const facts = o.facts;
-    expect(o.ramGB).toBe(64);
-    expect(facts.vms).toEqual([
+    expect(o.vms).toEqual([
       { name: "tb-a", os: "linux", taskbox: true, memoryGB: 8 },
       { name: "persons-vm", os: "macos", taskbox: false, memoryGB: 0 },
       { name: "tb-other-account", os: "macos", taskbox: false, memoryGB: 0 },
     ]);
-    expect(o.checks).toEqual(["disk", "disk-hard"]);
     expect(r.mac.vms.has("tb-stopped")).toBe(false);
-    await r.mac.advance(10 * 60_000);
-    expect((await r.work.observe()).checks).toContain("memory");
+    await r.work.observe();
     expect(r.logs.filter((l) => l.includes("outside taskbox")).length).toBe(2);
   });
 
@@ -367,6 +367,36 @@ describe("with the engine", () => {
     await pump();
     expect(b.item("e1").state).toBe("done");
     expect(b.item("e1").reason).toBe("exit 0");
+  });
+});
+
+describe("in the shell's agent", () => {
+  test("a host job and a Linux job, submitted with their payloads, run to Done through the real agent and these executors", async () => {
+    const clock = new FakeClock();
+    const r = rig();
+    const dir = mkdtempSync(join(tmpdir(), "work-agent-"));
+    const paths = pathsFor(dir, join(dir, "state"));
+    const agent = new Agent({
+      paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), host: new FakeHost(), transport: new Net().transportFor("box"),
+      executors: [r.work.host, r.work.vm], lifecycle: lifecycle({ paths, unregister: async () => {}, log: () => {}, notify: () => {} }), notify: () => {}, log: (l) => r.logs.push(l),
+    });
+    await agent.start();
+    installShell(agent);
+    agent.local({ type: "set-host-policy", mac: "box", policy: "allow" }, true);
+    r.mac.commands.set("render", (_a, c) => {
+      c.line(STARTED);
+      c.exit({ code: 2 });
+    });
+    expect(agent.local({ type: "submit", item: { id: "h", kind: "host", shape: "job", memoryGB: 4 } }, false, { command: ["render"] }).ok).toBe(true);
+    expect(agent.local({ type: "submit", item: { id: "l", kind: "linux", shape: "job", memoryGB: 4 } }, false, { image: "ubuntu", command: ["make"] }).ok).toBe(true);
+    for (let i = 0; i < 5; i++) {
+      await r.mac.advance(5_000);
+      await clock.advance(5_000);
+    }
+    expect([agent.model.items.h!.state, agent.model.items.h!.reason]).toEqual(["done", "exit 2"]);
+    expect([agent.model.items.l!.state, agent.model.items.l!.reason]).toEqual(["done", "exit 0"]);
+    expect(r.mac.vms.size).toBe(0);
+    agent.stop();
   });
 });
 

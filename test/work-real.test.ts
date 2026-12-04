@@ -24,7 +24,7 @@ function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   const tartConfig = { bin: BIN, home, softnet: null, tartHome: join(home, ".tart") };
   const events: Fact[] = [];
   const lines: string[] = [];
-  const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, disk: root, state: join(root, "state"), noSecrets: () => false, onLine: (_i, l) => lines.push(l) });
+  const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, state: join(root, "state"), noSecrets: () => false, onLine: (_i, l) => lines.push(l) });
   const ctx: ExecutorCtx = {
     now: () => realClock.now(),
     item: (id) => items[id],
