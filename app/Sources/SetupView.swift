@@ -94,11 +94,17 @@ struct SetupView: View {
           VStack(alignment: .leading, spacing: 2) {
             Text(stepNames[s.step] ?? s.step)
             if let d = s.detail { Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            if s.step == "tailscale", s.state != "done" { Button("Open Tailscale") { Open.tailscale() }.controlSize(.small) }
+            // The agent opened Tailscale's installer and ticks this off once Tailscale is up.
+            if s.step == "tailscale", s.state == "waiting-on-you" {
+              HStack {
+                Button("Open the installer again") { Task { await pass(["tailscale": "install"]) } }
+                Button("Later") { Task { await pass(["tailscale": "later"]) } }
+              }.controlSize(.small)
+            }
           }
         }
       }
-      if steps.contains(where: { $0.state == "waiting-on-you" || $0.state == "failed" }) {
+      if steps.contains(where: { ($0.state == "waiting-on-you" && $0.step != "tailscale") || $0.state == "failed" }) {
         HStack {
           Spacer()
           Button("Check again") { Task { await pass() } }.keyboardShortcut(.defaultAction)

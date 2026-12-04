@@ -1,0 +1,69 @@
+#!/bin/sh
+# taskbox's uninstall: the parts the pkg placed as root. Taskbox.app runs it at Remove, from inside itself
+# (Contents/Resources/uninstall), with macOS's one admin approval, after the user's parts are gone. It removes
+#   /usr/local/bin/taskbox                         only while it is taskbox's link into Taskbox.app
+#   /Library/Application Support/Taskbox/softnet   Softnet, root's and setuid, and its licence
+#   /Library/Application Support/Taskbox/          the account record, the note about v3, then the folder
+# and the installer's record of the pkg. It follows no symlink and removes nothing else: a path that isn't as
+# the pkg left it is named and left. Each line it prints is "removed: WHAT" or "left: WHAT (why)".
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+# TASKBOX_UNINSTALL_TEST=ROOT: a made-up Mac in ROOT, owned by the test's user, with pkgutil a stand-in there.
+R=${TASKBOX_UNINSTALL_TEST:-}
+if [ -n "$R" ]; then
+  OWNER=$(/usr/bin/id -u) PKGUTIL=$R/pkgutil
+else
+  [ "$(/usr/bin/id -u)" = 0 ] || { echo "failed: only Taskbox's Remove runs this, with an admin's approval"; exit 1; }
+  OWNER=0 PKGUTIL=/usr/sbin/pkgutil
+fi
+DIR="$R/Library/Application Support/Taskbox"
+LINK="$R/usr/local/bin/taskbox"
+SN="$DIR/softnet"
+gone() { ! [ -e "$1" ] && ! [ -L "$1" ]; }
+
+# The CLI: only taskbox's own link, never a file or a link someone else made.
+if [ -L "$LINK" ]; then
+  case "$(/usr/bin/readlink "$LINK")" in
+    */Taskbox.app/Contents/Helpers/taskbox) /bin/rm -f "$LINK" && echo "removed: the taskbox command ($LINK)" ;;
+    *) echo "left: $LINK (it links to $(/usr/bin/readlink "$LINK"), not to Taskbox)" ;;
+  esac
+elif [ -e "$LINK" ]; then
+  echo "left: $LINK (a file, not taskbox's link)"
+fi
+
+# The folder is root's and no one else may write it, so nothing in it can be swapped while this runs. Softnet's
+# own folder was the account's: it is taken back first, then removed whole (rm follows no link inside it).
+if [ -L "$DIR" ]; then
+  echo "left: $DIR (a symlink, not taskbox's folder)"
+elif [ -d "$DIR" ]; then
+  if [ "$(/usr/bin/stat -f %u "$DIR")" != "$OWNER" ] || [ $((0$(/usr/bin/stat -f %Lp "$DIR") & 022)) -ne 0 ]; then
+    echo "left: $DIR (it isn't root's alone, as the pkg left it)"
+  else
+    if [ -L "$SN" ]; then
+      /bin/rm -f "$SN" && echo "removed: a symlink at $SN"
+    elif [ -d "$SN" ]; then
+      /usr/sbin/chown -h "$OWNER" "$SN" && /bin/chmod -h 700 "$SN" && [ ! -L "$SN" ] && /bin/rm -rf "$SN"
+      if gone "$SN"; then echo "removed: Softnet, the VMs' network filter ($SN)"; else echo "left: $SN (it couldn't be removed)"; fi
+    fi
+    for f in binding.json moved-from-v3.txt; do
+      gone "$DIR/$f" && continue
+      /bin/rm -f "$DIR/$f"
+      if gone "$DIR/$f"; then
+        case "$f" in binding.json) echo "removed: the record of this Mac's taskbox account ($DIR/$f)" ;; *) echo "removed: the note about taskbox v3 ($DIR/$f)" ;; esac
+      else
+        echo "left: $DIR/$f (it couldn't be removed)"
+      fi
+    done
+    if /bin/rmdir "$DIR" 2> /dev/null; then
+      echo "removed: $DIR"
+    else
+      echo "left: $DIR (it holds files taskbox didn't put there: $(/bin/ls -A "$DIR" | /usr/bin/tr '\n' ' '))"
+    fi
+  fi
+fi
+
+if "$PKGUTIL" --pkg-info is.seams.taskbox > /dev/null 2>&1; then
+  if "$PKGUTIL" --forget is.seams.taskbox > /dev/null 2>&1; then echo "removed: the installer's record of taskbox (is.seams.taskbox)"; else echo "left: the installer's record of taskbox (pkgutil --forget failed)"; fi
+fi
+exit 0

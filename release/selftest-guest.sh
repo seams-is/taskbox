@@ -3,7 +3,7 @@
 # (selftest-kit.ts built it; selftest-box.sh copied it in). It runs as the image's user, the one logged in at
 # the VM's screen, which needs sudo without a password. sudo installer stands in for the person who opens the
 # pkg and approves it in Installer.app; nothing after that uses sudo.
-#   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment
+#   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment, 7 Remove
 #   upgrade: the app release below the candidate installed from its pkg and set up, then 2 the update to the
 #            candidate's app with no admin, 4 commands, 3 rollback
 #   move:    taskbox v3 (the last good release) installed with its install.sh, then 5 the candidate's pkg
@@ -184,7 +184,8 @@ agent_answers() {
     /usr/bin/grep -q "parent bundle identifier = is.seams.taskbox$" "$LOGS/agent.print"; } || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
   echo "the agent answers, registered by the app (it runs $APP/Contents/Helpers/taskbox)"
 }
-set_up() { "$TB" setup --offer none --yes; }
+# --later: the VM has no Tailscale, and no one to sign in to it.
+set_up() { "$TB" setup --offer none --yes --later; }
 app_commands() {
   want=$1 ok=0
   for c in "status" "help" "version" "status --json" "services"; do
@@ -222,6 +223,23 @@ app_rollback() {
   app_snapshot > "$LOGS/app.after"
   /usr/bin/diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the rollback didn't put these back as they were (< before, > after)"; return 1; }
   echo "the app, its owner, the CLI link, the account record and the agent are as before the update"
+}
+# Scenario 7: Remove's last part, as the engine opens it (the app with --remove), with sudo standing in for
+# macOS's admin prompt. Afterwards nothing taskbox placed is left, and the report says what went.
+removed_all() {
+  ok=0
+  TASKBOX_SELFTEST_SUDO=1 TASKBOX_REMOVE_REPORT="$LOGS/removed.txt" "$APP/Contents/MacOS/Taskbox" --remove || { echo "Taskbox --remove ended with $?"; ok=1; }
+  /bin/cat "$LOGS/removed.txt" 2>/dev/null || { echo "no report of what was removed"; return 1; }
+  for p in "$TB" "$SUPPORT" "$APP" "$HOME/Library/Application Support/taskbox" "$HOME/Library/Logs/taskbox"; do
+    if [ -e "$p" ] || [ -L "$p" ]; then echo "still here after Remove: $p"; ok=1; fi
+  done
+  /usr/sbin/pkgutil --pkg-info is.seams.taskbox > /dev/null 2>&1 && { echo "the installer still records is.seams.taskbox"; ok=1; }
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && { echo "launchd still has is.seams.taskbox.agent"; ok=1; }
+  /bin/ls "$HOME/.Trash" | /usr/bin/grep -q '^Taskbox' || { echo "Taskbox.app isn't in the Trash"; ok=1; }
+  /usr/bin/grep -q '^- Softnet' "$LOGS/removed.txt" || { echo "the report doesn't name Softnet"; ok=1; }
+  /usr/bin/grep -q '^Not removed' "$LOGS/removed.txt" && ok=1
+  [ $ok -eq 0 ] && echo "Remove took away the app, the agent, the CLI link, Softnet, the account record, the receipt and this account's files"
+  return $ok
 }
 # Scenario 5: v3 is on this Mac, as install.sh left it. What the candidate's pkg must take away.
 v3_parts() {
@@ -276,6 +294,8 @@ fresh)
     step commands "$FIX_BUG" app_commands "$CANDIDATE"
     say "scenario 6: the person's environment"
     step environment "$FIX_BUG taskbox must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
+    say "scenario 7: Remove"
+    step remove "$FIX_BUG Remove must take away everything taskbox placed, and say what it removed." removed_all
   else
     say "scenarios 4 and 6: not run, since the install failed"
   fi ;;

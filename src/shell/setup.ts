@@ -13,6 +13,7 @@ export { type Binding, fileBinding, MACHINE_BINDING } from "./setup/binding.ts";
 export interface SetupAnswers {
   offers?: Offers;
   account?: boolean; // the person said yes to running work as this account
+  tailscale?: "install" | "later"; // open Tailscale's installer again; or finish setup and set Tailscale up before pairing
 }
 
 export interface StepView {
@@ -21,7 +22,7 @@ export interface StepView {
   detail?: string;
 }
 
-export type SetupResult = { ok: true; steps: StepView[]; installed: boolean; ask?: { account?: string; offers?: boolean } } | { ok: false; why: string };
+export type SetupResult = { ok: true; steps: StepView[]; installed: boolean; ask?: { account?: string; offers?: boolean; tailscale?: boolean } } | { ok: false; why: string };
 
 // One pass: the pkg's stand-in (I1), the person's answers, then every step it can judge, in order, stopping at
 // the first one that waits on the person or failed.
@@ -96,14 +97,19 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
         return c.failed.length ? ["failed", `${c.failed.map((f) => `${f.text}: ${f.fix}`).join("; ")}${shown}`] : ["done", `checks pass${shown}`];
       },
     ],
-    // Tailscale is a step of pairing (gap 2): checked here, never needed until a Mac pairs.
+    // Macs reach each other only over the tailnet. Without Tailscale up, setup opens what the person needs
+    // (once, or when they ask again) and waits; the agent's turn re-judges it, so it ticks off by itself.
     [
       "tailscale",
       async () => {
         const t = await h.tailscale();
         if (t === "up") return ["done", "Tailscale is up"];
-        const how = t === "no-app" ? "install Tailscale's app from https://tailscale.com/download/mac and sign in" : "open the Tailscale app and sign in (and approve its VPN in System Settings if it asks)";
-        return ["skipped", `not needed until this Mac pairs; to pair, ${how}`];
+        const cur = m().install.setup.tailscale;
+        const later = "Set up later: this Mac pairs once Tailscale is up (Taskbox's menu, Add a Mac, opens it)";
+        if (ans.tailscale === "later") return ["skipped", later];
+        if (cur.state === "skipped" && ans.tailscale !== "install") return ["skipped", cur.detail ?? later];
+        if (cur.state === "waiting-on-you" && cur.detail && ans.tailscale !== "install") return ["waiting-on-you", cur.detail];
+        return ["waiting-on-you", h.installTailscale ? await h.installTailscale() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in."];
       },
     ],
     [
@@ -136,7 +142,26 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
     if (not) return failed(not);
     if (state !== "done" && state !== "skipped") break;
   }
-  return { ok: true, steps: steps(a), installed: m().install.state === "installed" };
+  const waitsOnTailscale = m().install.setup.tailscale.state === "waiting-on-you";
+  return { ok: true, steps: steps(a), installed: m().install.state === "installed", ...(waitsOnTailscale ? { ask: { tailscale: true } } : {}) };
+}
+
+// One pass at a time per Mac: the person's (the app or the CLI) and the agent's own re-judging take turns.
+const passes = new WeakMap<Agent, { last: Promise<unknown>; open: number }>();
+export function setupPass(a: Agent, h: SetupHost, b: Binding, version: string, ans: SetupAnswers, proof?: Proof): Promise<SetupResult> {
+  const q = passes.get(a) ?? { last: Promise.resolve(), open: 0 };
+  passes.set(a, q);
+  q.open++;
+  const next = q.last.catch(() => undefined).then(() => setup(a, h, b, version, ans, proof));
+  q.last = next.finally(() => void q.open--);
+  return next;
+}
+
+// The agent's turn, while setup waits on the person in Tailscale: judged again, so the step ticks off live
+// and setup carries on to the next step without anyone pressing anything.
+export async function resumeSetup(a: Agent, h: SetupHost, b: Binding, version: string): Promise<void> {
+  if (a.model.install.state !== "setting-up" || a.model.install.setup.tailscale.state !== "waiting-on-you" || (passes.get(a)?.open ?? 0) > 0) return;
+  await setupPass(a, h, b, version, {});
 }
 
 export const steps = (a: Agent): StepView[] => SETUP_STEPS.map((s) => ({ step: s, ...a.model.install.setup[s] }));

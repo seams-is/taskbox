@@ -121,7 +121,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       account: async () => ({ uid: userInfo().uid, guid: "11111111-2222-3333-4444-555555555555", name: userInfo().username }),
       accountGone: async () => false,
       checks: async () => ({ failed: [], shown: [] }),
-      tailscale: async () => "no-app" as const,
+      tailscale: async () => "up" as const,
       tools: async () => ({ state: "done" as const, detail: BIN }),
       github: async () => ({ state: "done" as const, detail: "GitHub" }),
     });

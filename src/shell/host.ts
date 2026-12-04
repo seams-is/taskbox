@@ -66,6 +66,8 @@ export interface SetupHost {
   accountGone(a: Account): Promise<boolean>;
   checks(o: Offers): Promise<{ failed: { text: string; fix: string }[]; shown: string[] }>;
   tailscale(): Promise<"up" | "no-app" | "not-up">;
+  // Opens Tailscale, its checked installer or its App Store page, and says what the person does there.
+  installTailscale?(): Promise<string>;
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
   github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
 }
@@ -74,6 +76,7 @@ export interface SetupHost {
 export interface SetupTools {
   tart(): Promise<{ ok: true; path: string; fetched: boolean } | { ok: false; why: string }>;
   github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
+  tailscale?: { open(): Promise<string>; up(): void }; // setup/tailscale.ts
 }
 
 export interface RealHost extends Host, SetupHost {
@@ -178,7 +181,12 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     },
     async tailscale() {
       const t = await tailnet();
-      return t.ok ? (t.state.running ? "up" : "not-up") : t.why === "no-app" ? "no-app" : "not-up";
+      const s = t.ok ? (t.state.running ? "up" : "not-up") : t.why === "no-app" ? "no-app" : "not-up";
+      if (s === "up") tools?.tailscale?.up();
+      return s;
+    },
+    async installTailscale() {
+      return tools?.tailscale ? tools.tailscale.open() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in.";
     },
     // The pinned Tart, downloaded by hash into taskbox's own folder; Softnet is the pkg's.
     async tools() {

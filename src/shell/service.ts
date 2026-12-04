@@ -1,7 +1,7 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { BUG } from "./report.ts";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
@@ -16,7 +16,7 @@ import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
-import { type Binding, fileBinding, setup, steps } from "./setup.ts";
+import { type Binding, fileBinding, resumeSetup, setupPass, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
@@ -25,6 +25,7 @@ import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, tartPath } from "./setup/tart.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
+import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
 export const SHELL_VERSION = "4.0.0-rc.1";
 
@@ -102,7 +103,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         return end();
       }
       case "setup":
-        write(await setup(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}) }, proof));
+        write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
         return end();
       default:
         return work(a, req, write, end, take);
@@ -198,7 +199,10 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u), p.log);
   const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
   peers.sync();
-  const unsync = p.clock.every(TURN_MS, () => peers.sync());
+  const unsync = p.clock.every(TURN_MS, () => {
+    peers.sync();
+    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: setup's Tailscale step: ${(e as Error).message}`));
+  });
   p.log(`taskbox ${version} started as ${agent.model.self.name}`);
   return {
     agent,
@@ -237,6 +241,7 @@ export async function runAgent(): Promise<never> {
       const r = await ensureRunners({ fetch: (u, i) => fetch(u, i), support: paths.dir });
       return r.ok ? g : { state: "failed" as const, detail: r.why };
     },
+    tailscale: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) },
   };
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);

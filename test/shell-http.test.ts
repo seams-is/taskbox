@@ -94,7 +94,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
       account: async () => ({ uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" }),
       accountGone: async () => false,
       checks: async () => ({ failed: [], shown: [] }),
-      tailscale: async () => "no-app" as const,
+      tailscale: async () => "up" as const,
       tools: async () => ({ state: "done" as const, detail: "" }),
       github: async () => ({ state: "done" as const, detail: "GitHub" }),
     };

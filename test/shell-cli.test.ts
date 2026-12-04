@@ -17,7 +17,7 @@ class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
   failed: { text: string; fix: string }[] = [];
   gone = false;
-  ts: "up" | "no-app" | "not-up" = "no-app";
+  ts: "up" | "no-app" | "not-up" = "up";
   async macos() {
     return 26;
   }

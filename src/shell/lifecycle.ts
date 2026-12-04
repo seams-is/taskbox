@@ -1,7 +1,7 @@
 // The install's own effects. The updater (src/shell/update/) swaps, proves, swaps back, prunes and trashes
-// the app; without one (a checkout, or a test) those are logged and left. Removal does the user's part (the
-// agent and its files) and reports done; the pkg's root parts (Softnet, the CLI link, the machine-wide
-// binding) need the uninstall pkg (gap 4).
+// the app; without one (a checkout, or a test) those are logged and left. Removal ends the work here, then the
+// app's --remove (app/Sources/Remove.swift) removes this account's files and keys, and the pkg's root parts
+// (Softnet, the CLI link, the machine-wide binding) with one admin approval.
 import { rmSync } from "node:fs";
 import type { Effect, Fact } from "../engine/index.ts";
 import type { Lifecycle } from "./agent.ts";

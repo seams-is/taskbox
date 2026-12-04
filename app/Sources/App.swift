@@ -8,8 +8,11 @@ struct TaskboxApp: App {
   @State private var feed = Feed.shared
 
   init() {
-    // The engine's Remove opens a new instance with --remove: it unregisters the agent and trashes the app.
-    if CommandLine.arguments.contains("--remove") { exit(Background.remove()) }
+    // The engine's Remove opens a new instance with --remove: it removes the rest (Remove.swift), then quits.
+    if CommandLine.arguments.contains("--remove") {
+      NSApplication.shared.setActivationPolicy(.accessory)
+      exit(Remove.run())
+    }
     Feed.shared.start()
     DispatchQueue.main.async { MovedNote.showOnce() }
   }
