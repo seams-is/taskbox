@@ -52,9 +52,10 @@ fi
 ROOT="$WORK/root"
 SNDIR="$ROOT/Library/Application Support/Taskbox/softnet"
 mkdir -p "$ROOT/Applications" "$SNDIR" "$ROOT/usr/local/bin" "$WORK/scripts"
-ditto "$APP" "$ROOT/Applications/Taskbox.app"
-cp "$SN/softnet" "$SNDIR/softnet"
-cp "$SN/LICENSE" "$SNDIR/LICENSE"
+# ditto without resource forks, extended attributes or ACLs, so nothing but the files reaches the payload.
+ditto --norsrc --noextattr --noacl "$APP" "$ROOT/Applications/Taskbox.app"
+ditto --norsrc --noextattr --noacl "$SN/softnet" "$SNDIR/softnet"
+ditto --norsrc --noextattr --noacl "$SN/LICENSE" "$SNDIR/LICENSE"
 if [ -n "${IDENTITY:-}" ]; then
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$SNDIR/softnet"
 else
@@ -66,7 +67,7 @@ chmod 644 "$SNDIR/LICENSE"
 ln -s /Applications/Taskbox.app/Contents/Helpers/taskbox "$ROOT/usr/local/bin/taskbox"
 xattr -crs "$ROOT" 2> /dev/null || true
 codesign --verify --deep --strict "$ROOT/Applications/Taskbox.app"
-cp "$REPO/src/shell/setup/preinstall" "$REPO/src/shell/setup/postinstall" "$WORK/scripts/"
+for f in preinstall postinstall; do ditto --norsrc --noextattr --noacl "$REPO/src/shell/setup/$f" "$WORK/scripts/$f"; done
 chmod 755 "$WORK/scripts/preinstall" "$WORK/scripts/postinstall"
 
 # Not relocatable: Installer must place the app in /Applications, never "update" a copy it finds elsewhere.
@@ -79,6 +80,17 @@ done
 # A component pkg inside a product archive, which productbuild signs (Developer ID Installer).
 pkgbuild --root "$ROOT" --component-plist "$WORK/component.plist" --scripts "$WORK/scripts" --identifier is.seams.taskbox \
   --version "$VERSION" --install-location / --ownership recommended "$WORK/taskbox.pkg" > /dev/null
+# pkgbuild stores each file's extended attributes as an AppleDouble (._) entry, and macOS may tag every new
+# file with one nobody can remove (com.apple.provenance). So the payload and its BOM are made again from the
+# files alone: a cpio archive without metadata, everything root's, and pkgbuild's BOM less the ._ entries.
+pkgutil --expand "$WORK/taskbox.pkg" "$WORK/component"
+(cd "$ROOT" && tar -c -f - --format cpio --no-mac-metadata --no-xattrs --no-acls --no-fflags --uid 0 --gid 0 .) | gzip -n -9 > "$WORK/component/Payload"
+lsbom "$WORK/component/Bom" | grep -v -E '(^|/)\._' > "$WORK/bom.txt"
+rm -f "$WORK/component/Bom" "$WORK/taskbox.pkg"
+mkbom -i "$WORK/bom.txt" "$WORK/component/Bom"
+files=$(lsbom -s "$WORK/component/Bom" | wc -l | tr -d ' ')
+sed -i '' -E "s/numberOfFiles=\"[0-9]+\"/numberOfFiles=\"$files\"/" "$WORK/component/PackageInfo"
+pkgutil --flatten "$WORK/component" "$WORK/taskbox.pkg"
 rm -f "$PKG"
 if [ -n "${INSTALLER:-}" ]; then
   productbuild --package "$WORK/taskbox.pkg" --sign "$INSTALLER" --timestamp "$PKG" > /dev/null
@@ -91,7 +103,9 @@ pkgutil --expand "$PKG" "$WORK/expanded"
 bom=$(lsbom "$WORK/expanded/taskbox.pkg/Bom")
 printf '%s\n' "$bom" | grep -q -E "^\./Library/Application Support/Taskbox/softnet/softnet	104755	0/0" || { echo "failed: Softnet isn't root's and setuid in the pkg"; exit 1; }
 if printf '%s\n' "$bom" | awk -F'\t' '$3 != "0/0"' | grep -q .; then echo "failed: the pkg places files not owned by root"; exit 1; fi
-if printf '%s\n' "$bom" | grep -q '/\._'; then echo "note: the payload holds AppleDouble (._) entries; build from a clean shell"; fi
+# No AppleDouble (._) files, Finder or Spotlight leftovers.
+stray=$(pkgutil --payload-files "$PKG" | grep -E '(^|/)(\._|\.DS_Store$|__MACOSX|\.Spotlight-V100|\.fseventsd)' || true)
+[ -z "$stray" ] || { echo "failed: the payload holds stray metadata:"; printf '%s\n' "$stray"; exit 1; }
 echo "built $PKG (v$VERSION)"
 
 if [ "$NOTARIZE" = --notarize ]; then
