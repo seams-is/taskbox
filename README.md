@@ -6,6 +6,8 @@ Every job on a box is untrusted code. A box never runs a job that holds secrets.
 
 ## Install
 
+You need an Apple silicon Mac for the box and macOS's own tools, `/usr/bin/ssh` and `/usr/bin/ssh-keygen`, which taskbox calls by full path. It never asks you to install, replace or reconfigure anything outside itself: no Homebrew OpenSSH, no PATH changes, no edits to `~/.ssh/config`. Installing never involves signing; only the maintainer signs releases ([docs/release.md](docs/release.md)).
+
 1. Make a private settings repo in your organisation. Copy `taskbox.example.json` to `taskbox.json` there. Set `org`, `jobsFrom` (the one repo whose jobs the box runs), `appId` and `runnerGroup`.
 2. Make a runner group, limited to selected private repos, that lists the one repo.
 3. Install taskbox for the controller on your own Mac from the [release page](https://github.com/seams-is/taskbox/releases).
