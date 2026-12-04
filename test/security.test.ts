@@ -222,3 +222,14 @@ describe("M1: a job's image is a registry reference, never a VM on this Mac", ()
     }
   });
 });
+
+describe("the app's contract with the agent's words", () => {
+  test("setting up again without a proof starts with the words SetupView.swift retries on", async () => {
+    const { proofProblem } = await import("../src/shell/person.ts");
+    const c = { type: "set-up-again" as const, by: { mac: "m", at: 0 }, account: { uid: 1, guid: "g", name: "n" }, boundAccountGone: true };
+    const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "SetupView.swift"), "utf8");
+    const prefix = /hasPrefix\("([^"]+)"\)/.exec(swift)![1]!;
+    expect(proofProblem(c, undefined, { box: "m", mac: "m", key: personKey().key, now: 0 })).toStartWith(prefix);
+    expect(proofProblem(c, undefined, { box: "m", mac: "m", key: undefined, now: 0 })).toStartWith(prefix);
+  });
+});

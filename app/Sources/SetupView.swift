@@ -45,8 +45,8 @@ struct SetupView: View {
   private func pass(_ answers: [String: Any] = [:]) async {
     busy = true
     reply = await Agent.ask(answers.merging(["op": "setup"]) { a, _ in a })
-    // Setting up again for a new account needs a person here: Touch ID, then the same pass again.
-    if let r = reply, !r.ok, r.why?.hasPrefix("Setting up again needs Touch ID") == true, let me = feed.snapshot?.name {
+    // Setting up again for a new account needs a person here: Touch ID or the password, then the same pass again.
+    if let r = reply, !r.ok, r.why?.hasPrefix("Setting up again needs a person") == true, let me = feed.snapshot?.name {
       reply = await Person.ask(answers.merging(["op": "setup"]) { a, _ in a }, me: me, on: me, action: "set-up-again", id: me)
     }
     busy = false

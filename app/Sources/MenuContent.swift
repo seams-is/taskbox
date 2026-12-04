@@ -36,7 +36,7 @@ struct MenuContent: View {
           Button("Remove…") { removing = true }
             .confirmationDialog("Remove taskbox from \(s.name)?", isPresented: $removing) {
               Button("Remove taskbox", role: .destructive) { remove(s.name) }
-            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID confirms it.") }
+            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it.") }
         }
         Button("Quit") { NSApp.terminate(nil) }
       }

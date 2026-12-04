@@ -1,4 +1,4 @@
-// What a button does outside the engine: Touch ID for a person's yes, and opening the Mac's own apps
+// What a button does outside the engine: a person's yes (Touch ID or the password), and opening the Mac's own apps
 // and Settings panes. taskbox changes no macOS setting; it only opens the pane where the person can.
 import AppKit
 import ServiceManagement
