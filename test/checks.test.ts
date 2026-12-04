@@ -12,8 +12,7 @@ const source = files(ROOT).map((f) => readFileSync(f, "utf8")).join("\n");
 const raised = (id: string) => new RegExp(`(failing\\.push\\(\\s*|\\?\\s*\\[\\s*)"${id}"`).test(source);
 
 test("every CheckId has a raiser in src/shell, and its text and fix", () => {
-  // github is raised by the GitHub hub (Reconnect GitHub), which lands with GitHub jobs: drop it from here then.
-  const missing = CHECKS.filter((c) => !raised(c) && c !== "github");
+  const missing = CHECKS.filter((c) => !raised(c));
   expect(missing).toEqual([]);
   for (const c of CHECKS) expect(CHECK_INFO[c].text.length).toBeGreaterThan(0);
 });

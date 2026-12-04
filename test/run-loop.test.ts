@@ -12,7 +12,7 @@ import { pack } from "../src/shell/source.ts";
 import { realRun } from "../src/shell/run.ts";
 import { hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
 import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
-import { FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 
 setDefaultTimeout(60_000);
 
@@ -24,8 +24,8 @@ async function paired() {
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
   const r = await a.agent.pair("taskbox-1");
   if (!r.ok) throw new Error(r.why);
-  a.agent.confirm("taskbox-1", b.agent.pairing()[0]!.code);
-  b.agent.confirm("mac-a", r.code);
+  (await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code));
+  (await confirm(b, "mac-a", r.code));
   await settle();
   await a.agent.readPeers();
   return { clock, net, a, b };

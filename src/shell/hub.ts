@@ -1,6 +1,7 @@
 // GitHub jobs: the box's GitHub App (setup/github.ts) registers each warm VM as a one-job, just-in-time
 // self-hosted runner on its org, and deletes it once the VM ends. The VM executor asks through RunnerHub;
 // keepWarm asks the engine for one warm VM of each kind while GitHub jobs are offered.
+import { BUG } from "./report.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,7 +44,7 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
     if (existsSync(file) && hashOf(readFileSync(file)) === pin.sha256) continue;
     const g = await get(d.fetch, pin.url, RUNNER_MAX, 900_000);
     if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection, then run taskbox setup again.` };
-    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's a bug to report.` };
+    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's ${BUG}.` };
     const tmp = `${file}.${randomBytes(4).toString("hex")}`;
     writeFileSync(tmp, g.value, { mode: 0o600 });
     renameSync(tmp, file);

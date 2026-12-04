@@ -2,6 +2,7 @@
 // ssh-keygen and its Secure Enclave provider. It is presence-free, so the
 // background process can sign every read and answer; it says which Mac signed, never that a person was there.
 // The handle file names the enclave key and holds no secret: copied to another Mac it signs nothing.
+import { BUG } from "./report.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,9 +14,10 @@ export const SC_AUTH = "/usr/sbin/sc_auth";
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
 export const DEVICE_LABEL = "taskbox-device";
 export const PEER_NS = "taskbox-peer";
-// The person key: a second Secure Enclave key, made with -t bio, so each signature needs Touch ID at this Mac.
-// Only Taskbox.app signs with it (person.ts). A Mac with no Touch ID can't make one, and has none.
-export const PERSON_LABEL = "taskbox-person";
+// The person key: a second Secure Enclave key, made by Taskbox.app with the access control .userPresence, so
+// each signature needs Touch ID or this Mac's login password, and every Mac can make one. Only the app signs
+// with it (person.ts, app/Sources/PersonKey.swift); it writes the public key here for the agent to pin.
+export const PERSON_PUB = "person.pub";
 const SIGN_MS = 20_000;
 
 export interface DeviceKey {
@@ -41,27 +43,25 @@ export async function enclaveKey(run: Runner, dir: string): Promise<DeviceKey | 
     key,
     async sign(message) {
       const r = await run([SSH_KEYGEN, "-Y", "sign", "-n", PEER_NS, "-f", handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: new TextEncoder().encode(message), env: { SSH_SK_PROVIDER: SK_PROVIDER } });
-      if (r.code !== 0 || !verify(key, message, r.stdout)) throw new Error(`this Mac's key didn't sign (ssh-keygen exit ${r.code}): a bug to report`);
+      if (r.code !== 0 || !verify(key, message, r.stdout)) throw new Error(`this Mac's key didn't sign (ssh-keygen exit ${r.code}): ${BUG}`);
       return r.stdout;
     },
   };
 }
 
-// This Mac's person key, as a public key line: the one pinned before, else one made now in dir/person. undefined
-// when this Mac can't make one: sc_auth -t bio needs Touch ID set up (it fails without, though it exits 0).
-export async function personKey(run: Runner, dir: string, log: (l: string) => void): Promise<string | undefined> {
-  const handle = join(dir, "person");
-  if (!existsSync(`${handle}.pub`)) {
-    const why = await makeKey(run, dir, handle, PERSON_LABEL, "bio");
-    if (why) return void log(`no person key on this Mac, so approvals happen at a Mac with Touch ID: ${why}`);
+// This Mac's person key, as the public key line Taskbox.app wrote in dir; undefined until the app has made it.
+export function readPersonKey(dir: string): string | undefined {
+  try {
+    const key = readFileSync(join(dir, PERSON_PUB), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
+    return skKeyProblem(key) ? undefined : key;
+  } catch {
+    return undefined;
   }
-  const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
-  return skKeyProblem(key) ? void log(`${handle}.pub isn't a Secure Enclave key: a bug to report`) : key;
 }
 
-// type none: no Touch ID per signature, so the background process can sign (the device key). bio: Touch ID for
-// every signature (the person key). Only an identity made just now is taken, never one already listed.
-async function makeKey(run: Runner, dir: string, handle: string, label: string, type: "none" | "bio"): Promise<string | undefined> {
+// Presence-free (-t none), so the background process can sign. Only an identity made just now is taken, never
+// one already listed.
+async function makeKey(run: Runner, dir: string, handle: string, label: string, type: "none"): Promise<string | undefined> {
   const list = async () => {
     const r = await run([SC_AUTH, "list-ctk-identities"], { limitMs: 30_000, maxBytes: 200_000 });
     return r.code === 0 ? labelHashes(r.stdout, label) : undefined;
@@ -71,7 +71,7 @@ async function makeKey(run: Runner, dir: string, handle: string, label: string, 
   const r = await run([SC_AUTH, "create-ctk-identity", "-l", label, "-k", "p-256-ne", "-t", type], { limitMs: 60_000, maxBytes: 64_000 });
   if (r.code !== 0) return `sc_auth couldn't make a Secure Enclave key (exit ${r.code})`;
   const made = ((await list()) ?? []).filter((h) => !before.includes(h));
-  if (made.length !== 1) return made.length ? `sc_auth made ${made.length} keys labelled ${label}, expected 1` : type === "bio" ? "Touch ID isn't set up on this Mac" : `sc_auth made no key labelled ${label}`;
+  if (made.length !== 1) return made.length ? `sc_auth made ${made.length} keys labelled ${label}, expected 1` : `sc_auth made no key labelled ${label}`;
   const tmp = mkdtempSync(join(dir, "export-"));
   try {
     // -K writes every key the provider holds into the folder it runs in; only this one's pair is kept.
@@ -82,7 +82,7 @@ async function makeKey(run: Runner, dir: string, handle: string, label: string, 
     if (!pub) return "ssh-keygen didn't list the new key";
     renameSync(join(tmp, pub.slice(0, -4)), handle);
     renameSync(join(tmp, pub), `${handle}.pub`);
-    writeFileSync(join(dir, label === DEVICE_LABEL ? "made" : `${label}.made`), `${made[0]}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, "made"), `${made[0]}\n`, { mode: 0o600 });
     return undefined;
   } finally {
     rmSync(tmp, { recursive: true, force: true });

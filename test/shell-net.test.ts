@@ -1,7 +1,7 @@
 // Macs talking: pairing with six digits, signed reads every 15 s, grey at 40 s, Offline or Waiting for login at
 // 3 min, signed changes, and every way a message that shouldn't count is refused.
 import { describe, expect, test } from "bun:test";
-import { FakeClock, installed, mac, Net, personKey, proof, settle, testKey, type Mac } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, proof, settle, testKey, yes, type Mac } from "./shell-kit.ts";
 import { seal } from "../src/shell/wire.ts";
 
 async function pairedPair(o: { setup?: boolean } = {}) {
@@ -23,8 +23,8 @@ async function pair(a: Mac, b: Mac) {
   if (!r.ok) throw new Error(r.why);
   const theirs = b.agent.pairing().find((p) => p.peer === "mac-a")!.code;
   expect(theirs).toBe(r.code); // both screens show the same six digits
-  expect(a.agent.confirm("mac-b", theirs).ok).toBe(true);
-  expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
+  expect((await confirm(a, "mac-b", theirs)).ok).toBe(true);
+  expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
   await settle();
 }
 
@@ -47,15 +47,15 @@ describe("pairing", () => {
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     const wrong = r.code === "000000" ? "111111" : "000000";
-    expect(a.agent.confirm("mac-b", wrong).ok).toBe(false); // P3: not paired
+    expect((await confirm(a, "mac-b", wrong)).ok).toBe(false); // P3: not paired
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("not-paired");
     expect(b.agent.model.peers["mac-a"]!.pairing).toBe("pairing");
   });
 
-  test("confirming needs a person's Touch ID where the Mac has it: the caller's word counts for nothing", async () => {
+  test("confirming needs a person's yes on every Mac: the caller's word counts for nothing", async () => {
     const clock = new FakeClock();
     const net = new Net();
-    const a = mac("mac-a", { clock, net, person: personKey() });
+    const a = mac("mac-a", { clock, net });
     const b = mac("mac-b", { clock, net });
     for (const m of [a, b]) await m.agent.start(), installed(m.agent);
     const r = await a.agent.pair("mac-b");
@@ -68,8 +68,9 @@ describe("pairing", () => {
     expect(a.agent.confirm("mac-b", code, await proof(testKey(1, "taskbox-person"), { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(false);
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("pairing");
     expect(a.agent.confirm("mac-b", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(true);
-    // mac-b has no Touch ID: its own confirm stands on its account. It pins mac-a's person key, sent at pairing.
-    expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
+    // mac-b's own socket stands for nobody either: it needs its own person's yes. It pins mac-a's person key.
+    expect(b.agent.confirm("mac-a", r.code).ok).toBe(false);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key, personKey: a.person!.key });
   });
 
@@ -191,7 +192,7 @@ describe("signed changes", () => {
   test("a removed Mac tells its peers", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
-    b.agent.local({ type: "remove" });
+    expect(b.agent.local({ type: "remove" }, await yes(b, "remove", "mac-b")).ok).toBe(true);
     await settle();
     await settle();
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("not-paired");
@@ -230,6 +231,9 @@ describe("placing work", () => {
     const r = await a.agent.remote("mac-b", { type: "submit", item: { id: "h1", kind: "host", shape: "job", memoryGB: 4 } });
     expect(r.ok).toBe(true);
     expect(b.agent.model.items.h1!.state).toBe("asking");
-    expect(b.notices.some((n) => /h1 from mac-a asks to run/.test(n))).toBe(true);
+    // The request shows in "Needs you", with its id for Approve and Deny, at the box and on the Mac that placed it.
+    expect(b.agent.view().needsYou).toContainEqual({ mac: "mac-b", text: "h1 from mac-a asks to run", action: "Approve or Deny", id: "h1" });
+    await a.agent.readPeers();
+    expect(a.agent.view().needsYou).toContainEqual({ mac: "mac-b", text: "h1 from mac-a asks to run", action: "Approve or Deny", id: "h1" });
   });
 });

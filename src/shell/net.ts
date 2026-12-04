@@ -2,6 +2,7 @@
 // tailnet. Tailscale's WireGuard encrypts every hop, so job logs, outputs and payloads are never readable on a
 // LAN. taskbox listens only on this Mac's tailnet address (never 0.0.0.0), answers only tailnet addresses, and
 // sends only to them. There is no taskbox-owned tailscaled: it is the Mac's own Tailscale.
+import { BUG } from "./report.ts";
 import { lookup } from "node:dns/promises";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
 import { Readable } from "node:stream";
@@ -148,7 +149,7 @@ export function peerListener(agent: Agent, address: () => string | undefined, o:
         cur = { at, server: serve(agent, { hostname: at, ...(o.port !== undefined ? { port: o.port } : {}), ...(o.allow ? { allow: o.allow } : {}) }) };
         say(`answering other Macs on ${at}:${cur.server.port}`);
       } catch (e) {
-        say(`can't answer other Macs on ${at}: ${(e as Error).message}. Is another taskbox running? If it lasts, this is a bug to report`);
+        say(`can't answer other Macs on ${at}: ${(e as Error).message}. Is another taskbox running? If it lasts, this is ${BUG}`);
       }
     },
     get port(): number | undefined {

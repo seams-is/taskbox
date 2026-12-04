@@ -7,6 +7,7 @@ struct MenuContent: View {
   let feed: Feed
   @Environment(\.openWindow) private var openWindow
   @State private var note: String?
+  @State private var noteIsSteps = false // the steps for a fix, not a refusal
   @State private var removing = false
 
   var body: some View {
@@ -19,18 +20,23 @@ struct MenuContent: View {
         Text("Connecting to taskbox…").foregroundStyle(.secondary)
       }
       if let note {
-        Text(note).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        Text(note).font(.caption).foregroundStyle(noteIsSteps ? Color.primary : Color.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      }
+      if let s = feed.snapshot, s.install == "installed", let offers = s.offers {
+        Divider()
+        SettingsSection(offers: offers, act: act)
       }
       Divider()
       HStack {
         Button("Add a Mac…") { show("add") }
         if let s = feed.snapshot, s.install != "installed" { Button("Set up…") { show("setup") } }
+        if let s = feed.snapshot, s.install == "installed" { Button("Update…") { update() } }
         Spacer()
         if let s = feed.snapshot, s.install == "installed" {
           Button("Remove…") { removing = true }
             .confirmationDialog("Remove taskbox from \(s.name)?", isPresented: $removing) {
               Button("Remove taskbox", role: .destructive) { remove(s.name) }
-            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID confirms it.") }
+            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it.") }
         }
         Button("Quit") { NSApp.terminate(nil) }
       }
@@ -57,6 +63,14 @@ struct MenuContent: View {
         Label(a.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
       }
     }
+    let recent = (s.notices ?? []).filter { Date().timeIntervalSince1970 * 1000 - $0.at < 3_600_000 }.suffix(3)
+    if !recent.isEmpty {
+      Divider()
+      ForEach(recent.reversed()) { n in
+        Text("\(Date(timeIntervalSince1970: n.at / 1000).formatted(Date.FormatStyle().hour().minute()))  \(n.text)")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+    }
   }
 
   @ViewBuilder private func needs(_ n: NeedsYou, _ s: Snapshot) -> some View {
@@ -65,16 +79,18 @@ struct MenuContent: View {
       Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").fixedSize(horizontal: false, vertical: true)
       HStack {
         if let item = n.item {
-          Button("Approve") { approve(item, on: on, me: s.name, yes: true) }.buttonStyle(.borderedProminent)
-          Button("Deny") { approve(item, on: on, me: s.name, yes: false) }
+          Button("Approve") { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent)
+          Button("Deny") { act { await Approvals.answer(item, on: n.mac, yes: false) } }
         } else if n.action == "Resume" {
           Button("Resume") { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
         } else if n.action == "Pair again" {
           Button("Pair again") { show("add", n.mac) }
-        } else if setupSteps.contains(n.action) {
+        } else if setupSteps.contains(n.action) || (n.action == "Set up" && on == nil) {
           Button("Open setup") { show("setup") }
+        } else if n.action == "Update" && on == nil {
+          Button("Update") { update() }
         } else if !n.action.isEmpty {
-          Button(n.action) { if !Open.fix(n.action) { note = "Do this on \(n.mac): \(n.action)." } }
+          Button(n.action) { steps(Open.fix(n.action == "Update" ? "Update on" : n.action, mac: n.mac, here: on == nil)) }
         }
       }
     }
@@ -89,12 +105,22 @@ struct MenuContent: View {
     }
   }
 
-  // Touch ID here signs the yes or no for this item on that box, which checks it against this Mac's pinned key.
-  private func approve(_ item: String, on mac: String?, me: String, yes: Bool) {
-    let action = yes ? "approve" : "deny"
-    var req: [String: Any] = ["op": "command", "event": ["type": action, "id": item]]
-    if let mac { req["on"] = mac }
-    act { await Person.ask(req, me: me, on: mac ?? me, action: action, id: item) }
+  private func steps(_ text: String?) {
+    note = text
+    noteIsSteps = text != nil
+  }
+
+  // taskbox update: it checks for a newer release and, if there is one, installs it once no work runs.
+  private func update() {
+    note = "Looking for a newer release…"
+    noteIsSteps = true
+    Task { @MainActor in
+      let r = await Agent.ask(["op": "update"])
+      if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false; return }
+      if let none = r.none { note = "Nothing to update: \(none)." } else if let v = r.version {
+        note = "Updating to v\(v): it waits for running work to finish, then replaces the app and checks the new version. If that fails, the old one comes back."
+      }
+    }
   }
 
   private func remove(_ me: String) {
@@ -105,7 +131,7 @@ struct MenuContent: View {
     note = nil
     Task { @MainActor in
       let r = await send()
-      if !r.ok { note = r.why ?? "taskbox refused, without a reason: a bug to report" }
+      if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false }
     }
   }
 
@@ -116,6 +142,37 @@ struct MenuContent: View {
 }
 
 let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"]
+
+// What this Mac offers its paired Macs, as switches. Only this Mac changes its own (the engine refuses a peer).
+struct SettingsSection: View {
+  let offers: [String: Bool]
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+  static let rows: [(key: String, title: String, help: String)] = [
+    ("vm", "VM jobs", "macOS and Linux jobs in fresh Tart VMs, deleted afterwards"),
+    ("host", "Host jobs", "jobs and whole-Mac workspaces on this Mac itself, as this account, each approved by a person"),
+    ("github", "GitHub jobs", "GitHub Actions jobs, each in a fresh VM"),
+    ("noSecrets", "No secrets", "never take work that holds secrets: for untrusted code, such as pull requests from forks"),
+  ]
+
+  var body: some View {
+    DisclosureGroup("Settings: what this Mac offers") {
+      ForEach(Self.rows, id: \.key) { row in
+        Toggle(isOn: Binding(get: { offers[row.key] ?? false }, set: { on in set(row.key, on) })) {
+          VStack(alignment: .leading, spacing: 1) {
+            Text(row.title)
+            Text(row.help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
+        }.toggleStyle(.switch).controlSize(.small)
+      }
+    }
+  }
+
+  private func set(_ key: String, _ on: Bool) {
+    var next = offers
+    next[key] = on
+    act { await Agent.send(["type": "set-offers", "offers": next]) }
+  }
+}
 
 struct MacRow: View {
   let name: String

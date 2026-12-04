@@ -1,51 +1,30 @@
-// What a button does outside the engine: Touch ID for a person's yes, and opening the Mac's own apps
+// What a button does outside the engine: a person's yes (Touch ID or the password), and opening the Mac's own apps
 // and Settings panes. taskbox changes no macOS setting; it only opens the pane where the person can.
 import AppKit
 import ServiceManagement
 
 enum Person {
-  // This Mac's person key (src/shell/keys.ts): made by the agent with -t bio, so every signature needs Touch ID.
-  static let handle = URL(fileURLWithPath: Agent.socketPath).deletingLastPathComponent().appendingPathComponent("key/person").path
-
-  // A person's proof for the engine (src/shell/person.ts): Touch ID signs what the person said yes to, here.
-  // .none: this Mac has no Touch ID key, so it sends none and the agent judges. .failed: Touch ID didn't pass.
-  enum Proof { case signed([String: Any]), none, failed(String) }
-  struct Failure: Error { let why: String }
-
-  static func proof(me: String, on: String, action: String, id: String) async -> Proof {
-    guard FileManager.default.fileExists(atPath: handle) else { return .none }
+  // A person's proof for the engine (src/shell/person.ts): Touch ID or the Mac's password, then this Mac's person
+  // key (PersonKey.swift) signs what the person said yes to, here.
+  static func proof(me: String, on: String, action: String, id: String) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
     let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
-    let signed = await Task.detached { () -> Result<String, Failure> in
-      let p = Process()
-      p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-      p.arguments = ["-Y", "sign", "-n", "taskbox-person", "-f", handle]
-      p.environment = ["SSH_SK_PROVIDER": "/usr/lib/ssh-keychain.dylib", "PATH": "/usr/bin:/bin"]
-      let input = Pipe(), output = Pipe()
-      p.standardInput = input
-      p.standardOutput = output
-      p.standardError = FileHandle.nullDevice
-      do { try p.run() } catch { return .failure(Failure(why: "Touch ID couldn't be asked for: \(error.localizedDescription)")) }
-      input.fileHandleForWriting.write(Data(text.utf8))
-      try? input.fileHandleForWriting.close()
-      let sig = output.fileHandleForReading.readDataToEndOfFile()
-      p.waitUntilExit()
-      guard p.terminationStatus == 0, let s = String(data: sig, encoding: .utf8), !s.isEmpty else { return .failure(Failure(why: "Touch ID didn't pass, so nothing was done.")) }
-      return .success(s)
+    let verb = ["approve": "approve", "deny": "deny", "confirm-code": "pair with", "set-up-again": "set up again", "remove": "remove taskbox from"][action] ?? action
+    let reason = action == "approve" || action == "deny" ? "\(verb) \(id) on \(on)" : action == "confirm-code" ? "pair with \(id)" : "\(verb) \(on)"
+    let signed = await Task.detached { () -> Result<String, PersonKey.Failure> in
+      do { return .success(try PersonKey.sign(text, reason: reason)) } catch let f as PersonKey.Failure { return .failure(f) } catch {
+        return .failure(PersonKey.Failure(why: error.localizedDescription))
+      }
     }.value
-    switch signed {
-    case let .success(sig): return .signed(["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": sig])
-    case let .failure(f): return .failed(f.why)
-    }
+    return signed.map { ["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": $0] }
   }
 
-  // A request that needs a person: with this Mac's Touch ID proof added, or why not.
+  // A request that needs a person: with this Mac's proof added, or why not.
   @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String) async -> Reply {
     var req = request
     switch await proof(me: me, on: on, action: action, id: id) {
-    case let .signed(p): req["proof"] = p
-    case .none: break
-    case let .failed(why): return Reply(why: why)
+    case let .success(p): req["proof"] = p
+    case let .failure(f): return Reply(why: f.why)
     }
     return await Agent.ask(req)
   }
@@ -74,22 +53,45 @@ enum Open {
 
   static func loginItems() { SMAppService.openSystemSettingsLoginItems() }
 
-  private static let panes: [String: String] = [
-    "Open Software Update": "com.apple.Software-Update-Settings.extension",
-    "Open Date & Time": "com.apple.Date-Time-Settings.extension",
-    "Open Privacy settings": "com.apple.settings.PrivacySecurity.extension",
-    "Free space": "com.apple.settings.Storage",
+  private static let panes: [String: (pane: String, path: String)] = [
+    "Open Software Update": ("com.apple.Software-Update-Settings.extension", "System Settings, General, Software Update"),
+    "Open Date & Time": ("com.apple.Date-Time-Settings.extension", "System Settings, General, Date & Time, and turn on \"Set time and date automatically\""),
+    "Open Privacy settings": ("com.apple.settings.PrivacySecurity.extension", "System Settings, Privacy & Security"),
+    "Free space": ("com.apple.settings.Storage", "System Settings, General, Storage, and free some space"),
   ]
 
-  // The engine's fix for a check, where it is a place to go. False if it isn't one.
-  static func fix(_ action: String) -> Bool {
-    switch action {
-    case "Open Tailscale": tailscale()
-    case "Report a bug": log()
-    default:
-      guard let pane = panes[action] else { return false }
-      NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:\(pane)")!)
+  // The fix a check or headline names: done here when it's this Mac's and can be, else the exact steps to take,
+  // on the Mac it's about. nil: done.
+  static func fix(_ action: String, mac: String, here: Bool) -> String? {
+    if here, let p = panes[action] {
+      NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:\(p.pane)")!)
+      return nil
     }
-    return true
+    switch action {
+    case _ where panes[action] != nil:
+      return "On \(mac), open \(panes[action]!.path)."
+    case "Open Tailscale":
+      if here { tailscale(); return nil }
+      return "On \(mac), open the Tailscale app and sign in. If macOS asks, allow its VPN in System Settings."
+    case "Report a bug":
+      NSWorkspace.shared.open(URL(string: Report.issues)!)
+      if here { log(); return "Describe what happened at the page that opened, and attach the log shown in Finder (\(Report.log))." }
+      return "Describe what happened at the page that opened, and attach \(mac)'s log, \(Report.log) on \(mac)."
+    case "Reinstall taskbox":
+      NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/taskbox/releases/latest")!)
+      return "\(here ? "Here" : "On \(mac)"): download the newest Taskbox pkg from the page that opened, and open it. An admin approves once."
+    case "Ask an admin":
+      return "An admin of \(mac) must open the Taskbox pkg on \(mac) and approve it once."
+    case "Reconnect GitHub":
+      return "On \(mac), in Terminal: taskbox connect github ORG, with the organisation whose jobs \(mac) runs. Its browser opens GitHub to make and install the App."
+    case "Retry download":
+      return "On \(mac), check the internet connection: taskbox downloads the image again with the next job."
+    case "Stop it":
+      return "On \(mac), open Activity Monitor, find the tart process of the VM that won't stop, and quit it."
+    case "Update on":
+      return "On \(mac), choose Update… in Taskbox's menu. Both Macs need the same version of taskbox to work together."
+    default:
+      return "On \(mac): \(action). If you can't tell how, it's \(Report.bug)."
+    }
   }
 }
