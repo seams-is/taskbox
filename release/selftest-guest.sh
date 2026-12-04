@@ -166,7 +166,7 @@ placed_right() {
   [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$b")" = "root:wheel 644" ] || { echo "$b is $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b" 2>&1), not root:wheel 644"; ok=1; }
   [ "$(/usr/bin/jq -r .uid "$b")" = "$(/usr/bin/id -u)" ] || { echo "$b names uid $(/usr/bin/jq -r .uid "$b"), not this user's"; ok=1; }
   sn="$SUPPORT/softnet/softnet"
-  [ "$(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Lp' "$sn")" = "root:wheel 4755" ] || { echo "$sn is $(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Lp' "$sn" 2>&1), not root:wheel 4755"; ok=1; }
+  [ "$(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Mp%Lp' "$sn")" = "root:wheel 4755" ] || { echo "$sn is $(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Mp%Lp' "$sn" 2>&1), not root:wheel 4755"; ok=1; }
   [ "$(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/softnet")" = "$me 700" ] || { echo "$SUPPORT/softnet is $(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/softnet"), not $me's at 700"; ok=1; }
   [ "$(/usr/bin/readlink "$TB")" = "$APP/Contents/Helpers/taskbox" ] || { echo "$TB links to $(/usr/bin/readlink "$TB")"; ok=1; }
   for d in /._Applications /._Library /._usr; do [ ! -e "$d" ] || { echo "the pkg left $d"; ok=1; }; done
