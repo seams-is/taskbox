@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "../clock.ts";
 import { realRun } from "../controller/run.ts";
-import type { Offers } from "../engine/index.ts";
+import { type Offers, status } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { findTart, realHost, SOFTNET, type SetupHost, TART_PATHS } from "./host.ts";
@@ -32,6 +32,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     pairing: a.pairing(),
     items: Object.values(a.model.items).map((i) => ({ id: i.id, state: i.state, kind: i.kind, from: i.from, since: i.since, ...(i.reason ? { reason: i.reason } : {}) })),
     peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
+    services: status(a.model, a.now).services ?? [],
+    peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
   });
   return async (req, write, end) => {
@@ -47,10 +49,16 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       case "command": {
         const event = req.event as CommandBody;
         const payload = req.payload as Payload | undefined;
+        const token = typeof req.token === "string" ? req.token : undefined;
         const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
-        write(on ? await a.remote(on, event, person, payload) : a.local(event, person, payload));
+        write(on ? await a.remote(on, event, person, payload, token) : a.local(event, person, payload, token));
         return end();
       }
+      case "read":
+        // Read a paired Mac now rather than at the next 15 s turn: serve --on waits for its URL this way.
+        if (typeof req.peer === "string" && a.model.peers[req.peer]?.pairing === "paired") await a.readPeer(req.peer);
+        write(viewOf());
+        return end();
       case "pair":
         write(await a.pair(String(req.address)));
         return end();

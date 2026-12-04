@@ -35,6 +35,7 @@ function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   const ctx: ExecutorCtx = {
     now: () => realClock.now(),
     item: (id) => items[id],
+    service: () => undefined,
     payload: (id) => orders[id] as unknown as Record<string, unknown>,
     dir: (id) => {
       mkdirSync(join(root, id), { recursive: true });

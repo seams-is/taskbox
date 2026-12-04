@@ -113,7 +113,7 @@ export class FakeHost implements Host {
 // Records what it is handed; the test reports the facts, or auto makes starts come up.
 export class FakeExecutor implements Executor {
   readonly name = "fake";
-  readonly handles = ["start-item", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
+  readonly handles = ["start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
   seen: WorkEffect[] = [];
   running = new Set<string>();
   ctx?: ExecutorCtx;
@@ -124,6 +124,9 @@ export class FakeExecutor implements Executor {
     if (!this.auto) return;
     if (e.do === "start-item") this.running.add(e.id), ctx.report({ type: "item-up", id: e.id });
     if (e.do === "clean-up") this.running.delete(e.id), ctx.report({ type: "cleaned-up", id: e.id });
+    // A service is live at once, at a made-up quick-tunnel URL.
+    if (e.do === "start-service") this.running.add(e.id), ctx.report({ type: "service-live", id: e.id, url: `https://${e.id}.trycloudflare.com` });
+    if (e.do === "close-service") this.running.delete(e.id), ctx.report({ type: "service-closed", id: e.id });
   }
   async alive() {
     return [...this.running];

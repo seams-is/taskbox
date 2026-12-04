@@ -1,4 +1,4 @@
-// The 14 invariants: each check catches a model that breaks it, and each attempt to break it through events is
+// The invariants: each check catches a model that breaks it, and each attempt to break it through events is
 // refused. A row that slipped past its guard is caught at runtime too: the step is refused as a bug.
 import { describe, expect, test } from "bun:test";
 import { checkInvariants, checkTables, type Event, INVARIANTS, type Model, ROWS, type Row, step, view } from "../src/engine/index.ts";
@@ -14,8 +14,8 @@ const mutate = (m: Model, f: (x: Model) => void) => {
 };
 const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
 
-test("there are 14, numbered as the spec numbers them", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+test("there are 17, numbered as the spec numbers them: the 14, then the services' three", () => {
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
 });
 
 describe("1. One writer per fact", () => {
@@ -277,6 +277,66 @@ describe("14. Every state is visible on every paired Mac", () => {
       expect(broken(b.m, b.m)).toEqual([]);
     }
     expect(seen).toEqual(new Set(["fresh", "stale", "offline", "version-mismatch"]));
+  });
+});
+
+describe("15 to 17. Services", () => {
+  const URL = "https://quiet-river-1234.trycloudflare.com";
+  const at = (b: Box, next: Model, event: Event = tick) => checkInvariants(next, { prev: b.m, now: b.now, event, effects: [] }).map((x) => x.n);
+  const live = (b: Box, id = "web", spec = {}) => {
+    b.serve({ id, ...spec });
+    b.ok({ type: "service-live", id, url: URL });
+  };
+
+  test("15: a service open past its time, or set to live more than 24 h from now, is caught; extending can't get there", () => {
+    const b = installed();
+    live(b);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.until = b.now)))).toEqual([15]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.until = b.now + 25 * H)))).toEqual([15]);
+    expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", until: b.now, ending: { to: "closed", reason: "r" } })))).toEqual([]);
+    b.no({ type: "extend", by: b.me(), id: "web", forMs: 24 * H }, /within 24 hours/);
+  });
+
+  test("16: a tokened service open on a no-secrets box is caught; the box refuses one, and turning no-secrets on closes it", () => {
+    const b = installed();
+    live(b, "named", { exit: "cloudflare-named", domain: "app.example.com", token: true });
+    expect(at(b, mutate(b.m, (x) => (x.settings.offers.noSecrets = true)))).toEqual([16]);
+    expect(at(b, mutate(b.m, (x) => (x.services.named!.noSecrets = true)))).toEqual([16]);
+    b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+    expect(b.service("named").state).toBe("closing");
+    b.no({ type: "serve", by: b.me(), service: { id: "n2", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-named", domain: "app.example.com", token: true } }, /secret/);
+  });
+
+  test("17: live with no URL, no check, or no passing check for 2 min is caught; Live is reached only by a check", () => {
+    const b = installed();
+    b.serve({ id: "web" });
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual([17]);
+    b.ok({ type: "service-live", id: "web", url: URL });
+    expect(at(b, mutate(b.m, (x) => delete x.services.web!.url))).toEqual([17]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.checkedAt = b.now - 2 * M - 1)))).toEqual([17]);
+    b.at(2 * M);
+    expect(at(b, b.m)).toEqual([]);
+    b.tick(1);
+    expect(b.service("web").state).toBe("closing");
+  });
+
+  test("the others hold for services too: a lease, one end, no start while paused, capacity, and nothing open once removed", () => {
+    const b = installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 });
+    live(b);
+    expect(at(b, mutate(b.m, (x) => delete x.services.web!.lease))).toEqual([7]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.holder = MAC_B)))).toEqual([1]);
+    const lost = { type: "service-lost", id: "web", reason: "vm" } as const;
+    expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", ending: { to: "closed", reason: "r" } })), lost)).toEqual([7]);
+    expect(at(b, mutate(b.m, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual([6]);
+    const paused = mutate(b.m, (x) => (x.admission.state = "paused"));
+    const p = new Box(paused);
+    p.now = b.now;
+    expect(at(p, mutate(paused, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual(expect.arrayContaining([3]));
+    expect(at(b, mutate(b.m, (x) => (x.install.state = "setting-up")))).toEqual([4]);
+    b.ok({ type: "close", by: b.me(), id: "web" });
+    b.ok({ type: "service-closed", id: "web" });
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual(expect.arrayContaining([2]));
+    expect(at(b, mutate(b.m, (x) => delete x.services.web))).toEqual([2]);
   });
 });
 
