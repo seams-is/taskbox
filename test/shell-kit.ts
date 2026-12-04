@@ -113,7 +113,7 @@ export class FakeHost implements Host {
 // Records what it is handed; the test reports the facts, or auto makes starts come up.
 export class FakeExecutor implements Executor {
   readonly name = "fake";
-  readonly handles = ["start-item", "connect-on", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
+  readonly handles = ["start-item", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
   seen: WorkEffect[] = [];
   running = new Set<string>();
   ctx?: ExecutorCtx;

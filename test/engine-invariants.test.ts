@@ -164,6 +164,19 @@ describe("7. Silence is never success", () => {
     expect(broken(b.m, mutate(b.m, (x) => delete x.items.j!.lease))).toEqual([7]);
     expect(broken(b.m, mutate(b.m, (x) => (x.items.j!.state = "done")))).toEqual([7]);
   });
+  test("lost work that stays Running or heads for Done is caught; a lost item fails at once", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    const lost = { type: "item-lost", id: "j", reason: "vm" } as const;
+    expect(broken(b.m, b.m, lost)).toEqual([7]);
+    expect(broken(b.m, mutate(b.m, (x) => Object.assign(x.items.j!, { state: "ending", ending: { to: "done", reason: "lost: vm" } })))).toEqual([7]);
+    b.ok(lost);
+    expect(b.item("j").ending).toEqual({ to: "failed", reason: "lost: vm" });
+    b.ok({ type: "cleaned-up", id: "j" });
+    expect(b.item("j")).toMatchObject({ state: "failed", reason: "lost: vm" });
+    b.no(lost, /failed/);
+  });
   test("work that goes silent fails timed-out; a lost box's work shows lost contact, never Done", () => {
     const b = installed();
     b.submit({ id: "j" });

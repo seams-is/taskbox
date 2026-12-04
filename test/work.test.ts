@@ -116,6 +116,18 @@ describe("host work", () => {
     expect(types(r).at(-1)).toBe("cleaned-up");
   });
 
+  test("a host command ended by a signal taskbox didn't send is lost, never Done", async () => {
+    const r = rig();
+    r.items.set("k", item("k"));
+    r.orders.set("k", { command: ["long"] });
+    r.mac.commands.set("long", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "k" });
+    r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!.exit({ signal: "KILL" });
+    await r.mac.advance(0);
+    expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "k", reason: "process" }]);
+    expect(types(r)).not.toContain("item-finished");
+  });
+
   test("the lease renews each minute, and stops at the ceiling so the engine times it out", async () => {
     const r = rig();
     r.items.set("w", item("w"));
@@ -194,13 +206,16 @@ describe("VM work", () => {
     expect(types(r).at(-1)).toBe("cleaned-up");
   });
 
-  test("a VM that stops by itself mid-job is never Done: the lease stops and the engine fails it", async () => {
+  test("a VM that stops by itself mid-job is lost at once, never Done, and its lease stops", async () => {
     const r = rig();
     r.items.set("j3", item("j3", { kind: "linux" }));
     r.orders.set("j3", { image: "ubuntu", command: ["long"] });
     r.mac.commands.set("long", (_a, c) => c.line(STARTED));
     await r.work.handle({ do: "start-item", id: "j3", vm: "tb-j3" });
+    r.items.get("j3")!.state = "running";
     r.mac.vms.get("tb-j3")!.child!.exit({ signal: "KILL" });
+    await r.mac.advance(0);
+    expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "j3", reason: "vm" }]);
     await r.mac.advance(5 * 60_000);
     expect(types(r)).not.toContain("item-finished");
     expect(of(r, "item-beat").length).toBe(1);
@@ -320,6 +335,18 @@ describe("warm runner VMs", () => {
     expect(r.hub.deleted).toEqual([77]);
     expect(r.mac.vms.size).toBe(0);
     expect(types(r).at(-1)).toBe("cleaned-up");
+  });
+
+  test("a runner that ends with its job and no result loses the job at once", async () => {
+    const r = rig();
+    writeFileSync(r.hub.tarball("linux"), "tgz");
+    await r.work.handle({ do: "start-warm", vm: "tb-warm-3", kind: "linux" });
+    const runner = r.mac.runnerChild!;
+    runner.line("2026-12-04 10:00:00Z: Running job: build");
+    r.items.set("gh-warm-3", item("gh-warm-3", { kind: "linux", state: "running", vm: "tb-warm-3" }));
+    runner.exit({ code: 1 });
+    await r.mac.advance(0);
+    expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "gh-warm-3", reason: "runner" }]);
   });
 
   test("stopped with no job: runner and VM deleted, and warm-gone once", async () => {

@@ -1,7 +1,8 @@
 // What the background process reads from this Mac, with Apple's own tools by full path. Read only: every
 // macOS setting is shown as a check, never changed. Tests use a fake Host.
-import { statfsSync } from "node:fs";
+import { existsSync, statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
+import { realClock } from "../clock.ts";
 import type { Runner } from "../controller/run.ts";
 import { readTailnet } from "../controller/tailscale.ts";
 import type { Account, CheckId, Facts, Offers } from "../engine/index.ts";
@@ -16,6 +17,21 @@ export const SCUTIL = "/usr/sbin/scutil";
 const GB = 1024 ** 3;
 export const DISK_FLOOR_GB = 50;
 export const DISK_HARD_GB = 10;
+// Memory pressure above normal this long holds new work back (a reason, never Needs you).
+export const PRESSURE_MS = 10 * 60_000;
+// Where taskbox looks for Tart, until setup's Tools step downloads its own pinned copy.
+export const TART_PATHS = ["/opt/homebrew/bin/tart", "/usr/local/bin/tart"];
+export const findTart = (exists: (p: string) => boolean = existsSync): string | undefined => TART_PATHS.find(exists);
+// The root-owned setuid Softnet the pkg places. VM work needs it: without it a VM could reach the LAN.
+export const SOFTNET = "/Library/Application Support/Taskbox/softnet/softnet";
+export function softnetReady(path = SOFTNET): boolean {
+  try {
+    const s = statSync(path);
+    return s.isFile() && s.uid === 0 && (s.mode & 0o4000) !== 0;
+  } catch {
+    return false;
+  }
+}
 
 const read = async (run: Runner, argv: string[]): Promise<string | undefined> => {
   const r = await run(argv, { limitMs: 10_000, maxBytes: 256_000 });
@@ -34,9 +50,11 @@ export interface SetupHost {
 
 export interface RealHost extends Host, SetupHost {
   name(): Promise<string>;
+  // This Mac's tailnet address at the last read: the only address taskbox answers other Macs on.
+  tailnetAddress(): string | undefined;
 }
 
-export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number): RealHost {
+export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady): RealHost {
   const macos = async () => Number((await read(run, [SW_VERS, "-productVersion"]))?.split(".")[0] ?? 0);
   const disk = () => {
     const s = statfsSync(home);
@@ -44,7 +62,17 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     return { free, floor: Math.max(DISK_FLOOR_GB * GB, 0.1 * s.blocks * s.bsize) };
   };
   const tailnet = () => readTailnet({ run });
+  let address: string | undefined;
+  let highSince: number | undefined;
+  // kern.memorystatus_vm_pressure_level: 1 normal, 2 high, 4 very high (src/memory.ts).
+  const pressureHigh = async () => {
+    const level = Number(await read(run, [SYSCTL, "-n", "kern.memorystatus_vm_pressure_level"]));
+    if (level === 1 || !Number.isFinite(level)) highSince = undefined;
+    else highSince ??= now();
+    return highSince !== undefined && now() - highSince >= PRESSURE_MS;
+  };
   const self: RealHost = {
+    tailnetAddress: () => address,
     async name() {
       return (await read(run, [SCUTIL, "--get", "LocalHostName"])) ?? "this-mac";
     },
@@ -60,19 +88,22 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
         else if (d.free < d.floor) failing.push("disk");
       }
       if ((o.vm || o.github) && (await macos()) < 26) failing.push("macos");
+      if ((o.vm || o.github) && !softnet()) failing.push("softnet");
+      if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
       const t = await tailnet();
       const up = t.ok && t.state.running;
-      if (!up && paired() > 0 && !(!t.ok && t.why === "no-app")) failing.push("tailscale");
+      address = up ? t.state.self : undefined;
+      // Macs talk only over the tailnet: once this one is paired, it needs Tailscale up.
+      if (!up && paired() > 0) failing.push("tailscale");
       const sleep = (await read(run, [PMSET, "-g"]))?.match(/^\s*sleep\s+(\d+)/m)?.[1];
       const ram = Number(await read(run, [SYSCTL, "-n", "hw.memsize"])) / GB;
       const addresses: Record<string, boolean> = {};
       if (t.ok) for (const p of t.state.peers) if (p.address) addresses[p.address] = p.online;
-      // No Tailscale at all: the Macs talk over the LAN, and this Mac counts as online.
       const facts: Partial<Facts> & { addresses: Record<string, boolean> } = {
         ramGB: Number.isFinite(ram) ? Math.floor(ram) : 0,
         failing,
         sleeps: sleep !== undefined && sleep !== "0",
-        tailnet: { selfOnline: up || (!t.ok && t.why === "no-app"), peers: {} },
+        tailnet: { selfOnline: up, peers: {} },
         addresses,
       };
       return facts;
@@ -107,7 +138,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     },
     // Tart is downloaded by taskbox (pinned by hash in versions.json) in a later step; here it is only looked for.
     async tools() {
-      for (const p of ["/opt/homebrew/bin/tart", "/usr/local/bin/tart"]) if ((await run([p, "--version"], { limitMs: 10_000, maxBytes: 4_000 }).catch(() => undefined))?.code === 0) return { state: "done", detail: `Tart at ${p}` };
+      for (const p of TART_PATHS) if ((await run([p, "--version"], { limitMs: 10_000, maxBytes: 4_000 }).catch(() => undefined))?.code === 0) return { state: "done", detail: `Tart at ${p}` };
       return { state: "failed", detail: "Tart isn't on this Mac: taskbox's own Tart download isn't built yet" };
     },
   };

@@ -4,7 +4,7 @@
 // nothing else may. TASKBOX_TART names Tart (default ~/.tart/bin/tart.app/Contents/MacOS/tart) and
 // TASKBOX_REAL_IMAGE the image.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { Fact, Item } from "../src/engine/index.ts";
@@ -12,6 +12,13 @@ import { realClock } from "../src/clock.ts";
 import type { ExecutorCtx } from "../src/shell/effects.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 import { realProcs, Tart, workExecutors, type WorkOrder } from "../src/shell/work/index.ts";
+import { main } from "../src/shell/main.ts";
+import { httpTransport } from "../src/shell/net.ts";
+import { startShell } from "../src/shell/service.ts";
+import { fileBinding } from "../src/shell/setup.ts";
+import { ask, request } from "../src/shell/socket.ts";
+import { pathsFor } from "../src/shell/store.ts";
+import { FakeHost, testKey } from "./shell-kit.ts";
 
 const ON = process.env.TASKBOX_REAL_TART === "1";
 const home = userInfo().homedir;
@@ -89,3 +96,54 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
   expect(s.events.find((e) => e.type === "item-finished")).toMatchObject({ result: "exit 4" });
   expect(s.lines).toContain(`got it's here in ${join(s.root, "ok", "src")}`);
 });
+
+// The whole path for real: the CLI over the agent's socket places a Linux job, the background process
+// (startShell, in a temp folder, with a test key and a fake Mac's facts) starts it, and the VM executor runs it in
+// real Tart. Nothing of this Mac's own taskbox is touched.
+(ON ? test.serial : test.skip)(
+  "the full path, for real: CLI to agent to the VM executor, exit as the result, the VM deleted",
+  async () => {
+    const dir = mkdtempSync("/tmp/tb-real-");
+    const paths = pathsFor(dir, join(dir, "state"));
+    const logs: string[] = [];
+    const x = workExecutors({ procs: realProcs(realClock), tart: { bin: BIN, home, softnet: null }, uid: userInfo().uid, state: join(paths.dir, "work"), noSecrets: () => false });
+    const host = Object.assign(new FakeHost(), {
+      name: async () => "real-box",
+      tailnetAddress: () => undefined,
+      macos: async () => 26,
+      account: async () => ({ uid: userInfo().uid, guid: "11111111-2222-3333-4444-555555555555", name: userInfo().username }),
+      accountGone: async () => false,
+      checks: async () => ({ failed: [], shown: [] }),
+      tailscale: async () => "no-app" as const,
+      tools: async () => ({ state: "done" as const, detail: BIN }),
+    });
+    const shell = await startShell({
+      paths, clock: realClock, uid: userInfo().uid, key: testKey(), host, executors: [x.host, x.vm], transport: httpTransport(realClock),
+      binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l),
+    });
+    const out: string[] = [];
+    const io = { call: (r: Record<string, unknown>) => ask(paths.socket, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(paths.socket, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", agent: async () => ({ ok: true }), sleep: (ms: number) => realClock.sleep(ms) };
+    const cli = (argv: string[]) => main(argv, io, () => realClock.now());
+    const id = `real-full-${realClock.now().toString(36)}`;
+    try {
+      const t0 = realClock.now();
+      expect(await cli(["setup", "--offer", "vm", "--yes"])).toBe(0);
+      expect(await cli(["run", "--kind", "linux", "--memory", "2", "--image", IMAGE, "--id", id, "--", "/bin/sh", "-c", 'echo "hello from $(uname -s)"; exit 3'])).toBe(0);
+      const item = () => shell.agent.model.items[id];
+      for (let w = 0; w < 300 && !["done", "failed", "cancelled"].includes(item()?.state ?? ""); w++) await realClock.sleep(1_000);
+      expect([item()?.state, item()?.reason]).toEqual(["done", "exit 3"]);
+      expect(readFileSync(folderIn(join(paths.items, id)).log, "utf8")).toContain("hello from Linux");
+      expect(((await new Tart(realProcs(realClock), { bin: BIN, home, softnet: null }).list()) ?? []).some((v) => v.Name === `tb-${id}`)).toBe(false);
+      expect(await cli(["job", "show", id])).toBe(0);
+      console.log(`taskbox: CLI to agent to real Tart in ${((realClock.now() - t0) / 1000).toFixed(1)} s: ${out.at(-1)}`);
+    } finally {
+      shell.stop();
+      const t = new Tart(realProcs(realClock), { bin: BIN, home, softnet: null });
+      await t.stop(`tb-${id}`);
+      await t.delete(`tb-${id}`);
+      if (logs.some((l) => l.startsWith("bug:"))) console.log(logs.join("\n"));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  10 * 60_000,
+);

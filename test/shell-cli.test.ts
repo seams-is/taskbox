@@ -148,9 +148,10 @@ describe("commands", () => {
     await a.agent.start({ loop: false });
     installed(a.agent);
     const c = cli(a.agent);
-    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--id", "j1", "--", "make", "test")).toBe(0);
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "ubuntu", "--id", "j1", "--", "make", "test")).toBe(0);
     await settle();
-    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"] });
+    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"], image: "ubuntu" });
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--", "make")).toBe(1); // a VM needs its image
     await c.go("job", "list");
     expect(c.out.at(-1)).toMatch(/^j1 +running +linux +from box$/);
     expect(await c.go("job", "show", "nope")).toBe(1);

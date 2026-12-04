@@ -88,7 +88,14 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const noLease = Object.values(m.items).find((i) => ["asking", "starting", "running", "ending"].includes(i.state) && i.lease === undefined);
       if (noLease) return `${noLease.id} is ${noLease.state} with no lease`;
       const done = Object.values(m.items).find((i) => i.state === "done" && c.prev.items[i.id]?.state !== "done" && c.prev.items[i.id]?.ending?.to !== "done");
-      return done ? `${done.id} became Done without running to its end` : undefined;
+      if (done) return `${done.id} became Done without running to its end`;
+      // A VM, runner or process that ended by itself is lost: it ends Failed, never Done or still Running.
+      if (c.event.type === "item-lost") {
+        const i = m.items[c.event.id];
+        if (i && !(i.state === "ending" && i.ending?.to === "failed") && !(i.state === "failed" && i.reason?.startsWith("lost: "))) return `${i.id} was lost but isn't failing`;
+      }
+      const lostDone = Object.values(m.items).find((i) => (i.ending?.reason ?? i.reason ?? "").startsWith("lost: ") && (i.ending?.to ?? i.state) === "done");
+      return lostDone ? `${lostDone.id} was lost but heads for Done` : undefined;
     },
   },
   { n: 8, name: "No state needs the terminal or sudo to leave", check: () => TABLE_PROBLEMS[0] },
