@@ -10,7 +10,8 @@ export const PEER_PORT = 47_821;
 export const BODY_MAX = 256 * 1024;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
 const ID = /^[0-9a-f]{32}$/;
-const KINDS = ["status", "command", "announce", "tell", "pair-ask", "pair-reveal", "reply"] as const;
+// upload: a job's code streams beside it (net.ts /v1/upload); outputs: its outputs come back beside the reply.
+const KINDS = ["status", "command", "announce", "tell", "pair-ask", "pair-reveal", "reply", "read-log", "upload", "outputs"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export interface Message {

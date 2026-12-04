@@ -94,7 +94,8 @@ test("two Macs pair over the CLI; a VM job placed on the box runs there and its 
 
   // A Linux job placed from here runs on the box in a Tart VM behind Softnet, and its exit comes back.
   expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-1", "--on", "box", "--", "make", "test"])).toBe(0);
-  expect(here.out.at(-1)).toBe("e2e-1 placed on box: taskbox job show e2e-1 box");
+  expect(here.out).toContain("e2e-1 placed on box.");
+  expect(here.out.at(-1)).toBe("taskbox: e2e-1 done: exit 0"); // run followed its log over the wire to the end
   await until(fm, "the job to finish on the box", () => box.agent.model.items["e2e-1"]?.state === "done");
   expect(box.agent.model.items["e2e-1"]).toMatchObject({ state: "done", reason: "exit 0", from: "mac-a", vm: "tb-e2e-1" });
   expect(fm.argvs.some((a) => a[0] === TART && a[1] === "run" && a.includes("tb-e2e-1") && a.includes("--net-softnet"))).toBe(true);
@@ -106,7 +107,7 @@ test("two Macs pair over the CLI; a VM job placed on the box runs there and its 
 
   // A long job runs; then the box stops answering. Here, after 3 min, its job shows lost contact, never Done.
   fm.commands.set("long", (_a, c) => c.line(STARTED));
-  expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-2", "--on", "box", "--", "long"])).toBe(0);
+  expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-2", "--on", "box", "--detach", "--", "long"])).toBe(0);
   await until(fm, "the long job to run, seen from here", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-2" && i.state === "running") === true);
   box.stop();
   await until(fm, "lost contact", () => here.agent.view().alarms.some((a) => a.kind === "lost-contact" && a.id === "e2e-2"), 400);

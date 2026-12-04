@@ -11,7 +11,7 @@ import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
 import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
-import { orderOf, sourceIn } from "./order.ts";
+import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
 import { Services } from "./serve.ts";
 
@@ -184,11 +184,11 @@ export class VmExecutor implements Executor {
       const g = GUEST[run.kind];
       const work = `${g.home}/work`;
       if (o.source) {
-        const a = sourceIn(ctx.dir(id), o.source);
+        const a = await sourceIn(ctx.dir(id), o.source);
         if (typeof a === "string") return this.failed(run, "prestart", a);
         const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", work], 10 * 60_000, { stdin: { file: a.file } });
         if (!r.ok) return this.failed(run, "prestart", `the code couldn't be sent in: ${r.stderr.trim().slice(0, 200)}`);
-        this.note(run, `code at ${o.source.commit}`);
+        this.note(run, sourceText(o.source));
       }
       if (run.cleaning) return;
       if (!o.command.length) return this.up(run, o.maxMinutes);

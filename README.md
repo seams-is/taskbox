@@ -1,27 +1,57 @@
 # taskbox
 
-taskbox shares your Apple silicon Macs' compute. Each Mac on your tailnet runs work for the others: macOS or Linux jobs in fresh Tart VMs, deleted afterwards, and short-lived public URLs for a server. Every Mac is a peer: it runs work and manages the others. Jobs are untrusted code and never hold secrets.
+taskbox shares your Apple silicon Macs' compute. Every Mac on your tailnet that runs Taskbox is a peer: it runs work for the others and can manage them. Work runs in fresh Tart VMs (macOS or Linux, deleted afterwards) or on a whole Mac, for GPU- or memory-heavy apps that a VM can't run.
 
 ## Install
 
-You need macOS on Apple silicon and the [Tailscale app](https://tailscale.com/download/mac), signed in.
+Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/taskbox/releases) and open it. Installer asks for an admin password once. It places Taskbox.app, the `taskbox` command and Softnet, the VMs' network filter (the one part that runs as root). If taskbox v3 was on the Mac, the installer removes it and Taskbox shows what it removed.
 
-Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/taskbox/releases) and open it. Installer asks for an admin password once. It places Taskbox.app, the `taskbox` command, and Softnet (the VMs' network filter, the one part that runs as root). If taskbox v3 was on the Mac, the installer removes it and Taskbox shows what it removed.
+Taskbox opens in the menu bar and walks you through setup, Tailscale included: it opens Tailscale's installer if the Mac lacks it, and ticks each step off as it's done. Updates install themselves. taskbox never runs `sudo`.
 
-Taskbox opens in the menu bar and walks you through setup. Updates install themselves from the app. taskbox never runs `sudo`.
+- **One account per Mac:** taskbox runs as the account that installed it, while it's logged in. It never creates or switches accounts.
+- **No macOS settings changed:** sleep, the firewall, updates and sharing stay as you set them. Taskbox shows each one that matters as a check, with a button that opens its Settings pane.
+- **FileVault on or off:** either works.
+- **Reboots:** while a Mac restarts, or waits for someone to log in after it, the other Macs show it as offline or waiting for login. Work that was running fails as interrupted; nothing runs twice by itself.
 
 ## Add a Mac
 
-Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu, or type `taskbox add HOST` (its tailnet name). Both Macs show a code: confirm it matches.
+Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu, or type its tailnet name:
+
+```
+taskbox pair taskbox-1
+```
+
+Both Macs show a code: confirm it matches.
 
 ## Run a job
 
+From inside a git repo:
+
 ```
-taskbox run --kind linux --memory 4 -- make test
-taskbox run --kind macos --memory 8 --on MAC -- xcodebuild test
+taskbox run --kind linux -- make test
+taskbox run --kind macos --on taskbox-1 --out results -- xcodebuild test
 ```
 
-`taskbox status` shows what each Mac is doing. `taskbox job list` lists the jobs.
+`run` sends the repo at HEAD (or `--source DIR`), shows the log, and exits with the job's own exit status. What the job leaves in `out/` comes back into `--out`'s folder. `taskbox job list` lists the jobs, `taskbox status` shows what each Mac is doing, and `taskbox check` says what needs fixing.
+
+## Whole-Mac work
+
+```
+taskbox run --whole-mac --on taskbox-1
+```
+
+A person approves it in Taskbox's menu on that Mac, with Touch ID or its password. The Mac is then yours, as its logged-in user, over Screen Sharing or ssh; new jobs wait until `taskbox job end ID taskbox-1`.
+
+## Secrets
+
+Jobs may carry secrets unless told not to. A Mac that runs untrusted code, such as pull requests, should take none:
+
+```
+taskbox offer vm,host,no-secrets
+taskbox run --kind linux --no-secrets -- make test
+```
+
+The first sets it for the Mac you type it on, the second for one job.
 
 ## Serve
 

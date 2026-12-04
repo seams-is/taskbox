@@ -1,8 +1,10 @@
 // The local socket under the user's home: the CLI (and later the app) talks to the background process here.
 // Only the same user gets in: the socket sits in a 0700 folder, and each connection's peer credentials
-// (getpeereid) must show this process's own uid, or it is closed unanswered. One JSON line in, JSON lines out.
+// (getpeereid) must show this process's own uid, or it is closed unanswered. One JSON line in, JSON lines out;
+// an upload's bytes follow its line (take).
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname } from "node:path";
 
 export const LINE_MAX = 512 * 1024;
@@ -20,11 +22,13 @@ export function peerUid(fd: number | undefined): number | undefined {
 }
 
 export type Write = (v: unknown) => void;
-// Answers a request; returns a function to call when the connection closes, for a stream (watch).
-export type Handler = (req: Record<string, unknown>, write: Write, end: () => void) => Promise<(() => void) | void>;
+// Answers a request; returns a function to call when the connection closes, for a stream (watch). take, called
+// before the handler's first await, gets every byte after the request's line, as it comes: an upload.
+export type Handler = (req: Record<string, unknown>, write: Write, end: () => void, take: (sink: (b: Uint8Array) => void) => void) => Promise<(() => void) | void>;
 
 interface Conn {
-  buf: string;
+  buf?: Buffer;
+  sink?: (b: Uint8Array) => void;
   done?: () => void;
   closed: boolean;
 }
@@ -38,7 +42,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
     unix: path,
     socket: {
       open(s) {
-        s.data = { buf: "", closed: false };
+        s.data = { closed: false };
         const who = peerUid((s as unknown as { fd?: number }).fd);
         if (who !== uid) {
           log(`refused a local connection from uid ${who ?? "unknown"}: taskbox answers only its own user`);
@@ -47,12 +51,15 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
       },
       data(s, chunk) {
         const c = s.data;
-        c.buf += chunk.toString();
-        if (c.buf.length > LINE_MAX) return void s.end();
-        const nl = c.buf.indexOf("\n");
-        if (nl < 0 || c.done) return;
-        const line = c.buf.slice(0, nl);
-        c.buf = "";
+        // The sink writes each chunk before the next is read, so a fast sender waits on the socket, not in memory.
+        if (c.sink) return c.sink(chunk);
+        if (c.done) return;
+        c.buf = c.buf ? Buffer.concat([c.buf, chunk]) : Buffer.from(chunk);
+        const nl = c.buf.indexOf(10);
+        if (nl < 0) return void (c.buf.length > LINE_MAX && s.end());
+        const line = c.buf.subarray(0, nl).toString("utf8");
+        const rest = c.buf.subarray(nl + 1);
+        c.buf = undefined;
         const write: Write = (v) => {
           if (!c.closed) s.write(`${JSON.stringify(v)}\n`);
         };
@@ -64,7 +71,11 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
           return void s.end();
         }
         c.done = () => {};
-        handle(req, write, () => s.end())
+        const take = (sink: (b: Uint8Array) => void) => {
+          c.sink = sink;
+          if (rest.length) sink(rest);
+        };
+        handle(req, write, () => s.end(), take)
           .then((d) => {
             if (d) c.done = d;
           })
@@ -109,6 +120,28 @@ export function request(path: string, req: unknown, onLine: (v: Record<string, u
         connectError: (_s, e) => reject(e),
       },
     }).catch((e) => (opened ? resolve() : reject(e)));
+  });
+}
+
+// One request with a file's bytes after it, read as a stream; the first answer.
+export function send(path: string, req: unknown, file: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let buf = "";
+    let done = false;
+    const s = createConnection({ path }, () => {
+      s.write(`${JSON.stringify(req)}\n`);
+      createReadStream(file).on("error", (e) => (s.destroy(), reject(e))).pipe(s, { end: false });
+    });
+    s.on("data", (b) => {
+      buf += b.toString();
+      const nl = buf.indexOf("\n");
+      if (nl < 0 || done) return;
+      done = true;
+      s.destroy();
+      resolve(JSON.parse(buf.slice(0, nl)) as Record<string, unknown>);
+    });
+    s.on("error", (e) => !done && reject(e));
+    s.on("close", () => !done && reject(new Error("taskbox closed the connection without answering")));
   });
 }
 

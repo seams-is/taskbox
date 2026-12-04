@@ -57,7 +57,7 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
       };
       void handle(req, (v) => {
         if (!done && onLine(v as Record<string, unknown>) === false) end();
-      }, end).then((s) => (stop = s));
+      }, end, () => {}).then((s) => (stop = s));
     });
   const io: Io = {
     call: async (req) => {
@@ -150,10 +150,10 @@ describe("commands", () => {
     await a.agent.start({ loop: false });
     installed(a.agent);
     const c = cli(a.agent);
-    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "j1", "--", "make", "test")).toBe(0);
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "j1", "--detach", "--", "make", "test")).toBe(0);
     await settle();
-    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"], image: "ghcr.io/cirruslabs/ubuntu:latest" });
-    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--", "make")).toBe(1); // a VM needs its image
+    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"], image: "ghcr.io/cirruslabs/ubuntu:latest", outputs: ["out"] });
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "my-vm", "--", "make")).toBe(1); // a VM's image is a registry reference
     await c.go("job", "list");
     expect(c.out.at(-1)).toMatch(/^j1 +running +linux +from box$/);
     expect(await c.go("job", "show", "nope")).toBe(1);

@@ -1,0 +1,44 @@
+// Every taskbox command in the README's code blocks, run in order against the CLI and a real agent: two
+// paired Macs, a git repo, a folder to serve. A README example that is refused, or fails, fails here.
+import { expect, test } from "bun:test";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
+import { FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+
+export function examples(md: string): string[][] {
+  const blocks = md.split("```").filter((_, i) => i % 2 === 1);
+  return blocks.flatMap((b) => b.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("taskbox ")).map((l) => l.split(/\s+/).slice(1)));
+}
+
+test.serial("every README example works", async () => {
+  const md = readFileSync(join(import.meta.dir, "..", "README.md"), "utf8");
+  const all = examples(md);
+  expect(all.length).toBeGreaterThanOrEqual(7);
+  const clock = new FakeClock();
+  const net = new Net();
+  const here = mac("macbook", { clock, net, exec: new JobExecutor() });
+  const box = mac("taskbox-1", { clock, net, exec: new JobExecutor() });
+  for (const m of [here, box]) await m.agent.start({ loop: false }), installed(m.agent);
+  const code = await repo();
+  mkdirSync(join(code, "site"));
+  const was = process.cwd();
+  process.chdir(code);
+  try {
+    const c = cliFor(here.agent, { cwd: code, folders: ["./site"], answer: () => box.agent.pairing()[0]!.code });
+    for (const argv of all) {
+      const n = c.out.length;
+      const exit = await c.go(...argv);
+      if (argv[0] === "pair") {
+        // The other Mac's person confirms this one's code there.
+        expect(box.agent.confirm("macbook", here.agent.pairing()[0]?.code ?? (c.out.join("\n").match(/This Mac's: (\d{6})/)?.[1] ?? "")).ok).toBe(true);
+        await settle();
+        await here.agent.readPeers();
+      }
+      expect({ argv: argv.join(" "), exit, said: c.out.slice(n) }).toMatchObject({ exit: 0 });
+    }
+    expect(readFileSync(join(code, "results", "result.txt"), "utf8")).toMatch(/ran/);
+  } finally {
+    process.chdir(was);
+  }
+}, 60_000);

@@ -214,7 +214,7 @@ function cli(a: Agent, env: Record<string, string> = {}, folders: string[] = [])
   const out: string[] = [];
   const call = (req: Record<string, unknown>) =>
     new Promise<Record<string, unknown>>((resolve) => {
-      void handle(structuredClone(req), (v) => resolve(v as Record<string, unknown>), () => {});
+      void handle(structuredClone(req), (v) => resolve(v as Record<string, unknown>), () => {}, () => {});
     });
   const io: Io = {
     call,

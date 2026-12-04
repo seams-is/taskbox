@@ -103,12 +103,52 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     const out: string[] = [];
     const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {} };
     expect(await main(["setup", "--offer", "vm", "--yes"], io, () => clock.now())).toBe(0);
-    expect(await main(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e", "--", "true"], io, () => clock.now())).toBe(0);
+    expect(await main(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e", "--detach", "--", "true"], io, () => clock.now())).toBe(0);
     await settle();
     expect(await main(["status"], io, () => clock.now())).toBe(0);
     expect(out.some((l) => /^box +Running: 1 job$/.test(l))).toBe(true);
     srv.stop(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.serial("a job's code streams to the box over HTTP, and its log and outputs come back, each checked against what was signed", async () => {
+  const { JobExecutor } = await import("./cli-kit.ts");
+  const { sha256 } = await import("../src/shell/work/order.ts");
+  const clock = new FakeClock();
+  const a = mac("mac-a", { clock });
+  const b = mac("mac-b", { clock, exec: new JobExecutor() });
+  for (const m of [a, b]) (m.agent.d as { transport: unknown }).transport = httpTransport(realClock, loopback);
+  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  const sb = serve(b.agent, { port: 0, hostname: "127.0.0.1", allow: loopback });
+  try {
+    const at = `127.0.0.1:${sb.port}`;
+    const r = await a.agent.pair(at);
+    if (!r.ok) throw new Error(r.why);
+    a.agent.confirm("mac-b", b.agent.pairing()[0]!.code);
+    b.agent.confirm("mac-a", r.code);
+    const bytes = Buffer.alloc(5 * 1024 * 1024, 3);
+    const inc = a.agent.incoming("mac-a", bytes.length, sha256(bytes));
+    if (typeof inc === "string") throw new Error(inc);
+    inc.write(bytes);
+    expect(inc.finish()).toBeUndefined();
+    expect(await a.agent.forward("mac-b", sha256(bytes), bytes.length)).toEqual({ ok: true });
+    const placed = await a.agent.remote("mac-b", { type: "submit", item: { id: "j", kind: "linux", shape: "job", memoryGB: 2 } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], source: { size: bytes.length, sha256: sha256(bytes) }, outputs: ["out"] });
+    expect(placed.ok).toBe(true);
+    await settle();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(b.agent.model.items.j!.state).toBe("done");
+    expect(await a.agent.remoteLog("mac-b", "j", 0)).toMatchObject({ ok: true, text: "code: sent\nrunning true\n", state: "done", final: true });
+    const got = await a.agent.fetchOutputs("mac-b", "j");
+    if (!got.ok) throw new Error(got.why);
+    expect((await Bun.file(got.file).bytes()).length).toBeGreaterThan(0);
+    // A plain message over its limit is refused before it is read whole.
+    const big = await fetch(`http://${at}/v1`, { method: "POST", body: "x".repeat(300 * 1024) });
+    expect(big.status).toBe(413);
+    const unsigned = await fetch(`http://${at}/v1/upload`, { method: "POST", body: "code" });
+    expect(unsigned.status).toBe(400);
+  } finally {
+    void sb.stop(true);
   }
 });

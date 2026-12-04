@@ -10,7 +10,8 @@ import { startViaApp } from "./launchagent.ts";
 import { main } from "./main.ts";
 import { runAgent, SHELL_VERSION } from "./service.ts";
 import { connectGithub, realGithubSys } from "./setup/github.ts";
-import { ask, request } from "./socket.ts";
+import { ask, request, send } from "./socket.ts";
+import { pack, unpackInto } from "./source.ts";
 import { pathsFor } from "./store.ts";
 
 const argv = process.argv.slice(2);
@@ -62,6 +63,9 @@ if (argv[0] === "agent" && argv[1] === "run") {
       },
       env: (name) => process.env[name],
       version: SHELL_VERSION,
+      pack: (dir) => pack(realRun, resolve("."), dir),
+      upload: (req, file) => send(paths.socket, req, file).catch(notRunning),
+      unpack: (archive, dir) => unpackInto(realRun, archive, dir),
       connectGithub: (org, mac) =>
         connectGithub({ sys: realGithubSys, support: paths.dir, mac, say: (l) => console.log(l), open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }, org),
     },

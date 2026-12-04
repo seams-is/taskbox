@@ -63,7 +63,7 @@ await here.cli(["pair", `127.0.0.1:${box.port}`], async () => {
 await box.cli(["pair", "confirm", "mac-a", mine]);
 box.agent.shell.addresses["mac-a"] = `127.0.0.1:${here.port}`; // one loopback: the two differ by port
 while (here.agent.view().peers[0]?.reach !== "fresh") await Bun.sleep(500);
-await here.cli(["run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "build-1", "--on", "box", "--", "long"]);
+await here.cli(["run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "build-1", "--on", "box", "--detach", "--", "long"]);
 await here.cli(["run", "--kind", "host", "--memory", "16", "--whole-mac", "--id", "render-1", "--on", "box", "--", "long"]);
 
 console.log(`\nReady. Run the app with:\n  TASKBOX_SOCKET="${here.paths.socket}" app/build/Taskbox.app/Contents/MacOS/Taskbox\nCtrl-C to stop and delete the temp folders.`);

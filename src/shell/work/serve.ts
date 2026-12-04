@@ -11,7 +11,7 @@ import type { ExecutorCtx, Payload } from "../effects.ts";
 import type { WorkDeps } from "./deps.ts";
 import { appendLog, freshFolder } from "./folder.ts";
 import { OWN_VM } from "./guard.ts";
-import { imageProblem } from "./order.ts";
+import { DEFAULT_IMAGES, imageProblem } from "./order.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { type Child, exitText, type Procs } from "./proc.ts";
 import { GUEST, type VmExecutor, type VmRun } from "./vm.ts";
@@ -23,7 +23,7 @@ export const CLOUDFLARED = {
   url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-arm64",
   sha256: "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
 };
-export const DEFAULT_IMAGE = "ghcr.io/cirruslabs/ubuntu:latest";
+export const DEFAULT_IMAGE = DEFAULT_IMAGES.linux;
 export const FIRST_CHECK_EVERY_MS = 2_000; // until the URL answers from outside
 export const CHECK_EVERY_MS = 30_000; // after that: four misses in a row and the engine fails it (SV8)
 export const URL_WAIT_MS = 60_000; // a quick tunnel prints its URL within this

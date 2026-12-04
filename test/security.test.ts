@@ -123,7 +123,7 @@ describe("H1: a person's yes is Touch ID at the Mac it comes from", () => {
 });
 
 describe("H2: a job's code is sent with it, never a path on the box", () => {
-  test("a peer's job naming a host path is refused; sent bytes must match their size and hash; good bytes land in the item's folder", async () => {
+  test("a peer's job naming a host path, or code it never sent, is refused; bytes that don't match their size and hash are dropped; good bytes land in the item's folder", async () => {
     const { a, b } = await two();
     const r = await a.agent.pair("taskbox-1");
     if (!r.ok) throw new Error(r.why);
@@ -137,11 +137,44 @@ describe("H2: a job's code is sent with it, never a path on the box", () => {
     // The old shape: a path on the box.
     const path = await a.agent.remote("taskbox-1", job("p1"), undefined, { image, command: ["true"], source: { archive: "/Users/builder/.ssh/id_ed25519", commit: "abc1234" } });
     expect(path.ok).toBe(false);
-    expect(await a.agent.remote("taskbox-1", job("p2"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false });
-    expect(await a.agent.remote("taskbox-1", job("p3"), undefined, { image, command: ["true"], source }, undefined, Buffer.from("other bytes!!").toString("base64"))).toMatchObject({ ok: false });
+    // Code never sent.
+    expect(await a.agent.remote("taskbox-1", job("p2"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false, why: expect.stringMatching(/didn't send the code/) });
+    // Other bytes under the same name: refused at the upload, nothing staged.
+    const stage = (body: Buffer) => {
+      const inc = a.agent.incoming("mac-a", source.size, source.sha256);
+      if (typeof inc === "string") throw new Error(inc);
+      inc.write(body);
+      return inc.finish();
+    };
+    expect(stage(Buffer.from("other bytes!!"))).toMatch(/sha256/);
+    expect(await a.agent.forward("taskbox-1", source.sha256, source.size)).toMatchObject({ ok: false });
+    expect(await a.agent.remote("taskbox-1", job("p3"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false });
     expect(b.agent.model.items.p1 ?? b.agent.model.items.p2 ?? b.agent.model.items.p3).toBeUndefined();
-    expect((await a.agent.remote("taskbox-1", job("p4"), undefined, { image, command: ["true"], source }, undefined, bytes.toString("base64"))).ok).toBe(true);
+    // The real bytes, staged here and streamed there beside a signed message naming them.
+    expect(stage(bytes)).toBeUndefined();
+    expect(await a.agent.forward("taskbox-1", source.sha256, source.size)).toEqual({ ok: true });
+    expect((await a.agent.remote("taskbox-1", job("p4"), undefined, { image, command: ["true"], source })).ok).toBe(true);
     expect(readFileSync(join(b.dir, "state", "items", "p4", SOURCE_FILE))).toEqual(bytes);
+  });
+
+  test("an upload whose bytes don't match what its signed message names is refused at the box", async () => {
+    const { clock, a, b } = await two();
+    const r = await a.agent.pair("taskbox-1");
+    if (!r.ok) throw new Error(r.why);
+    a.agent.confirm("taskbox-1", b.agent.pairing()[0]!.code);
+    b.agent.confirm("mac-a", r.code);
+    await settle();
+    const bytes = Buffer.from("the real code");
+    const env = await seal(a.key, { kind: "upload", from: "mac-a", to: "taskbox-1", at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
+    async function* body(b: Buffer) {
+      yield new Uint8Array(b);
+    }
+    expect(replyOf(await b.agent.receiveUpload(env, body(Buffer.from("forged code!!")))).body.refused).toMatch(/sha256/);
+    // An unpaired Mac's upload is refused before a byte is kept.
+    const evil = testKey();
+    const forged = await seal(evil, { kind: "upload", from: "mac-c", to: "taskbox-1", at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
+    expect(replyOf(await b.agent.receiveUpload(forged, body(bytes))).body.refused).toMatch(/isn't paired/);
+    expect(existsSync(join(b.dir, "state", "uploads", "mac-c"))).toBe(false);
   });
 });
 

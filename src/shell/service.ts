@@ -43,7 +43,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
   });
-  return async (req, write, end) => {
+  return async (req, write, end, take) => {
     // A person's yes is a Touch ID proof made by Taskbox.app (person.ts), checked by the agent. "person" is ignored.
     const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
@@ -59,8 +59,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         const payload = req.payload as Payload | undefined;
         const token = typeof req.token === "string" ? req.token : undefined;
         const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
-        const archive = typeof req.archive === "string" ? req.archive : undefined;
-        write(on ? await a.remote(on, event, proof, payload, token, archive) : a.local(event, proof, payload, token, archive));
+        write(on ? await a.remote(on, event, proof, payload, token) : a.local(event, proof, payload, token));
         return end();
       }
       case "read":
@@ -102,10 +101,56 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(await setup(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}) }, proof));
         return end();
       default:
-        write({ ok: false, why: `taskbox's background process doesn't take ${String(req.op)}` });
-        return end();
+        return work(a, req, write, end, take);
     }
   };
+}
+
+// The run loop's reads and bytes: code sent ahead of a job, an item's log and outputs, the checks and this Mac's
+// log. Each acts here, or on the paired Mac named in on.
+function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => void, end: () => void, take: (sink: (b: Uint8Array) => void) => void): Promise<void> | void {
+  const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
+  const done = (v: unknown) => (write(v), end());
+  switch (req.op) {
+    case "upload": {
+      const size = Number(req.size);
+      const sha = String(req.sha256);
+      const inc = a.incoming(a.model.self.name, size, sha);
+      if (typeof inc === "string") return done({ ok: false, why: inc });
+      return new Promise<void>((resolve) => {
+        take((b) => {
+          inc.write(b);
+          if (!inc.done) return;
+          const why = inc.finish();
+          if (why) return resolve(done({ ok: false, why }));
+          if (!on) return resolve(done({ ok: true }));
+          void a.forward(on, sha, size).then((r) => resolve(done(r)));
+        });
+      });
+    }
+    case "logs": {
+      const id = String(req.id);
+      const offset = Number(req.offset ?? 0);
+      if (!on) return done(a.logOf(id, offset));
+      return a.remoteLog(on, id, offset).then(done);
+    }
+    case "outputs": {
+      const id = String(req.id);
+      return (on ? a.fetchOutputs(on, id) : Promise.resolve(a.outputsOf(id))).then(done);
+    }
+    case "checks": {
+      if (!on) return done({ ok: true, name: a.model.self.name, failing: a.model.facts.failing });
+      const p = a.model.peers[on];
+      if (!p?.read) return done({ ok: false, why: p?.pairing === "paired" ? `taskbox hasn't read ${on} yet: try again in 15 s` : `${a.model.self.name} isn't paired with ${on}` });
+      return done({ ok: true, name: on, failing: p.read.status.failing, asOf: p.read.at });
+    }
+    case "log": {
+      if (!on) return done({ ok: true, tail: a.logTail() });
+      return a.remoteLog(on, undefined, 0).then(done);
+    }
+    default:
+      return done({ ok: false, why: `taskbox's background process doesn't take ${String(req.op)}` });
+  }
 }
 
 // Everything the background process is made of. runAgent passes the real ones; tests pass temp folders, a

@@ -160,6 +160,16 @@ export class Net {
         return back;
       },
       hello: async (address) => reach(address).hello(),
+      upload: async (address, e, file) => {
+        const a = reach(address);
+        return structuredClone(await a.receiveUpload(structuredClone(e), Bun.file(file).stream()));
+      },
+      download: async (address, e, file) => {
+        const a = reach(address);
+        const d = await a.receiveDownload(structuredClone(e));
+        if (d.file) await Bun.write(file, Bun.file(d.file));
+        return structuredClone(d.reply);
+      },
     };
   }
 }
