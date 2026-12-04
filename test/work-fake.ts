@@ -207,7 +207,8 @@ export class FakeMac implements Procs {
         const args = r[0] === "-i" ? r.slice(1) : r;
         const vm = this.vms.get(args[0]!);
         if (!vm?.child || vm.child.done) return c.exit({ code: 1 });
-        const g = args.slice(1);
+        let g = args.slice(1);
+        if (g[0] === "/usr/bin/sudo" && g.includes("--")) g = g.slice(g.indexOf("--") + 1); // as another guest user
         if (g[0] === "/usr/bin/true") return c.exit({ code: this.guestTries++ < this.guestAnswersAfter ? 1 : 0 });
         if (g[0] === "/bin/sh" && c.o.stdout) writeFileSync(c.o.stdout.file, "tar");
         if (g[0] === "/usr/bin/sudo" || g[0] === "/bin/sh") return c.exit();

@@ -16,6 +16,7 @@ import { FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 import { of, rig, TART, types, type Rig } from "./work-fake.ts";
 
 const CF = "/home/admin/.taskbox/cloudflared";
+const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", "taskbox-server", "--"];
 const URL = "https://quiet-river-1234.trycloudflare.com";
 
 function service(id: string, over: Partial<Service> = {}): Service {
@@ -55,7 +56,7 @@ describe("the service executor", () => {
     expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-cf", join(r.root, "items", "web", "code.tar"), "--exclude", ".git", "-C", dir, "."]);
     const g = guestArgv(r);
     expect(g).toContainEqual(["/bin/sh", "-c", expect.stringContaining("sha256sum -c"), "sh", "/home/admin/.taskbox", CLOUDFLARED.url, CLOUDFLARED.sha256]);
-    expect(g.find((a) => a.includes("python3"))?.slice(5)).toEqual(["python3", "-m", "http.server", "8000", "--bind", "127.0.0.1"]);
+    expect(g.find((a) => a.includes("python3"))?.slice(AS_SERVER.length + 5)).toEqual(["python3", "-m", "http.server", "8000", "--bind", "127.0.0.1"]);
     expect(g.find((a) => a.includes(CF))?.slice(5)).toEqual([CF, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:8000"]);
     const server = r.mac.children.find((c) => c.o.argv.includes("python3"))!;
     expect(server.o.stdin).toContain("export PORT='8000'");
@@ -98,7 +99,31 @@ describe("the service executor", () => {
     expect(tunnel.o.argv.slice(-2)).toEqual(["http://127.0.0.1:8000", "run"]);
     expect(tunnel.o.stdin).toContain("export TUNNEL_TOKEN='tok-SECRET'");
     expect(r.mac.argvs.flat().join(" ")).not.toContain("tok-SECRET");
-    expect(guestArgv(r)).toContainEqual(["/bin/sh", "-c", expect.stringContaining("git fetch -q --depth 1"), "sh", "/home/admin/work", "https://github.com/example/site.git", "0123456789abcdef0123456789abcdef01234567"]);
+    expect(guestArgv(r)).toContainEqual([...AS_SERVER, "/bin/sh", "-c", expect.stringContaining("git fetch -q --depth 1"), "sh", "/home/taskbox-server/work", "https://github.com/example/site.git", "0123456789abcdef0123456789abcdef01234567"]);
+    await r.work.handle({ do: "close-service", id: "named" });
+  });
+
+  test("the server runs as its own guest user with no sudo, and cloudflared as admin, so the server can't read the token", async () => {
+    const r = rig();
+    r.services.set("named", service("named", { exit: "cloudflare-named", domain: "app.example.com", token: true }));
+    r.orders.set("named", { image: "ubuntu", command: ["python3", "app.py"], token: "tok-SECRET" } as never);
+    served(r);
+    await r.work.handle({ do: "start-service", id: "named", vm: "tb-named" });
+    await r.mac.advance(2_000);
+    const g = guestArgv(r);
+    // Made with no groups and no password: no sudo.
+    expect(g).toContainEqual(["/usr/bin/sudo", "-n", "/usr/sbin/useradd", "--create-home", "--shell", "/bin/bash", "taskbox-server"]);
+    expect(g.findIndex((a) => a.includes("/usr/sbin/useradd"))).toBeLessThan(g.findIndex((a) => a.includes("/bin/mkdir")));
+    expect(g).toContainEqual([...AS_SERVER, "/bin/mkdir", "-p", "/home/taskbox-server/work"]);
+    const server = g.find((a) => a.includes("app.py"))!;
+    expect(server.slice(0, AS_SERVER.length + 3)).toEqual([...AS_SERVER, "/bin/bash", "-l", "-c"]);
+    const tunnel = g.find((a) => a.includes(CF))!;
+    expect(tunnel.slice(0, 3)).toEqual(["/bin/bash", "-l", "-c"]);
+    // The token goes to cloudflared's process only.
+    const child = (cmd: string) => r.mac.children.find((c) => c.o.argv.includes(cmd))!;
+    expect(child(CF).o.stdin).toContain("tok-SECRET");
+    expect(child("app.py").o.stdin).not.toContain("tok-SECRET");
+    expect(child("app.py").o.stdin).toContain("export TASKBOX_WORK='/home/taskbox-server/work'");
     await r.work.handle({ do: "close-service", id: "named" });
   });
 
@@ -259,6 +284,7 @@ describe("the CLI", () => {
     const c = cli(box.agent, { TUNNEL_TOKEN: "tok-SECRET" }, ["/s"]);
     expect(await c.go("serve", "/s", "8000", "--domain", "app.example.com", "--id", "named")).toBe(0);
     expect(box.agent.model.services.named).toMatchObject({ exit: "cloudflare-named", token: true, domain: "app.example.com" });
+    expect(c.out).toContainEqual(expect.stringMatching(/a tunnel made for app\.example\.com alone, and rotate its token in Cloudflare once the service closes/));
     expect(box.exec.ctx!.payload("named")).toMatchObject({ token: "tok-SECRET" });
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [readFileSync(join(d, e.name), "utf8")]));
     expect(files(box.dir).join("\n")).not.toContain("tok-SECRET");

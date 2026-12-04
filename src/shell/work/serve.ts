@@ -2,7 +2,8 @@
 // the box, with its way out (cloudflared) beside it in the same VM, connecting outbound only. The VM executor
 // boots, stops and deletes the VM; this file puts the code in, starts the server and the tunnel, and checks the
 // URL from outside before the engine may call it live, then keeps checking. The token of a named tunnel goes
-// in on stdin, never as an argument, and is never written to disk.
+// in on stdin, never as an argument, and is never written to disk. The server and its code are a guest user's
+// of their own, with no sudo; cloudflared runs as admin, so the server can't read the token from it.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Service } from "../../engine/index.ts";
@@ -27,8 +28,10 @@ export const CHECK_EVERY_MS = 30_000; // after that: four misses in a row and th
 export const URL_WAIT_MS = 60_000; // a quick tunnel prints its URL within this
 
 const HOME = "/home/admin"; // GUEST.linux.home: vm.ts imports this file, so its values aren't read at load
-const WORK = `${HOME}/work`;
 const TOOLS = `${HOME}/.taskbox`;
+export const SERVER_USER = "taskbox-server";
+const WORK = `/home/${SERVER_USER}/work`;
+const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", SERVER_USER, "--"];
 const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
 const REF = /^[A-Za-z0-9._/-]{1,200}$/;
 const QUICK_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
@@ -134,12 +137,12 @@ export class Services {
       if (why) return this.failed(run, why);
       if (run.cleaning) return;
       this.x.note(run, `VM up, code in and cloudflared ${CLOUDFLARED.version} checked in ${((this.d.procs.now() - t0) / 1000).toFixed(1)} s`);
-      const server = await this.launch(run, "server", o.command ?? ["python3", "-m", "http.server", String(s.port), "--bind", "127.0.0.1"], { TASKBOX_WORK: WORK, PORT: String(s.port) });
+      const server = await this.launch(run, "server", [...AS_SERVER, ...GUEST.linux.login], o.command ?? ["python3", "-m", "http.server", String(s.port), "--bind", "127.0.0.1"], { TASKBOX_WORK: WORK, PORT: String(s.port) });
       if (typeof server === "string") return this.failed(run, server);
       let url: string | undefined = s.exit === "cloudflare-named" ? `https://${s.domain}` : undefined;
       let found: (u: string) => void = () => {};
       const seen = new Promise<string>((r) => (found = r));
-      const tunnel = await this.launch(run, "tunnel", [`${TOOLS}/cloudflared`, "tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${s.port}`, ...(s.exit === "cloudflare-named" ? ["run"] : [])], {
+      const tunnel = await this.launch(run, "tunnel", GUEST.linux.login, [`${TOOLS}/cloudflared`, "tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${s.port}`, ...(s.exit === "cloudflare-named" ? ["run"] : [])], {
         TASKBOX_WORK: TOOLS,
         ...(s.exit === "cloudflare-named" && o.token ? { TUNNEL_TOKEN: o.token } : {}),
       }, (l) => {
@@ -168,23 +171,26 @@ export class Services {
     return undefined;
   }
 
+  // The server's user first (no sudo, no password), then the code in as that user.
   private async codeIn(run: VmRun, o: ServeOrder): Promise<string | undefined> {
     const t = this.d.tart;
     const src = o.source;
+    const u = await t.execRun(run.vm, ["/usr/bin/sudo", "-n", "/usr/sbin/useradd", "--create-home", "--shell", "/bin/bash", SERVER_USER], 30_000);
+    if (!u.ok) return `the server's user couldn't be made in the VM: ${u.stderr.trim().slice(0, 200)}`;
     if (src && "dir" in src) {
       const tar = join(run.f!.dir, "code.tar");
       const p = await this.d.procs.run({ argv: ["/usr/bin/tar", "-cf", tar, "--exclude", ".git", "-C", src.dir, "."], env: SYS_ENV, timeoutMs: 10 * 60_000 });
       if (!p.ok) return `the folder couldn't be packed: ${p.stderr.trim().slice(0, 200)}`;
-      const r = await t.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", WORK], 10 * 60_000, { stdin: { file: tar } });
+      const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", WORK], 10 * 60_000, { stdin: { file: tar } });
       rmSync(tar, { force: true });
       return r.ok ? (this.x.note(run, `code in from ${src.dir}`), undefined) : `the code couldn't be sent in: ${r.stderr.trim().slice(0, 200)}`;
     }
     if (src) {
       const script = 'command -v git >/dev/null || { echo "git is not in this image" >&2; exit 127; }; mkdir -p "$1" && cd "$1" && git init -q && git fetch -q --depth 1 "$2" "$3" && git checkout -q FETCH_HEAD';
-      const r = await t.execRun(run.vm, ["/bin/sh", "-c", script, "sh", WORK, src.repo, src.ref], 10 * 60_000);
+      const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/sh", "-c", script, "sh", WORK, src.repo, src.ref], 10 * 60_000);
       return r.ok ? (this.x.note(run, `code in: ${src.repo} at ${src.ref}`), undefined) : `${src.repo} at ${src.ref} couldn't be fetched: ${r.stderr.trim().slice(0, 200)}`;
     }
-    const r = await t.execRun(run.vm, ["/bin/mkdir", "-p", WORK], 30_000);
+    const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/mkdir", "-p", WORK], 30_000);
     return r.ok ? undefined : "the work folder couldn't be made";
   }
 
@@ -195,13 +201,13 @@ export class Services {
     return r.ok ? undefined : `cloudflared ${CLOUDFLARED.version} couldn't be fetched, or didn't match its pinned hash: ${r.stderr.trim().slice(0, 200)}`;
   }
 
-  // Starts the server or the tunnel in the guest's login shell. Undefined once it runs; why, if it didn't start.
-  private launch(run: VmRun, what: "server" | "tunnel", argv: string[], vars: Record<string, string>, onLine?: (l: string) => void): Promise<Child | string> {
+  // Starts the server or the tunnel in a login shell, as login says. Undefined once it runs; why, if it didn't start.
+  private launch(run: VmRun, what: "server" | "tunnel", login: string[], argv: string[], vars: Record<string, string>, onLine?: (l: string) => void): Promise<Child | string> {
     const id = run.service!;
     return new Promise((resolve) => {
       let started = false;
       const last: string[] = [];
-      const c = this.d.tart.exec(run.vm, launchArgv(GUEST.linux.login, argv), {
+      const c = this.d.tart.exec(run.vm, launchArgv(login, argv), {
         stdin: exportsOf(vars),
         onLine: (l) => {
           if (!started && l === STARTED) {

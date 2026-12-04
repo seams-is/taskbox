@@ -32,7 +32,8 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox serve DIR|REPO@REF PORT [--for 1h] [--domain HOST] [--on MAC] [-- COMMAND...]
                                          a public URL for a server in its own Linux VM, closed after --for
                                          (1 min to 24 h). Default: a Cloudflare quick tunnel, no account;
-                                         --domain HOST uses your own tunnel, its token in TUNNEL_TOKEN.
+                                         --domain HOST uses your own tunnel, its token in TUNNEL_TOKEN:
+                                         a tunnel for this alone, its token rotated once the service closes.
                                          With no COMMAND, the files are served as they are.
   taskbox services                       every Mac's services and their URLs
   taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
@@ -366,6 +367,7 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   if (!r.ok) return fail(String(r.why));
   const where = on ?? "this Mac";
   io.out(`${id}: starting on ${where} in its own Linux VM...`);
+  if (domain) io.out(`  Your tunnel's token goes to cloudflared in the VM, not to your server. Use a tunnel made for ${domain} alone, and rotate its token in Cloudflare once the service closes.`);
   for (;;) {
     await io.sleep(on ? 2_000 : 1_000);
     const v = await io.call(on ? { op: "read", peer: on } : { op: "view" });
