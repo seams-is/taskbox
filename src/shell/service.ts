@@ -23,6 +23,7 @@ import { APP, TEAM } from "./update/app.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, tartPath } from "./setup/tart.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
+import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 
 export const SHELL_VERSION = "4.0.0-rc.1";
 
@@ -223,13 +224,20 @@ export async function runAgent(): Promise<never> {
   const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
   const tools = {
     tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
-    github: () => proveGithub(realGithubSys, paths.dir),
+    // Connected, then the pinned actions runners, fetched like Tart.
+    github: async () => {
+      const g = await proveGithub(realGithubSys, paths.dir);
+      if (g.state !== "done") return g;
+      const r = await ensureRunners({ fetch: (u, i) => fetch(u, i), support: paths.dir });
+      return r.ok ? g : { state: "failed" as const, detail: r.why };
+    },
   };
+  const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
   let updater: Updater | undefined;
   const host = { ...base, facts: async () => {
     const f = await base.facts();
-    return { ...f, failing: [...(f.failing ?? []), ...(updater?.failing() ?? [])] };
+    return { ...f, failing: [...(f.failing ?? []), ...(updater?.failing() ?? []), ...hub.failing()] };
   } };
   const key = await enclaveKey(realRun, paths.key);
   if ("why" in key) {
@@ -245,6 +253,7 @@ export async function runAgent(): Promise<never> {
     uid,
     state: join(paths.dir, "work"),
     noSecrets: () => offers().noSecrets,
+    hub,
   });
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
   const restart = () => {
@@ -274,6 +283,8 @@ export async function runAgent(): Promise<never> {
     process.exit(1);
   }
   agent = shell.agent;
+  // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
+  realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
   realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
   const stop = () => {
     shell!.stop();

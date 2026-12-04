@@ -47,6 +47,8 @@ export interface RunnerHub {
   // A one-job runner for this VM. A box set to take no secrets registers under its own label.
   jit(vm: string, kind: Os, noSecrets: boolean): Promise<{ encoded: string; runnerId: number }>;
   deleteRunner(runnerId: number): Promise<boolean>;
+  // A warm VM ended without a job (it failed to boot, register or run): the hub waits before asking again.
+  warmEnded?(kind: Os): void;
 }
 
 export const GUEST_UP_TRIES = 90;
@@ -69,6 +71,7 @@ export interface VmRun {
   runnerId?: number;
   result?: string; // a runner's job result
   gone?: boolean; // a warm VM already ended and reported
+  refused?: boolean; // GitHub gave it a job this box doesn't take: the VM goes, no item
 }
 
 export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
@@ -392,18 +395,42 @@ export class VmExecutor implements Executor {
       const id = `gh-${run.vm.replace(/^tb-/, "")}`;
       run.id = id;
       run.f = freshFolder(run.ctx.dir(id));
-      const item: ItemSpec = { id, kind: run.kind, shape: "job", memoryGB: this.hub!.memoryGB(run.kind), github: true };
-      run.ctx.report({ type: "warm-took-job", vm: run.vm, item });
-      run.stops.push(keepLease(this.d, run.ctx, id));
       appendLog(run.f, l);
+      const item: ItemSpec = { id, kind: run.kind, shape: "job", memoryGB: this.hub!.memoryGB(run.kind), github: true };
+      if (!this.d.noSecrets()) return this.took(run, item, false);
+      // A box that takes no secrets reads what GitHub gave the job before it counts as taken. Unreadable counts
+      // as secrets: the job is stopped rather than run on a guess.
+      void this.jobSecrets(run).then((s) => {
+        if (s !== false) this.note(run, s ? "GitHub gave this job secrets, and this box takes none, so it was stopped" : "taskbox couldn't read whether GitHub gave this job secrets, and this box takes none, so it was stopped");
+        this.took(run, item, s !== false);
+      });
       return;
     }
-    const r = run.id ? runnerResult(l) : undefined;
+    const r = run.id && !run.refused ? runnerResult(l) : undefined;
     if (r && !run.result) {
       run.result = r;
       for (const s of run.stops.splice(0)) s();
       run.ctx.report({ type: "item-finished", id: run.id!, result: r });
     }
+  }
+
+  private took(run: VmRun, item: ItemSpec, secrets: boolean): void {
+    if (run.cleaning || run.ended) return;
+    run.refused = secrets;
+    run.ctx.report({ type: "warm-took-job", vm: run.vm, item, ...(secrets ? { repoUsesSecrets: true } : {}) });
+    if (!secrets) run.stops.push(keepLease(this.d, run.ctx, item.id));
+  }
+
+  // The worker's own log, which holds the job message GitHub sent (jobHasSecrets, below), read for up to 30 s.
+  private async jobSecrets(run: VmRun): Promise<boolean | undefined> {
+    const diag = `${GUEST[run.kind].home}/runner/_diag`;
+    for (let i = 0; i < 15 && !run.cleaning && !run.ended; i++) {
+      const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'cat "$1"/Worker_*.log 2>/dev/null', "sh", diag], 15_000);
+      const s = jobHasSecrets(r.stdout);
+      if (s !== undefined) return s;
+      await this.d.procs.sleep(2_000);
+    }
+    return undefined;
   }
 
   // A warm VM that ends without a job: stopped, deleted, its runner deleted, and the engine told.
@@ -413,18 +440,23 @@ export class VmExecutor implements Executor {
     run.cleaning = true;
     run.cmd?.kill("KILL");
     await this.stopVm(run);
+    this.hub?.warmEnded?.(run.kind);
     run.ctx.report({ type: "warm-gone", vm: run.vm });
   }
 
   // stop-vm: a warm VM (paused, updating, GitHub off) or a leaked one. An item's VM ends only through clean-up.
   private async stop(vm: string, why: string, ctx: ExecutorCtx): Promise<void> {
     const run = this.runs.get(vm);
-    if (run?.id ?? run?.service) return ctx.log(`${vm}: not stopped (${why}): it runs ${run!.id ?? run!.service}, which ends through its cleanup`);
+    const holds = run?.service ?? (run?.id && !run.refused ? run.id : undefined);
+    if (holds) return ctx.log(`${vm}: not stopped (${why}): it runs ${holds}, which ends through its cleanup`);
     if (run) {
       ctx.log(`${vm}: stopping the warm VM: ${why}`);
       run.cleaning = true;
+      for (const s of run.stops.splice(0)) s();
       run.cmd?.kill("KILL");
       await run.starting;
+      // A job it took and this box refused: the engine never made an item, and the warm VM is already gone there.
+      if (run.refused) return this.stopVm(run);
       return this.endWarm(run);
     }
     if (!OWN_VM.test(vm)) return ctx.log(`${vm}: not taskbox's, never touched`);
@@ -488,4 +520,38 @@ export function runnerResult(line: string): "passed" | "failed" | "cancelled" | 
   if (/Running job:/.test(line)) return undefined;
   const r = /\bJob .+ completed with result: (\w+)\s*$/.exec(line)?.[1]?.toLowerCase();
   return r === "succeeded" ? "passed" : r === "failed" ? "failed" : r === "canceled" || r === "cancelled" ? "cancelled" : undefined;
+}
+
+// Whether the job a runner took was given secrets, from the job message the runner's worker writes to its own
+// log (_diag/Worker_*.log): any variable GitHub marked secret but the job's own GITHUB_TOKEN. undefined when
+// the log doesn't hold a job message taskbox can read.
+const OWN_TOKEN = new Set(["system.github.token", "github_token", "system.accesstoken"]);
+export function jobHasSecrets(log: string): boolean | undefined {
+  const at = log.indexOf("Job message:");
+  const start = at < 0 ? -1 : log.indexOf("{", at);
+  if (start < 0) return undefined;
+  let depth = 0;
+  let inString = false;
+  let end = -1;
+  for (let i = start; i < log.length; i++) {
+    const ch = log[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return undefined;
+  let msg: { variables?: Record<string, { isSecret?: unknown }> };
+  try {
+    msg = JSON.parse(log.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+  if (!msg.variables || typeof msg.variables !== "object") return undefined;
+  return Object.entries(msg.variables).some(([k, v]) => v && typeof v === "object" && v.isSecret === true && !OWN_TOKEN.has(k.toLowerCase()));
 }

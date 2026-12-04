@@ -1,0 +1,215 @@
+// GitHub jobs end to end against a fake GitHub: a local HTTP server stands in for api.github.com, checking the
+// App's JWT and the installation token. The real agent and engine, the real VM executor and hub, on a fake Mac.
+import { afterEach, describe, expect, test } from "bun:test";
+import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Agent } from "../src/shell/agent.ts";
+import { ensureRunners, GithubHub, keepWarm, LABEL, NO_SECRETS_LABEL, PROBE_EVERY_MS, runnerTarball, WARM_AGAIN_MS } from "../src/shell/hub.ts";
+import { lifecycle } from "../src/shell/lifecycle.ts";
+import { API, PERMISSIONS } from "../src/shell/setup/github-app.ts";
+import { pathsFor } from "../src/shell/store.ts";
+import { Guard } from "../src/shell/work/guard.ts";
+import { jobHasSecrets, VmExecutor } from "../src/shell/work/vm.ts";
+import { Tart } from "../src/shell/work/tart.ts";
+import { FakeClock, FakeHost, installed, Net, OFFERS, testKey } from "./shell-kit.ts";
+import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
+
+const APP_ID = 4242;
+const ORG = "acme";
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const PEM = keys.privateKey.export({ type: "pkcs1", format: "pem" }) as string;
+
+// api.github.com, for one App installed once on ORG.
+class FakeGithub {
+  calls: { method: string; path: string; body?: unknown }[] = [];
+  refuseKey = false;
+  nextRunner = 100;
+  runners = new Set<number>();
+  server = Bun.serve({ port: 0, fetch: (r) => this.answer(r) });
+  url = `http://127.0.0.1:${this.server.port}`;
+
+  private jwtOk(auth: string | null): boolean {
+    const [h, b, s] = (auth ?? "").replace(/^Bearer /, "").split(".");
+    if (!h || !b || !s) return false;
+    const v = createVerify("RSA-SHA256");
+    v.update(`${h}.${b}`);
+    return v.verify(keys.publicKey, Buffer.from(s, "base64url")) && JSON.parse(Buffer.from(b, "base64url").toString()).iss === String(APP_ID);
+  }
+
+  private async answer(r: Request): Promise<Response> {
+    const path = new URL(r.url).pathname;
+    const body = r.method === "POST" ? await r.json().catch(() => undefined) : undefined;
+    this.calls.push({ method: r.method, path, ...(body ? { body } : {}) });
+    const auth = r.headers.get("authorization");
+    if (path === "/app/installations") {
+      if (this.refuseKey || !this.jwtOk(auth)) return Response.json({ message: "Bad credentials" }, { status: 401 });
+      return Response.json([{ id: 9, account: { login: ORG, type: "Organization" }, target_type: "Organization", repository_selection: "selected", permissions: PERMISSIONS.runner }]);
+    }
+    if (path === "/app/installations/9/access_tokens") {
+      if (!this.jwtOk(auth)) return Response.json({}, { status: 401 });
+      return Response.json({ token: "ghs_installation", expires_at: new Date(Date.UTC(2030, 0, 1)).toISOString() }, { status: 201 });
+    }
+    if (auth !== "Bearer ghs_installation") return Response.json({}, { status: 401 });
+    if (path === `/orgs/${ORG}/actions/runners/generate-jitconfig`) {
+      const id = this.nextRunner++;
+      this.runners.add(id);
+      return Response.json({ runner: { id }, encoded_jit_config: `JIT-${id}` }, { status: 201 });
+    }
+    const del = /^\/orgs\/acme\/actions\/runners\/(\d+)$/.exec(path);
+    if (del && r.method === "DELETE") return new Response(null, { status: this.runners.delete(Number(del[1])) ? 204 : 404 });
+    return Response.json({}, { status: 404 });
+  }
+}
+
+let gh: FakeGithub | undefined;
+afterEach(() => gh?.server.stop(true));
+
+async function box(o: { noSecrets?: boolean } = {}) {
+  gh = new FakeGithub();
+  const g = gh;
+  const clock = new FakeClock();
+  const mac = new FakeMac();
+  const dir = mkdtempSync(join(tmpdir(), "ghjobs-"));
+  mkdirSync(join(dir, "github"), { recursive: true });
+  writeFileSync(join(dir, "github", "app.json"), JSON.stringify({ org: ORG, appId: APP_ID, slug: "acme-box-runners-0a1b" }));
+  writeFileSync(join(dir, "github", "app.pem"), PEM);
+  mkdirSync(join(dir, "tools"), { recursive: true });
+  for (const k of ["linux", "macos"] as const) writeFileSync(runnerTarball(dir, k), "tgz");
+  const logs: string[] = [];
+  const hub = new GithubHub({ sys: { now: () => clock.now(), sleep: (ms) => clock.sleep(ms), timeout: (ms) => clock.timeout(ms), fetch: (u, i) => fetch(u.replace(API, g.url), i) }, support: dir, log: (l) => logs.push(l) });
+  const tart = new Tart(mac, { bin: TART, home: "/Users/builder", softnet: SOFTNET });
+  const offers = { ...OFFERS, github: true, noSecrets: !!o.noSecrets };
+  const vm = new VmExecutor({ procs: mac, guard: new Guard({ procs: mac, tart, uid: UID }), tart, state: join(dir, "work"), noSecrets: () => offers.noSecrets }, hub);
+  const paths = pathsFor(dir, join(dir, "state"));
+  const host = new FakeHost();
+  const agent = new Agent({
+    paths, clock, self: { name: "taskbox-1", uid: 501 }, version: "4.0.0", key: testKey(), host, transport: new Net().transportFor("taskbox-1"), executors: [vm],
+    lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l),
+  });
+  await agent.start({ loop: false });
+  installed(agent, offers);
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await mac.advance(0), await clock.advance(0), await new Promise((r) => setTimeout(r, 5));
+  };
+  const warm = async () => {
+    await hub.probe();
+    for (const f of keepWarm(agent.model, hub)) agent.fact(f);
+    await settle();
+  };
+  const runner = (vm: string) => mac.children.find((c) => c.o.argv.includes(vm) && c.o.argv.join(" ").includes("--jitconfig"));
+  return { gh: g, clock, mac, hub, agent, dir, logs, warm, settle, runner };
+}
+
+describe("GitHub jobs against a fake GitHub", () => {
+  test("a warm VM registers a one-job runner, takes a job, and its runner and VM go once it ends", async () => {
+    const b = await box();
+    await b.warm();
+    const warms = Object.values(b.agent.model.warm);
+    expect(warms.map((w) => w.kind).sort()).toEqual(["linux", "macos"]);
+    const jits = b.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig"));
+    expect(jits.map((c) => (c.body as { labels: string[] }).labels)).toContainEqual(["self-hosted", "Linux", "ARM64", LABEL]);
+    const linux = warms.find((w) => w.kind === "linux")!.vm;
+    const r = b.runner(linux)!;
+    expect(r.o.argv.join(" ")).not.toContain("JIT-");
+    expect(String(r.o.stdin)).toMatch(/^JIT-\d+\n$/);
+    // Keeping warm asks for nothing more while both wait.
+    expect(keepWarm(b.agent.model, b.hub)).toEqual([]);
+
+    r.line("2026-12-04 10:00:00Z: Running job: build");
+    await b.settle();
+    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    expect(b.agent.model.items[id]).toMatchObject({ state: "running", github: true, kind: "linux", from: "github" });
+    expect(b.agent.model.warm[linux]).toBeUndefined();
+    expect(keepWarm(b.agent.model, b.hub).map((f) => (f as { kind: string }).kind)).toEqual(["linux"]);
+
+    r.line("2026-12-04 10:05:00Z: Job build completed with result: Succeeded");
+    r.exit({ code: 0 });
+    await b.settle();
+    expect(b.agent.model.items[id]).toMatchObject({ state: "done", reason: "passed" });
+    const runnerId = Number(String(r.o.stdin).slice(4));
+    expect(b.gh.calls).toContainEqual({ method: "DELETE", path: `/orgs/${ORG}/actions/runners/${runnerId}` });
+    expect(b.gh.runners.has(runnerId)).toBe(false);
+    expect(b.mac.vms.has(linux)).toBe(false);
+  });
+
+  test("a box that takes no secrets registers under its own label and stops a job GitHub gave secrets", async () => {
+    const b = await box({ noSecrets: true });
+    await b.warm();
+    const jits = b.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig")).map((c) => (c.body as { labels: string[] }).labels);
+    expect(jits.every((l) => l.includes(NO_SECRETS_LABEL) && !l.includes(LABEL))).toBe(true);
+    const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
+    b.mac.diag = `[2026-12-04 10:00:01Z INFO Worker] Job message:\n {\n  "variables": {\n    "system.github.token": { "value": "***", "isSecret": true },\n    "DEPLOY_KEY": { "value": "***", "isSecret": true }\n  }\n}\n[2026-12-04 10:00:02Z INFO Worker] next`;
+    b.runner(linux)!.line("2026-12-04 10:00:00Z: Running job: deploy");
+    await b.settle();
+    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    expect(b.agent.model.items[id]).toBeUndefined();
+    expect(b.mac.vms.has(linux)).toBe(false);
+    expect(b.gh.runners.size).toBe(1); // the macOS warm VM's runner is the only one left
+    expect(b.logs.join("\n")).toMatch(/gave this job secrets, and this box takes none/);
+  });
+
+  test("on a box that takes no secrets, a job with only its own GITHUB_TOKEN runs", async () => {
+    const b = await box({ noSecrets: true });
+    await b.warm();
+    const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
+    b.mac.diag = `[x INFO Worker] Job message:\n {"variables": {"system.github.token": {"value": "***", "isSecret": true}, "CI": {"value": "true"}}}`;
+    b.runner(linux)!.line("2026-12-04 10:00:00Z: Running job: test");
+    await b.settle();
+    expect(b.agent.model.items[`gh-${linux.replace(/^tb-/, "")}`]?.state).toBe("running");
+  });
+
+  test("a refused App key raises the github check, and it clears once GitHub takes the key again", async () => {
+    const b = await box();
+    b.gh.refuseKey = true;
+    await b.warm();
+    expect(b.hub.failing()).toEqual(["github"]);
+    expect(Object.keys(b.agent.model.warm)).toEqual([]);
+    expect(keepWarm(b.agent.model, b.hub)).toEqual([]); // not asked again every turn
+    b.clock.t += WARM_AGAIN_MS;
+    expect(keepWarm(b.agent.model, b.hub).length).toBe(2);
+    expect(b.logs.join("\n")).toMatch(/Reconnect GitHub with taskbox connect github acme/);
+    b.gh.refuseKey = false;
+    await b.hub.probe();
+    expect(b.hub.failing()).toEqual(["github"]); // asked again only after 5 min
+    b.clock.t += PROBE_EVERY_MS - WARM_AGAIN_MS;
+    await b.hub.probe();
+    expect(b.hub.failing()).toEqual([]);
+  });
+
+  test("nothing warms until GitHub is connected and both runners are downloaded", async () => {
+    const b = await box();
+    const { rmSync } = await import("node:fs");
+    rmSync(runnerTarball(b.dir, "macos"));
+    expect(keepWarm(b.agent.model, b.hub)).toEqual([]);
+  });
+});
+
+describe("the job message", () => {
+  test("secrets other than the job's own token count; an unreadable message is unknown", () => {
+    expect(jobHasSecrets('Job message:\n {"variables": {"github_token": {"value": "***", "isSecret": true}}}')).toBe(false);
+    expect(jobHasSecrets('Job message:\n {"variables": {"NPM_TOKEN": {"value": "***", "isSecret": true}, "x": {"value": "a } b"}}}')).toBe(true);
+    expect(jobHasSecrets("Running job: build")).toBeUndefined();
+    expect(jobHasSecrets('Job message:\n {"variables": ')).toBeUndefined();
+  });
+});
+
+describe("the pinned runners", () => {
+  test("downloaded by hash into the tools folder, kept when already there, refused when the hash differs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runners-"));
+    const body = Buffer.from("runner-bytes");
+    const sha = createHash("sha256").update(body).digest("hex");
+    const pins = { linux: { version: "1.0.0", url: "https://example.invalid/l.tgz", sha256: sha }, macos: { version: "1.0.0", url: "https://example.invalid/m.tgz", sha256: sha } };
+    let fetched = 0;
+    const fetchOk = (async () => (fetched++, new Response(body))) as never;
+    expect(await ensureRunners({ fetch: fetchOk, support: dir, pins })).toEqual({ ok: true });
+    expect(readFileSync(runnerTarball(dir, "linux", pins.linux), "utf8")).toBe("runner-bytes");
+    expect(await ensureRunners({ fetch: fetchOk, support: dir, pins })).toEqual({ ok: true });
+    expect(fetched).toBe(2);
+    const bad = { ...pins, macos: { ...pins.macos, version: "2.0.0", sha256: "0".repeat(64) } };
+    const r = await ensureRunners({ fetch: fetchOk, support: dir, pins: bad });
+    expect(r.ok).toBe(false);
+    expect(existsSync(runnerTarball(dir, "macos", bad.macos))).toBe(false);
+  });
+});
