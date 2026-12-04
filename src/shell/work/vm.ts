@@ -14,6 +14,7 @@ import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
+import { Services } from "./serve.ts";
 
 type Os = "macos" | "linux";
 
@@ -51,11 +52,13 @@ export interface RunnerHub {
 
 export const GUEST_UP_TRIES = 90;
 
-interface VmRun {
+export interface VmRun {
   vm: string;
   ctx: ExecutorCtx;
   kind: Os;
   id?: string; // the item, once there is one (a warm VM gets one when GitHub gives it a job)
+  service?: string; // or the service it holds (serve.ts)
+  tunnel?: Child; // a service's way out, beside its server (cmd)
   f?: Folder;
   boot?: Child;
   cmd?: Child;
@@ -73,13 +76,17 @@ export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
 
 export class VmExecutor implements Executor {
   readonly name = "tart";
-  readonly handles = ["start-item", "clean-up", "stop-vm", "force-stop", "start-warm", "delete-stale-runners"] as const;
-  private runs = new Map<string, VmRun>(); // by VM name
+  readonly handles = ["start-item", "clean-up", "start-service", "close-service", "stop-vm", "force-stop", "start-warm", "delete-stale-runners"] as const;
+  // By VM name. serve.ts shares it, and this file's boot, stop and note, for services.
+  readonly runs = new Map<string, VmRun>();
   private told = new Set<string>();
+  private services: Services;
   constructor(
     private d: WorkDeps,
     private hub?: RunnerHub,
-  ) {}
+  ) {
+    this.services = new Services(this, d);
+  }
 
   takes(e: WorkEffect, ctx: ExecutorCtx): boolean {
     if (e.do === "start-item" || e.do === "clean-up") return ctx.item(e.id)?.kind !== "host";
@@ -92,6 +99,10 @@ export class VmExecutor implements Executor {
         return e.vm ? this.startItem(e.id, e.vm, ctx) : Promise.resolve(ctx.report({ type: "item-start-failed", id: e.id, reason: "prestart" }));
       case "clean-up":
         return this.cleanUp(e.id, ctx);
+      case "start-service":
+        return this.services.start(e.id, e.vm, ctx);
+      case "close-service":
+        return this.services.close(e.id, ctx);
       case "stop-vm":
         return this.stop(e.vm, e.why, ctx);
       case "force-stop":
@@ -107,7 +118,7 @@ export class VmExecutor implements Executor {
   // After a restart nothing here follows the old VMs, so none is alive: the engine fails their items as
   // interrupted and its sweep stops the VMs.
   async alive(): Promise<string[]> {
-    return [...this.runs.values()].filter((r) => r.booted && !r.ended).flatMap((r) => (r.id ? [r.id, r.vm] : [r.vm]));
+    return [...this.runs.values()].filter((r) => r.booted && !r.ended).flatMap((r) => [...[r.id ?? r.service].filter((x): x is string => !!x), r.vm]);
   }
 
   // Each turn: every running Tart VM, by its real process, the person's own and leaked ones included. A
@@ -130,8 +141,8 @@ export class VmExecutor implements Executor {
 
   private byId = (id: string) => [...this.runs.values()].find((r) => r.id === id);
 
-  private note(run: VmRun, line: string): void {
-    run.ctx.log(`${run.id ?? run.vm}: ${line}`);
+  note(run: VmRun, line: string): void {
+    run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
     if (run.f) appendLog(run.f, `taskbox: ${line}`);
   }
 
@@ -211,7 +222,7 @@ export class VmExecutor implements Executor {
   }
 
   // Clone, size, boot, wait for the guest's agent, seal. undefined when the VM is up.
-  private async bootVm(run: VmRun, image: string, memoryGB: number, cpus?: number): Promise<string | undefined> {
+  async bootVm(run: VmRun, image: string, memoryGB: number, cpus?: number): Promise<string | undefined> {
     const t = this.d.tart;
     const c = await t.clone(image, run.vm);
     if (!c.ok) return `the image couldn't be cloned: ${c.stderr.trim().slice(0, 200)}`;
@@ -229,7 +240,9 @@ export class VmExecutor implements Executor {
       // The VM stopped by itself: its running item is lost, Failed at once and never Done.
       for (const s of run.stops.splice(0)) s();
       run.cmd?.kill("KILL");
+      run.tunnel?.kill("KILL");
       this.note(run, `the VM stopped by itself (${exitText(exit)})`);
+      if (run.service) return this.services.lost(run, "vm");
       if (run.id && run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "vm" });
       if (!run.id && this.runs.get(run.vm) === run) void this.endWarm(run);
     });
@@ -290,7 +303,7 @@ export class VmExecutor implements Executor {
     if (existsSync(run.f!.outputs) && statSync(run.f!.outputs).size === 0) rmSync(run.f!.outputs);
   }
 
-  private async stopVm(run: VmRun): Promise<void> {
+  async stopVm(run: VmRun): Promise<void> {
     if (run.runnerId !== undefined && this.hub) {
       await this.hub.deleteRunner(run.runnerId).then((ok) => ok && this.dropRunner(run.vm), () => {});
     }
@@ -303,7 +316,7 @@ export class VmExecutor implements Executor {
     this.runs.delete(run.vm);
   }
 
-  private async remove(vm: string, ctx: ExecutorCtx): Promise<void> {
+  async remove(vm: string, ctx: ExecutorCtx): Promise<void> {
     const r = await this.d.tart.delete(vm);
     if (!r.ok && !/does not exist|not found/i.test(r.stderr)) ctx.log(`${vm}: tart delete: ${r.stderr.trim().slice(0, 200)}`);
   }
@@ -405,7 +418,7 @@ export class VmExecutor implements Executor {
   // stop-vm: a warm VM (paused, updating, GitHub off) or a leaked one. An item's VM ends only through clean-up.
   private async stop(vm: string, why: string, ctx: ExecutorCtx): Promise<void> {
     const run = this.runs.get(vm);
-    if (run?.id) return ctx.log(`${vm}: not stopped (${why}): it runs ${run.id}, which ends through its cleanup`);
+    if (run?.id ?? run?.service) return ctx.log(`${vm}: not stopped (${why}): it runs ${run!.id ?? run!.service}, which ends through its cleanup`);
     if (run) {
       ctx.log(`${vm}: stopping the warm VM: ${why}`);
       run.cleaning = true;
@@ -425,6 +438,7 @@ export class VmExecutor implements Executor {
     if (!OWN_VM.test(vm)) return;
     const run = this.runs.get(vm);
     run?.cmd?.kill("KILL");
+    run?.tunnel?.kill("KILL");
     if (run?.boot) run.boot.kill("KILL");
     else for (const v of (await this.d.guard.vms()) ?? []) if (v.name === vm && v.taskbox) await this.d.procs.run({ argv: ["/bin/kill", "-s", "KILL", String(v.pid)], env: { PATH: "/usr/bin:/bin" }, timeoutMs: 5_000 });
     await run?.boot?.exited;

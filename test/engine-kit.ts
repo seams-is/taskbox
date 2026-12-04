@@ -1,7 +1,7 @@
 // A small driver for the engine's tests: one box's model, a clock the test moves, and helpers that expect a
 // step to be taken or refused. Names are made up: taskbox-1 is the box, mac-b and mac-c its peers.
 import { expect } from "bun:test";
-import { create, type By, type Event, type ItemSpec, type Model, type Result, step, status, type StatusAnswer, SETUP_STEPS, type Offers, type WorkKind } from "../src/engine/index.ts";
+import { create, type By, type Event, type ItemSpec, type Model, type Result, type ServiceSpec, step, status, type StatusAnswer, SETUP_STEPS, type Offers, type WorkKind } from "../src/engine/index.ts";
 
 export const BOX = "taskbox-1";
 export const MAC_B = "mac-b";
@@ -62,6 +62,13 @@ export class Box {
   }
   submit(spec: Partial<ItemSpec> & { id: string }, by = this.me()): Result {
     return this.ok({ type: "submit", by, item: { kind: "linux", shape: "job", memoryGB: 8, ...spec } });
+  }
+  service(id: string) {
+    return this.m.services[id]!;
+  }
+  // A quick-tunnel service on port 8000 for an hour, 2 GB, unless told otherwise.
+  serve(spec: Partial<ServiceSpec> & { id: string }, by = this.me()): Result {
+    return this.ok({ type: "serve", by, service: { port: 8000, memoryGB: 2, forMs: 60 * M, exit: "cloudflare-quick", ...spec } });
   }
 }
 

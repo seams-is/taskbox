@@ -4,7 +4,7 @@ import { capacity, CHECK_INFO, health, load } from "./computed.ts";
 import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
-import { isActive, isFinal, SETUP_STEPS } from "./types.ts";
+import { isActive, isFinal, isOpenService, SETUP_STEPS } from "./types.ts";
 
 export interface Headline {
   word: Word;
@@ -39,6 +39,7 @@ export function status(m: Model, now: number): StatusAnswer {
     fullKinds: c.full,
     outsideVms: load(m).outside.length,
     items: Object.values(m.items).map((i) => ({ id: i.id, state: i.state, from: i.from, kind: i.kind, ...(i.reason ? { reason: i.reason } : {}) })),
+    services: Object.values(m.services).map((v) => ({ id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...((v.reason ?? v.ending?.reason) ? { reason: v.reason ?? v.ending!.reason } : {}) })),
   };
 }
 
@@ -62,7 +63,8 @@ export function headline(s: StatusAnswer): Headline {
   if (s.capacity !== "idle") {
     const jobs = active.filter((i) => i.kind !== "host").length;
     const host = active.length - jobs;
-    const parts = [jobs ? plural(jobs, "job") : "", host ? plural(host, "host item") : "", s.outsideVms ? plural(s.outsideVms, "VM") + " outside taskbox" : "", ...s.fullKinds.map((k) => `${KIND_WORD[k]} full`)];
+    const services = (s.services ?? []).filter((v) => isOpenService(v.state)).length;
+    const parts = [jobs ? plural(jobs, "job") : "", host ? plural(host, "host item") : "", services ? plural(services, "service") : "", s.outsideVms ? plural(s.outsideVms, "VM") + " outside taskbox" : "", ...s.fullKinds.map((k) => `${KIND_WORD[k]} full`)];
     return { word: "Running", detail: parts.filter(Boolean).join("; ") };
   }
   return { word: "Ready", detail: "waiting for work" };

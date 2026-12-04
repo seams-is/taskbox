@@ -25,6 +25,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     install: { state: "not-installed", version, setup: freshSetup(), bad: [] },
     admission: { state: "open", generation: 0, since: 0, by: "" },
     items: {},
+    services: {},
     warm: {},
     peers: {},
     settings: { offers: { vm: false, host: false, github: false, gui: false, noSecrets: false }, caps: { macos: 2, linux: 2, host: 1 }, hostPolicy: {} },
@@ -35,7 +36,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
 // What the shell writes to disk: the stored dimensions only. Facts, reads and everything computed are left out.
 export function stored(m: Model): Omit<Model, "facts"> {
   const peers = Object.fromEntries(Object.entries(m.peers).map(([k, p]) => [k, { ...p, read: undefined }]));
-  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items: m.items, warm: m.warm, peers, settings: m.settings });
+  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items: m.items, services: m.services, warm: m.warm, peers, settings: m.settings });
 }
 
 class Stop extends Error {
@@ -75,6 +76,10 @@ function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): stri
     if (e.type === "approve" && it.approvedBy) return `already approved by ${it.approvedBy}`;
     return `${key} is ${it.state}${it.reason ? ` (${it.reason})` : ""}`;
   }
+  if (dim === "service") {
+    const sv = m.services[key];
+    return sv ? `${key} is ${sv.state}${sv.reason ? ` (${sv.reason})` : ""}` : `no service ${key} on ${m.self.name}`;
+  }
   return `can't ${e.type} while ${dim === "pairing" ? `${key} is ` : ""}${cur.replace(":", ", ")}`;
 }
 
@@ -85,6 +90,8 @@ function instances(m: Model, dim: RowDim): string[] {
       return Object.values(m.items)
         .sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1))
         .map((i) => i.id);
+    case "service":
+      return Object.keys(m.services);
     case "warm":
       return Object.keys(m.warm);
     case "pairing":

@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Fact, Item } from "../src/engine/index.ts";
+import type { Fact, Item, Service } from "../src/engine/index.ts";
 import type { Executor, ExecutorCtx, WorkEffect, WorkFact } from "../src/shell/effects.ts";
 import { Guard } from "../src/shell/work/guard.ts";
 import type { WorkDeps } from "../src/shell/work/deps.ts";
@@ -74,6 +74,8 @@ export class FakeMac implements Procs {
   tartFails = new Map<string, string>(); // tart verb -> stderr, to make it fail
   guestAnswersAfter = 0;
   private guestTries = 0;
+  // /usr/bin/curl on the box: the outside check. Default: the URL's name doesn't resolve yet.
+  curl: (argv: string[]) => { out: string; code?: number } = () => ({ out: "{}" });
 
   now = () => this.t;
   sleep = (ms: number) => new Promise<void>((r) => this.after(ms, r));
@@ -144,6 +146,11 @@ export class FakeMac implements Procs {
     if (cmd === "/bin/ps" && a[1] === "lstart=") {
       c.line("Fri Dec  4 10:00:00 2026");
       return c.exit();
+    }
+    if (cmd === "/usr/bin/curl") {
+      const r = this.curl(argv);
+      c.line(r.out);
+      return c.exit({ code: r.code ?? 0 });
     }
     if (cmd === "/usr/bin/tar" || cmd === "/bin/kill" || cmd === "/usr/bin/git") {
       if (cmd === "/usr/bin/tar" && a[0] === "-cf") writeFileSync(a[1]!, "tar");
@@ -261,6 +268,7 @@ export interface Rig {
   logs: string[];
   lines: [string, string][];
   items: Map<string, Item>;
+  services: Map<string, Service>;
   orders: Map<string, WorkOrder>;
   root: string;
   noSecrets: { on: boolean };
@@ -278,6 +286,7 @@ export function rig(): Rig {
     logs: [],
     lines: [],
     items: new Map(),
+    services: new Map(),
     orders: new Map(),
     root,
     noSecrets: { on: false },
@@ -301,6 +310,7 @@ export function rig(): Rig {
   r.ctx = {
     now: () => mac.now(),
     item: (id) => r.items.get(id),
+    service: (id) => r.services.get(id),
     payload: (id) => r.orders.get(id) as unknown as Record<string, unknown> | undefined,
     dir: (id) => {
       const f = join(root, "items", id);

@@ -2,10 +2,10 @@
 // as it was. The last check: each row of the table fired in at least one test.
 import { afterAll, describe, expect, test } from "bun:test";
 import {
-  CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
+  CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
   type Model,
 } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
 afterAll(() => {
   const missing = [...new Set(ROWS.map((r) => r.id))].filter((id) => !FIRED.has(id));
@@ -650,5 +650,187 @@ describe("the computed and observed dimensions", () => {
     for (const r of ROWS) for (const t of r.on) if (t !== "tick" && t !== "cascade" && t !== "agent-started") dims.set(t, new Set([...(dims.get(t) ?? []), r.dim]));
     expect([...dims].filter(([, d]) => d.size > 1)).toEqual([]);
     expect(step(create({ name: BOX, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
+  });
+});
+
+describe("Service", () => {
+  const URL = "https://quiet-river-1234.trycloudflare.com";
+  const live = (b: Box, id = "web") => {
+    b.serve({ id });
+    return b.ok({ type: "service-live", id, url: URL });
+  };
+  // Time passes with an outside check passing each minute.
+  const checked = (b: Box, ms: number, id = "web") => {
+    for (let t = 0; t < ms; t += M) b.at(M).ok({ type: "service-check", id, ok: true });
+  };
+
+  test("SV1: serve starts a Linux VM at once, or says why not; there is no waiting", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    const r = b.serve({ id: "web" });
+    expect(r.fired).toEqual(["SV1(web)"]);
+    expect(b.service("web")).toMatchObject({ state: "starting", vm: "tb-web", until: b.now + 60 * M, from: BOX, holder: BOX });
+    expect(r.effects).toContainEqual({ do: "start-service", id: "web", vm: "tb-web" });
+    const base = { port: 8000, memoryGB: 2, forMs: 60 * M, exit: "cloudflare-quick" as const };
+    const no = (s: object, why: RegExp) => b.no({ type: "serve", by: b.me(), service: { ...base, id: "x", ...s } }, why);
+    no({ port: 0 }, /port/);
+    no({ forMs: 25 * H }, /1 minute to 24 hours/);
+    no({ forMs: 0 }, /1 minute to 24 hours/);
+    no({ exit: "tailscale-serve" }, /tailscale-serve would put the service's VM on your tailnet/);
+    no({ exit: "tailscale-funnel" }, /tailscale-funnel .*Cloudflare quick tunnel/);
+    no({ exit: "cloudflare-named", domain: "app.example.com" }, /hostname and the token/);
+    no({ exit: "cloudflare-named", domain: "not a host", token: true }, /hostname and the token/);
+    no({ token: true }, /quick tunnel takes no domain or token/);
+    no({ exit: "cloudflare-named", domain: "app.example.com", token: true, noSecrets: true }, /secret/);
+    no({ id: "web" }, /web is starting/);
+    b.submit({ id: "job-1" });
+    no({ id: "job-1" }, /item's id/);
+    no({ memoryGB: 100 }, /memory full/);
+    b.ok({ type: "pause", by: b.me() });
+    no({}, /can't start a service now: paused/);
+    const n = installed({ ...ALL_OFFERS, noSecrets: true }, MANY);
+    n.no({ type: "serve", by: n.me(), service: { ...base, id: "x", exit: "cloudflare-named", domain: "app.example.com", token: true } }, /tunnel token is a secret/);
+    n.serve({ id: "quick" });
+  });
+
+  test("SV2, SV3, SV8: live only after an outside check; each pass renews; 2 min with none fails it", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.serve({ id: "web" });
+    b.no({ type: "service-live", id: "web", url: "http://plain.example.com" }, /https/);
+    const r = b.at(9 * S).ok({ type: "service-live", id: "web", url: URL });
+    expect(r.fired).toEqual(["SV2(web)"]);
+    expect(b.service("web")).toMatchObject({ state: "live", url: URL, checkedAt: b.now });
+    b.at(30 * S).ok({ type: "service-check", id: "web", ok: true });
+    expect(b.service("web").checkedAt).toBe(b.now);
+    const passed = b.now;
+    b.at(30 * S).ok({ type: "service-check", id: "web", ok: false });
+    expect(b.service("web").checkedAt).toBe(passed);
+    b.tick(60 * S);
+    expect(b.service("web").state).toBe("live");
+    const t = b.tick(31 * S);
+    expect(t.fired).toContain("SV8(web)");
+    expect(b.service("web")).toMatchObject({ state: "closing", ending: { to: "failed", reason: "its URL stopped answering from outside for 2 min" } });
+    expect(t.effects).toContainEqual({ do: "close-service", id: "web" });
+    b.ok({ type: "service-check", id: "web", ok: true });
+    expect(b.service("web").state).toBe("closing");
+    b.ok({ type: "service-closed", id: "web" });
+    expect(b.service("web")).toMatchObject({ state: "failed", reason: "its URL stopped answering from outside for 2 min" });
+    expect(b.service("web").lease).toBeUndefined();
+  });
+
+  test("SV4: extend from any paired Mac, never past 24 h from now", () => {
+    const b = paired(installed(ALL_OFFERS, MANY));
+    live(b);
+    const until = b.service("web").until;
+    b.ok({ type: "extend", by: b.from(), id: "web", forMs: 30 * M });
+    expect(b.service("web").until).toBe(until + 30 * M);
+    b.no({ type: "extend", by: b.from(), id: "web", forMs: 23 * H }, /within 24 hours/);
+    b.no({ type: "extend", by: b.from(), id: "web", forMs: -1 }, /some minutes/);
+    b.no({ type: "extend", by: b.from(MAC_C, "key-c-1"), id: "web", forMs: M }, /isn't paired/);
+  });
+
+  test("SV5, SV11: closed from another Mac; the VM goes, and that Mac is told", () => {
+    const b = paired(installed(ALL_OFFERS, MANY));
+    b.serve({ id: "web" }, b.from());
+    expect(b.service("web").from).toBe(MAC_B);
+    b.ok({ type: "service-live", id: "web", url: URL });
+    const r = b.ok({ type: "close", by: b.from(), id: "web" });
+    expect(r.fired).toEqual(["SV5(web)"]);
+    expect(r.effects).toContainEqual({ do: "close-service", id: "web" });
+    b.no({ type: "close", by: b.from(), id: "web" }, /web is closing/);
+    const c = b.ok({ type: "service-closed", id: "web" });
+    expect(c.fired).toEqual(["SV11(web)"]);
+    expect(b.service("web")).toMatchObject({ state: "closed", reason: "closed by mac-b" });
+    expect(c.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "web", text: "closed by mac-b" });
+    b.no({ type: "close", by: b.me(), id: "nope" }, /no service nope/);
+  });
+
+  test("SV6: a service closes by itself when its time runs out, live or still starting", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    live(b);
+    checked(b, 59 * M);
+    expect(b.service("web").state).toBe("live");
+    const r = b.tick(M);
+    expect(r.fired).toContain("SV6(web)");
+    expect(b.service("web").ending).toEqual({ to: "closed", reason: "its time ran out" });
+    b.ok({ type: "service-closed", id: "web" });
+    expect(b.service("web").state).toBe("closed");
+    b.serve({ id: "short", forMs: M });
+    b.tick(M);
+    expect(b.service("short").ending?.reason).toBe("its time ran out");
+  });
+
+  test("SV7, SV9, SV10, SV12: not live in 5 min, a failed start or a lost VM fail it; closing has its own deadline", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.serve({ id: "slow" });
+    b.tick(5 * M);
+    expect(b.service("slow").state).toBe("starting");
+    expect(b.tick(S).fired).toContain("SV7(slow)");
+    expect(b.service("slow").ending?.to).toBe("failed");
+    b.serve({ id: "bad" });
+    b.ok({ type: "service-start-failed", id: "bad", reason: "the code couldn't be sent in" });
+    expect(b.service("bad").ending).toEqual({ to: "failed", reason: "the code couldn't be sent in" });
+    live(b, "gone");
+    b.ok({ type: "service-lost", id: "gone", reason: "vm" });
+    expect(b.service("gone").ending).toEqual({ to: "failed", reason: "lost: vm" });
+    const r = b.tick(5 * M + S);
+    expect(r.fired).toEqual(expect.arrayContaining(["SV12(slow)", "SV12(bad)", "SV12(gone)"]));
+    expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-gone" });
+    expect(b.service("gone")).toMatchObject({ state: "failed", reason: "lost: vm" });
+    b.no({ type: "service-closed", id: "gone" });
+  });
+
+  test("SV13: Pause now and Remove close services; no-secrets turned on closes only tokened ones", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    live(b, "a");
+    b.serve({ id: "named", exit: "cloudflare-named", domain: "app.example.com", token: true });
+    b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+    expect(b.service("named").ending).toEqual({ to: "closed", reason: "this box now takes no secrets" });
+    expect(b.service("a").state).toBe("live");
+    b.ok({ type: "pause-now", by: b.me() });
+    expect(b.service("a").ending).toEqual({ to: "closed", reason: "by taskbox-1 (pause now)" });
+    const c = installed(ALL_OFFERS, MANY);
+    live(c, "x");
+    c.no({ type: "remove", by: c.me() }, /1 running/);
+    c.ok({ type: "remove", by: c.me(), now: true });
+    expect(c.service("x").state).toBe("closing");
+    c.no({ type: "removal-done" }, /still cleaning up/);
+    c.ok({ type: "service-closed", id: "x" });
+    c.ok({ type: "removal-done" });
+    expect(c.m.install.state).toBe("not-installed");
+  });
+
+  test("SV14: after a restart, a service whose VM is gone failed as interrupted; one still running stays", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    live(b, "a");
+    live(b, "b");
+    b.ok({ type: "close", by: b.me(), id: "b" });
+    b.serve({ id: "c" });
+    const r = b.ok({ type: "agent-started", version: "4.0.0", alive: ["c"] });
+    expect(r.fired).toEqual(expect.arrayContaining(["SV14(a)", "SV14(b)"]));
+    expect(b.service("a")).toMatchObject({ state: "failed", reason: "interrupted" });
+    expect(b.service("b")).toMatchObject({ state: "closed", reason: "closed by taskbox-1" });
+    expect(b.service("c").state).toBe("starting");
+  });
+
+  test("a service is a Linux VM to the one memory guard, shows on every Mac with its URL, and an update waits for it", () => {
+    const b = paired(installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 }));
+    live(b);
+    expect(capacity(b.m).full).toContain("linux");
+    b.submit({ id: "j" });
+    b.tick();
+    expect(b.item("j").state).toBe("waiting");
+    const peer = paired(installed(ALL_OFFERS, MANY, MAC_B), [[BOX, "key-box"]]);
+    relay(b, peer, "key-box");
+    const read = peer.m.peers[BOX]!.read!.status;
+    expect(read.services).toEqual([{ id: "web", state: "live", from: BOX, until: b.service("web").until, url: URL }]);
+    expect(headline(read)).toMatchObject({ word: "Running", detail: "1 service; Linux full" });
+    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+    checked(b, 10 * M);
+    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
+    b.ok({ type: "close", by: b.me(), id: "web" });
+    b.ok({ type: "service-closed", id: "web" });
+    b.ok({ type: "cancel", by: b.me(), id: "j" });
+    b.tick();
+    expect(b.m.install.updating?.phase).toBe("replacing");
   });
 });

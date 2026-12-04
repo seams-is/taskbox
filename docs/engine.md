@@ -4,9 +4,9 @@
 
 ## The model
 
-One Mac's model holds eight dimensions:
+One Mac's model holds nine dimensions:
 
-- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's ten steps), Admission, each Item, and Pairing with each Mac.
+- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's ten steps), Admission, each Item, each Service, and Pairing with each Mac.
 - **Observed**: Session (macOS's) and Reach (this Mac's view of each paired Mac).
 - **Computed** fresh from the model, never stored: Capacity and Health.
 
@@ -19,7 +19,7 @@ One Mac's model holds eight dimensions:
 1. A command (a person's or a peer's request) must come from this Mac, or from a paired Mac with its pinned key, signed within 5 min. An engine running as another user than the box's takes nothing.
 2. The event fires the first declared row in `tables.ts` that leaves the current state and whose guard passes. A row may fire other declared rows (Pause now cancels what runs through W9 and W10).
 3. Every row with a `tick` trigger whose guard passes then fires, so automatic moves follow at once: a start when there is room, a timeout, an update at the first idle moment.
-4. The 14 invariants are checked on the result. A step that would break one is refused, and the model is left as it was.
+4. The 17 invariants are checked on the result. A step that would break one is refused, and the model is left as it was.
 
 A refused step returns the reason. A person's request that doesn't apply now ("already paused by mac-b") is logged. A fact the table doesn't declare is logged as a bug.
 
@@ -36,3 +36,7 @@ Time is always passed in. Staleness (40 s), lost contact (3 min), leases, the 3-
 ## The shell
 
 `src/shell/` runs the engine. `taskbox agent run` is the background process: a per-user LaunchAgent, no root. It owns the one model, saved atomically in `~/Library/Application Support/taskbox/state.json` before any effect runs, and recovers at each start through `agent-started`. Each turn (5 s) it sends facts and a tick; every 15 s it reads each paired Mac. Work effects go to executors (`src/shell/effects.ts`); the rest are the shell's. The CLI (`src/shell/main.ts`) is a thin client on a 0700 socket that only the same uid may use. Macs talk HTTP on port 47821 only over the tailnet, so WireGuard encrypts it: the agent listens on its tailnet address alone, and answers and sends only to tailnet addresses. Every body is signed by the sender's Secure Enclave device key. A running item whose VM, runner or process ends by itself fails at once as `lost: <reason>` (`item-lost`).
+
+## Services
+
+`taskbox serve DIR|REPO@REF PORT` gives a server a public URL for a set time (default 1 h, at most 24 h). Its states: Starting, Live, Closing, Closed, Failed (`SV1` to `SV14`). It starts at once or says why not; there is no waiting. It runs in a fresh Linux VM behind Softnet, never on the box, with cloudflared (pinned by hash, fetched inside the VM) beside it: a Cloudflare quick tunnel by default, or your own domain with a tunnel token. Tailscale Serve and Funnel are refused: they would put the VM on the tailnet. Invariants 15 to 17: a service never outlives its time; a tokened one is never on a no-secrets box (turning no-secrets on closes it); Live needs a check from outside that passed within 2 min. The token stays in the agent's memory, never on disk. Every Mac lists services (`taskbox services`) and can close or extend them (`taskbox close ID`, `taskbox extend ID 30m`).
