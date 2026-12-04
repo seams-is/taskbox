@@ -83,7 +83,7 @@ describe("setup from the CLI", () => {
     expect(await c.go("setup")).toBe(0);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, gui: false, noSecrets: false });
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
     expect(c.out.at(-1)).toBe("taskbox is set up on this Mac.");
@@ -217,8 +217,8 @@ describe("commands", () => {
 
 describe("parsing", () => {
   test("offers and flags", () => {
-    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, gui: false, noSecrets: true });
-    expect(offersOf("gui")).toMatchObject({ gui: true, host: true });
+    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true });
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets or none`);
     expect(typeof offersOf("lasers")).toBe("string");
     expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
   });

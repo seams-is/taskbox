@@ -424,7 +424,6 @@ function accepts(m: Model, s: ItemSpec): string | undefined {
   if (!takesWork(m)) return "taskbox isn't set up on this Mac, so it takes no work";
   const o = m.settings.offers;
   if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
-  if (s.gui && !o.gui) return "this Mac doesn't offer GUI host work";
   if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
   if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
   if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
@@ -436,7 +435,7 @@ const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   c.m.items[s.id] = it;
   return it;
 };
-export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "gui" | "wholeMac">, now: number): string | undefined {
+export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
   if (m.install.state !== "installed") return m.install.state === "updating" ? "updating" : "not installed";
   if (m.facts.session !== "logged-in") return "the box's user isn't logged in";
   if (m.admission.state === "paused") return "paused";

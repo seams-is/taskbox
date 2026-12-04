@@ -117,7 +117,6 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
         return [g.state, g.detail];
       },
     ],
-    ["permissions", async () => (o.gui ? ["waiting-on-you", "Screen Recording and Accessibility are granted to Taskbox.app, which comes later"] : ["skipped", "GUI host work isn't offered"])],
     // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
     ["pair", async () => (Object.values(m().peers).some((p) => p.pairing === "paired") ? ["done", "paired"] : ["skipped", "pair any time: taskbox pair HOST"])],
   ];

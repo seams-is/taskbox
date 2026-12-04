@@ -202,7 +202,7 @@ export async function proof(person: DeviceKey, p: Omit<Proof, "sig">): Promise<P
 }
 
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
-export const OFFERS = { vm: true, host: true, github: false, gui: false, noSecrets: false };
+export const OFFERS = { vm: true, host: true, github: false, noSecrets: false };
 
 // Setting up through the engine's own setup facts, as setup.ts does, without a real Mac.
 export function installed(a: Agent, offers = OFFERS): void {
@@ -212,5 +212,5 @@ export function installed(a: Agent, offers = OFFERS): void {
   ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
   ok(a.local({ type: "set-offers", offers }));
   ok(a.fact({ type: "account-read", account: ACCOUNT }));
-  for (const s of ["offers", "account", "checks", "tailscale", "tools", "agent", "github", "permissions", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
+  for (const s of ["offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
 }

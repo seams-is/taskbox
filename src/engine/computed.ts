@@ -82,29 +82,24 @@ export function capacity(m: Model): { state: CapacityState; full: WorkKind[] } {
 }
 
 // Each check blocks only the work it affects. Memory pressure is a reason, never Needs you.
-export type Blocks = "all" | "vm" | "macos" | "linux" | "github" | "gui" | "reach" | "signed" | "none";
+export type Blocks = "all" | "vm" | "github" | "reach" | "signed" | "none";
 export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou: boolean; text: string }> = {
   tailscale: { blocks: "reach", fix: "Open Tailscale", needsYou: true, text: "Tailscale isn't signed in, approved or its key expires soon" },
   github: { blocks: "github", fix: "Reconnect GitHub", needsYou: true, text: "GitHub jobs: reconnect GitHub" },
   softnet: { blocks: "vm", fix: "Reinstall taskbox", needsYou: true, text: "VM work: Softnet is missing or changed" },
-  "image-macos": { blocks: "macos", fix: "Retry download", needsYou: true, text: "macOS VMs: the image failed to download 3 times" },
-  "image-linux": { blocks: "linux", fix: "Retry download", needsYou: true, text: "Linux VMs: the image failed to download 3 times" },
   disk: { blocks: "all", fix: "Free space", needsYou: true, text: "disk low: no new work starts" },
   "disk-hard": { blocks: "all", fix: "Free space", needsYou: true, text: "disk nearly full: the newest work is being ended" },
   memory: { blocks: "all", fix: "", needsYou: false, text: "memory pressure high: new work waits" },
   macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: "VM work needs macOS 26 or later" },
   clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: "the clock is off by more than 5 min" },
-  "vm-stuck": { blocks: "none", fix: "Stop it", needsYou: true, text: "a VM won't stop after 3 tries" },
-  permissions: { blocks: "gui", fix: "Open Privacy settings", needsYou: true, text: "GUI host work: Screen Recording or Accessibility is off" },
-  "account-permission": { blocks: "gui", fix: "Open Privacy settings", needsYou: true, text: "re-allow taskbox in System Settings" },
   admin: { blocks: "none", fix: "Ask an admin", needsYou: true, text: "an admin must approve" },
 };
 
-const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github" | "gui">) =>
-  b === "all" || (b === "vm" && s.kind !== "host") || b === s.kind || (b === "github" && !!s.github) || (b === "gui" && !!s.gui);
+const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github">) =>
+  b === "all" || (b === "vm" && s.kind !== "host") || (b === "github" && !!s.github);
 
 // The first failing check that stops this work, if any.
-export function blockedBy(m: Model, s: Pick<ItemSpec, "kind" | "github" | "gui">): CheckId | undefined {
+export function blockedBy(m: Model, s: Pick<ItemSpec, "kind" | "github">): CheckId | undefined {
   return m.facts.failing.find((c) => blocksItem(CHECK_INFO[c].blocks, s));
 }
 

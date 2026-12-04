@@ -6,7 +6,7 @@ import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
 import { PRESSURE_MS, realHost, softnetReady, SYSCTL } from "../src/shell/host.ts";
 
-const OFFERS: Offers = { vm: true, host: true, github: false, gui: false, noSecrets: false };
+const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false };
 
 function fakeMac() {
   const m = { pressure: "1", now: 0, softnet: true, paired: 0 };

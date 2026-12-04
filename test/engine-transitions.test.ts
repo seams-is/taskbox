@@ -30,7 +30,7 @@ describe("Install", () => {
     expect(b.m.install.state).toBe("setting-up");
     b.no({ type: "setup-step", step: "offers", state: "doing" }, /can't go from done/);
     let r = b.ok({ type: "tick" });
-    for (const s of ["account", "checks", "tailscale", "tools", "agent", "github", "permissions"] as const) r = b.ok({ type: "setup-step", step: s, state: s === "github" ? "skipped" : "done" });
+    for (const s of ["account", "checks", "tailscale", "tools", "agent", "github"] as const) r = b.ok({ type: "setup-step", step: s, state: s === "github" ? "skipped" : "done" });
     expect(b.m.install.state).toBe("setting-up");
     r = b.ok({ type: "setup-step", step: "pair", state: "done" });
     expect(r.fired).toContain("I2");
@@ -299,7 +299,6 @@ describe("Item", () => {
     b.no(sub({ id: "../x" }), /item id/);
     b.no(sub({ secrets: true }), /secrets/);
     b.no(sub({ memoryGB: -1 }), /memory/);
-    b.no(sub({ gui: true }), /GUI/);
     b.no(sub({ wholeMac: true }), /whole Mac/);
     const open = installed();
     open.no({ type: "submit", by: open.me(), item: { id: "y", kind: "linux", shape: "job", memoryGB: 1, secrets: true, noSecrets: true } }, /secrets/);

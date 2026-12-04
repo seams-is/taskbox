@@ -13,7 +13,7 @@ export const S = 1000;
 export const M = 60 * S;
 export const H = 60 * M;
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
-export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, gui: false, noSecrets: false };
+export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, noSecrets: false };
 
 // Every row that fired in any test, for the check that each declared transition is exercised.
 export const FIRED = new Set<string>();
@@ -79,7 +79,7 @@ export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, n
   b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
   b.ok({ type: "set-offers", by: b.me(), offers, ...(caps ? { caps } : {}) });
   b.ok({ type: "account-read", account: ACCOUNT });
-  for (const s of SETUP_STEPS.slice(1)) b.ok({ type: "setup-step", step: s, state: s === "permissions" ? "skipped" : "done" });
+  for (const s of SETUP_STEPS.slice(1)) b.ok({ type: "setup-step", step: s, state: "done" });
   b.ok({ type: "facts", facts: { ramGB: 64 } });
   expect(b.m.install.state).toBe("installed");
   return b;
