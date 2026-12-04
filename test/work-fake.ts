@@ -210,6 +210,10 @@ export class FakeMac implements Procs {
         let g = args.slice(1);
         if (g[0] === "/usr/bin/sudo" && g.includes("--")) g = g.slice(g.indexOf("--") + 1); // as another guest user
         if (g[0] === "/usr/bin/true") return c.exit({ code: this.guestTries++ < this.guestAnswersAfter ? 1 : 0 });
+        if (g[0] === "/bin/sh" && g[2]?.includes("Worker_")) {
+          if (this.diag) c.line(this.diag);
+          return c.exit();
+        }
         if (g[0] === "/bin/sh" && c.o.stdout) writeFileSync(c.o.stdout.file, "tar");
         if (g[0] === "/usr/bin/sudo" || g[0] === "/bin/sh") return c.exit();
         if (g.includes("-l") && g[3]?.includes("--jitconfig")) return this.runner(c);
@@ -220,6 +224,8 @@ export class FakeMac implements Procs {
     throw new Error(`no fake for tart ${a.join(" ")}`);
   }
 
+  // The runner worker's own log in the guest (_diag/Worker_*.log), as GitHub's job message leaves it.
+  diag?: string;
   // A runner that waits for the test to give it a job.
   runnerChild?: FakeChild;
   private runner(c: FakeChild): void {
