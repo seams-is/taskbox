@@ -8,7 +8,7 @@ import type { Executor, ExecutorCtx, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, dropSource, type Folder, folderIn, freshFolder, packOutputs, unpack } from "./folder.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
-import { orderOf } from "./order.ts";
+import { orderOf, sourceIn } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
 
 // A host job that declares no memory may use up to 24 GB before it is ended.
@@ -86,7 +86,9 @@ export class HostExecutor implements Executor {
     try {
       run.f = freshFolder(run.f.dir);
       if (o.source) {
-        const why = await unpack(this.d.procs, o.source.archive, run.f.src);
+        const a = sourceIn(ctx.dir(id), o.source);
+        if (typeof a === "string") return this.failed(run, a);
+        const why = await unpack(this.d.procs, a.file, run.f.src);
         if (why) return this.failed(run, why);
         this.note(run, `code at ${o.source.commit}`);
       }

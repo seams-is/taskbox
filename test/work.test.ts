@@ -11,22 +11,23 @@ import { lifecycle } from "../src/shell/lifecycle.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { WORK_EFFECTS, type WorkEffect } from "../src/shell/effects.ts";
-import { orderProblem } from "../src/shell/work/order.ts";
+import { orderProblem, sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { tartRun } from "../src/shell/work/guard.ts";
 import { netArgs } from "../src/shell/work/tart.ts";
 import { FakeVm, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
 
-const archive = (root: string) => {
-  const f = join(root, "code.tar");
-  writeFileSync(f, "tar");
-  return f;
+// The code's archive as the submitting Mac sent it: in the item's own folder, with its size and hash.
+const sent = (root: string, id: string, bytes = "tar") => {
+  mkdirSync(join(root, "items", id), { recursive: true });
+  writeFileSync(join(root, "items", id, SOURCE_FILE), bytes);
+  return { commit: "abc1234", size: bytes.length, sha256: sha256(Buffer.from(bytes)) };
 };
 
 describe("host work", () => {
   test("a host job: code in, command as the box's user, logs streamed, exit as the result, outputs back", async () => {
     const r = rig();
     r.items.set("h1", item("h1"));
-    r.orders.set("h1", { source: { archive: archive(r.root), commit: "abc1234" }, command: ["render", "-b"], outputs: ["out/frame.png"], env: { SCENE: "a" } });
+    r.orders.set("h1", { source: sent(r.root, "h1"), command: ["render", "-b"], outputs: ["out/frame.png"], env: { SCENE: "a" } });
     r.mac.commands.set("render", (_a, c) => {
       c.line(STARTED);
       c.line("frame 1 done");
@@ -43,7 +44,7 @@ describe("host work", () => {
     const child = r.mac.children.find((c) => c.o.argv[0] === "/bin/zsh")!;
     expect(child.o.group).toBe(true);
     expect(child.o.stdin).toContain("export SCENE='a'");
-    expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-xf", join(r.root, "code.tar"), "-C", join(r.root, "items", "h1", "src")]);
+    expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-xf", join(r.root, "items", "h1", SOURCE_FILE), "-C", join(r.root, "items", "h1", "src")]);
     mkdirSync(join(r.root, "items", "h1", "src", "out"), { recursive: true });
     writeFileSync(join(r.root, "items", "h1", "src", "out", "frame.png"), "png");
     await r.work.handle({ do: "clean-up", id: "h1" });
@@ -166,7 +167,7 @@ describe("VM work", () => {
   test("a Linux job: clone, size, boot behind Softnet, seal, code in, run, exit, outputs out, stop, delete", async () => {
     const r = rig();
     r.items.set("j1", item("j1", { kind: "linux", memoryGB: 4 }));
-    r.orders.set("j1", { image: "ghcr.io/cirruslabs/ubuntu@sha256:5a", source: { archive: archive(r.root), commit: "abc1234" }, command: ["make", "test"], outputs: ["dist"], cpus: 2 });
+    r.orders.set("j1", { image: "ghcr.io/cirruslabs/ubuntu@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", source: sent(r.root, "j1"), command: ["make", "test"], outputs: ["dist"], cpus: 2 });
     r.mac.guestAnswersAfter = 2;
     r.mac.commands.set("make", (_a, c) => {
       c.line(STARTED);
@@ -179,7 +180,7 @@ describe("VM work", () => {
     await r.mac.advance(0);
     expect(types(r)).toEqual(["item-up", "item-beat", "item-finished"]);
     expect(of(r, "item-finished")[0]!.result).toBe("exit 0");
-    expect(r.mac.tartArgvs("clone")[0]).toEqual([TART, "clone", "ghcr.io/cirruslabs/ubuntu@sha256:5a", "tb-j1"]);
+    expect(r.mac.tartArgvs("clone")[0]).toEqual([TART, "clone", "ghcr.io/cirruslabs/ubuntu@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tb-j1"]);
     expect(r.mac.tartArgvs("set")[0]).toEqual([TART, "set", "tb-j1", "--memory", "4096", "--cpu", "2"]);
     const run = r.mac.tartArgvs("run")[0]!;
     expect(run).toContain("--net-softnet");
@@ -198,7 +199,7 @@ describe("VM work", () => {
   test("a clone that fails is Failed vm; cleanup then removes whatever is left", async () => {
     const r = rig();
     r.items.set("j2", item("j2", { kind: "linux" }));
-    r.orders.set("j2", { image: "img", command: ["x"] });
+    r.orders.set("j2", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
     r.mac.tartFails.set("clone", "no such image");
     await r.work.handle({ do: "start-item", id: "j2", vm: "tb-j2" });
     expect(of(r, "item-start-failed")).toEqual([{ type: "item-start-failed", id: "j2", reason: "vm" }]);
@@ -209,7 +210,7 @@ describe("VM work", () => {
   test("a VM that stops by itself mid-job is lost at once, never Done, and its lease stops", async () => {
     const r = rig();
     r.items.set("j3", item("j3", { kind: "linux" }));
-    r.orders.set("j3", { image: "ubuntu", command: ["long"] });
+    r.orders.set("j3", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["long"] });
     r.mac.commands.set("long", (_a, c) => c.line(STARTED));
     await r.work.handle({ do: "start-item", id: "j3", vm: "tb-j3" });
     r.items.get("j3")!.state = "running";
@@ -225,7 +226,7 @@ describe("VM work", () => {
   test("a sandbox VM is up once sealed, and stays until cleanup", async () => {
     const r = rig();
     r.items.set("sb", item("sb", { kind: "macos", shape: "workspace" }));
-    r.orders.set("sb", { image: "ghcr.io/cirruslabs/macos-tahoe-base@sha256:1", command: [] });
+    r.orders.set("sb", { image: "ghcr.io/cirruslabs/macos-tahoe-base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", command: [] });
     await r.work.handle({ do: "start-item", id: "sb", vm: "tb-sb" });
     expect(types(r)).toEqual(["item-up", "item-beat"]);
     expect(r.mac.tartArgvs("exec").some((a) => a.includes("system/com.openssh.sshd"))).toBe(true);
@@ -239,7 +240,7 @@ describe("VM work", () => {
   test("cancelled while starting: the start stops where it is, and cleanup deletes the clone", async () => {
     const r = rig();
     r.items.set("c1", item("c1", { kind: "linux" }));
-    r.orders.set("c1", { image: "ubuntu", command: ["x"] });
+    r.orders.set("c1", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
     r.mac.guestAnswersAfter = 100;
     const s = r.work.handle({ do: "start-item", id: "c1", vm: "tb-c1" });
     await r.mac.advance(5_000);
@@ -256,15 +257,15 @@ describe("the shared guard", () => {
     const r = rig();
     r.mac.foreign.push({ name: "my-own-vm", uid: UID });
     r.items.set("a", item("a", { kind: "macos", shape: "workspace" }));
-    r.orders.set("a", { image: "mac", command: [] });
+    r.orders.set("a", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: [] });
     await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
     r.items.set("b", item("b", { kind: "macos" }));
-    r.orders.set("b", { image: "mac", command: ["x"] });
+    r.orders.set("b", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: ["x"] });
     await r.work.handle({ do: "start-item", id: "b", vm: "tb-b" });
     expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "b" }]);
     expect(r.mac.vms.has("tb-b")).toBe(false);
     r.items.set("l", item("l", { kind: "linux" }));
-    r.orders.set("l", { image: "ubuntu", command: [] });
+    r.orders.set("l", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
     await r.work.handle({ do: "start-item", id: "l", vm: "tb-l" });
     expect(of(r, "item-up").map((e) => e.id)).toEqual(["a", "l"]);
   });
@@ -274,7 +275,7 @@ describe("the shared guard", () => {
     r.mac.foreign.push({ name: "other", uid: 502 });
     for (const id of ["p", "q"]) {
       r.items.set(id, item(id, { kind: "macos", shape: "workspace" }));
-      r.orders.set(id, { image: "mac", command: [] });
+      r.orders.set(id, { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: [] });
     }
     await Promise.all([r.work.handle({ do: "start-item", id: "p", vm: "tb-p" }), r.work.handle({ do: "start-item", id: "q", vm: "tb-q" })]);
     expect(of(r, "item-up").length).toBe(1);
@@ -293,7 +294,7 @@ describe("the shared guard", () => {
   test("observations: every running VM by its process, taskbox's marked, others counted; stopped clones go", async () => {
     const r = rig();
     r.items.set("a", item("a", { kind: "linux", shape: "workspace" }));
-    r.orders.set("a", { image: "ubuntu", command: [] });
+    r.orders.set("a", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
     await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
     r.mac.foreign.push({ name: "persons-vm", uid: UID }, { name: "tb-other-account", uid: 502 });
     r.mac.vms.set("tb-stopped", new FakeVm("linux"));
@@ -409,13 +410,13 @@ describe("in the shell's agent", () => {
     });
     await agent.start();
     installShell(agent);
-    agent.local({ type: "set-host-policy", mac: "box", policy: "allow" }, true);
+    agent.local({ type: "set-host-policy", mac: "box", policy: "allow" });
     r.mac.commands.set("render", (_a, c) => {
       c.line(STARTED);
       c.exit({ code: 2 });
     });
-    expect(agent.local({ type: "submit", item: { id: "h", kind: "host", shape: "job", memoryGB: 4 } }, false, { command: ["render"] }).ok).toBe(true);
-    expect(agent.local({ type: "submit", item: { id: "l", kind: "linux", shape: "job", memoryGB: 4 } }, false, { image: "ubuntu", command: ["make"] }).ok).toBe(true);
+    expect(agent.local({ type: "submit", item: { id: "h", kind: "host", shape: "job", memoryGB: 4 } }, undefined, { command: ["render"] }).ok).toBe(true);
+    expect(agent.local({ type: "submit", item: { id: "l", kind: "linux", shape: "job", memoryGB: 4 } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["make"] }).ok).toBe(true);
     for (let i = 0; i < 5; i++) {
       await r.mac.advance(5_000);
       await clock.advance(5_000);

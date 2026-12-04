@@ -90,7 +90,7 @@ describe("the service executor", () => {
   test("your own domain: the token goes in on stdin, never as an argument or to disk, and the URL is the domain", async () => {
     const r = rig();
     r.services.set("named", service("named", { exit: "cloudflare-named", domain: "app.example.com", token: true }));
-    r.orders.set("named", { image: "ubuntu", source: { repo: "https://github.com/example/site.git", ref: "0123456789abcdef0123456789abcdef01234567" }, token: "tok-SECRET" } as never);
+    r.orders.set("named", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "https://github.com/example/site.git", ref: "0123456789abcdef0123456789abcdef01234567" }, token: "tok-SECRET" } as never);
     served(r);
     await r.work.handle({ do: "start-service", id: "named", vm: "tb-named" });
     await r.mac.advance(2_000);
@@ -106,7 +106,7 @@ describe("the service executor", () => {
   test("the server runs as its own guest user with no sudo, and cloudflared as admin, so the server can't read the token", async () => {
     const r = rig();
     r.services.set("named", service("named", { exit: "cloudflare-named", domain: "app.example.com", token: true }));
-    r.orders.set("named", { image: "ubuntu", command: ["python3", "app.py"], token: "tok-SECRET" } as never);
+    r.orders.set("named", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["python3", "app.py"], token: "tok-SECRET" } as never);
     served(r);
     await r.work.handle({ do: "start-service", id: "named", vm: "tb-named" });
     await r.mac.advance(2_000);
@@ -130,13 +130,13 @@ describe("the service executor", () => {
   test("refused before anything starts: a token on a no-secrets box, a token gone, a peer's folder, a bad order", async () => {
     const r = rig();
     r.services.set("a", service("a", { exit: "cloudflare-named", domain: "app.example.com", token: true, noSecrets: true }));
-    r.orders.set("a", { image: "ubuntu", token: "t" } as never);
+    r.orders.set("a", { image: "ghcr.io/cirruslabs/ubuntu:latest", token: "t" } as never);
     r.services.set("b", service("b", { exit: "cloudflare-named", domain: "app.example.com", token: true }));
-    r.orders.set("b", { image: "ubuntu" } as never);
+    r.orders.set("b", { image: "ghcr.io/cirruslabs/ubuntu:latest" } as never);
     r.services.set("c", service("c", { from: "mac-b" }));
-    r.orders.set("c", { image: "ubuntu", source: { dir: "/Users/builder/.ssh" } } as never);
+    r.orders.set("c", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: { dir: "/Users/builder/.ssh" } } as never);
     r.services.set("e", service("e"));
-    r.orders.set("e", { image: "ubuntu", cmd: ["x"] } as never);
+    r.orders.set("e", { image: "ghcr.io/cirruslabs/ubuntu:latest", cmd: ["x"] } as never);
     for (const id of ["a", "b", "c", "e"]) await r.work.handle({ do: "start-service", id, vm: `tb-${id}` });
     expect(of(r, "service-start-failed").map((e) => [e.id, e.reason])).toEqual([
       ["a", "a tunnel token is a secret, and this box (or the service) takes none"],
@@ -150,7 +150,7 @@ describe("the service executor", () => {
   test("a server that won't start fails with its own last words; no room fails at once; there is no waiting", async () => {
     const r = rig();
     r.services.set("s", service("s"));
-    r.orders.set("s", { image: "ubuntu", command: ["bun", "server.ts"] } as never);
+    r.orders.set("s", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["bun", "server.ts"] } as never);
     served(r);
     r.mac.commands.set("bun", (_a, c) => {
       c.line("taskbox: bun: command not found");
@@ -163,7 +163,7 @@ describe("the service executor", () => {
     expect(r.mac.vms.size).toBe(0);
     r.mac.freeGB = 3;
     r.services.set("t", service("t"));
-    r.orders.set("t", { image: "ubuntu" } as never);
+    r.orders.set("t", { image: "ghcr.io/cirruslabs/ubuntu:latest" } as never);
     await r.work.handle({ do: "start-service", id: "t", vm: "tb-t" });
     expect(of(r, "service-start-failed").at(-1)!.reason).toMatch(/^no room on this Mac: memory full/);
   });
@@ -172,7 +172,7 @@ describe("the service executor", () => {
     const r = rig();
     for (const id of ["v", "t"]) {
       r.services.set(id, service(id, { state: "live" }));
-      r.orders.set(id, { image: "ubuntu" } as never);
+      r.orders.set(id, { image: "ghcr.io/cirruslabs/ubuntu:latest" } as never);
     }
     served(r);
     await r.work.handle({ do: "start-service", id: "v", vm: "tb-v" });
@@ -200,11 +200,11 @@ describe("the service executor", () => {
     dns.resolves = false;
     expect(await outsideCheck(r.mac, URL)).toBe(false);
     expect(await outsideCheck(r.mac, "not a url")).toBe(false);
-    expect(serveOrderOf({ image: "u", source: { dir: "relative" } })).toMatch(/full path/);
-    expect(serveOrderOf({ image: "u", source: { repo: "ssh://github.com/a/b", ref: "main" } })).toMatch(/https/);
-    expect(serveOrderOf({ image: "u", source: { repo: "https://github.com/a/b.git", ref: "--upload-pack=x" } })).toMatch(/https/);
-    expect(serveOrderOf({ image: "u", command: [] })).toMatch(/list of words/);
-    expect(serveOrderOf({ image: "u", source: { repo: "https://github.com/a/b.git", ref: "v1.2" } })).toEqual({ image: "u", source: { repo: "https://github.com/a/b.git", ref: "v1.2" } });
+    expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { dir: "relative" } })).toMatch(/full path/);
+    expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "ssh://github.com/a/b", ref: "main" } })).toMatch(/https/);
+    expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "https://github.com/a/b.git", ref: "--upload-pack=x" } })).toMatch(/https/);
+    expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] })).toMatch(/list of words/);
+    expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "https://github.com/a/b.git", ref: "v1.2" } })).toEqual({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "https://github.com/a/b.git", ref: "v1.2" } });
   });
 });
 
@@ -248,8 +248,8 @@ describe("the CLI", () => {
     installed(b.agent);
     const p = await box.agent.pair("mac-b");
     if (!p.ok) throw new Error(p.why);
-    expect(box.agent.confirm("mac-b", b.agent.pairing()[0]!.code, true).ok).toBe(true);
-    expect(b.agent.confirm("taskbox-1", p.code, true).ok).toBe(true);
+    expect(box.agent.confirm("mac-b", b.agent.pairing()[0]!.code).ok).toBe(true);
+    expect(b.agent.confirm("taskbox-1", p.code).ok).toBe(true);
     await settle();
     const here = cli(box.agent, {}, ["/Users/builder/site"]);
     expect(await here.go("serve", "/Users/builder/site", "8000", "--for", "30m", "--id", "web")).toBe(0);

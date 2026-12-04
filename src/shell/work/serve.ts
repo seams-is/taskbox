@@ -11,6 +11,7 @@ import type { ExecutorCtx, Payload } from "../effects.ts";
 import type { WorkDeps } from "./deps.ts";
 import { appendLog, freshFolder } from "./folder.ts";
 import { OWN_VM } from "./guard.ts";
+import { imageProblem } from "./order.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { type Child, exitText, type Procs } from "./proc.ts";
 import { GUEST, type VmExecutor, type VmRun } from "./vm.ts";
@@ -51,6 +52,8 @@ export function serveOrderOf(p: Payload | undefined): ServeOrder | string {
   const extra = Object.keys(p).find((k) => !["image", "source", "command", "token"].includes(k));
   if (extra) return `the order has an unknown field, ${extra}`;
   if (typeof p.image !== "string" || !p.image) return "a service needs an image";
+  const bad = imageProblem(p.image);
+  if (bad) return bad;
   const s = p.source as Record<string, unknown> | undefined;
   if (s !== undefined) {
     if (!s || typeof s !== "object") return "the source is a folder or a repo";

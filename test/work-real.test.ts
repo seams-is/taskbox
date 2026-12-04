@@ -11,6 +11,7 @@ import type { Fact, Item } from "../src/engine/index.ts";
 import { realClock } from "../src/shell/clock.ts";
 import type { ExecutorCtx } from "../src/shell/effects.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
+import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { realProcs, Tart, workExecutors, type WorkOrder } from "../src/shell/work/index.ts";
 import { main } from "../src/shell/main.ts";
 import { httpTransport } from "../src/shell/net.ts";
@@ -60,8 +61,13 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
     const code = mkdtempSync(join(tmpdir(), "work-real-code-"));
     writeFileSync(join(code, "job.sh"), '#!/bin/sh\necho "hello from $(uname -s)"\nmkdir -p out && echo made > out/result.txt\nexit 3\n', { mode: 0o755 });
     const archive = join(code, "code.tar");
-    const s = setup({ [id]: it(id, "linux", 2, vm) }, { [id]: { image: IMAGE, source: { archive, commit: "0000000" }, command: ["./job.sh"], outputs: ["out"] } });
+    const orders: Record<string, WorkOrder> = {};
+    const s = setup({ [id]: it(id, "linux", 2, vm) }, orders);
     expect((await s.procs.run({ argv: ["/usr/bin/tar", "-cf", archive, "-C", code, "job.sh"], env: { PATH: "/usr/bin:/bin" } })).ok).toBe(true);
+    // As the submitting Mac sends it: the bytes in the item's own folder, with their size and hash.
+    const bytes = readFileSync(archive);
+    writeFileSync(join(s.ctx.dir(id), SOURCE_FILE), bytes);
+    orders[id] = { image: IMAGE, source: { commit: "0000000", size: bytes.length, sha256: sha256(bytes) }, command: ["./job.sh"], outputs: ["out"] };
     try {
       const t0 = realClock.now();
       await s.vm.handle({ do: "start-item", id, vm }, s.ctx);
