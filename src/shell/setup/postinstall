@@ -1,0 +1,64 @@
+#!/bin/sh
+# taskbox's pkg postinstall. Installer.app runs it as root once the payload is placed: the one admin approval.
+# It records the Mac's one taskbox account machine-wide, by UID and GeneratedUID, in a root-owned file every
+# account can read (src/shell/setup/binding.ts reads it), and gives that account the app, so later updates
+# need no admin. Softnet stays root's and setuid, in a folder only that account can open.
+# The account is the one at the screen. A Mac already bound to an account that still exists keeps it: changing
+# the account means Remove, then install again. Nothing else on the Mac is changed.
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+VOLUME=${3:-/}
+VOLUME=${VOLUME%/}
+APP="$VOLUME/Applications/Taskbox.app"
+DIR="$VOLUME/Library/Application Support/Taskbox"
+BINDING="$DIR/binding.json"
+GUID_RE='^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'
+
+say() { echo "taskbox postinstall: $*"; }
+guid_of() { /usr/bin/dscl . -read "/Users/$1" GeneratedUID 2>/dev/null | /usr/bin/awk '{ print toupper($2) }'; }
+name_of_guid() { /usr/bin/dscl . -search /Users GeneratedUID "$1" 2>/dev/null | /usr/bin/awk 'NR == 1 { print $1 }'; }
+
+# The account already bound, if it is still on this Mac.
+user=""
+if [ -f "$BINDING" ]; then
+  bound=$(/usr/bin/plutil -extract guid raw -o - "$BINDING" 2>/dev/null | /usr/bin/tr 'a-f' 'A-F')
+  if printf '%s' "$bound" | /usr/bin/grep -q -E "$GUID_RE"; then
+    user=$(name_of_guid "$bound")
+    [ -n "$user" ] && say "this Mac's taskbox account is $user, recorded before; it is kept"
+  fi
+fi
+if [ -z "$user" ]; then
+  user=$(/usr/bin/stat -f %Su /dev/console)
+  case "$user" in
+    "" | root | loginwindow | _mbsetupuser)
+      say "no one is logged in at the screen, so taskbox can't tell whose Mac account to use. Log in as that account and open the installer again."
+      exit 1 ;;
+  esac
+fi
+uid=$(/usr/bin/id -u "$user") || { say "can't read the account $user"; exit 1; }
+guid=$(guid_of "$user")
+printf '%s' "$guid" | /usr/bin/grep -q -E "$GUID_RE" || { say "can't read $user's GeneratedUID"; exit 1; }
+case "$user" in *[!A-Za-z0-9_.-]*) say "the account name $user has characters taskbox doesn't write"; exit 1 ;; esac
+
+/bin/mkdir -p "$DIR"
+/usr/sbin/chown root:wheel "$DIR"
+/bin/chmod 755 "$DIR"
+tmp="$BINDING.new.$$"
+printf '{"uid":%s,"guid":"%s","name":"%s"}\n' "$uid" "$guid" "$user" > "$tmp"
+/usr/sbin/chown root:wheel "$tmp"
+/bin/chmod 644 "$tmp"
+/bin/mv -f "$tmp" "$BINDING"
+say "recorded $user (UID $uid) as this Mac's taskbox account"
+
+if [ -d "$APP" ]; then
+  /usr/sbin/chown -R "$uid:staff" "$APP"
+  say "gave Taskbox.app to $user, so it updates without an admin"
+fi
+if [ -e "$DIR/softnet/softnet" ]; then
+  /usr/sbin/chown root:wheel "$DIR/softnet/softnet"
+  /bin/chmod 4755 "$DIR/softnet/softnet"
+  /usr/sbin/chown "$uid:staff" "$DIR/softnet"
+  /bin/chmod 700 "$DIR/softnet"
+fi
+exit 0

@@ -39,6 +39,7 @@ async function macAt(name: string, fm: FakeMac, work: boolean) {
     checks: async () => ({ failed: [], shown: [] }),
     tailscale: async () => "up" as const,
     tools: async () => ({ state: "done" as const, detail: "Tart" }),
+    github: async () => ({ state: "done" as const, detail: "GitHub" }),
   });
   const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
   const shell = await startShell({

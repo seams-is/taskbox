@@ -4,7 +4,9 @@
 # without a password, and does everything a person would do as a new admin user it makes, in a real
 # terminal (expect(1)), typing each answer one key at a time only once its prompt shows.
 #   fresh:   1 install, 4 commands, 5 prompts, 6 environment
-#   upgrade: the last good release installed, then 2 upgrade, 4 commands, 6 environment, 3 rollback, 5 prompts
+#   upgrade: the app release below the candidate installed from its pkg, set up, then 2 the update to the
+#            candidate's app, 4 commands, 3 rollback. All as the image's user, with no sudo: the updater
+#            needs no admin. Only the first install uses sudo, standing in for the person who opens the pkg.
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
 # is "selftest MODE: passed" or "selftest MODE: failed".
 set -u
@@ -79,19 +81,6 @@ EXPECT
   code=$?
   /bin/cat "$log"
   return $code
-}
-
-# What the box holds that a rollback must put back: launchd files (content, owner, mode), loaded labels,
-# accounts and groups, and every folder taskbox owns (owner, mode). New files may appear; nothing may go.
-system_snapshot() {
-  for f in /Library/LaunchDaemons/local.taskbox.* /Library/LaunchAgents/local.taskbox.*; do
-    [ -e "$f" ] && echo "plist $f $(/usr/bin/stat -f '%Su:%Sg %Lp' "$f") $(/usr/bin/shasum -a 256 "$f" | /usr/bin/cut -c1-64)"
-  done
-  /usr/bin/sudo -n /bin/launchctl list | /usr/bin/awk '$3 ~ /^local\.taskbox\./ { print "loaded " $3 }' | /usr/bin/sort
-  /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '{ print "user " $1 " " $2 }'
-  /usr/bin/dscl . -list /Users PrimaryGroupID | /usr/bin/awk '{ print "group-of " $1 " " $2 }'
-  /usr/bin/dscl . -list /Groups PrimaryGroupID | /usr/bin/awk '{ print "group " $1 " " $2 }'
-  /usr/bin/sudo -n /usr/bin/find /opt/taskbox* -type d -exec /usr/bin/stat -f 'dir %N %Su:%Sg %Lp' {} + 2>/dev/null | /usr/bin/grep -v '/releases/\|/ops/\|/events/\|/logs/' | /usr/bin/sort
 }
 
 # --pty-test KIT LOG CMD ANSWERS: the terminal as this user, for the unit test.
@@ -202,25 +191,74 @@ keys_reach_sudo() {
   echo "sudo asked in $asked terminal(s) and took the password as typed, key by key, each time"
 }
 
-update_to_candidate() {
-  pty_run "$LOGS/update.tty" "/usr/bin/sudo taskbox update --from ~/candidate" "Password for|$TPASS
-Type yes to|yes" || return 1
-  v=$(as_user "taskbox status --json" | /usr/bin/jq -r '.box.release')
-  [ "$v" = "$CANDIDATE" ] || { echo "after the update the box runs $v, not $CANDIDATE"; return 1; }
-}
 
-roll_back() {
-  pty_run "$LOGS/rollback.tty" "/usr/bin/sudo taskbox rollback" "Password for|$TPASS
-Type yes to|yes" || return 1
-  v=$(as_user "taskbox status --json" | /usr/bin/jq -r '.box.release')
-  [ "$v" = "$LASTGOOD" ] || { echo "after the rollback the box runs $v, not $LASTGOOD"; return 1; }
+# The app upgrade: the image's user is the one logged in, as a person who installs taskbox is.
+TB=/usr/local/bin/taskbox
+APP=/Applications/Taskbox.app
+app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist" 2>/dev/null; }
+tb_view() { "$TB" status --json 2>/dev/null; }
+# wait_for VERSION: until taskbox runs VERSION from the installed app and isn't updating (5 minutes at most).
+wait_for() {
+  t=0
+  while :; do
+    v=$(tb_view)
+    got=$(printf '%s' "$v" | /usr/bin/jq -r '.version // empty' 2>/dev/null)
+    st=$(printf '%s' "$v" | /usr/bin/jq -r '.install // empty' 2>/dev/null)
+    [ "$got" = "$1" ] && [ "$st" = installed ] && [ "$(app_version)" = "$1" ] && { echo "taskbox runs v$1 from $APP"; return 0; }
+    t=$((t + 5))
+    [ $t -gt 300 ] && { echo "after 5 minutes taskbox shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Application Support/taskbox/agent.log" 2>/dev/null; return 1; }
+    /bin/sleep 5
+  done
 }
-
-restored() {
-  system_snapshot | /usr/bin/sort > "$LOGS/system.after"
-  gone=$(/usr/bin/comm -23 "$LOGS/system.before" "$LOGS/system.after")
-  [ -z "$gone" ] || { echo "the rollback didn't put these back as they were:"; echo "$gone"; return 1; }
-  echo "every launchd file, loaded label, account, group and folder is as before the update"
+app_install() {
+  pkg=$(/bin/ls "$KIT"/app/lastgood/Taskbox-v*.pkg) || return 1
+  /usr/bin/sudo -n /usr/sbin/installer -pkg "$pkg" -target / || return 1
+  [ "$(/usr/bin/stat -f %Su "$APP")" = "$(/usr/bin/id -un)" ] || { echo "$APP is $(/usr/bin/stat -f %Su "$APP")'s, not this user's, so it couldn't update itself"; return 1; }
+  b="/Library/Application Support/Taskbox/binding.json"
+  [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$b")" = "root:wheel 644" ] || { echo "$b is $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b" 2>&1), not root:wheel 644"; return 1; }
+  [ "$(/usr/bin/jq -r .uid "$b")" = "$(/usr/bin/id -u)" ] || { echo "$b names uid $(/usr/bin/jq -r .uid "$b"), not this user's"; return 1; }
+  "$TB" agent install || return 1
+  t=0
+  until tb_view > /dev/null; do t=$((t + 2)); [ $t -gt 60 ] && { echo "taskbox didn't answer within a minute of taskbox agent install"; return 1; }; /bin/sleep 2; done
+  "$TB" setup --offer none --yes || return 1
+  wait_for "$APPFROM"
+}
+# What a rollback must put back: the app's owner and version, the CLI link, the account record, the agent.
+app_snapshot() {
+  echo "app $(/usr/bin/stat -f '%Su:%Sg' "$APP") v$(app_version)"
+  echo "link $(/usr/bin/readlink /usr/local/bin/taskbox)"
+  b="/Library/Application Support/Taskbox/binding.json"
+  echo "binding $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b") $(/usr/bin/shasum -a 256 "$b" | /usr/bin/cut -c1-64)"
+  p="$HOME/Library/LaunchAgents/is.seams.taskbox.agent.plist"
+  echo "agent $(/usr/bin/shasum -a 256 "$p" | /usr/bin/cut -c1-64)"
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && echo "loaded is.seams.taskbox.agent"
+}
+app_update() {
+  "$TB" update --from "$KIT/app/candidate" || return 1
+  wait_for "$CANDIDATE" || return 1
+  /usr/bin/codesign --verify --deep --strict "$APP" || { echo "after the update $APP's signature doesn't hold"; return 1; }
+  [ ! -e "$HOME/Library/Application Support/taskbox/updating.json" ] || { echo "the update marker is still there after the update was proved"; return 1; }
+}
+app_commands() {
+  ok=0
+  for c in "status" "help" "version" "status --json"; do
+    out=$("$TB" $c 2>&1)
+    code=$?
+    echo "\$ taskbox $c  (exit $code)"
+    echo "$out"
+    [ $code -eq 0 ] || { echo "FAILED: taskbox $c ended with $code"; ok=1; }
+    hit=$(printf '%s\n' "$out" | /usr/bin/grep -E -- "$CRASH" | /usr/bin/head -n 3)
+    [ -z "$hit" ] || { echo "FAILED: taskbox $c printed: $hit"; ok=1; }
+  done
+  [ "$("$TB" version)" = "$CANDIDATE" ] || { echo "FAILED: taskbox version isn't $CANDIDATE"; ok=1; }
+  return $ok
+}
+app_rollback() {
+  "$TB" rollback || return 1
+  wait_for "$APPFROM" || return 1
+  app_snapshot > "$LOGS/app.after"
+  /usr/bin/diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the rollback didn't put these back as they were (< before, > after)"; return 1; }
+  echo "the app, its owner, the CLI link, the account record and the agent are as before the update"
 }
 
 MODE=${1:-}
@@ -228,16 +266,30 @@ case "$MODE" in fresh|upgrade) ;; *) echo "usage: sh selftest-guest.sh fresh|upg
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 LOGS="$KIT/logs/$MODE"
 /bin/mkdir -p "$LOGS"
-read -r CANDIDATE LASTGOOD < "$KIT/versions"
+read -r CANDIDATE LASTGOOD APPFROM < "$KIT/versions"
 FAILED=0
 
-say "selftest $MODE: candidate v$CANDIDATE, last good v$LASTGOOD"
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
-step user "The base image must let its user run sudo without a password and make users: pick another image in the self-test settings." make_user || { say "selftest $MODE: failed"; exit 1; }
-env_before() { as_user "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.before" && /bin/cat "$LOGS/env.before"; }
-step env-before "This is a bug in the self-test: report it." env_before || { say "selftest $MODE: failed"; exit 1; }
+if [ "$MODE" = upgrade ]; then
+  say "selftest upgrade: candidate v$CANDIDATE, from the app v$APPFROM"
+  say "scenario 2: an update from v$APPFROM, with no admin"
+  if step install-app "v$APPFROM's pkg didn't install and set up in this VM: check the base image (its user must be logged in, with sudo without a password)." app_install; then
+    app_snapshot > "$LOGS/app.before"
+    if step update "$FIX_BUG" app_update; then
+      say "scenario 4: the basic commands, after the update"
+      step commands "$FIX_BUG" app_commands
+      say "scenario 3: a rollback to v$APPFROM"
+      step rollback "$FIX_BUG The rollback must put back the app as it was." app_rollback
+    else
+      say "scenario 3: not run, since the update failed"
+    fi
+  fi
+else
+  say "selftest $MODE: candidate v$CANDIDATE, last good v$LASTGOOD"
+  step user "The base image must let its user run sudo without a password and make users: pick another image in the self-test settings." make_user || { say "selftest $MODE: failed"; exit 1; }
+  env_before() { as_user "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.before" && /bin/cat "$LOGS/env.before"; }
+  step env-before "This is a bug in the self-test: report it." env_before || { say "selftest $MODE: failed"; exit 1; }
 
-if [ "$MODE" = fresh ]; then
   say "scenario 1: a fresh install of v$CANDIDATE"
   if step install "$FIX_BUG" install_release candidate && step placed "$FIX_BUG" placed_right; then
     say "scenario 5: the password typed into sudo's prompt"
@@ -248,23 +300,6 @@ if [ "$MODE" = fresh ]; then
     step environment "$FIX_BUG taskbox must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
   else
     say "scenarios 4, 5 and 6: not run, since the install failed"
-  fi
-else
-  say "scenario 2: an upgrade from v$LASTGOOD"
-  if step install-last-good "v$LASTGOOD can't be installed in this VM, so nothing can be upgraded from it: check the base image." install_release lastgood; then
-    system_snapshot | /usr/bin/sort > "$LOGS/system.before"
-    if step update "$FIX_BUG Or, if v$LASTGOOD can't update from a folder (taskbox update --from), the upgrade waits on the first release that can." update_to_candidate && step placed "$FIX_BUG" placed_right; then
-      say "scenario 4: the basic commands, after the upgrade"
-      step commands "$FIX_BUG" commands_work
-      say "scenario 6: the user's environment, after the upgrade"
-      step environment "$FIX_BUG taskbox must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
-      say "scenario 3: a rollback to v$LASTGOOD"
-      step rollback "$FIX_BUG" roll_back && step restored "$FIX_BUG The rollback must put back every file it moved, the launchd files above all." restored && step placed-after-rollback "$FIX_BUG" placed_right
-      say "scenario 5: the password typed into sudo's prompts"
-      step prompts "$FIX_BUG Keys typed at a prompt must all reach sudo." keys_reach_sudo
-    else
-      say "scenario 3: not run, since the upgrade failed"
-    fi
   fi
 fi
 if [ $FAILED -eq 0 ]; then say "selftest $MODE: passed"; exit 0; fi

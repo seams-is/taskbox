@@ -6,7 +6,9 @@ import { realClock } from "../clock.ts";
 import { realRun } from "../controller/run.ts";
 import { CLI_LINK, install, remove } from "./launchagent.ts";
 import { main } from "./main.ts";
-import { runAgent } from "./service.ts";
+import { runAgent, SHELL_VERSION } from "./service.ts";
+import { connectGithub } from "./setup/github.ts";
+import { realSys } from "../sys.ts";
 import { ask, request } from "./socket.ts";
 import { pathsFor } from "./store.ts";
 
@@ -34,6 +36,9 @@ if (argv[0] === "agent" && argv[1] === "run") {
       },
       agent: async (what) => (what === "install" ? install({ run: realRun, uid, home: homedir() }, [...self, "agent", "run"], paths.log) : (await remove({ run: realRun, uid, home: homedir() }), { ok: true })),
       sleep: (ms) => realClock.sleep(ms),
+      version: SHELL_VERSION,
+      connectGithub: (org, mac) =>
+        connectGithub({ sys: realSys(homedir()), support: paths.dir, mac, say: (l) => console.log(l), open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }, org),
     },
     () => realClock.now(),
   );

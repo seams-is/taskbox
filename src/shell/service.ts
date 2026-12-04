@@ -8,7 +8,7 @@ import { realRun } from "../controller/run.ts";
 import type { Offers } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
-import { findTart, realHost, SOFTNET, type SetupHost, TART_PATHS } from "./host.ts";
+import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
 import { type DeviceKey, enclaveKey } from "./keys.ts";
 import { remove } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
@@ -17,16 +17,23 @@ import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, setup, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
+import { EMBEDDED } from "../embedded.ts";
+import { APP } from "./update/app.ts";
+import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
+import { ensureTart, tartPath } from "./setup/tart.ts";
+import { proveGithub } from "./setup/github.ts";
+import { realSys } from "../sys.ts";
 
 export const SHELL_VERSION = "4.0.0-rc.1";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
-export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string): Handler {
+export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater): Handler {
   const viewOf = () => ({
     ok: true,
     name: a.model.self.name,
     view: a.view(),
     install: a.model.install.state,
+    version: a.model.install.version,
     generation: a.model.admission.generation,
     generations: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.generation]] : []))),
     pairing: a.pairing(),
@@ -64,6 +71,23 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
           write({ ok: false, why: `nothing answered at ${req.address}: ${(e as Error).message}` });
         }
         return end();
+      case "update": {
+        if (!u) {
+          write({ ok: false, why: "taskbox isn't running from its installed app here, so it doesn't update itself" });
+          return end();
+        }
+        const s = typeof req.from === "string" ? await u.stage(req.from) : await u.check();
+        if (!s.ok) write(s);
+        else if ("none" in s) write({ ok: true, none: s.none });
+        else if (req.check === true) write({ ok: true, ready: s.version });
+        else write({ ...a.local({ type: "update-now", version: s.version, verified: true }, person), version: s.version });
+        return end();
+      }
+      case "rollback": {
+        const prev = a.model.install.previous;
+        write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }, person), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
+        return end();
+      }
       case "setup":
         write(await setup(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}) }));
         return end();
@@ -89,21 +113,30 @@ export interface ShellParts {
   log(line: string): void;
   peerPort?: number;
   allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
+  version?: string;
+  updater?: Updater;
+  made?(a: Agent): void; // the agent, before it starts: the updater reads its model from the first act
 }
 
 // Starts the agent, the CLI's socket and the listener for other Macs, which follows the tailnet address.
 export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPort(): number | undefined; stop(): void }> {
   const notify = (t: string) => p.log(`notice: ${t}`);
+  const version = p.version ?? SHELL_VERSION;
+  const u = p.updater;
   const agent = new Agent({
-    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version: SHELL_VERSION, key: p.key, host: p.host, transport: p.transport, executors: p.executors,
-    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify }), notify, log: p.log,
+    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, host: p.host, transport: p.transport, executors: p.executors,
+    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify, ...(u ? { updater: u } : {}) }), notify, log: p.log,
+    ...(u ? { vet: (c) => u.vet(c) } : {}),
   });
+  p.made?.(agent);
+  await u?.init();
   await agent.start();
-  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, SHELL_VERSION), p.log);
+  u?.afterStart();
+  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u), p.log);
   const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => peers.sync());
-  p.log(`taskbox ${SHELL_VERSION} started as ${agent.model.self.name}`);
+  p.log(`taskbox ${version} started as ${agent.model.self.name}`);
   return {
     agent,
     peerPort: () => peers.port,
@@ -123,38 +156,71 @@ export async function runAgent(): Promise<never> {
   const uid = process.getuid!();
   mkdirSync(dirname(paths.log), { recursive: true });
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
+  const store = join(paths.dir, "app");
+  // The first act, before the state is read: a new version that keeps failing to start puts the old one back.
+  if ((await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {
+    log(`v${SHELL_VERSION} didn't prove itself after several starts: the previous version is back in place`);
+    process.exit(0);
+  }
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, gui: false, noSecrets: false };
   const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
-  const host = realHost(realRun, home, offers, paired);
+  const sys = realSys(home);
+  const tools = {
+    tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
+    github: () => proveGithub(sys, paths.dir),
+  };
+  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
+  let updater: Updater | undefined;
+  const host = { ...base, facts: async () => {
+    const f = await base.facts();
+    return { ...f, failing: [...(f.failing ?? []), ...(updater?.failing() ?? [])] };
+  } };
   const key = await enclaveKey(realRun, paths.key);
   if ("why" in key) {
     log(`taskbox can't start: ${key.why}. This is a bug to report.`);
     process.exit(1);
   }
-  // Tart is looked for when a VM starts, so one installed after the agent started is found. VM work waits on
-  // the softnet check until the pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
-  let tart: string | undefined;
+  // Only the pinned Tart that setup downloaded, by its full path. VM work waits on the softnet check until the
+  // pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
   const work = workExecutors({
     procs: realProcs(realClock),
-    tart: { get bin() { return (tart ??= findTart()) ?? TART_PATHS[0]!; }, home, softnet: SOFTNET },
+    tart: { bin: tartPath(paths.dir), home, softnet: SOFTNET },
     uid,
     state: join(paths.dir, "work"),
     noSecrets: () => offers().noSecrets,
   });
-  let shell: Awaited<ReturnType<typeof startShell>>;
+  let shell: Awaited<ReturnType<typeof startShell>> | undefined;
+  const restart = () => {
+    shell?.stop();
+    process.exit(0);
+  };
+  updater = new Updater({
+    run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"],
+    log, notify: (t) => log(`notice: ${t}`), restart,
+    probe: async () => {
+      await base.facts();
+      const o = offers();
+      if (!(o.vm || o.github)) return undefined;
+      const t = await tools.tart();
+      return !t.ok ? `Tart: ${t.why}` : softnetReady() ? undefined : "Softnet isn't in place";
+    },
+    model: () => agent!.model,
+    fact: (f) => void agent?.fact(f),
+  });
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => remove({ run: realRun, uid, home }), log,
+      unregister: () => remove({ run: realRun, uid, home }), log, updater, made: (a) => void (agent = a),
     });
   } catch (e) {
     log(`taskbox can't start: ${(e as Error).message}. This is a bug to report; the state file is left as it is.`);
     process.exit(1);
   }
   agent = shell.agent;
+  realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
   const stop = () => {
-    shell.stop();
+    shell!.stop();
     process.exit(0);
   };
   process.on("SIGTERM", stop);

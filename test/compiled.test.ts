@@ -18,7 +18,7 @@ export const ENTRIES = ["src/cli.ts", "src/gate.ts", "src/shell.ts", "src/worksp
 // Files that hand the whole process object to a function that reads only named members.
 const WHOLE_PROCESS = ["src/cmd/remove.ts", "src/core/events.ts"];
 // Modules a named file may import beyond node's and relative ones.
-const MODULES: Record<string, string[]> = { "src/gate.ts": ["bun:ffi"], "src/measure.ts": ["bun:ffi"], "src/shell/socket.ts": ["bun:ffi"] };
+const MODULES: Record<string, string[]> = { "src/gate.ts": ["bun:ffi"], "src/measure.ts": ["bun:ffi"], "src/shell/socket.ts": ["bun:ffi"], "src/shell/update/swap.ts": ["bun:ffi"] };
 const NEVER = new Set(["module", "globalThis", "eval", "Function", "__dirname", "__filename", "createRequire"]);
 // A module a file may load: one of node's, or a relative path to one in the tree the bundle holds.
 const LOADABLE = /^(node:|\.\.?\/)/;
@@ -189,6 +189,6 @@ describe("the engine's data files are read in when it is built", () => {
 
   test("every signers file in the repo is one of them", () => {
     const want = readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`).sort();
-    expect(Object.keys(EMBEDDED).sort()).toEqual(want);
+    expect(Object.keys(EMBEDDED).filter((k) => k.startsWith("signers/")).sort()).toEqual(want);
   });
 });
