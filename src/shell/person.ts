@@ -1,5 +1,6 @@
-// A person's proof: Touch ID at a Mac, as a signature by that Mac's person key (keys.ts) over what the person
-// said yes to. Taskbox.app makes it (app/Sources/Actions.swift); the box that acts checks it here. The caller's
+// A person's proof: Touch ID or the login password at a Mac, as a signature by that Mac's person key (keys.ts)
+// over what the person said yes to. Taskbox.app makes it (app/Sources/PersonKey.swift); the box that acts checks
+// it here. Every Mac has a person key, so there is no other way to say yes. The caller's
 // word that a person was there counts for nothing: approve, deny, confirm-code, set-up-again and remove each
 // need this proof, from the Mac the request comes from, about this box, this action and this item, made just now.
 import type { Command } from "../engine/index.ts";
@@ -43,10 +44,14 @@ export function proofId(c: Command, box: string): string | undefined {
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {
   const verb = { approve: "Approving", deny: "Denying", "confirm-code": "Confirming a pairing", "set-up-again": "Setting up again", remove: "Removing taskbox" }[c.type as PersonAction];
-  if (!o.key) return `${verb} needs Touch ID at ${o.mac}, which has no Touch ID key: do it from a Mac with Touch ID, in Taskbox's menu.`;
+  const how = `in Taskbox's menu on ${o.mac}, with Touch ID or the Mac's password`;
+  if (!o.key)
+    return o.mac === o.box
+      ? `${verb} needs a person ${how}, and Taskbox hasn't made this Mac's approval key yet: open Taskbox on ${o.mac} once, then try again.`
+      : `${verb} needs a person ${how}, and ${o.box} has no approval key from ${o.mac}: unpair ${o.mac} and pair again.`;
   const p = proof as Partial<Proof> | undefined;
-  if (!p || typeof p !== "object" || typeof p.sig !== "string" || typeof p.at !== "number") return `${verb} needs Touch ID: use Taskbox's menu on ${o.mac}.`;
-  if (p.mac !== o.mac || p.on !== o.box || p.action !== c.type || p.id !== proofId(c, o.box)) return `the Touch ID proof is for something else, so ${c.type} wasn't done`;
-  if (Math.abs(o.now - p.at) > SKEW_MS) return "the Touch ID proof is more than 5 min old or ahead: check both Macs' clocks, then try again";
-  return signsInProcess(o.key, proofText(p as Proof), p.sig, PERSON_NS, true) ? undefined : `the Touch ID proof doesn't check against ${o.mac}'s person key, so ${c.type} wasn't done`;
+  if (!p || typeof p !== "object" || typeof p.sig !== "string" || typeof p.at !== "number") return `${verb} needs a person: do it ${how}.`;
+  if (p.mac !== o.mac || p.on !== o.box || p.action !== c.type || p.id !== proofId(c, o.box)) return `the approval is for something else, so ${c.type} wasn't done`;
+  if (Math.abs(o.now - p.at) > SKEW_MS) return "the approval is more than 5 min old or ahead: check both Macs' clocks, then try again";
+  return signsInProcess(o.key, proofText(p as Proof), p.sig, PERSON_NS, true) ? undefined : `the approval doesn't check against ${o.mac}'s approval key, so ${c.type} wasn't done`;
 }

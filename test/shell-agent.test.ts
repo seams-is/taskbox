@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FakeClock, FakeExecutor, installed, mac, settle } from "./shell-kit.ts";
+import { FakeClock, FakeExecutor, installed, mac, settle, yes } from "./shell-kit.ts";
 import { Unreadable } from "../src/shell/store.ts";
 
 const job = (id: string, memoryGB = 4) => ({ type: "submit" as const, item: { id, kind: "linux" as const, shape: "job" as const, memoryGB } });
@@ -168,7 +168,8 @@ describe("the agent", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
-    expect(a.agent.local({ type: "remove" }).ok).toBe(true);
+    expect(a.agent.local({ type: "remove" }).ok).toBe(false);
+    expect(a.agent.local({ type: "remove" }, await yes(a, "remove", "box")).ok).toBe(true);
     await settle();
     await settle();
     expect(a.agent.model.install.state).toBe("not-installed");

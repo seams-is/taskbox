@@ -12,7 +12,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { CHECK_EVERY_MS, CLOUDFLARED, outsideCheck, serveOrderOf } from "../src/shell/work/serve.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
-import { FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 import { of, rig, TART, types, type Rig } from "./work-fake.ts";
 
 const CF = "/home/admin/.taskbox/cloudflared";
@@ -248,8 +248,8 @@ describe("the CLI", () => {
     installed(b.agent);
     const p = await box.agent.pair("mac-b");
     if (!p.ok) throw new Error(p.why);
-    expect(box.agent.confirm("mac-b", b.agent.pairing()[0]!.code).ok).toBe(true);
-    expect(b.agent.confirm("taskbox-1", p.code).ok).toBe(true);
+    expect((await confirm(box, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    expect((await confirm(b, "taskbox-1", p.code)).ok).toBe(true);
     await settle();
     const here = cli(box.agent, {}, ["/Users/builder/site"]);
     expect(await here.go("serve", "/Users/builder/site", "8000", "--for", "30m", "--id", "web")).toBe(0);

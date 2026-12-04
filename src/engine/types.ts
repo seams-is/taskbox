@@ -186,7 +186,7 @@ export interface Peer {
   name: string;
   pairing: PairingState;
   key?: string; // pinned public key
-  personKey?: string; // its pinned person key (Touch ID there), if it has one
+  personKey?: string; // its pinned person key: its signatures need Touch ID or the password there
   newKey?: string; // the different key it answered with (Key changed)
   // While Pairing: the keys the code was computed over. Confirming pins exactly these.
   askedKey?: string;
@@ -240,7 +240,7 @@ export interface Model {
 }
 
 // Who sent a command: the Mac it was signed at, the key the shell verified, when it was signed, and
-// whether a person confirmed it there: set only by the shell, from a Touch ID proof it checked (person.ts).
+// whether a person confirmed it there: set only by the shell, from a person's proof it checked (person.ts).
 export interface By {
   mac: string;
   key?: string;

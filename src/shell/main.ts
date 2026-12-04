@@ -10,7 +10,7 @@ export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
   stream(req: Record<string, unknown>, onLine: (v: Record<string, unknown>) => boolean | void): Promise<void>;
   out(line: string): void;
-  tty: boolean; // a person at a terminal, who can answer prompts. It proves nothing: a person's yes is Touch ID, in the app
+  tty: boolean; // a person at a terminal, who can answer prompts. It proves nothing: a person's yes is made in the app
   prompt(q: string): Promise<string>;
   sleep(ms: number): Promise<void>;
   // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
@@ -38,9 +38,8 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
                                          With no COMMAND, the files are served as they are.
   taskbox services                       every Mac's services and their URLs
   taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
-  (approve and deny are in Taskbox's menu: they need Touch ID)
+  (approve, deny and confirming a pairing are in Taskbox's menu: Touch ID or the Mac's password)
   taskbox pair HOST                      pair with the Mac at HOST, its tailnet name (a code shows on both)
-  taskbox pair confirm MAC CODE          type the code the other Mac shows
   taskbox add HOST                       wait for a new Mac's setup, then pair with it
   taskbox unpair MAC / taskbox forget MAC
   taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
@@ -274,15 +273,13 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "approve":
     case "deny": {
       const { ws } = await macOf(rest);
-      // Only a person's Touch ID approves, and only Taskbox.app can ask for it: any process can run the CLI.
-      return fail(`The CLI can't ${cmd}: it needs a person's Touch ID. Open Taskbox's menu in the menu bar and choose ${cmd === "approve" ? "Approve" : "Deny"}${ws[0] ? ` under ${ws[0]}` : ""}, in "Needs you".`);
+      // Only a person approves, and only Taskbox.app can ask them: any process can run the CLI.
+      return fail(`The CLI can't ${cmd}: it needs a person. Open Taskbox's menu in the menu bar and choose ${cmd === "approve" ? "Approve" : "Deny"}${ws[0] ? ` under ${ws[0]}` : ""}, in "Needs you", then use Touch ID or the Mac's password.`);
     }
     case "pair": {
       if (rest[0] === "confirm") {
-        const [, peer, code] = rest;
-        if (!peer || !code) return fail("taskbox pair confirm MAC CODE");
-        if (!io.tty) return fail("Confirming a pairing needs a person at a terminal.");
-        return answer(await io.call({ op: "confirm", peer, code }), `Paired with ${peer} here. Confirm this Mac's code on ${peer} too, if you haven't.`);
+        // A person confirms, and only Taskbox.app can ask them: any process can run the CLI.
+        return fail(`Confirming a pairing needs a person: type the code ${rest[1] ?? "the other Mac"} shows in Taskbox's menu on this Mac, then use Touch ID or the Mac's password.`);
       }
       if (rest[0] === "cancel") return answer(await send({ type: "cancel-pairing", peer: rest[1] }), `Stopped pairing with ${rest[1]}`);
       if (!rest[0]) {
@@ -387,11 +384,6 @@ async function pair(io: Io, host: string): Promise<number> {
   const r = await io.call({ op: "pair", address: host });
   if (!r.ok) return io.out(String(r.why)), 1;
   io.out(`${r.peer} and this Mac both show a code. This Mac's: ${r.code}`);
-  if (!io.tty) return io.out(`Type the code ${r.peer} shows: taskbox pair confirm ${r.peer} CODE`), 0;
-  const theirs = (await io.prompt(`Type the code ${r.peer} shows: `)).trim();
-  const c = await io.call({ op: "confirm", peer: r.peer, code: theirs });
-  if (!c.ok) return io.out(String(c.why)), 1;
-  const me = (await io.call({ op: "view" })).name;
-  io.out(`Paired here. On ${r.peer}, type this Mac's code: taskbox pair confirm ${me} ${r.code}`);
+  io.out(`In Taskbox's menu here, type the code ${r.peer} shows; on ${r.peer}, type ${r.code} in its menu. Each asks for Touch ID or the Mac's password.`);
   return 0;
 }

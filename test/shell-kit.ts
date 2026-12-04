@@ -166,7 +166,7 @@ export class Net {
 
 export interface Mac {
   agent: Agent;
-  person?: DeviceKey; // its person key, as Touch ID would sign with it
+  person?: DeviceKey; // its person key, as the app signs with it after Touch ID or the password
   host: FakeHost;
   exec: FakeExecutor;
   key: DeviceKey;
@@ -175,7 +175,8 @@ export interface Mac {
   logs: string[];
 }
 
-export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey } = { clock: new FakeClock() }): Mac {
+// Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
+export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), `shell-${name}-`));
   const paths = pathsFor(dir, join(dir, "state"));
   const key = o.key ?? testKey();
@@ -186,12 +187,24 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
   const log = (l: string) => void logs.push(l);
   const notify = (t: string) => void notices.push(t);
   const net = o.net ?? new Net();
+  const person = o.person === null ? undefined : (o.person ?? personKey());
   const agent = new Agent({
-    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, ...(o.person ? { person: o.person.key } : {}), host, transport: net.transportFor(name), executors: [exec],
+    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, person: () => person?.key, host, transport: net.transportFor(name), executors: [exec],
     lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log,
   });
   net.agents.set(name, agent);
-  return { agent, host, exec, key, dir, notices, logs, ...(o.person ? { person: o.person } : {}) };
+  return { agent, host, exec, key, dir, notices, logs, ...(person ? { person } : {}) };
+}
+
+// A person's yes at m, as Taskbox.app sends it: for action on box (m itself by default) about id.
+export function yes(m: Mac, action: Proof["action"], id: string, on = m.agent.model.self.name, at = m.agent.now): Promise<Proof> {
+  if (!m.person) throw new Error(`${m.agent.model.self.name} has no person key`);
+  return proof(m.person, { mac: m.agent.model.self.name, on, action, id, at });
+}
+
+// The person at m typed the code peer shows, and said yes.
+export async function confirm(m: Mac, peer: string, code: string) {
+  return m.agent.confirm(peer, code, await yes(m, "confirm-code", peer));
 }
 
 // A person key, as Touch ID signs: the user-present flag set, under taskbox-person.

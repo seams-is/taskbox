@@ -9,7 +9,7 @@ import { type Offers, status } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
-import { type DeviceKey, enclaveKey, personKey } from "./keys.ts";
+import { type DeviceKey, enclaveKey, readPersonKey } from "./keys.ts";
 import type { Proof } from "./person.ts";
 import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
@@ -42,9 +42,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     services: status(a.model, a.now).services ?? [],
     peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
+    notices: a.notices,
   });
   return async (req, write, end) => {
-    // A person's yes is a Touch ID proof made by Taskbox.app (person.ts), checked by the agent. "person" is ignored.
+    // A person's yes is a proof made by Taskbox.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.
     const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
       case "view":
@@ -115,7 +116,7 @@ export interface ShellParts {
   clock: Clock;
   uid: number;
   key: DeviceKey;
-  person?: string; // this Mac's person key, if it has Touch ID
+  person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
   host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined };
   executors: Executor[];
   transport: Transport;
@@ -134,11 +135,14 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const notify = (t: string) => p.log(`notice: ${t}`);
   const version = p.version ?? SHELL_VERSION;
   const u = p.updater;
+  let made: Agent | undefined;
+  const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
     paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), host: p.host, transport: p.transport, executors: p.executors,
-    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify, ...(u ? { updater: u } : {}) }), notify, log: p.log,
+    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, ...(u ? { updater: u } : {}) }), notify, log: p.log,
     ...(u ? { vet: (c) => u.vet(c) } : {}),
   });
+  made = agent;
   p.made?.(agent);
   await u?.init();
   await agent.start();
@@ -191,7 +195,7 @@ export async function runAgent(): Promise<never> {
     log(`taskbox can't start: ${key.why}. This is a bug to report.`);
     process.exit(1);
   }
-  const person = await personKey(realRun, paths.key, log);
+  const person = () => readPersonKey(paths.key);
   // Only the pinned Tart that setup downloaded, by its full path. VM work waits on the softnet check until the
   // pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
   const work = workExecutors({
@@ -208,7 +212,7 @@ export async function runAgent(): Promise<never> {
   };
   updater = new Updater({
     run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], team: TEAM,
-    log, notify: (t) => log(`notice: ${t}`), restart,
+    log, notify: (t) => (agent ? agent.notice(t) : log(`notice: ${t}`)), restart,
     probe: async () => {
       await base.facts();
       const o = offers();
@@ -221,7 +225,7 @@ export async function runAgent(): Promise<never> {
   });
   try {
     shell = await startShell({
-      paths, clock: realClock, uid, key, ...(person ? { person } : {}), host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       unregister: () => unregisterViaApp({ run: realRun }, log), log, updater, made: (a) => void (agent = a),
     });
   } catch (e) {

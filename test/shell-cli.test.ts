@@ -10,7 +10,7 @@ import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
-import { ACCOUNT, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
@@ -170,7 +170,7 @@ describe("commands", () => {
       for (const verb of ["approve", "deny"]) {
         const c = cli(a.agent, { tty });
         expect(await c.go(verb, "w")).toBe(1);
-        expect(c.out.at(-1)).toMatch(/can't .*Touch ID.*Taskbox's menu/);
+        expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Taskbox's menu.*Touch ID or the Mac's password/);
       }
     expect(a.agent.model.items.w!.state).toBe("asking");
   });
@@ -187,10 +187,13 @@ describe("commands", () => {
     const ca = cli(a.agent, { answers: [] });
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
-    expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(0);
+    // The CLI can't confirm: a person does, in the app.
+    expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(1);
+    expect(ca.out.at(-1)).toMatch(/needs a person.*Taskbox's menu/);
+    expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
     await settle(); // its first read finds mac-b still pairing: nothing is forgotten
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("paired");
-    expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     await settle();
     expect(await ca.go("pause", "mac-b")).toBe(0);
     expect(b.agent.model.admission.state).toBe("paused");

@@ -13,7 +13,7 @@ import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { workExecutors } from "../src/shell/work/index.ts";
-import { FakeHost, testKey } from "./shell-kit.ts";
+import { FakeHost, personKey, proof, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
@@ -42,8 +42,9 @@ async function macAt(name: string, fm: FakeMac, work: boolean) {
     github: async () => ({ state: "done" as const, detail: "GitHub" }),
   });
   const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
+  const person = personKey();
   const shell = await startShell({
-    paths, clock: fm, uid: process.getuid!(), key: testKey(), host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
+    paths, clock: fm, uid: process.getuid!(), key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, allow: loopback,
   });
   let stopped = false;
@@ -62,7 +63,10 @@ async function macAt(name: string, fm: FakeMac, work: boolean) {
     sleep: async () => {},
   });
   const cli = (argv: string[], prompt = async () => "") => main(argv, io(prompt), () => fm.now());
-  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, cli, stop };
+  // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
+  const confirm = async (peer: string, code: string) =>
+    ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
+  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, cli, confirm, stop };
 }
 
 // Fake time moves a second at a time while real HTTP runs between the two.
@@ -82,12 +86,14 @@ test("two Macs pair over the CLI; a VM job placed on the box runs there and its 
   expect(await here.cli(["setup", "--offer", "none", "--yes"])).toBe(0);
   expect(await box.cli(["setup", "--offer", "vm", "--yes"])).toBe(0);
 
-  // Pairing: this Mac asks, both show one code, and each side types the code the other shows.
+  // Pairing: this Mac asks, both show one code, and each side's person types the code the other shows, in the app.
   const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "mac-a")!.code;
-  expect(await here.cli(["pair", `127.0.0.1:${box.port}`], boxShows)).toBe(0);
+  expect(await here.cli(["pair", `127.0.0.1:${box.port}`])).toBe(0);
   const mine = /This Mac's: (\d{6})/.exec(here.out.join("\n"))![1]!;
   expect(await boxShows()).toBe(mine);
-  expect(await box.cli(["pair", "confirm", "mac-a", mine])).toBe(0);
+  expect(await here.cli(["pair", "confirm", "box", mine])).toBe(1); // the CLI can't: a person does, in the app
+  expect((await here.confirm("box", await boxShows())).ok).toBe(true);
+  expect((await box.confirm("mac-a", mine)).ok).toBe(true);
   // The box keeps the address mac-a spoke from. On one loopback the two differ by port; real Macs share one.
   box.agent.shell.addresses["mac-a"] = `127.0.0.1:${here.port}`;
   await until(fm, "each Mac to read the other", () => here.agent.view().peers[0]?.reach === "fresh" && box.agent.view().peers[0]?.reach === "fresh");

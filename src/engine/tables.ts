@@ -280,7 +280,7 @@ const installRows: Row[] = [
     guard: (c) => {
       const e = E<"remove">(c);
       if (e.by.mac !== c.m.self.name) return "taskbox is removed at the Mac itself";
-      if (!e.by.person) return "removing taskbox needs Touch ID, in Taskbox's menu";
+      if (!e.by.person) return "removing taskbox needs a person, in Taskbox's menu (Touch ID or the Mac's password)";
       const n = busyWith(c.m);
       return n && !E<"remove">(c).now ? `${n} running. Remove now cancels ${n === 1 ? "it" : "them"} first.` : undefined;
     },
@@ -487,13 +487,13 @@ const itemRows: Row[] = [
   },
   {
     id: "W3", dim: "item", on: ["approve"], from: ["asking"], to: "waiting",
-    guard: (c) => (E<"approve">(c).by.person ? undefined : "approving needs Touch ID, in Taskbox's menu"),
+    guard: (c) => (E<"approve">(c).by.person ? undefined : "approving needs a person, in Taskbox's menu (Touch ID or the Mac's password)"),
     run: (c) => {
       item(c).approvedBy = who(c);
       delete item(c).lease;
     },
   },
-  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs Touch ID, in Taskbox's menu"), run: (c) => finish(c, `denied by ${who(c)}`) },
+  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs a person, in Taskbox's menu (Touch ID or the Mac's password)"), run: (c) => finish(c, `denied by ${who(c)}`) },
   { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, "nobody answered in 24 h") },
   { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `withdrawn ${by(c)}`) },
   { id: "W5", dim: "item", on: ["cascade"], from: ["asking"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
@@ -781,7 +781,7 @@ const pairingRows: Row[] = [
     id: "P2", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "paired",
     guard: (c) => {
       const p = c.m.peers[c.key]!;
-      if (!E<"confirm-code">(c).by.person) return "confirm the code with Touch ID, in Taskbox's menu";
+      if (!E<"confirm-code">(c).by.person) return "confirm the code in Taskbox's menu (Touch ID or the Mac's password)";
       if (c.now - (p.codeSince ?? 0) > CODE_MS) return "the code expired";
       if (!p.askedKey) return "no key came with this pairing: start again";
       return E<"confirm-code">(c).theirCode === p.code ? (local(c) ?? undefined) : "the codes don't match";

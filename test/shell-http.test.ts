@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { realClock } from "../src/shell/clock.ts";
 import { httpTransport, peerListener, serve } from "../src/shell/net.ts";
-import { FakeClock, installed, mac, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
 
 // These Macs share loopback, so they let it in; a real one answers and sends only on the tailnet.
@@ -23,8 +23,8 @@ test("pair, read and pause over HTTP, every body signed", async () => {
     expect(await httpTransport(realClock, loopback).hello(at, 5_000)).toMatchObject({ taskbox: 1, name: "mac-b", install: "installed" });
     const r = await a.agent.pair(at);
     if (!r.ok) throw new Error(r.why);
-    expect(a.agent.confirm("mac-b", b.agent.pairing()[0]!.code).ok).toBe(true);
-    expect(b.agent.confirm("mac-a", r.code).ok).toBe(true);
+    expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     await a.agent.readPeers();
     expect(a.agent.view().peers[0]!.headline?.word).toBe("Ready");
     expect((await a.agent.remote("mac-b", { type: "pause" })).ok).toBe(true);
