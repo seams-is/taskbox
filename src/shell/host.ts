@@ -2,9 +2,9 @@
 // macOS setting is shown as a check, never changed. Tests use a fake Host.
 import { statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { realClock } from "../clock.ts";
-import type { Runner } from "../controller/run.ts";
-import { readTailnet } from "../controller/tailscale.ts";
+import { realClock } from "./clock.ts";
+import type { Runner } from "./run.ts";
+import { readTailnet } from "./tailnet.ts";
 import type { Account, CheckId, Facts, Offers } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
 

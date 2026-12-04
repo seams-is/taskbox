@@ -3,7 +3,7 @@
 // in their GUI session, needs no admin, and updates with the app. Nothing here writes a plist of its own: the
 // CLI starts the agent by opening the app, and Remove unregisters it through the app.
 import { existsSync } from "node:fs";
-import type { Runner } from "../controller/run.ts";
+import type { Runner } from "./run.ts";
 import { APP } from "./update/app.ts";
 
 export const LABEL = "is.seams.taskbox.agent";

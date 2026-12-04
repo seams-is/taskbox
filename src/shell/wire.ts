@@ -2,8 +2,7 @@
 // HTTP POST, only over the tailnet (net.ts). A message names its sender and receiver, carries its time and a
 // fresh id, and works once: a copy replayed, sent to another Mac, or older than 5 min is refused.
 import { createHash, randomBytes } from "node:crypto";
-import { signatureKey } from "../core/statement.ts";
-import { SK } from "../core/sshsig.ts";
+import { signatureKey, SK } from "./sshsig.ts";
 import { SKEW_MS } from "../engine/index.ts";
 import { type DeviceKey, verify } from "./keys.ts";
 

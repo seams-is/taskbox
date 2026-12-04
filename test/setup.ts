@@ -1,11 +1,9 @@
-// Tests never touch the machine or its users' tools: the real Sys refuses to
-// run, HOME is a temp folder and PATH holds system folders only.
+// Tests never touch the machine or its users' tools: HOME is a temp folder and PATH holds system
+// folders only.
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setServiceName } from "../src/names.ts";
-import type { FakeSys } from "./fake.ts";
 import { forceRemove, removeNew, sweepRuns } from "./tmpclean.ts";
 
 process.env.TASKBOX_TEST = "1";
@@ -52,24 +50,7 @@ afterEach(() => {
 afterAll(() => forceRemove(run));
 
 // A test that does more than about 50 ms of work alone is test.serial: it runs real processes,
-// drives the loop through hours of fake time (one fake timer per event-loop turn, test/fake.ts), or
+// drives the agent through hours of fake time (test/shell-kit.ts), or
 // replays a simulation. Under bun test --concurrent every test in a file shares one thread, and a
 // test's time limit counts the work of all the tests started with it. One at a time, each limit
 // counts its own work. describe.serial doesn't do this on Bun 1.4.4: mark each test.
-// Every FakeSys made in this run. Many are shared by a whole describe, so the list is never cleared.
-export const fakes: FakeSys[] = [];
-
-// The commands no fake answered since the last check, for the test that ran them.
-export function unknownCommands(): string[] {
-  return fakes.flatMap((f) => f.unknown);
-}
-
-// A command no fake knows fails its test, even where the code caught the fake's throw.
-afterEach(() => {
-  // The service account's name is set once per process by the CLI (names.ts); a test that ran the
-  // CLI leaves it set, so each test starts from none.
-  setServiceName(undefined);
-  const unknown = unknownCommands();
-  for (const f of fakes) f.unknown = [];
-  if (unknown.length) throw new Error(`commands no fake answered:\n${unknown.join("\n")}`);
-});

@@ -2,11 +2,44 @@
 // key. A statement of any other `v` is refused, so a later format can never be read as this one.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { parseSshsig } from "./core/sshsig.ts";
-import { inVerifyFolder } from "./core/verifyfolder.ts";
-import { EMBEDDED } from "./embedded.ts";
-import type { RunResult } from "./sys.ts";
-import { update } from "./copy/index.ts";
+import { parseSshsig } from "./shell/sshsig.ts";
+import { inVerifyFolder } from "./release/verifyfolder.ts";
+import { EMBEDDED } from "./shell/embedded.ts";
+type RunResult = { code: number; stdout: string; stderr: string };
+
+// The words this module prints.
+const words = {
+  notAReleaseVersion: "not a release version",
+  signersNoKey: "no release key is pinned yet",
+  signersTooMany: "the signers file pins more than two keys",
+  signersBadLine: "the signers file has a line taskbox doesn't take",
+  verifyNoWrite: "taskbox couldn't write the files ssh-keygen checks",
+  verifyNotSigned: "the release isn't signed by a pinned release key",
+  verifyNotPresent: "the signature doesn't show its signer was present",
+  verifyNoPin: "the signature doesn't show the security key checked its PIN",
+  installedNoVersion: "the installed release has no version taskbox reads",
+  signersUnreadable: "the signers file can't be read",
+  statementOtherVersion: (v: number) => `the signed statement is version ${v}, which this release doesn't read`,
+  statementUnreadable: "the signed statement isn't one taskbox reads",
+  statementWrongVersion: (version: string, want: string) => `the signed statement is for ${version}, and this asks for ${want}`,
+  betaOnStable: (version: string) => `${version} is a beta release, and this box is on stable`,
+  releaseOlder: (version: string, installed: string) => `${version} is older than the installed ${installed}. Going back is taskbox rollback, to a kept install`,
+  releaseInstalledAlready: (version: string) => `${version} is installed already. taskbox update --repair installs it again`,
+  releaseNotRecorded: (version: string) => `${version} isn't the tarball recorded at its install, so --repair won't take it`,
+  releaseMajorJump: (version: string, installed: string) => `${version} is more than one major version past the installed ${installed}`,
+  releaseNeedsFirst: (version: string, minFrom: string) => `${version} needs ${minFrom} or later first. taskbox update --to ${minFrom} installs it`,
+  tarballNotSigned: "the tarball isn't the one that was signed",
+  releaseCarries: (name: string) => `the release carries ${name}, which its statement doesn't name`,
+  assetNotSigned: (name: string) => `${name} isn't the one that was signed`,
+  schemaOutside: (version: string, lo: number, hi: number, schema: number) => `${version} reads settings schema ${lo} to ${hi}, and this box's settings are schema ${schema}`,
+  describeRelease: (version: string, channel: string) => `  Release: ${version} (${channel})`,
+  describePr: (pr: number) => `  PR:      #${pr} on taskbox's repo`,
+  describeMerged: (at: string) => `  Merged:  ${at} UTC`,
+  describeCommit: (short: string, full: string) => `  Commit:  ${short} (${full})`,
+  describeTarball: (name: string, sha: string) => `  Tarball: ${name}, SHA-256 ${sha}`,
+  describeAsset: (name: string, sha: string) => `  Asset:   ${name}, SHA-256 ${sha}`,
+  describeNotes: (notes: string) => `  Notes:   ${notes}`,
+} as const;
 
 // A signature made for any other use of the key can't pass as a release's.
 export const NAMESPACE = "taskbox-release";
@@ -17,6 +50,8 @@ export const STATEMENT_MAX = 16_384;
 export const STATEMENT = "statement.json";
 export const SIGNATURE = "statement.json.sig";
 export const MAX_MAJOR_JUMP = 1;
+// No leading zeros, as semver has it (rule 2), so two tags never name one version.
+export const RELEASE_TAG = /^v(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})(?:-rc\.([1-9]\d{0,3}))?$/;
 
 export type Channel = "stable" | "beta";
 
@@ -64,7 +99,7 @@ export function parseVersion(v: unknown): Version | undefined {
 export function compareVersions(a: string, b: string): number {
   const x = parseVersion(a);
   const y = parseVersion(b);
-  if (!x || !y) throw new Error(update.notAReleaseVersion);
+  if (!x || !y) throw new Error(words.notAReleaseVersion);
   for (const k of ["major", "minor", "patch"] as const) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1;
   const rx = x.rc ?? Infinity;
   const ry = y.rc ?? Infinity;
@@ -129,9 +164,9 @@ const SIGNER_LINE = /^taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2
 // An empty file pins no key, so nothing verifies.
 export function signersProblem(text: string): string | undefined {
   const lines = signerLines(text);
-  if (!lines.length) return update.signersNoKey;
-  if (lines.length > 2) return update.signersTooMany;
-  if (lines.some((l) => !SIGNER_LINE.test(l))) return update.signersBadLine;
+  if (!lines.length) return words.signersNoKey;
+  if (lines.length > 2) return words.signersTooMany;
+  if (lines.some((l) => !SIGNER_LINE.test(l))) return words.signersBadLine;
   return undefined;
 }
 
@@ -218,19 +253,19 @@ export async function verifySigned(d: VerifyDeps, o: { message: Uint8Array; sign
     });
   } catch (e) {
     if (ran) throw e;
-    return { ok: false, why: update.verifyNoWrite };
+    return { ok: false, why: words.verifyNoWrite };
   }
-  if (r.code !== 0) return { ok: false, why: update.verifyNotSigned };
+  if (r.code !== 0) return { ok: false, why: words.verifyNotSigned };
   const sig = parseSshsig(o.signature);
-  if (!sig || (sig.flags & 0x01) === 0) return { ok: false, why: update.verifyNotPresent };
-  if (needsPin(sig.blob) && (sig.flags & 0x04) === 0) return { ok: false, why: update.verifyNoPin };
+  if (!sig || (sig.flags & 0x01) === 0) return { ok: false, why: words.verifyNotPresent };
+  if (needsPin(sig.blob) && (sig.flags & 0x04) === 0) return { ok: false, why: words.verifyNoPin };
   const signer = goodSignature(r.stdout + r.stderr);
   return { ok: true, ...(signer ? { signer } : {}) };
 }
 
 // The signature first, so nothing unsigned is read for its meaning.
 export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verdict> {
-  if (o.installed !== null && !parseVersion(o.installed.version)) return no("statement", update.installedNoVersion);
+  if (o.installed !== null && !parseVersion(o.installed.version)) return no("statement", words.installedNoVersion);
   let pinned: string;
   if (o.pinned !== undefined) pinned = o.pinned;
   else if (o.signers === undefined) pinned = EMBEDDED["signers/allowed_signers"];
@@ -238,7 +273,7 @@ export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verd
     try {
       pinned = readFileSync(o.signers, "utf8");
     } catch {
-      return no("signature", update.signersUnreadable);
+      return no("signature", words.signersUnreadable);
     }
   }
   const pinWhy = signersProblem(pinned);
@@ -247,39 +282,39 @@ export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verd
   if (!sig.ok) return no("signature", sig.why);
   const text = new TextDecoder().decode(o.statement);
   const sv = statementVersion(text);
-  if (sv !== undefined && sv !== STATEMENT_V) return no("statement", update.statementOtherVersion(sv));
+  if (sv !== undefined && sv !== STATEMENT_V) return no("statement", words.statementOtherVersion(sv));
   const s = parseStatement(text);
-  if (!s) return no("statement", update.statementUnreadable);
-  if (o.want !== undefined && s.version !== bare(o.want)) return no("statement", update.statementWrongVersion(s.version, bare(o.want)));
-  if (o.channel && !onChannel(s.version, o.channel)) return no("channel", update.betaOnStable(s.version));
+  if (!s) return no("statement", words.statementUnreadable);
+  if (o.want !== undefined && s.version !== bare(o.want)) return no("statement", words.statementWrongVersion(s.version, bare(o.want)));
+  if (o.channel && !onChannel(s.version, o.channel)) return no("channel", words.betaOnStable(s.version));
   if (o.installed) {
     const inst = bare(o.installed.version);
     const c = compareVersions(s.version, inst);
-    if (c < 0) return no("replay", update.releaseOlder(s.version, inst));
-    if (c === 0 && !o.repair) return no("replay", update.releaseInstalledAlready(s.version));
-    if (c === 0 && (!o.installed.sha256 || o.installed.sha256 !== s.sha256)) return no("replay", update.releaseNotRecorded(s.version));
-    if (parseVersion(s.version)!.major - parseVersion(inst)!.major > MAX_MAJOR_JUMP) return no("jump", update.releaseMajorJump(s.version, inst));
-    if (compareVersions(s.minFrom, inst) > 0) return no("min-from", update.releaseNeedsFirst(s.version, s.minFrom));
+    if (c < 0) return no("replay", words.releaseOlder(s.version, inst));
+    if (c === 0 && !o.repair) return no("replay", words.releaseInstalledAlready(s.version));
+    if (c === 0 && (!o.installed.sha256 || o.installed.sha256 !== s.sha256)) return no("replay", words.releaseNotRecorded(s.version));
+    if (parseVersion(s.version)!.major - parseVersion(inst)!.major > MAX_MAJOR_JUMP) return no("jump", words.releaseMajorJump(s.version, inst));
+    if (compareVersions(s.minFrom, inst) > 0) return no("min-from", words.releaseNeedsFirst(s.version, s.minFrom));
   }
   const tsha = o.tarball ? createHash("sha256").update(o.tarball).digest("hex") : o.tarballSha256;
-  if (tsha !== s.sha256) return no("hash", update.tarballNotSigned);
+  if (tsha !== s.sha256) return no("hash", words.tarballNotSigned);
   for (const [name, sha] of Object.entries(o.assets ?? {})) {
-    if (s.assets[name] === undefined) return no("hash", update.releaseCarries(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 60)));
-    if (s.assets[name] !== sha) return no("hash", update.assetNotSigned(name));
+    if (s.assets[name] === undefined) return no("hash", words.releaseCarries(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 60)));
+    if (s.assets[name] !== sha) return no("hash", words.assetNotSigned(name));
   }
-  if (o.schema !== undefined && (o.schema < s.settingsSchema[0] || o.schema > s.settingsSchema[1])) return no("schema", update.schemaOutside(s.version, s.settingsSchema[0], s.settingsSchema[1], o.schema));
+  if (o.schema !== undefined && (o.schema < s.settingsSchema[0] || o.schema > s.settingsSchema[1])) return no("schema", words.schemaOutside(s.version, s.settingsSchema[0], s.settingsSchema[1], o.schema));
   return { ok: true, statement: s, ...(sig.signer ? { signer: sig.signer } : {}) };
 }
 
 export function describeStatement(s: Statement): string[] {
   const clean = (t: string) => t.replace(/[^\x20-\x7e]/g, " ");
   return [
-    update.describeRelease(s.version, s.channel),
-    update.describePr(s.pr),
-    update.describeMerged(s.mergedAt.slice(0, 16).replace("T", " ")),
-    update.describeCommit(s.commit.slice(0, 7), s.commit),
-    update.describeTarball(s.tarball, s.sha256),
-    ...Object.entries(s.assets).map(([n, h]) => update.describeAsset(clean(n), h)),
-    ...(s.notes ? [update.describeNotes(clean(s.notes).slice(0, 200))] : []),
+    words.describeRelease(s.version, s.channel),
+    words.describePr(s.pr),
+    words.describeMerged(s.mergedAt.slice(0, 16).replace("T", " ")),
+    words.describeCommit(s.commit.slice(0, 7), s.commit),
+    words.describeTarball(s.tarball, s.sha256),
+    ...Object.entries(s.assets).map(([n, h]) => words.describeAsset(clean(n), h)),
+    ...(s.notes ? [words.describeNotes(clean(s.notes).slice(0, 200))] : []),
   ];
 }

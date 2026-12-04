@@ -6,7 +6,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Facts, ItemSpec } from "../../engine/index.ts";
-import { runnerResult } from "../../jobs.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
@@ -480,4 +479,11 @@ export class VmExecutor implements Executor {
       else ctx.log(`${vm}: its runner ${id} couldn't be deleted yet`);
     }
   }
+}
+
+// A job's name is its own text, so only the runner's end-of-job line, read from its end, counts.
+export function runnerResult(line: string): "passed" | "failed" | "cancelled" | undefined {
+  if (/Running job:/.test(line)) return undefined;
+  const r = /\bJob .+ completed with result: (\w+)\s*$/.exec(line)?.[1]?.toLowerCase();
+  return r === "succeeded" ? "passed" : r === "failed" ? "failed" : r === "canceled" || r === "cancelled" ? "cancelled" : undefined;
 }

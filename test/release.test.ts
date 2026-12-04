@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { skFlags } from "../src/core/sshsig.ts";
+import { skFlags } from "../src/shell/sshsig.ts";
 import { blobApplication, channelOf, compareVersions, describeStatement, NAMESPACE, onChannel, parseStatement, signerFingerprint, signerPrints, signersProblem, statementText, RELEASE_APP, verifyRelease, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { ASSET, realKeygen as real, sha, statementFor, TGZ } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";

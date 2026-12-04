@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitTreeSha } from "../src/hop.ts";
+import { gitTreeSha } from "../src/release/tree.ts";
 import { parseStatement, verifyRelease } from "../src/release.ts";
 import { buildRelease, lastGood, newKey, repoSlug, signersText, standIn } from "../release/selftest-kit.ts";
 import { realKeygen } from "./release-fixture.ts";

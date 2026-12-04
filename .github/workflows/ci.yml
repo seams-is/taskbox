@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Every timer in src goes through the clock (src/clock.ts), so the fake clock drives them all. The
+  # Every timer in src goes through the clock (src/shell/clock.ts), so the fake clock drives them all. The
   # second run, bun test --concurrent, shows a test that leans on real time or on another test's state.
   test:
     runs-on: macos-latest
@@ -32,27 +32,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test
       - run: bun test --concurrent
-
-  # The basics: the everyday commands, as an admin and as root, in each state a box can be in, on a fake
-  # box (test/basics.test.ts). Their stdout, stderr and exits are kept as the taskbox-basics artifact.
-  basics:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/bun
-      - run: bun install --frozen-lockfile
-      - name: The basics, with their transcript
-        shell: bash
-        run: BASICS_TRANSCRIPT="$RUNNER_TEMP/basics/taskbox-basics.md" bun test test/basics.test.ts
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: taskbox-basics
-          path: ${{ runner.temp }}/basics/taskbox-basics.md
-          if-no-files-found: error
 
   # The engine compiled to one binary, as v4.0.0's app carries it. test/compiled.test.ts keeps src
   # from reading its own tree.
@@ -69,8 +48,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bun build --compile src/cli.ts --outfile "$RUNNER_TEMP/taskbox"
-          cd / && "$RUNNER_TEMP/taskbox" --version < /dev/null && "$RUNNER_TEMP/taskbox" help < /dev/null
+          bun build --compile src/shell/bin.ts --outfile "$RUNNER_TEMP/taskbox"
+          cd / && "$RUNNER_TEMP/taskbox" help < /dev/null
 
   # Taskbox.app, signed ad hoc: the Swift menu-bar app compiles with the engine inside it.
   app:

@@ -6,11 +6,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { Fetch } from "../../controller/releases.ts";
-import { get } from "../../controller/releases.ts";
-import type { Runner } from "../../controller/run.ts";
-import { RELEASE_TAG } from "../../github.ts";
-import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, SIGNATURE, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
+import { type Fetch, get } from "../fetch.ts";
+import type { Runner } from "../run.ts";
+
+import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, RELEASE_TAG, SIGNATURE, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
 import { CODESIGN, PKGUTIL, pkgSignedBy, signedBy, versionIn } from "./app.ts";
 
 export const pkgName = (version: string) => `Taskbox-v${bare(version)}.pkg`;

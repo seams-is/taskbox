@@ -1,6 +1,6 @@
 // Two agents over real HTTP on this Mac's loopback: hello, pairing, a signed read and a signed change.
 import { expect, test } from "bun:test";
-import { realClock } from "../src/clock.ts";
+import { realClock } from "../src/shell/clock.ts";
 import { httpTransport, peerListener, serve } from "../src/shell/net.ts";
 import { FakeClock, installed, mac, settle } from "./shell-kit.ts";
 

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { Fact, Item } from "../src/engine/index.ts";
-import { realClock } from "../src/clock.ts";
+import { realClock } from "../src/shell/clock.ts";
 import type { ExecutorCtx } from "../src/shell/effects.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 import { realProcs, Tart, workExecutors, type WorkOrder } from "../src/shell/work/index.ts";

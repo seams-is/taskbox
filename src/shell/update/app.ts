@@ -2,7 +2,7 @@
 // it. Apple's own tools by full path, read only.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Runner } from "../../controller/run.ts";
+import type { Runner } from "../run.ts";
 
 // The pkg places the app here, owned by the user it was installed for, so the user can replace it.
 export const APP = "/Applications/Taskbox.app";

@@ -4,7 +4,6 @@
 // Disk floors and the RAM the engine budgets are the shell's facts (src/shell/host.ts).
 import type { Facts, WorkKind } from "../../engine/index.ts";
 import { MACOS_VM_LIMIT, MEMORY_SPARE_GB } from "../../engine/index.ts";
-import { parseVmStat } from "../../memory.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
 
@@ -112,4 +111,17 @@ export class Guard {
   release(key: string): void {
     this.reserved.delete(key);
   }
+}
+
+// GB macOS can give at once, from vm_stat: free, inactive, speculative and purgeable pages.
+export function parseVmStat(out: string): number | undefined {
+  const page = Number(/page size of (\d+) bytes/.exec(out)?.[1]);
+  if (!Number.isFinite(page) || page <= 0) return undefined;
+  let pages = 0;
+  for (const key of ["Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"]) {
+    const n = Number(new RegExp(`^${key}:\\s+(\\d+)\\.`, "m").exec(out)?.[1]);
+    if (!Number.isFinite(n)) return undefined;
+    pages += n;
+  }
+  return (pages * page) / 1e9;
 }

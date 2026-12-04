@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appRelease, buildApp } from "../release/appkit.ts";
-import { realRun } from "../src/controller/run.ts";
+import { realRun } from "../src/shell/run.ts";
 import { RELEASE_APP } from "../src/release.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";

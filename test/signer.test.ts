@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitTreeSha } from "../src/hop.ts";
+import { gitTreeSha } from "../src/release/tree.ts";
 import { NAMESPACE, signerFingerprint, statementText, verifyRelease } from "../src/release.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { release, type Run } from "../signer/release.ts";
