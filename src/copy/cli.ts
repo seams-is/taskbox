@@ -445,7 +445,7 @@ export const cli = {
   // Command summaries: src/cmd/rollback.ts
   summaryRollback: "Goes back to the install before, or to a kept one with --to. --dry-run says where it would go, or why it can't.",
   // Command summaries: src/cmd/selftest.ts
-  summarySelftestRun: "Runs the Linux selftest now: a Linux VM under a job's network rules tries the box and its networks. --release tries a signed release in a macOS VM of taskbox's own first.",
+  summarySelftestRun: "Runs the Linux selftest now: a Linux VM under a job's network rules tries the box and its networks.",
   summarySelftestList: "The selftest's history: each run's result, why it ran, and how long it took.",
   // Command summaries: src/cmd/settings.ts
   summarySettingsShow: "The settings in force, each key with where it came from, and a commit that waits.",

@@ -34,10 +34,8 @@ export const update = {
   autoOutsideWindow: (window: string) => `outside its window, ${window}`,
   autoBusy: (type: string) => `a ${type} is running`,
   autoTriedInWindow: (version: string) => `${version} was tried in this window`,
-  autoWaitsForTrial: (version: string) => `update ${version} waits for its trial in taskbox's own VM`,
   autoHeldBy: (version: string, hold: string) => `update ${version} held by ${hold}`,
   holdWorkspace: (name: string, size: string, state: string) => `workspace ${name} (${size}, ${state})`,
-  trialFailed: "it failed its trial in taskbox's own VM",
   // Starting an update or rollback
   startTakes: (kind: string, flags: string) => `${kind} takes ${flags} only`,
   startToVersion: "--to takes a release version, such as 3.0.1",
@@ -430,7 +428,6 @@ export const update = {
   // Also shown for: the guard keeping releases and signers
   signersBox: (said: string) => `The box ${said}.`,
   heldEvent: (what: string, hours: number) => `${what}, for at most ${hours} hours from its approval or last resume.`,
-  trialFailedEvent: (version: string) => `${version} failed its trial in taskbox's own VM, so the box won't install it by itself. taskbox selftest list says why.`,
   // Also shown for: the guard and the loop, at an upgrade
   helpRollbackWatch: "The rollback watcher the upgrade to v3 leaves, as root.",
   guardRunsByItself: "The guard runs by itself. Type taskbox check to see it.",
@@ -470,7 +467,6 @@ export const update = {
   logCouldntStartAgain: (op: string, why: string) => `${op} couldn't start again: ${why}`,
   logCarriesOnProof: (op: string, type: string) => `${op}: the ${type} carries on with its proof after the restart`,
   logRemovalNotRaised: (why: string) => `the signer removal couldn't be raised for confirm: ${why}`,
-  logTrialBad: (version: string, why: string) => `${version}: ${why}, so the box won't install it by itself`,
   logTailscaledLogNotKept: (why: string) => `couldn't keep tailscaled's log: ${why}`,
   logLoopRestarts: "This box's own settings, its settings commit or an App's key changed: the loop restarts once no job runs, and reads them.",
 } as const;

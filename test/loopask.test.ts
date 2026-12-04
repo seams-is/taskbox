@@ -81,24 +81,6 @@ describe("the loop runs what was asked", () => {
     const ev = readEvents([{ dir: loopState(d.paths.state).events, owner: ME, writer: "loop" }], { type: "selftest" }).events;
     expect(ev.map((e) => [e.type, (e.data as { why: string }).why, e.op])).toEqual([["selftest.passed", "asked", a.op.id]]);
   });
-
-  test("an asked release trial runs in a free slot, ends its op and writes its event, which selftest list reads", async () => {
-    const sys = new FakeSys();
-    const d = linuxDeps(sys);
-    writeProof(d.paths.projectState, { v: 1, at: 1, ok: true, image: LINUX_IMAGE, commit: "c0ffee0", detail: "held" });
-    d.proveLinux = async () => ({ ok: true, detail: "x" });
-    const f = loopAsks(d);
-    const a = askLoop(f, "selftest-run", "release", { release: "3.0.1-rc.2" }, sys.now()) as { op: { id: string } };
-    const tried: string[] = [];
-    d.tryRelease = async (v) => (tried.push(v), { ok: false, detail: "v3.0.1-rc.2's install in taskbox's own VM ended with exit 1: The install isn't finished" });
-    await runLoop(d);
-    expect(tried).toEqual(["3.0.1-rc.2"]);
-    const op = readOp(f, a.op.id);
-    expect(op.kind === "ok" && op.value).toMatchObject({ state: "failed", result: { version: "3.0.1-rc.2" } });
-    expect(readAsk(f, "release")).toBeUndefined();
-    const ev = readEvents([{ dir: loopState(d.paths.state).events, owner: ME, writer: "loop" }], { type: "selftest" }).events;
-    expect(ev.map((e) => [e.type, (e.data as { why: string; version?: string }).why, (e.data as { version?: string }).version, e.op])).toContainEqual(["selftest.failed", "release", "3.0.1-rc.2", a.op.id]);
-  });
 });
 
 describe("the commands", () => {
@@ -123,18 +105,13 @@ describe("the commands", () => {
   }
   const kinds = (r: { said: string[] }) => r.said.join("\n");
 
-  test("selftest run --detach asks the loop and gives the op's id, --release as its own op; another account is refused", async () => {
+  test("selftest run --detach asks the loop and gives the op's id; another account is refused", async () => {
     const r = await run(["selftest", "run", "--detach"]);
     expect(r.code).toBe(0);
     expect(readAsk(r.f, "selftest")).toBeDefined();
     expect(kinds(r)).toContain("taskbox op cancel op_");
     expect((await run(["selftest", "run"], ME + 1)).code).toBe(1);
-    const rel = await run(["selftest", "run", "--release", "v3.0.1-rc.2", "--detach"]);
-    expect(rel.code).toBe(0);
-    expect(readAsk(rel.f, "release")).toBeDefined();
-    expect(readAsk(rel.f, "selftest")).toBeUndefined();
-    expect(listOps(rel.f).ops[0]).toMatchObject({ type: "selftest-run", subject: "release", params: { release: "3.0.1-rc.2" }, state: "running" });
-    expect((await run(["selftest", "run", "--release", "3.0"])).code).toBe(2);
+    expect((await run(["selftest", "run", "--release", "3.0.1-rc.2"])).code).toBe(2);
   });
 
   test("image pull takes only a kind the box runs, and --detach leaves an ask", async () => {

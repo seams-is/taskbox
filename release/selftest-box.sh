@@ -1,0 +1,134 @@
+#!/bin/sh
+# The VM self-test, on the box: sh selftest-box.sh IMAGE TART, from the kit's folder, as the account that
+# runs the box's VMs (it holds Tart and the pulled image). release/selftest.sh sends the kit and runs this
+# over ssh; nothing is installed on the box, and the kit's folder is removed at the end.
+#
+# The slot: macOS runs two macOS VMs at once, and the box's jobs use them. The self-test pauses the box
+# (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the box at
+# the end. A running job is never stopped. A box someone else paused is left alone: the self-test waits.
+#
+# The lease: each VM is named taskbox-selftest-START-PID-MODE. Every exit, ^C or dropped ssh stops and
+# deletes it and resumes the box. If even that can't run (the box lost power), the next self-test deletes
+# any self-test VM older than LEASE_S and takes over the pause it left.
+set -u
+LEASE_S=10800
+REASON="taskbox release self-test"
+
+# lease NAME NOW: whether a VM is a self-test's, and if so whether it is past its lease. --lease-test runs it.
+lease() {
+  case "$1" in taskbox-selftest-*-*-*) ;; *) echo "not ours"; return ;; esac
+  s=${1#taskbox-selftest-}
+  s=${s%%-*}
+  if [ $(($2 - s)) -gt $LEASE_S ]; then echo past; else echo held; fi
+}
+if [ "${1:-}" = --lease-test ]; then lease "$2" "$3"; exit 0; fi
+
+IMAGE=${1:?usage: sh selftest-box.sh IMAGE TART}
+TART=${2:?usage: sh selftest-box.sh IMAGE TART}
+PATH="$(/usr/bin/dirname "$TART"):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH
+KIT=$(pwd -P)
+TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's PATH. Run the self-test as the account that runs the box's VMs."; exit 1; }
+[ -x "$TART" ] || { echo "failed: Tart isn't at $TART. Set TART in the self-test settings to the box's Tart."; exit 1; }
+[ -x /usr/bin/jq ] || { echo "failed: this Mac has no /usr/bin/jq (macOS 15 or later has it)."; exit 1; }
+
+VM=""
+RUN_PID=""
+PAUSED=0
+cleanup() {
+  trap - EXIT INT TERM HUP
+  if [ -n "$VM" ]; then
+    "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
+    [ -n "$RUN_PID" ] && kill "$RUN_PID" 2>/dev/null
+    "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
+  fi
+  if [ $PAUSED -eq 1 ]; then
+    if "$TASKBOX" resume > /dev/null 2>&1; then echo "done: resumed the box"; else echo "failed: the box is still paused by the self-test. Type taskbox resume on the box."; fi
+  fi
+  [ -n "${WATCHDOG:-}" ] && kill "$WATCHDOG" 2>/dev/null
+  cd / && /bin/rm -rf "$KIT"
+}
+trap cleanup EXIT
+trap 'echo "failed: stopped before the end"; exit 1' INT TERM HUP
+# A hard limit: past it the whole test stops, and cleanup still runs. Long steps run in the background
+# and are waited for, since a shell acts on a signal only between commands.
+( /bin/sleep "${LIMIT_S:-7200}"; kill -TERM $$ 2>/dev/null ) &
+WATCHDOG=$!
+
+ours() { "$TART" list --format json | /usr/bin/jq -r '.[].Name' | /usr/bin/grep '^taskbox-selftest-' || true; }
+macos_running() {
+  n=0
+  for v in $("$TART" list --format json | /usr/bin/jq -r '.[] | select(.Running == true or .State == "running") | .Name'); do
+    [ "$("$TART" get "$v" --format json 2>/dev/null | /usr/bin/jq -r '.OS // empty')" = darwin ] && n=$((n + 1))
+  done
+  echo $n
+}
+status_json() { "$TASKBOX" status --json 2>/dev/null; }
+
+# 1. Leftovers from a self-test that couldn't clean up.
+for v in $(ours); do
+  case "$(lease "$v" "$(/bin/date +%s)")" in
+    past) "$TART" stop "$v" --timeout 30 > /dev/null 2>&1; "$TART" delete "$v" > /dev/null 2>&1 && echo "done: deleted $v, left by a self-test that couldn't clean up" ;;
+  esac
+done
+
+# 2. The slot.
+said=""
+while :; do
+  if [ -n "$(ours)" ]; then w="another self-test is running ($(ours | /usr/bin/head -n 1)); this one starts when it ends"
+  else
+    st=$(status_json)
+    state=$(printf '%s' "$st" | /usr/bin/jq -r '.result.state // empty')
+    case "$state" in
+      Paused*)
+        if printf '%s' "$st" | /usr/bin/jq -r '.lines[]?' | /usr/bin/grep -q -F "$REASON"; then PAUSED=1; w=""
+        else w="the box is paused by someone else; the self-test doesn't use a box someone paused, and starts once it's resumed"; fi ;;
+      "") w="taskbox status didn't answer; it's asked again in a minute" ;;
+      *)
+        if [ $PAUSED -eq 0 ]; then
+          "$TASKBOX" pause --reason "$REASON" > /dev/null 2>&1 || { echo "failed: taskbox pause refused. Run the self-test as the account that runs the box's VMs."; exit 1; }
+          PAUSED=1
+          echo "done: paused the box (running jobs go on; no new job starts until the self-test ends)"
+        fi
+        w="" ;;
+    esac
+    if [ -z "$w" ] && [ "$PAUSED" -eq 1 ]; then
+      n=$(macos_running)
+      [ "$n" -lt 2 ] && break
+      w="$n macOS VMs are running and macOS allows two; the self-test starts when a job ends"
+    fi
+  fi
+  [ "$w" != "$said" ] && echo "waiting: $w"
+  said=$w
+  /bin/sleep 60 &
+  wait $!
+done
+echo "done: a macOS VM slot is free"
+
+# 3. One fresh VM per mode, from the pinned image; each deleted before the next.
+result=0
+for mode in fresh upgrade; do
+  VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
+  echo "$mode: cloning $IMAGE"
+  "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the box must have pulled it."; exit 1; }
+  "$TART" run "$VM" --no-graphics --no-audio --no-clipboard --net-softnet > "$KIT/$mode-run.log" 2>&1 &
+  RUN_PID=$!
+  t=0
+  until "$TART" exec "$VM" /usr/bin/true > /dev/null 2>&1; do
+    t=$((t + 5))
+    if [ $t -gt 600 ] || ! kill -0 "$RUN_PID" 2>/dev/null; then echo "failed: the VM didn't start within 10 minutes. Tart said:"; /usr/bin/tail -n 20 "$KIT/$mode-run.log"; exit 1; fi
+    [ $t -eq 30 ] && echo "waiting: the VM is starting"
+    /bin/sleep 5
+  done
+  echo "done: $mode VM started"
+  /usr/bin/tar -C "$KIT" -cf - versions candidate lastgood selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
+  # In the background and waited for, so a ^C, a dropped ssh or the time limit acts at once.
+  "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh "$mode" &
+  wait $! || result=1
+  "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
+  kill "$RUN_PID" 2>/dev/null
+  "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
+  VM=""
+  RUN_PID=""
+done
+exit $result

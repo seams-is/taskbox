@@ -1,6 +1,6 @@
 // The runner loop: one fresh VM per job, deleted after it. Runs as ci, in ci's login session.
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hhmm, within } from "./clock.ts";
 import { GUARD_TICK_MS, type GuardRecord, readGuard, tunAddress } from "./guard.ts";
@@ -33,17 +33,7 @@ import { readKick } from "./loopwatch.ts";
 import type { Log } from "./log.ts";
 import { type Memory, memoryShort, memoryShortWhileUp, type Pressure, pressureWord, readLogicalCpus, readMemory } from "./memory.ts";
 import { clean, mirrorPull, PullRecorder, pullLine, readPull, writeReady } from "./progress.ts";
-import { askLoop, type AskSteps, readAsk, takeAsk } from "./loopask.ts";
-import { trialOf } from "./trialresult.ts";
-import { listedReleases, pick } from "./update/pick.ts";
-import { channelOf } from "./release.ts";
-import { type TrialEnv, type TrialResult, tryRelease } from "./trial.ts";
-import { publicRelease, TARBALL_LIMIT } from "./hop.ts";
-import { verifyRelease, type VerifyDeps } from "./release.ts";
-import { readInstallRecord } from "./update/records.ts";
-import { linkTarget } from "./layout.ts";
-import { readInForce, settingsFilesForApp } from "./settings/inforce.ts";
-import { updateOf } from "./settings/update.ts";
+import { type AskSteps, readAsk, takeAsk } from "./loopask.ts";
 import { sourceStep } from "./sourcefail.ts";
 import type { Snapshot } from "./source.ts";
 import { mirrorJson } from "./shared.ts";
@@ -73,7 +63,6 @@ export interface LoopDeps {
   chooseKind?: KindChooser;
   source?: JobSource;
   proveLinux?: () => Promise<{ ok: boolean; detail: string }>;
-  tryRelease?: (version: string) => Promise<TrialResult>;
   box?: Slots;
   relabel?: () => boolean;
   chain?: RunnerChain;
@@ -653,98 +642,6 @@ function selftestEvent(d: Pick<LoopDeps, "paths" | "sys">, result: "passed" | "f
   try {
     eventLog("loop", { dir: loopState(d.paths.state).events, owner: process.getuid?.() ?? 0 }, d.sys).write({ type: `selftest.${result}`, actor: "taskbox", subject: "selftest", text: text.slice(0, 200), data, ...(op ? { op } : {}) });
   } catch {}
-}
-
-const trialChecked = new WeakMap<object, number>();
-export const TRIAL_CHECK_MS = 3_600_000;
-export async function autoTrial(d: LoopDeps, box: object): Promise<string | undefined> {
-  const now = d.sys.now();
-  if (now - (trialChecked.get(box) ?? -Infinity) < TRIAL_CHECK_MS) return undefined;
-  trialChecked.set(box, now);
-  const repo = d.cfg.publicRepo;
-  const dir = linkTarget(d.paths.opt);
-  const rec = dir ? readInstallRecord(dir, d.checks.rootUid ?? 0) : undefined;
-  if (!repo || rec?.kind !== "ok") return undefined;
-  const res = await d.sys.fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, { redirect: "error", signal: d.sys.timeout(30_000), headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "taskbox" } });
-  if (!res.ok) throw new Error(jobs.releasesAnswered(res.status));
-  const p = pick({ listed: listedReleases(await res.json()), installed: rec.value.version, channel: updateOf(d.cfg, rec.value.version).channel, marks: { v: 1, bad: [] } });
-  if (p.kind !== "take" || channelOf(p.version) !== "beta") return undefined;
-  const ev = loopState(d.paths.state).events;
-  if (trialOf({ dir: ev, owner: process.getuid?.() ?? 0 }, p.version) !== "none") return undefined;
-  const asked = askLoop(loopAsks(d), "selftest-run", "release", { release: p.version }, now, "taskbox");
-  if ("busy" in asked) return undefined;
-  d.log.write(jobs.trialAutoLog(p.version, asked.op.id));
-  return p.version;
-}
-
-export async function releaseTrialStep(d: LoopDeps): Promise<void> {
-  const asked = takeAsk(loopAsks(d), "release", () => d.sys.now());
-  if (!asked) return;
-  const version = typeof asked.op.params.release === "string" ? asked.op.params.release : "";
-  const began = d.sys.now();
-  asked.phase("proving", jobs.trialTrying(version));
-  writeState(d, { slot: jobs.slotTrying(version), slotAt: d.sys.now(), vmKind: "macos" });
-  let r: TrialResult;
-  try {
-    r = await (d.tryRelease ?? ((v: string) => tryRelease(trialEnv(d, (t) => asked.progress(t), () => asked.cancelled()), v)))(version);
-  } catch (e) {
-    r = { ok: false, notRun: true, detail: jobs.trialErrored(String((e as Error)?.message ?? e).slice(0, 120)) };
-  }
-  const result = r.ok ? "passed" : r.notRun ? "not-run" : "failed";
-  d.log.write(jobs.trialLog(version, result, r.detail));
-  selftestEvent(d, result, jobs.trialEvent(version, r.ok ? jobs.trialWordPassed : r.notRun ? jobs.trialWordNotRun : jobs.trialWordFailed, r.detail), { why: "release", ms: d.sys.now() - began, version }, asked.op.id);
-  if (r.ok) asked.done({ detail: r.detail.slice(0, 200), version });
-  else asked.fail(r.detail, { detail: r.detail.slice(0, 200), version });
-  writeState(d, { slot: "idle", slotAt: d.sys.now(), vmKind: undefined });
-}
-
-function trialEnv(d: LoopDeps, progress: (t: string) => void, cancelled: () => boolean): TrialEnv {
-  const mac = forKind(d.cfg, "macos");
-  const t = engineOf(d);
-  const repo = d.cfg.publicRepo;
-  const vm = vmName(d.sys);
-  const settings = (() => {
-    const f = readInForce(settingsFilesForApp(d.paths.app));
-    if (f.kind === "ok") return { text: JSON.stringify(f.value.doc), sha: f.value.sha };
-    return { text: readFileSync(join(d.paths.app, "taskbox.json"), "utf8"), sha: "0".repeat(40) };
-  })();
-  let net: NetPolicy | undefined;
-  return {
-    engine: {
-      clone: (image, name) => t.clone(image, name),
-      size: (name, cpus, mem) => t.size(name, cpus, mem),
-      start: (name, n) => t.start(name, net ?? n),
-      exec: (name, cmd, stdin, ms) => t.exec(name, cmd, stdin, ms),
-      stop: (name, s) => t.stop(name, s),
-      delete: (name) => t.delete(name),
-    },
-    image: mac.image,
-    cpus: mac.vmCpus,
-    memoryMB: mac.vmMemoryMB,
-    get net() {
-      return net ?? netFor([]);
-    },
-    vm,
-    async fetch(version) {
-      if (!repo) throw new Error(jobs.trialNoPublicRepo);
-      net = netFor((await publicAddresses(d.sys, awayOf(d.cfg).publicAddress)).addresses);
-      const rel = await publicRelease(d.sys, repo, `v${version}`);
-      return { statement: rel.statement, signature: rel.signature, tarball: await rel.asset(`taskbox-v${version}.tar.gz`, TARBALL_LIMIT) };
-    },
-    async verify(r, version) {
-      const dir = linkTarget(d.paths.opt);
-      const rec = dir ? readInstallRecord(dir, d.checks.rootUid ?? 0) : undefined;
-      const installed = rec?.kind === "ok" ? { version: rec.value.version, sha256: rec.value.sha256 } : null;
-      const keygen: VerifyDeps = { run: (cmd, args, o) => d.sys.run(cmd, args, o) };
-      const workRoot = join(d.paths.projectState, "trial");
-      mkdirSync(workRoot, { recursive: true, mode: 0o700 });
-      return verifyRelease(keygen, { statement: r.statement, signature: r.signature, workRoot, installed, want: version, channel: updateOf(d.cfg, installed?.version).channel, tarballSha256: createHash("sha256").update(r.tarball).digest("hex") });
-    },
-    settings: { ...settings, repo: d.cfg.settingsRepo ?? "example-org/settings" },
-    ready: (name, exited) => guestReady(d, name, `trying a release`, exited),
-    progress,
-    cancelled,
-  };
 }
 
 export async function proveLinux(d0: LoopDeps): Promise<ProofRun> {
@@ -1609,19 +1506,6 @@ async function slotWorker(d: LoopDeps, c: LoopShared): Promise<number> {
     }
     if (stoppedToWait) continue;
     if (toolsOn(d.cfg) && (await toolsStep(d, c))) continue;
-    if (!c.proving && c.held.has("macos")) await autoTrial(d, c.box).catch((e: Error) => d.log.write(jobs.trialCheckFailed(String(e?.message ?? e).slice(0, 120))));
-    if (!c.proving && readAsk(loopAsks(d), "release") !== undefined && !gateOf(d).wait && heldNow({ ...d, box: c.box }) === 0 && c.held.has("macos")) {
-      c.proving = true;
-      const mac = forKind(d.cfg, "macos");
-      c.box.held.set(d.slot, { slot: d.slot, kind: "macos", labels: [], job: true, up: true, size: DEFAULT_SIZE, memoryMB: mac.vmMemoryMB, cpus: mac.vmCpus });
-      try {
-        await releaseTrialStep(d);
-      } finally {
-        c.box.release(d.slot, d.sys.now());
-        c.proving = false;
-      }
-      continue;
-    }
     if (c.proofDue() && !c.proving) {
       c.proving = true;
       const asked = takeAsk(loopAsks(d), "selftest", () => d.sys.now());

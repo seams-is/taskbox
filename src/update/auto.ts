@@ -1,8 +1,7 @@
 // Auto-update decision, pure: the drain waits drainMinutes then gives up until the next window; it never stops a running job.
 import type { Op } from "../core/ops.ts";
 import { BOX_EXCLUSIVE } from "../core/ops.ts";
-import { type Channel, channelOf } from "../release.ts";
-import type { TrialSays } from "../trialresult.ts";
+import type { Channel } from "../release.ts";
 import { inWindow, type UpdateSettings } from "../settings/update.ts";
 import { type Listed, pick } from "./pick.ts";
 import type { Marks } from "./records.ts";
@@ -50,12 +49,9 @@ export interface AutoInput {
   hold?: string;
   listed: Listed[] | undefined;
   tried: Set<string>;
-  // A trial release waits for the VM's result, and a failed one is marked bad. Absent, trials don't gate.
-  trial?: (version: string) => TrialSays;
 }
 
-export type AutoStep = { kind: "idle"; why: string } | { kind: "list" } | { kind: "start"; version: string; timeout: string; key: string } | { kind: "held"; line: string } | { kind: "bad"; version: string; why: string };
-export const TRIAL_FAILED = update.trialFailed;
+export type AutoStep = { kind: "idle"; why: string } | { kind: "list" } | { kind: "start"; version: string; timeout: string; key: string } | { kind: "held"; line: string };
 
 export function autoStep(o: AutoInput): AutoStep {
   if (!o.u.auto) return { kind: "idle", why: update.autoOff };
@@ -66,9 +62,6 @@ export function autoStep(o: AutoInput): AutoStep {
   if (!o.listed) return { kind: "list" };
   const p = pick({ listed: o.listed, installed: o.installed, channel: o.channel, marks: o.marks, auto: { now: o.now, delayHours: o.u.delayHours } });
   if (p.kind !== "take") return { kind: "idle", why: p.why };
-  const says = o.trial && channelOf(p.version) === "beta" ? o.trial(p.version) : "passed";
-  if (says === "failed") return { kind: "bad", version: p.version, why: TRIAL_FAILED };
-  if (says === "none") return { kind: "held", line: update.autoWaitsForTrial(p.version) };
   if (o.hold) return { kind: "held", line: update.autoHeldBy(p.version, o.hold) };
   const key = `${p.version}@${w.endsAt}`;
   if (o.tried.has(key)) return { kind: "idle", why: update.autoTriedInWindow(p.version) };
