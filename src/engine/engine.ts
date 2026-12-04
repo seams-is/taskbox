@@ -1,0 +1,168 @@
+// The engine: one Mac's state, changed only by step(). An event fires a declared row (tables.ts); a row may
+// fire others by cascade; then every row with a "tick" trigger whose guard passes fires, so automatic moves
+// (a start, a timeout, an update waiting for an idle moment) follow at once. The invariants are checked on
+// the result, and a step that would break one is refused and logged as a bug. Effects come back as data.
+import { checkInvariants } from "./invariants.ts";
+import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshSetup } from "./tables.ts";
+import { SKEW_MS } from "./time.ts";
+import type { Command, Effect, Event, EventType, Model } from "./types.ts";
+import { isCommand, SETUP_STEPS } from "./types.ts";
+
+export interface Refusal {
+  why: string;
+  bug: boolean; // a person's request that doesn't apply now is not a bug; a fact that breaks the model is
+}
+export interface Result {
+  model: Model;
+  effects: Effect[];
+  fired: string[]; // the rows that fired, as "W6(job-1)"
+  refused?: Refusal;
+}
+
+export function create(self: { name: string; uid: number }, version = "0.0.0"): Model {
+  return {
+    self,
+    install: { state: "not-installed", version, setup: freshSetup(), bad: [] },
+    admission: { state: "open", generation: 0, since: 0, by: "" },
+    items: {},
+    warm: {},
+    peers: {},
+    settings: { offers: { vm: false, host: false, github: false, gui: false, noSecrets: false }, caps: { macos: 2, linux: 2, host: 1 }, hostPolicy: {} },
+    facts: { session: "logged-in", vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
+  };
+}
+
+// What the shell writes to disk: the stored dimensions only. Facts, reads and everything computed are left out.
+export function stored(m: Model): Omit<Model, "facts"> {
+  const peers = Object.fromEntries(Object.entries(m.peers).map(([k, p]) => [k, { ...p, read: undefined }]));
+  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items: m.items, warm: m.warm, peers, settings: m.settings });
+}
+
+class Stop extends Error {
+  constructor(
+    readonly why: string,
+    readonly bug: boolean,
+  ) {
+    super(why);
+  }
+}
+
+const LOCAL_ONLY: readonly Command["type"][] = ["pair", "confirm-code", "cancel-pairing", "forget", "set-up-again", "set-host-policy"];
+
+// Invariants 9 and 11: every change comes from this Mac or a paired key, signed within 5 min; and the engine
+// takes nothing at all while it runs as another user than the box's.
+function authorize(m: Model, e: Event, now: number): Refusal | undefined {
+  const a = m.install.account;
+  if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: `taskbox on this Mac runs as ${a.name}. Log in as ${a.name} to use it.`, bug: false };
+  if (!isCommand(e) || e.by.mac === m.self.name) return undefined;
+  if (LOCAL_ONLY.includes(e.type)) return { why: "this is done by a person at this Mac", bug: false };
+  const p = m.peers[e.by.mac];
+  if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: `${e.by.mac} isn't paired with ${m.self.name}: pair again`, bug: false };
+  if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: `${e.by.mac} signed with a key ${m.self.name} doesn't trust: pair again`, bug: false };
+  if (m.facts.failing.includes("clock")) return { why: `${m.self.name}'s clock is off, so it takes no signed requests. Open Date & Time on it.`, bug: false };
+  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: "the request is more than 5 min old or ahead: check both Macs' clocks", bug: false };
+  return undefined;
+}
+
+// Why a person's request doesn't apply now, in their words.
+function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): string {
+  if (e.type === "pause" || (e.type === "pause-now" && cur === "paused")) return `already paused by ${m.admission.by}`;
+  if (e.type === "resume") return "not paused";
+  if (e.type === "update-now" && cur.startsWith("updating")) return "updating already";
+  if (dim === "item") {
+    const it = m.items[key];
+    if (!it) return `no item ${key} on ${m.self.name}`;
+    if (e.type === "approve" && it.approvedBy) return `already approved by ${it.approvedBy}`;
+    return `${key} is ${it.state}${it.reason ? ` (${it.reason})` : ""}`;
+  }
+  return `can't ${e.type} while ${dim === "pairing" ? `${key} is ` : ""}${cur.replace(":", ", ")}`;
+}
+
+function instances(m: Model, dim: RowDim): string[] {
+  switch (dim) {
+    case "item":
+      // Best class first, then oldest: the order W6 starts them in, with later ones backfilling.
+      return Object.values(m.items)
+        .sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1))
+        .map((i) => i.id);
+    case "warm":
+      return Object.keys(m.warm);
+    case "pairing":
+      return Object.keys(m.peers);
+    case "setup":
+      return [...SETUP_STEPS];
+    default:
+      return [""];
+  }
+}
+
+export function step(m: Model, e: Event, now: number): Result {
+  const no = authorize(m, e, now);
+  if (no) return refuse(m, no);
+  const draft = structuredClone(m);
+  const out: Effect[] = [];
+  const fired: string[] = [];
+  const ctx = (key: string, data?: Cascade): Ctx => ({ m: draft, e, now, key, data, out, go });
+  const fire = (r: Row, key: string, data?: Cascade) => {
+    const c = ctx(key, data);
+    const cur = stateOf(draft, r.dim, key);
+    const to = r.to === KEEP ? cur : typeof r.to === "function" ? r.to(c) : r.to;
+    fired.push(key ? `${r.id}(${key})` : r.id);
+    r.run?.(c);
+    setState(draft, r.dim, key, to, now);
+  };
+  // A cascade must find its declared row, from the state the instance is in, with its guard passing.
+  function go(id: string, key: string, data?: Cascade): void {
+    const r = ROWS.find((x) => x.id === id && x.on.includes("cascade") && x.from.includes(stateOf(draft, x.dim, key)));
+    if (!r) throw new Stop(`cascade ${id} on ${key}: no declared row from its state`, true);
+    const why = r.guard?.(ctx(key, data));
+    if (why) throw new Stop(`cascade ${id} on ${key} refused: ${why}`, true);
+    fire(r, key, data);
+  }
+  // Every row with this trigger, on every instance, whose guard passes.
+  const all = (t: EventType): number => {
+    let n = 0;
+    for (const r of ROWS.filter((x) => x.on.includes(t)))
+      for (const key of instances(draft, r.dim))
+        if (r.from.includes(stateOf(draft, r.dim, key)) && !r.guard?.(ctx(key))) {
+          fire(r, key);
+          n++;
+        }
+    return n;
+  };
+  try {
+    if (e.type === "agent-started") all(e.type);
+    else if (e.type !== "tick") one(draft, e, ctx, fire);
+    let rounds = 0;
+    while (all("tick") > 0) if (++rounds > 20) throw new Stop("the automatic rows did not settle", true);
+  } catch (x) {
+    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug });
+    throw x;
+  }
+  const broken = checkInvariants(draft, { prev: m, now, event: e, effects: out });
+  if (broken.length) return refuse(m, { why: `would break ${broken.map((b) => `invariant ${b.n}: ${b.text}`).join("; ")}`, bug: true });
+  return { model: draft, effects: out, fired };
+}
+
+// An event that names one instance: the first declared row from its state whose guard passes.
+function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: string) => void): void {
+  const rows = ROWS.filter((r) => r.on.includes(e.type));
+  const dim = rows[0]?.dim;
+  if (!dim) throw new Stop(`no declared transition takes ${e.type}`, true);
+  const key = keyOf(dim, e);
+  if (key === undefined) throw new Stop(`${e.type} names no ${dim}`, true);
+  const cur = stateOf(m, dim, key);
+  const from = rows.filter((r) => r.from.includes(cur));
+  if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : `no declared transition takes ${e.type} from ${dim} ${cur}`, !isCommand(e));
+  let first: string | undefined;
+  for (const r of from) {
+    const why = r.guard?.(ctx(key));
+    if (!why) return fire(r, key);
+    first ??= why;
+  }
+  throw new Stop(first!, !isCommand(e));
+}
+
+function refuse(m: Model, r: Refusal): Result {
+  return { model: m, effects: [{ do: r.bug ? "log-bug" : "log", text: `refused: ${r.why}` }], fired: [], refused: r };
+}

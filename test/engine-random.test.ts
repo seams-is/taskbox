@@ -1,0 +1,124 @@
+// Random events, from people, peers, macOS and the shell, fired at one box. After each one: no exception, no
+// step refused for breaking an invariant (that would mean a guard let something through), the invariants hold
+// on the model as it stands, and every Mac's view shows one of the nine words.
+import { expect, test } from "bun:test";
+import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, SETUP_STEPS, type StepState, step, view, WORDS } from "../src/engine/index.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
+
+function rng(seed: number) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return (s >>> 0) / 4294967296;
+  };
+}
+
+function walk(seed: number, steps: number, fired: Set<string>): { taken: number; refused: number } {
+  const r = rng(seed);
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+  const ids = ["a", "b", "c", "d", "e"];
+  const vms = ["warm-1", "warm-2", "tb-a", "tb-b", "own"];
+  // From a box set up and paired with both Macs, so the walk spends its steps on work, not on setup.
+  const start = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+  let m: Model = start.m;
+  let now = start.now;
+  let taken = 0;
+  let refused = 0;
+  const by = () => {
+    const mac = pick([BOX, BOX, MAC_B, MAC_C]);
+    const key = r() < 0.9 ? (mac === MAC_B ? KEY_B : mac === MAC_C ? KEY_C : undefined) : "wrong";
+    return { mac, ...(key ? { key } : {}), at: now - (r() < 0.05 ? 10 * M : 0), person: r() < 0.8 };
+  };
+  const spec = (): ItemSpec => {
+    const kind = pick(["macos", "linux", "host"] as const);
+    const shape = pick(["job", "workspace"] as const);
+    return { id: pick(ids), kind, shape, memoryGB: pick([0, 4, 8, 16, 40]), rank: pick([0, 1, 2]), ...(kind === "host" && shape === "workspace" && r() < 0.5 ? { wholeMac: true } : {}), ...(r() < 0.1 ? { secrets: true } : {}), ...(r() < 0.1 ? { github: true } : {}) };
+  };
+  // Mostly an id in a state the event applies to, so the walk goes deep; sometimes any id, to try the refusals.
+  const idIn = (...states: string[]) => {
+    const open = Object.values(m.items).filter((i) => states.includes(i.state));
+    return open.length && r() < 0.8 ? pick(open).id : pick(ids);
+  };
+  const version = () => (r() < 0.6 && m.install.updating ? pick([m.install.updating.to, m.install.updating.from]) : pick(["3.9.0", "4.0.0", "4.1.0", "4.2.0"]));
+  const events: (() => Event)[] = [
+    () => ({ type: "tick" }),
+    () => ({ type: "tick" }),
+    () => ({ type: "pkg-installed", version: "4.0.0", macos: pick([25, 26, 26]), kept: r() < 0.5 }),
+    () => ({ type: "account-read", account: r() < 0.9 ? { ...ACCOUNT, name: pick(["builder", "renamed"]) } : { ...ACCOUNT, uid: 600 } }),
+    () => ({ type: "setup-step", step: pick(SETUP_STEPS), state: pick(["doing", "waiting-on-you", "failed", "done", "done", "skipped"] as StepState[]) }),
+    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, gui: r() < 0.3, noSecrets: r() < 0.3 } }),
+    () => (r() < 0.2 ? { type: "cancel-setup", by: by() } : { type: "tick" }),
+    () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "vm-stuck"] as const)] } }),
+    () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
+    () => ({ type: "facts", facts: { beat: { until: now + (r() < 0.2 ? -10 * M : 24 * 60 * M) }, tailnet: { selfOnline: r() < 0.9, peers: { [MAC_B]: r() < 0.5, [MAC_C]: r() < 0.5 } } } }),
+    () => ({ type: "session", to: pick(["down", "logged-out", "logged-in", "logged-in"] as const) }),
+    () => (r() < 0.5 ? { type: "pause", by: by() } : { type: "tick" }),
+    () => (r() < 0.3 ? { type: "pause-now", by: by() } : { type: "tick" }),
+    () => ({ type: "resume", by: by(), generation: m.admission.generation - (r() < 0.2 ? 1 : 0) }),
+    () => ({ type: "update-now", by: by(), version: version(), verified: r() < 0.9, rollback: r() < 0.2 }),
+    () => ({ type: "update-downloaded", version: version(), verified: r() < 0.9 }),
+    () => ({ type: "cancel-update", by: by() }),
+    () => ({ type: "swapped", version: version() }),
+    () => ({ type: pick(["proof-passed", "proof-failed", "swapped-back", "removal-done", "proof-passed", "proof-failed", "swapped-back", "removal-done", "app-trashed"] as const) }),
+    () => ({ type: "agent-started", version: version(), alive: ids.filter(() => r() < 0.5) }),
+    () => (r() < 0.3 ? { type: "remove", by: by(), now: r() < 0.5 } : { type: "tick" }),
+    () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),
+    () => ({ type: "submit", by: by(), item: spec() }),
+    () => ({ type: "submit", by: by(), item: spec() }),
+    () => ({ type: "approve", by: by(), id: idIn("asking") }),
+    () => ({ type: pick(["approve", "approve", "deny", "cancel", "end"] as const), by: by(), id: r() < 0.5 ? idIn("asking") : idIn("waiting", "starting", "running") }),
+    () => ({ type: "move", by: by(), id: idIn("asking", "waiting"), to: pick([MAC_B, MAC_C]) }),
+    () => ({ type: "item-up", id: idIn("starting") }),
+    () => ({ type: "item-up", id: idIn("starting") }),
+    () => ({ type: "item-finished", id: idIn("running"), result: "exit 0" }),
+    () => ({ type: "cleaned-up", id: idIn("ending") }),
+    () => ({ type: "item-start-failed", id: idIn("starting"), reason: pick(["prestart", "vm", "runner"] as const) }),
+    () => ({ type: "item-no-room", id: idIn("starting") }),
+    () => ({ type: "item-finished", id: idIn("running"), result: pick(["exit 0", "exit 1"]) }),
+    () => ({ type: "item-over-limit", id: idIn("running"), reason: pick(["memory", "disk"] as const) }),
+    () => ({ type: "item-beat", id: idIn("starting", "running"), until: now + pick([M, 10 * M]) }),
+    () => ({ type: "cleaned-up", id: idIn("ending") }),
+    () => ({ type: "warm-wanted", vm: pick(vms), kind: pick(["macos", "linux"] as const), memoryGB: 8 }),
+    () => ({ type: "warm-gone", vm: pick(vms) }),
+    () => ({ type: "warm-took-job", vm: r() < 0.7 && Object.keys(m.warm).length ? pick(Object.keys(m.warm)) : pick(vms), item: { ...spec(), id: `gh-${Math.floor(r() * 50)}` }, repoUsesSecrets: r() < 0.3 }),
+    () => ({ type: "pair", by: by(), peer: pick([MAC_B, MAC_C]), code: "123456" }),
+    () => ({ type: "pair-asked", peer: pick([MAC_B, MAC_C, BOX]), code: "123456" }),
+    () => ({ type: "confirm-code", by: by(), peer: pick([MAC_B, MAC_C]), theirCode: pick(["123456", "123456", "999999"]), key: r() < 0.5 ? KEY_B : KEY_C }),
+    () => ({ type: pick(["cancel-pairing", "unpair", "forget"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
+    () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
+    () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
+    () => ({ type: "run-elsewhere", by: by(), peer: pick([MAC_B, MAC_C]), id: pick(ids) }),
+    () => ({ type: "cancel-delivered", peer: pick([MAC_B, MAC_C]), id: pick(ids) }),
+  ];
+  for (let i = 0; i < steps; i++) {
+    now += pick([0, 0, S, S, 15 * S, 15 * S, 41 * S, M, 2 * M, 4 * M, 20 * M]);
+    const e = pick(events)();
+    const res = step(m, e, now);
+    if (res.refused?.why.startsWith("would break")) throw new Error(`seed ${seed}, step ${i}, ${JSON.stringify(e)}: ${res.refused.why}`);
+    for (const f of res.fired) fired.add(f.replace(/\(.*\)$/, ""));
+    if (res.refused) refused++;
+    else taken++;
+    m = res.model;
+    // Removed or trashed: a person installs it again, as a set-up box, so the walk spends its steps on work.
+    if (m.install.state === "not-installed" && r() < 0.2) m = start.m;
+    expect(checkInvariants(m, { prev: m, now, event: { type: "tick" }, effects: [] })).toEqual([]);
+    const v = view(m, now);
+    expect(WORDS).toContain(v.self.word);
+    for (const p of v.peers) if (p.headline) expect(WORDS).toContain(p.headline.word);
+  }
+  return { taken, refused };
+}
+
+test("random events never break an invariant", () => {
+  const fired = new Set<string>();
+  for (const seed of [1, 7, 42, 2026, 31337]) {
+    const { taken, refused } = walk(seed, 1500, fired);
+    expect(taken).toBeGreaterThan(300);
+    expect(refused).toBeGreaterThan(0);
+  }
+  // The walk reaches deep: most declared rows fire at least once.
+  const ids = new Set(ROWS.map((r) => r.id));
+  expect(fired.size / ids.size).toBeGreaterThan(0.8);
+});
