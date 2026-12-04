@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs as root inside Installer, after the payload is placed. Gives the app to the person who
+# installed it, so later updates need no admin. The setuid stand-in stays root-owned.
+user=$(/usr/bin/stat -f %Su /dev/console)
+[ -n "$user" ] && [ "$user" != root ] || user=${SUDO_USER:-}
+[ -n "$user" ] && [ "$user" != root ] || { echo "no installing user found" >&2; exit 1; }
+/usr/sbin/chown -R "$user":staff "$2/Applications/TaskboxSpike.app"
+dir="$2/Library/Application Support/TaskboxSpike"
+/usr/sbin/chown root:wheel "$dir/softnet"; /bin/chmod 4755 "$dir/softnet"
+/usr/sbin/chown "$user":staff "$dir"; /bin/chmod 700 "$dir"
+exit 0
