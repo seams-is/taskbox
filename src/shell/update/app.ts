@@ -26,7 +26,7 @@ export async function versionIn(run: Runner, contents: string): Promise<string |
 // The Developer ID team that signs taskbox's releases: pinned here, never read from an app. Blank in a build
 // that isn't a release (a test's, the VM self-test's): those are signed ad hoc and take only ad hoc builds. The
 // signer refuses to sign a release built with any other team, so a release never takes an ad hoc build.
-export const TEAM = "";
+export const TEAM = "SY8YRQ698D";
 export const SPCTL = "/usr/sbin/spctl";
 const TEAM_ID = /^[A-Z0-9]{10}$/;
 // Apple's requirement for a Developer ID application, of this team.
