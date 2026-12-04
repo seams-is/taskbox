@@ -132,6 +132,7 @@ export interface StatusAnswer {
   updateTo?: string;
   setup?: { n: number; of: number; waiting?: string };
   admission: AdmissionState;
+  generation: number; // the pause generation: a resume from a peer carries the one it saw (A4)
   pausedBy?: string;
   pausedSince?: number;
   health: HealthState;

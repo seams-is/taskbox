@@ -12,13 +12,13 @@ const REPO = join(import.meta.dir, "..");
 const OPENERS = new Set(["readdirSync", "readFileSync", "readdir", "readFile", "existsSync", "statSync", "lstatSync", "opendirSync", "openSync", "open", "createReadStream", "realpathSync", "readlinkSync", "accessSync", "file"]);
 const REPO_PATH = /^(\.\.?\/|src\/|templates\/|signers\/|launchd\/|test\/|versions\.json)/;
 const PROCESS_OK = new Set(["arch", "env", "exit", "exitCode", "getuid", "getgid", "kill", "on", "once", "off", "pid", "platform", "stdin", "stdout", "stderr", "hrtime", "umask", "uptime", "nextTick"]);
-const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
+const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "listen", "connect", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
 // The entries bun runs, which read their own words as process.argv.slice(2) and nothing else of argv.
-export const ENTRIES = ["src/cli.ts", "src/gate.ts", "src/shell.ts", "src/workspace/probe.ts", "src/controller/main.ts"];
+export const ENTRIES = ["src/cli.ts", "src/gate.ts", "src/shell.ts", "src/workspace/probe.ts", "src/controller/main.ts", "src/shell/bin.ts"];
 // Files that hand the whole process object to a function that reads only named members.
 const WHOLE_PROCESS = ["src/cmd/remove.ts", "src/core/events.ts"];
 // Modules a named file may import beyond node's and relative ones.
-const MODULES: Record<string, string[]> = { "src/gate.ts": ["bun:ffi"], "src/measure.ts": ["bun:ffi"] };
+const MODULES: Record<string, string[]> = { "src/gate.ts": ["bun:ffi"], "src/measure.ts": ["bun:ffi"], "src/shell/socket.ts": ["bun:ffi"] };
 const NEVER = new Set(["module", "globalThis", "eval", "Function", "__dirname", "__filename", "createRequire"]);
 // A module a file may load: one of node's, or a relative path to one in the tree the bundle holds.
 const LOADABLE = /^(node:|\.\.?\/)/;

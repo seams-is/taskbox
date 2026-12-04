@@ -197,9 +197,10 @@ export function argsOf(p: { args: readonly string[]; opts: Record<string, string
 
 // A cheap in-process check (PROTOCOL.sshsig, PROTOCOL.u2f) that only ever refuses early. What it
 // passes, ssh-keygen -Y verify as nobody checks again, and that is what the box acts on.
-export function signsInProcess(key: string, message: string | Uint8Array, armoured: string, namespace: string = CONTROL_NS): boolean {
+// presence false: a Mac's presence-free device key (src/shell/keys.ts), which only says which Mac signed.
+export function signsInProcess(key: string, message: string | Uint8Array, armoured: string, namespace: string = CONTROL_NS, presence = true): boolean {
   const p = parseSshsig(armoured);
-  if (!p || p.blob.toString("base64") !== key.split(" ")[1] || p.namespace !== namespace || (p.flags & 0x01) === 0) return false;
+  if (!p || p.blob.toString("base64") !== key.split(" ")[1] || p.namespace !== namespace || (presence && (p.flags & 0x01) === 0)) return false;
   if (p.alg !== "sha512" && p.alg !== "sha256") return false;
   try {
     const k = { o: 0 };

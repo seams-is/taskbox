@@ -89,7 +89,7 @@ export function paired(b: Box, macs: [string, string][] = [[MAC_B, KEY_B]]): Box
 
 export function answer(b: Box, mac = MAC_B, over: Partial<StatusAnswer> = {}, key = mac === MAC_B ? KEY_B : KEY_C, protocol = 1): Result {
   const status: StatusAnswer = {
-    name: mac, account: "someone", version: "4.0.0", protocol, sleeps: false, install: "installed", admission: "open", health: "ok", failing: [],
+    name: mac, account: "someone", version: "4.0.0", protocol, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [],
     capacity: "idle", fullKinds: [], outsideVms: 0, items: [], ...over,
   };
   return b.ok({ type: "peer-answered", peer: mac, key, protocol, status });
