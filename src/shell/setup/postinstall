@@ -61,4 +61,8 @@ if [ -e "$DIR/softnet/softnet" ]; then
   /usr/sbin/chown "$uid:staff" "$DIR/softnet"
   /bin/chmod 700 "$DIR/softnet"
 fi
+# Open the app for the person at the screen: it registers taskbox's background process and opens setup.
+if [ "$VOLUME" = "" ] && [ "$(/usr/bin/stat -f %Su /dev/console)" = "$user" ]; then
+  /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/open "$APP" || say "open Taskbox from Applications to finish setting up"
+fi
 exit 0

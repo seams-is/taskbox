@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareVersions, NAMESPACE, parseVersion, RELEASE_APP } from "../src/release.ts";
 import { keyPair, sshsig } from "../test/sshsig.ts";
-import { appRelease } from "./appkit.ts";
+import { signRelease } from "./appkit.ts";
+import { pkgName } from "../src/shell/update/release.ts";
 
 export type Key = ReturnType<typeof keyPair>;
 export const newKey = (): Key => keyPair({ app: RELEASE_APP });
@@ -54,8 +55,9 @@ const commitOf = (repo: string, ref: string) => {
 };
 
 // From v4 on a release is Taskbox.app in a pkg: OUT holds statement.json, its signature and the pkg, as the
-// updater takes them. The engine is built from ref's tree with the run's key as its signers and its version
-// set to version, so a stand-in for an older release can be built from the candidate's own tree.
+// updater takes them. The app and the pkg are built from ref's tree, as a release builds them (app/build.sh,
+// release/pkg.sh), ad hoc and unsigned, with the run's key as the signers and the version set to version, so
+// a stand-in for an older release can be built from the candidate's own tree.
 export function buildAppRelease(repo: string, ref: string, version: string, key: Key, out: string): void {
   const work = mkdtempSync(join(tmpdir(), "taskbox-appkit-"));
   try {
@@ -70,8 +72,12 @@ export function buildAppRelease(repo: string, ref: string, version: string, key:
     const set = text.replace(/export const SHELL_VERSION = "[^"]*";/, `export const SHELL_VERSION = "${version}";`);
     if (set === text && !text.includes(`SHELL_VERSION = "${version}"`)) throw new Error(`${ref} has no SHELL_VERSION in src/shell/service.ts, so it isn't an app release`);
     writeFileSync(service, set);
-    run(process.execPath, ["build", "--compile", "src/shell/bin.ts", "--outfile", join(work, "taskbox")], { cwd: src });
-    appRelease(key, join(work, "taskbox"), version, out);
+    // The tree's own build: no IDENTITY or INSTALLER, so the app is signed ad hoc and the pkg left unsigned.
+    const env = { BUN: process.execPath, IDENTITY: "", INSTALLER: "" };
+    run("/bin/bash", [join(src, "app/build.sh")], { cwd: src, env });
+    mkdirSync(out, { recursive: true });
+    run("/bin/sh", [join(src, "release/pkg.sh"), join(src, "app/build/Taskbox.app"), out], { cwd: src, env });
+    signRelease(key, version, join(out, pkgName(version)));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -132,14 +138,14 @@ async function main(): Promise<number> {
   const from = lastGood((await res.json()) as { tag_name?: unknown; draft?: unknown }[], version);
   if (!from) throw new Error(`${slug} has no published release below ${version} to upgrade from`);
   const key = newKey();
-  buildRelease(repo, version, key, join(out, "candidate"), ref);
+  // The move from v3 (scenario 5) installs the newest v3 release with its own install.sh.
   buildRelease(repo, from, key, join(out, "lastgood"));
   // The app upgrade (scenarios 2 and 3): from an app release below the candidate, to the candidate's app.
   const appFrom = (parseVersion(from)?.major ?? 0) >= 4 ? from : standIn(version);
   buildAppRelease(repo, ref, version, key, join(out, "app", "candidate"));
   buildAppRelease(repo, appFrom === from ? `v${from}` : ref, appFrom, key, join(out, "app", "lastgood"));
   writeFileSync(join(out, "versions"), `${version} ${from} ${appFrom}\n`);
-  console.log(`done: built v${version}, v${from} and the apps v${version} and v${appFrom}${appFrom === from ? "" : " (a stand-in built from the candidate)"}, signed with a key made for this run`);
+  console.log(`done: built v${from} and the apps v${version} and v${appFrom}${appFrom === from ? "" : " (a stand-in built from the candidate)"}, signed with a key made for this run`);
   return 0;
 }
 

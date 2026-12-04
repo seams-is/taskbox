@@ -32,17 +32,23 @@ export function buildApp(root: string, engine: string, version: string): string 
   return app;
 }
 
-// The pkg: the app, the CLI link, and the postinstall that records the account and gives it the app.
+// The pkg as release/pkg.sh lays it out (a component inside a product archive, with the preinstall and the
+// postinstall), less Softnet: the app, the CLI link, and the scripts.
 export function buildPkg(root: string, version: string, out: string): string {
   mkdirSync(join(root, "usr", "local", "bin"), { recursive: true });
   spawnSync("/bin/ln", ["-sf", "/Applications/Taskbox.app/Contents/Helpers/taskbox", join(root, "usr", "local", "bin", "taskbox")]);
-  const scripts = mkdtempSync(join(tmpdir(), "taskbox-pkg-scripts-"));
-  copyFileSync(join(REPO, "src/shell/setup/postinstall"), join(scripts, "postinstall"));
-  chmodSync(join(scripts, "postinstall"), 0o755);
+  const work = mkdtempSync(join(tmpdir(), "taskbox-pkg-"));
+  const scripts = join(work, "scripts");
+  mkdirSync(scripts);
+  for (const s of ["preinstall", "postinstall"]) {
+    copyFileSync(join(REPO, "src/shell/setup", s), join(scripts, s));
+    chmodSync(join(scripts, s), 0o755);
+  }
   mkdirSync(out, { recursive: true });
   const pkg = join(out, pkgName(version));
-  run("/usr/bin/pkgbuild", ["--root", root, "--scripts", scripts, "--identifier", "is.seams.taskbox", "--version", version, "--install-location", "/", "--ownership", "recommended", pkg]);
-  rmSync(scripts, { recursive: true, force: true });
+  run("/usr/bin/pkgbuild", ["--root", root, "--scripts", scripts, "--identifier", "is.seams.taskbox", "--version", version, "--install-location", "/", "--ownership", "recommended", join(work, "taskbox.pkg")]);
+  run("/usr/bin/productbuild", ["--package", join(work, "taskbox.pkg"), pkg]);
+  rmSync(work, { recursive: true, force: true });
   return pkg;
 }
 

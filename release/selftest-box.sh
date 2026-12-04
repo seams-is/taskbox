@@ -5,14 +5,13 @@
 #
 # The slot: macOS runs two macOS VMs at once, and the box's jobs use them. The self-test pauses the box
 # (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the box at
-# the end. A running job is never stopped. A box someone else paused is left alone: the self-test waits.
+# the end. A running job is never stopped. A box already paused is left alone: the self-test waits.
 #
 # The lease: each VM is named taskbox-selftest-START-PID-MODE. Every exit, ^C or dropped ssh stops and
 # deletes it and resumes the box. If even that can't run (the box lost power), the next self-test deletes
-# any self-test VM older than LEASE_S and takes over the pause it left.
+# any self-test VM older than LEASE_S; the pause it left is the person's to lift (taskbox resume).
 set -u
 LEASE_S=10800
-REASON="taskbox release self-test"
 
 # lease NAME NOW: whether a VM is a self-test's, and if so whether it is past its lease. --lease-test runs it.
 lease() {
@@ -78,15 +77,15 @@ while :; do
   if [ -n "$(ours)" ]; then w="another self-test is running ($(ours | /usr/bin/head -n 1)); this one starts when it ends"
   else
     st=$(status_json)
-    state=$(printf '%s' "$st" | /usr/bin/jq -r '.result.state // empty')
-    case "$state" in
-      Paused*)
-        if printf '%s' "$st" | /usr/bin/jq -r '.lines[]?' | /usr/bin/grep -q -F "$REASON"; then PAUSED=1; w=""
-        else w="the box is paused by someone else; the self-test doesn't use a box someone paused, and starts once it's resumed"; fi ;;
+    word=$(printf '%s' "$st" | /usr/bin/jq -r '.view.self.word // empty')
+    case "$word" in
+      Paused)
+        if [ $PAUSED -eq 1 ]; then w=""
+        else w="the box is paused; the self-test doesn't use a paused box, and starts once it's resumed (taskbox resume)"; fi ;;
       "") w="taskbox status didn't answer; it's asked again in a minute" ;;
       *)
         if [ $PAUSED -eq 0 ]; then
-          "$TASKBOX" pause --reason "$REASON" > /dev/null 2>&1 || { echo "failed: taskbox pause refused. Run the self-test as the account that runs the box's VMs."; exit 1; }
+          "$TASKBOX" pause > /dev/null 2>&1 || { echo "failed: taskbox pause refused. Run the self-test as the box's account."; exit 1; }
           PAUSED=1
           echo "done: paused the box (running jobs go on; no new job starts until the self-test ends)"
         fi
@@ -107,7 +106,7 @@ echo "done: a macOS VM slot is free"
 
 # 3. One fresh VM per mode, from the pinned image; each deleted before the next.
 result=0
-for mode in fresh upgrade; do
+for mode in fresh upgrade move; do
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $IMAGE"
   "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the box must have pulled it."; exit 1; }
@@ -121,7 +120,7 @@ for mode in fresh upgrade; do
     /bin/sleep 5
   done
   echo "done: $mode VM started"
-  /usr/bin/tar -C "$KIT" -cf - versions candidate lastgood app selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
+  /usr/bin/tar -C "$KIT" -cf - versions lastgood app selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
   # In the background and waited for, so a ^C, a dropped ssh or the time limit acts at once.
   "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh "$mode" &
   wait $! || result=1

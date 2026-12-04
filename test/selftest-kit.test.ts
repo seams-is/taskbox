@@ -131,7 +131,6 @@ describe("the box's side", () => {
     mkdirSync(bin);
     mkdirSync(kit);
     for (const f of ["versions", "selftest-guest.sh"]) writeFileSync(join(kit, f), "x\n");
-    mkdirSync(join(kit, "candidate"));
     mkdirSync(join(kit, "lastgood"));
     mkdirSync(join(kit, "app"));
     writeFileSync(join(kit, "selftest-box.sh"), readFileSync(join(REPO, "release/selftest-box.sh")));
@@ -144,7 +143,7 @@ describe("the box's side", () => {
   exec) case "$*" in *selftest-guest.sh*) echo "selftest: ${o.guest ?? "passed"}"; [ "${o.guest ?? "passed"}" = passed ] ;; *-i*) cat > /dev/null ;; esac ;;
   run) exec /bin/sleep 30 ;;
 esac`);
-    fake("taskbox", `case "$1" in status) echo '{"result":{"state":"${o.state ?? "Ready"}"},"lines":["x"]}' ;; esac`);
+    fake("taskbox", `case "$1" in status) echo '{"view":{"self":{"word":"${o.state ?? "Ready"}"}}}' ;; esac`);
     const r = spawnSync("/bin/sh", [join(kit, "selftest-box.sh"), "ghcr.io/x/y@sha256:" + "0".repeat(64), join(bin, "tart")], { cwd: kit, encoding: "utf8", env: { HOME: root, LIMIT_S: String(o.limit ?? 60) }, timeout: 30_000 });
     return { r, calls: existsSync(calls) ? readFileSync(calls, "utf8") : "", kitGone: !existsSync(kit) };
   }
@@ -152,9 +151,9 @@ esac`);
   test.serial("it pauses the box, runs both VMs, deletes them, resumes the box and removes the kit", () => {
     const b = box({});
     expect(b.r.status).toBe(0);
-    expect(b.calls).toContain("taskbox pause --reason taskbox release self-test");
-    expect(b.calls.match(/^tart clone /gm)?.length).toBe(2);
-    expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(2);
+    expect(b.calls).toContain("taskbox pause");
+    expect(b.calls.match(/^tart clone /gm)?.length).toBe(3);
+    expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(3);
     expect(b.calls.trim().split("\n").at(-1)).toBe("taskbox resume");
     expect(b.kitGone).toBe(true);
   }, 40_000);
@@ -162,14 +161,14 @@ esac`);
   test.serial("a failed scenario fails the run, and the VMs and the pause are still undone", () => {
     const b = box({ guest: "failed" });
     expect(b.r.status).toBe(1);
-    expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(2);
+    expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(3);
     expect(b.calls).toContain("taskbox resume");
   }, 40_000);
 
   test.serial("a box someone else paused is waited for, never used or resumed", () => {
-    const b = box({ state: "Paused by you since 14:02", limit: 2 });
+    const b = box({ state: "Paused", limit: 2 });
     expect(b.r.status).not.toBe(0);
-    expect(b.r.stdout).toContain("waiting: the box is paused by someone else");
+    expect(b.r.stdout).toContain("waiting: the box is paused");
     expect(b.calls).not.toContain("tart clone");
     expect(b.calls).not.toContain("taskbox pause");
     expect(b.calls).not.toContain("taskbox resume");

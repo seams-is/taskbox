@@ -11,7 +11,7 @@ import { get } from "../../controller/releases.ts";
 import type { Runner } from "../../controller/run.ts";
 import { RELEASE_TAG } from "../../github.ts";
 import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, SIGNATURE, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
-import { PKGUTIL, pkgSignedBy, signedBy, versionIn } from "./app.ts";
+import { CODESIGN, PKGUTIL, pkgSignedBy, signedBy, versionIn } from "./app.ts";
 
 export const pkgName = (version: string) => `Taskbox-v${bare(version)}.pkg`;
 // Where the app sits inside the pkg's payload (pkgbuild --root with the app at Applications/Taskbox.app).
@@ -74,6 +74,25 @@ function systemChanges(payload: string, root: string): string[] {
   return changed;
 }
 
+// The signed pkg is a product archive holding taskbox.pkg; a bare component pkg has its Payload at the top.
+function payloadOf(incoming: string): string {
+  if (existsSync(join(incoming, "Payload"))) return join(incoming, "Payload");
+  const inner = readdirSync(incoming).filter((n) => n.endsWith(".pkg")).map((n) => join(incoming, n, "Payload"));
+  return inner.find((p) => existsSync(p)) ?? join(incoming, "Payload");
+}
+
+// Two signed copies of the same program differ in their signatures' timestamps, never in their code
+// directory hash: a re-signed Softnet at the same pin is no change, so it needs no admin.
+async function sameCode(run: Runner, a: string, b: string): Promise<boolean> {
+  const cd = async (f: string) => {
+    if (!existsSync(f)) return undefined;
+    const r = await run([CODESIGN, "-d", "-vvv", f], { limitMs: 20_000, maxBytes: 64_000 });
+    return r.code === 0 ? /^CDHash=([0-9a-f]{40})$/m.exec(r.stderr)?.[1] : undefined;
+  };
+  const x = await cd(a);
+  return x !== undefined && x === (await cd(b));
+}
+
 // A release folder: statement.json, its signature and Taskbox-vX.pkg. installed: the running version and its
 // team ("" for a build that was never Developer ID signed: it takes only builds like itself).
 export async function checkRelease(d: CheckDeps, folder: string, installed: { version: string; team: string }): Promise<Checked> {
@@ -102,11 +121,15 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: { ve
   const r = await d.run([PKGUTIL, "--expand-full", pkg, incoming], { limitMs: 300_000, maxBytes: 256_000 });
   const fail = (why: string): Checked => (rmSync(incoming, { recursive: true, force: true }), no(why));
   if (r.code !== 0) return fail(`${name} couldn't be opened (pkgutil: ${r.stderr.trim().slice(0, 160)})`);
-  const app = join(incoming, "Payload", PAYLOAD_APP);
+  const payload = payloadOf(incoming);
+  const app = join(payload, PAYLOAD_APP);
   if ((await versionIn(d.run, join(app, "Contents"))) !== s.version) return fail(`${name} doesn't hold Taskbox.app v${s.version}. This is a bug to report.`);
   const team = await signedBy(d.run, app);
   if (team !== installed.team) return fail(`the app in ${name} ${team === undefined ? "has a broken signature" : `is signed by ${team ? `team ${team}` : "no Developer ID"}`}, not by the installed app's ${installed.team ? `team ${installed.team}` : "build"}. This is a bug to report.`);
-  return { ok: true, version: s.version, contents: join(app, "Contents"), incoming, system: systemChanges(join(incoming, "Payload"), d.root ?? "/") };
+  const root = d.root ?? "/";
+  const system: string[] = [];
+  for (const p of systemChanges(payload, root)) if (!(await sameCode(d.run, join(payload, p), join(root, p)))) system.push(p);
+  return { ok: true, version: s.version, contents: join(app, "Contents"), incoming, system };
 }
 
 // The newest published release on this Mac's channel (or the one named), downloaded to a new folder in work.

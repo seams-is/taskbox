@@ -1,12 +1,13 @@
 #!/bin/sh
-# The VM self-test, inside a fresh macOS VM: sh selftest-guest.sh fresh|upgrade, from the kit's folder
-# (selftest-kit.ts built it; selftest-box.sh copied it in). It runs as the image's user, which needs sudo
-# without a password, and does everything a person would do as a new admin user it makes, in a real
-# terminal (expect(1)), typing each answer one key at a time only once its prompt shows.
-#   fresh:   1 install, 4 commands, 5 prompts, 6 environment
-#   upgrade: the app release below the candidate installed from its pkg, set up, then 2 the update to the
-#            candidate's app, 4 commands, 3 rollback. All as the image's user, with no sudo: the updater
-#            needs no admin. Only the first install uses sudo, standing in for the person who opens the pkg.
+# The VM self-test, inside a fresh macOS VM: sh selftest-guest.sh fresh|upgrade|move, from the kit's folder
+# (selftest-kit.ts built it; selftest-box.sh copied it in). It runs as the image's user, the one logged in at
+# the VM's screen, which needs sudo without a password. sudo installer stands in for the person who opens the
+# pkg and approves it in Installer.app; nothing after that uses sudo.
+#   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment
+#   upgrade: the app release below the candidate installed from its pkg and set up, then 2 the update to the
+#            candidate's app with no admin, 4 commands, 3 rollback
+#   move:    taskbox v3 (the last good release) installed with its install.sh, then 5 the candidate's pkg
+#            removes v3's root parts, says what it removed, and leaves a person's things alone
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
 # is "selftest MODE: passed" or "selftest MODE: failed".
 set -u
@@ -14,9 +15,6 @@ set -u
 # Shims for tools people install their own copies of, first on the new user's PATH, as Homebrew's are.
 # taskbox calls tools by full path, so none of these may ever run during taskbox's own steps.
 SHIMS="ssh scp sftp ssh-keygen ssh-add git gh curl tar bun tart node python3 security"
-# Check rows a VM fails by its nature: no FileVault, Tailscale, SIP, GitHub App or logged-in service.
-# A FAIL row is allowed only if its name holds one of these; each is printed, so the list stays honest.
-VM_ROWS="FileVault|Tailscale|System Integrity|Sharing services|SSD health|Free disk|GitHub|App key|Runner App|runners|logged in|heartbeat|beat"
 
 # --env-snapshot: what a user's environment looks like, for scenario 6 (and the unit test).
 env_snapshot() {
@@ -48,7 +46,6 @@ step() {
   say "  ---"
   return 1
 }
-as_user() { /usr/bin/sudo -n /usr/bin/su -l "$TUSER" -c "$1"; }
 
 # A real terminal: expect(1) runs CMD as the new user under a pty. answers holds "prompt|text" lines; each
 # time a prompt shows, its text is typed one key every 50 ms, then Return, as a person types. Typed text
@@ -86,66 +83,24 @@ EXPECT
 # --pty-test KIT LOG CMD ANSWERS: the terminal as this user, for the unit test.
 if [ "${1:-}" = --pty-test ]; then KIT=$2 TTY_AS="/bin/sh -c"; pty_run "$3" "$4" "$5" 20; exit $?; fi
 
-# Scenario 1's checks, after any install, update or rollback: nothing taskbox placed is left owned by the
-# person who installed it, by no account or by nogroup; every launchd file is valid, root's, and names
-# programs and folders that exist.
-placed_right() {
-  bad=$(/usr/bin/sudo -n /usr/bin/find /opt/taskbox* /Library/LaunchDaemons/local.taskbox.* /Library/LaunchAgents/local.taskbox.* \
-    \( -nouser -o -nogroup -o -user "$TUSER" -o -group nogroup \) -print 2>/dev/null | /usr/bin/head -n 20)
-  [ -z "$bad" ] || { echo "owned by $TUSER, by no account or by nogroup:"; echo "$bad"; return 1; }
-  n=0
-  for f in /Library/LaunchDaemons/local.taskbox.* /Library/LaunchAgents/local.taskbox.*; do
-    [ -e "$f" ] || continue
-    n=$((n + 1))
-    /usr/bin/plutil -lint "$f" || return 1
-    [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$f")" = "root:wheel 644" ] || { echo "$f is $(/usr/bin/stat -f '%Su:%Sg %Lp' "$f"), not root:wheel 644"; return 1; }
-    prog=$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$f" 2>/dev/null || /usr/bin/plutil -extract Program raw -o - "$f")
-    [ -x "$prog" ] || { echo "$f runs $prog, which isn't there"; return 1; }
-    for k in StandardOutPath StandardErrorPath WorkingDirectory; do
-      p=$(/usr/bin/plutil -extract "$k" raw -o - "$f" 2>/dev/null) || continue
-      [ "$p" = /dev/null ] && continue
-      [ "$k" = WorkingDirectory ] || p=$(/usr/bin/dirname "$p")
-      [ -d "$p" ] || { echo "$f names $p ($k), which isn't there"; return 1; }
-    done
+# Scenario 6: the person's environment is as it was, and no shim ran.
+shims_for_me() {
+  /bin/mkdir -p "$HOME/shims"
+  for s in $SHIMS; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/shim-calls.log"\n[ -x "/usr/bin/%s" ] && exec "/usr/bin/%s" "$@"\nexit 127\n' "$s" "$HOME" "$s" "$s" > "$HOME/shims/$s"
+    /bin/chmod 755 "$HOME/shims/$s"
   done
-  [ $n -gt 0 ] || { echo "no launchd files named local.taskbox.* are installed"; return 1; }
-  echo "$n launchd files: valid, root's, and what they name is there"
+  printf 'export PATH="$HOME/shims:$PATH"\n' >> "$HOME/.zprofile"
+  /bin/zsh -l -c "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.before" 2>&1 && /bin/cat "$LOGS/env.before"
 }
-
-# Scenario 4: the basic commands, as the new user. Each must end as it should, print nothing that reads
-# as a crash, and a check row may fail only for a reason a VM can't avoid.
-CRASH='TypeError|ReferenceError|SyntaxError|RangeError|is not a function|undefined|NaN|\[object |^ *at .*\.ts:[0-9]|agents fix it|Segmentation fault|panic:'
-commands_work() {
-  ok=0
-  for c in "taskbox status" "taskbox check" "taskbox help" "taskbox status --json" "taskbox check --json"; do
-    out=$(as_user "$c" 2>&1)
-    code=$?
-    echo "\$ $c  (exit $code)"
-    echo "$out"
-    case "$c" in *check*) [ $code -le 1 ] || { echo "FAILED: $c ended with $code"; ok=1; } ;; *) [ $code -eq 0 ] || { echo "FAILED: $c ended with $code"; ok=1; } ;; esac
-    hit=$(printf '%s\n' "$out" | /usr/bin/grep -E -- "$CRASH" | /usr/bin/head -n 3)
-    [ -z "$hit" ] || { echo "FAILED: $c printed: $hit"; ok=1; }
-    case "$c" in *--json) printf '%s' "$out" | /usr/bin/jq -e '.final == true' > /dev/null || { echo "FAILED: $c didn't print one final JSON answer"; ok=1; } ;; esac
-  done
-  fails=$(as_user "taskbox check --json" 2>/dev/null | /usr/bin/jq -r '(.result.checks // .v3.checks // [])[] | select(.status == "FAIL") | .name')
-  printf '%s\n' "$fails" | while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    if printf '%s' "$row" | /usr/bin/grep -q -E -- "$VM_ROWS"; then echo "allowed in a VM: check row '$row' fails"
-    else echo "FAILED: check row '$row' fails"; echo x >> "$LOGS/rows.failed"; fi
-  done
-  [ ! -e "$LOGS/rows.failed" ] || { /bin/rm -f "$LOGS/rows.failed"; ok=1; }
-  return $ok
-}
-
-# Scenario 6: the new user's environment is as it was, and no shim ran.
 env_same() {
-  as_user "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.after" 2>&1
+  /bin/zsh -l -c "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.after" 2>&1
   if ! /usr/bin/diff "$LOGS/env.before" "$LOGS/env.after"; then echo "the environment changed (< before, > after)"; return 1; fi
-  if [ -s "/Users/$TUSER/shim-calls.log" ]; then echo "taskbox ran tools by name, not by full path:"; /bin/cat "/Users/$TUSER/shim-calls.log"; return 1; fi
+  if [ -s "$HOME/shim-calls.log" ]; then echo "taskbox ran tools by name, not by full path:"; /bin/cat "$HOME/shim-calls.log"; return 1; fi
   echo "PATH, which ssh and the rest, ~/.ssh and the shell files are as they were; no shim ran"
 }
 
-# The new admin user, with a password sudo asks for, and the shims first on its PATH.
+# The move from v3: a new admin user, with a password sudo asks for, who installs v3 as v3's install.sh asks.
 make_user() {
   /usr/bin/sudo -n /usr/bin/true || { echo "the image's user needs sudo without a password"; return 1; }
   TUSER="tbtest$(/usr/bin/od -An -N3 -tu4 /dev/urandom | /usr/bin/tr -d ' ')"
@@ -160,7 +115,7 @@ make_user() {
     /usr/bin/sudo -n /bin/chmod 755 "$home/shims/$s"
   done
   printf 'export PATH="$HOME/shims:$PATH"\n' | /usr/bin/sudo -n /usr/bin/tee "$home/.zprofile" > /dev/null
-  for r in candidate lastgood; do
+  for r in lastgood; do
     /usr/bin/sudo -n /bin/mkdir -p "$home/$r"
     /usr/bin/sudo -n /bin/cp "$KIT/$r/"* "$home/$r/"
     /usr/bin/sudo -n /usr/bin/tar -xzf "$home/$r/"taskbox-v*.tar.gz -C "$home/$r"
@@ -178,23 +133,11 @@ Type yes to|yes" || return 1
   /usr/bin/grep -q 'Installed .* as a guest test' "$LOGS/$r-install.tty" || { echo "install.sh ended without saying the release was installed"; return 1; }
 }
 
-# Scenario 5: in every terminal so far (install, update, rollback), sudo asked and took the password as
-# typed the first time: no key went to anything else reading the terminal.
-keys_reach_sudo() {
-  asked=0
-  for t in "$LOGS"/*.tty; do
-    [ -e "$t" ] || continue
-    /usr/bin/grep -q 'Password for' "$t" && asked=$((asked + 1))
-    if /usr/bin/grep -q -E 'Sorry, try again|incorrect password attempt' "$t"; then echo "$(/usr/bin/basename "$t" .tty): sudo didn't get the password as typed, so keys went elsewhere"; return 1; fi
-  done
-  [ $asked -gt 0 ] || { echo "sudo never asked for the password, so the prompt wasn't tested"; return 1; }
-  echo "sudo asked in $asked terminal(s) and took the password as typed, key by key, each time"
-}
-
-
-# The app upgrade: the image's user is the one logged in, as a person who installs taskbox is.
+# The app: the image's user is the one logged in, as a person who installs taskbox is.
 TB=/usr/local/bin/taskbox
 APP=/Applications/Taskbox.app
+SUPPORT="/Library/Application Support/Taskbox"
+CRASH='TypeError|ReferenceError|SyntaxError|RangeError|is not a function|undefined|NaN|\[object |^ *at .*\.ts:[0-9]|agents fix it|Segmentation fault|panic:'
 app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist" 2>/dev/null; }
 tb_view() { "$TB" status --json 2>/dev/null; }
 # wait_for VERSION: until taskbox runs VERSION from the installed app and isn't updating (5 minutes at most).
@@ -206,43 +149,45 @@ wait_for() {
     st=$(printf '%s' "$v" | /usr/bin/jq -r '.install // empty' 2>/dev/null)
     [ "$got" = "$1" ] && [ "$st" = installed ] && [ "$(app_version)" = "$1" ] && { echo "taskbox runs v$1 from $APP"; return 0; }
     t=$((t + 5))
-    [ $t -gt 300 ] && { echo "after 5 minutes taskbox shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Application Support/taskbox/agent.log" 2>/dev/null; return 1; }
+    [ $t -gt 300 ] && { echo "after 5 minutes taskbox shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
     /bin/sleep 5
   done
 }
-app_install() {
-  pkg=$(/bin/ls "$KIT"/app/lastgood/Taskbox-v*.pkg) || return 1
-  /usr/bin/sudo -n /usr/sbin/installer -pkg "$pkg" -target / || return 1
-  [ "$(/usr/bin/stat -f %Su "$APP")" = "$(/usr/bin/id -un)" ] || { echo "$APP is $(/usr/bin/stat -f %Su "$APP")'s, not this user's, so it couldn't update itself"; return 1; }
-  b="/Library/Application Support/Taskbox/binding.json"
-  [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$b")" = "root:wheel 644" ] || { echo "$b is $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b" 2>&1), not root:wheel 644"; return 1; }
-  [ "$(/usr/bin/jq -r .uid "$b")" = "$(/usr/bin/id -u)" ] || { echo "$b names uid $(/usr/bin/jq -r .uid "$b"), not this user's"; return 1; }
-  "$TB" agent install || return 1
-  t=0
-  until tb_view > /dev/null; do t=$((t + 2)); [ $t -gt 60 ] && { echo "taskbox didn't answer within a minute of taskbox agent install"; return 1; }; /bin/sleep 2; done
-  "$TB" setup --offer none --yes || return 1
-  wait_for "$APPFROM"
+# pkg_install PKG: as the person does it, with Installer's one admin approval (here sudo installer).
+pkg_install() {
+  /usr/bin/sudo -n /usr/sbin/installer -pkg "$1" -target / || return 1
 }
-# What a rollback must put back: the app's owner and version, the CLI link, the account record, the agent.
-app_snapshot() {
-  echo "app $(/usr/bin/stat -f '%Su:%Sg' "$APP") v$(app_version)"
-  echo "link $(/usr/bin/readlink /usr/local/bin/taskbox)"
-  b="/Library/Application Support/Taskbox/binding.json"
-  echo "binding $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b") $(/usr/bin/shasum -a 256 "$b" | /usr/bin/cut -c1-64)"
-  p="$HOME/Library/LaunchAgents/is.seams.taskbox.agent.plist"
-  echo "agent $(/usr/bin/shasum -a 256 "$p" | /usr/bin/cut -c1-64)"
-  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && echo "loaded is.seams.taskbox.agent"
-}
-app_update() {
-  "$TB" update --from "$KIT/app/candidate" || return 1
-  wait_for "$CANDIDATE" || return 1
-  /usr/bin/codesign --verify --deep --strict "$APP" || { echo "after the update $APP's signature doesn't hold"; return 1; }
-  [ ! -e "$HOME/Library/Application Support/taskbox/updating.json" ] || { echo "the update marker is still there after the update was proved"; return 1; }
-}
-app_commands() {
+# Scenario 1's checks: what the pkg placed, whose it is, and that the app alone registered the agent.
+placed_right() {
   ok=0
-  for c in "status" "help" "version" "status --json"; do
-    out=$("$TB" $c 2>&1)
+  me=$(/usr/bin/id -un)
+  [ "$(/usr/bin/stat -f %Su "$APP")" = "$me" ] || { echo "$APP is $(/usr/bin/stat -f %Su "$APP")'s, not $me's, so it couldn't update itself"; ok=1; }
+  b="$SUPPORT/binding.json"
+  [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$b")" = "root:wheel 644" ] || { echo "$b is $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b" 2>&1), not root:wheel 644"; ok=1; }
+  [ "$(/usr/bin/jq -r .uid "$b")" = "$(/usr/bin/id -u)" ] || { echo "$b names uid $(/usr/bin/jq -r .uid "$b"), not this user's"; ok=1; }
+  sn="$SUPPORT/softnet/softnet"
+  [ "$(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Lp' "$sn")" = "root:wheel 4755" ] || { echo "$sn is $(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Lp' "$sn" 2>&1), not root:wheel 4755"; ok=1; }
+  [ "$(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/softnet")" = "$me 700" ] || { echo "$SUPPORT/softnet is $(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/softnet"), not $me's at 700"; ok=1; }
+  [ "$(/usr/bin/readlink "$TB")" = "$APP/Contents/Helpers/taskbox" ] || { echo "$TB links to $(/usr/bin/readlink "$TB")"; ok=1; }
+  for d in /._Applications /._Library /._usr; do [ ! -e "$d" ] || { echo "the pkg left $d"; ok=1; }; done
+  [ ! -e "$HOME/Library/LaunchAgents/is.seams.taskbox.agent.plist" ] || { echo "a plist of taskbox's own is in ~/Library/LaunchAgents: only the app registers the agent"; ok=1; }
+  /usr/sbin/pkgutil --pkg-info is.seams.taskbox || ok=1
+  [ $ok -eq 0 ] && echo "the app is $me's, the account record root's, Softnet root's and setuid in $me's closed folder, the CLI linked"
+  return $ok
+}
+# The agent answers once the app has registered it: the postinstall opens the app, and the CLI does if not.
+agent_answers() {
+  t=0
+  until tb_view > /dev/null; do t=$((t + 2)); [ $t -gt 120 ] && { echo "taskbox didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1 || { echo "launchd has no is.seams.taskbox.agent"; return 1; }
+  /usr/bin/grep -q "$APP/Contents/Helpers/taskbox" "$LOGS/agent.print" || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
+  echo "the agent answers, registered by the app (it runs $APP/Contents/Helpers/taskbox)"
+}
+set_up() { "$TB" setup --offer none --yes; }
+app_commands() {
+  want=$1 ok=0
+  for c in "status" "help" "version" "status --json" "services"; do
+    out=$(/bin/zsh -l -c "taskbox $c" 2>&1)
     code=$?
     echo "\$ taskbox $c  (exit $code)"
     echo "$out"
@@ -250,8 +195,25 @@ app_commands() {
     hit=$(printf '%s\n' "$out" | /usr/bin/grep -E -- "$CRASH" | /usr/bin/head -n 3)
     [ -z "$hit" ] || { echo "FAILED: taskbox $c printed: $hit"; ok=1; }
   done
-  [ "$("$TB" version)" = "$CANDIDATE" ] || { echo "FAILED: taskbox version isn't $CANDIDATE"; ok=1; }
+  [ "$("$TB" version)" = "$want" ] || { echo "FAILED: taskbox version isn't $want"; ok=1; }
   return $ok
+}
+# What a rollback must put back: the app's owner and version, the CLI link, the account record, the agent.
+app_snapshot() {
+  echo "app $(/usr/bin/stat -f '%Su:%Sg' "$APP") v$(app_version)"
+  echo "link $(/usr/bin/readlink /usr/local/bin/taskbox)"
+  b="$SUPPORT/binding.json"
+  echo "binding $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b") $(/usr/bin/shasum -a 256 "$b" | /usr/bin/cut -c1-64)"
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && echo "loaded is.seams.taskbox.agent"
+}
+app_install() {
+  pkg_install "$(/bin/ls "$KIT"/app/lastgood/Taskbox-v*.pkg)" && agent_answers && set_up && wait_for "$APPFROM"
+}
+app_update() {
+  "$TB" update --from "$KIT/app/candidate" || return 1
+  wait_for "$CANDIDATE" || return 1
+  /usr/bin/codesign --verify --deep --strict "$APP" || { echo "after the update $APP's signature doesn't hold"; return 1; }
+  [ ! -e "$HOME/Library/Application Support/taskbox/updating.json" ] || { echo "the update marker is still there after the update was proved"; return 1; }
 }
 app_rollback() {
   "$TB" rollback || return 1
@@ -260,48 +222,84 @@ app_rollback() {
   /usr/bin/diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the rollback didn't put these back as they were (< before, > after)"; return 1; }
   echo "the app, its owner, the CLI link, the account record and the agent are as before the update"
 }
+# Scenario 5: v3 is on this Mac, as install.sh left it. What the candidate's pkg must take away.
+v3_parts() {
+  for f in /opt/taskbox /opt/taskbox-state /Library/LaunchDaemons/local.taskbox.* /Library/LaunchAgents/local.taskbox.* /etc/sudoers.d/taskbox* /etc/paths.d/taskbox; do
+    [ -e "$f" ] && echo "$f"
+  done
+  for a in com.apple/250.taskbox com.apple/240.taskbox-ws; do
+    [ -n "$(/usr/bin/sudo -n /sbin/pfctl -a "$a" -s rules 2>/dev/null)" ] && echo "pf rules in $a"
+  done
+  /bin/launchctl print system 2>/dev/null | /usr/bin/grep -o 'local\.taskbox\.[a-z-]*' | /usr/bin/sort -u
+}
+v3_installed() {
+  install_release lastgood || return 1
+  v3_parts > "$LOGS/v3.parts"
+  /bin/cat "$LOGS/v3.parts"
+  [ -s "$LOGS/v3.parts" ] || { echo "install.sh placed nothing this test knows to look for"; return 1; }
+  /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2 >= 400 && $2 < 500' > "$LOGS/v3.accounts"
+  echo "taskbox v3 is installed; its accounts:"; /bin/cat "$LOGS/v3.accounts"
+  echo mine > "/Users/$TUSER/mine.txt"
+}
+moved() {
+  ok=0
+  left=$(v3_parts)
+  [ -z "$left" ] || { echo "v3's parts still here after the pkg:"; echo "$left"; ok=1; }
+  r="$SUPPORT/moved-from-v3.txt"
+  [ -s "$r" ] || { echo "no $r: the person isn't told what was removed"; return 1; }
+  /bin/cat "$r"
+  /usr/bin/grep -q '^Removed:' "$r" || { echo "$r doesn't say what was removed"; ok=1; }
+  [ "$(/usr/bin/sudo -n /bin/cat "/Users/$TUSER/mine.txt")" = mine ] || { echo "a person's file in $TUSER's home changed"; ok=1; }
+  /usr/bin/id "$TUSER" > /dev/null || { echo "the person $TUSER who installed v3 lost their account"; ok=1; }
+  return $ok
+}
 
 MODE=${1:-}
-case "$MODE" in fresh|upgrade) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade"; exit 2 ;; esac
+case "$MODE" in fresh|upgrade|move) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade|move"; exit 2 ;; esac
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 LOGS="$KIT/logs/$MODE"
 /bin/mkdir -p "$LOGS"
 read -r CANDIDATE LASTGOOD APPFROM < "$KIT/versions"
 FAILED=0
-
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
-if [ "$MODE" = upgrade ]; then
+CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Taskbox-v*.pkg)
+/usr/bin/sudo -n /usr/bin/true || { say "selftest $MODE: failed: the image's user needs sudo without a password"; exit 1; }
+
+case "$MODE" in
+fresh)
+  say "selftest fresh: v$CANDIDATE's pkg on a fresh Mac"
+  step env-before "This is a bug in the self-test: report it." shims_for_me || { say "selftest fresh: failed"; exit 1; }
+  say "scenario 1: a fresh install from the pkg"
+  if step install "$FIX_BUG" pkg_install "$CAND_PKG" && step placed "$FIX_BUG" placed_right && step agent "$FIX_BUG" agent_answers && step setup "$FIX_BUG" set_up; then
+    say "scenario 4: the basic commands"
+    step commands "$FIX_BUG" app_commands "$CANDIDATE"
+    say "scenario 6: the person's environment"
+    step environment "$FIX_BUG taskbox must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
+  else
+    say "scenarios 4 and 6: not run, since the install failed"
+  fi ;;
+upgrade)
   say "selftest upgrade: candidate v$CANDIDATE, from the app v$APPFROM"
   say "scenario 2: an update from v$APPFROM, with no admin"
   if step install-app "v$APPFROM's pkg didn't install and set up in this VM: check the base image (its user must be logged in, with sudo without a password)." app_install; then
     app_snapshot > "$LOGS/app.before"
     if step update "$FIX_BUG" app_update; then
       say "scenario 4: the basic commands, after the update"
-      step commands "$FIX_BUG" app_commands
+      step commands "$FIX_BUG" app_commands "$CANDIDATE"
       say "scenario 3: a rollback to v$APPFROM"
       step rollback "$FIX_BUG The rollback must put back the app as it was." app_rollback
     else
       say "scenario 3: not run, since the update failed"
     fi
-  fi
-else
-  say "selftest $MODE: candidate v$CANDIDATE, last good v$LASTGOOD"
-  step user "The base image must let its user run sudo without a password and make users: pick another image in the self-test settings." make_user || { say "selftest $MODE: failed"; exit 1; }
-  env_before() { as_user "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.before" && /bin/cat "$LOGS/env.before"; }
-  step env-before "This is a bug in the self-test: report it." env_before || { say "selftest $MODE: failed"; exit 1; }
-
-  say "scenario 1: a fresh install of v$CANDIDATE"
-  if step install "$FIX_BUG" install_release candidate && step placed "$FIX_BUG" placed_right; then
-    say "scenario 5: the password typed into sudo's prompt"
-    step prompts "$FIX_BUG Keys typed at a prompt must all reach sudo." keys_reach_sudo
-    say "scenario 4: the basic commands"
-    step commands "$FIX_BUG" commands_work
-    say "scenario 6: the user's environment"
-    step environment "$FIX_BUG taskbox must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
-  else
-    say "scenarios 4, 5 and 6: not run, since the install failed"
-  fi
-fi
+  fi ;;
+move)
+  say "selftest move: v$LASTGOOD (taskbox v3) to v$CANDIDATE's pkg"
+  step user "The base image must let its user run sudo without a password and make users: pick another image in the self-test settings." make_user || { say "selftest move: failed"; exit 1; }
+  if step v3 "v$LASTGOOD's install.sh didn't finish in this VM: see its log." v3_installed; then
+    say "scenario 5: the pkg moves the Mac from v3"
+    step install "$FIX_BUG" pkg_install "$CAND_PKG" && step moved "$FIX_BUG The pkg must take v3's root parts away, say so, and leave a person's things." moved && step agent "$FIX_BUG" agent_answers
+  fi ;;
+esac
 if [ $FAILED -eq 0 ]; then say "selftest $MODE: passed"; exit 0; fi
 say "selftest $MODE: failed"
 exit 1
