@@ -296,7 +296,9 @@ const installRows: Row[] = [
     run: (c) => {
       delete c.m.install.account;
       c.m.install.setup = freshSetup();
-      c.out.push({ do: "announce", what: "removed" }, { do: "unregister-agent" }, { do: "trash-app" }, { do: "ask-keep-images" });
+      // The app's --remove does the rest: this account's files and keys, the root parts with one admin
+      // approval, then the app to the Trash, and it says what was removed and what stays.
+      c.out.push({ do: "announce", what: "removed" }, { do: "unregister-agent" });
     },
   },
   {

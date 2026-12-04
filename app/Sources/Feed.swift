@@ -91,25 +91,6 @@ enum Background {
   }
 }
 
-extension Background {
-  // Remove's last step: unregister the agent (macOS stops it), then put this app in the Trash. 0 if both went.
-  nonisolated static func remove() -> Int32 {
-    var code: Int32 = 0
-    let service = SMAppService.agent(plistName: plist)
-    if service.status != .notRegistered {
-      do { try service.unregister() } catch {
-        FileHandle.standardError.write(Data("taskbox couldn't unregister its background process: \(error.localizedDescription)\n".utf8))
-        code = 1
-      }
-    }
-    let app = Bundle.main.bundleURL
-    if app.path == "/Applications/Taskbox.app", FileManager.default.fileExists(atPath: app.path) {
-      do { try FileManager.default.trashItem(at: app, resultingItemURL: nil) } catch { code = 1 }
-    }
-    return code
-  }
-}
-
 // What the pkg removed of taskbox v3, said once after the install that removed it.
 @MainActor
 enum MovedNote {

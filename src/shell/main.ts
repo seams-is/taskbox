@@ -24,7 +24,9 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
 
   taskbox status [MAC] [--json]          what each Mac is doing
   taskbox watch --json                   the same, a line each time it changes
-  taskbox setup [--offer LIST] [--yes]   set this Mac up; LIST: vm,host,github,gui,no-secrets or none
+  taskbox setup [--offer LIST] [--yes] [--later]
+                                         set this Mac up; LIST: vm,host,github,gui,no-secrets or none.
+                                         --later: finish without Tailscale, and set it up before pairing
   taskbox offer LIST [MAC]               change what a Mac offers
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
@@ -179,13 +181,21 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
       if (typeof offers === "string") return fail(offers);
       let account = flags.yes === true;
+      let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : undefined;
       for (;;) {
-        const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}) });
+        const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...(tailscale ? { tailscale } : {}) });
+        if (tailscale === "install") tailscale = undefined;
         if (!r.ok) return fail(String(r.why));
         for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(`  ${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
         if (r.installed) return io.out("taskbox is set up on this Mac."), 0;
-        const ask = r.ask as { account?: string; offers?: boolean } | undefined;
+        const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
         if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
+        if (ask.tailscale) {
+          if (!io.tty) return io.out("Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later"), 0;
+          const t = (await io.prompt("Press Return once Tailscale is up, type again to open its installer again, or later to set it up before pairing: ")).trim().toLowerCase();
+          tailscale = t === "later" ? "later" : t === "again" ? "install" : undefined;
+          continue;
+        }
         if (!io.tty) return fail(`Setup needs answers: taskbox setup --offer LIST${ask.account ? " --yes" : ""}`);
         if (ask.offers && !offers) {
           offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, gui, no-secrets, or none: ")).trim() || "none");

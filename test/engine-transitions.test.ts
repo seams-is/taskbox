@@ -159,7 +159,7 @@ describe("Install", () => {
     b.ok({ type: "cleaned-up", id: "run" });
     r = b.ok({ type: "removal-done" });
     expect(b.m.install.state).toBe("not-installed");
-    expect(r.effects.map((e) => e.do)).toEqual(["announce", "unregister-agent", "trash-app", "ask-keep-images"]);
+    expect(r.effects.map((e) => e.do)).toEqual(["announce", "unregister-agent"]);
   });
 
   test("I10: the app put in the Trash by hand; a later pkg install returns to Installed", () => {
