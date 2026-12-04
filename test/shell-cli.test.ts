@@ -35,6 +35,9 @@ class FakeSetupHost implements SetupHost {
   async tools() {
     return { state: "done" as const, detail: "Tart here" };
   }
+  async github() {
+    return { state: "waiting-on-you" as const, detail: "Connect GitHub: taskbox connect github ORG" };
+  }
 }
 
 function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string } = {}) {

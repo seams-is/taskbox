@@ -116,6 +116,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       checks: async () => ({ failed: [], shown: [] }),
       tailscale: async () => "no-app" as const,
       tools: async () => ({ state: "done" as const, detail: BIN }),
+      github: async () => ({ state: "done" as const, detail: "GitHub" }),
     });
     const shell = await startShell({
       paths, clock: realClock, uid: userInfo().uid, key: testKey(), host, executors: [x.host, x.vm], transport: httpTransport(realClock),

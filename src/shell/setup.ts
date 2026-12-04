@@ -1,40 +1,12 @@
 // Setup as the engine's setup machine, driven from the CLI for now (the app's window comes later). Each step
 // is reported to the engine as a setup-step fact; the engine moves Install to Installed (I2) once every step
 // is done or skipped. Steps are idempotent, so running setup again resumes at the first step not done.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { type Account, type Offers, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
+import { type Offers, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
 import type { Agent } from "./agent.ts";
 import type { SetupHost } from "./host.ts";
+import type { Binding } from "./setup/binding.ts";
 
-// The account bound to this Mac, by UID and GeneratedUID, never by name. Machine-wide storage needs root, so
-// the pkg's postinstall writes it (MACHINE_BINDING, root-owned, world-readable). Until the pkg exists this
-// reads that file if it is there and otherwise keeps a stand-in in the user's own folder: a second account on
-// the same Mac isn't stopped from setting up a second box until the pkg lands.
-export const MACHINE_BINDING = "/Library/Application Support/taskbox/binding.json";
-
-export interface Binding {
-  read(): Account | undefined;
-  write(a: Account): void;
-}
-
-const parse = (path: string): Account | undefined => {
-  try {
-    const v = JSON.parse(readFileSync(path, "utf8")) as Account;
-    return Number.isInteger(v.uid) && typeof v.guid === "string" && typeof v.name === "string" ? { uid: v.uid, guid: v.guid, name: v.name } : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-export const fileBinding = (userPath: string, machinePath = MACHINE_BINDING): Binding => ({
-  read: () => (existsSync(machinePath) ? parse(machinePath) : parse(userPath)),
-  write(a) {
-    if (existsSync(machinePath)) return; // the pkg's binding is the one; it changes only by Remove and reinstall
-    mkdirSync(dirname(userPath), { recursive: true, mode: 0o700 });
-    writeFileSync(userPath, `${JSON.stringify(a)}\n`, { mode: 0o600 });
-  },
-});
+export { type Binding, fileBinding, MACHINE_BINDING } from "./setup/binding.ts";
 
 export interface SetupAnswers {
   offers?: Offers;
@@ -88,6 +60,13 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   }
   const me = await h.account();
   if ("why" in me) return { ok: false, why: me.why };
+  // The pkg recorded this Mac's one account: setup runs only there.
+  const rec = b.machine() ? b.read() : undefined;
+  if (b.machine() && (!rec || rec.uid !== me.uid || rec.guid !== me.guid)) {
+    const why = rec ? `taskbox on this Mac runs as ${rec.name}. Log in as ${rec.name} and open Taskbox there; to use ${me.name} instead, remove taskbox and install it again from ${me.name}.` : "the installer's record of this Mac's account can't be read: install taskbox again.";
+    put("account", "waiting-on-you", why);
+    return { ok: false, why };
+  }
   if (ans.account && m().install.setup.account.state !== "done") {
     b.write(me);
     const r = a.fact({ type: "account-read", account: me });
@@ -111,7 +90,15 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
       },
     ],
     // Tailscale is a step of pairing (gap 2): checked here, never needed until a Mac pairs.
-    ["tailscale", async () => ((await h.tailscale()) === "up" ? ["done", "Tailscale is up"] : ["skipped", "not needed until this Mac pairs: taskbox pair asks for it"])],
+    [
+      "tailscale",
+      async () => {
+        const t = await h.tailscale();
+        if (t === "up") return ["done", "Tailscale is up"];
+        const how = t === "no-app" ? "install Tailscale's app from https://tailscale.com/download/mac and sign in" : "open the Tailscale app and sign in (and approve its VPN in System Settings if it asks)";
+        return ["skipped", `not needed until this Mac pairs; to pair, ${how}`];
+      },
+    ],
     [
       "tools",
       async () => {
@@ -121,7 +108,14 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
       },
     ],
     ["agent", async () => ["done", "taskbox runs in the background"]],
-    ["github", async () => (o.github ? ["waiting-on-you", "Connect GitHub: not built in this version yet"] : ["skipped", "GitHub jobs aren't offered"])],
+    [
+      "github",
+      async () => {
+        if (!o.github) return ["skipped", "GitHub jobs aren't offered"];
+        const g = await h.github();
+        return [g.state, g.detail];
+      },
+    ],
     ["permissions", async () => (o.gui ? ["waiting-on-you", "Screen Recording and Accessibility are granted to Taskbox.app, which comes later"] : ["skipped", "GUI host work isn't offered"])],
     // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
     ["pair", async () => (Object.values(m().peers).some((p) => p.pairing === "paired") ? ["done", "paired"] : ["skipped", "pair any time: taskbox pair HOST"])],
