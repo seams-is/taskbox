@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Spike 1: a LaunchDaemon that runs as a service account with no login session and starts a Tart VM.
+     Placeholders are filled in by run-on-taskbox-1.sh. Variant B1 has no SessionCreate; B2 sets it (edit below). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>is.seams.taskbox.spike-loop</string>
+  <key>UserName</key><string>__SPIKE_USER__</string>
+  <key>GroupName</key><string>staff</string>
+  <key>WorkingDirectory</key><string>/Users/__SPIKE_USER__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>/Users/__SPIKE_USER__</string>
+    <key>TART_HOME</key><string>/Users/__SPIKE_USER__/.tart</string>
+    <key>PATH</key><string>__TART_DIR__:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/usr/local/spike1/loop-under-test.sh</string>
+    <string>__VARIANT__</string>
+  </array>
+  <!-- B2 only: <key>SessionCreate</key><true/> -->
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><false/>
+  <key>StandardOutPath</key><string>/var/log/spike1/loop.out</string>
+  <key>StandardErrorPath</key><string>/var/log/spike1/loop.err</string>
+</dict>
+</plist>
