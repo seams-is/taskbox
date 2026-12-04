@@ -179,7 +179,7 @@ describe("the service executor", () => {
     expect(await outsideCheck(r.mac, URL)).toBe(false);
     expect(await outsideCheck(r.mac, "not a url")).toBe(false);
     expect(serveOrderOf({ image: "u", source: { dir: "relative" } })).toMatch(/full path/);
-    expect(serveOrderOf({ image: "u", source: { repo: "git@github.com:a/b", ref: "main" } })).toMatch(/https/);
+    expect(serveOrderOf({ image: "u", source: { repo: "ssh://github.com/a/b", ref: "main" } })).toMatch(/https/);
     expect(serveOrderOf({ image: "u", source: { repo: "https://github.com/a/b.git", ref: "--upload-pack=x" } })).toMatch(/https/);
     expect(serveOrderOf({ image: "u", command: [] })).toMatch(/list of words/);
     expect(serveOrderOf({ image: "u", source: { repo: "https://github.com/a/b.git", ref: "v1.2" } })).toEqual({ image: "u", source: { repo: "https://github.com/a/b.git", ref: "v1.2" } });
