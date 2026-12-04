@@ -36,6 +36,7 @@ describe("the kit", () => {
     expect(repoSlug("https://example.com/x/y")).toBeUndefined();
   });
 
+  // git archive, gzip and two bun runs: a few seconds alone, far longer beside the whole suite.
   test("a built release passes install's checks against its own signers file, and only that file changed", async () => {
     {
       const out = mkdtempSync(join(tmpdir(), "taskbox-kit-test-"));
@@ -58,7 +59,7 @@ describe("the kit", () => {
       expect(readFileSync(join(out, "taskbox.json.commit"), "utf8").trim()).toBe(HEAD);
       expect(readFileSync(join(out, "settings-repo"), "utf8").trim()).toMatch(/^[^/\s]+\/[^/\s]+$/);
     }
-  });
+  }, 180_000);
 
   test("a release whose tag isn't fetched says how to fetch it", () => {
     expect(() => buildRelease(REPO, "0.0.1", newKey(), mkdtempSync(join(tmpdir(), "taskbox-kit-none-")))).toThrow("git fetch origin tag v0.0.1");
@@ -133,7 +134,7 @@ describe("the box's side", () => {
     fake("tart", `case "$1" in
   list) echo '[]' ;;
   exec) case "$*" in *selftest-guest.sh*) echo "selftest: ${o.guest ?? "passed"}"; [ "${o.guest ?? "passed"}" = passed ] ;; *-i*) cat > /dev/null ;; esac ;;
-  run) sleep 30 ;;
+  run) exec /bin/sleep 30 ;;
 esac`);
     fake("taskbox", `case "$1" in status) echo '{"result":{"state":"${o.state ?? "Ready"}"},"lines":["x"]}' ;; esac`);
     const r = spawnSync("/bin/sh", [join(kit, "selftest-box.sh"), "ghcr.io/x/y@sha256:" + "0".repeat(64), join(bin, "tart")], { cwd: kit, encoding: "utf8", env: { HOME: root, LIMIT_S: String(o.limit ?? 60) }, timeout: 30_000 });
