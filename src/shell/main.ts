@@ -1,0 +1,267 @@
+// taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
+// process over the local socket and prints what the engine shows (view and status). It keeps no state and
+// never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
+import type { Headline, ItemSpec, Offers, View, WorkKind } from "../engine/index.ts";
+import { randomBytes } from "node:crypto";
+
+export interface Io {
+  call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  stream(req: Record<string, unknown>, onLine: (v: Record<string, unknown>) => boolean | void): Promise<void>;
+  out(line: string): void;
+  tty: boolean; // a person at a terminal: what "a person confirmed it" means until Touch ID comes with the app
+  prompt(q: string): Promise<string>;
+  agent(what: "install" | "remove"): Promise<{ ok: boolean; why?: string }>;
+  sleep(ms: number): Promise<void>;
+}
+
+export const USAGE = `taskbox: share this Mac's compute with your other Macs.
+
+  taskbox status [MAC] [--json]          what each Mac is doing
+  taskbox watch --json                   the same, a line each time it changes
+  taskbox setup [--offer LIST] [--yes]   set this Mac up; LIST: vm,host,github,gui,no-secrets or none
+  taskbox offer LIST [MAC]               change what a Mac offers
+  taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
+  taskbox resume [MAC]
+  taskbox run --kind macos|linux|host --memory GB [--id ID] [--workspace] [--whole-mac] [--on MAC] -- COMMAND...
+  taskbox job list|show|cancel|end [ID] [MAC]
+  taskbox approve ID [MAC] / taskbox deny ID [MAC]
+  taskbox pair HOST                      pair with the Mac at HOST (a code shows on both)
+  taskbox pair confirm MAC CODE          type the code the other Mac shows
+  taskbox add HOST                       wait for a new Mac's setup, then pair with it
+  taskbox unpair MAC / taskbox forget MAC
+  taskbox remove [--now]                 take taskbox off this Mac
+  taskbox agent install|remove           start or stop taskbox's background process`;
+
+type Args = { words: string[]; flags: Record<string, string | true> };
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on"]);
+export function parse(argv: string[]): Args {
+  const words: string[] = [];
+  const flags: Record<string, string | true> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") {
+      flags["--"] = JSON.stringify(argv.slice(i + 1));
+      break;
+    }
+    if (a.startsWith("--")) {
+      const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
+      flags[k] = v ?? (VALUE_FLAGS.has(k) ? (argv[++i] ?? "") : true);
+    } else words.push(a);
+  }
+  return { words, flags };
+}
+
+export function offersOf(list: string): Offers | string {
+  const o: Offers = { vm: false, host: false, github: false, gui: false, noSecrets: false };
+  if (list === "none") return o;
+  for (const w of list.split(",").map((x) => x.trim())) {
+    if (w === "vm") o.vm = true;
+    else if (w === "host") o.host = true;
+    else if (w === "github") o.github = true;
+    else if (w === "gui") o.gui = o.host = true;
+    else if (w === "no-secrets") o.noSecrets = true;
+    else return `"${w}" isn't something a Mac offers: vm, host, github, gui, no-secrets or none`;
+  }
+  return o;
+}
+
+const ago = (now: number, t: number) => `${Math.max(0, Math.round((now - t) / 1000))} s ago`;
+const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+export function line(name: string, h: Headline | undefined, now: number, width = 14): string {
+  if (!h) return `${name.padEnd(width)} not paired`;
+  const tail = [h.detail, h.since ? `since ${hhmm(h.since)}` : "", h.grey && h.asOf ? `as of ${ago(now, h.asOf)}` : ""].filter(Boolean).join(", ");
+  return `${name.padEnd(width)} ${h.word}${tail ? `: ${tail}` : ""}${h.action ? `  [${h.action}]` : ""}`;
+}
+
+export function show(v: Record<string, unknown>, now: number, only?: string): string[] {
+  const view = v.view as View;
+  const name = v.name as string;
+  const out: string[] = [];
+  if (view.banner) out.push(view.banner);
+  const width = Math.max(name.length, ...view.peers.map((p) => p.name.length)) + 2;
+  if (!only || only === name) out.push(line(name, view.self, now, width));
+  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
+  for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
+  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(`Pairing with ${p.peer}: code ${p.code}. If ${p.peer} shows the same, type: taskbox pair confirm ${p.peer} CODE-FROM-${p.peer}`);
+  for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${n.action}]` : ""}`);
+  for (const a of view.alarms) out.push(`! ${a.text}`);
+  return out;
+}
+
+const kinds: WorkKind[] = ["macos", "linux", "host"];
+
+class Stop extends Error {}
+
+export async function main(argv: string[], io: Io, now: () => number): Promise<number> {
+  try {
+    return await run(argv, io, now);
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e;
+    io.out(e.message);
+    return 1;
+  }
+}
+
+async function run(argv: string[], io: Io, now: () => number): Promise<number> {
+  const { words, flags } = parse(argv);
+  const [cmd, ...rest] = words;
+  const fail = (why: string) => (io.out(why), 1);
+  const answer = (r: Record<string, unknown>, what: string): number => (r.ok ? (io.out(what), 0) : fail(String(r.why)));
+  const view = async () => {
+    const v = await io.call({ op: "view" });
+    if (!v.ok) throw new Stop(String(v.why));
+    return v;
+  };
+  // The Mac a command acts on: its last word, when that is a Mac this one knows.
+  const macOf = async (ws: string[]) => {
+    const v = await view();
+    const names = [v.name as string, ...(v.view as View).peers.map((p) => p.name)];
+    const last = ws[ws.length - 1];
+    return { v, on: last && names.includes(last) ? last : undefined, ws: last && names.includes(last) ? ws.slice(0, -1) : ws };
+  };
+  const send = async (event: Record<string, unknown>, on?: string, extra: Record<string, unknown> = {}) => io.call({ op: "command", event, person: io.tty, ...(on ? { on } : {}), ...extra });
+
+  switch (cmd) {
+    case undefined:
+    case "help":
+      io.out(USAGE);
+      return 0;
+    case "status": {
+      const v = await view();
+      if (flags.json) return io.out(JSON.stringify(v)), 0;
+      for (const l of show(v, now(), rest[0])) io.out(l);
+      return 0;
+    }
+    case "watch":
+      await io.stream({ op: "watch" }, (v) => io.out(flags.json ? JSON.stringify(v) : show(v, now()).join("\n")));
+      return 0;
+    case "agent":
+      if (rest[0] !== "install" && rest[0] !== "remove") return fail("taskbox agent install, or taskbox agent remove");
+      return answer(await io.agent(rest[0]), rest[0] === "install" ? "taskbox runs in the background" : "taskbox's background process is stopped and removed");
+    case "setup": {
+      let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
+      if (typeof offers === "string") return fail(offers);
+      let account = flags.yes === true;
+      for (;;) {
+        const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}) });
+        if (!r.ok) return fail(String(r.why));
+        for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(`  ${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
+        if (r.installed) return io.out("taskbox is set up on this Mac."), 0;
+        const ask = r.ask as { account?: string; offers?: boolean } | undefined;
+        if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
+        if (!io.tty) return fail(`Setup needs answers: taskbox setup --offer LIST${ask.account ? " --yes" : ""}`);
+        if (ask.offers && !offers) {
+          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, gui, no-secrets, or none: ")).trim() || "none");
+          if (typeof offers === "string") return fail(offers);
+        }
+        if (ask.account && !account) {
+          const yes = (await io.prompt(`taskbox will run work as ${ask.account}. Other Macs will run host work in this account's files. Use this account? (yes/no) `)).trim().toLowerCase();
+          if (yes !== "yes" && yes !== "y") return fail(`Log in as the account taskbox should use, and run taskbox setup there.`);
+          account = true;
+        }
+      }
+    }
+    case "offer": {
+      const { on, ws } = await macOf(rest);
+      const o = offersOf(ws[0] ?? "");
+      if (typeof o === "string") return fail(o);
+      return answer(await send({ type: "set-offers", offers: o }, on), `${on ?? "this Mac"} now offers ${ws[0]}`);
+    }
+    case "pause":
+    case "resume": {
+      const { v, on } = await macOf(rest);
+      if (cmd === "pause") return answer(await send({ type: flags.now ? "pause-now" : "pause" }, on), `Paused ${on ?? v.name}`);
+      const generation = on ? (v.generations as Record<string, number>)[on] : (v.generation as number);
+      if (generation === undefined) return fail(`taskbox hasn't read ${on} yet: try again in 15 s`);
+      return answer(await send({ type: "resume", generation }, on), `Resumed ${on ?? v.name}`);
+    }
+    case "run": {
+      const kind = flags.kind as WorkKind;
+      if (!kinds.includes(kind)) return fail("--kind macos, linux or host");
+      const memoryGB = Number(flags.memory);
+      if (!Number.isFinite(memoryGB) || memoryGB <= 0) return fail("--memory GB: how much memory it needs");
+      const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
+      const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(4).toString("hex")}`;
+      const item: ItemSpec = { id, kind, memoryGB, shape: flags.workspace || flags["whole-mac"] ? "workspace" : "job", ...(flags["whole-mac"] ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}) };
+      const on = typeof flags.on === "string" ? flags.on : undefined;
+      const r = await send({ type: "submit", item }, on, { payload: { command } });
+      return answer(r, `${id} placed on ${on ?? "this Mac"}: taskbox job show ${id}${on ? ` ${on}` : ""}`);
+    }
+    case "job": {
+      const [sub, ...more] = rest;
+      const { v, on, ws } = await macOf(more);
+      type Row = { id: string; state: string; kind: string; from: string; reason?: string };
+      const items: Row[] = on ? ((v.peerItems as Record<string, Row[]>)[on] ?? []) : (v.items as Row[]);
+      const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${i.reason ? `: ${i.reason}` : ""}`;
+      if (sub === "list") {
+        if (!items.length) io.out(`Nothing on ${on ?? v.name}.`);
+        for (const i of items) io.out(row(i));
+        return 0;
+      }
+      const id = ws[0];
+      if (!id) return fail(`taskbox job ${sub ?? "show"} ID`);
+      if (sub === "show") {
+        const i = items.find((x) => x.id === id);
+        return i ? (io.out(row(i)), 0) : fail(`No ${id} on ${on ?? v.name}.`);
+      }
+      if (sub === "cancel" || sub === "end") return answer(await send({ type: sub, id }, on), `${sub === "end" ? "Ending" : "Cancelling"} ${id}`);
+      return fail("taskbox job list, show, cancel or end");
+    }
+    case "approve":
+    case "deny": {
+      const { on, ws } = await macOf(rest);
+      if (!ws[0]) return fail(`taskbox ${cmd} ID`);
+      if (!io.tty) return fail(`${cmd === "approve" ? "Approving" : "Denying"} needs a person at a terminal (Touch ID comes with the app).`);
+      return answer(await send({ type: cmd, id: ws[0] }, on), `${cmd === "approve" ? "Approved" : "Denied"} ${ws[0]}`);
+    }
+    case "pair": {
+      if (rest[0] === "confirm") {
+        const [, peer, code] = rest;
+        if (!peer || !code) return fail("taskbox pair confirm MAC CODE");
+        if (!io.tty) return fail("Confirming a pairing needs a person at a terminal.");
+        return answer(await io.call({ op: "confirm", peer, code, person: true }), `Paired with ${peer} here. Confirm this Mac's code on ${peer} too, if you haven't.`);
+      }
+      if (rest[0] === "cancel") return answer(await send({ type: "cancel-pairing", peer: rest[1] }), `Stopped pairing with ${rest[1]}`);
+      if (!rest[0]) {
+        for (const l of show(await view(), now()).filter((l) => l.startsWith("Pairing"))) io.out(l);
+        return 0;
+      }
+      return pair(io, rest[0]);
+    }
+    case "add": {
+      const host = rest[0];
+      if (!host) return fail("taskbox add HOST: the new Mac's tailnet name or address");
+      io.out(`On ${host}, at its screen or through Screen Sharing: install taskbox and run taskbox setup. Waiting for it...`);
+      let last = "";
+      for (;;) {
+        const r = await io.call({ op: "hello", address: host });
+        const h = r.hello as { name?: string; install?: string; setup?: { n: number; of: number; waiting?: string } } | undefined;
+        const now = !r.ok ? "not answering yet" : h?.install === "installed" ? "set up" : h?.install === "setting-up" ? `setting up: step ${h.setup?.n} of ${h.setup?.of}${h.setup?.waiting ? `, waiting for ${h.setup.waiting}` : ""}` : "not set up yet";
+        if (now !== last) io.out(`  ${h?.name ?? host}: ${now}`), (last = now);
+        if (h?.install === "installed") return pair(io, host);
+        await io.sleep(5_000);
+      }
+    }
+    case "unpair":
+    case "forget":
+      if (!rest[0]) return fail(`taskbox ${cmd} MAC`);
+      return answer(await send({ type: cmd, peer: rest[0] }), `${cmd === "unpair" ? "Unpaired from" : "Forgot"} ${rest[0]}`);
+    case "remove":
+      return answer(await send({ type: "remove", ...(flags.now ? { now: true } : {}) }), "Removing taskbox from this Mac. taskbox status shows each step.");
+    default:
+      return fail(`taskbox doesn't know "${cmd}".\n\n${USAGE}`);
+  }
+}
+
+async function pair(io: Io, host: string): Promise<number> {
+  const r = await io.call({ op: "pair", address: host });
+  if (!r.ok) return io.out(String(r.why)), 1;
+  io.out(`${r.peer} and this Mac both show a code. This Mac's: ${r.code}`);
+  if (!io.tty) return io.out(`Type the code ${r.peer} shows: taskbox pair confirm ${r.peer} CODE`), 0;
+  const theirs = (await io.prompt(`Type the code ${r.peer} shows: `)).trim();
+  const c = await io.call({ op: "confirm", peer: r.peer, code: theirs, person: true });
+  if (!c.ok) return io.out(String(c.why)), 1;
+  const me = (await io.call({ op: "view" })).name;
+  io.out(`Paired here. On ${r.peer}, type this Mac's code: taskbox pair confirm ${me} ${r.code}`);
+  return 0;
+}

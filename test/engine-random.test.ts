@@ -88,7 +88,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "confirm-code", by: by(), peer: pick([MAC_B, MAC_C]), theirCode: pick(["123456", "123456", "999999"]), key: r() < 0.5 ? KEY_B : KEY_C }),
     () => ({ type: pick(["cancel-pairing", "unpair", "forget"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
-    () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
+    () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
     () => ({ type: "run-elsewhere", by: by(), peer: pick([MAC_B, MAC_C]), id: pick(ids) }),
     () => ({ type: "cancel-delivered", peer: pick([MAC_B, MAC_C]), id: pick(ids) }),
   ];

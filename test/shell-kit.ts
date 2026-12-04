@@ -1,0 +1,204 @@
+// Test doubles for the shell: a clock the test moves, a device key that makes real sk-ecdsa SSH signatures in
+// process (so verification is the real code), a fake Mac, a fake executor, and an in-process network that
+// joins agents by address. Nothing here touches the machine: state lives in temp folders.
+import { createHash, generateKeyPairSync, sign as ecSign } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Clock } from "../src/clock.ts";
+import type { Facts } from "../src/engine/index.ts";
+import { Agent, type Host, type Transport } from "../src/shell/agent.ts";
+import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
+import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
+import { lifecycle } from "../src/shell/lifecycle.ts";
+import { pathsFor } from "../src/shell/store.ts";
+import type { Envelope } from "../src/shell/wire.ts";
+
+export const T0 = Date.UTC(2026, 11, 4, 9, 0, 0);
+
+export class FakeClock implements Clock {
+  t = T0;
+  private timers: { at: number; f: () => void; every?: number; id: number }[] = [];
+  private n = 0;
+  now = () => this.t;
+  after(ms: number, f: () => void) {
+    const id = ++this.n;
+    this.timers.push({ at: this.t + ms, f, id });
+    return () => void (this.timers = this.timers.filter((x) => x.id !== id));
+  }
+  every(ms: number, f: () => void) {
+    const id = ++this.n;
+    this.timers.push({ at: this.t + ms, f, every: ms, id });
+    return () => void (this.timers = this.timers.filter((x) => x.id !== id));
+  }
+  sleep(ms: number) {
+    return new Promise<void>((r) => this.after(ms, r));
+  }
+  timeout(ms: number) {
+    const c = new AbortController();
+    this.after(ms, () => c.abort());
+    return c.signal;
+  }
+  // Moves time on, firing each timer due on the way, and lets the promises they start settle.
+  async advance(ms: number): Promise<void> {
+    const end = this.t + ms;
+    for (;;) {
+      const next = this.timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      this.t = next.at;
+      if (next.every) next.at += next.every;
+      else this.timers = this.timers.filter((x) => x !== next);
+      next.f();
+      await settle();
+    }
+    this.t = end;
+    await settle();
+  }
+}
+
+export const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise<void>((r) => queueMicrotask(r));
+};
+
+const str = (b: Buffer | string) => {
+  const v = typeof b === "string" ? Buffer.from(b) : b;
+  const n = Buffer.alloc(4);
+  n.writeUInt32BE(v.length);
+  return Buffer.concat([n, v]);
+};
+const mpint = (b: Buffer) => {
+  let i = 0;
+  while (i < b.length - 1 && b[i] === 0) i++;
+  const v = b.subarray(i);
+  return str(v[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), v]) : v);
+};
+const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
+
+// A P-256 key that signs as Apple's Secure Enclave provider does through ssh-keygen -Y sign.
+export function testKey(flags = 0): DeviceKey & { blob: Buffer } {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
+  const q = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
+  const app = "ssh:";
+  const blob = Buffer.concat([str(SK), str("nistp256"), str(q), str(app)]);
+  return {
+    blob,
+    key: `${SK} ${blob.toString("base64")}`,
+    async sign(message: string) {
+      const digest = createHash("sha512").update(message).digest();
+      const signed = Buffer.concat([Buffer.from("SSHSIG"), str(PEER_NS), str(""), str("sha512"), str(digest)]);
+      const counter = Buffer.alloc(4);
+      const sk = Buffer.concat([createHash("sha256").update(app).digest(), Buffer.from([flags]), counter, createHash("sha256").update(signed).digest()]);
+      const rs = ecSign("sha256", sk, { key: privateKey, dsaEncoding: "ieee-p1363" });
+      const sig = Buffer.concat([str(SK), str(Buffer.concat([mpint(rs.subarray(0, 32)), mpint(rs.subarray(32))])), Buffer.from([flags]), counter]);
+      const version = Buffer.alloc(4);
+      version.writeUInt32BE(1);
+      const all = Buffer.concat([Buffer.from("SSHSIG"), version, str(blob), str(PEER_NS), str(""), str("sha512"), str(sig)]);
+      return `-----BEGIN SSH SIGNATURE-----\n${all.toString("base64").match(/.{1,70}/g)!.join("\n")}\n-----END SSH SIGNATURE-----\n`;
+    },
+  };
+}
+
+export class FakeHost implements Host {
+  bootId = "boot-1";
+  f: Partial<Facts> & { addresses?: Record<string, boolean> } = { ramGB: 64, failing: [], sleeps: false, tailnet: { selfOnline: true, peers: {} }, addresses: {} };
+  async facts() {
+    return structuredClone(this.f);
+  }
+  async boot() {
+    return this.bootId;
+  }
+}
+
+// Records what it is handed; the test reports the facts, or auto makes starts come up.
+export class FakeExecutor implements Executor {
+  readonly name = "fake";
+  readonly handles = ["start-item", "connect-on", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
+  seen: WorkEffect[] = [];
+  running = new Set<string>();
+  ctx?: ExecutorCtx;
+  constructor(public auto = true) {}
+  async handle(e: WorkEffect, ctx: ExecutorCtx) {
+    this.ctx = ctx;
+    this.seen.push(e);
+    if (!this.auto) return;
+    if (e.do === "start-item") this.running.add(e.id), ctx.report({ type: "item-up", id: e.id });
+    if (e.do === "clean-up") this.running.delete(e.id), ctx.report({ type: "cleaned-up", id: e.id });
+  }
+  async alive() {
+    return [...this.running];
+  }
+}
+
+// Agents joined by address in process. A Mac in `down` doesn't answer.
+export class Net {
+  agents = new Map<string, Agent>();
+  down = new Set<string>();
+  tamper?: (e: Envelope) => Envelope;
+  loseReplies = 0; // the next n replies are lost after the receiver acted
+  sent: Envelope[] = [];
+  transportFor(me: string): Transport {
+    const reach = (address: string) => {
+      const a = this.agents.get(address);
+      if (!a || this.down.has(address)) throw new Error("connection refused");
+      return a;
+    };
+    return {
+      post: async (address, e) => {
+        const a = reach(address);
+        const sent = structuredClone(this.tamper ? this.tamper(e) : e);
+        this.sent.push(structuredClone(sent));
+        const back = structuredClone(await a.receive(sent, me));
+        if (this.loseReplies > 0) {
+          this.loseReplies--;
+          throw new Error("connection reset");
+        }
+        return back;
+      },
+      hello: async (address) => reach(address).hello(),
+    };
+  }
+}
+
+export interface Mac {
+  agent: Agent;
+  host: FakeHost;
+  exec: FakeExecutor;
+  key: DeviceKey;
+  dir: string;
+  notices: string[];
+  logs: string[];
+}
+
+export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number } = { clock: new FakeClock() }): Mac {
+  const dir = o.dir ?? mkdtempSync(join(tmpdir(), `shell-${name}-`));
+  const paths = pathsFor(dir, join(dir, "state"));
+  const key = o.key ?? testKey();
+  const host = o.host ?? new FakeHost();
+  const exec = o.exec ?? new FakeExecutor();
+  const notices: string[] = [];
+  const logs: string[] = [];
+  const log = (l: string) => void logs.push(l);
+  const notify = (t: string) => void notices.push(t);
+  const net = o.net ?? new Net();
+  const agent = new Agent({
+    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, host, transport: net.transportFor(name), executors: [exec],
+    lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log,
+  });
+  net.agents.set(name, agent);
+  return { agent, host, exec, key, dir, notices, logs };
+}
+
+export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
+export const OFFERS = { vm: true, host: true, github: false, gui: false, noSecrets: false };
+
+// Setting up through the engine's own setup facts, as setup.ts does, without a real Mac.
+export function installed(a: Agent, offers = OFFERS): void {
+  const ok = (r: { ok: boolean; why?: string }) => {
+    if (!r.ok) throw new Error(r.why);
+  };
+  ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
+  ok(a.local({ type: "set-offers", offers }, true));
+  ok(a.fact({ type: "account-read", account: ACCOUNT }));
+  for (const s of ["offers", "account", "checks", "tailscale", "tools", "agent", "github", "permissions", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
+}

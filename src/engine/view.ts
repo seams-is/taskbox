@@ -31,6 +31,7 @@ export function status(m: Model, now: number): StatusAnswer {
     ...(m.install.updating ? { phase: m.install.updating.phase, updateTo: m.install.updating.to } : {}),
     ...(m.install.state === "setting-up" ? { setup: { n: at < 0 ? steps.length : at + 1, of: steps.length, ...(step?.state === "waiting-on-you" ? { waiting: step.detail ?? steps[at]! } : {}) } } : {}),
     admission: m.admission.state,
+    generation: m.admission.generation,
     ...(m.admission.state === "paused" ? { pausedBy: m.admission.by, pausedSince: m.admission.since } : {}),
     health: m.install.state === "installed" || m.install.state === "updating" ? health(m, now) : "ok",
     failing: [...m.facts.failing],

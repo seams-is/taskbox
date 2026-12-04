@@ -1,0 +1,45 @@
+// What an executor implements: it is handed an effect the engine asked for, does it, and reports what it
+// observes back as engine facts. The shell owns the model and calls executors; an executor never steps the
+// engine itself and keeps no state the engine needs. src/shell/work/ holds the Tart VM and host executors.
+import type { Effect, Fact, Facts, Item } from "../engine/index.ts";
+
+// The effects that run work. Every other effect (network, notices, the install's own) is the shell's.
+export const WORK_EFFECTS = ["start-item", "connect-on", "clean-up", "force-stop", "stop-vm", "start-warm", "delete-stale-runners"] as const;
+export type WorkEffectName = (typeof WORK_EFFECTS)[number];
+export type WorkEffect = Extract<Effect, { do: WorkEffectName }>;
+
+// The facts an executor may report. Anything else it sends is refused by the shell as a bug.
+export const WORK_FACTS = ["item-up", "item-start-failed", "item-no-room", "item-finished", "item-over-limit", "item-beat", "cleaned-up", "warm-wanted", "warm-gone", "warm-took-job"] as const;
+export type WorkFact = Extract<Fact, { type: (typeof WORK_FACTS)[number] }>;
+
+// What the person or agent submitted to run, beside the engine's item: the command, image and inputs.
+// The shell keeps it as given (JSON, at most PAYLOAD_MAX bytes) and the executor reads and checks it.
+export type Payload = Record<string, unknown>;
+export const PAYLOAD_MAX = 64 * 1024;
+
+export interface ExecutorCtx {
+  now(): number;
+  // The item as the model holds it now (kind, memory, shape, vm name), or undefined once it is gone.
+  item(id: string): Item | undefined;
+  payload(id: string): Payload | undefined;
+  // A folder of the item's own under the shell's state, made on first use: outputs and logs go here.
+  dir(id: string): string;
+  // Queued into the engine in order; safe to call at any time, from any callback.
+  report(fact: WorkFact): void;
+  log(line: string): void;
+}
+
+export interface Executor {
+  readonly name: string;
+  // The effects this executor takes. Two executors never take the same one for the same kind of work.
+  readonly handles: readonly WorkEffectName[];
+  // Whether this executor takes this effect: for start-item, by the item's kind ("macos" | "linux" | "host").
+  takes?(effect: WorkEffect, ctx: ExecutorCtx): boolean;
+  // Does the effect, or starts it and returns; reports what it sees through ctx.report. Expected failures
+  // are reported as facts (item-start-failed, ...). A throw is logged as a bug and changes nothing.
+  handle(effect: WorkEffect, ctx: ExecutorCtx): Promise<void>;
+  // At agent start, before recovery: the item ids and warm VM names whose VM or process still runs.
+  alive(ctx: ExecutorCtx): Promise<string[]>;
+  // Each turn: what this executor sees on the host, such as every running VM (the person's own too).
+  observe?(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>>;
+}

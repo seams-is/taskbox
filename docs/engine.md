@@ -32,3 +32,7 @@ Time is always passed in. Staleness (40 s), lost contact (3 min), leases, the 3-
 ## Tests
 
 `test/engine-*.test.ts`: every transition and guard, every invariant (and attempts to break it), the failure walks (crash, power cut, network split, full disk, an update failing midway, a VM leak, two Macs deciding at once, the account renamed, demoted or removed), and random events checked against the invariants after each one.
+
+## The shell
+
+`src/shell/` runs the engine. `taskbox agent run` is the background process: a per-user LaunchAgent, no root. It owns the one model, saved atomically in `~/Library/Application Support/taskbox/state.json` before any effect runs, and recovers at each start through `agent-started`. Each turn (5 s) it sends facts and a tick; every 15 s it reads each paired Mac. Work effects go to executors (`src/shell/effects.ts`); the rest are the shell's. The CLI (`src/shell/main.ts`) is a thin client on a 0700 socket that only the same uid may use. Macs talk plain HTTP on port 47821 over the tailnet or LAN, every body signed by the sender's Secure Enclave device key.
