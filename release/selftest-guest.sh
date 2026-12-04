@@ -142,14 +142,13 @@ app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$A
 tb_view() { "$TB" status --json 2>/dev/null; }
 # wait_for VERSION: until taskbox runs VERSION from the installed app and isn't updating (5 minutes at most).
 wait_for() {
-  t=0
+  end=$(($(/bin/date +%s) + 300))
   while :; do
     v=$(tb_view)
     got=$(printf '%s' "$v" | /usr/bin/jq -r '.version // empty' 2>/dev/null)
     st=$(printf '%s' "$v" | /usr/bin/jq -r '.install // empty' 2>/dev/null)
     [ "$got" = "$1" ] && [ "$st" = installed ] && [ "$(app_version)" = "$1" ] && { echo "taskbox runs v$1 from $APP"; return 0; }
-    t=$((t + 5))
-    [ $t -gt 300 ] && { echo "after 5 minutes taskbox shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
+    [ "$(/bin/date +%s)" -gt $end ] && { echo "after 5 minutes taskbox shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
     /bin/sleep 5
   done
 }
@@ -177,8 +176,8 @@ placed_right() {
 }
 # The agent answers once the app has registered it: the postinstall opens the app, and the CLI does if not.
 agent_answers() {
-  t=0
-  until tb_view > /dev/null; do t=$((t + 2)); [ $t -gt 120 ] && { echo "taskbox didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
+  end=$(($(/bin/date +%s) + 120))
+  until tb_view > /dev/null; do [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
   /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1 || { echo "launchd has no is.seams.taskbox.agent"; return 1; }
   /usr/bin/grep -q "$APP/Contents/Helpers/taskbox" "$LOGS/agent.print" || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
   echo "the agent answers, registered by the app (it runs $APP/Contents/Helpers/taskbox)"

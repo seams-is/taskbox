@@ -73,7 +73,8 @@ enum Background {
     }
     let service = SMAppService.agent(plistName: plist)
     switch service.status {
-    case .notRegistered:
+    // A service never registered reads as notFound on a fresh Mac, as well as notRegistered.
+    case .notRegistered, .notFound:
       do {
         try service.register()
         return .init(text: "Starting taskbox…", action: nil)
@@ -84,7 +85,7 @@ enum Background {
       return .init(text: "taskbox needs to run in the background. Turn it on in System Settings, Login Items.", action: .openLoginItems)
     case .enabled:
       return .init(text: "taskbox's background process isn't answering (\(why)). It restarts by itself; if this lasts, its log says why.", action: .showLog)
-    default:
+    @unknown default:
       return .init(text: "macOS can't find taskbox's background process in this app. Install taskbox again; if it lasts, this is a bug to report.", action: nil)
     }
   }
