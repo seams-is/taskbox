@@ -9,7 +9,7 @@ import type { Paths } from "./store.ts";
 
 export interface LifecycleDeps {
   paths: Paths;
-  unregister(): Promise<void>; // launchagent.remove
+  unregister(): Promise<void>; // the app unregisters its SMAppService agent (launchagent.ts)
   log(line: string): void;
   notify(text: string): void;
   updater?: { handle(e: Effect, report: (f: Fact) => void): Promise<boolean> };

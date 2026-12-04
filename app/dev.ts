@@ -47,7 +47,7 @@ async function macAt(name: string, offers: string) {
   const tick = setInterval(() => void fm.advance(1_000), 1_000);
   stops.push(() => clearInterval(tick));
   const cli = (argv: string[], prompt = async () => "") =>
-    main(argv, { call: (r) => ask(paths.socket, r), stream: (r, f) => request(paths.socket, r, f), out: (l) => console.log(`${name}$ ${l}`), tty: true, prompt, agent: async () => ({ ok: true }), sleep: (ms) => Bun.sleep(ms) }, () => fm.now());
+    main(argv, { call: (r) => ask(paths.socket, r), stream: (r, f) => request(paths.socket, r, f), out: (l) => console.log(`${name}$ ${l}`), tty: true, prompt, sleep: (ms) => Bun.sleep(ms) }, () => fm.now());
   await cli(["setup", "--offer", offers, "--yes"]);
   return { name, paths, agent: shell.agent, port: shell.peerPort()!, cli };
 }

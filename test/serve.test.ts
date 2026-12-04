@@ -200,7 +200,6 @@ function cli(a: Agent, env: Record<string, string> = {}, folders: string[] = [])
     out: (l) => void out.push(l),
     tty: true,
     prompt: async () => "",
-    agent: async () => ({ ok: true }),
     sleep: async () => {},
     folder: (p) => (folders.includes(p) ? p : undefined),
     env: (n) => env[n],

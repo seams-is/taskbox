@@ -11,7 +11,6 @@ export interface Io {
   out(line: string): void;
   tty: boolean; // a person at a terminal: what "a person confirmed it" means until Touch ID comes with the app
   prompt(q: string): Promise<string>;
-  agent(what: "install" | "remove"): Promise<{ ok: boolean; why?: string }>;
   sleep(ms: number): Promise<void>;
   // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
   folder?(path: string): string | undefined;
@@ -45,8 +44,7 @@ export const USAGE = `taskbox: share this Mac's compute with your other Macs.
   taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
   taskbox rollback                       go back to the version kept from the last update
   taskbox connect github ORG             make and install this Mac's GitHub App (setup's GitHub step)
-  taskbox remove [--now]                 take taskbox off this Mac
-  taskbox agent install|remove           start or stop taskbox's background process`;
+  taskbox remove [--now]                 take taskbox off this Mac`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
 const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "via", "from"]);
@@ -175,9 +173,6 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "watch":
       await io.stream({ op: "watch" }, (v) => io.out(flags.json ? JSON.stringify(v) : show(v, now()).join("\n")));
       return 0;
-    case "agent":
-      if (rest[0] !== "install" && rest[0] !== "remove") return fail("taskbox agent install, or taskbox agent remove");
-      return answer(await io.agent(rest[0]), rest[0] === "install" ? "taskbox runs in the background" : "taskbox's background process is stopped and removed");
     case "setup": {
       let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
       if (typeof offers === "string") return fail(offers);

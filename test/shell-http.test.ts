@@ -101,7 +101,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     const path = join(dir, "agent.sock");
     const srv = listen(path, process.getuid!(), localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0"), () => {});
     const out: string[] = [];
-    const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", agent: async () => ({ ok: true }), sleep: async () => {} };
+    const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {} };
     expect(await main(["setup", "--offer", "vm", "--yes"], io, () => clock.now())).toBe(0);
     expect(await main(["run", "--kind", "linux", "--memory", "2", "--image", "ubuntu", "--id", "e2e", "--", "true"], io, () => clock.now())).toBe(0);
     await settle();

@@ -56,11 +56,13 @@ struct ItemRow: Decodable, Identifiable {
   var live: Bool { !["done", "failed", "cancelled", "denied"].contains(state) }
 }
 
-// A short-lived server with a public URL, once the view carries them.
+// A short-lived server with a public URL. until: when it closes, in ms since 1970.
 struct ServiceRow: Decodable, Identifiable {
   let id: String
   let state: String
   let url: String?
+  let until: Double?
+  var open: Bool { state == "starting" || state == "live" }
 }
 
 struct Step: Decodable, Identifiable {

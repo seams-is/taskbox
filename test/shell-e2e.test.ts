@@ -59,7 +59,6 @@ async function macAt(name: string, fm: FakeMac, work: boolean) {
     out: (l: string) => void out.push(l),
     tty: true,
     prompt,
-    agent: async () => ({ ok: true }),
     sleep: async () => {},
   });
   const cli = (argv: string[], prompt = async () => "") => main(argv, io(prompt), () => fm.now());

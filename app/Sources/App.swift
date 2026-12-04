@@ -7,7 +7,12 @@ import SwiftUI
 struct TaskboxApp: App {
   @State private var feed = Feed.shared
 
-  init() { Feed.shared.start() }
+  init() {
+    // The engine's Remove opens a new instance with --remove: it unregisters the agent and trashes the app.
+    if CommandLine.arguments.contains("--remove") { exit(Background.remove()) }
+    Feed.shared.start()
+    DispatchQueue.main.async { MovedNote.showOnce() }
+  }
 
   var body: some Scene {
     MenuBarExtra {

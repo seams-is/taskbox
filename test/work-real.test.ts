@@ -124,7 +124,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l),
     });
     const out: string[] = [];
-    const io = { call: (r: Record<string, unknown>) => ask(paths.socket, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(paths.socket, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", agent: async () => ({ ok: true }), sleep: (ms: number) => realClock.sleep(ms) };
+    const io = { call: (r: Record<string, unknown>) => ask(paths.socket, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(paths.socket, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: (ms: number) => realClock.sleep(ms) };
     const cli = (argv: string[]) => main(argv, io, () => realClock.now());
     const id = `real-full-${realClock.now().toString(36)}`;
     try {

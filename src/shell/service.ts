@@ -10,7 +10,7 @@ import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./a
 import type { Executor, Payload } from "./effects.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
 import { type DeviceKey, enclaveKey } from "./keys.ts";
-import { remove } from "./launchagent.ts";
+import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
@@ -219,7 +219,7 @@ export async function runAgent(): Promise<never> {
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => remove({ run: realRun, uid, home }), log, updater, made: (a) => void (agent = a),
+      unregister: () => unregisterViaApp({ run: realRun }, log), log, updater, made: (a) => void (agent = a),
     });
   } catch (e) {
     log(`taskbox can't start: ${(e as Error).message}. This is a bug to report; the state file is left as it is.`);

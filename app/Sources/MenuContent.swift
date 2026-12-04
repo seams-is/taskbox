@@ -130,9 +130,7 @@ struct MacRow: View {
         Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")")
           .font(.caption).foregroundStyle(.secondary)
       }
-      ForEach(services.filter { $0.state != "closed" && $0.state != "failed" }) { sv in
-        if let u = sv.url, let url = URL(string: u) { Link("Service \(sv.id): \(u)", destination: url).font(.caption) } else { Text("Service \(sv.id): \(sv.state)").font(.caption).foregroundStyle(.secondary) }
-      }
+      ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : name, act: act) }
     }
   }
 
@@ -145,6 +143,40 @@ struct MacRow: View {
         Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
       }
     }
+  }
+}
+
+// A service: its URL (click to open), the time it has left, and Close and Extend (one hour more).
+struct ServiceLine: View {
+  let service: ServiceRow
+  let on: String?
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 6) {
+        Text("Service \(service.id)").font(.caption)
+        TimelineView(.periodic(from: .now, by: 30)) { t in
+          Text(left(t.date)).font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("Extend") { act { await Agent.send(["type": "extend", "id": service.id, "forMs": 3_600_000], on: on) } }.controlSize(.small)
+          .help("Keep it open one hour longer")
+        Button("Close") { act { await Agent.send(["type": "close", "id": service.id], on: on) } }.controlSize(.small)
+      }
+      if let u = service.url, let url = URL(string: u) {
+        Link(u, destination: url).font(.caption)
+      } else {
+        Text("Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func left(_ now: Date) -> String {
+    guard let until = service.until else { return "" }
+    let mins = Int(((until / 1000) - now.timeIntervalSince1970) / 60)
+    if mins < 1 { return "closing" }
+    return mins < 60 ? "\(mins) min left" : "\(mins / 60) h \(mins % 60) min left"
   }
 }
 

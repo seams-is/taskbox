@@ -1,0 +1,150 @@
+#!/bin/sh
+# taskbox's pkg preinstall: the move from taskbox v3. Installer.app runs it as root before the payload is
+# placed, inside the pkg's one admin approval. On a Mac with no v3 it does nothing. Otherwise it removes what
+# v3 placed as root (its LaunchDaemons and LaunchAgents, its pf rules, its own tailscaled, /opt/taskbox and its
+# records, its sudo rule, the accounts it made) and v3's files in each account's Library, then writes what it
+# removed to moved-from-v3.txt, which Taskbox.app shows once. Nothing of a person's own is touched: no account
+# a person uses (v3's service account stays), no home folder, no Tart image, no setting v3 changed.
+# Every step is safe to run again. A failed step is written down and the rest carry on.
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+R=${3:-/}
+R=${R%/}
+# TASKBOX_PREINSTALL_TEST=DIR: the system commands are DIR's stand-ins (test/preinstall.test.ts).
+B=${TASKBOX_PREINSTALL_TEST:-}
+if [ -n "$B" ]; then
+  LAUNCHCTL=$B/launchctl PFCTL=$B/pfctl SYSADMINCTL=$B/sysadminctl DSCL=$B/dscl DSEDITGROUP=$B/dseditgroup PKILL=$B/pkill
+else
+  LAUNCHCTL=/bin/launchctl PFCTL=/sbin/pfctl SYSADMINCTL=/usr/sbin/sysadminctl DSCL=/usr/bin/dscl DSEDITGROUP=/usr/sbin/dseditgroup PKILL=/usr/bin/pkill
+fi
+DIR="$R/Library/Application Support/Taskbox"
+REPORT="$DIR/moved-from-v3.txt"
+STATE="$R/opt/taskbox-state"
+# v3's own files in an account's ~/Library/Application Support/taskbox (src/controller/home.ts). v4's names differ.
+V3_USER_FILES="bin current releases config.json known_hosts.d update-check.json events status.json approver notify.json controller-id allowed_signers answers.json signers.json sign"
+
+removed="" kept="" missed=""
+add() { eval "$1=\"\${$1}- \$2
+\""; }
+
+# Is there a v3 here at all?
+found=""
+for f in "$R/opt/taskbox" "$STATE" "$R/opt/taskbox-keys" "$R/etc/sudoers.d/taskbox-agents" "$R"/Library/LaunchDaemons/local.taskbox.*.plist "$R"/Library/LaunchAgents/local.taskbox.*.plist \
+  "$R"/Users/*/Library/LaunchAgents/local.taskbox.*.plist "$R"/Users/*/"Library/Application Support/taskbox/current"; do
+  if [ -e "$f" ] || [ -L "$f" ]; then found=1; break; fi
+done
+[ -n "$found" ] || exit 0
+echo "taskbox preinstall: taskbox v3 is on this Mac; removing what it placed"
+
+# 1. Its background services, root's and per-account. Before anything else, so nothing restarts what goes.
+#    v3's own Tailscale signs out first, so the tailnet doesn't keep an offline node for it.
+TS="$R/opt/taskbox/bin/tailscale" SOCK="$R/private/var/run/taskbox-tailscale/tailscaled.socket"
+if [ -x "$TS" ] && [ -S "$SOCK" ]; then
+  "$TS" --socket="$SOCK" logout > /dev/null 2>&1 &
+  p=$!
+  n=0
+  while kill -0 "$p" 2> /dev/null && [ $n -lt 15 ]; do sleep 1; n=$((n + 1)); done
+  if kill -0 "$p" 2> /dev/null; then kill "$p" 2> /dev/null; add missed "v3's Tailscale didn't sign out within 15 s: remove its machine in Tailscale's admin console"
+  else add removed "v3's own Tailscale, signed out of your tailnet (the Tailscale app, if you have it, is untouched)"; fi
+fi
+uids=$("$DSCL" . -list /Users UniqueID 2> /dev/null | awk '$2 >= 400 { print $2 }')
+for f in "$R"/Library/LaunchDaemons/local.taskbox.*.plist; do
+  [ -e "$f" ] || continue
+  label=$(basename "$f" .plist)
+  "$LAUNCHCTL" bootout "system/$label" > /dev/null 2>&1
+  rm -f "$f" && add removed "the LaunchDaemon $label" || add missed "$f couldn't be deleted"
+done
+for f in "$R"/Library/LaunchAgents/local.taskbox.*.plist; do
+  [ -e "$f" ] || continue
+  label=$(basename "$f" .plist)
+  for u in $uids; do "$LAUNCHCTL" bootout "gui/$u/$label" > /dev/null 2>&1; done
+  rm -f "$f" && add removed "the LaunchAgent $label" || add missed "$f couldn't be deleted"
+done
+for f in "$R"/Users/*/Library/LaunchAgents/local.taskbox.*.plist; do
+  [ -e "$f" ] || continue
+  label=$(basename "$f" .plist)
+  owner=$(stat -f %u "$f")
+  "$LAUNCHCTL" bootout "gui/$owner/$label" > /dev/null 2>&1
+  rm -f "$f" && add removed "the LaunchAgent $label in $(dirname "$(dirname "$(dirname "$f")")")" || add missed "$f couldn't be deleted"
+done
+# What v3 started from /opt/taskbox and is still running (its job VMs among them) ends with it.
+if "$PKILL" -f "^$R/opt/taskbox" > /dev/null 2>&1; then add removed "taskbox v3's processes that were still running, its job VMs among them"; fi
+
+# 2. Its firewall rules. pf itself stays as it is.
+for a in com.apple/250.taskbox com.apple/240.taskbox-ws; do
+  [ -n "$("$PFCTL" -a "$a" -s rules 2> /dev/null)" ] || continue
+  "$PFCTL" -a "$a" -F all > /dev/null 2>&1 && add removed "taskbox v3's firewall (pf) rules in $a" || add missed "taskbox v3's pf rules in $a couldn't be flushed"
+done
+
+# 3. The accounts v3 made for itself: its agent, pool and GitHub key accounts, only while the name, user ID and
+#    GeneratedUID still match its record. Each home folder stays where it is, with whatever is in it. v3's
+#    service account is a person's (developer's) account and stays; so does every person's account.
+del_account() {
+  name=$1 uid=$2 guid=$3
+  got_uid=$("$DSCL" . -read "/Users/$name" UniqueID 2> /dev/null | awk '{ print $2 }')
+  got_guid=$("$DSCL" . -read "/Users/$name" GeneratedUID 2> /dev/null | awk '{ print toupper($2) }')
+  [ -n "$got_uid" ] || return 0
+  if [ "$got_uid" != "$uid" ] || { [ -n "$guid" ] && [ "$got_guid" != "$guid" ]; }; then add kept "the account $name: it isn't the one taskbox v3 made, so it was left alone"; return 0; fi
+  home=$("$DSCL" . -read "/Users/$name" NFSHomeDirectory 2> /dev/null | awk '{ print $2 }')
+  if "$SYSADMINCTL" -deleteUser "$name" -keepHome > /dev/null 2>&1; then
+    add removed "the account $name, which taskbox v3 made${home:+ (its home folder $home is kept: delete it when you no longer need what is in it)}"
+  else add missed "the account $name couldn't be deleted: delete it in System Settings, Users & Groups"; fi
+}
+if [ -f "$STATE/accounts.json" ]; then
+  service=$(/usr/bin/jq -r '.inUse.service // empty' "$STATE/accounts.json" 2> /dev/null)
+  list=$(mktemp "${TMPDIR:-/tmp}/taskbox-v3-accounts.XXXXXX")
+  /usr/bin/jq -r '.made // {} | to_entries[] | select(.value.role == "agent" or .value.role == "pool" or .value.role == "net" or .value.role == "gh") | "\(.key) \(.value.uid) \(.value.guid // "" | ascii_upcase)"' "$STATE/accounts.json" 2> /dev/null > "$list" || true
+  while read -r name uid guid; do
+    case "$name" in "" | *[!A-Za-z0-9_.-]*) continue ;; esac
+    del_account "$name" "$uid" "$guid"
+  done < "$list"
+  rm -f "$list"
+  for g in $(/usr/bin/jq -r '.groups // {} | keys[]' "$STATE/accounts.json" 2> /dev/null); do
+    case "$g" in *[!A-Za-z0-9_.-]*) continue ;; esac
+    "$DSEDITGROUP" -o delete "$g" > /dev/null 2>&1 && add removed "the group $g, which taskbox v3 made"
+  done
+  [ -n "$service" ] && add kept "the account $service, which ran taskbox v3's work, with its files and Tart images"
+fi
+# The controller's account for coding agents (v3 on a Mac you work at): made by v3, hidden, with no password.
+if [ -e "$R/etc/sudoers.d/taskbox-agents" ] || [ -e "$R/Users/taskbox-agents" ]; then
+  if "$DSCL" . -read /Users/taskbox-agents RealName 2> /dev/null | grep -q "taskbox agents"; then
+    u=$("$DSCL" . -read /Users/taskbox-agents UniqueID 2> /dev/null | awk '{ print $2 }')
+    del_account taskbox-agents "$u" ""
+    "$DSEDITGROUP" -o delete taskbox-agents > /dev/null 2>&1
+  fi
+fi
+
+# 4. Its files outside anyone's home: the install, its records and keys, its sudo rule, its logs.
+for f in "$R"/opt/taskbox* "$R/etc/paths.d/taskbox" "$R"/etc/sudoers.d/taskbox* \
+  "$R"/private/var/run/taskbox-* "$R"/private/var/log/taskbox-* "$R"/private/var/db/taskbox-*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  rm -rf "$f" && add removed "$f" || add missed "$f couldn't be deleted"
+done
+link="$R/usr/local/bin/taskbox"
+if [ -L "$link" ] && [ "$(readlink "$link")" != /Applications/Taskbox.app/Contents/Helpers/taskbox ]; then rm -f "$link"; fi
+
+# 5. v3's files in each account's Library (the controller's install). v4's files there have other names.
+for d in "$R"/Users/*/"Library/Application Support/taskbox"; do
+  [ -d "$d/current" ] || [ -d "$d/releases" ] || continue
+  n=0
+  for name in $V3_USER_FILES; do
+    if [ -e "$d/$name" ] || [ -L "$d/$name" ]; then rm -rf "$d/$name" && n=$((n + 1)); fi
+  done
+  [ $n -gt 0 ] && add removed "taskbox v3's install and records in $d"
+done
+for p in "$R"/Users/*/.zprofile; do
+  grep -q "# added by taskbox" "$p" 2> /dev/null && add kept "the PATH line marked \"added by taskbox\" in $p: it does nothing now, delete it when you like"
+done
+
+add kept "macOS settings v3 changed (firewall, sleep, updates, AirPlay): taskbox now shows each as a check you can open"
+mkdir -p "$DIR" && chown root:wheel "$DIR" && chmod 755 "$DIR"
+{
+  echo "Removed:"
+  printf '%s' "$removed"
+  [ -n "$missed" ] && { echo "Not removed, for you to do:"; printf '%s' "$missed"; }
+  echo "Kept:"
+  printf '%s' "$kept"
+} > "$REPORT.new" && chmod 644 "$REPORT.new" && mv -f "$REPORT.new" "$REPORT"
+cat "$REPORT"
+exit 0

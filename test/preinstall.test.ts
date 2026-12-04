@@ -1,0 +1,147 @@
+// The pkg's preinstall, the move from taskbox v3, run on a made-up Mac in a temp folder with the system
+// commands as recording stand-ins: it removes v3's root parts and its files in each Library, deletes only the
+// accounts v3 made (and only while they match its record), says what it did, and touches nothing of a person's.
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+const SCRIPT = join(import.meta.dir, "../src/shell/setup/preinstall");
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function put(root: string, rel: string, text = "x"): void {
+  mkdirSync(dirname(join(root, rel)), { recursive: true });
+  writeFileSync(join(root, rel), text);
+}
+
+// Stand-ins: each records its argv in calls.log. dscl answers from a table; pfctl shows rules in one anchor.
+function stubs(dir: string, users: Record<string, { uid: number; guid: string; home?: string; realName?: string }>): void {
+  const table = Object.entries(users)
+    .map(([n, u]) => `${n} ${u.uid} ${u.guid} ${u.home ?? `/Users/${n}`} ${(u.realName ?? n).replace(/ /g, "_")}`)
+    .join("\n");
+  writeFileSync(join(dir, "users"), `${table}\n`);
+  const rec = `echo "$(basename "$0") $*" >> "${dir}/calls.log"`;
+  const scripts: Record<string, string> = {
+    launchctl: rec,
+    sysadminctl: rec,
+    dseditgroup: rec,
+    pkill: `${rec}\nexit 1`,
+    pfctl: `${rec}\ncase "$*" in *250.taskbox*"-s rules"*) echo "block drop in proto tcp to port 5900" ;; esac`,
+    dscl: `${rec}
+if [ "$2" = -list ]; then awk '{ print $1, $2 }' "${dir}/users"; exit 0; fi
+name=$(basename "$3")
+line=$(awk -v n="$name" '$1 == n' "${dir}/users")
+[ -n "$line" ] || exit 56
+set -- $line "$4"
+case "$6" in UniqueID) echo "UniqueID: $2" ;; GeneratedUID) echo "GeneratedUID: $3" ;; NFSHomeDirectory) echo "NFSHomeDirectory: $4" ;; RealName) echo "RealName: $(echo "$5" | tr _ ' ')" ;; esac`,
+  };
+  for (const [n, body] of Object.entries(scripts)) {
+    writeFileSync(join(dir, n), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, n), 0o755);
+  }
+}
+
+function run(root: string, bin: string) {
+  const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", root], { env: { TASKBOX_PREINSTALL_TEST: bin, TMPDIR: bin }, encoding: "utf8" });
+  const calls = existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8") : "";
+  return { code: r.status, out: r.stdout + r.stderr, calls };
+}
+
+const there = (root: string, rel: string) => {
+  try {
+    lstatSync(join(root, rel));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe("the move from taskbox v3 (the pkg's preinstall)", () => {
+  test("on a Mac with no v3 it does nothing and says nothing", () => {
+    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
+    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
+    dirs.push(root, bin);
+    stubs(bin, {});
+    put(root, "Users/alice/Library/Application Support/taskbox/state.json", "{}");
+    const r = run(root, bin);
+    expect(r.code).toBe(0);
+    expect(r.calls).toBe("");
+    expect(there(root, "Library/Application Support/Taskbox/moved-from-v3.txt")).toBe(false);
+    expect(there(root, "Users/alice/Library/Application Support/taskbox/state.json")).toBe(true);
+  });
+
+  test("a v3 box and a v3 Mac: v3's parts go, a person's things stay, and the report says which", () => {
+    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
+    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
+    dirs.push(root, bin);
+    const G = (n: number) => `0000000${n}-AAAA-BBBB-CCCC-DDDDDDDDDDDD`;
+    stubs(bin, {
+      ci: { uid: 502, guid: G(1) },
+      "taskbox-agent": { uid: 470, guid: G(2), home: "/private/var/taskbox-agent" },
+      taskboxpool1: { uid: 471, guid: G(3) },
+      _taskboxgh: { uid: 999, guid: G(4) }, // not the account v3 recorded
+      bob: { uid: 501, guid: G(5) },
+      "taskbox-agents": { uid: 401, guid: G(6), realName: "taskbox agents" },
+    });
+    put(root, "opt/taskbox-state/accounts.json", JSON.stringify({
+      inUse: { service: "ci" },
+      made: {
+        ci: { role: "service", uid: 502, guid: G(1) },
+        "taskbox-agent": { role: "agent", uid: 470, guid: G(2).toLowerCase() },
+        taskboxpool1: { role: "pool", uid: 471, guid: G(3) },
+        _taskboxgh: { role: "gh", uid: 472, guid: G(4) },
+        bob: { role: "person", uid: 501, guid: G(5) },
+      },
+      groups: { "taskbox-pool": { gid: 480 } },
+    }));
+    for (const f of [
+      "opt/taskbox/bin/taskbox", "opt/taskbox-3.0.0-rc.9-abc123/app/x", "opt/taskbox-keys/actions-key.pem", "Library/LaunchDaemons/local.taskbox.guard.plist",
+      "Library/LaunchDaemons/local.taskbox.tailscaled.plist", "Library/LaunchAgents/local.taskbox.loop.plist", "etc/sudoers.d/taskbox-agents", "etc/paths.d/taskbox",
+      "private/var/log/taskbox-guard.log", "private/var/run/taskbox-guard.json", "private/var/db/taskbox-tailscale/state",
+      "Users/alice/Library/LaunchAgents/local.taskbox.notify.plist", "Users/alice/Library/Application Support/taskbox/current/bun",
+      "Users/alice/Library/Application Support/taskbox/releases/x", "Users/alice/Library/Application Support/taskbox/config.json", "Users/alice/Library/Application Support/taskbox/bin/taskbox",
+    ]) put(root, f);
+    const mine = ["etc/sudoers.d/someone-else", "Users/alice/Documents/mine.txt", "Users/alice/Library/Application Support/taskbox/state.json", "Users/ci/.tart/vms/img/disk.img", "Library/LaunchDaemons/com.example.other.plist", "opt/homebrew/bin/x"];
+    for (const f of mine) put(root, f);
+    put(root, "Users/alice/.zprofile", 'export PATH="/x:$PATH" # added by taskbox\n');
+    mkdirSync(join(root, "usr/local/bin"), { recursive: true });
+    symlinkSync("/opt/taskbox/bin/taskbox", join(root, "usr/local/bin/taskbox"));
+
+    const r = run(root, bin);
+    expect(r.code).toBe(0);
+    // v3's parts are gone.
+    for (const f of ["opt/taskbox", "opt/taskbox-3.0.0-rc.9-abc123", "opt/taskbox-keys", "opt/taskbox-state", "Library/LaunchDaemons/local.taskbox.guard.plist", "Library/LaunchDaemons/local.taskbox.tailscaled.plist",
+      "Library/LaunchAgents/local.taskbox.loop.plist", "etc/sudoers.d/taskbox-agents", "etc/paths.d/taskbox", "private/var/log/taskbox-guard.log", "private/var/run/taskbox-guard.json",
+      "private/var/db/taskbox-tailscale", "usr/local/bin/taskbox", "Users/alice/Library/LaunchAgents/local.taskbox.notify.plist", "Users/alice/Library/Application Support/taskbox/current",
+      "Users/alice/Library/Application Support/taskbox/releases", "Users/alice/Library/Application Support/taskbox/config.json", "Users/alice/Library/Application Support/taskbox/bin"]) expect([f, there(root, f)]).toEqual([f, false]);
+    // A person's things stay, the .zprofile line included.
+    for (const f of [...mine, "Users/alice/.zprofile"]) expect([f, there(root, f)]).toEqual([f, true]);
+    expect(readFileSync(join(root, "Users/alice/.zprofile"), "utf8")).toContain("added by taskbox");
+    // Services stopped; only the anchor with rules flushed; only the accounts v3 made and that still match.
+    expect(r.calls).toContain("launchctl bootout system/local.taskbox.guard");
+    expect(r.calls).toContain("launchctl bootout system/local.taskbox.tailscaled");
+    expect(r.calls).toContain("launchctl bootout gui/502/local.taskbox.loop");
+    expect(r.calls).toContain("pfctl -a com.apple/250.taskbox -F all");
+    expect(r.calls).not.toContain("pfctl -a com.apple/240.taskbox-ws -F all");
+    const deleted = r.calls.split("\n").filter((l) => l.startsWith("sysadminctl")).sort();
+    expect(deleted).toEqual(["sysadminctl -deleteUser taskbox-agent -keepHome", "sysadminctl -deleteUser taskbox-agents -keepHome", "sysadminctl -deleteUser taskboxpool1 -keepHome"]);
+    expect(r.calls).toContain("dseditgroup -o delete taskbox-pool");
+    // The report, which the app shows once.
+    const report = readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8");
+    expect(report).toContain("the LaunchDaemon local.taskbox.guard");
+    expect(report).toContain("the account taskboxpool1, which taskbox v3 made (its home folder /Users/taskboxpool1 is kept");
+    expect(report).toContain("the account _taskboxgh: it isn't the one taskbox v3 made, so it was left alone");
+    expect(report).toContain("the account ci, which ran taskbox v3's work");
+    expect(report).toContain('marked "added by taskbox"');
+    expect(report).not.toContain("bob");
+    // Run again: nothing of v3 is left, so it does nothing.
+    rmSync(join(bin, "calls.log"));
+    const again = run(root, bin);
+    expect(again.code).toBe(0);
+    expect(again.calls).toBe("");
+  });
+});

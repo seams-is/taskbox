@@ -90,6 +90,46 @@ enum Background {
   }
 }
 
+extension Background {
+  // Remove's last step: unregister the agent (macOS stops it), then put this app in the Trash. 0 if both went.
+  nonisolated static func remove() -> Int32 {
+    var code: Int32 = 0
+    let service = SMAppService.agent(plistName: plist)
+    if service.status != .notRegistered {
+      do { try service.unregister() } catch {
+        FileHandle.standardError.write(Data("taskbox couldn't unregister its background process: \(error.localizedDescription)\n".utf8))
+        code = 1
+      }
+    }
+    let app = Bundle.main.bundleURL
+    if app.path == "/Applications/Taskbox.app", FileManager.default.fileExists(atPath: app.path) {
+      do { try FileManager.default.trashItem(at: app, resultingItemURL: nil) } catch { code = 1 }
+    }
+    return code
+  }
+}
+
+// What the pkg removed of taskbox v3, said once after the install that removed it.
+@MainActor
+enum MovedNote {
+  static let path = "/Library/Application Support/Taskbox/moved-from-v3.txt"
+
+  static func showOnce() {
+    guard Agent.override == nil,
+      let text = try? String(contentsOfFile: path, encoding: .utf8), !text.isEmpty,
+      let at = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    else { return }
+    let key = "movedFromV3Shown"
+    guard UserDefaults.standard.double(forKey: key) != at.timeIntervalSince1970 else { return }
+    UserDefaults.standard.set(at.timeIntervalSince1970, forKey: key)
+    let alert = NSAlert()
+    alert.messageText = "taskbox v4 replaced taskbox v3 on this Mac"
+    alert.informativeText = text
+    NSApp.activate()
+    alert.runModal()
+  }
+}
+
 // Alarms become notifications, each once while it lasts.
 @MainActor
 enum Notifier {

@@ -1,12 +1,13 @@
 // The pieces under the network and the background process: signatures, the pairing code, the socket's peer
 // check, the LaunchAgent's plist, and the state file.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commit, code, open, seal } from "../src/shell/wire.ts";
 import { verify } from "../src/shell/keys.ts";
 import { ask, listen, peerUid, request } from "../src/shell/socket.ts";
-import { plist } from "../src/shell/launchagent.ts";
+import { startViaApp, unregisterViaApp } from "../src/shell/launchagent.ts";
 import { urlOf } from "../src/shell/net.ts";
 import { FakeClock, testKey } from "./shell-kit.ts";
 
@@ -116,14 +117,32 @@ describe("the local socket", () => {
   });
 });
 
-describe("the LaunchAgent", () => {
-  test("runs as the user, in their GUI session only, restarted by launchd, logging to the user's Logs", () => {
-    const p = plist("is.seams.taskbox.agent", ["/Applications/Taskbox.app/Contents/Helpers/taskbox", "agent", "run"], "/Users/someone/Library/Logs/taskbox/agent.log");
+describe("the LaunchAgent, registered only by the app", () => {
+  test("the app's plist: as the user, in their GUI session only, restarted by launchd, run from the app", () => {
+    const p = readFileSync(join(import.meta.dir, "../app/is.seams.taskbox.agent.plist"), "utf8");
     expect(p).toContain("<key>LimitLoadToSessionType</key><string>Aqua</string>");
     expect(p).toContain("<key>KeepAlive</key><true/>");
+    expect(p).toContain("<key>BundleProgram</key><string>Contents/Helpers/taskbox</string>");
     expect(p).toContain("<string>agent</string>");
     expect(p).not.toContain("UserName");
-    expect(p).toContain("/Users/someone/Library/Logs/taskbox/agent.log");
+  });
+
+  test("the CLI starts it by opening the app, and Remove unregisters it through a new instance of the app", async () => {
+    const calls: string[][] = [];
+    const run = async (argv: string[]) => (calls.push(argv), { code: 0, stdout: "", stderr: "", timedOut: false, tooBig: false });
+    const app = mkdtempSync(join(tmpdir(), "app-"));
+    try {
+      expect(await startViaApp({ run, app })).toEqual({ ok: true });
+      await unregisterViaApp({ run, app }, () => {});
+      expect(calls).toEqual([["/usr/bin/open", "-g", "-j", app], ["/usr/bin/open", "-n", "-g", "-j", app, "--args", "--remove"]]);
+      const logs: string[] = [];
+      await unregisterViaApp({ run, app: join(app, "gone") }, (l) => logs.push(l));
+      expect(calls.length).toBe(2);
+      expect(logs[0]).toContain("isn't there");
+      expect(await startViaApp({ run, app: join(app, "gone") })).toEqual({ ok: false, why: expect.stringContaining("install taskbox from its pkg") });
+    } finally {
+      rmSync(app, { recursive: true, force: true });
+    }
   });
 });
 

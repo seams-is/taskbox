@@ -207,11 +207,12 @@ export class Updater {
         return true;
       }
       case "trash-app": {
+        // The app puts itself in the Trash when it unregisters the agent; whichever comes first moves it.
         const trash = join(homedir(), ".Trash");
         try {
           renameSync(this.d.app, join(trash, `Taskbox ${new Date(this.d.clock.now()).toISOString().slice(0, 19).replace(/:/g, ".")}.app`));
-        } catch {
-          this.d.notify(`Taskbox.app stays in Applications: drag it to the Trash (moving it may need an admin).`);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.d.notify(`Taskbox.app stays in Applications: drag it to the Trash (moving it may need an admin).`);
         }
         rmSync(this.d.store, { recursive: true, force: true });
         return true;

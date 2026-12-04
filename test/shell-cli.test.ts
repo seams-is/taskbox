@@ -69,7 +69,6 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
     out: (l) => void out.push(l),
     tty: o.tty ?? true,
     prompt: async () => answers.shift() ?? "",
-    agent: async () => ({ ok: true }),
     sleep: async () => {},
   };
   return { io, out, h, dir, go: (...argv: string[]) => main(argv, io, () => a.now) };
