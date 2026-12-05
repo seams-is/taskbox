@@ -462,8 +462,8 @@ const finish = (c: Ctx, reason: string) => {
   if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
 };
 const by = (c: Ctx) => `by ${who(c)}`;
-// An item is cancelled only by the Mac that placed it, or by the box that holds it.
-const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : `only ${item(c).from}, which placed ${c.key}, or ${c.m.self.name} can cancel it`);
+// An item is cancelled, ended or moved only by the Mac that placed it, or by the box that holds it.
+const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : `only ${item(c).from}, which placed ${c.key}, or ${c.m.self.name} can ${c.e.type} it`);
 const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "not this outcome");
 const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease current");
 const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state === "running").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
@@ -503,7 +503,7 @@ const itemRows: Row[] = [
   { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `cancelled ${by(c)}`) },
   {
     id: "W7", dim: "item", on: ["move"], from: ["waiting", "asking"], to: "cancelled",
-    guard: (c) => (E<"move">(c).to === c.m.self.name ? "it is already here" : undefined),
+    guard: (c) => mayCancel(c) ?? (E<"move">(c).to === c.m.self.name ? "it is already here" : undefined),
     run: (c) => finish(c, `moved to ${E<"move">(c).to}`),
   },
   { id: "W7", dim: "item", on: ["cascade"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
@@ -542,7 +542,7 @@ const itemRows: Row[] = [
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
   { id: "W10", dim: "item", on: ["item-finished"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", E<"item-finished">(c).result) },
-  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", `ended ${by(c)}`) },
+  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "done", `ended ${by(c)}`) },
   { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W10", dim: "item", on: ["item-over-limit"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-over-limit">(c).reason) },
   // Its VM, runner or process ended by itself: failed at once with the true reason, not at its lease.
@@ -806,7 +806,9 @@ const pairingRows: Row[] = [
   { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).theirCode !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
   { id: "P3", dim: "pairing", on: ["cancel-pairing"], from: ["pairing"], to: "not-paired", run: unpaired },
   { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code current"), run: unpaired },
-  { id: "P4", dim: "pairing", on: ["unpair", "peer-removed"], from: ["paired"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  // A paired Mac may unpair itself, never a third Mac.
+  { id: "P4", dim: "pairing", on: ["unpair"], from: ["paired"], to: "not-paired", guard: (c) => (who(c) === c.m.self.name || who(c) === c.key ? undefined : `only ${c.m.self.name} or ${c.key} itself can unpair ${c.key}`), run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  { id: "P4", dim: "pairing", on: ["peer-removed"], from: ["paired"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
   {
     id: "P5", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "key-changed",
     guard: (c) => (E<"peer-answered">(c).key !== c.m.peers[c.key]!.key ? undefined : "same key"),
@@ -864,7 +866,7 @@ const boxRows: Row[] = [
     id: "B.offers", dim: "box", on: ["set-offers"], from: ["box"], to: "box",
     guard: (c) => {
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
-      const away = here("what a Mac offers is set at that Mac")(c);
+      const away = here("what a Mac offers is set at that Mac, in its taskbox menu")(c);
       if (away) return away;
       const caps = E<"set-offers">(c).caps;
       // A cap only bounds new starts: lowering it below what runs would leave the box over it.

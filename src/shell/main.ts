@@ -38,7 +38,7 @@ the Mac named as its last word.
   taskbox setup [--offer LIST] [--yes] [--later]
                                          set this Mac up; LIST: vm,host,github,no-secrets or none.
                                          --later: finish without Tailscale, and set it up before pairing
-  taskbox offer LIST [MAC]               change what a Mac offers; no-secrets: it never takes secrets
+  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
 
@@ -75,7 +75,6 @@ the Mac named as its last word.
   taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
   taskbox rollback                       go back to the version kept from the last update
   taskbox connect github ORG             make and install this Mac's GitHub App (setup's GitHub step)
-  taskbox remove [--now]                 take taskbox off this Mac
   taskbox version                        (or taskbox --version)`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
@@ -127,7 +126,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (!only || only === name) out.push(line(name, view.self, now, width));
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(`Pairing with ${p.peer}: code ${p.code}. If ${p.peer} shows the same, type: taskbox pair confirm ${p.peer} CODE-FROM-${p.peer}`);
+  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(`Pairing with ${p.peer}: code ${p.code}. If ${p.peer} shows the same, confirm it in the taskbox menu on this Mac.`);
   for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${n.action}]` : ""}`);
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
@@ -236,7 +235,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       }
     }
     case "offer": {
-      const { on, ws } = await macOf(rest);
+      const { v, on, ws } = await macOf(rest);
+      if (on && on !== v.name) return fail(`To change what ${on} offers, use the taskbox menu on ${on}.`);
       const o = offersOf(ws[0] ?? "");
       if (typeof o === "string") return fail(o);
       return answer(await send({ type: "set-offers", offers: o }, on), `${on ?? "this Mac"} now offers ${ws[0]}`);
@@ -372,7 +372,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       return r.ok ? (io.out(r.installed ? "taskbox is set up on this Mac." : "taskbox setup shows the next step."), 0) : fail(whyOf(r));
     }
     case "remove":
-      return answer(await send({ type: "remove", ...(flags.now ? { now: true } : {}) }), "Removing taskbox from this Mac. taskbox status shows each step.");
+      return fail("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
     default:
       return fail(`taskbox doesn't know "${cmd}".\n\n${USAGE}`);
   }

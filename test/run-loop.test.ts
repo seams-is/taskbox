@@ -12,6 +12,7 @@ import { pack } from "../src/shell/source.ts";
 import { realRun } from "../src/shell/run.ts";
 import { hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
 import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
+import { show, USAGE } from "../src/shell/main.ts";
 import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 
 setDefaultTimeout(60_000);
@@ -173,5 +174,20 @@ describe("check, log and the duplicates", () => {
     expect(await c.go("add", "x")).toBe(1);
     expect(await c.go("forget", "x")).toBe(1);
     expect(c.out.join("\n")).not.toContain("undefined");
+  });
+
+  test.serial("offers on another Mac and Remove point to the taskbox menu; help lists neither; pairing says confirm in the menu", async () => {
+    const { a } = await paired();
+    const c = cliFor(a.agent);
+    expect(await c.go("offer", "vm", "taskbox-1")).toBe(1);
+    expect(c.out.at(-1)).toBe("To change what taskbox-1 offers, use the taskbox menu on taskbox-1.");
+    expect(await c.go("offer", "vm,no-secrets")).toBe(0);
+    expect(await c.go("remove")).toBe(1);
+    expect(c.out.at(-1)).toBe("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
+    expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
+    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "taskbox-1", code: "123456" }] };
+    const text = show(v, 0).join("\n");
+    expect(text).toContain("confirm it in the taskbox menu on this Mac");
+    expect(text).not.toContain("pair confirm");
   });
 });

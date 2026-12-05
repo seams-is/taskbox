@@ -873,4 +873,44 @@ describe("security review fixes", () => {
     b.submit({ id: "j2" }, b.from(MAC_B));
     b.ok({ type: "cancel", by: b.me(), id: "j2" });
   });
+
+  test("M2: a running item is ended only by the Mac that placed it, or by the box", () => {
+    const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    for (const id of ["e1", "e2"]) {
+      b.submit({ id, memoryGB: 1 }, b.from(MAC_B));
+      b.ok({ type: "item-up", id });
+    }
+    b.no({ type: "end", by: b.from(MAC_C), id: "e1" }, /only mac-b, which placed e1, or taskbox-1 can end it/);
+    expect(b.item("e1").state).toBe("running");
+    b.ok({ type: "end", by: b.from(MAC_B), id: "e1" });
+    b.ok({ type: "end", by: b.me(), id: "e2" });
+    expect([b.item("e1").state, b.item("e2").state]).toEqual(["ending", "ending"]);
+  });
+
+  test("M2: a waiting item is moved only by the Mac that placed it, or by the box", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "m1" }, b.from(MAC_B));
+    b.submit({ id: "m2" }, b.from(MAC_B));
+    b.no({ type: "move", by: b.from(MAC_C), id: "m1", to: MAC_C }, /only mac-b, which placed m1, or taskbox-1 can move it/);
+    expect(b.item("m1").state).toBe("waiting");
+    b.ok({ type: "move", by: b.from(MAC_B), id: "m1", to: MAC_C });
+    b.ok({ type: "move", by: b.me(), id: "m2", to: MAC_C });
+    expect([b.item("m1").state, b.item("m2").state]).toEqual(["cancelled", "cancelled"]);
+  });
+
+  test("M2: a paired Mac unpairs only itself; cancelling a pairing is done at the Mac", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.no({ type: "unpair", by: b.from(MAC_C), peer: MAC_B }, /only taskbox-1 or mac-b itself can unpair mac-b/);
+    expect(b.m.peers[MAC_B]?.pairing).toBe("paired");
+    b.ok({ type: "unpair", by: b.from(MAC_C), peer: MAC_C });
+    b.ok({ type: "unpair", by: b.me(), peer: MAC_B });
+    expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
+    const d = paired(installed());
+    d.ok({ type: "pair", by: d.me(), peer: MAC_C, code: "111111", key: KEY_C });
+    d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /a person at this Mac/);
+    expect(d.m.peers[MAC_C]?.pairing).toBe("pairing");
+    d.ok({ type: "cancel-pairing", by: d.me(), peer: MAC_C });
+    expect(d.m.peers[MAC_C]?.pairing).toBe("not-paired");
+  });
 });
