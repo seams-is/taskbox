@@ -1,0 +1,55 @@
+# The engine
+
+`src/engine/` is the state machine the Mac app and the CLI both run. It is pure: no files, clock, network or processes. The shell around it (`src/shell/`) reads the world, sends events, and does the effects it hands back.
+
+## The model
+
+One Mac's model holds nine dimensions:
+
+- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's nine steps), Admission, each Item, each Service, and Pairing with each Mac.
+- **Observed**: Session (macOS's) and Reach (this Mac's view of each paired Mac).
+- **Computed** fresh from the model, never stored: Capacity and Health.
+
+`stored(model)` is what the shell writes to disk. Facts (VMs, RAM, failing checks, heartbeat, tailnet) come in as `facts` events and are never stored.
+
+## Changing it
+
+`step(model, event, now)` is the only way to change a model. It returns `{ model, effects, fired, refused? }`.
+
+1. A command (a person's or a peer's request) must come from this Mac, or from a paired Mac with its pinned key, signed within 5 min. An engine running as another user than the box's takes nothing. Approve, deny, confirming a pairing, setting up again and removing also need a person's yes: a signature by the Mac's person key, which Taskbox.app makes in the Secure Enclave on every Mac and uses only after Touch ID or the Mac's login password. The shell checks it (src/shell/person.ts) and alone sets `by.person`; no socket or flag stands in for it.
+2. The event fires the first declared row in `tables.ts` that leaves the current state and whose guard passes. A row may fire other declared rows (Pause now cancels what runs through W9 and W10).
+3. Every row with a `tick` trigger whose guard passes then fires, so automatic moves follow at once: a start when there is room, a timeout, an update at the first idle moment.
+4. The 17 invariants are checked on the result. A step that would break one is refused, and the model is left as it was.
+
+A refused step returns the reason. A person's request that doesn't apply now ("already paused by mac-b") is logged. A fact the table doesn't declare is logged as a bug.
+
+Time is always passed in. Staleness (40 s), lost contact (3 min), leases, the 3-minute proof, the 24-hour wait and the pairing code's 5 minutes are all judged against `now`.
+
+## Showing it
+
+`view(model, now)` gives this Mac's headline, each paired Mac's headline, what needs a person, and the alarms. Each headline is one of nine words: Setting up, Ready, Running, Paused, Updating, Removing, Needs you, Waiting for login, Offline. `status(model, now)` is the answer a box gives its peers; each peer derives its headline from it.
+
+## Tests
+
+`test/engine-*.test.ts`: every transition and guard, every invariant (and attempts to break it), the failure walks (crash, power cut, network split, full disk, an update failing midway, a VM leak, two Macs deciding at once, the account renamed, demoted or removed), and random events checked against the invariants after each one.
+
+## The shell
+
+`src/shell/` runs the engine. `taskbox agent run` is the background process: a per-user LaunchAgent, no root. It owns the one model, saved atomically in `~/Library/Application Support/taskbox/state.json` before any effect runs, and recovers at each start through `agent-started`. Each turn (5 s) it sends facts and a tick; every 15 s it reads each paired Mac. Work effects go to executors (`src/shell/effects.ts`); the rest are the shell's. The CLI (`src/shell/main.ts`) is a thin client on a 0700 socket that only the same uid may use. Macs talk HTTP on port 47821 only over the tailnet, so WireGuard encrypts it: the agent listens on its tailnet address alone, and answers and sends only to tailnet addresses. Every body is signed by the sender's Secure Enclave device key. A running item whose VM, runner or process ends by itself fails at once as `lost: <reason>` (`item-lost`).
+
+## State outside the engine
+
+A few things live in the shell, not the model, each for a reason:
+
+- **The shell's record** (`ShellRecord`, saved in the same atomic `state.json`): each paired Mac's address, the agent's crash restarts and boot, and the pinned person key. Addresses come from the network, not from a transition; restarts feed the Health facts.
+- **A pairing's nonces**, in memory for 5 min. The engine keeps the keys and code (P1); a restart drops the nonces, and the person pairs again.
+- **A service's tunnel token**, in memory only, so it is never on disk. A restart fails the service as interrupted (SV14).
+- **The account binding** (`binding.json`): the pkg's root-owned record of the box's one account, read at setup. The engine keeps the account it confirmed.
+- **The order of setup's steps** (`src/shell/setup.ts`): the engine records each step's state; a rerun resumes at the first step not done.
+- **Each item's order** (`items/ID/payload.json`, with its code's archive): written before the submit is applied and deleted if it's refused. Its secrets go once it runs or ends. Executors keep their own records of what runs (`work/`), and `agent-started` reconciles them.
+
+None of these can move a state by itself: each reaches the model only as an event.
+
+## Services
+
+`taskbox serve DIR|REPO@REF PORT` gives a server a public URL for a set time (default 1 h, at most 24 h). Its states: Starting, Live, Closing, Closed, Failed (`SV1` to `SV14`). It starts at once or says why not; there is no waiting. It runs in a fresh Linux VM behind Softnet, never on the box, with cloudflared (pinned by hash, fetched inside the VM) beside it: a Cloudflare quick tunnel by default, or your own domain with a tunnel token. Invariants 15 to 17: a service never outlives its time; a tokened one is never on a no-secrets box (turning no-secrets on closes it); Live needs a check from outside that passed within 2 min. The token stays in the agent's memory, never on disk. Every Mac lists services (`taskbox services`) and can close or extend them (`taskbox close ID`, `taskbox extend ID 30m`).

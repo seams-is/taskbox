@@ -1,11 +1,13 @@
 # A taskbox release, as a draft: run by a push of a tag vX.Y.Z on main, once the owner merges the
 # release PR. The repo's tag rule lets only the owner make v* tags, and the owner approves the run
 # (the release environment). It runs only from a tag, and only when the tag's commit is on main and
-# is a PR's merge; there is no run by hand, so no branch's copy of this file makes a draft. Then the
-# tarball (git archive of the tag under one top folder), the Tailscale build (two hosts, compared),
-# the revoke list and the statement, unsigned, all attached to a draft release. CI holds no signing
-# key and can't publish: the signer (signer/release.ts) on the signing Mac checks every file against GitHub (the PR,
-# main and this run), signs the statement and publishes it.
+# is a PR's merge; there is no run by hand, so no branch's copy of this file makes a draft.
+# It builds the release as the signing Mac will (release/build.sh: the engine, Taskbox.app, the pkg),
+# keeps the unsigned engine as the run's artifact "engine", and puts the tarball (git archive of the
+# tag under one top folder), the revoke list and the statement, unsigned, on a draft release. CI holds
+# no Developer ID or release key and can't publish: on the signing Mac, signer/release.ts checks the
+# draft against GitHub, builds again and compares the engine byte for byte with this run's, signs and
+# notarizes the pkg, adds it to the statement, signs the statement and publishes.
 
 name: release
 
@@ -20,22 +22,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tailscale:
-    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
-    # The ceiling for the called workflow's jobs. Its attach job asks for contents: write, and GitHub
-    # refuses the file if the caller allows less, though that job is skipped here (attach: false).
-    # Its build and compare jobs set their own empty permissions.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/build-tailscale.yml
-    with:
-      attach: false
-
   draft:
-    needs: tailscale
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: macos-26
+    timeout-minutes: 30
     environment: release
     permissions:
       contents: write
@@ -49,7 +39,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: The version is a release's, and its tag is on main
+      - name: The version is a release's and the app's, and its tag is on main
         shell: bash
         run: |
           set -euo pipefail
@@ -59,6 +49,8 @@ jobs:
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "::error::$TAG's commit isn't on main"; exit 1; }
           [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?$ ]] || { echo "::error::$VERSION isn't a release version"; exit 1; }
+          app=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' src/shell/service.ts)
+          [ "$app" = "$VERSION" ] || { echo "::error::the app at $TAG is $app, not $VERSION (SHELL_VERSION in src/shell/service.ts)"; exit 1; }
       - uses: ./.github/actions/bun
       - name: The revoke list, every revoke so far
         shell: bash
@@ -78,29 +70,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/out"; mkdir -p "$out"
-          bash release/tarball.sh "$GITHUB_SHA" "$out/taskbox-v${VERSION}.tar.gz"
+          bash release/tarball.sh "$GITHUB_SHA" "$RUNNER_TEMP/out/taskbox-v${VERSION}.tar.gz"
           echo "TREE=$(git rev-parse "${GITHUB_SHA}^{tree}")" >> "$GITHUB_ENV"
-      - name: The Tailscale build
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0, GitHub-owned
+      - name: The build, unsigned (the engine, Taskbox.app and the pkg)
+        shell: bash
+        run: |
+          set -euo pipefail
+          release/build.sh "$RUNNER_TEMP/build"
+          cd / && "$GITHUB_WORKSPACE/app/build/Taskbox.app/Contents/Helpers/taskbox" help < /dev/null > /dev/null
+      - name: The engine, for the signer to compare
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2, GitHub-owned
         with:
-          name: tailscale-macos
-          path: ${{ runner.temp }}/ts
+          name: engine
+          path: ${{ runner.temp }}/build/engine
+          if-no-files-found: error
       - name: The statement, unsigned
         shell: bash
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          ts="tailscale-$(jq -r .tailscale.version versions.json 2>/dev/null || echo build).tar.gz"
-          (cd "$RUNNER_TEMP/ts" && chmod 755 tailscale tailscaled && chmod 644 LICENSE-tailscale LICENSE-go && tar --owner=0 --group=0 --numeric-owner --mtime='2000-01-01 00:00Z' -czf "$out/$ts" tailscale tailscaled LICENSE-tailscale LICENSE-go)
-          # The asset must be the build versions.json pins, which boxes check again on install.
-          want=$(jq -r .tailscale.sha256 versions.json)
-          got=$(sha256sum "$out/$ts" | cut -d' ' -f1)
-          [ "$got" = "$want" ] || { echo "::error::the Tailscale build is $got, and versions.json pins $want"; exit 1; }
           pr=$(gh api "repos/${GH_REPO}/commits/${GITHUB_SHA}/pulls" | jq --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)][0]')
           number=$(jq -r .number <<<"$pr"); merged=$(jq -r .merged_at <<<"$pr"); title=$(jq -r .title <<<"$pr")
           [ "$number" != "null" ] || { echo "::error::$GITHUB_SHA isn't the merge of a PR into main"; exit 1; }
-          bun release/draft.ts "$VERSION" "$GITHUB_SHA" "$TREE" "$out/taskbox-v${VERSION}.tar.gz" "$number" "$merged" "$title" "$out/$ts" "$out/signers-revokes.json" > "$out/statement.json"
+          bun release/draft.ts "$VERSION" "$GITHUB_SHA" "$TREE" "$out/taskbox-v${VERSION}.tar.gz" "$number" "$merged" "$title" "$out/signers-revokes.json" > "$out/statement.json"
           cat "$out/statement.json"
       - name: The draft
         shell: bash
@@ -108,10 +100,12 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/out"
           gh release create "v${VERSION}" --draft --verify-tag --title "taskbox ${VERSION}" \
-            --notes "Unsigned draft from run ${GITHUB_RUN_ID} at ${GITHUB_SHA}. bun signer/release.ts ${VERSION} on the signing Mac checks, signs and publishes it." \
-            "$out"/statement.json "$out"/taskbox-v${VERSION}.tar.gz "$out"/tailscale-*.tar.gz "$out"/signers-revokes.json
+            --notes "Unsigned draft from run ${GITHUB_RUN_ID} at ${GITHUB_SHA}. bun signer/release.ts ${VERSION} on the signing Mac adds the signed, notarized pkg, signs the statement and publishes." \
+            "$out"/statement.json "$out"/taskbox-v${VERSION}.tar.gz "$out"/signers-revokes.json
           {
             echo "### Draft v${VERSION}"
+            echo
+            echo "engine (unsigned): $(shasum -a 256 "$RUNNER_TEMP/build/engine" | cut -c1-64)"
             echo
             echo '```'
             cat "$out/statement.json"

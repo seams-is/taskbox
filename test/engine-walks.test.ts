@@ -1,0 +1,287 @@
+// The failure walks of state-machine.md, end to end: the box's engine and a peer's engine side by side, the
+// peer reading the box's status as it would over the tailnet. Then the headlines the combined states give.
+import { describe, expect, test } from "bun:test";
+import { view, WORDS, type Model } from "../src/engine/index.ts";
+import { ALL_OFFERS, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
+
+const BOX_KEY = "key-box-1";
+// taskbox-1 and mac-b, paired both ways, clocks together; mac-c paired with mac-b only.
+function pair2() {
+  const box = paired(installed(ALL_OFFERS, MANY));
+  const b = paired(installed({ vm: false, host: false, github: false, noSecrets: false }, undefined, MAC_B), [[BOX, BOX_KEY]]);
+  const tick = (dt: number) => {
+    box.at(dt).ok({ type: "tick" });
+    b.at(dt).ok({ type: "tick" });
+  };
+  relay(box, b, BOX_KEY);
+  return { box, b, tick };
+}
+const word = (m: Model, now: number, peer?: string) => {
+  const v = view(m, now);
+  return peer ? v.peers.find((p) => p.name === peer)?.headline : v.self;
+};
+
+describe("failure walks", () => {
+  test("agent crash: launchd restarts it, recovery fails the lost work as interrupted, and a restart loop is a bug", () => {
+    const { box, b } = pair2();
+    box.submit({ id: "j" }, box.from(MAC_B));
+    box.ok({ type: "item-up", id: "j" });
+    const r = box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(box.item("j")).toMatchObject({ state: "failed", reason: "interrupted" });
+    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "j", text: "interrupted" });
+    expect(r.effects).toContainEqual({ do: "delete-stale-runners" });
+    relay(box, b, BOX_KEY);
+    expect(view(b.m, b.now).alarms).toEqual([]);
+    box.ok({ type: "facts", facts: { restarts: { count: 3, since: box.now - H } } });
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", action: "Report a bug" });
+    expect(view(box.m, box.now).alarms.map((a) => a.kind)).toEqual(["failing"]);
+    // Nothing new starts while taskbox is failing.
+    box.submit({ id: "k" });
+    expect(box.item("k").state).toBe("waiting");
+  });
+
+  test("a FileVault box that goes quiet may be at its unlock screen: peers say to unlock it; one that didn't announce it shows plain Offline", () => {
+    const { box, b, tick } = pair2();
+    relay(box, b, BOX_KEY);
+    expect(b.m.peers[BOX]!.read!.status).not.toHaveProperty("fileVault");
+    box.ok({ type: "facts", facts: { fileVault: true } });
+    relay(box, b, BOX_KEY);
+    expect(b.m.peers[BOX]!.read!.status.fileVault).toBe(true);
+    tick(41 * S);
+    tick(3 * M);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing" });
+    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing, or log in there" });
+    const other = pair2();
+    other.box.ok({ type: "facts", facts: { fileVault: false } });
+    relay(other.box, other.b, BOX_KEY);
+    other.tick(41 * S);
+    other.tick(3 * M);
+    expect(word(other.b.m, other.b.now, BOX)).toMatchObject({ word: "Offline", detail: "off, asleep or off the network: check taskbox-1 is on and signed in to Tailscale" });
+  });
+
+  test("power cut: Stale, Offline with lost contact, Waiting for login, then the work shows interrupted", () => {
+    const { box, b, tick } = pair2();
+    box.ok({ type: "facts", facts: { sleeps: true } });
+    box.submit({ id: "j" }, box.from(MAC_B));
+    box.ok({ type: "item-up", id: "j" });
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)?.word).toBe("Running");
+    tick(41 * S); // the box is down: no answers
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Running", grey: true, asOf: b.now - 41 * S });
+    tick(3 * M);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake taskbox-1, or turn its sleep off in System Settings" });
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j", peer: BOX }));
+    // It boots to the login window: its Tailscale is up, taskbox isn't.
+    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
+    expect(word(b.m, b.now, BOX)?.word).toBe("Waiting for login");
+    for (const to of ["down", "logged-out", "logged-in"] as const) box.ok({ type: "session", to });
+    box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)?.word).toBe("Ready");
+    expect(view(b.m, b.now).alarms).toEqual([]);
+    expect(box.item("j").reason).toBe("interrupted");
+  });
+
+  test("network split: each side carries on; run elsewhere warns it may run twice; the cancel goes when the split heals", () => {
+    const { box, b, tick } = pair2();
+    const c = paired(installed(ALL_OFFERS, MANY, MAC_C), [[MAC_B, KEY_B]]);
+    paired(b, [[MAC_C, "key-c-1"]]);
+    box.submit({ id: "j" }, box.from(MAC_B));
+    box.ok({ type: "item-up", id: "j" });
+    box.ok({ type: "item-beat", id: "j", until: box.now + H });
+    relay(box, b, BOX_KEY);
+    tick(4 * M);
+    expect(box.item("j").state).toBe("running"); // the box holds it and keeps running it
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j" }));
+    b.ok({ type: "run-elsewhere", by: b.me(), peer: BOX, id: "j" });
+    c.submit({ id: "j" }, c.from(MAC_B));
+    relay(c, b, "key-c-1");
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: taskbox job cancel j MAC$/) }));
+    // Meanwhile the box finishes it. The split heals; the waiting cancel goes, and is told it came too late.
+    box.ok({ type: "item-finished", id: "j", result: "exit 0" });
+    box.ok({ type: "cleaned-up", id: "j" });
+    const r = relay(box, b, BOX_KEY);
+    expect(r.effects).toEqual([{ do: "send-cancel", peer: BOX, id: "j" }]);
+    const late = box.no({ type: "cancel", by: box.from(MAC_B), id: "j" }, /j is done \(exit 0\)/);
+    expect(late.refused?.bug).toBe(false);
+    b.ok({ type: "cancel-delivered", peer: BOX, id: "j" });
+    expect(b.m.peers[BOX]?.pendingCancels).toEqual([]);
+  });
+
+  test("full disk: no new starts, Needs you to free space, the newest work ended at the hard floor, then work resumes", () => {
+    const { box, b } = pair2();
+    box.submit({ id: "old" });
+    box.ok({ type: "item-up", id: "old" });
+    box.at(S).submit({ id: "new" });
+    box.ok({ type: "item-up", id: "new" });
+    box.ok({ type: "facts", facts: { failing: ["disk"] } });
+    box.submit({ id: "next" });
+    expect(box.item("next").state).toBe("waiting");
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "disk low: no new work starts", action: "Free space" });
+    box.ok({ type: "facts", facts: { failing: ["disk", "disk-hard"] } });
+    expect(box.item("new").ending).toEqual({ to: "failed", reason: "disk" });
+    expect(box.item("old").state).toBe("running");
+    box.ok({ type: "cleaned-up", id: "new" });
+    box.ok({ type: "facts", facts: { failing: [] } });
+    expect(box.item("next").state).toBe("starting");
+    expect(word(box.m, box.now)?.word).toBe("Running");
+  });
+
+  test("an update failing midway: a power cut mid-proof swaps back at the next start; mid-swap is asked again", () => {
+    const { box, b } = pair2();
+    box.ok({ type: "update-now", by: box.from(MAC_B), version: "4.1.0", verified: true });
+    expect(box.m.install.updating?.phase).toBe("replacing");
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Updating", detail: "to v4.1.0: replacing" });
+    // Power cut mid-swap: the old app starts, and is asked to swap again.
+    let r = box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(r.effects).toContainEqual({ do: "swap-app", to: "4.1.0" });
+    expect(box.m.install.updating?.phase).toBe("replacing");
+    r = box.ok({ type: "agent-started", version: "4.1.0", alive: [] });
+    expect(r.fired).toContain("U2");
+    // Within the window a restart proves again; after it, the marker says swap back.
+    r = box.at(M).ok({ type: "agent-started", version: "4.1.0", alive: [] });
+    expect(r.effects).toContainEqual({ do: "run-proof" });
+    r = box.at(10 * M).ok({ type: "agent-started", version: "4.1.0", alive: [] });
+    expect(r.fired).toContain("U3");
+    expect(r.effects).toContainEqual({ do: "swap-back", to: "4.0.0" });
+    r = box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(r.fired).toContain("I7");
+    expect(box.m.install).toMatchObject({ state: "installed", version: "4.0.0", bad: ["4.1.0"] });
+    expect(r.effects).toContainEqual(expect.objectContaining({ do: "notify" }));
+  });
+
+  test("VM leak: leaked VMs are swept each turn and counted until gone; one that won't stop needs a person", () => {
+    const { box } = pair2();
+    const leaked = [1, 2].map((n) => ({ name: `tb-gone-${n}`, os: "macos" as const, taskbox: true, memoryGB: 8 }));
+    const r = box.ok({ type: "facts", facts: { vms: leaked } });
+    expect(r.effects).toEqual(leaked.map((v) => ({ do: "stop-vm", vm: v.name, why: "leak: no item owns it" })));
+    box.submit({ id: "mac", kind: "macos" });
+    expect(box.item("mac").state).toBe("waiting");
+    expect(word(box.m, box.now)).toMatchObject({ word: "Running", detail: "2 VMs outside taskbox; macOS full" });
+    box.ok({ type: "facts", facts: { failing: ["admin"] } });
+    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", action: "Ask an admin" });
+    box.ok({ type: "facts", facts: { failing: [], vms: [] } });
+    expect(box.item("mac").state).toBe("starting");
+  });
+
+  test("two Macs deciding at once: pause wins, the first approval wins, one update at a time, ids are idempotent", () => {
+    const box = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    box.ok({ type: "pause", by: box.from(MAC_B) });
+    const seenByB = box.m.admission.generation;
+    box.ok({ type: "pause-now", by: box.from(MAC_C) });
+    box.no({ type: "resume", by: box.from(MAC_B), generation: seenByB }, /paused again by mac-c/);
+    box.ok({ type: "resume", by: box.from(MAC_C), generation: box.m.admission.generation });
+    box.submit({ id: "h", kind: "host" }, box.from(MAC_B));
+    box.ok({ type: "approve", by: box.from(MAC_C), id: "h" });
+    box.no({ type: "approve", by: box.from(MAC_B), id: "h" }, /already approved by mac-c/);
+    box.submit({ id: "late", rank: 1 }, box.from(MAC_C));
+    box.ok({ type: "update-now", by: box.from(MAC_B), version: "4.1.0", verified: true });
+    box.no({ type: "update-now", by: box.from(MAC_C), version: "4.1.0", verified: true }, /updating already/);
+    // A lost reply: mac-b sends the same id again and gets the same item back.
+    box.submit({ id: "r" }, box.from(MAC_B));
+    expect(box.submit({ id: "r" }, box.from(MAC_B)).fired).toEqual(["W2.x(r)"]);
+    expect(Object.keys(box.m.items).filter((i) => i === "r")).toHaveLength(1);
+  });
+
+  test("two Macs placing work at once: the box orders it by class, then age", () => {
+    const box = paired(installed(ALL_OFFERS, { macos: 2, linux: 1, host: 1 }), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    box.ok({ type: "pause", by: box.me() });
+    box.submit({ id: "c-jobs" }, box.from(MAC_C));
+    box.at(S).submit({ id: "b-merge", rank: 0, className: "merge" }, box.from(MAC_B));
+    const r = box.ok({ type: "resume", by: box.me(), generation: box.m.admission.generation });
+    expect(r.fired).toEqual(["A4", "W6(b-merge)"]);
+  });
+
+  test("the account renamed, demoted or removed", () => {
+    const { box, b, tick } = pair2();
+    box.ok({ type: "account-read", account: { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "newname" } });
+    relay(box, b, BOX_KEY);
+    expect(b.m.peers[BOX]?.read?.status.account).toBe("newname");
+    // Demoted to standard: nothing changes; something only an admin can do is Needs you, and work still runs.
+    box.ok({ type: "facts", facts: { failing: ["admin"] } });
+    box.submit({ id: "j" }, box.from(MAC_B));
+    expect(box.item("j").state).toBe("starting");
+    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", detail: "an admin must approve" });
+    box.ok({ type: "facts", facts: { failing: [] } });
+    box.ok({ type: "item-up", id: "j" });
+    relay(box, b, BOX_KEY);
+    // Removed: the agent goes with it. Peers see Offline and lost contact, never a rerun.
+    tick(4 * M);
+    expect(word(b.m, b.now, BOX)?.word).toBe("Offline");
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j" }));
+    const next = new Box({ ...structuredClone(box.m), self: { name: BOX, uid: 502 } });
+    next.now = box.now;
+    next.no({ type: "agent-started", version: "4.0.0", alive: [] }, /runs as newname/);
+    next.ok({ type: "set-up-again", by: next.me(), account: { uid: 502, guid: "g-502", name: "other" }, boundAccountGone: true });
+    expect(next.item("j")).toMatchObject({ state: "failed", reason: "interrupted: the box's account was removed" });
+    relay(next, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)?.word).toBe("Setting up");
+    expect(view(b.m, b.now).alarms).toEqual([]);
+  });
+});
+
+describe("headlines of the combined states (section 6)", () => {
+  test("the nine words, with their detail and one action", () => {
+    const box = paired(installed(ALL_OFFERS, MANY));
+    const self = () => view(box.m, box.now).self;
+    expect(self()).toEqual({ word: "Ready", detail: "waiting for work" });
+    box.submit({ id: "a" });
+    box.submit({ id: "ws", shape: "workspace" });
+    expect(self()).toEqual({ word: "Running", detail: "2 jobs" });
+    box.ok({ type: "pause", by: box.from(MAC_B) });
+    expect(self()).toMatchObject({ word: "Paused", detail: "by mac-b; 2 finishing" });
+    box.ok({ type: "pause-now", by: box.me() });
+    for (const id of ["a", "ws"]) box.ok({ type: "cleaned-up", id });
+    expect(self()).toMatchObject({ word: "Paused", detail: "by taskbox-1", action: "Resume" });
+    box.ok({ type: "facts", facts: { failing: ["github"] } });
+    expect(self()).toMatchObject({ word: "Needs you", detail: "GitHub jobs: reconnect GitHub", action: "Reconnect GitHub" });
+    box.ok({ type: "facts", facts: { failing: ["memory"] } });
+    expect(self().word).toBe("Paused"); // memory pressure is a reason, not Needs you
+    box.ok({ type: "resume", by: box.me(), generation: box.m.admission.generation });
+    box.ok({ type: "facts", facts: { failing: [] } });
+    box.submit({ id: "b" });
+    box.ok({ type: "update-now", by: box.me(), version: "4.1.0", verified: true });
+    expect(self()).toEqual({ word: "Updating", detail: "to v4.1.0: waiting for 1 job" });
+    const r = paired(installed());
+    r.ok({ type: "remove", by: r.me() });
+    expect(view(r.m, r.now).self.word).toBe("Removing");
+    const s = new Box();
+    s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    s.ok({ type: "setup-step", step: "offers", state: "done" });
+    s.ok({ type: "setup-step", step: "account", state: "waiting-on-you", detail: "confirm the account" });
+    expect(view(s.m, s.now).self).toEqual({ word: "Setting up", detail: "step 2 of 8: waiting for confirm the account" });
+    expect(view(s.m, s.now).needsYou).toEqual([{ mac: BOX, text: "confirm the account", action: "account" }]);
+  });
+
+  test("whole-Mac work holds the box: Running, others waiting", () => {
+    const box = installed(ALL_OFFERS, MANY);
+    box.submit({ id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 32 });
+    expect(view(box.m, box.now).needsYou).toEqual([{ mac: BOX, text: "w from taskbox-1 asks to run", action: "Approve or Deny", id: "w" }]);
+    box.ok({ type: "approve", by: box.me(), id: "w" });
+    box.submit({ id: "j" });
+    expect(box.item("j").state).toBe("waiting");
+    expect(view(box.m, box.now).self.word).toBe("Running");
+  });
+
+  test("a peer: key changed, version mismatch and this Mac offline", () => {
+    const { b } = pair2();
+    b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is newer than this Mac's: update this Mac", action: "Update" });
+    b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is older than this Mac's: update it", action: "Update" });
+    b.ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
+    b.at(10 * M);
+    const v = view(b.m, b.now);
+    expect(v.banner).toBe("This Mac is offline: sign in to Tailscale");
+    expect(v.peers[0]?.reach).toBe("stale");
+    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: {} } } });
+    b.ok({ type: "peer-answered", peer: BOX, key: "a-new-key", protocol: 1, status: b.m.peers[BOX]!.read!.status });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "taskbox-1 has a new key", action: "Pair again" });
+    expect(view(b.m, b.now).alarms.map((a) => a.kind)).toContain("key-changed");
+    for (const p of view(b.m, b.now).peers) expect(WORDS).toContain(p.headline!.word);
+  });
+});

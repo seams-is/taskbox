@@ -1,16 +1,20 @@
 #!/usr/bin/env bun
 // The release signer, for the maintainer only: bun signer/release.ts VERSION tags main's merge commit,
-// waits for the release run, checks the draft against GitHub, signs statement.json with the Secure
-// Enclave key and publishes. Each step looks at GitHub first, so running it again picks up where it
-// stopped. It reuses the code boxes verify with (src/release.ts), so what it signs is what they accept.
-import { createHash } from "node:crypto";
+// waits for the release run, checks the draft against GitHub, builds the release here (release/build.sh)
+// and checks its engine is byte for byte the release run's, signs the app and the pkg with the keychain's
+// Developer ID identities and notarizes the pkg (keychain profile taskbox-notary), adds the pkg to the
+// statement, signs statement.json with the Secure Enclave key and publishes. Each step looks at GitHub
+// first, so running it again picks up where it stopped. It reuses the code boxes verify with
+// (src/release.ts), so what it signs is what they accept.
+import { createHash, X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTar } from "../src/controller/unpack.ts";
-import { gitTreeSha } from "../src/hop.ts";
-import { describeStatement, NAMESPACE, parseStatement, SIGNATURE, signerPrints, STATEMENT, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
+import { readTar } from "../src/release/unpack.ts";
+import { gitTreeSha } from "../src/release/tree.ts";
+import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, signerPrints, STATEMENT, statementText, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
 import { listOf, REVOKES } from "../src/release/revokes.ts";
+import { TEAM } from "../src/shell/update/app.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
 const KEYGEN = "/usr/bin/ssh-keygen";
@@ -19,6 +23,10 @@ const GH = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
 const MAIN = "main";
 const WORKFLOW = ".github/workflows/release.yml";
 const SIGNERS = "signers/allowed_signers";
+// The release run's artifact and release/build.sh's file: the engine, compiled and unsigned.
+const ENGINE = "engine";
+// What the release is built from: a change in any of these isn't the code being released.
+const BUILT_FROM = ["signer", "src", "app", "release", "versions.json", "package.json", "bun.lock"];
 
 export type Run = { code: number; stdout: string; stderr: string };
 export interface Deps {
@@ -28,6 +36,9 @@ export interface Deps {
   gh(args: string[]): Promise<Run>;
   keygen(args: string[]): Promise<Run>; // /usr/bin/ssh-keygen with the Secure Enclave provider
   git(args: string[]): Promise<Run>; // /usr/bin/git in the clone the signer runs from
+  // release/build.sh OUT --notarize in that clone, signed with the keychain's Developer ID identities; its
+  // output goes to the terminal. 0 when OUT holds the engine and the notarized, stapled pkg.
+  build(out: string): Promise<number>;
   verify: VerifyDeps;
   out(line: string): void;
   sleep(ms: number): Promise<void>;
@@ -66,12 +77,12 @@ async function draftOf(d: Deps, tag: string): Promise<{ isDraft: boolean; url: s
 
 // Step 1: the tag, on main's latest commit when that is a PR's merge, which is all the release run takes.
 // No root-owned copy guards the signer, so it runs only as the commit it releases: this clone's HEAD is
-// that commit, which GitHub shows is on main, and nothing under signer/ or src/ differs from it.
+// that commit, which GitHub shows is on main, and nothing the release is built from differs from it.
 async function cloneMatches(d: Deps, commit: string): Promise<void> {
   const head = (await d.git(["rev-parse", "HEAD"])).stdout.trim();
   if (head !== commit) throw new Stop(`this clone is at ${clean(head).slice(0, 7) || "no commit"}, and the release is ${commit.slice(0, 7)}. Run git switch main && git pull, then run this again.`);
-  const st = await d.git(["status", "--porcelain", "--untracked-files=all", "--", "signer", "src"]);
-  if (st.code !== 0 || st.stdout.trim()) throw new Stop(`this clone has changes under signer/ or src/ (git status shows them), so it isn't the code being released. Commit or remove them, then run this again.`);
+  const st = await d.git(["status", "--porcelain", "--untracked-files=all", "--", ...BUILT_FROM]);
+  if (st.code !== 0 || st.stdout.trim()) throw new Stop(`this clone has changes in what the release is built from (${BUILT_FROM.join(", ")}; git status shows them), so it isn't the code being released. Commit or remove them, then run this again.`);
 }
 
 async function tagMain(d: Deps, tag: string): Promise<string> {
@@ -109,18 +120,23 @@ async function waitRun(d: Deps, tag: string, commit: string): Promise<void> {
   }
 }
 
-// Steps 3 and 4: every file of the draft against its statement, and the statement against GitHub.
+// Steps 3 and 4: every file of the draft against its statement, and the statement against GitHub. The pkg
+// is the signer's own (step 5), so a pkg already on the draft is only kept if its signed statement verifies.
 async function check(d: Deps, tag: string, dir: string, names: string[]) {
   await gh(d, ["release", "download", tag, "--repo", d.repo, "--dir", dir, "--clobber"], "download the draft");
   const file = (n: string) => new Uint8Array(readFileSync(join(dir, n)));
   const text = new TextDecoder().decode(file(STATEMENT));
   const s = parseStatement(text);
   if (!s || s.tag !== tag) throw new Stop(`the draft's statement.json isn't a ${tag} statement boxes read. Delete the draft and re-run the release run.`);
-  const extra = names.filter((n) => n !== STATEMENT && n !== SIGNATURE && n !== s.tarball && s.assets[n] === undefined);
+  const pkg = pkgName(s.version);
+  const extra = names.filter((n) => n !== STATEMENT && n !== SIGNATURE && n !== pkg && n !== s.tarball && s.assets[n] === undefined);
   if (extra.length) throw new Stop(`the draft holds ${clean(extra.join(", "))}, which the statement doesn't name, and boxes refuse that. Delete it from the draft, then run this again.`);
+  // The revoke list among them: the updater takes no release without it.
+  const missing = Object.keys(s.assets).filter((n) => n !== pkg && !names.includes(n));
+  if (missing.length) throw new Stop(`the draft has no ${clean(missing.join(", "))}, which its statement names, and the updater refuses a release without it. Delete the draft and re-run the release run.`);
   const tgz = file(s.tarball);
   if (sha(tgz) !== s.sha256) throw new Stop(`the draft's tarball isn't the one its statement names. Delete the draft and re-run the release run.`);
-  for (const [n, h] of Object.entries(s.assets)) if (sha(file(n)) !== h) throw new Stop(`the draft's ${clean(n)} isn't the one its statement names. Delete the draft and re-run the release run.`);
+  for (const [n, h] of Object.entries(s.assets)) if (n !== pkg && sha(file(n)) !== h) throw new Stop(`the draft's ${clean(n)} isn't the one its statement names. Delete the draft and re-run the release run.`);
   const list = listOf(s, s.assets[REVOKES] === undefined ? undefined : file(REVOKES));
   if (typeof list === "string") throw new Stop(`the draft's revoke list: ${list}`);
   const latest = await d.gh(["api", `repos/${d.repo}/releases/latest`]);
@@ -147,7 +163,8 @@ async function check(d: Deps, tag: string, dir: string, names: string[]) {
   if (pr.merged !== true || pr.base?.ref !== MAIN || pr.merge_commit_sha !== s.commit) throw new Stop(`${s.commit.slice(0, 7)} isn't PR #${s.pr}'s merge into ${MAIN}. Delete the draft and the tag.`);
   const cmp = await api(d, `repos/${d.repo}/compare/${MAIN}...${s.commit}`, `compare with ${MAIN}`);
   if (cmp.status !== "identical" && cmp.status !== "behind") throw new Stop(`${s.commit.slice(0, 7)} isn't on ${MAIN}. Delete the draft and the tag.`);
-  if (!(await runsOf(d, tag, s.commit)).some((r) => r.conclusion === "success")) throw new Stop(`no finished release run made this draft from ${tag}. Delete the draft and the tag, then run this again.`);
+  const run = (await runsOf(d, tag, s.commit)).find((r) => r.conclusion === "success");
+  if (!run) throw new Stop(`no finished release run made this draft from ${tag}. Delete the draft and the tag, then run this again.`);
   await cloneMatches(d, s.commit);
   d.out(`         ${tag} on ${d.repo}, checked against GitHub:`);
   for (const l of describeStatement(s)) d.out(`       ${l}`);
@@ -155,7 +172,8 @@ async function check(d: Deps, tag: string, dir: string, names: string[]) {
   d.out(`         Tree:    ${s.tree}, the tarball's files`);
   d.out(`         Revokes: ${list.transitions.length}, none dropped`);
   done(d, `the draft's files are the commit's and its statement's`);
-  return { s, text, pinned: readFileSync(join(unpacked, SIGNERS), "utf8") };
+  const signedPkg = names.includes(pkg) && s.assets[pkg] !== undefined && sha(file(pkg)) === s.assets[pkg];
+  return { s, text, pkg, signedPkg, runId: String(run.id), pinned: readFileSync(join(unpacked, SIGNERS), "utf8") };
 }
 
 export async function fingerprint(d: Pick<Deps, "keygen" | "key">): Promise<string> {
@@ -172,27 +190,49 @@ export async function fingerprint(d: Pick<Deps, "keygen" | "key">): Promise<stri
   return fp;
 }
 
-// Steps 5 and 6. A signature already on the draft that verifies is kept, so a run again needs no second touch.
+// Step 5: the release built here, its engine byte for byte the release run's, the app and the pkg signed with
+// Developer ID and the pkg notarized and stapled. Returns the statement with the pkg added.
+async function buildPkg(d: Deps, c: Awaited<ReturnType<typeof check>>): Promise<{ text: string; pkg: string }> {
+  const out = mkdtempSync(join(d.work, "build-"));
+  d.out(waiting(`for the build: Taskbox.app and ${c.pkg}, signed with Developer ID and notarized by Apple. This takes some minutes.`));
+  if ((await d.build(out)) !== 0) throw new Stop(`the build stopped (its output is above). Nothing was uploaded. Fix what it says, then run this again.`);
+  const theirs = join(out, "release-run");
+  await gh(d, ["run", "download", c.runId, "--repo", d.repo, "--name", ENGINE, "--dir", theirs], "give the release run's engine");
+  const mine = sha(new Uint8Array(readFileSync(join(out, ENGINE))));
+  if (mine !== sha(new Uint8Array(readFileSync(join(theirs, ENGINE))))) throw new Stop(`the engine built here isn't byte for byte the one the release run built from ${c.s.tag}, so this Mac's build differs (bun, or files outside git). Nothing was uploaded. Report this as a bug.`);
+  done(d, `the engine built here is byte for byte the release run's (${mine})`);
+  const pkg = join(out, c.pkg);
+  const assets = Object.fromEntries(Object.entries(c.s.assets).filter(([n]) => n !== c.pkg));
+  const text = statementText({ ...c.s, assets: { ...assets, [c.pkg]: sha(new Uint8Array(readFileSync(pkg))) } });
+  if (!parseStatement(text)) throw new Stop(`the statement with ${c.pkg} added doesn't read as boxes read it. Nothing was uploaded. Report this as a bug.`);
+  d.out(`         The statement to sign:`);
+  for (const l of describeStatement(parseStatement(text)!)) d.out(`       ${l}`);
+  done(d, `built, signed and notarized ${c.pkg}`);
+  return { text, pkg };
+}
+
+// Steps 6 and 7. A signed statement already on the draft that names the pkg there and verifies is kept, so a
+// run again needs no second build or touch.
 async function signAndPublish(d: Deps, tag: string, dir: string, c: Awaited<ReturnType<typeof check>>, hadSig: boolean): Promise<void> {
   const fp = await fingerprint(d);
   const pins = signerPrints(c.pinned);
   if (!pins.includes(fp)) throw new Stop(`the key at ${d.key} is ${fp}, and ${tag} pins ${pins.join(", ") || "none"}. Sign on the Mac whose key the release pins.`);
-  const message = new TextEncoder().encode(c.text);
-  let sig = hadSig ? new Uint8Array(readFileSync(join(dir, SIGNATURE))) : undefined;
-  if (sig && (await verifySigned(d.verify, { message, signature: sig, pinned: c.pinned, workRoot: d.work })).ok) done(d, `statement.json is already signed on the draft`);
+  const had = hadSig && c.signedPkg ? new Uint8Array(readFileSync(join(dir, SIGNATURE))) : undefined;
+  if (had && (await verifySigned(d.verify, { message: new TextEncoder().encode(c.text), signature: had, pinned: c.pinned, workRoot: d.work })).ok) done(d, `${c.pkg} and the signed statement are already on the draft`);
   else {
+    const b = await buildPkg(d, c);
+    const message = new TextEncoder().encode(b.text);
     const at = mkdtempSync(join(d.work, "sign-"));
     const file = join(at, STATEMENT);
-    writeFileSync(file, c.text);
+    writeFileSync(file, b.text);
     d.out(waiting(`for Touch ID to sign the statement above with ${fp}. Cancel it to stop.`));
     const r = await d.keygen(["-Y", "sign", "-n", NAMESPACE, "-f", d.key, file]);
     if (r.code !== 0) throw new Stop(`ssh-keygen didn't sign: ${clean(r.stderr) || `exit ${r.code}`}. If you cancelled Touch ID, run this again when ready.`);
-    sig = new Uint8Array(readFileSync(`${file}.sig`));
-    const v = await verifySigned(d.verify, { message, signature: sig, pinned: c.pinned, workRoot: d.work });
+    const v = await verifySigned(d.verify, { message, signature: new Uint8Array(readFileSync(`${file}.sig`)), pinned: c.pinned, workRoot: d.work });
     if (!v.ok) throw new Stop(`the new signature doesn't verify as boxes check it: ${v.why}. Nothing was uploaded. Report this as a bug.`);
     if ((await tagCommit(d, tag)) !== c.s.commit) throw new Stop(`${tag} moved while you read. Nothing was uploaded. Run this again to read it afresh.`);
-    await gh(d, ["release", "upload", tag, "--repo", d.repo, file, `${file}.sig`, "--clobber"], "take the signature");
-    done(d, `signed statement.json with ${fp}`);
+    await gh(d, ["release", "upload", tag, "--repo", d.repo, b.pkg, file, `${file}.sig`, "--clobber"], `take ${c.pkg} and the signed statement`);
+    done(d, `signed statement.json with ${fp}, and put it on the draft with ${c.pkg}`);
   }
   if ((await tagCommit(d, tag)) !== c.s.commit) throw new Stop(`${tag} moved. Nothing was published. Delete the draft and the tag, then run this again.`);
   await gh(d, ["release", "edit", tag, "--repo", d.repo, "--draft=false", `--prerelease=${c.s.channel === "beta"}`, `--latest=${c.s.channel === "stable"}`], "publish the release");
@@ -225,6 +265,27 @@ export async function release(d: Deps, version: string): Promise<number> {
   }
 }
 
+// The keychain's Developer ID identities to sign with: of the team the app pins (TEAM), the one that expires last
+// of each kind. found: security find-identity -v's lines; certs: security find-certificate -a -Z -p's output.
+export function pickIdentities(found: string, certs: string, team: string): { app: string; installer: string } | string {
+  if (!team) return `taskbox pins no Developer ID team, so its app would take updates signed ad hoc. Set TEAM in src/shell/update/app.ts to your team's ID in a PR, merge it, then release that.`;
+  const expires = new Map<string, number>();
+  for (const m of certs.matchAll(/SHA-1 hash: ([0-9A-F]{40})\s+(-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----)/g)) {
+    try {
+      expires.set(m[1]!, Date.parse(new X509Certificate(m[2]!).validTo));
+    } catch {}
+  }
+  const ids = [...found.matchAll(/^\s*\d+\) ([0-9A-F]{40}) "Developer ID (Application|Installer): [^"]*\(([A-Z0-9]{10})\)"$/gm)].map((m) => ({ sha1: m[1]!, kind: m[2]!, team: m[3]!, until: expires.get(m[1]!) ?? 0 }));
+  const teams = [...new Set(ids.map((i) => i.team))];
+  if (teams.length > 1) return `the keychain holds Developer ID identities of more than one team (${teams.join(", ")}), and a release is signed by one. Remove the others from this Mac's keychain.`;
+  if (teams.length && teams[0] !== team) return `the keychain's Developer ID identities are team ${teams[0]}, and taskbox pins team ${team} (TEAM in src/shell/update/app.ts), so the updater would refuse the release. Sign on the Mac with team ${team}'s identities.`;
+  const last = (kind: string) => ids.filter((i) => i.kind === kind).sort((a, b) => b.until - a.until)[0]?.sha1;
+  const app = last("Application");
+  const installer = last("Installer");
+  if (!app || !installer) return `the keychain has no "Developer ID ${app ? "Installer" : "Application"}" identity. Sign on the Mac that holds the Developer ID certificates.`;
+  return { app, installer };
+}
+
 async function spawn(argv: string[], env: Record<string, string | undefined>, stdin?: string | Uint8Array): Promise<Run> {
   const p = Bun.spawn(argv, { env, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -247,7 +308,7 @@ if (import.meta.main) {
     process.exit(0);
   }
   if (!arg || arg.startsWith("-")) {
-    say("Usage: bun signer/release.ts VERSION     tag, wait, check, sign and publish VERSION");
+    say("Usage: bun signer/release.ts VERSION     tag, wait, check, build, sign, notarize and publish VERSION");
     say("       bun signer/release.ts fingerprint the release key's fingerprint, and the pinned ones");
     process.exit(2);
   }
@@ -264,7 +325,15 @@ if (import.meta.main) {
   }
   const work = mkdtempSync(join(tmpdir(), "taskbox-signer-"));
   const verify: VerifyDeps = { run: (c, a, o) => spawn([c, ...a], env, o?.stdin) };
-  const code = await release({ repo, key: KEY, work, gh: (a) => spawn([ghPath, ...a], process.env), keygen, git: (a) => spawn(["/usr/bin/git", "-C", import.meta.dir, ...a], env), verify, out: say, sleep: (ms) => Bun.sleep(ms) }, arg);
+  // The build runs Apple's tools with the user's home, for the keychain, the notary profile and the build cache.
+  const build = async (out: string) => {
+    const security = (a: string[]) => spawn(["/usr/bin/security", ...a], { ...env, HOME: homedir() });
+    const ids = pickIdentities((await security(["find-identity", "-v"])).stdout, (await security(["find-certificate", "-a", "-Z", "-p", "-c", "Developer ID"])).stdout, TEAM);
+    if (typeof ids === "string") return say(`failed   ${ids}`), 1;
+    const p = Bun.spawn(["/bin/sh", join(import.meta.dir, "..", "release", "build.sh"), out, "--notarize"], { env: { ...env, HOME: homedir(), IDENTITY: ids.app, INSTALLER: ids.installer }, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+    return await p.exited;
+  };
+  const code = await release({ repo, key: KEY, work, gh: (a) => spawn([ghPath, ...a], process.env), keygen, git: (a) => spawn(["/usr/bin/git", "-C", import.meta.dir, ...a], env), build, verify, out: say, sleep: (ms) => Bun.sleep(ms) }, arg);
   rmSync(work, { recursive: true, force: true });
   process.exit(code);
 }

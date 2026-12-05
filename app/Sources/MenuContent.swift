@@ -1,0 +1,292 @@
+// The menu: this Mac and each paired Mac with its word, its live work, what needs you, and the alarms.
+// Every button sends one event to the engine; what changes comes back through the feed.
+import AppKit
+import SwiftUI
+
+struct MenuContent: View {
+  let feed: Feed
+  @Environment(\.openWindow) private var openWindow
+  @State private var note: String?
+  @State private var noteIsSteps = false // the steps for a fix, not a refusal
+  @State private var removing = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if let s = feed.snapshot {
+        content(s)
+      } else if let p = feed.problem {
+        problem(p)
+      } else {
+        Text("Connecting to taskbox…").foregroundStyle(.secondary)
+      }
+      if let note {
+        Text(note).font(.caption).foregroundStyle(noteIsSteps ? Color.primary : Color.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      }
+      if let s = feed.snapshot, s.install == "installed", let offers = s.offers {
+        Divider()
+        SettingsSection(offers: offers, act: act)
+      }
+      Divider()
+      HStack {
+        Button("Add a Mac…") { show("add") }
+        if let s = feed.snapshot, s.install != "installed" { Button("Set up…") { show("setup") } }
+        if let s = feed.snapshot, s.install == "installed" { Button("Update…") { update() } }
+        Spacer()
+        if let s = feed.snapshot, s.install == "installed" {
+          Button("Remove…") { removing = true }
+            .confirmationDialog("Remove taskbox from \(s.name)?", isPresented: $removing) {
+              Button("Remove taskbox", role: .destructive) { remove(s.name) }
+            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it.") }
+        }
+        Button("Quit") { NSApp.terminate(nil) }
+      }
+    }
+    .padding(14)
+    .frame(width: 360)
+  }
+
+  @ViewBuilder private func content(_ s: Snapshot) -> some View {
+    if let banner = s.view.banner { Label(banner, systemImage: "wifi.slash").foregroundStyle(.orange) }
+    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act)
+    ForEach(s.view.peers) { p in
+      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act)
+    }
+    if !s.view.needsYou.isEmpty {
+      Divider()
+      Text("Needs you").font(.headline)
+      ForEach(s.view.needsYou) { n in needs(n, s) }
+    }
+    ForEach(s.pairing ?? []) { p in PairingRow(pairing: p, me: s.name, act: act) }
+    if !s.view.alarms.isEmpty {
+      Divider()
+      ForEach(s.view.alarms) { a in
+        Label(a.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
+      }
+    }
+    let recent = (s.notices ?? []).filter { Date().timeIntervalSince1970 * 1000 - $0.at < 3_600_000 }.suffix(3)
+    if !recent.isEmpty {
+      Divider()
+      ForEach(recent.reversed()) { n in
+        Text("\(Date(timeIntervalSince1970: n.at / 1000).formatted(Date.FormatStyle().hour().minute()))  \(n.text)")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  @ViewBuilder private func needs(_ n: NeedsYou, _ s: Snapshot) -> some View {
+    let on = n.mac == s.name ? nil : n.mac
+    VStack(alignment: .leading, spacing: 4) {
+      Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").fixedSize(horizontal: false, vertical: true)
+      HStack {
+        if let item = n.item {
+          Button("Approve") { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent)
+          Button("Deny") { act { await Approvals.answer(item, on: n.mac, yes: false) } }
+        } else if n.action == "Resume" {
+          Button("Resume") { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
+        } else if n.action == "Pair again" {
+          Button("Pair again") { show("add", n.mac) }
+        } else if setupSteps.contains(n.action) || (n.action == "Set up" && on == nil) {
+          Button("Open setup") { show("setup") }
+        } else if n.action == "Update" && on == nil {
+          Button("Update") { update() }
+        } else if !n.action.isEmpty {
+          Button(n.action) { steps(Open.fix(n.action == "Update" ? "Update on" : n.action, mac: n.mac, here: on == nil)) }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func problem(_ p: Feed.Problem) -> some View {
+    Text(p.text).fixedSize(horizontal: false, vertical: true)
+    switch p.action {
+    case .openLoginItems: Button("Open Login Items") { Open.loginItems() }
+    case .showLog: Button("Show the log") { Open.log() }
+    case nil: EmptyView()
+    }
+  }
+
+  private func steps(_ text: String?) {
+    note = text
+    noteIsSteps = text != nil
+  }
+
+  // taskbox update: it checks for a newer release and, if there is one, installs it once no work runs.
+  private func update() {
+    note = "Looking for a newer release…"
+    noteIsSteps = true
+    Task { @MainActor in
+      let r = await Agent.ask(["op": "update"])
+      if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false; return }
+      if let none = r.none { note = "Nothing to update: \(none)." } else if let v = r.version {
+        note = "Updating to v\(v): it waits for running work to finish, then replaces the app and checks the new version. If that fails, the old one comes back."
+      }
+    }
+  }
+
+  private func remove(_ me: String) {
+    act { await Person.ask(["op": "command", "event": ["type": "remove"]], me: me, on: me, action: "remove", id: me) }
+  }
+
+  private func act(_ send: @escaping @MainActor () async -> Reply) {
+    note = nil
+    Task { @MainActor in
+      let r = await send()
+      if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false }
+    }
+  }
+
+  private func show(_ id: String, _ value: String? = nil) {
+    if let value { openWindow(id: id, value: value) } else { openWindow(id: id) }
+    NSApp.activate()
+  }
+}
+
+let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"]
+
+// What this Mac offers its paired Macs, as switches. Only this Mac changes its own (the engine refuses a peer).
+struct SettingsSection: View {
+  let offers: [String: Bool]
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+  static let rows: [(key: String, title: String, help: String)] = [
+    ("vm", "VM jobs", "macOS and Linux jobs in fresh Tart VMs, deleted afterwards"),
+    ("host", "Host jobs", "jobs and whole-Mac workspaces on this Mac itself, as this account, each approved by a person"),
+    ("github", "GitHub jobs", "GitHub Actions jobs, each in a fresh VM"),
+    ("noSecrets", "No secrets", "never take work that holds secrets: for untrusted code, such as pull requests from forks"),
+  ]
+
+  var body: some View {
+    DisclosureGroup("Settings: what this Mac offers") {
+      ForEach(Self.rows, id: \.key) { row in
+        Toggle(isOn: Binding(get: { offers[row.key] ?? false }, set: { on in set(row.key, on) })) {
+          VStack(alignment: .leading, spacing: 1) {
+            Text(row.title)
+            Text(row.help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
+        }.toggleStyle(.switch).controlSize(.small)
+      }
+    }
+  }
+
+  private func set(_ key: String, _ on: Bool) {
+    var next = offers
+    next[key] = on
+    act { await Agent.send(["type": "set-offers", "offers": next]) }
+  }
+}
+
+struct MacRow: View {
+  let name: String
+  let here: Bool
+  let headline: Headline?
+  let items: [ItemRow]
+  let services: [ServiceRow]
+  let generation: Int?
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 6) {
+        Circle().fill(headline?.color ?? .gray).frame(width: 8, height: 8)
+        Text(name).font(.headline)
+        if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
+        Spacer()
+        control
+      }
+      TimelineView(.periodic(from: .now, by: 5)) { t in
+        Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
+      }
+      ForEach(items.filter(\.live)) { i in
+        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : name, act: act) }
+    }
+  }
+
+  @ViewBuilder private var control: some View {
+    let on = here ? nil : name
+    if let h = headline, h.grey != true {
+      if h.word == "Paused", let g = generation {
+        Button("Resume") { act { await Agent.send(["type": "resume", "generation": g], on: on) } }.controlSize(.small)
+      } else if ["Ready", "Running", "Needs you"].contains(h.word) {
+        Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
+      }
+    }
+  }
+}
+
+// A service: its URL (click to open), the time it has left, and Close and Extend (one hour more).
+struct ServiceLine: View {
+  let service: ServiceRow
+  let on: String?
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 6) {
+        Text("Service \(service.id)").font(.caption)
+        TimelineView(.periodic(from: .now, by: 30)) { t in
+          Text(left(t.date)).font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("Extend") { act { await Agent.send(["type": "extend", "id": service.id, "forMs": 3_600_000], on: on) } }.controlSize(.small)
+          .help("Keep it open one hour longer")
+        Button("Close") { act { await Agent.send(["type": "close", "id": service.id], on: on) } }.controlSize(.small)
+      }
+      if let u = service.url, let url = URL(string: u) {
+        Link(u, destination: url).font(.caption)
+      } else {
+        Text("Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func left(_ now: Date) -> String {
+    guard let until = service.until else { return "" }
+    let mins = Int(((until / 1000) - now.timeIntervalSince1970) / 60)
+    if mins < 1 { return "closing" }
+    return mins < 60 ? "\(mins) min left" : "\(mins / 60) h \(mins % 60) min left"
+  }
+}
+
+struct PairingRow: View {
+  let pairing: PairingCode
+  let me: String
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+  @State private var theirs = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Pairing with \(pairing.peer). This Mac's code: \(pairing.code)").font(.callout)
+      HStack {
+        TextField("The code \(pairing.peer) shows", text: $theirs).textFieldStyle(.roundedBorder)
+        Button("Confirm") {
+          let code = theirs.filter(\.isNumber)
+          act { await Person.ask(["op": "confirm", "peer": pairing.peer, "code": code], me: me, on: me, action: "confirm-code", id: pairing.peer) }
+        }.disabled(theirs.filter(\.isNumber).count != 6)
+      }
+    }
+  }
+}
+
+extension Headline {
+  func line(_ now: Date) -> String {
+    let clock = Date.FormatStyle().hour().minute()
+    var tail = detail.isEmpty ? [] : [detail]
+    if let since { tail.append("since \(Date(timeIntervalSince1970: since / 1000).formatted(clock))") }
+    if grey == true, let asOf { tail.append("as of \(max(0, Int(now.timeIntervalSince1970 - asOf / 1000))) s ago") }
+    return tail.isEmpty ? word : "\(word): \(tail.joined(separator: ", "))"
+  }
+
+  var color: Color {
+    if grey == true { return .gray }
+    switch word {
+    case "Ready": return .green
+    case "Running": return .blue
+    case "Needs you": return .orange
+    case "Paused": return .yellow
+    case "Offline", "Waiting for login": return .gray
+    default: return .purple
+    }
+  }
+}

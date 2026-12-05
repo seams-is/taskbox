@@ -1,7 +1,18 @@
 # Releases
 
+## How a release is made
+
+1. Merge the release PR into `main`. `SHELL_VERSION` in `src/shell/service.ts` is the version: the PR sets it (`4.0.0-rc.1` for a candidate, `4.0.0` for the release), and `release.yml` refuses a tag that doesn't match it.
+2. Run `bun signer/release.ts VERSION` on the signing Mac. It tags the merge, and the tag starts `.github/workflows/release.yml`. Approve the run in GitHub when the signer asks.
+3. The run builds the engine, Taskbox.app and the pkg unsigned (`release/build.sh`) and puts the tarball, the revoke list and an unsigned `statement.json` on a draft release.
+4. The signer checks the draft against GitHub and builds again here, from the same commit. The engine must match the run's byte for byte. It signs the app and the pkg with the keychain's Developer ID identities and notarizes and staples the pkg (keychain profile `taskbox-notary`). It adds `Taskbox-vVERSION.pkg` to the statement, signs the statement with the release key (Touch ID) and publishes.
+
+`release/selftest-person.sh` checks approvals on a Mac with no Touch ID, in a fresh Tart VM: the app's key is made, Cancel signs nothing, the login password signs, and an agent takes that signature and nothing less.
+
+The app's updater downloads `statement.json`, `statement.json.sig` and `Taskbox-vVERSION.pkg` from the newest release on its channel.
+
 ## Signing releases (maintainers only)
 
-Only the person publishing taskbox releases signs them, with `taskbox sign`. People who install and use taskbox never sign anything and need none of its tooling. Signing is moving out into its own small maintainer tool, separate from the app and the CLI.
+Only the person publishing taskbox releases signs them, with `bun signer/release.ts VERSION`, a maintainer tool apart from the app and the CLI. People who install and use taskbox never sign anything and need none of its tooling.
 
 The release key lives in the Secure Enclave. Apple's `/usr/bin/ssh-keygen` signs with it through `/usr/lib/ssh-keychain.dylib`. Homebrew OpenSSH is not needed. If it is installed and first on PATH, it breaks Apple's `UseKeychain` option in `~/.ssh/config`; taskbox does not need it, and `brew uninstall openssh` restores Apple's ssh. Hardware security keys such as YubiKeys are not supported for signing.

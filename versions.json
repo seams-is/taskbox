@@ -14,16 +14,6 @@
     "url": "https://github.com/openai/softnet/releases/download/0.25.0/softnet.tar.gz",
     "sha256": "5a2e8ef779f0a2169b88d273ee806c0d64321ec7714c0dc99bf217523ae9b008"
   },
-  "tailscale": {
-    "version": "1.104.5",
-    "asset": 791295447,
-    "url": "https://api.github.com/repos/seams-is/taskbox/releases/assets/791295447",
-    "sha256": "cc990958dccdc053f701739f656a2acbd4e005931e7be91453f62eafc799ba3b",
-    "files": {
-      "tailscale": "964c2a0550680e79ee260130959087042e14ae17d3f671938a31d5ba186d2454",
-      "tailscaled": "237ed22e03dea17896a81b7f2883752c2e1dc8d1ad199334c063843a8507da56"
-    }
-  },
   "runner": {
     "version": "2.338.2",
     "url": "https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz",

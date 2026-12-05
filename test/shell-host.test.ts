@@ -1,0 +1,109 @@
+// What the background process reads from this Mac, with Apple's tools faked: memory pressure held for 10 min
+// holds new work back, VM work needs the pkg's Softnet, a paired Mac needs Tailscale up, and the clock is checked.
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { Runner } from "../src/shell/run.ts";
+import type { Offers } from "../src/engine/index.ts";
+import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+
+const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false };
+
+function fakeMac() {
+  const m = { pressure: "1", now: 0, softnet: true, paired: 0 };
+  const run: Runner = async (argv) => {
+    const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
+    if (argv[0] === SYSCTL && argv[2] === "kern.memorystatus_vm_pressure_level") return out(m.pressure);
+    if (argv[0] === SYSCTL && argv[2] === "hw.memsize") return out(String(64 * 1024 ** 3));
+    if (argv[0] === "/usr/bin/sw_vers") return out("26.1");
+    return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
+  };
+  const host = realHost(run, tmpdir(), () => OFFERS, () => m.paired, () => m.now, () => m.softnet);
+  return { m, host };
+}
+
+test("memory pressure above normal for 10 min is reported as the memory check; back to normal clears it", async () => {
+  const { m, host } = fakeMac();
+  m.pressure = "2";
+  expect((await host.facts()).failing).not.toContain("memory");
+  m.now += PRESSURE_MS - 1;
+  expect((await host.facts()).failing).not.toContain("memory");
+  m.now += 1;
+  expect((await host.facts()).failing).toContain("memory");
+  m.pressure = "1";
+  expect((await host.facts()).failing).not.toContain("memory");
+});
+
+test("VM work without the pkg's Softnet is the softnet check; a file that isn't setuid root isn't Softnet", async () => {
+  const { m, host } = fakeMac();
+  expect((await host.facts()).failing).not.toContain("softnet");
+  m.softnet = false;
+  expect((await host.facts()).failing).toContain("softnet");
+  expect(softnetReady(import.meta.path)).toBe(false);
+});
+
+test("Macs talk only over the tailnet: without Tailscale up there is no address to answer on, and a paired Mac needs it", async () => {
+  const { m, host } = fakeMac();
+  const f = await host.facts();
+  expect(host.tailnetAddress()).toBeUndefined();
+  expect(f.tailnet?.selfOnline).toBe(false);
+  expect(f.failing).not.toContain("tailscale");
+  m.paired = 1;
+  expect((await host.facts()).failing).toContain("tailscale");
+});
+
+test("the clock check: the time server's offset past 5 min fails it, read every 30 min, and no answer keeps the last reading", async () => {
+  const m = { now: 0, offset: "+0.012345", answers: 0 };
+  const run: Runner = async (argv) => {
+    if (argv[0] === SNTP) {
+      m.answers++;
+      return m.offset ? { code: 0, stdout: `${m.offset} +/- 0.011702 time.apple.com 17.253.28.45\n`, stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "no answer", timedOut: false, tooBig: false };
+    }
+    return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
+  };
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => m.now, () => true);
+  expect((await host.facts()).failing).not.toContain("clock");
+  m.offset = "-301.5";
+  expect((await host.facts()).failing).not.toContain("clock");
+  expect(m.answers).toBe(1);
+  m.now += CLOCK_EVERY_MS;
+  expect((await host.facts()).failing).toContain("clock");
+  m.offset = "";
+  m.now += CLOCK_EVERY_MS;
+  expect((await host.facts()).failing).toContain("clock");
+  m.offset = "+299.0";
+  m.now += CLOCK_EVERY_MS;
+  expect((await host.facts()).failing).not.toContain("clock");
+  expect(sntpOffsetMs("garbage")).toBeUndefined();
+});
+
+test("the time server is the one macOS uses, else Apple's", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ntp-"));
+  writeFileSync(join(dir, "ntp.conf"), "server time.euro.apple.com\n");
+  expect(timeServer(join(dir, "ntp.conf"))).toBe("time.euro.apple.com");
+  expect(timeServer(join(dir, "none"))).toBe("time.apple.com");
+  rmSync(dir, { recursive: true });
+});
+
+test("FileVault is read from fdesetup once an hour and announced; an unreadable answer keeps the last one", async () => {
+  const m = { now: 0, out: "FileVault is On.\n", reads: 0 };
+  const run: Runner = async (argv) => {
+    if (argv[0] === FDESETUP) {
+      m.reads++;
+      return m.out ? { code: 0, stdout: m.out, stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "no", timedOut: false, tooBig: false };
+    }
+    return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
+  };
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => m.now, () => true);
+  expect((await host.facts()).fileVault).toBe(true);
+  m.out = "FileVault is Off.\n";
+  expect((await host.facts()).fileVault).toBe(true);
+  expect(m.reads).toBe(1);
+  m.now += FILEVAULT_EVERY_MS;
+  expect((await host.facts()).fileVault).toBe(false);
+  m.out = "";
+  m.now += FILEVAULT_EVERY_MS;
+  expect((await host.facts()).fileVault).toBe(false);
+  expect(fileVaultOf("garbage")).toBeUndefined();
+});

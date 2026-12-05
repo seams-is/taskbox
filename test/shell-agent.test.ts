@@ -1,0 +1,195 @@
+// The background process: it owns the model, saves each change before acting on it, runs effects through
+// executors and takes their facts back, and recovers after a crash, power cut or reboot as the spec says.
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FakeClock, FakeExecutor, installed, mac, settle, yes } from "./shell-kit.ts";
+import { Unreadable } from "../src/shell/store.ts";
+
+const job = (id: string, memoryGB = 4) => ({ type: "submit" as const, item: { id, kind: "linux" as const, shape: "job" as const, memoryGB } });
+
+describe("the agent", () => {
+  test("a job runs through the executor and its facts come back: Waiting, Starting, Running, Ending, Done", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start();
+    installed(a.agent);
+    const r = a.agent.local(job("j1"), undefined, { command: ["make"] });
+    expect(r.ok).toBe(true);
+    await settle();
+    expect(a.exec.seen.map((e) => e.do)).toEqual(["delete-stale-runners", "start-item"]);
+    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make"] });
+    expect(a.agent.model.items.j1!.state).toBe("running");
+    a.exec.ctx!.report({ type: "item-finished", id: "j1", result: "exit 0" });
+    await settle();
+    expect(a.agent.model.items.j1!.state).toBe("done");
+    expect(a.agent.model.items.j1!.reason).toBe("exit 0");
+    expect(a.agent.view().self.word).toBe("Ready");
+  });
+
+  test("every change is on disk before any effect runs, written whole", async () => {
+    const clock = new FakeClock();
+    const exec = new FakeExecutor(false);
+    const a = mac("box", { clock, exec });
+    await a.agent.start();
+    installed(a.agent);
+    await settle();
+    exec.seen.length = 0;
+    a.agent.local(job("j1"));
+    const path = a.agent.d.paths.state;
+    const onDisk = JSON.parse(readFileSync(path, "utf8"));
+    expect(exec.seen).toEqual([]); // not yet: effects run after the save
+    expect(onDisk.model.items.j1.state).toBe("starting");
+    expect(existsSync(`${path}.tmp-${process.pid}`)).toBe(false);
+    await settle();
+    expect(exec.seen.map((e) => e.do)).toEqual(["start-item"]);
+  });
+
+  test("after a crash: work whose VM is gone is Failed interrupted, never rerun; waiting work carries on; the restart is counted", async () => {
+    const clock = new FakeClock();
+    const exec = new FakeExecutor();
+    const a = mac("box", { clock, exec });
+    await a.agent.start();
+    installed(a.agent);
+    a.agent.local(job("gone", 30));
+    a.agent.local(job("kept", 30));
+    a.agent.local(job("queued", 30)); // no room: 64 GB, 4 spare
+    await settle();
+    expect(a.agent.model.items.queued!.state).toBe("waiting");
+    // The process dies without a clean stop; "gone"'s VM died with it, "kept"'s still runs.
+    exec.running.delete("gone");
+    const b = mac("box", { clock, dir: a.dir, key: a.key, exec, host: a.host });
+    await b.agent.start({ loop: false });
+    await settle();
+    expect(b.agent.model.items.gone!.state).toBe("failed");
+    expect(b.agent.model.items.gone!.reason).toBe("interrupted");
+    expect(b.agent.model.items.kept!.state).toBe("running");
+    expect(b.agent.model.items.queued!.state).toBe("running"); // room freed: it starts
+    expect(b.agent.shell.starts).toHaveLength(1);
+    expect(exec.seen.filter((e) => e.do === "start-item" && e.id === "gone")).toHaveLength(1);
+  });
+
+  test("a reboot or a clean stop isn't a crash; three crashes in 6 h read Failing", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.stop();
+    let b = mac("box", { clock, dir: a.dir, key: a.key, host: a.host });
+    await b.agent.start({ loop: false });
+    expect(b.agent.shell.starts).toHaveLength(0);
+    a.host.bootId = "boot-2";
+    b = mac("box", { clock, dir: a.dir, key: a.key, host: a.host });
+    await b.agent.start({ loop: false });
+    expect(b.agent.shell.starts).toHaveLength(0);
+    for (let i = 0; i < 3; i++) {
+      b = mac("box", { clock, dir: a.dir, key: a.key, host: a.host });
+      await b.agent.start({ loop: false });
+    }
+    expect(b.agent.shell.starts).toHaveLength(3);
+    expect(b.agent.view().self.word).toBe("Needs you");
+    expect(b.agent.view().self.action).toBe("Report a bug");
+  });
+
+  test("a state file it can't read is never taken for none", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.stop();
+    writeFileSync(a.agent.d.paths.state, '{"v":1,"model":');
+    const b = mac("box", { clock, dir: a.dir, key: a.key });
+    expect(b.agent.start({ loop: false })).rejects.toBeInstanceOf(Unreadable);
+    expect(readFileSync(a.agent.d.paths.state, "utf8")).toBe('{"v":1,"model":');
+  });
+
+  test("a state from an earlier candidate loads without the setup step and offer since cut", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.stop();
+    const saved = JSON.parse(readFileSync(a.agent.d.paths.state, "utf8"));
+    saved.model.install.setup.permissions = { state: "waiting-on-you", detail: "old" };
+    saved.model.settings.offers.gui = true;
+    writeFileSync(a.agent.d.paths.state, JSON.stringify(saved));
+    const b = mac("box", { clock, dir: a.dir, key: a.key });
+    await b.agent.start({ loop: false });
+    expect(Object.keys(b.agent.model.install.setup)).not.toContain("permissions");
+    expect(b.agent.model.settings.offers).not.toHaveProperty("gui");
+    expect(b.agent.model.install.state).toBe("installed");
+  });
+
+  test("a half-written temp file from a power cut is ignored; the last whole state loads", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    writeFileSync(`${a.agent.d.paths.state}.tmp-99999`, '{"v":1,"mo');
+    const b = mac("box", { clock, dir: a.dir, key: a.key });
+    await b.agent.start({ loop: false });
+    expect(b.agent.model.install.state).toBe("installed");
+  });
+
+  test("the turn feeds time and facts: a lease runs out, a heartbeat that stops reads Failing", async () => {
+    const clock = new FakeClock();
+    const exec = new FakeExecutor(false);
+    const a = mac("box", { clock, exec });
+    await a.agent.start();
+    installed(a.agent);
+    a.agent.local(job("slow"));
+    await settle();
+    exec.ctx!.report({ type: "item-up", id: "slow" });
+    await settle();
+    await clock.advance(3 * 60_000 + 6_000); // Running's lease is 3 min without a beat
+    expect(a.agent.model.items.slow!.state).toBe("ending");
+    expect(a.agent.model.items.slow!.ending?.reason).toBe("timed-out");
+    expect(a.agent.model.facts.beat!.until).toBeGreaterThan(clock.now());
+  });
+
+  test("a start nothing here can run fails at once rather than waiting out its lease", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    a.agent.d.executors.splice(0);
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local(job("j"));
+    await settle();
+    await settle();
+    expect(a.agent.model.items.j!.state).toBe("failed");
+    expect(a.agent.model.items.j!.reason).toBe("prestart");
+  });
+
+  test("an executor may report only work facts", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.ctx.report({ type: "pause" } as never);
+    await settle();
+    expect(a.agent.model.admission.state).toBe("open");
+    expect(a.logs.some((l) => /isn't a work fact/.test(l))).toBe(true);
+  });
+
+  test("a payload is kept only for an item the engine took", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    const r = a.agent.local(job("j"), undefined, { command: ["x"] }); // not set up: refused
+    expect(r.ok).toBe(false);
+    expect(existsSync(join(a.agent.d.paths.items, "j"))).toBe(false);
+  });
+
+  test("remove does the user's part and ends Not installed, announced", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    expect(a.agent.local({ type: "remove" }).ok).toBe(false);
+    expect(a.agent.local({ type: "remove" }, await yes(a, "remove", "box")).ok).toBe(true);
+    await settle();
+    await settle();
+    expect(a.agent.model.install.state).toBe("not-installed");
+    expect(a.logs).toContain("unregistered");
+  });
+});

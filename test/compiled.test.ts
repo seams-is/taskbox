@@ -4,21 +4,19 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
-import { EMBEDDED } from "../src/embedded.ts";
+import { EMBEDDED } from "../src/shell/embedded.ts";
 
 const REPO = join(import.meta.dir, "..");
 
 // Calls that open or list a path. A first word that is a repo path in a string is a self read.
 const OPENERS = new Set(["readdirSync", "readFileSync", "readdir", "readFile", "existsSync", "statSync", "lstatSync", "opendirSync", "openSync", "open", "createReadStream", "realpathSync", "readlinkSync", "accessSync", "file"]);
-const REPO_PATH = /^(\.\.?\/|src\/|templates\/|signers\/|launchd\/|test\/|versions\.json)/;
+const REPO_PATH = /^(\.\.?\/|src\/|templates\/|signers\/|test\/|versions\.json)/;
 const PROCESS_OK = new Set(["arch", "env", "exit", "exitCode", "getuid", "getgid", "kill", "on", "once", "off", "pid", "platform", "stdin", "stdout", "stderr", "hrtime", "umask", "uptime", "nextTick"]);
-const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
+const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "listen", "connect", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
 // The entries bun runs, which read their own words as process.argv.slice(2) and nothing else of argv.
-export const ENTRIES = ["src/cli.ts", "src/gate.ts", "src/shell.ts", "src/workspace/probe.ts", "src/controller/main.ts"];
-// Files that hand the whole process object to a function that reads only named members.
-const WHOLE_PROCESS = ["src/cmd/remove.ts", "src/core/events.ts"];
+export const ENTRIES = ["src/shell/bin.ts"];
 // Modules a named file may import beyond node's and relative ones.
-const MODULES: Record<string, string[]> = { "src/gate.ts": ["bun:ffi"], "src/measure.ts": ["bun:ffi"] };
+const MODULES: Record<string, string[]> = { "src/shell/socket.ts": ["bun:ffi"], "src/shell/update/swap.ts": ["bun:ffi"] };
 const NEVER = new Set(["module", "globalThis", "eval", "Function", "__dirname", "__filename", "createRequire"]);
 // A module a file may load: one of node's, or a relative path to one in the tree the bundle holds.
 const LOADABLE = /^(node:|\.\.?\/)/;
@@ -42,11 +40,11 @@ function selfReads(source: string, file = "src/x.ts"): string[] {
   const hit = (n: ts.Node, what: string) => found.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${what}`);
   const entry = ENTRIES.includes(file);
   const visit = (n: ts.Node) => {
-    // import.meta is only ever import.meta.main, the entry check, and in src/self.ts import.meta.dir.
+    // import.meta is only ever import.meta.main, the entry check.
     if (ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword) {
       const p = n.parent;
       const name = ts.isPropertyAccessExpression(p) && p.expression === n ? p.name.text : undefined;
-      if (!(name === "main" || (file === "src/self.ts" && name === "dir"))) hit(n, `import.meta${name ? `.${name}` : " by itself"}`);
+      if (name !== "main") hit(n, `import.meta${name ? `.${name}` : " by itself"}`);
     }
     if (ts.isIdentifier(n) && isReference(n)) {
       const p = n.parent;
@@ -55,8 +53,7 @@ function selfReads(source: string, file = "src/x.ts"): string[] {
       if (n.text === "process" && !(member && PROCESS_OK.has(member))) {
         // process.argv.slice(2), in an entry: the words it was given.
         const slice = member === "argv" && ts.isPropertyAccessExpression(p.parent) && p.parent.name.text === "slice" && ts.isCallExpression(p.parent.parent) && p.parent.parent.arguments.length === 1 && text(p.parent.parent.arguments[0]) === undefined && p.parent.parent.arguments[0]!.getText(sf) === "2";
-        const whole = member === undefined && WHOLE_PROCESS.includes(file) && !ts.isElementAccessExpression(p) && !ts.isVariableDeclaration(p) && !ts.isBindingElement(p);
-        if (!(slice && entry) && !whole) hit(n, `process${member ? `.${member}` : " but by an allowed member"}`);
+        if (!(slice && entry)) hit(n, `process${member ? `.${member}` : " but by an allowed member"}`);
       }
       if (n.text === "Bun" && !(member && BUN_OK.has(member))) hit(n, `Bun${member ? `.${member}` : " but by an allowed member"}`);
       if (n.text === "require") {
@@ -104,7 +101,7 @@ function sources(dir: string): string[] {
 }
 
 describe("the compiled engine reads nothing from disk about itself", () => {
-  test("no file in src asks where its code is, or loads a module by a name made at run time, but src/self.ts", () => {
+  test("no file in src asks where its code is, or loads a module by a name made at run time", () => {
     const found: Record<string, string[]> = {};
     for (const f of sources(join(REPO, "src"))) {
       const rel = relative(REPO, f);
@@ -114,13 +111,13 @@ describe("the compiled engine reads nothing from disk about itself", () => {
     expect(found).toEqual({});
   });
 
-  test("every file src imports is in src, or one of the data files src/embedded.ts reads in", () => {
+  test("every file src imports is in src, or one of the data files src/shell/embedded.ts reads in", () => {
     const outside: string[] = [];
     for (const f of sources(join(REPO, "src"))) {
       for (const m of importsOf(readFileSync(f, "utf8"))) {
         const to = relative(REPO, resolve(dirname(f), m));
         if (to.startsWith("src/")) continue;
-        if (relative(REPO, f) === "src/embedded.ts" && to in EMBEDDED) continue;
+        if (relative(REPO, f) === "src/shell/embedded.ts" && to in EMBEDDED) continue;
         outside.push(`${relative(REPO, f)} imports ${to}`);
       }
     }
@@ -167,12 +164,11 @@ describe("the compiled engine reads nothing from disk about itself", () => {
       'readFileSync(join(root, "opt/taskbox/installed.json"));',
     ];
     for (const f of fine) expect({ f, found: selfReads(f) }).toEqual({ f, found: [] });
-    // An entry reads its own words, and only an entry; a named file may hand process on whole.
-    expect(selfReads("if (import.meta.main) run(process.argv.slice(2));", "src/cli.ts")).toEqual([]);
+    // An entry reads its own words, and only an entry.
+    expect(selfReads("if (import.meta.main) run(process.argv.slice(2));", "src/shell/bin.ts")).toEqual([]);
     expect(selfReads("if (import.meta.main) run(process.argv.slice(2));")).toEqual(["1: process.argv"]);
-    expect(selfReads("run({ proc: process });", "src/cmd/remove.ts")).toEqual([]);
-    expect(selfReads("const p = process; p.execPath;", "src/cmd/remove.ts")).toEqual(["1: process but by an allowed member"]);
-    expect(selfReads('import { dlopen } from "bun:ffi";', "src/gate.ts")).toEqual([]);
+    expect(selfReads("run({ proc: process });")).toEqual(["1: process but by an allowed member"]);
+    expect(selfReads('import { dlopen } from "bun:ffi";', "src/shell/socket.ts")).toEqual([]);
     expect(selfReads('import { dlopen } from "bun:ffi";')).toEqual(["1: import from bun:ffi"]);
     // Property and declaration names are not references.
     expect(selfReads("const o = { module: 1, process: 2 }; const { module: m } = x; interface I { module: string }")).toEqual([]);
@@ -189,6 +185,6 @@ describe("the engine's data files are read in when it is built", () => {
 
   test("every signers file in the repo is one of them", () => {
     const want = readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`).sort();
-    expect(Object.keys(EMBEDDED).sort()).toEqual(want);
+    expect(Object.keys(EMBEDDED).filter((k) => k.startsWith("signers/")).sort()).toEqual(want);
   });
 });

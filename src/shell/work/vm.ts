@@ -1,0 +1,557 @@
+// The VM executor: Linux and macOS jobs and sandboxes, and warm runner VMs for GitHub, each in a fresh Tart
+// clone behind Softnet, deleted when it ends. A job's code goes in and its outputs come out through tart exec,
+// never the network. The command's own exit is the result; a VM that won't come up fails as vm, a launch
+// that fails as prestart, and a runner that won't start as runner.
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Facts, ItemSpec } from "../../engine/index.ts";
+import type { Executor, ExecutorCtx, WorkEffect } from "../effects.ts";
+import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
+import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
+import { Guard, OWN_VM } from "./guard.ts";
+import { exportsOf, launchArgv, STARTED } from "./launch.ts";
+import { orderOf, sourceIn, sourceText } from "./order.ts";
+import { type Child, exitText } from "./proc.ts";
+import { Services } from "./serve.ts";
+
+type Os = "macos" | "linux";
+
+// Cirrus Labs' images: user admin, password admin, SSH on (guest.ts). Sealing turns SSH off and gives admin
+// a password nobody keeps, so even with Softnet's block nothing could log in.
+export const GUEST: Record<Os, { home: string; login: string[]; seal: (pw: string) => { argv: string[]; stdin?: string; alsoOk?: number[] }[] }> = {
+  macos: {
+    home: "/Users/admin",
+    login: ["/bin/zsh", "-l", "-c"],
+    seal: (pw) => [
+      { argv: ["/usr/bin/sudo", "-n", "/bin/launchctl", "disable", "system/com.openssh.sshd"] },
+      { argv: ["/usr/bin/sudo", "-n", "/bin/launchctl", "bootout", "system/com.openssh.sshd"], alsoOk: [3] },
+      { argv: ["/usr/bin/sudo", "-n", "/usr/bin/dscl", ".", "-passwd", "/Users/admin", "admin", pw] },
+    ],
+  },
+  linux: {
+    home: "/home/admin",
+    login: ["/bin/bash", "-l", "-c"],
+    seal: (pw) => [
+      { argv: ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "mask", "--now", "ssh.socket", "ssh.service"] },
+      { argv: ["/usr/bin/sudo", "-n", "/usr/sbin/chpasswd"], stdin: `admin:${pw}\n` },
+    ],
+  },
+};
+
+// GitHub, for warm runner VMs. The shell owns the App and its tokens; this executor only asks.
+export interface RunnerHub {
+  image(kind: Os): string;
+  memoryGB(kind: Os): number;
+  tarball(kind: Os): string; // the pinned actions runner, already on this Mac
+  // A one-job runner for this VM. A box set to take no secrets registers under its own label.
+  jit(vm: string, kind: Os, noSecrets: boolean): Promise<{ encoded: string; runnerId: number }>;
+  deleteRunner(runnerId: number): Promise<boolean>;
+  // A warm VM ended without a job (it failed to boot, register or run): the hub waits before asking again.
+  warmEnded?(kind: Os): void;
+}
+
+export const GUEST_UP_TRIES = 90;
+
+export interface VmRun {
+  vm: string;
+  ctx: ExecutorCtx;
+  kind: Os;
+  id?: string; // the item, once there is one (a warm VM gets one when GitHub gives it a job)
+  service?: string; // or the service it holds (serve.ts)
+  tunnel?: Child; // a service's way out, beside its server (cmd)
+  f?: Folder;
+  boot?: Child;
+  cmd?: Child;
+  booted: boolean;
+  ended: boolean; // the VM's process exited
+  cleaning: boolean;
+  starting?: Promise<void>;
+  stops: (() => void)[];
+  runnerId?: number;
+  result?: string; // a runner's job result
+  gone?: boolean; // a warm VM already ended and reported
+  refused?: boolean; // GitHub gave it a job this box doesn't take: the VM goes, no item
+}
+
+export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
+
+export class VmExecutor implements Executor {
+  readonly name = "tart";
+  readonly handles = ["start-item", "clean-up", "start-service", "close-service", "stop-vm", "force-stop", "start-warm", "delete-stale-runners"] as const;
+  // By VM name. serve.ts shares it, and this file's boot, stop and note, for services.
+  readonly runs = new Map<string, VmRun>();
+  private told = new Set<string>();
+  private services: Services;
+  constructor(
+    private d: WorkDeps,
+    private hub?: RunnerHub,
+  ) {
+    this.services = new Services(this, d);
+  }
+
+  takes(e: WorkEffect, ctx: ExecutorCtx): boolean {
+    if (e.do === "start-item" || e.do === "clean-up") return ctx.item(e.id)?.kind !== "host";
+    return true;
+  }
+
+  handle(e: WorkEffect, ctx: ExecutorCtx): Promise<void> {
+    switch (e.do) {
+      case "start-item":
+        return e.vm ? this.startItem(e.id, e.vm, ctx) : Promise.resolve(ctx.report({ type: "item-start-failed", id: e.id, reason: "prestart" }));
+      case "clean-up":
+        return this.cleanUp(e.id, ctx);
+      case "start-service":
+        return this.services.start(e.id, e.vm, ctx);
+      case "close-service":
+        return this.services.close(e.id, ctx);
+      case "stop-vm":
+        return this.stop(e.vm, e.why, ctx);
+      case "force-stop":
+        return this.forceStop(e.vm);
+      case "start-warm":
+        return this.startWarm(e.vm, e.kind, ctx);
+      case "delete-stale-runners":
+        return this.deleteStaleRunners(ctx);
+    }
+    return Promise.resolve();
+  }
+
+  // After a restart nothing here follows the old VMs, so none is alive: the engine fails their items as
+  // interrupted and its sweep stops the VMs.
+  async alive(): Promise<string[]> {
+    return [...this.runs.values()].filter((r) => r.booted && !r.ended).flatMap((r) => [...[r.id ?? r.service].filter((x): x is string => !!x), r.vm]);
+  }
+
+  // Each turn: every running Tart VM, by its real process, the person's own and leaked ones included. A
+  // taskbox clone that is stopped and that nothing here is starting holds only disk, and goes.
+  async observe(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>> {
+    const r = await this.d.guard.read();
+    for (const v of r.vms ?? []) {
+      const key = `${v.name}:${v.pid}`;
+      if (this.told.has(key) || this.runs.has(v.name)) continue;
+      this.told.add(key);
+      ctx.log(v.taskbox ? `${v.name}: a taskbox VM no running work owns` : `${v.name}: a VM outside taskbox, counted and never touched`);
+    }
+    for (const v of (await this.d.tart.list()) ?? []) {
+      if (v.Source !== "local" || v.Running || !OWN_VM.test(v.Name) || this.runs.has(v.Name)) continue;
+      ctx.log(`${v.Name}: deleting a stopped taskbox clone nothing owns`);
+      await this.d.tart.delete(v.Name);
+    }
+    return Guard.facts(r);
+  }
+
+  private byId = (id: string) => [...this.runs.values()].find((r) => r.id === id);
+
+  note(run: VmRun, line: string): void {
+    run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
+    if (run.f) appendLog(run.f, `taskbox: ${line}`);
+  }
+
+  private failed(run: VmRun, reason: "prestart" | "vm" | "runner", why: string): void {
+    this.note(run, why);
+    if (run.id) run.ctx.report({ type: "item-start-failed", id: run.id, reason });
+  }
+
+  // --- Items: jobs and sandboxes ---
+
+  private startItem(id: string, vm: string, ctx: ExecutorCtx): Promise<void> {
+    const it = ctx.item(id);
+    const run: VmRun = { vm, ctx, kind: it?.kind === "linux" ? "linux" : "macos", id, f: folderIn(ctx.dir(id)), booted: false, ended: false, cleaning: false, stops: [] };
+    this.runs.set(vm, run);
+    run.starting = this.beginItem(run).catch((e) => this.failed(run, "vm", `taskbox couldn't start it: ${(e as Error).message}`));
+    return run.starting;
+  }
+
+  private async beginItem(run: VmRun): Promise<void> {
+    const { ctx } = run;
+    const id = run.id!;
+    const it = ctx.item(id);
+    if (!it || it.kind === "host" || it.vm !== run.vm) return this.failed(run, "prestart", "it isn't VM work this box holds");
+    const o = orderOf(ctx.payload(id), true);
+    if (typeof o === "string") return this.failed(run, "prestart", o);
+    const bad = secretsProblem(this.d, it, o) ?? (!OWN_VM.test(run.vm) ? "its VM name isn't taskbox's" : undefined);
+    if (bad) return this.failed(run, "prestart", bad);
+    const no = await this.d.guard.room(run.vm, { kind: run.kind, memoryGB: it.memoryGB, vm: run.vm });
+    if (no) {
+      ctx.log(`${id}: no room yet: ${no}`);
+      this.runs.delete(run.vm);
+      ctx.report({ type: "item-no-room", id });
+      return;
+    }
+    try {
+      run.f = freshFolder(run.f!.dir);
+      const why = await this.bootVm(run, o.image!, it.memoryGB, o.cpus);
+      if (why) return this.failed(run, "vm", why);
+      if (run.cleaning) return;
+      const g = GUEST[run.kind];
+      const work = `${g.home}/work`;
+      if (o.source) {
+        const a = await sourceIn(ctx.dir(id), o.source);
+        if (typeof a === "string") return this.failed(run, "prestart", a);
+        const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", work], 10 * 60_000, { stdin: { file: a.file } });
+        if (!r.ok) return this.failed(run, "prestart", `the code couldn't be sent in: ${r.stderr.trim().slice(0, 200)}`);
+        this.note(run, sourceText(o.source));
+      }
+      if (run.cleaning) return;
+      if (!o.command.length) return this.up(run, o.maxMinutes);
+      const vars = varsOf(this.d, it, o, work);
+      let started = false;
+      run.cmd = this.d.tart.exec(run.vm, launchArgv(g.login, o.command), {
+        stdin: exportsOf(vars),
+        onLine: (l) => {
+          if (!started && l === STARTED) {
+            started = true;
+            return this.up(run, o.maxMinutes);
+          }
+          appendLog(run.f!, l);
+          this.d.onLine?.(id, l);
+        },
+      });
+      void run.cmd.exited.then((exit) => {
+        if (run.cleaning || run.ended) return;
+        if (!started) return this.failed(run, "prestart", `the command didn't start (${exitText(exit)})`);
+        for (const s of run.stops.splice(0)) s();
+        this.note(run, `finished: ${exitText(exit)}`);
+        ctx.report({ type: "item-finished", id, result: exitText(exit) });
+      });
+    } finally {
+      this.d.guard.release(run.vm);
+    }
+  }
+
+  private up(run: VmRun, maxMinutes?: number): void {
+    run.ctx.report({ type: "item-up", id: run.id! });
+    run.stops.push(keepLease(this.d, run.ctx, run.id!, maxMinutes));
+  }
+
+  // Clone, size, boot, wait for the guest's agent, seal. undefined when the VM is up.
+  async bootVm(run: VmRun, image: string, memoryGB: number, cpus?: number): Promise<string | undefined> {
+    const t = this.d.tart;
+    const c = await t.clone(image, run.vm);
+    if (!c.ok) return `the image couldn't be cloned: ${c.stderr.trim().slice(0, 200)}`;
+    if (memoryGB > 0 || cpus) {
+      const s = await t.set(run.vm, Math.round((memoryGB || 4) * 1024), cpus);
+      if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
+    }
+    if (run.cleaning) return undefined;
+    const boot = t.boot(run.vm, (l) => run.ctx.log(`${run.vm}: tart: ${l}`));
+    run.boot = boot;
+    run.booted = true;
+    void boot.exited.then((exit) => {
+      run.ended = true;
+      if (run.cleaning) return;
+      // The VM stopped by itself: its running item is lost, Failed at once and never Done.
+      for (const s of run.stops.splice(0)) s();
+      run.cmd?.kill("KILL");
+      run.tunnel?.kill("KILL");
+      this.note(run, `the VM stopped by itself (${exitText(exit)})`);
+      if (run.service) return this.services.lost(run, "vm");
+      if (run.id && run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "vm" });
+      if (!run.id && this.runs.get(run.vm) === run) void this.endWarm(run);
+    });
+    for (let i = 0; i < GUEST_UP_TRIES && !run.cleaning; i++) {
+      if (run.ended) return "the VM stopped while booting";
+      const r = await t.execRun(run.vm, ["/usr/bin/true"], 15_000);
+      if (r.ok) break;
+      if (i === GUEST_UP_TRIES - 1) return "the guest didn't answer in time";
+      await this.d.procs.sleep(2_000);
+    }
+    if (run.cleaning) return undefined;
+    const pw = randomBytes(24).toString("base64url");
+    for (const step of GUEST[run.kind].seal(pw)) {
+      const r = await t.execRun(run.vm, step.argv, 30_000, step.stdin ? { stdin: step.stdin } : {});
+      const code = "code" in r.exit ? r.exit.code : -1;
+      if (!r.ok && !step.alsoOk?.includes(code)) return `the guest couldn't be sealed (${step.argv[2]}: ${exitText(r.exit)})`;
+    }
+    return undefined;
+  }
+
+  // Ending: outputs out, the command and the VM stopped, the VM deleted, the runner deleted.
+  private async cleanUp(id: string, ctx: ExecutorCtx): Promise<void> {
+    const run = this.byId(id);
+    if (!run) {
+      // Not started by this agent: whatever VM the engine gave it goes.
+      const vm = ctx.item(id)?.vm;
+      if (vm && OWN_VM.test(vm)) {
+        await this.d.tart.stop(vm);
+        await this.remove(vm, ctx);
+      }
+      ctx.report({ type: "cleaned-up", id });
+      return;
+    }
+    run.ctx = ctx;
+    run.cleaning = true;
+    for (const s of run.stops.splice(0)) s();
+    await run.starting;
+    const o = orderOf(ctx.payload(id), true);
+    if (typeof o !== "string" && o.outputs?.length && run.booted && !run.ended && run.f) await this.fetchOutputs(run, o.outputs);
+    run.cmd?.kill("KILL");
+    await this.stopVm(run);
+    ctx.report({ type: "cleaned-up", id });
+  }
+
+  private async fetchOutputs(run: VmRun, paths: string[]): Promise<void> {
+    // Only the paths the job made go into the archive; the rest are named in the log.
+    const script = [
+      'cd "$1" || exit 1',
+      "shift",
+      "n=$#",
+      'while [ "$n" -gt 0 ]; do p=$1; shift; if [ -e "$p" ]; then set -- "$@" "$p"; else echo "not made: $p" >&2; fi; n=$((n - 1)); done',
+      '[ "$#" -gt 0 ] || exit 0',
+      'exec tar -cf - -- "$@"',
+    ].join("\n");
+    const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", script, "sh", `${GUEST[run.kind].home}/work`, ...paths], 30 * 60_000, { stdout: { file: run.f!.outputs } });
+    if (r.stderr.trim()) this.note(run, r.stderr.trim().slice(0, 500));
+    if (!r.ok) this.note(run, `the outputs couldn't all be fetched (${exitText(r.exit)})`);
+    if (existsSync(run.f!.outputs) && statSync(run.f!.outputs).size === 0) rmSync(run.f!.outputs);
+  }
+
+  async stopVm(run: VmRun): Promise<void> {
+    if (run.runnerId !== undefined && this.hub) {
+      await this.hub.deleteRunner(run.runnerId).then((ok) => ok && this.dropRunner(run.vm), () => {});
+    }
+    if (run.booted && !run.ended) {
+      const r = await this.d.tart.stop(run.vm);
+      if (!r.ok) run.boot?.kill("KILL");
+      await run.boot?.exited;
+    }
+    await this.remove(run.vm, run.ctx);
+    this.runs.delete(run.vm);
+  }
+
+  async remove(vm: string, ctx: ExecutorCtx): Promise<void> {
+    const r = await this.d.tart.delete(vm);
+    if (!r.ok && !/does not exist|not found/i.test(r.stderr)) ctx.log(`${vm}: tart delete: ${r.stderr.trim().slice(0, 200)}`);
+  }
+
+  // --- Warm runner VMs for GitHub ---
+
+  private startWarm(vm: string, kind: Os, ctx: ExecutorCtx): Promise<void> {
+    const run: VmRun = { vm, ctx, kind, booted: false, ended: false, cleaning: false, stops: [] };
+    this.runs.set(vm, run);
+    run.starting = this.beginWarm(run).catch((e) => {
+      ctx.log(`${vm}: the warm VM didn't start: ${(e as Error).message}`);
+      return this.endWarm(run);
+    });
+    return run.starting;
+  }
+
+  private async beginWarm(run: VmRun): Promise<void> {
+    const hub = this.hub;
+    if (!hub) {
+      run.ctx.log(`${run.vm}: GitHub isn't connected, so no runner`);
+      return this.endWarm(run);
+    }
+    const no = !OWN_VM.test(run.vm) ? "its name isn't taskbox's" : await this.d.guard.room(run.vm, { kind: run.kind, memoryGB: hub.memoryGB(run.kind), vm: run.vm });
+    if (no) {
+      run.ctx.log(`${run.vm}: no room for a warm VM: ${no}`);
+      return this.endWarm(run);
+    }
+    try {
+      const why = await this.bootVm(run, hub.image(run.kind), hub.memoryGB(run.kind));
+      if (why || run.cleaning) {
+        if (why) run.ctx.log(`${run.vm}: ${why}`);
+        return this.endWarm(run);
+      }
+      const home = GUEST[run.kind].home;
+      const put = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xzf - -C "$1"', "sh", `${home}/runner`], 10 * 60_000, { stdin: { file: hub.tarball(run.kind) } });
+      if (!put.ok) {
+        run.ctx.log(`${run.vm}: the runner couldn't be sent in: ${put.stderr.trim().slice(0, 200)}`);
+        return this.endWarm(run);
+      }
+      const jit = await hub.jit(run.vm, run.kind, this.d.noSecrets());
+      run.runnerId = jit.runnerId;
+      this.keepRunner(run.vm, jit.runnerId);
+      if (run.cleaning) return this.endWarm(run);
+      // The runner's config goes in on stdin, never as an argument. GitHub gives it one job at most.
+      run.cmd = this.d.tart.exec(run.vm, [...GUEST[run.kind].login, 'IFS= read -r c && cd "$HOME/runner" && exec ./run.sh --jitconfig "$c"'], {
+        stdin: `${jit.encoded}\n`,
+        onLine: (l) => this.runnerLine(run, l),
+      });
+      void run.cmd.exited.then((exit) => {
+        if (run.cleaning || run.ended) return;
+        if (!run.id) {
+          run.ctx.log(`${run.vm}: the runner ended with no job (${exitText(exit)})`);
+          return void this.endWarm(run);
+        }
+        // It took a job and ended with no result line: the job is lost, Failed at once.
+        for (const s of run.stops.splice(0)) s();
+        if (run.result) return;
+        this.note(run, `the runner ended without a result (${exitText(exit)})`);
+        if (run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "runner" });
+      });
+    } finally {
+      this.d.guard.release(run.vm);
+    }
+  }
+
+  private runnerLine(run: VmRun, l: string): void {
+    if (run.id) {
+      appendLog(run.f!, l);
+      this.d.onLine?.(run.id, l);
+    }
+    if (!run.id && /Running job:/.test(l)) {
+      const id = `gh-${run.vm.replace(/^tb-/, "")}`;
+      run.id = id;
+      run.f = freshFolder(run.ctx.dir(id));
+      appendLog(run.f, l);
+      const item: ItemSpec = { id, kind: run.kind, shape: "job", memoryGB: this.hub!.memoryGB(run.kind), github: true };
+      if (!this.d.noSecrets()) return this.took(run, item, false);
+      // A box that takes no secrets reads what GitHub gave the job before it counts as taken. Unreadable counts
+      // as secrets: the job is stopped rather than run on a guess.
+      void this.jobSecrets(run).then((s) => {
+        if (s !== false) this.note(run, s ? "GitHub gave this job secrets, and this box takes none, so it was stopped" : "taskbox couldn't read whether GitHub gave this job secrets, and this box takes none, so it was stopped");
+        this.took(run, item, s !== false);
+      });
+      return;
+    }
+    const r = run.id && !run.refused ? runnerResult(l) : undefined;
+    if (r && !run.result) {
+      run.result = r;
+      for (const s of run.stops.splice(0)) s();
+      run.ctx.report({ type: "item-finished", id: run.id!, result: r });
+    }
+  }
+
+  private took(run: VmRun, item: ItemSpec, secrets: boolean): void {
+    if (run.cleaning || run.ended) return;
+    run.refused = secrets;
+    run.ctx.report({ type: "warm-took-job", vm: run.vm, item, ...(secrets ? { repoUsesSecrets: true } : {}) });
+    if (!secrets) run.stops.push(keepLease(this.d, run.ctx, item.id));
+  }
+
+  // The worker's own log, which holds the job message GitHub sent (jobHasSecrets, below), read for up to 30 s.
+  private async jobSecrets(run: VmRun): Promise<boolean | undefined> {
+    const diag = `${GUEST[run.kind].home}/runner/_diag`;
+    for (let i = 0; i < 15 && !run.cleaning && !run.ended; i++) {
+      const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'cat "$1"/Worker_*.log 2>/dev/null', "sh", diag], 15_000);
+      const s = jobHasSecrets(r.stdout);
+      if (s !== undefined) return s;
+      await this.d.procs.sleep(2_000);
+    }
+    return undefined;
+  }
+
+  // A warm VM that ends without a job: stopped, deleted, its runner deleted, and the engine told.
+  private async endWarm(run: VmRun): Promise<void> {
+    if (run.id || run.gone) return;
+    run.gone = true;
+    run.cleaning = true;
+    run.cmd?.kill("KILL");
+    await this.stopVm(run);
+    this.hub?.warmEnded?.(run.kind);
+    run.ctx.report({ type: "warm-gone", vm: run.vm });
+  }
+
+  // stop-vm: a warm VM (paused, updating, GitHub off) or a leaked one. An item's VM ends only through clean-up.
+  private async stop(vm: string, why: string, ctx: ExecutorCtx): Promise<void> {
+    const run = this.runs.get(vm);
+    const holds = run?.service ?? (run?.id && !run.refused ? run.id : undefined);
+    if (holds) return ctx.log(`${vm}: not stopped (${why}): it runs ${holds}, which ends through its cleanup`);
+    if (run) {
+      ctx.log(`${vm}: stopping the warm VM: ${why}`);
+      run.cleaning = true;
+      for (const s of run.stops.splice(0)) s();
+      run.cmd?.kill("KILL");
+      await run.starting;
+      // A job it took and this box refused: the engine never made an item, and the warm VM is already gone there.
+      if (run.refused) return this.stopVm(run);
+      return this.endWarm(run);
+    }
+    if (!OWN_VM.test(vm)) return ctx.log(`${vm}: not taskbox's, never touched`);
+    ctx.log(`${vm}: stopping: ${why}`);
+    const r = await this.d.tart.stop(vm);
+    if (!r.ok) ctx.log(`${vm}: tart stop: ${r.stderr.trim().slice(0, 200)}`);
+    await this.remove(vm, ctx);
+  }
+
+  // force-stop: past cleanup's deadline. The VM's process is killed, then the clone deleted.
+  private async forceStop(vm: string): Promise<void> {
+    if (!OWN_VM.test(vm)) return;
+    const run = this.runs.get(vm);
+    run?.cmd?.kill("KILL");
+    run?.tunnel?.kill("KILL");
+    if (run?.boot) run.boot.kill("KILL");
+    else for (const v of (await this.d.guard.vms()) ?? []) if (v.name === vm && v.taskbox) await this.d.procs.run({ argv: ["/bin/kill", "-s", "KILL", String(v.pid)], env: { PATH: "/usr/bin:/bin" }, timeoutMs: 5_000 });
+    await run?.boot?.exited;
+    await this.d.tart.delete(vm);
+    this.runs.delete(vm);
+  }
+
+  // --- Runners registered with GitHub, kept on disk so a restart can delete the ones whose VM is gone ---
+
+  private get runnersFile() {
+    return join(this.d.state, "runners.json");
+  }
+  private runners(): Record<string, number> {
+    try {
+      return existsSync(this.runnersFile) ? (JSON.parse(readFileSync(this.runnersFile, "utf8")) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  }
+  private writeRunners(r: Record<string, number>): void {
+    mkdirSync(this.d.state, { recursive: true, mode: 0o700 });
+    writeFileSync(`${this.runnersFile}.new`, JSON.stringify(r), { mode: 0o600 });
+    renameSync(`${this.runnersFile}.new`, this.runnersFile);
+  }
+  private keepRunner(vm: string, id: number): void {
+    this.writeRunners({ ...this.runners(), [vm]: id });
+  }
+  private dropRunner(vm: string): void {
+    const r = this.runners();
+    delete r[vm];
+    this.writeRunners(r);
+  }
+
+  private async deleteStaleRunners(ctx: ExecutorCtx): Promise<void> {
+    if (!this.hub) return;
+    for (const [vm, id] of Object.entries(this.runners())) {
+      if (this.runs.has(vm)) continue;
+      if (await this.hub.deleteRunner(id).catch(() => false)) this.dropRunner(vm);
+      else ctx.log(`${vm}: its runner ${id} couldn't be deleted yet`);
+    }
+  }
+}
+
+// A job's name is its own text, so only the runner's end-of-job line, read from its end, counts.
+export function runnerResult(line: string): "passed" | "failed" | "cancelled" | undefined {
+  if (/Running job:/.test(line)) return undefined;
+  const r = /\bJob .+ completed with result: (\w+)\s*$/.exec(line)?.[1]?.toLowerCase();
+  return r === "succeeded" ? "passed" : r === "failed" ? "failed" : r === "canceled" || r === "cancelled" ? "cancelled" : undefined;
+}
+
+// Whether the job a runner took was given secrets, from the job message the runner's worker writes to its own
+// log (_diag/Worker_*.log): any variable GitHub marked secret but the job's own GITHUB_TOKEN. undefined when
+// the log doesn't hold a job message taskbox can read.
+const OWN_TOKEN = new Set(["system.github.token", "github_token", "system.accesstoken"]);
+export function jobHasSecrets(log: string): boolean | undefined {
+  const at = log.indexOf("Job message:");
+  const start = at < 0 ? -1 : log.indexOf("{", at);
+  if (start < 0) return undefined;
+  let depth = 0;
+  let inString = false;
+  let end = -1;
+  for (let i = start; i < log.length; i++) {
+    const ch = log[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return undefined;
+  let msg: { variables?: Record<string, { isSecret?: unknown }> };
+  try {
+    msg = JSON.parse(log.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+  if (!msg.variables || typeof msg.variables !== "object") return undefined;
+  return Object.entries(msg.variables).some(([k, v]) => v && typeof v === "object" && v.isSecret === true && !OWN_TOKEN.has(k.toLowerCase()));
+}

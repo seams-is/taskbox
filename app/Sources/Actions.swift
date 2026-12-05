@@ -1,0 +1,97 @@
+// What a button does outside the engine: a person's yes (Touch ID or the password), and opening the Mac's own apps
+// and Settings panes. taskbox changes no macOS setting; it only opens the pane where the person can.
+import AppKit
+import ServiceManagement
+
+enum Person {
+  // A person's proof for the engine (src/shell/person.ts): Touch ID or the Mac's password, then this Mac's person
+  // key (PersonKey.swift) signs what the person said yes to, here.
+  static func proof(me: String, on: String, action: String, id: String) async -> Result<[String: Any], PersonKey.Failure> {
+    let at = Int64(Date().timeIntervalSince1970 * 1000)
+    let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
+    let verb = ["approve": "approve", "deny": "deny", "confirm-code": "pair with", "set-up-again": "set up again", "remove": "remove taskbox from"][action] ?? action
+    let reason = action == "approve" || action == "deny" ? "\(verb) \(id) on \(on)" : action == "confirm-code" ? "pair with \(id)" : "\(verb) \(on)"
+    let signed = await Task.detached { () -> Result<String, PersonKey.Failure> in
+      do { return .success(try PersonKey.sign(text, reason: reason)) } catch let f as PersonKey.Failure { return .failure(f) } catch {
+        return .failure(PersonKey.Failure(why: error.localizedDescription))
+      }
+    }.value
+    return signed.map { ["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": $0] }
+  }
+
+  // A request that needs a person: with this Mac's proof added, or why not.
+  @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String) async -> Reply {
+    var req = request
+    switch await proof(me: me, on: on, action: action, id: id) {
+    case let .success(p): req["proof"] = p
+    case let .failure(f): return Reply(why: f.why)
+    }
+    return await Agent.ask(req)
+  }
+}
+
+@MainActor
+enum Open {
+  // Tailscale's own app, standalone or App Store; its download page if neither is here.
+  static func tailscale() {
+    let ids = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"]
+    if let app = ids.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+      NSWorkspace.shared.openApplication(at: app, configuration: .init())
+    } else {
+      NSWorkspace.shared.open(URL(string: "https://tailscale.com/download/mac")!)
+    }
+  }
+
+  static func log() {
+    let url = URL(fileURLWithPath: Agent.logPath)
+    if FileManager.default.fileExists(atPath: url.path) {
+      NSWorkspace.shared.activateFileViewerSelecting([url])
+    } else {
+      NSWorkspace.shared.open(url.deletingLastPathComponent())
+    }
+  }
+
+  static func loginItems() { SMAppService.openSystemSettingsLoginItems() }
+
+  private static let panes: [String: (pane: String, path: String)] = [
+    "Open Software Update": ("com.apple.Software-Update-Settings.extension", "System Settings, General, Software Update"),
+    "Open Date & Time": ("com.apple.Date-Time-Settings.extension", "System Settings, General, Date & Time, and turn on \"Set time and date automatically\""),
+    "Open Privacy settings": ("com.apple.settings.PrivacySecurity.extension", "System Settings, Privacy & Security"),
+    "Free space": ("com.apple.settings.Storage", "System Settings, General, Storage, and free some space"),
+  ]
+
+  // The fix a check or headline names: done here when it's this Mac's and can be, else the exact steps to take,
+  // on the Mac it's about. nil: done.
+  static func fix(_ action: String, mac: String, here: Bool) -> String? {
+    if here, let p = panes[action] {
+      NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:\(p.pane)")!)
+      return nil
+    }
+    switch action {
+    case _ where panes[action] != nil:
+      return "On \(mac), open \(panes[action]!.path)."
+    case "Open Tailscale":
+      if here { tailscale(); return nil }
+      return "On \(mac), open the Tailscale app and sign in. If macOS asks, allow its VPN in System Settings."
+    case "Report a bug":
+      NSWorkspace.shared.open(URL(string: Report.issues)!)
+      if here { log(); return "Describe what happened at the page that opened, and attach the log shown in Finder (\(Report.log))." }
+      return "Describe what happened at the page that opened, and attach \(mac)'s log, \(Report.log) on \(mac)."
+    case "Reinstall taskbox":
+      NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/taskbox/releases/latest")!)
+      return "\(here ? "Here" : "On \(mac)"): download the newest Taskbox pkg from the page that opened, and open it. An admin approves once."
+    case "Ask an admin":
+      return "An admin of \(mac) must open the Taskbox pkg on \(mac) and approve it once."
+    case "Reconnect GitHub":
+      return "On \(mac), in Terminal: taskbox connect github ORG, with the organisation whose jobs \(mac) runs. Its browser opens GitHub to make and install the App."
+    case "Retry download":
+      return "On \(mac), check the internet connection: taskbox downloads the image again with the next job."
+    case "Stop it":
+      return "On \(mac), open Activity Monitor, find the tart process of the VM that won't stop, and quit it."
+    case "Update on":
+      return "On \(mac), choose Update… in Taskbox's menu. Both Macs need the same version of taskbox to work together."
+    default:
+      return "On \(mac): \(action). If you can't tell how, it's \(Report.bug)."
+    }
+  }
+}

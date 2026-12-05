@@ -1,13 +1,13 @@
-// Every timer in src goes through the clock (src/clock.ts), so the fake clock drives them all in a
+// Every timer in src goes through the clock (src/shell/clock.ts), so the fake clock drives them all in a
 // test. This reads src and fails on any direct timer call outside clock.ts.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
-import { realClock } from "../src/clock.ts";
+import { realClock } from "../src/shell/clock.ts";
 
 const SRC = join(import.meta.dir, "../src");
-const CLOCK = "clock.ts";
+const CLOCK = "shell/clock.ts";
 
 // The names that start or end a real timer, wherever they appear: setTimeout(f), globalThis.setTimeout,
 // a socket's s.setTimeout, or typeof setTimeout.

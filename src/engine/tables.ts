@@ -1,0 +1,924 @@
+// The declared transitions of the stored dimensions, as one plain table. Each row has its spec id, the trigger
+// (an event, a turn of the clock, or a cascade from another row), the states it leaves, the state it reaches,
+// a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
+// Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
+import { blockedBy, failingNow, load, offeredKinds, room } from "./computed.ts";
+import { reach } from "./observed.ts";
+import {
+  ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS, cmpVersion,
+} from "./time.ts";
+import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
+import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
+import { BUG } from "./report.ts";
+
+export type Trigger = EventType | "cascade";
+export type RowDim = "install" | "setup" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
+export interface Cascade {
+  to: "done" | "failed" | "cancelled" | "closed";
+  reason: string;
+}
+export interface Ctx {
+  m: Model; // the draft: a row writes its data here
+  e: Event;
+  now: number;
+  key: string; // the item id, VM, peer or setup step the row acts on; "" for the box
+  data?: Cascade;
+  out: Effect[];
+  go: (id: string, key: string, data?: Cascade) => void; // fire another declared row
+}
+export interface Row {
+  id: string;
+  dim: RowDim;
+  on: readonly Trigger[];
+  from: readonly string[];
+  to: string | ((c: Ctx) => string);
+  guard?: (c: Ctx) => string | undefined;
+  run?: (c: Ctx) => void;
+}
+
+type Of<T extends EventType> = Extract<Event, { type: T }>;
+const E = <T extends EventType>(c: Ctx) => c.e as Of<T>;
+const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.mac : "taskbox");
+const item = (c: Ctx) => c.m.items[c.key]!;
+// Only from this Mac itself, never from a paired Mac: what it offers, removal, rollback and pairing.
+const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : why);
+// A row whose "to" is KEEP leaves the state as it is and changes data only.
+export const KEEP = "=";
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const ALL_INSTALL = ["not-installed", "setting-up", "installed", "updating:waiting-for-work", "updating:replacing", "updating:proving", "updating:swapping-back", "removing"];
+const ALL_ITEM: readonly ItemState[] = ITEM;
+const takesWork = (m: Model) => m.install.state === "installed" || m.install.state === "updating";
+const activeItems = (m: Model) => Object.values(m.items).filter((i) => ACTIVE.includes(i.state));
+export const openServices = (m: Model) => Object.values(m.services).filter((s) => isOpenService(s.state));
+// What runs: an update waits for it, and removal ends it first.
+const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
+
+export function stateOf(m: Model, dim: RowDim, key: string): string {
+  switch (dim) {
+    case "install":
+      return m.install.state === "updating" ? `updating:${m.install.updating?.phase}` : m.install.state;
+    case "setup":
+      return m.install.setup[key as SetupStep]?.state ?? "none";
+    case "admission":
+      return m.admission.state;
+    case "item":
+      return m.items[key]?.state ?? "none";
+    case "service":
+      return m.services[key]?.state ?? "none";
+    case "warm":
+      return m.warm[key] ? "warm" : "none";
+    case "pairing":
+      return m.peers[key]?.pairing ?? "not-paired";
+    case "session":
+      return m.facts.session;
+    case "box":
+      return "box";
+  }
+}
+
+export function setState(m: Model, dim: RowDim, key: string, to: string, now: number): void {
+  switch (dim) {
+    case "install":
+      if (to.startsWith("updating:")) {
+        const u = m.install.updating!;
+        const phase = to.slice("updating:".length) as typeof u.phase;
+        if (u.phase !== phase || m.install.state !== "updating") u.phaseSince = now;
+        u.phase = phase;
+        m.install.state = "updating";
+      } else {
+        m.install.state = to as Model["install"]["state"];
+        delete m.install.updating;
+      }
+      return;
+    case "setup":
+      m.install.setup[key as SetupStep].state = to as StepState;
+      return;
+    case "admission":
+      m.admission.state = to as Model["admission"]["state"];
+      return;
+    case "item": {
+      const it = m.items[key];
+      if (!it) return;
+      if (it.state !== to) it.since = now;
+      it.state = to as ItemState;
+      if (isFinal(it.state)) delete it.lease;
+      return;
+    }
+    case "service": {
+      const sv = m.services[key];
+      if (!sv) return;
+      if (sv.state !== to) sv.since = now;
+      sv.state = to as ServiceState;
+      if (!isOpenService(sv.state)) delete sv.lease;
+      return;
+    }
+    case "warm":
+      if (to === "none") delete m.warm[key];
+      return;
+    case "pairing":
+      if (m.peers[key]) m.peers[key]!.pairing = to as Model["peers"][string]["pairing"];
+      return;
+    case "session":
+      m.facts.session = to as Model["facts"]["session"];
+      return;
+    case "box":
+      return;
+  }
+}
+
+export const freshSetup = (): Model["install"]["setup"] => Object.fromEntries(SETUP_STEPS.map((s) => [s, { state: "pending" as StepState }])) as Model["install"]["setup"];
+
+// --- Install ---------------------------------------------------------------------------------------------
+
+const startUpdate = (c: Ctx, to: string, rollback: boolean) => {
+  c.m.install.updating = { phase: "waiting-for-work", to, from: c.m.install.version, since: c.now, phaseSince: c.now, rollback };
+  delete c.m.install.pending;
+  for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "updating" });
+};
+const idle = (m: Model) => busyWith(m) === 0;
+// Ends every item still open, through its own declared row, as removal or a lost account needs.
+export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
+  for (const it of Object.values(c.m.items)) {
+    const via: Record<string, string | undefined> =
+      cause === "cancel" ? { asking: "W5", waiting: "W7", starting: "W9", running: "W10" } : { asking: "W5", waiting: "W7", starting: "W14a", running: "W14b", ending: "W14c" };
+    const id = via[it.state];
+    if (id) c.go(id, it.id, { to: cause === "cancel" || it.state === "asking" || it.state === "waiting" ? "cancelled" : "failed", reason });
+  }
+  closeServices(c, cause === "cancel" ? "closed" : "failed", reason);
+}
+// Closes every service that is starting or live, through its own declared row (SV13).
+export function closeServices(c: Ctx, to: "closed" | "failed", reason: string, only: (s: Service) => boolean = () => true): void {
+  for (const sv of Object.values(c.m.services)) if ((sv.state === "starting" || sv.state === "live") && only(sv)) c.go("SV13", sv.id, { to, reason });
+}
+
+const installRows: Row[] = [
+  {
+    id: "I1", dim: "install", on: ["pkg-installed"], from: ["not-installed"],
+    to: (c) => (E<"pkg-installed">(c).kept && c.m.install.account ? "installed" : "setting-up"),
+    guard: (c) => (E<"pkg-installed">(c).macos < 26 ? "taskbox needs macOS 26 or later. Update macOS in Software Update, then open the installer again." : undefined),
+    run: (c) => {
+      const e = E<"pkg-installed">(c);
+      c.m.install.version = e.version;
+      if (e.kept && c.m.install.account) return;
+      c.m.install.setup = freshSetup();
+      c.m.install.setup.installer.state = "done";
+      c.out.push({ do: "open-setup" });
+    },
+  },
+  {
+    id: "I2", dim: "install", on: ["tick"], from: ["setting-up"], to: "installed",
+    guard: (c) => {
+      if (!c.m.install.account) return "no account bound";
+      const open = SETUP_STEPS.filter((s) => !["done", "skipped"].includes(c.m.install.setup[s].state));
+      return open.length ? `steps left: ${open.join(", ")}` : undefined;
+    },
+    run: (c) => {
+      c.m.admission = { state: "open", generation: c.m.admission.generation, since: c.now, by: c.m.self.name };
+      c.out.push({ do: "announce", what: "installed" });
+    },
+  },
+  {
+    id: "I3", dim: "install", on: ["cancel-setup"], from: ["setting-up"], to: "not-installed",
+    run: (c) => {
+      delete c.m.install.account;
+      c.m.install.setup = freshSetup();
+      c.out.push({ do: "unregister-agent" }, { do: "delete-own-files" });
+    },
+  },
+  {
+    id: "I4", dim: "install", on: ["update-now"], from: ["installed"], to: "updating:waiting-for-work",
+    guard: (c) => {
+      const e = E<"update-now">(c);
+      if (e.rollback && e.by.mac !== c.m.self.name) return "rollback is done at the Mac itself";
+      if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is ${BUG}.`;
+      if (c.m.install.bad.includes(e.version) && !e.rollback) return `v${e.version} failed its check here before. Update to a newer release.`;
+      const d = cmpVersion(e.version, c.m.install.version);
+      if (d === 0) return `already on v${e.version}`;
+      if (d < 0 && !e.rollback) return `v${e.version} is older than v${c.m.install.version}: use Rollback to go back.`;
+      if (d > 0 && e.rollback) return `v${e.version} is newer: use Update, not Rollback.`;
+      return undefined;
+    },
+    run: (c) => startUpdate(c, E<"update-now">(c).version, !!E<"update-now">(c).rollback),
+  },
+  {
+    id: "I4", dim: "install", on: ["tick"], from: ["installed"], to: "updating:waiting-for-work",
+    guard: (c) => {
+      const p = c.m.install.pending;
+      if (!p || c.now < p.at) return "nothing to install yet";
+      return idle(c.m) || c.now - p.at >= IDLE_WAIT_MS ? undefined : "waiting for an idle moment";
+    },
+    run: (c) => startUpdate(c, c.m.install.pending!.version, false),
+  },
+  {
+    id: "I4.x", dim: "install", on: ["update-downloaded"], from: ["installed", "updating:waiting-for-work", "updating:replacing", "updating:proving", "updating:swapping-back"], to: KEEP,
+    guard: (c) => {
+      const e = E<"update-downloaded">(c);
+      if (!e.verified) return `v${e.version} failed its signature check`;
+      if (c.m.install.bad.includes(e.version)) return `v${e.version} failed its check here before`;
+      return cmpVersion(e.version, c.m.install.version) > 0 ? undefined : `v${e.version} isn't newer`;
+    },
+    run: (c) => {
+      c.m.install.pending = { version: E<"update-downloaded">(c).version, at: c.now };
+    },
+  },
+  {
+    id: "U1", dim: "install", on: ["tick"], from: ["updating:waiting-for-work"], to: "updating:replacing",
+    guard: (c) => (idle(c.m) ? undefined : "waiting for work to finish"),
+    run: (c) => {
+      const u = c.m.install.updating!;
+      c.out.push({ do: "write-marker", to: u.to, from: u.from, since: c.now }, { do: "swap-app", to: u.to });
+    },
+  },
+  {
+    id: "U2", dim: "install", on: ["swapped", "agent-started"], from: ["updating:replacing"], to: "updating:proving",
+    guard: (c) => {
+      const v = c.e.type === "swapped" ? c.e.version : c.e.type === "agent-started" ? c.e.version : "";
+      return v === c.m.install.updating!.to ? undefined : `running v${v}, not v${c.m.install.updating!.to}`;
+    },
+    run: (c) => {
+      c.m.install.previous = c.m.install.updating!.from;
+      c.out.push({ do: "run-proof" });
+    },
+  },
+  {
+    id: "U3", dim: "install", on: ["proof-failed", "tick", "agent-started"], from: ["updating:proving"], to: "updating:swapping-back",
+    guard: (c) => (c.e.type === "proof-failed" || c.now - c.m.install.updating!.phaseSince >= PROOF_MS ? undefined : "still proving"),
+    run: (c) => {
+      c.out.push({ do: "swap-back", to: c.m.install.updating!.from });
+    },
+  },
+  {
+    id: "I5", dim: "install", on: ["proof-passed"], from: ["updating:proving"], to: "installed",
+    run: (c) => {
+      const u = c.m.install.updating!;
+      c.m.install.version = u.to;
+      c.m.install.previous = u.from;
+      if (c.m.install.pending && cmpVersion(c.m.install.pending.version, u.to) <= 0) delete c.m.install.pending;
+      c.out.push({ do: "delete-marker" }, { do: "announce", what: "version" }, { do: "prune-copies", keep: u.from });
+    },
+  },
+  {
+    id: "I6", dim: "install", on: ["cancel-update"], from: ["updating:waiting-for-work"], to: "installed",
+    run: (c) => {
+      // Offered again in an hour.
+      c.m.install.pending = { version: c.m.install.updating!.to, at: c.now + 3600_000 };
+    },
+  },
+  {
+    id: "I7", dim: "install", on: ["swapped-back", "agent-started"], from: ["updating:swapping-back"], to: "installed",
+    guard: (c) => (c.e.type === "agent-started" && c.e.version !== c.m.install.updating!.from ? "the swap back hasn't happened yet" : undefined),
+    run: (c) => {
+      const u = c.m.install.updating!;
+      c.m.install.version = u.from;
+      c.m.install.bad = [...new Set([...c.m.install.bad, u.to])];
+      if (c.m.install.pending?.version === u.to) delete c.m.install.pending;
+      c.out.push({ do: "delete-marker" }, { do: "notify", text: `v${u.to} failed its check; back on v${u.from}. This is ${BUG}.` });
+    },
+  },
+  {
+    id: "I8", dim: "install", on: ["remove"], from: ["installed"], to: "removing",
+    guard: (c) => {
+      const e = E<"remove">(c);
+      if (e.by.mac !== c.m.self.name) return "taskbox is removed at the Mac itself";
+      if (!e.by.person) return "removing taskbox needs a person, in Taskbox's menu (Touch ID or the Mac's password)";
+      const n = busyWith(c.m);
+      return n && !E<"remove">(c).now ? `${n} running. Remove now cancels ${n === 1 ? "it" : "them"} first.` : undefined;
+    },
+    run: (c) => {
+      endAll(c, "cancel", `taskbox removed by ${who(c)}`);
+      for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "removing" });
+      c.out.push({ do: "run-removal" });
+    },
+  },
+  {
+    id: "I9", dim: "install", on: ["removal-done"], from: ["removing"], to: "not-installed",
+    guard: (c) => (busyWith(c.m) ? "still cleaning up" : undefined),
+    run: (c) => {
+      delete c.m.install.account;
+      c.m.install.setup = freshSetup();
+      // The app's --remove does the rest: this account's files and keys, the root parts with one admin
+      // approval, then the app to the Trash, and it says what was removed and what stays.
+      c.out.push({ do: "announce", what: "removed" }, { do: "unregister-agent" });
+    },
+  },
+  {
+    id: "I10", dim: "install", on: ["app-trashed"], from: ["installed"], to: "not-installed",
+    // The binding and kept state stay, so a later pkg install returns to Installed (I1).
+    run: (c) => endAll(c, "interrupt", "interrupted: taskbox was put in the Trash"),
+  },
+  {
+    id: "I11", dim: "install", on: ["set-up-again"], from: ["installed", "updating:waiting-for-work"], to: "setting-up",
+    guard: (c) => {
+      const e = E<"set-up-again">(c);
+      if (e.by.mac !== c.m.self.name || !e.by.person) return "set up again needs a person at this Mac";
+      // Only the user now at the Mac, and only once the bound account is gone: never a takeover of a live box.
+      if (e.account.uid !== c.m.self.uid || c.m.self.uid === c.m.install.account?.uid || !e.boundAccountGone) return `${c.m.install.account?.name}'s account is still on this Mac`;
+      return undefined;
+    },
+    run: (c) => {
+      endAll(c, "interrupt", "interrupted: the box's account was removed");
+      delete c.m.install.account;
+      c.m.install.setup = freshSetup();
+      c.m.install.setup.installer.state = "done";
+      c.out.push({ do: "open-setup" });
+    },
+  },
+  {
+    id: "I.account", dim: "install", on: ["account-read"], from: ["setting-up", "installed", "updating:waiting-for-work", "updating:proving"], to: KEEP,
+    guard: (c) => {
+      const a = E<"account-read">(c).account;
+      const b = c.m.install.account;
+      if (c.m.install.state === "setting-up") return a.uid === c.m.self.uid ? undefined : "the account must be the one at the screen";
+      return b && b.uid === a.uid && b.guid === a.guid ? undefined : "a different account than the one bound";
+    },
+    run: (c) => {
+      // Bound by UID and GeneratedUID, never by name: a rename only changes what peers are told.
+      c.m.install.account = { ...E<"account-read">(c).account };
+    },
+  },
+  {
+    id: "REC", dim: "install", on: ["agent-started"], from: ALL_INSTALL, to: KEEP,
+    // Recovery at every agent start. The marker rows (U2, U3, I7) and W14 fire beside it; this re-asks the
+    // shell for the idempotent step the stored state is part way through, and sweeps.
+    run: (c) => {
+      const u = c.m.install.updating;
+      if (u?.phase === "replacing" && E<"agent-started">(c).version !== u.to) c.out.push({ do: "swap-app", to: u.to });
+      if (u?.phase === "proving") c.out.push({ do: "run-proof" });
+      if (u?.phase === "swapping-back" && E<"agent-started">(c).version !== u.from) c.out.push({ do: "swap-back", to: u.from });
+      if (c.m.install.state === "removing") c.out.push({ do: "run-removal" });
+      for (const w of Object.keys(c.m.warm)) if (!E<"agent-started">(c).alive.includes(w)) c.go("WV2", w);
+      c.out.push({ do: "delete-stale-runners" });
+      sweep(c);
+    },
+  },
+];
+
+// The VM leak sweep: stop taskbox-named VMs that no open item or warm VM owns. Never touches the person's own.
+export function sweep(c: Ctx): void {
+  const owned = new Set([...Object.values(c.m.items).filter((i) => !isFinal(i.state)).map((i) => i.vm), ...openServices(c.m).map((s) => s.vm), ...Object.keys(c.m.warm)]);
+  for (const v of c.m.facts.vms) if (v.taskbox && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: "leak: no item owns it" });
+}
+
+// --- Setup steps -----------------------------------------------------------------------------------------
+
+// A step may stay where it is with a new detail (what it waits for, or why it failed, changed); done is final.
+const STEP_MOVES: Record<StepState, StepState[]> = {
+  pending: ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  doing: ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  "waiting-on-you": ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  failed: ["doing", "waiting-on-you", "failed", "done", "skipped"],
+  done: [],
+  skipped: ["doing", "skipped", "done"],
+};
+const setupRows: Row[] = [
+  {
+    id: "SU", dim: "setup", on: ["setup-step"], from: ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"], to: (c) => E<"setup-step">(c).state,
+    guard: (c) => {
+      const e = E<"setup-step">(c);
+      if (c.m.install.state !== "setting-up") return "not setting up";
+      if (e.step === "account" && e.state === "done" && !c.m.install.account) return "confirm the account first";
+      return STEP_MOVES[c.m.install.setup[e.step].state].includes(e.state) ? undefined : `step ${e.step} can't go from ${c.m.install.setup[e.step].state} to ${e.state}`;
+    },
+    run: (c) => {
+      const d = E<"setup-step">(c).detail;
+      c.m.install.setup[E<"setup-step">(c).step].detail = d;
+    },
+  },
+];
+
+// --- Admission -------------------------------------------------------------------------------------------
+
+const pause = (c: Ctx) => {
+  c.m.admission = { ...c.m.admission, generation: c.m.admission.generation + 1, since: c.now, by: who(c) };
+  for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "paused" });
+};
+const pausable = (c: Ctx) => (takesWork(c.m) ? undefined : "taskbox isn't set up on this Mac");
+// Pause cancels only what runs: waiting items stay queued while paused.
+const endRunning = (c: Ctx) => {
+  for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: `by ${who(c)} (pause now)` });
+  closeServices(c, "closed", `by ${who(c)} (pause now)`);
+};
+const admissionRows: Row[] = [
+  { id: "A1", dim: "admission", on: ["pause"], from: ["open"], to: "paused", guard: pausable, run: pause },
+  { id: "A2", dim: "admission", on: ["pause-now"], from: ["open"], to: "paused", guard: pausable, run: (c) => {
+      pause(c);
+      endRunning(c);
+    },
+  },
+  { id: "A3", dim: "admission", on: ["pause-now"], from: ["paused"], to: "paused", guard: pausable, run: (c) => {
+      pause(c);
+      endRunning(c);
+    },
+  },
+  {
+    id: "A4", dim: "admission", on: ["resume"], from: ["paused"], to: "open",
+    guard: (c) => (E<"resume">(c).generation === c.m.admission.generation ? undefined : `paused again by ${c.m.admission.by} since you looked: resume anyway?`),
+    run: (c) => {
+      c.m.admission = { ...c.m.admission, since: c.now, by: who(c) };
+    },
+  },
+];
+
+// --- Items -----------------------------------------------------------------------------------------------
+
+function accepts(m: Model, s: ItemSpec): string | undefined {
+  if (!ID.test(s.id)) return "an item id is 1 to 64 letters, digits, dots, dashes or underscores";
+  if (m.services[s.id]) return `${s.id} is a service's id`;
+  if (!takesWork(m)) return "taskbox isn't set up on this Mac, so it takes no work";
+  const o = m.settings.offers;
+  if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
+  if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
+  if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
+  if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
+  return undefined;
+}
+const needsPerson = (m: Model, s: ItemSpec, from: string) => !!s.wholeMac || (s.kind === "host" && (m.settings.hostPolicy[from] ?? "ask") !== "allow");
+const create = (c: Ctx, s: ItemSpec, from: string): Item => {
+  const it: Item = { ...s, state: "waiting", holder: c.m.self.name, from, queuedAt: c.now, since: c.now, ran: false };
+  c.m.items[s.id] = it;
+  return it;
+};
+export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
+  if (m.install.state !== "installed") return m.install.state === "updating" ? "updating" : "not installed";
+  if (m.facts.session !== "logged-in") return "the box's user isn't logged in";
+  if (m.admission.state === "paused") return "paused";
+  if (failingNow(m, now)) return "taskbox is failing";
+  const b = blockedBy(m, it);
+  if (b) return `blocked: ${b}`;
+  if (it.kind !== "host" && !offeredKinds(m.settings.offers).includes(it.kind)) return "no longer offered";
+  return room(m, it);
+}
+const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
+  const it = item(c);
+  it.ending = { to: to === "closed" ? "cancelled" : to, reason };
+  it.lease = c.now + ENDING_MS;
+  c.out.push({ do: "clean-up", id: it.id });
+};
+const finish = (c: Ctx, reason: string) => {
+  const it = item(c);
+  it.reason = reason;
+  delete it.ending;
+  if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
+};
+const by = (c: Ctx) => `by ${who(c)}`;
+// An item is cancelled, ended or moved only by the Mac that placed it, or by the box that holds it.
+const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : `only ${item(c).from}, which placed ${c.key}, or ${c.m.self.name} can ${c.e.type} it`);
+const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "not this outcome");
+const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease current");
+const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state === "running").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+
+const itemRows: Row[] = [
+  {
+    id: "W1", dim: "item", on: ["submit"], from: ["none"], to: "asking",
+    guard: (c) => accepts(c.m, E<"submit">(c).item) ?? (needsPerson(c.m, E<"submit">(c).item, who(c)) ? undefined : "allowed"),
+    run: (c) => {
+      const it = create(c, E<"submit">(c).item, who(c));
+      it.lease = c.now + ASK_MS;
+      c.out.push({ do: "ask-approval", id: it.id });
+    },
+  },
+  {
+    id: "W2", dim: "item", on: ["submit"], from: ["none"], to: "waiting",
+    guard: (c) => accepts(c.m, E<"submit">(c).item),
+    run: (c) => void create(c, E<"submit">(c).item, who(c)),
+  },
+  {
+    // The same id again returns the same item: a lost reply is retried safely.
+    id: "W2.x", dim: "item", on: ["submit"], from: ALL_ITEM, to: KEEP,
+    guard: (c) => (item(c).from === who(c) ? undefined : `${c.key} is already used by another Mac's item`),
+  },
+  {
+    id: "W3", dim: "item", on: ["approve"], from: ["asking"], to: "waiting",
+    guard: (c) => (E<"approve">(c).by.person ? undefined : "approving needs a person, in Taskbox's menu (Touch ID or the Mac's password)"),
+    run: (c) => {
+      item(c).approvedBy = who(c);
+      delete item(c).lease;
+    },
+  },
+  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs a person, in Taskbox's menu (Touch ID or the Mac's password)"), run: (c) => finish(c, `denied by ${who(c)}`) },
+  { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, "nobody answered in 24 h") },
+  { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `withdrawn ${by(c)}`) },
+  { id: "W5", dim: "item", on: ["cascade"], from: ["asking"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
+  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `cancelled ${by(c)}`) },
+  {
+    id: "W7", dim: "item", on: ["move"], from: ["waiting", "asking"], to: "cancelled",
+    guard: (c) => mayCancel(c) ?? (E<"move">(c).to === c.m.self.name ? "it is already here" : undefined),
+    run: (c) => finish(c, `moved to ${E<"move">(c).to}`),
+  },
+  { id: "W7", dim: "item", on: ["cascade"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
+  {
+    id: "W6", dim: "item", on: ["tick"], from: ["waiting"], to: "starting",
+    guard: (c) => canStart(c.m, item(c), c.now),
+    run: (c) => {
+      const it = item(c);
+      it.startedAt = c.now;
+      it.lease = c.now + START_MS;
+      delete it.reason;
+      if (it.kind !== "host") it.vm = `tb-${it.id}`;
+      c.out.push({ do: "start-item", id: it.id, ...(it.vm ? { vm: it.vm } : {}) });
+    },
+  },
+  {
+    id: "W15", dim: "item", on: ["item-no-room"], from: ["starting"], to: "waiting",
+    run: (c) => {
+      const it = item(c);
+      it.reason = "a VM outside taskbox is using a slot";
+      delete it.lease;
+      delete it.vm;
+      delete it.startedAt;
+    },
+  },
+  {
+    id: "W8", dim: "item", on: ["item-up"], from: ["starting"], to: "running",
+    run: (c) => {
+      const it = item(c);
+      it.ran = true;
+      it.lease = c.now + RUN_LEASE_MS;
+    },
+  },
+  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },
+  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
+  { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
+  { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
+  { id: "W10", dim: "item", on: ["item-finished"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", E<"item-finished">(c).result) },
+  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "done", `ended ${by(c)}`) },
+  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
+  { id: "W10", dim: "item", on: ["item-over-limit"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-over-limit">(c).reason) },
+  // Its VM, runner or process ended by itself: failed at once with the true reason, not at its lease.
+  { id: "W10", dim: "item", on: ["item-lost"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", `lost: ${E<"item-lost">(c).reason}`) },
+  { id: "W10", dim: "item", on: ["tick"], from: ["running"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "timed-out") },
+  {
+    id: "W10", dim: "item", on: ["tick"], from: ["running"], to: "ending",
+    // One at a time: the next newest ends only once the last one's cleanup has freed what it could.
+    guard: (c) =>
+      c.m.facts.failing.includes("disk-hard") && newestRunning(c.m)?.id === c.key && !Object.values(c.m.items).some((i) => i.state === "ending" && i.ending?.reason === "disk") ? undefined : "disk fine",
+    run: (c) => toEnding(c, "failed", "disk"),
+  },
+  { id: "W10", dim: "item", on: ["cascade"], from: ["running"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
+  // Cleanup has its own deadline: after it the VM is force-stopped, and the sweep stops it if it survives.
+  ...(["W11", "W12", "W13"] as const).flatMap((id, n): Row[] => {
+    const to = (["done", "failed", "cancelled"] as const)[n]!;
+    return [
+      { id, dim: "item", on: ["cleaned-up"], from: ["ending"], to, guard: endTo(to), run: (c) => finish(c, item(c).ending!.reason) },
+      {
+        id, dim: "item", on: ["tick"], from: ["ending"], to,
+        guard: (c) => endTo(to)(c) ?? pastLease(c),
+        run: (c) => {
+          if (item(c).vm) c.out.push({ do: "force-stop", vm: item(c).vm! });
+          finish(c, item(c).ending!.reason);
+        },
+      },
+    ];
+  }),
+  ...(["W14a", "W14b", "W14c"] as const).flatMap((id, n): Row[] => {
+    const from = (["starting", "running", "ending"] as const)[n]!;
+    return [
+      {
+        id, dim: "item", on: ["agent-started"], from: [from], to: "failed",
+        guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still running" : undefined),
+        run: (c) => finish(c, "interrupted"),
+      },
+      { id, dim: "item", on: ["cascade"], from: [from], to: "failed", run: (c) => finish(c, c.data!.reason) },
+    ];
+  }),
+  {
+    id: "W16", dim: "item", on: ["warm-took-job"], from: ["none"], to: "running",
+    guard: (c) => {
+      const e = E<"warm-took-job">(c);
+      if (!c.m.warm[e.vm]) return `${e.vm} isn't a warm VM of this box`;
+      if (c.m.install.state !== "installed" || c.m.facts.session !== "logged-in") return "not taking work while updating, removing or logged out";
+      if (c.m.admission.state === "paused") return "paused";
+      if (c.m.settings.offers.noSecrets && e.repoUsesSecrets) return "this box takes no jobs from repos that use secrets";
+      return ID.test(e.item.id) ? undefined : "bad item id";
+    },
+    run: (c) => {
+      const e = E<"warm-took-job">(c);
+      const w = c.m.warm[e.vm]!;
+      delete c.m.warm[e.vm];
+      const it = create(c, { ...e.item, kind: w.kind, github: true, memoryGB: w.memoryGB }, "github");
+      it.vm = e.vm;
+      it.ran = true;
+      it.startedAt = c.now;
+      it.lease = c.now + RUN_LEASE_MS;
+    },
+  },
+  {
+    // GitHub gave a job to a runner this box no longer admits: stop it rather than run it unadmitted.
+    id: "W16.x", dim: "item", on: ["warm-took-job"], from: ["none"], to: "none",
+    guard: (c) => (c.m.warm[E<"warm-took-job">(c).vm] ? undefined : "not a warm VM"),
+    run: (c) => {
+      const vm = E<"warm-took-job">(c).vm;
+      delete c.m.warm[vm];
+      c.out.push({ do: "stop-vm", vm, why: "the box isn't admitting work" });
+    },
+  },
+  {
+    id: "W.beat", dim: "item", on: ["item-beat"], from: ["starting", "running"], to: KEEP,
+    guard: (c) => (E<"item-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
+    run: (c) => {
+      item(c).lease = Math.max(item(c).lease ?? 0, E<"item-beat">(c).until);
+    },
+  },
+];
+
+// --- Services (a server in its own Linux VM, reached from outside for a set time) ------------------------
+
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
+  if (!ID.test(s.id)) return "a service id is 1 to 64 letters, digits, dots, dashes or underscores";
+  if (m.items[s.id]) return `${s.id} is an item's id`;
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return "the port is a number from 1 to 65535";
+  if (!Number.isFinite(s.memoryGB) || s.memoryGB <= 0) return "memory must be some GB";
+  if (!Number.isFinite(s.forMs) || s.forMs < SERVICE_MIN_MS || s.forMs > SERVICE_MAX_MS) return "a service lives from 1 minute to 24 hours";
+  if (!SERVICE_EXITS.includes(s.exit)) return `the way out is one of ${SERVICE_EXITS.join(", ")}`;
+  if (s.exit === "cloudflare-named" && !(s.domain && HOSTNAME.test(s.domain) && s.token)) return "your own domain needs its hostname and the token of the tunnel that routes it";
+  if (s.exit === "cloudflare-quick" && (s.domain || s.token)) return "a quick tunnel takes no domain or token";
+  if (s.token && (m.settings.offers.noSecrets || s.noSecrets)) return "a tunnel token is a secret, and this box (or the service) is set to take none";
+  return undefined;
+}
+const svc = (c: Ctx) => c.m.services[c.key]!;
+const closeTo = (c: Ctx, to: "closed" | "failed", reason: string) => {
+  const sv = svc(c);
+  sv.ending = { to, reason };
+  sv.lease = c.now + SERVICE_CLOSING_MS;
+  c.out.push({ do: "close-service", id: sv.id });
+};
+const closedAs = (c: Ctx) => {
+  const sv = svc(c);
+  sv.reason = sv.ending!.reason;
+  delete sv.ending;
+  if (sv.from !== c.m.self.name) c.out.push({ do: "tell", mac: sv.from, id: sv.id, text: sv.reason });
+};
+const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease current");
+const OPEN: readonly ServiceState[] = ["starting", "live"];
+
+const serviceRows: Row[] = [
+  {
+    // No waiting: like ngrok, a service starts now or says why not.
+    id: "SV1", dim: "service", on: ["serve"], from: ["none"], to: "starting",
+    guard: (c) => {
+      const s = E<"serve">(c).service;
+      const why = serviceProblem(c.m, s);
+      if (why) return why;
+      const no = canStart(c.m, { kind: "linux", memoryGB: s.memoryGB }, c.now);
+      return no ? `${c.m.self.name} can't start a service now: ${no}` : undefined;
+    },
+    run: (c) => {
+      const s = E<"serve">(c).service;
+      const sv: Service = { ...s, state: "starting", holder: c.m.self.name, from: who(c), since: c.now, startedAt: c.now, until: c.now + s.forMs, vm: `tb-${s.id}`, lease: c.now + SERVICE_START_MS };
+      c.m.services[s.id] = sv;
+      c.out.push({ do: "start-service", id: sv.id, vm: sv.vm });
+    },
+  },
+  {
+    // Live only once a check from outside reached the server through its URL.
+    id: "SV2", dim: "service", on: ["service-live"], from: ["starting"], to: "live",
+    guard: (c) => (/^https:\/\/[^\s/]+\/?$/.test(E<"service-live">(c).url) ? undefined : "a service's URL is https://HOST"),
+    run: (c) => {
+      const sv = svc(c);
+      sv.url = E<"service-live">(c).url;
+      sv.checkedAt = c.now;
+      sv.lease = c.now + SERVICE_CHECK_MS;
+    },
+  },
+  {
+    // Each later check: a pass renews the lease; a fail leaves it to run out.
+    id: "SV3", dim: "service", on: ["service-check"], from: ["live", "closing"], to: KEEP,
+    run: (c) => {
+      const sv = svc(c);
+      if (sv.state !== "live" || !E<"service-check">(c).ok) return;
+      sv.checkedAt = c.now;
+      sv.lease = c.now + SERVICE_CHECK_MS;
+    },
+  },
+  {
+    id: "SV4", dim: "service", on: ["extend"], from: OPEN, to: KEEP,
+    guard: (c) => {
+      const ms = E<"extend">(c).forMs;
+      if (!Number.isFinite(ms) || ms <= 0) return "extend by some minutes or hours";
+      return svc(c).until + ms - c.now > SERVICE_MAX_MS ? "a service closes within 24 hours of now: extend it by less" : undefined;
+    },
+    run: (c) => {
+      svc(c).until += E<"extend">(c).forMs;
+    },
+  },
+  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
+  { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
+  { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
+  { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "its URL stopped answering from outside for 2 min") },
+  { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
+  { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
+  {
+    id: "SV11", dim: "service", on: ["service-closed"], from: ["closing"], to: (c) => svc(c).ending!.to,
+    run: closedAs,
+  },
+  {
+    // Cleanup has its own deadline: then the VM is force-stopped, and the sweep stops it if it survives.
+    id: "SV12", dim: "service", on: ["tick"], from: ["closing"], to: (c) => svc(c).ending!.to, guard: svcPastLease,
+    run: (c) => {
+      c.out.push({ do: "force-stop", vm: svc(c).vm });
+      closedAs(c);
+    },
+  },
+  { id: "SV13", dim: "service", on: ["cascade"], from: OPEN, to: "closing", run: (c) => closeTo(c, c.data!.to === "closed" ? "closed" : "failed", c.data!.reason) },
+  {
+    // At agent start: a service whose VM is gone was interrupted. Its token went with the old process.
+    id: "SV14", dim: "service", on: ["agent-started"], from: ["starting", "live", "closing"], to: (c) => svc(c).ending?.to ?? "failed",
+    guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still running" : undefined),
+    run: (c) => {
+      const sv = svc(c);
+      sv.ending = { to: "failed", reason: sv.ending?.reason ?? "interrupted" };
+      closedAs(c);
+    },
+  },
+];
+
+// --- Warm VMs (they hold capacity; GitHub turns one into an item, W16) ------------------------------------
+
+const warmRows: Row[] = [
+  {
+    id: "WV1", dim: "warm", on: ["warm-wanted"], from: ["none"], to: "warm",
+    guard: (c) => {
+      const e = E<"warm-wanted">(c);
+      if (!c.m.settings.offers.github) return "GitHub jobs aren't offered";
+      if (!ID.test(e.vm)) return "bad VM name";
+      return canStart(c.m, { kind: e.kind, memoryGB: e.memoryGB, github: true }, c.now);
+    },
+    run: (c) => {
+      const e = E<"warm-wanted">(c);
+      c.m.warm[e.vm] = { vm: e.vm, kind: e.kind, memoryGB: e.memoryGB, since: c.now };
+      c.out.push({ do: "start-warm", vm: e.vm, kind: e.kind });
+    },
+  },
+  { id: "WV2", dim: "warm", on: ["warm-gone", "cascade"], from: ["warm"], to: "none" },
+];
+
+// --- Pairing ---------------------------------------------------------------------------------------------
+
+const local = here("pairing is done by a person at this Mac");
+const pairable = (c: Ctx) => (c.key === c.m.self.name ? "a Mac can't pair with itself" : takesWork(c.m) ? undefined : "set up taskbox first");
+// The keys the code was computed over are kept with it: confirming pins those, never a key named later.
+const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }) => {
+  const p = c.m.peers[c.key] ?? { name: c.key, pairing: "not-paired" as const, watchingSince: c.now, pendingCancels: [] };
+  c.m.peers[c.key] = { ...p, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}) };
+  if (!e.person) delete c.m.peers[c.key]!.askedPerson;
+  c.out.push({ do: "show-code", peer: c.key, code: e.code });
+};
+const unpaired = (c: Ctx) => {
+  const p = c.m.peers[c.key];
+  if (!p) return;
+  delete p.key;
+  delete p.personKey;
+  delete p.newKey;
+  delete p.code;
+  delete p.codeSince;
+  delete p.askedKey;
+  delete p.askedPerson;
+  delete p.read;
+};
+const pairingRows: Row[] = [
+  { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c)) },
+  { id: "P1", dim: "pairing", on: ["pair-asked"], from: ["not-paired"], to: "pairing", guard: pairable, run: (c) => startPairing(c, E<"pair-asked">(c)) },
+  {
+    id: "P2", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "paired",
+    guard: (c) => {
+      const p = c.m.peers[c.key]!;
+      if (!E<"confirm-code">(c).by.person) return "confirm the code in Taskbox's menu (Touch ID or the Mac's password)";
+      if (c.now - (p.codeSince ?? 0) > CODE_MS) return "the code expired";
+      if (!p.askedKey) return "no key came with this pairing: start again";
+      return E<"confirm-code">(c).theirCode === p.code ? (local(c) ?? undefined) : "the codes don't match";
+    },
+    run: (c) => {
+      const p = c.m.peers[c.key]!;
+      p.key = p.askedKey!;
+      if (p.askedPerson) p.personKey = p.askedPerson;
+      else delete p.personKey;
+      p.watchingSince = c.now;
+      delete p.code;
+      delete p.codeSince;
+      delete p.askedKey;
+      delete p.askedPerson;
+      delete p.newKey;
+      c.out.push({ do: "pin-key", peer: c.key, key: p.key });
+    },
+  },
+  { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).theirCode !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
+  { id: "P3", dim: "pairing", on: ["cancel-pairing"], from: ["pairing"], to: "not-paired", run: unpaired },
+  { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code current"), run: unpaired },
+  // A paired Mac may unpair itself, never a third Mac.
+  { id: "P4", dim: "pairing", on: ["unpair"], from: ["paired"], to: "not-paired", guard: (c) => (who(c) === c.m.self.name || who(c) === c.key ? undefined : `only ${c.m.self.name} or ${c.key} itself can unpair ${c.key}`), run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  { id: "P4", dim: "pairing", on: ["peer-removed"], from: ["paired"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  {
+    id: "P5", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "key-changed",
+    guard: (c) => (E<"peer-answered">(c).key !== c.m.peers[c.key]!.key ? undefined : "same key"),
+    run: (c) => {
+      c.m.peers[c.key]!.newKey = E<"peer-answered">(c).key;
+      c.out.push({ do: "notify", text: `${c.key} answered with a new key: nothing from it is trusted until you pair again.` });
+    },
+  },
+  {
+    id: "P.read", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "paired",
+    run: (c) => {
+      const e = E<"peer-answered">(c);
+      const p = c.m.peers[c.key]!;
+      p.read = { at: c.now, protocol: e.protocol, status: e.status };
+      for (const id of p.pendingCancels) c.out.push({ do: "send-cancel", peer: c.key, id });
+    },
+  },
+  { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c)) },
+  { id: "P7", dim: "pairing", on: ["forget"], from: ["key-changed"], to: "not-paired", guard: local, run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  {
+    // Run again elsewhere: the cancel for the lost box waits here and is sent when it answers.
+    id: "P.cancel", dim: "pairing", on: ["run-elsewhere"], from: ["paired"], to: "paired",
+    guard: (c) => (reach(c.m.peers[c.key]!, c.m.facts, c.now) === "fresh" ? `${c.key} is answering: cancel or move the item there` : undefined),
+    run: (c) => {
+      const p = c.m.peers[c.key]!;
+      p.pendingCancels = [...new Set([...p.pendingCancels, E<"run-elsewhere">(c).id])];
+    },
+  },
+  {
+    id: "P.delivered", dim: "pairing", on: ["cancel-delivered"], from: ["paired"], to: "paired",
+    run: (c) => {
+      const p = c.m.peers[c.key]!;
+      p.pendingCancels = p.pendingCancels.filter((i) => i !== E<"cancel-delivered">(c).id);
+    },
+  },
+];
+
+// --- Session (macOS's; checked, never changed by taskbox) ------------------------------------------------
+
+const sessionRows: Row[] = (
+  [
+    ["S1", "down", "logged-out"],
+    ["S2", "down", "logged-in"],
+    ["S3", "logged-out", "logged-in"],
+    ["S4", "logged-in", "logged-out"],
+    ["S5", "logged-in", "down"],
+    ["S6", "logged-out", "down"],
+  ] as const
+).map(([id, from, to]) => ({ id, dim: "session" as const, on: ["session"] as const, from: [from], to, guard: (c: Ctx) => (E<"session">(c).to === to ? undefined : "another change") }));
+
+// --- The box's settings and observed facts ---------------------------------------------------------------
+
+const boxRows: Row[] = [
+  {
+    id: "B.offers", dim: "box", on: ["set-offers"], from: ["box"], to: "box",
+    guard: (c) => {
+      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
+      const away = here("what a Mac offers is set at that Mac, in its taskbox menu")(c);
+      if (away) return away;
+      const caps = E<"set-offers">(c).caps;
+      // A cap only bounds new starts: lowering it below what runs would leave the box over it.
+      const l = load(c.m);
+      return caps && WORK_KINDS.some((k) => !Number.isInteger(caps[k]) || caps[k] < 0 || caps[k] < l.perKind[k]) ? "each cap is a whole number, at least what runs now" : undefined;
+    },
+    run: (c) => {
+      c.m.settings.offers = { ...E<"set-offers">(c).offers };
+      const caps = E<"set-offers">(c).caps;
+      if (caps) c.m.settings.caps = { ...caps };
+      if (!c.m.settings.offers.github) for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "GitHub jobs turned off" });
+      // A token never stays on a box that now takes no secrets: its services close.
+      if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
+    },
+  },
+  {
+    id: "B.policy", dim: "box", on: ["set-host-policy"], from: ["box"], to: "box",
+    guard: (c) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : "host work policy is set at the box"),
+    run: (c) => {
+      c.m.settings.hostPolicy = { ...c.m.settings.hostPolicy, [E<"set-host-policy">(c).mac]: E<"set-host-policy">(c).policy };
+    },
+  },
+  {
+    id: "B.facts", dim: "box", on: ["facts"], from: ["box"], to: "box",
+    guard: (c) => {
+      const s = E<"facts">(c).facts.session;
+      return s === undefined || s === c.m.facts.session ? undefined : "session changes come as session events";
+    },
+    run: (c) => {
+      c.m.facts = { ...c.m.facts, ...E<"facts">(c).facts };
+      sweep(c);
+    },
+  },
+];
+
+export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...sessionRows, ...boxRows];
+
+// Which instance an event acts on, for each dimension.
+export function keyOf(dim: RowDim, e: Event): string | undefined {
+  const x = e as Partial<{ id: string; item: ItemSpec; service: ServiceSpec; vm: string; peer: string; step: SetupStep }>;
+  switch (dim) {
+    case "service":
+      return x.id ?? x.service?.id;
+    case "item":
+      return e.type === "warm-took-job" ? x.item?.id : (x.id ?? x.item?.id);
+    case "warm":
+      return x.vm;
+    case "pairing":
+      return x.peer;
+    case "setup":
+      return x.step;
+    default:
+      return "";
+  }
+}

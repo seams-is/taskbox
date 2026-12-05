@@ -1,0 +1,450 @@
+// The work executors against a fake Mac: host jobs, VM jobs and sandboxes, warm runner VMs, the shared guard,
+// and what they report to the engine. test/work-real.test.ts runs one real Linux VM, by choice.
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { installed } from "./engine-kit.ts";
+import { FakeClock, FakeHost, installed as installShell, Net, testKey } from "./shell-kit.ts";
+import { Agent } from "../src/shell/agent.ts";
+import { lifecycle } from "../src/shell/lifecycle.ts";
+import { pathsFor } from "../src/shell/store.ts";
+import { STARTED } from "../src/shell/work/launch.ts";
+import { WORK_EFFECTS, type WorkEffect } from "../src/shell/effects.ts";
+import { orderProblem, sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
+import { tartRun } from "../src/shell/work/guard.ts";
+import { netArgs } from "../src/shell/work/tart.ts";
+import { FakeVm, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
+
+// The code's archive as the submitting Mac sent it: in the item's own folder, with its size and hash.
+const sent = (root: string, id: string, bytes = "tar") => {
+  mkdirSync(join(root, "items", id), { recursive: true });
+  writeFileSync(join(root, "items", id, SOURCE_FILE), bytes);
+  return { commit: "abc1234", size: bytes.length, sha256: sha256(Buffer.from(bytes)) };
+};
+
+describe("host work", () => {
+  test("a host job: code in, command as the box's user, logs streamed, exit as the result, outputs back", async () => {
+    const r = rig();
+    r.items.set("h1", item("h1"));
+    r.orders.set("h1", { source: sent(r.root, "h1"), command: ["render", "-b"], outputs: ["out/frame.png"], env: { SCENE: "a" } });
+    r.mac.commands.set("render", (_a, c) => {
+      c.line(STARTED);
+      c.line("frame 1 done");
+      c.exit({ code: 3 });
+    });
+    await r.work.handle({ do: "start-item", id: "h1" });
+    await r.mac.advance(0);
+    expect(types(r)).toEqual(["item-up", "item-beat", "item-finished"]);
+    expect(of(r, "item-finished")[0]!.result).toBe("exit 3");
+    expect(r.lines).toEqual([["h1", "frame 1 done"]]);
+    const zsh = r.mac.argvs.find((a) => a[0] === "/bin/zsh")!;
+    expect(zsh.slice(0, 3)).toEqual(["/bin/zsh", "-l", "-c"]);
+    expect(zsh.slice(4)).toEqual(["taskbox", "render", "-b"]);
+    const child = r.mac.children.find((c) => c.o.argv[0] === "/bin/zsh")!;
+    expect(child.o.group).toBe(true);
+    expect(child.o.stdin).toContain("export SCENE='a'");
+    expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-xf", join(r.root, "items", "h1", SOURCE_FILE), "-C", join(r.root, "items", "h1", "src")]);
+    mkdirSync(join(r.root, "items", "h1", "src", "out"), { recursive: true });
+    writeFileSync(join(r.root, "items", "h1", "src", "out", "frame.png"), "png");
+    await r.work.handle({ do: "clean-up", id: "h1" });
+    expect(types(r).at(-1)).toBe("cleaned-up");
+    expect(r.work.outputs("h1")).toBe(join(r.root, "items", "h1", "outputs.tar"));
+    expect(existsSync(join(r.root, "items", "h1", "src"))).toBe(false);
+    expect(readFileSync(r.work.logOf("h1"), "utf8")).toContain("frame 1 done");
+  });
+
+  test("a command that never starts is a failed launch, never Done, even with exit 0", async () => {
+    const r = rig();
+    r.items.set("h2", item("h2"));
+    r.orders.set("h2", { command: ["nope"] });
+    r.mac.commands.set("nope", (_a, c) => {
+      c.line("taskbox: nope: command not found");
+      c.exit({ code: 0 });
+    });
+    await r.work.handle({ do: "start-item", id: "h2" });
+    await r.mac.advance(0);
+    expect(types(r)).toEqual(["item-start-failed"]);
+    expect(of(r, "item-start-failed")[0]!.reason).toBe("prestart");
+  });
+
+  test("a bad order, a missing order, an unknown field and secrets on no-secrets work fail before anything starts", async () => {
+    const r = rig();
+    r.items.set("a", item("a"));
+    r.items.set("b", item("b"));
+    r.items.set("c", item("c", { noSecrets: true }));
+    r.orders.set("a", { command: ["x"], outputs: ["../etc"] });
+    r.orders.set("c", { command: ["x"], secrets: { TOKEN: "s3cret" } });
+    r.items.set("d", item("d"));
+    r.orders.set("d", { command: ["x"], comand: ["y"] } as never);
+    for (const id of ["a", "b", "c", "d"]) await r.work.handle({ do: "start-item", id });
+    expect(of(r, "item-start-failed").map((e) => e.id)).toEqual(["a", "b", "c", "d"]);
+    expect(r.mac.argvs.some((a) => a[0] === "/bin/zsh")).toBe(false);
+  });
+
+  test("secrets reach the command on stdin, never its arguments, unless the box takes none", async () => {
+    const r = rig();
+    r.items.set("s", item("s"));
+    r.orders.set("s", { command: ["x"], secrets: { TOKEN: "s3cret" } });
+    await r.work.handle({ do: "start-item", id: "s" });
+    const c = r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!;
+    expect(c.o.stdin).toContain("TOKEN='s3cret'");
+    expect(c.o.argv.join(" ")).not.toContain("s3cret");
+    const n = rig();
+    n.noSecrets.on = true;
+    n.items.set("s", item("s"));
+    n.orders.set("s", { command: ["x"], secrets: { TOKEN: "s3cret" } });
+    await n.work.handle({ do: "start-item", id: "s" });
+    expect(types(n)).toEqual(["item-start-failed"]);
+  });
+
+  test("over its declared memory a host job is ended as memory; with none declared, at 24 GB", async () => {
+    const r = rig();
+    r.items.set("m", item("m", { memoryGB: 0 }));
+    r.orders.set("m", { command: ["big"] });
+    r.mac.commands.set("big", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "m" });
+    r.mac.hostRssKB = 20_000_000;
+    await r.mac.advance(15_000);
+    expect(types(r)).not.toContain("item-over-limit");
+    r.mac.hostRssKB = 30_000_000;
+    await r.mac.advance(15_000);
+    expect(of(r, "item-over-limit")).toEqual([{ type: "item-over-limit", id: "m", reason: "memory" }]);
+    await r.work.handle({ do: "clean-up", id: "m" });
+    const c = r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!;
+    expect(c.killed[0]).toBe("TERM");
+    expect(types(r)).not.toContain("item-finished");
+    expect(types(r).at(-1)).toBe("cleaned-up");
+  });
+
+  test("a host command ended by a signal taskbox didn't send is lost, never Done", async () => {
+    const r = rig();
+    r.items.set("k", item("k"));
+    r.orders.set("k", { command: ["long"] });
+    r.mac.commands.set("long", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "k" });
+    r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!.exit({ signal: "KILL" });
+    await r.mac.advance(0);
+    expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "k", reason: "process" }]);
+    expect(types(r)).not.toContain("item-finished");
+  });
+
+  test("the lease renews each minute, and stops at the ceiling so the engine times it out", async () => {
+    const r = rig();
+    r.items.set("w", item("w"));
+    r.orders.set("w", { command: ["sleep"], maxMinutes: 3 });
+    r.mac.commands.set("sleep", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "w" });
+    await r.mac.advance(10 * 60_000);
+    const beats = of(r, "item-beat");
+    expect(beats.length).toBe(3);
+    expect(Math.max(...beats.map((b) => b.until))).toBe(1_800_000_000_000 + 3 * 60_000);
+  });
+
+  test("a whole-Mac workspace with no command is up at once, and cleanup ends it", async () => {
+    const r = rig();
+    r.items.set("ws", item("ws", { shape: "workspace", wholeMac: true }));
+    r.orders.set("ws", { command: [] });
+    await r.work.handle({ do: "start-item", id: "ws" });
+    expect(types(r)).toEqual(["item-up", "item-beat"]);
+    await r.work.handle({ do: "clean-up", id: "ws" });
+    expect(types(r).at(-1)).toBe("cleaned-up");
+  });
+
+  test("recovery ends a host command a crashed agent left running, checked by its start time", async () => {
+    const r = rig();
+    const pids = join(r.root, "state", "host-pids");
+    mkdirSync(pids, { recursive: true });
+    writeFileSync(join(pids, "old.json"), JSON.stringify({ pid: 4321, lstart: "Fri Dec  4 10:00:00 2026" }));
+    writeFileSync(join(pids, "reused.json"), JSON.stringify({ pid: 4322, lstart: "Thu Dec  3 09:00:00 2026" }));
+    expect(await r.work.alive()).toEqual([]);
+    expect(r.mac.argvs.filter((a) => a[0] === "/bin/kill")).toEqual([["/bin/kill", "-s", "KILL", "--", "-4321"]]);
+    expect(existsSync(join(pids, "old.json"))).toBe(false);
+  });
+});
+
+describe("VM work", () => {
+  test("a Linux job: clone, size, boot behind Softnet, seal, code in, run, exit, outputs out, stop, delete", async () => {
+    const r = rig();
+    r.items.set("j1", item("j1", { kind: "linux", memoryGB: 4 }));
+    r.orders.set("j1", { image: "ghcr.io/cirruslabs/ubuntu@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", source: sent(r.root, "j1"), command: ["make", "test"], outputs: ["dist"], cpus: 2 });
+    r.mac.guestAnswersAfter = 2;
+    r.mac.commands.set("make", (_a, c) => {
+      c.line(STARTED);
+      c.line("ok 1");
+      c.exit({ code: 0 });
+    });
+    const started = r.work.handle({ do: "start-item", id: "j1", vm: "tb-j1" });
+    await r.mac.advance(10_000);
+    await started;
+    await r.mac.advance(0);
+    expect(types(r)).toEqual(["item-up", "item-beat", "item-finished"]);
+    expect(of(r, "item-finished")[0]!.result).toBe("exit 0");
+    expect(r.mac.tartArgvs("clone")[0]).toEqual([TART, "clone", "ghcr.io/cirruslabs/ubuntu@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tb-j1"]);
+    expect(r.mac.tartArgvs("set")[0]).toEqual([TART, "set", "tb-j1", "--memory", "4096", "--cpu", "2"]);
+    const run = r.mac.tartArgvs("run")[0]!;
+    expect(run).toContain("--net-softnet");
+    expect(run.find((a) => a.startsWith("--net-softnet-block="))).toContain("@host");
+    const boot = r.mac.children.find((c) => c.o.argv[1] === "run")!;
+    expect(boot.o.env.PATH!.split(":")[0]).toBe("/Library/Application Support/Taskbox/softnet");
+    expect(r.mac.tartArgvs("exec").some((a) => a.includes("/usr/sbin/chpasswd"))).toBe(true);
+    await r.work.handle({ do: "clean-up", id: "j1" });
+    expect(types(r).at(-1)).toBe("cleaned-up");
+    expect(r.work.outputs("j1")).toBeDefined();
+    expect(r.mac.tartArgvs("stop").length).toBe(1);
+    expect(r.mac.vms.has("tb-j1")).toBe(false);
+    expect(await r.work.alive()).toEqual([]);
+  });
+
+  test("a clone that fails is Failed vm; cleanup then removes whatever is left", async () => {
+    const r = rig();
+    r.items.set("j2", item("j2", { kind: "linux" }));
+    r.orders.set("j2", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
+    r.mac.tartFails.set("clone", "no such image");
+    await r.work.handle({ do: "start-item", id: "j2", vm: "tb-j2" });
+    expect(of(r, "item-start-failed")).toEqual([{ type: "item-start-failed", id: "j2", reason: "vm" }]);
+    await r.work.handle({ do: "clean-up", id: "j2" });
+    expect(types(r).at(-1)).toBe("cleaned-up");
+  });
+
+  test("a VM that stops by itself mid-job is lost at once, never Done, and its lease stops", async () => {
+    const r = rig();
+    r.items.set("j3", item("j3", { kind: "linux" }));
+    r.orders.set("j3", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["long"] });
+    r.mac.commands.set("long", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "j3", vm: "tb-j3" });
+    r.items.get("j3")!.state = "running";
+    r.mac.vms.get("tb-j3")!.child!.exit({ signal: "KILL" });
+    await r.mac.advance(0);
+    expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "j3", reason: "vm" }]);
+    await r.mac.advance(5 * 60_000);
+    expect(types(r)).not.toContain("item-finished");
+    expect(of(r, "item-beat").length).toBe(1);
+    expect(r.logs.join("\n")).toContain("the VM stopped by itself");
+  });
+
+  test("a sandbox VM is up once sealed, and stays until cleanup", async () => {
+    const r = rig();
+    r.items.set("sb", item("sb", { kind: "macos", shape: "workspace" }));
+    r.orders.set("sb", { image: "ghcr.io/cirruslabs/macos-tahoe-base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", command: [] });
+    await r.work.handle({ do: "start-item", id: "sb", vm: "tb-sb" });
+    expect(types(r)).toEqual(["item-up", "item-beat"]);
+    expect(r.mac.tartArgvs("exec").some((a) => a.includes("system/com.openssh.sshd"))).toBe(true);
+    expect(await r.work.alive()).toEqual(["sb", "tb-sb"]);
+    await r.mac.advance(3 * 60_000);
+    expect(of(r, "item-beat").length).toBe(4);
+    await r.work.handle({ do: "clean-up", id: "sb" });
+    expect(r.mac.vms.size).toBe(0);
+  });
+
+  test("cancelled while starting: the start stops where it is, and cleanup deletes the clone", async () => {
+    const r = rig();
+    r.items.set("c1", item("c1", { kind: "linux" }));
+    r.orders.set("c1", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
+    r.mac.guestAnswersAfter = 100;
+    const s = r.work.handle({ do: "start-item", id: "c1", vm: "tb-c1" });
+    await r.mac.advance(5_000);
+    const c = r.work.handle({ do: "clean-up", id: "c1" });
+    await r.mac.advance(10_000);
+    await Promise.all([s, c]);
+    expect(types(r)).toEqual(["cleaned-up"]);
+    expect(r.mac.vms.size).toBe(0);
+  });
+});
+
+describe("the shared guard", () => {
+  test("two macOS VMs already running, one of them the person's own: a macOS start goes back to Waiting", async () => {
+    const r = rig();
+    r.mac.foreign.push({ name: "my-own-vm", uid: UID });
+    r.items.set("a", item("a", { kind: "macos", shape: "workspace" }));
+    r.orders.set("a", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: [] });
+    await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
+    r.items.set("b", item("b", { kind: "macos" }));
+    r.orders.set("b", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: ["x"] });
+    await r.work.handle({ do: "start-item", id: "b", vm: "tb-b" });
+    expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "b" }]);
+    expect(r.mac.vms.has("tb-b")).toBe(false);
+    r.items.set("l", item("l", { kind: "linux" }));
+    r.orders.set("l", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
+    await r.work.handle({ do: "start-item", id: "l", vm: "tb-l" });
+    expect(of(r, "item-up").map((e) => e.id)).toEqual(["a", "l"]);
+  });
+
+  test("two macOS starts at once with one slot left: one starts, one waits", async () => {
+    const r = rig();
+    r.mac.foreign.push({ name: "other", uid: 502 });
+    for (const id of ["p", "q"]) {
+      r.items.set(id, item(id, { kind: "macos", shape: "workspace" }));
+      r.orders.set(id, { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: [] });
+    }
+    await Promise.all([r.work.handle({ do: "start-item", id: "p", vm: "tb-p" }), r.work.handle({ do: "start-item", id: "q", vm: "tb-q" })]);
+    expect(of(r, "item-up").length).toBe(1);
+    expect(of(r, "item-no-room").length).toBe(1);
+  });
+
+  test("memory used outside taskbox: a start that doesn't fit goes back to Waiting", async () => {
+    const r = rig();
+    r.mac.freeGB = 10;
+    r.items.set("h", item("h", { memoryGB: 8 }));
+    r.orders.set("h", { command: ["x"] });
+    await r.work.handle({ do: "start-item", id: "h" });
+    expect(types(r)).toEqual(["item-no-room"]);
+  });
+
+  test("observations: every running VM by its process, taskbox's marked, others counted; stopped clones go", async () => {
+    const r = rig();
+    r.items.set("a", item("a", { kind: "linux", shape: "workspace" }));
+    r.orders.set("a", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
+    await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
+    r.mac.foreign.push({ name: "persons-vm", uid: UID }, { name: "tb-other-account", uid: 502 });
+    r.mac.vms.set("tb-stopped", new FakeVm("linux"));
+    const o = await r.work.observe();
+    expect(o.vms).toEqual([
+      { name: "tb-a", os: "linux", taskbox: true, memoryGB: 8 },
+      { name: "persons-vm", os: "macos", taskbox: false, memoryGB: 0 },
+      { name: "tb-other-account", os: "macos", taskbox: false, memoryGB: 0 },
+    ]);
+    expect(r.mac.vms.has("tb-stopped")).toBe(false);
+    await r.work.observe();
+    expect(r.logs.filter((l) => l.includes("outside taskbox")).length).toBe(2);
+  });
+
+  test("stop-vm stops a leaked taskbox VM and never one that isn't taskbox's", async () => {
+    const r = rig();
+    await r.work.handle({ do: "stop-vm", vm: "my-vm", why: "leak" });
+    await r.work.handle({ do: "stop-vm", vm: "tb-leak", why: "leak: no item owns it" });
+    expect(r.mac.tartArgvs("stop").map((a) => a[2])).toEqual(["tb-leak"]);
+  });
+});
+
+describe("warm runner VMs", () => {
+  test("a warm VM gets a one-job runner; GitHub's job becomes an item, its result the result", async () => {
+    const r = rig();
+    writeFileSync(r.hub.tarball("linux"), "tgz");
+    await r.work.handle({ do: "start-warm", vm: "tb-warm-1", kind: "linux" });
+    expect(r.hub.jits).toEqual(["tb-warm-1"]);
+    const runner = r.mac.runnerChild!;
+    expect(runner.o.stdin).toBe("JITCONFIG\n");
+    expect(runner.o.argv.join(" ")).not.toContain("JITCONFIG");
+    runner.line("2026-12-04 10:00:00Z: Running job: build");
+    expect(of(r, "warm-took-job")[0]).toMatchObject({ vm: "tb-warm-1", item: { id: "gh-warm-1", kind: "linux", github: true } });
+    runner.line("2026-12-04 10:05:00Z: Job build completed with result: Failed");
+    runner.exit({ code: 0 });
+    await r.mac.advance(0);
+    expect(of(r, "item-finished")).toEqual([{ type: "item-finished", id: "gh-warm-1", result: "failed" }]);
+    await r.work.handle({ do: "clean-up", id: "gh-warm-1" });
+    expect(r.hub.deleted).toEqual([77]);
+    expect(r.mac.vms.size).toBe(0);
+    expect(types(r).at(-1)).toBe("cleaned-up");
+  });
+
+  test("a runner that ends with its job and no result loses the job at once", async () => {
+    const r = rig();
+    writeFileSync(r.hub.tarball("linux"), "tgz");
+    await r.work.handle({ do: "start-warm", vm: "tb-warm-3", kind: "linux" });
+    const runner = r.mac.runnerChild!;
+    runner.line("2026-12-04 10:00:00Z: Running job: build");
+    r.items.set("gh-warm-3", item("gh-warm-3", { kind: "linux", state: "running", vm: "tb-warm-3" }));
+    runner.exit({ code: 1 });
+    await r.mac.advance(0);
+    expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "gh-warm-3", reason: "runner" }]);
+  });
+
+  test("stopped with no job: runner and VM deleted, and warm-gone once", async () => {
+    const r = rig();
+    writeFileSync(r.hub.tarball("macos"), "tgz");
+    await r.work.handle({ do: "start-warm", vm: "tb-warm-2", kind: "macos" });
+    await r.work.handle({ do: "stop-vm", vm: "tb-warm-2", why: "paused" });
+    await r.mac.advance(0);
+    expect(of(r, "warm-gone")).toEqual([{ type: "warm-gone", vm: "tb-warm-2" }]);
+    expect(r.hub.deleted).toEqual([77]);
+    expect(r.mac.vms.size).toBe(0);
+  });
+
+  test("delete-stale-runners deletes runners whose VM this agent no longer runs", async () => {
+    const r = rig();
+    mkdirSync(join(r.root, "state"));
+    writeFileSync(join(r.root, "state", "runners.json"), JSON.stringify({ "tb-warm-old": 12 }));
+    await r.work.handle({ do: "delete-stale-runners" });
+    expect(r.hub.deleted).toEqual([12]);
+    expect(JSON.parse(readFileSync(join(r.root, "state", "runners.json"), "utf8"))).toEqual({});
+  });
+});
+
+describe("with the engine", () => {
+  test("a host job placed by a peer runs to Done through the engine's effects and the executor's events", async () => {
+    const b = installed({ vm: true, host: true, github: false, noSecrets: false });
+    b.ok({ type: "set-host-policy", by: b.me(), mac: "taskbox-1", policy: "allow" });
+    const r = rig();
+    let effects = b.submit({ id: "e1", kind: "host", memoryGB: 4 }).effects;
+    effects = [...effects, ...b.tick().effects];
+    r.orders.set("e1", { command: ["echo", "hi"] });
+    const pump = async () => {
+      for (let i = 0; i < 10; i++) {
+        const now = effects.filter((e): e is WorkEffect => (WORK_EFFECTS as readonly string[]).includes(e.do));
+        effects = [];
+        for (const e of now) {
+          r.items.set("e1", b.item("e1"));
+          await r.work.handle(e);
+        }
+        await r.mac.advance(0);
+        for (const e of r.events.splice(0)) effects.push(...b.at(1).ok(e).effects);
+        if (!effects.length) break;
+      }
+    };
+    await pump();
+    expect(b.item("e1").state).toBe("done");
+    expect(b.item("e1").reason).toBe("exit 0");
+  });
+});
+
+describe("in the shell's agent", () => {
+  test("a host job and a Linux job, submitted with their payloads, run to Done through the real agent and these executors", async () => {
+    const clock = new FakeClock();
+    const r = rig();
+    const dir = mkdtempSync(join(tmpdir(), "work-agent-"));
+    const paths = pathsFor(dir, join(dir, "state"));
+    const agent = new Agent({
+      paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), host: new FakeHost(), transport: new Net().transportFor("box"),
+      executors: [r.work.host, r.work.vm], lifecycle: lifecycle({ paths, unregister: async () => {}, log: () => {}, notify: () => {} }), notify: () => {}, log: (l) => r.logs.push(l),
+    });
+    await agent.start();
+    installShell(agent);
+    agent.local({ type: "set-host-policy", mac: "box", policy: "allow" });
+    r.mac.commands.set("render", (_a, c) => {
+      c.line(STARTED);
+      c.exit({ code: 2 });
+    });
+    expect(agent.local({ type: "submit", item: { id: "h", kind: "host", shape: "job", memoryGB: 4 } }, undefined, { command: ["render"] }).ok).toBe(true);
+    expect(agent.local({ type: "submit", item: { id: "l", kind: "linux", shape: "job", memoryGB: 4 } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["make"] }).ok).toBe(true);
+    for (let i = 0; i < 5; i++) {
+      await r.mac.advance(5_000);
+      await clock.advance(5_000);
+    }
+    expect([agent.model.items.h!.state, agent.model.items.h!.reason]).toEqual(["done", "exit 2"]);
+    expect([agent.model.items.l!.state, agent.model.items.l!.reason]).toEqual(["done", "exit 0"]);
+    expect(r.mac.vms.size).toBe(0);
+    agent.stop();
+  });
+});
+
+describe("pieces", () => {
+  test("orders: commands as words, outputs inside the folder, an image for a VM", () => {
+    expect(orderProblem({ command: ["a"] }, false)).toBeUndefined();
+    expect(orderProblem({ command: ["a"] }, true)).toMatch(/image/);
+    expect(orderProblem({ command: ["a"], outputs: ["/etc/passwd"] }, false)).toMatch(/inside/);
+    expect(orderProblem({ command: ["a"], env: { "A-B": "x" } }, false)).toMatch(/variable/);
+  });
+
+  test("ps lines: a Tart run by any path, and nothing else", () => {
+    expect(tartRun("/opt/x/tart run tb-1 --no-graphics")).toBe("tb-1");
+    expect(tartRun("tart run --no-graphics vm2")).toBe("vm2");
+    expect(tartRun("/usr/bin/tart-helper run x")).toBeUndefined();
+    expect(tartRun("/bin/zsh -c tart run x")).toBeUndefined();
+  });
+
+  test("Softnet: the box's addresses and the tailnet blocked, the box itself blocked both ways, DNS let through", () => {
+    const a = netArgs({ bin: TART, home: "/h", softnet: SOFTNET }, ["192.168.1.20/32"]);
+    expect(a).toEqual(["--net-softnet", "--net-softnet-block=192.168.1.20/32,100.64.0.0/10,@host", "--net-softnet-allow=out proto udp @host port 53,out proto tcp @host port 53"]);
+  });
+});
