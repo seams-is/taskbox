@@ -253,7 +253,7 @@ describe("headlines of the combined states (section 6)", () => {
     s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     s.ok({ type: "setup-step", step: "offers", state: "done" });
     s.ok({ type: "setup-step", step: "account", state: "waiting-on-you", detail: "confirm the account" });
-    expect(view(s.m, s.now).self).toEqual({ word: "Setting up", detail: "step 2 of 8: waiting for confirm the account" });
+    expect(view(s.m, s.now).self).toEqual({ word: "Setting up", detail: "step 2 of 6: waiting for confirm the account" });
     expect(view(s.m, s.now).needsYou).toEqual([{ mac: BOX, text: "confirm the account", action: "account" }]);
   });
 

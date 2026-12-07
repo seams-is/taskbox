@@ -37,13 +37,26 @@ struct Alarm: Decodable, Identifiable {
   enum CodingKeys: String, CodingKey { case kind, text, peer, item = "id" }
 }
 
+// A service this Mac offers (VM work, host work, GitHub jobs) in its state: Waiting for setup, Active, Error
+// or Paused, with what it waits for and its one action ("" when taskbox does it by itself).
+struct OfferedRow: Decodable, Identifiable {
+  let type: String
+  let state: String
+  let name: String?
+  let word: String?
+  let detail: String
+  let action: String
+  var id: String { type }
+}
+
 struct ViewData: Decodable {
   let me: Headline
+  let offered: [OfferedRow]?
   let peers: [PeerView]
   let needsYou: [NeedsYou]
   let alarms: [Alarm]
   let banner: String?
-  enum CodingKeys: String, CodingKey { case me = "self", peers, needsYou, alarms, banner }
+  enum CodingKeys: String, CodingKey { case me = "self", offered, peers, needsYou, alarms, banner }
 }
 
 struct ItemRow: Decodable, Identifiable {

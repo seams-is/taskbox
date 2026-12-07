@@ -82,8 +82,8 @@ enum Open {
       return "\(here ? "Here" : "On \(mac)"): download the newest Taskbox pkg from the page that opened, and open it. An admin approves once."
     case "Ask an admin":
       return "An admin of \(mac) must open the Taskbox pkg on \(mac) and approve it once."
-    case "Reconnect GitHub":
-      return "On \(mac), in Terminal: taskbox connect github ORG, with the organisation whose jobs \(mac) runs. Its browser opens GitHub to make and install the App."
+    case "Connect GitHub", "Reconnect GitHub":
+      return "On \(mac), in Terminal: taskbox connect github. It asks for the GitHub organisation whose jobs \(mac) runs, then its browser opens GitHub to make and install the App."
     case "Retry download":
       return "On \(mac), check the internet connection: taskbox downloads the image again with the next job."
     case "Stop it":

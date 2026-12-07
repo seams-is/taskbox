@@ -1,4 +1,4 @@
-// Setup's Tools step: Tart, downloaded from its own release, checked against the hash this engine carries
+// What VM work needs: Tart, downloaded from its own release, checked against the hash this engine carries
 // (versions.json, embedded), and kept in the user's own taskbox folder. taskbox runs only this copy, by its
 // full path: never one found on PATH or in Homebrew's folders.
 import { createHash, randomBytes } from "node:crypto";

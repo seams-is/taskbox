@@ -87,7 +87,7 @@ describe("setup from the CLI", () => {
     expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
-    expect(c.out.at(-1)).toBe("taskbox is set up on this Mac.");
+    expect(c.out.slice(-3)).toEqual(["taskbox is set up on this Mac.", "  VM work: Waiting for setup, getting Tart ready for VMs", "  Host work: Active"]);
   });
 
   test("without a terminal it says which answers it needs; with them it runs through", async () => {

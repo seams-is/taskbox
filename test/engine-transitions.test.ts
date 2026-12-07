@@ -31,7 +31,7 @@ describe("Install", () => {
     expect(b.m.install.state).toBe("setting-up");
     b.no({ type: "setup-step", step: "offers", state: "doing" }, /can't go from done/);
     let r = b.ok({ type: "tick" });
-    for (const s of ["account", "checks", "tailscale", "tools", "agent", "github"] as const) r = b.ok({ type: "setup-step", step: s, state: s === "github" ? "skipped" : "done" });
+    for (const s of ["account", "checks", "tailscale", "agent"] as const) r = b.ok({ type: "setup-step", step: s, state: "done" });
     expect(b.m.install.state).toBe("setting-up");
     r = b.ok({ type: "setup-step", step: "pair", state: "done" });
     expect(r.fired).toContain("I2");

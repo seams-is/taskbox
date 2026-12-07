@@ -1,4 +1,4 @@
-// The local page that hands GitHub the App's manifest, served while setup's GitHub step runs. It serves
+// The local page that hands GitHub the App's manifest, served while GitHub is being connected. It serves
 // 127.0.0.1 only, checks Host exactly, compares tokens in constant time, answers two requests at most, and
 // ends at /done, its parent's exit or its time, emitting {"port":N}, then {"code","state"} or {"timeout":true}.
 import { spawnSync } from "node:child_process";

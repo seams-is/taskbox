@@ -106,7 +106,7 @@ export class GithubHub implements RunnerHub {
 
   private async installationToken(): Promise<{ token: string; org: string }> {
     const got = readGithub(this.d.support);
-    if (!got) throw this.fail("GitHub isn't connected: taskbox connect github ORG");
+    if (!got) throw this.fail("GitHub isn't connected yet");
     const { org, slug } = got.rec;
     if (this.token && this.token.until > this.d.sys.now()) return { token: this.token.value, org };
     const app = new AppClient(this.d.sys, { secret: () => {} }, got.rec.appId, got.pem);

@@ -235,5 +235,6 @@ export function installed(a: Agent, offers = OFFERS): void {
   ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
   ok(a.local({ type: "set-offers", offers }));
   ok(a.fact({ type: "account-read", account: ACCOUNT }));
-  for (const s of ["offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
+  for (const s of ["offers", "account", "checks", "tailscale", "agent", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
+  for (const need of ["tools", "github"] as const) ok(a.fact({ type: "requirement", need, state: "done" }));
 }

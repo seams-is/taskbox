@@ -2,17 +2,17 @@
 // (an event, a turn of the clock, or a cascade from another row), the states it leaves, the state it reaches,
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
-import { blockedBy, failingNow, load, offeredKinds, room } from "./computed.ts";
+import { blockedBy, failingNow, load, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
 import { reach } from "./observed.ts";
 import {
   ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS, cmpVersion,
 } from "./time.ts";
-import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
+import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
+import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, NEEDS, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
 import { BUG } from "./report.ts";
 
 export type Trigger = EventType | "cascade";
-export type RowDim = "install" | "setup" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
+export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
 export interface Cascade {
   to: "done" | "failed" | "cancelled" | "closed";
   reason: string;
@@ -60,6 +60,8 @@ export function stateOf(m: Model, dim: RowDim, key: string): string {
       return m.install.state === "updating" ? `updating:${m.install.updating?.phase}` : m.install.state;
     case "setup":
       return m.install.setup[key as SetupStep]?.state ?? "none";
+    case "need":
+      return m.settings.needs[key as Need]?.state ?? "none";
     case "admission":
       return m.admission.state;
     case "item":
@@ -93,6 +95,9 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
       return;
     case "setup":
       m.install.setup[key as SetupStep].state = to as StepState;
+      return;
+    case "need":
+      m.settings.needs[key as Need].state = to as NeedState;
       return;
     case "admission":
       m.admission.state = to as Model["admission"]["state"];
@@ -128,6 +133,7 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
 }
 
 export const freshSetup = (): Model["install"]["setup"] => Object.fromEntries(SETUP_STEPS.map((s) => [s, { state: "pending" as StepState }])) as Model["install"]["setup"];
+export const freshNeeds = (): Model["settings"]["needs"] => Object.fromEntries(NEEDS.map((n) => [n, { state: "pending" as NeedState }])) as Model["settings"]["needs"];
 
 // --- Install ---------------------------------------------------------------------------------------------
 
@@ -162,10 +168,12 @@ const installRows: Row[] = [
       c.m.install.version = e.version;
       if (e.kept && c.m.install.account) return;
       c.m.install.setup = freshSetup();
+      c.m.settings.needs = freshNeeds();
       c.m.install.setup.installer.state = "done";
       c.out.push({ do: "open-setup" });
     },
   },
+  // Setup is done once the Mac's own steps are: what a service needs (Tart, GitHub) never holds it.
   {
     id: "I2", dim: "install", on: ["tick"], from: ["setting-up"], to: "installed",
     guard: (c) => {
@@ -183,6 +191,7 @@ const installRows: Row[] = [
     run: (c) => {
       delete c.m.install.account;
       c.m.install.setup = freshSetup();
+      c.m.settings.needs = freshNeeds();
       c.out.push({ do: "unregister-agent" }, { do: "delete-own-files" });
     },
   },
@@ -297,6 +306,7 @@ const installRows: Row[] = [
     run: (c) => {
       delete c.m.install.account;
       c.m.install.setup = freshSetup();
+      c.m.settings.needs = freshNeeds();
       // The app's --remove does the rest: this account's files and keys, the root parts with one admin
       // approval, then the app to the Trash, and it says what was removed and what stays.
       c.out.push({ do: "announce", what: "removed" }, { do: "unregister-agent" });
@@ -320,6 +330,7 @@ const installRows: Row[] = [
       endAll(c, "interrupt", "interrupted: the box's account was removed");
       delete c.m.install.account;
       c.m.install.setup = freshSetup();
+      c.m.settings.needs = freshNeeds();
       c.m.install.setup.installer.state = "done";
       c.out.push({ do: "open-setup" });
     },
@@ -385,6 +396,16 @@ const setupRows: Row[] = [
       c.m.install.setup[E<"setup-step">(c).step].detail = d;
     },
   },
+  // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer.
+  {
+    id: "RQ", dim: "need", on: ["requirement"], from: NEED_STATES, to: (c) => E<"requirement">(c).state,
+    guard: (c) => (c.m.install.account ? undefined : "taskbox isn't set up on this Mac"),
+    run: (c) => {
+      const e = E<"requirement">(c);
+      if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
+      else delete c.m.settings.needs[e.need].detail;
+    },
+  },
 ];
 
 // --- Admission -------------------------------------------------------------------------------------------
@@ -447,6 +468,8 @@ export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github"
   const b = blockedBy(m, it);
   if (b) return `blocked: ${b}`;
   if (it.kind !== "host" && !offeredKinds(m.settings.offers).includes(it.kind)) return "no longer offered";
+  const need = unmet(m, it);
+  if (need) return `${OFFER_NAMES[it.github ? "github" : "vm"]} is waiting for setup: ${needText(m, need)}`;
   return room(m, it);
 }
 const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
@@ -918,6 +941,8 @@ export function keyOf(dim: RowDim, e: Event): string | undefined {
       return x.peer;
     case "setup":
       return x.step;
+    case "need":
+      return (e as Partial<{ need: Need }>).need;
     default:
       return "";
   }

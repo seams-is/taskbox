@@ -1,8 +1,8 @@
 // The computed dimensions, Capacity and Health, worked out fresh from the model each turn and never stored,
 // so there is nothing to go stale. Their declared transitions cover every change between their states.
 import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
-import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Offers, WorkKind } from "./types.ts";
-import { isActive, isOpenService } from "./types.ts";
+import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, WorkKind } from "./types.ts";
+import { isActive, isOpenService, OFFER_TYPES } from "./types.ts";
 
 export const CAPACITY_TRANSITIONS = [
   { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
@@ -101,6 +101,47 @@ const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github">) =>
 // The first failing check that stops this work, if any.
 export function blockedBy(m: Model, s: Pick<ItemSpec, "kind" | "github">): CheckId | undefined {
   return m.facts.failing.find((c) => blocksItem(CHECK_INFO[c].blocks, s));
+}
+
+// What a piece of work needs beyond the Mac's setup: Tart and Softnet for anything in a VM, and the GitHub
+// connection for a GitHub job. The first one not met yet, if any: the work waits for it.
+const needsOf = (s: Pick<ItemSpec, "kind" | "github">): Need[] => [...(s.kind !== "host" ? (["tools"] as const) : []), ...(s.github ? (["github"] as const) : [])];
+export const unmet = (m: Model, s: Pick<ItemSpec, "kind" | "github">): Need | undefined => needsOf(s).find((n) => m.settings.needs[n].state !== "done");
+export const needText = (m: Model, n: Need) => m.settings.needs[n].detail ?? NEED_INFO[n].text;
+
+export const OFFER_NAMES: Record<OfferType, string> = { vm: "VM work", host: "Host work", github: "GitHub jobs" };
+export const OFFER_WORDS: Record<OfferState, string> = { "waiting-for-setup": "Waiting for setup", active: "Active", error: "Error", paused: "Paused" };
+// Said when the shell hasn't judged a need yet, and the one action that meets it (none: taskbox does it).
+const NEED_INFO: Record<Need, { text: string; action: string }> = {
+  tools: { text: "getting Tart ready for VMs", action: "" },
+  github: { text: "GitHub isn't connected yet", action: "Connect GitHub" },
+};
+const OFFER_WORK: Record<OfferType, Pick<ItemSpec, "kind" | "github">> = { vm: { kind: "linux" }, host: { kind: "host" }, github: { kind: "linux", github: true } };
+
+export interface OfferRow {
+  type: OfferType;
+  state: OfferState;
+  detail: string;
+  action: string; // "" when taskbox does it by itself
+  since?: number;
+  needsYou: boolean; // a person must act: a need waits on them or failed
+}
+
+// Each service this Mac offers, in one of four states. A service waiting for setup never holds the Mac or another.
+export function offerRows(m: Model): OfferRow[] {
+  return OFFER_TYPES.filter((t) => m.settings.offers[t]).map((type): OfferRow => {
+    const work = OFFER_WORK[type];
+    if (m.admission.state === "paused") return { type, state: "paused", detail: `by ${m.admission.by}`, since: m.admission.since, action: "", needsYou: false };
+    const check = m.facts.failing.find((c) => CHECK_INFO[c].needsYou && blocksItem(CHECK_INFO[c].blocks, work));
+    if (check) return { type, state: "error", detail: CHECK_INFO[check].text, action: CHECK_INFO[check].fix, needsYou: false };
+    // What a person can do now comes first: GitHub can be connected while Tart still downloads.
+    const open = needsOf(work).filter((n) => m.settings.needs[n].state !== "done");
+    const need = open.find((n) => ["failed", "waiting-on-you"].includes(m.settings.needs[n].state)) ?? open[0];
+    if (!need) return { type, state: "active", detail: "", action: "", needsYou: false };
+    const n = m.settings.needs[need];
+    const action = n.state === "failed" && need === "tools" ? "" : NEED_INFO[need].action;
+    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "failed" || n.state === "waiting-on-you" };
+  });
 }
 
 export function failingNow(m: Model, now: number): boolean {

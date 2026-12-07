@@ -3,10 +3,10 @@
 // (a start, a timeout, an update waiting for an idle moment) follow at once. The invariants are checked on
 // the result, and a step that would break one is refused and logged as a bug. Effects come back as data.
 import { checkInvariants } from "./invariants.ts";
-import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshSetup } from "./tables.ts";
+import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
 import type { Command, Effect, Event, EventType, Model } from "./types.ts";
-import { isCommand, SETUP_STEPS } from "./types.ts";
+import { isCommand, NEEDS, SETUP_STEPS } from "./types.ts";
 
 export interface Refusal {
   why: string;
@@ -28,7 +28,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     services: {},
     warm: {},
     peers: {},
-    settings: { offers: { vm: false, host: false, github: false, noSecrets: false }, caps: { macos: 2, linux: 2, host: 1 }, hostPolicy: {} },
+    settings: { offers: { vm: false, host: false, github: false, noSecrets: false }, caps: { macos: 2, linux: 2, host: 1 }, hostPolicy: {}, needs: freshNeeds() },
     facts: { session: "logged-in", vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
   };
 }
@@ -98,6 +98,8 @@ function instances(m: Model, dim: RowDim): string[] {
       return Object.keys(m.peers);
     case "setup":
       return [...SETUP_STEPS];
+    case "need":
+      return [...NEEDS];
     default:
       return [""];
   }

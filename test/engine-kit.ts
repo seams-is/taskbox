@@ -1,7 +1,7 @@
 // A small driver for the engine's tests: one box's model, a clock the test moves, and helpers that expect a
 // step to be taken or refused. Names are made up: taskbox-1 is the box, mac-b and mac-c its peers.
 import { expect } from "bun:test";
-import { create, type By, type Event, type ItemSpec, type Model, type Result, type ServiceSpec, step, status, type StatusAnswer, SETUP_STEPS, type Offers, type WorkKind } from "../src/engine/index.ts";
+import { create, type By, type Event, type ItemSpec, type Model, type Result, type ServiceSpec, step, status, type StatusAnswer, SETUP_STEPS, NEEDS, type Offers, type WorkKind } from "../src/engine/index.ts";
 
 export const BOX = "taskbox-1";
 export const MAC_B = "mac-b";
@@ -80,6 +80,7 @@ export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, n
   b.ok({ type: "set-offers", by: b.me(), offers, ...(caps ? { caps } : {}) });
   b.ok({ type: "account-read", account: ACCOUNT });
   for (const s of SETUP_STEPS.slice(1)) b.ok({ type: "setup-step", step: s, state: "done" });
+  for (const need of NEEDS) b.ok({ type: "requirement", need, state: "done" });
   b.ok({ type: "facts", facts: { ramGB: 64 } });
   expect(b.m.install.state).toBe("installed");
   return b;

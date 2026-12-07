@@ -72,7 +72,7 @@ export interface SetupHost {
   github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
 }
 
-// What setup's Tools and GitHub steps do on a real Mac (setup/tart.ts, setup/github.ts); tests pass fakes.
+// What VM work's and GitHub jobs' needs (Tart, GitHub) take on a real Mac (setup/tart.ts, setup/github.ts); tests pass fakes.
 export interface SetupTools {
   tart(): Promise<{ ok: true; path: string; fetched: boolean } | { ok: false; why: string }>;
   github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;

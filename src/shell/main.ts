@@ -1,7 +1,7 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { CHECK_INFO, type Headline, type ItemSpec, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
+import { CHECK_INFO, type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
@@ -74,7 +74,8 @@ the Mac named as its last word.
 
   taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
   taskbox rollback                       go back to the version kept from the last update
-  taskbox connect github ORG             make and install this Mac's GitHub App (setup's GitHub step)
+  taskbox connect github                 connect GitHub for GitHub jobs: asks for the organisation, then
+                                         GitHub makes and installs this Mac's App in the browser
   taskbox version                        (or taskbox --version)`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
@@ -117,17 +118,23 @@ export function line(name: string, h: Headline | undefined, now: number, width =
   return `${name.padEnd(width)} ${h.word}${tail ? `: ${tail}` : ""}${h.action ? `  [${h.action}]` : ""}`;
 }
 
+// The command that does an action the engine names, where the CLI has one.
+const COMMANDS: Record<string, string> = { "Connect GitHub": "taskbox connect github", "Reconnect GitHub": "taskbox connect github" };
+const commandFor = (action: string) => COMMANDS[action] ?? action;
+// A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
+export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
+
 export function show(v: Record<string, unknown>, now: number, only?: string): string[] {
   const view = v.view as View;
   const name = v.name as string;
   const out: string[] = [];
   if (view.banner) out.push(view.banner);
   const width = Math.max(name.length, ...view.peers.map((p) => p.name.length)) + 2;
-  if (!only || only === name) out.push(line(name, view.self, now, width));
+  if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(`Pairing with ${p.peer}: code ${p.code}. If ${p.peer} shows the same, confirm it in the taskbox menu on this Mac.`);
-  for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${n.action}]` : ""}`);
+  for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
 }
@@ -213,7 +220,11 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         if (tailscale === "install") tailscale = undefined;
         if (!r.ok) return fail(whyOf(r));
         for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(`  ${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-        if (r.installed) return io.out("taskbox is set up on this Mac."), 0;
+        if (r.installed) {
+          io.out("taskbox is set up on this Mac.");
+          for (const o of (r.offered as OfferRow[] | undefined) ?? []) io.out(offeredLine({ ...o, name: OFFER_NAMES[o.type], word: OFFER_WORDS[o.state] }));
+          return 0;
+        }
         const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
         if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
         if (ask.tailscale) {
@@ -256,11 +267,13 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
       const failing = (r.failing as string[] | undefined) ?? [];
-      if (!failing.length) return io.out(`${r.name}: every check passes.`), 0;
+      const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
+      if (!failing.length && !waiting.length) return io.out(`${r.name}: every check passes.`), 0;
       for (const c of failing) {
         const i = CHECK_INFO[c as keyof typeof CHECK_INFO];
-        io.out(i ? `${r.name}: ${i.text}${i.fix ? `. Fix: ${i.fix}` : ""}` : `${r.name}: ${c} fails (a check this version doesn't know: update taskbox here)`);
+        io.out(i ? `${r.name}: ${i.text}${i.fix ? `. Fix: ${commandFor(i.fix)}` : ""}` : `${r.name}: ${c} fails (a check this version doesn't know: update taskbox here)`);
       }
+      for (const o of waiting) io.out(`${r.name}: ${OFFER_NAMES[o.type]}: ${o.detail}${o.action ? `. Fix: ${commandFor(o.action)}` : ""}`);
       return 0;
     }
     case "log": {
@@ -364,12 +377,13 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       return answer(r, `Going back to v${r.version}: once no work runs. taskbox status shows it.`);
     }
     case "connect": {
-      if (rest[0] !== "github" || !rest[1]) return fail("taskbox connect github ORG: the GitHub organisation whose jobs this Mac runs");
+      if (rest[0] !== "github") return fail("taskbox connects only GitHub: taskbox connect github");
       if (!io.connectGithub || !io.tty) return fail("Connect GitHub needs a person at this Mac's screen: its browser makes the App.");
       const v = await view();
-      if (!(await io.connectGithub(rest[1], String(v.name)))) return 1;
-      const r = await io.call({ op: "setup" });
-      return r.ok ? (io.out(r.installed ? "taskbox is set up on this Mac." : "taskbox setup shows the next step."), 0) : fail(whyOf(r));
+      const org = rest[1] ?? (await io.prompt("Which GitHub organisation's jobs should this Mac run? ")).trim();
+      if (!org) return fail("No organisation given, so nothing was made.");
+      if (!(await io.connectGithub(org, String(v.name)))) return 1;
+      return io.out("GitHub is connected. GitHub jobs turn Active here once taskbox has checked it, within a few seconds: taskbox status shows it."), 0;
     }
     case "remove":
       return fail("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");

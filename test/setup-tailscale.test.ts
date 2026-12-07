@@ -9,7 +9,7 @@ import type { Account, Offers } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
-import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
+import { fileBinding, resumeNeeds, resumeSetup } from "../src/shell/setup.ts";
 import { openTailscale, pkgProblem, TAILSCALE_PKG_URL, TAILSCALE_STORE } from "../src/shell/setup/tailscale.ts";
 import type { RunResult } from "../src/shell/run.ts";
 import { ACCOUNT, FakeClock, mac } from "./shell-kit.ts";
@@ -36,11 +36,11 @@ class Host implements SetupHost {
     this.opened++;
     return "Tailscale's installer is open: install it, then open Tailscale and sign in.";
   }
-  async tools() {
-    return { state: "done" as const, detail: "Tart here" };
+  async tools(): Promise<{ state: "done" | "failed"; detail: string }> {
+    return { state: "done", detail: "Tart here" };
   }
-  async github() {
-    return { state: "done" as const, detail: "GitHub" };
+  async github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }> {
+    return { state: "done", detail: "GitHub" };
   }
 }
 
@@ -176,5 +176,39 @@ describe("Tailscale's installer is checked before it opens", () => {
   test("offline: the App Store page", async () => {
     const x = deps({ download: false });
     expect(await openTailscale(x.d)).toMatch(/download failed \(offline\)/);
+  });
+});
+
+// What each service needs is judged apart from setup, on the agent's turn: setup ends while GitHub waits, and
+// each need ticks off by itself once the world changes; a failed one is tried again each minute, not each turn.
+describe("services' needs", () => {
+  test("setup ends with GitHub waiting; Tart and GitHub tick off by themselves", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const h = new Host();
+    h.ts = "up";
+    let gh: { state: "done" | "waiting-on-you" | "failed"; detail: string } = { state: "waiting-on-you", detail: "GitHub isn't connected yet" };
+    let tart: { state: "done" | "failed"; detail: string } = { state: "failed", detail: "Tart couldn't be downloaded" };
+    let tries = 0;
+    h.github = async () => gh;
+    h.tools = async () => (tries++, tart);
+    const dir = mkdtempSync(join(tmpdir(), "needs-"));
+    const handle = localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
+    const call = (req: Record<string, unknown>) => new Promise<Record<string, unknown>>((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {}));
+    const r = await call({ op: "setup", offers: { vm: true, host: false, github: true, noSecrets: false }, account: true });
+    expect(r.installed).toBe(true);
+    const at = a.agent.now;
+    await resumeNeeds(a.agent, h, at);
+    expect(a.agent.model.settings.needs.tools.state).toBe("failed");
+    expect(a.agent.model.settings.needs.github).toEqual({ state: "waiting-on-you", detail: "GitHub isn't connected yet" });
+    const n = tries;
+    tart = { state: "done", detail: "Tart ready" };
+    await resumeNeeds(a.agent, h, at + 5_000);
+    expect(tries).toBe(n);
+    gh = { state: "done", detail: "GitHub: the-app on an-org" };
+    await resumeNeeds(a.agent, h, at + 61_000);
+    expect(a.agent.model.settings.needs.tools.state).toBe("done");
+    expect(a.agent.model.settings.needs.github.state).toBe("done");
+    expect(a.agent.view().offered.map((o) => o.state)).toEqual(["active", "active"]);
   });
 });
