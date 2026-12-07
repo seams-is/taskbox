@@ -1,6 +1,6 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of nine words, first rule that matches wins), what needs a person, and the alarms.
-import { capacity, CHECK_INFO, health, load } from "./computed.ts";
+import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
@@ -110,6 +110,7 @@ export interface NeedsYou {
 }
 export interface View {
   self: Headline;
+  offered: (OfferRow & { name: string; word: string })[]; // this Mac's services, each in its state
   peers: { name: string; reach?: ReachState; headline?: Headline; lostContact: string[] }[];
   needsYou: NeedsYou[];
   alarms: Alarm[];
@@ -131,6 +132,8 @@ export function view(m: Model, now: number): View {
   if (self.word === "Needs you") needsYou.push({ mac: m.self.name, text: self.detail, action: self.action ?? "" });
   if (m.install.state === "setting-up")
     for (const s of SETUP_STEPS) if (m.install.setup[s].state === "waiting-on-you" || m.install.setup[s].state === "failed") needsYou.push({ mac: m.self.name, text: m.install.setup[s].detail ?? s, action: s });
+  const offered = m.install.state === "not-installed" ? [] : offerRows(m).map((r) => ({ ...r, name: OFFER_NAMES[r.type], word: OFFER_WORDS[r.state] }));
+  for (const r of offered) if (r.needsYou) needsYou.push({ mac: m.self.name, text: `${r.name}: ${r.detail}`, action: r.action });
   for (const i of Object.values(m.items)) if (i.state === "asking") needsYou.push({ mac: m.self.name, text: `${i.id} from ${i.from} asks to run`, action: "Approve or Deny", id: i.id });
   for (const p of peers) {
     if (p.headline?.word === "Needs you") needsYou.push({ mac: p.name, text: p.headline.detail, action: p.headline.action ?? "" });
@@ -148,5 +151,5 @@ export function view(m: Model, now: number): View {
   if (mine.health === "failing") alarms.push({ kind: "failing", text: `taskbox stopped moving on this Mac: ${BUG}` });
   const offline = !m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired");
   if (offline) alarms.push({ kind: "this-mac-offline", text: "This Mac is offline: sign in to Tailscale" });
-  return { self, peers, needsYou, alarms, ...(offline ? { banner: "This Mac is offline: sign in to Tailscale" } : {}) };
+  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: "This Mac is offline: sign in to Tailscale" } : {}) };
 }

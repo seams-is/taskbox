@@ -3,8 +3,9 @@
 export * from "./types.ts";
 export * from "./time.ts";
 export { create, step, stored, type Refusal, type Result } from "./engine.ts";
+export { migrate } from "./migrate.ts";
 export { ROWS, type Row } from "./tables.ts";
-export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, capacity, health, room, computedTransition } from "./computed.ts";
+export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, OFFER_NAMES, OFFER_WORDS, capacity, health, offerRows, room, computedTransition, type OfferRow } from "./computed.ts";
 export { SESSION_TRANSITIONS, REACH_TRANSITIONS, reach } from "./observed.ts";
 export { INVARIANTS, checkInvariants, checkTables } from "./invariants.ts";
 export { status, headline, peerHeadline, view, type Headline, type View, type Alarm, type NeedsYou } from "./view.ts";

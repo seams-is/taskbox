@@ -22,6 +22,8 @@ struct SetupView: View {
         Text(feed.problem?.text ?? "Starting taskbox…").foregroundStyle(.secondary)
       } else if installed {
         Text("taskbox is set up on this Mac.")
+        // Each service's own setup goes on by itself, and never holds this Mac's.
+        ForEach(feed.snapshot?.view.offered ?? []) { o in OfferedLine(row: o) }
         HStack {
           Button("Add a Mac…") { openWindow(id: "add"); NSApp.activate() }
           Spacer()
@@ -131,9 +133,7 @@ let stepNames = [
   "account": "The account work runs as",
   "checks": "Checks: shown, never changed",
   "tailscale": "Tailscale",
-  "tools": "Tools for VMs",
   "agent": "taskbox in the background",
-  "github": "GitHub",
   "pair": "Your other Macs",
 ]
 
@@ -205,7 +205,7 @@ struct AddMacView: View {
           return
         case (true, "setting-up"):
           let s = h?.setup
-          status = "setting up, step \(s?.n ?? 1) of \(s?.of ?? 9)\(s?.waiting.map { ", waiting for \($0)" } ?? "")"
+          status = "setting up, step \(s?.n ?? 1) of \(s?.of ?? 6)\(s?.waiting.map { ", waiting for \($0)" } ?? "")"
         case (true, _): status = "taskbox isn't set up there yet"
         default: status = "not answering yet"
         }

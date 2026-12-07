@@ -55,7 +55,7 @@ The first sets it for the Mac you type it on, the second for one job.
 
 ## GitHub jobs
 
-`taskbox setup --offer vm,github` and then `taskbox connect github ORG` make this Mac's own GitHub App. Its VMs then take jobs as one-job runners labelled `self-hosted, taskbox` (or `taskbox-no-secrets` on a Mac that takes none).
+`taskbox setup --offer vm,github` and then `taskbox connect github` make this Mac's own GitHub App: it asks for the organisation, and the browser does the rest. Its VMs then take jobs as one-job runners labelled `self-hosted, taskbox` (or `taskbox-no-secrets` on a Mac that takes none).
 
 ## Serve
 

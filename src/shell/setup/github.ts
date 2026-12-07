@@ -1,4 +1,4 @@
-// Setup's GitHub step: one GitHub App for this Mac, made from a manifest in the person's own browser and
+// What GitHub jobs need: one GitHub App for this Mac, made from a manifest in the person's own browser and
 // installed by them on their org (github-app.ts, listen.ts). The App's key stays in the user's own taskbox
 // folder (0700, the key 0600); nothing of it is sent anywhere but GitHub. The agent proves it at each setup pass: the App answers, installed once, on the
 // org, on selected repositories, with its own rights and no more.
@@ -45,16 +45,17 @@ function writeGithub(support: string, rec: GithubRecord, pem: string): void {
   }
 }
 
-// The step's state: done once the App is installed as it should be.
+// What GitHub jobs need from GitHub: met once the App is installed as it should be. A failed one is judged
+// again each minute (resumeNeeds); one that waits on the person, each turn.
 export async function proveGithub(sys: GithubSys, support: string): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }> {
   const got = readGithub(support);
-  if (!got) return { state: "waiting-on-you", detail: "Connect GitHub: taskbox connect github ORG" };
+  if (!got) return { state: "waiting-on-you", detail: "GitHub isn't connected yet" };
   const app = new AppClient(sys, quiet, got.rec.appId, got.pem);
   const r = await app.installations().catch(() => undefined);
-  if (!r) return { state: "failed", detail: "GitHub couldn't be reached: check the internet connection, then run taskbox setup again" };
+  if (!r) return { state: "failed", detail: "GitHub couldn't be reached: check the internet connection. taskbox tries again each minute." };
   if (r.status === 401) return { state: "waiting-on-you", detail: `GitHub refuses ${got.rec.slug}'s key (deleted, or its key revoked): Reconnect GitHub with taskbox connect github ${got.rec.org}` };
   const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
-  if (!list) return { state: "failed", detail: `GitHub answered ${r.status} for ${got.rec.slug}'s installations: run taskbox setup again` };
+  if (!list) return { state: "failed", detail: `GitHub answered ${r.status} for ${got.rec.slug}'s installations. taskbox tries again each minute.` };
   const one = installationProblem(list, { role: ROLE, org: got.rec.org });
   if ("why" in one) return { state: "waiting-on-you", detail: `${got.rec.slug}: ${one.why}. Open ${installPage(got.rec.slug)}` };
   return { state: "done", detail: `GitHub: ${got.rec.slug} on ${got.rec.org}` };

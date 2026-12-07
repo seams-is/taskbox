@@ -6,11 +6,15 @@
 
 One Mac's model holds nine dimensions:
 
-- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's nine steps), Admission, each Item, each Service, and Pairing with each Mac.
+- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's seven steps), Admission, each Item, each Service, and Pairing with each Mac.
 - **Observed**: Session (macOS's) and Reach (this Mac's view of each paired Mac).
-- **Computed** fresh from the model, never stored: Capacity and Health.
+- **Computed** fresh from the model, never stored: Capacity and Health, and each offered service's state.
 
 `stored(model)` is what the shell writes to disk. Facts (VMs, RAM, failing checks, heartbeat, tailnet) come in as `facts` events and are never stored.
+
+## Setup and services
+
+Setup is the Mac's own steps: installer, offers, account, checks, Tailscale, the background agent, and pairing (offered, never required). Install moves to Installed (I2) once they're done or skipped, and only then can the Mac pair. What a service needs beyond that, Tart for VM work and the GitHub connection for GitHub jobs, is in `settings.needs`, judged by the shell on its own each turn (`requirement`, row RQ), and never holds setup or another service. Each offered service (VM work, host work, GitHub jobs) is computed as Waiting for setup, Active, Error or Paused; work starts only on an Active one. One a person must act on is listed under Needs you, with its one action. A state saved by an earlier version goes through `migrate`: an rc.2 Mac whose setup stopped at Tools or GitHub comes out set up.
 
 ## Changing it
 

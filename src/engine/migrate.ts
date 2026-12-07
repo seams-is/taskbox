@@ -1,0 +1,34 @@
+// A state saved by an earlier version, brought up to this one's. Steps and offers since cut are dropped. Tools
+// and GitHub were setup steps until v4.0.0-rc.3: what they had reached becomes what their services need. Setup
+// stopped at the first of them that waited, so the Mac's last steps never ran: the agent reading this state is
+// running, and pairing is never required, so they are done here, and the next tick finishes setup (I2) with
+// nothing asked of the person.
+import { freshNeeds } from "./tables.ts";
+import type { Model, NeedState } from "./types.ts";
+import { NEED_STATES, NEEDS, SETUP_STEPS } from "./types.ts";
+
+type Saved = Omit<Model, "facts" | "settings" | "install"> & {
+  install: Omit<Model["install"], "setup"> & { setup?: Record<string, { state: string; detail?: string } | undefined> };
+  settings?: Partial<Model["settings"]>;
+};
+
+export function migrate(m: Saved, fresh: Model): Model {
+  const old = m.install.setup ?? {};
+  const setup = Object.fromEntries(SETUP_STEPS.map((s) => [s, old[s] ?? fresh.install.setup[s]])) as Model["install"]["setup"];
+  const { vm, host, github, noSecrets } = m.settings?.offers ?? fresh.settings.offers;
+  // An old step's state carries over; its words don't (they named a placeholder): the shell judges it again.
+  const needs = m.settings?.needs ?? freshNeeds();
+  if (!m.settings?.needs)
+    for (const n of NEEDS) {
+      const s = old[n]?.state;
+      if (s && s !== "skipped" && NEED_STATES.includes(s as NeedState)) needs[n] = { state: s as NeedState };
+    }
+  const mac = ["installer", "offers", "account", "checks", "tailscale"] as const;
+  const held = m.install.state === "setting-up" && !!m.install.account && ("tools" in old || "github" in old) && mac.every((s) => ["done", "skipped"].includes(setup[s].state));
+  if (held) {
+    if (setup.agent.state !== "done") setup.agent = { state: "done", detail: "taskbox runs in the background" };
+    if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: "pair with another Mac any time" };
+  }
+  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets }, needs };
+  return { ...m, install: { ...m.install, setup }, settings, services: m.services ?? {}, facts: fresh.facts } as Model;
+}

@@ -39,12 +39,25 @@ export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline"] as const;
 export type Word = (typeof WORDS)[number];
 
-// Setup: nine steps, the Installer's and taskbox's eight.
-export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"] as const;
+// Setup: the Mac's own seven steps, the Installer's and taskbox's six. What a service needs is not among them.
+export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 // "pending" is a step not reached yet: the app lists every step from the start.
 export const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
 export type StepState = (typeof STEP_STATES)[number];
+
+// What a service needs beyond the Mac's setup, judged on its own and never holding the Mac's setup or another
+// service: Tart and Softnet for VM work (and GitHub jobs), the GitHub connection for GitHub jobs.
+export const NEEDS = ["tools", "github"] as const;
+export type Need = (typeof NEEDS)[number];
+export const NEED_STATES = ["pending", "doing", "waiting-on-you", "failed", "done"] as const;
+export type NeedState = (typeof NEED_STATES)[number];
+
+// The services a Mac offers, each in one state, computed from its needs, the checks and the pause; never stored.
+export const OFFER_TYPES = ["vm", "host", "github"] as const;
+export type OfferType = (typeof OFFER_TYPES)[number];
+export const OFFER_STATES = ["waiting-for-setup", "active", "error", "paused"] as const;
+export type OfferState = (typeof OFFER_STATES)[number];
 
 // Work: a macOS or Linux VM, or the box itself (host work; a whole-Mac workspace holds everything).
 export type WorkKind = "macos" | "linux" | "host";
@@ -210,6 +223,7 @@ export interface Settings {
   offers: Offers;
   caps: Record<WorkKind, number>;
   hostPolicy: Record<string, "ask" | "allow">; // host work from each Mac; default ask
+  needs: Record<Need, { state: NeedState; detail?: string }>;
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
@@ -283,6 +297,7 @@ export type Fact =
   | { type: "session"; to: SessionState }
   | { type: "pkg-installed"; version: string; macos: number; kept?: boolean }
   | { type: "setup-step"; step: SetupStep; state: StepState; detail?: string }
+  | { type: "requirement"; need: Need; state: NeedState; detail?: string }
   | { type: "account-read"; account: Account }
   | { type: "app-trashed" }
   | { type: "update-downloaded"; version: string; verified: boolean }

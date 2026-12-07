@@ -48,6 +48,7 @@ struct MenuContent: View {
   @ViewBuilder private func content(_ s: Snapshot) -> some View {
     if let banner = s.view.banner { Label(banner, systemImage: "wifi.slash").foregroundStyle(.orange) }
     MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act)
+    ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
       MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act)
     }
@@ -141,7 +142,7 @@ struct MenuContent: View {
   }
 }
 
-let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "tools", "agent", "github", "pair"]
+let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"]
 
 // What this Mac offers its paired Macs, as switches. Only this Mac changes its own (the engine refuses a peer).
 struct SettingsSection: View {
@@ -212,6 +213,19 @@ struct MacRow: View {
         Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
       }
     }
+  }
+}
+
+// A service this Mac offers, in its state: "GitHub jobs: Waiting for setup, GitHub isn't connected yet".
+// What needs a person is also under Needs you, with its button.
+struct OfferedLine: View {
+  let row: OfferedRow
+
+  var body: some View {
+    let text = [row.word ?? row.state, row.detail].filter { !$0.isEmpty }.joined(separator: ", ")
+    Text("\(row.name ?? row.type): \(text)").font(.caption)
+      .foregroundStyle(row.state == "active" ? Color.secondary : row.state == "error" ? Color.red : Color.orange)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 

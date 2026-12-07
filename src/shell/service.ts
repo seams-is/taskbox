@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { type Offers, status } from "../engine/index.ts";
+import { offerRows, type Offers, status } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
@@ -16,7 +16,7 @@ import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
-import { type Binding, fileBinding, resumeSetup, setupPass, steps } from "./setup.ts";
+import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
@@ -27,7 +27,7 @@ import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
-export const SHELL_VERSION = "4.0.0-rc.2";
+export const SHELL_VERSION = "4.0.0-rc.3";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater): Handler {
@@ -104,6 +104,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       }
       case "setup":
         write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
+        // What the services need starts now, not at the next turn: Tart downloads while the person reads on.
+        void resumeNeeds(a, h, a.now).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
         return end();
       default:
         return work(a, req, write, end, take);
@@ -144,7 +146,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       return (on ? a.fetchOutputs(on, id) : Promise.resolve(a.outputsOf(id))).then(done);
     }
     case "checks": {
-      if (!on) return done({ ok: true, name: a.model.self.name, failing: a.model.facts.failing });
+      if (!on) return done({ ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model) });
       const p = a.model.peers[on];
       if (!p?.read) return done({ ok: false, why: p?.pairing === "paired" ? `taskbox hasn't read ${on} yet: try again in 15 s` : `${a.model.self.name} isn't paired with ${on}` });
       return done({ ok: true, name: on, failing: p.read.status.failing, asOf: p.read.at });
@@ -202,6 +204,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const unsync = p.clock.every(TURN_MS, () => {
     peers.sync();
     void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: setup's Tailscale step: ${(e as Error).message}`));
+    void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(`bug: judging what a service needs: ${(e as Error).message}`));
   });
   p.log(`taskbox ${version} started as ${agent.model.self.name}`);
   return {

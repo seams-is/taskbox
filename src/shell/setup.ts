@@ -1,7 +1,8 @@
-// Setup as the engine's setup machine, driven from the CLI for now (the app's window comes later). Each step
-// is reported to the engine as a setup-step fact; the engine moves Install to Installed (I2) once every step
-// is done or skipped. Steps are idempotent, so running setup again resumes at the first step not done.
-import { type Offers, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
+// Setup as the engine's setup machine, driven from the app's window or the CLI. Each step is reported to the
+// engine as a setup-step fact; the engine moves Install to Installed (I2) once every step is done or skipped.
+// Steps are idempotent, so running setup again resumes at the first step not done. What each service needs
+// (Tart, GitHub) is judged apart, on the agent's turn (resumeNeeds), and never holds the Mac's setup.
+import { type Need, type NeedState, type Offers, type OfferRow, offerRows, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
 import type { Agent } from "./agent.ts";
 import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
@@ -22,7 +23,7 @@ export interface StepView {
   detail?: string;
 }
 
-export type SetupResult = { ok: true; steps: StepView[]; installed: boolean; ask?: { account?: string; offers?: boolean; tailscale?: boolean } } | { ok: false; why: string };
+export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: { account?: string; offers?: boolean; tailscale?: boolean } } | { ok: false; why: string };
 
 // One pass: the pkg's stand-in (I1), the person's answers, then every step it can judge, in order, stopping at
 // the first one that waits on the person or failed.
@@ -42,7 +43,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
     const r = a.fact({ type: "pkg-installed", version, macos: await h.macos(), kept: !!kept && kept.uid === m().self.uid });
     if (!r.ok) return r;
   }
-  if (m().install.state !== "setting-up") return { ok: true, steps: steps(a), installed: m().install.state === "installed" };
+  if (m().install.state !== "setting-up") return { ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed" };
 
   // Why the engine refused to record the step, or undefined once it shows state and detail as they are now.
   const put = (step: SetupStep, state: StepState, detail?: string): string | undefined => {
@@ -85,7 +86,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
     if (no) return failed(no);
     ask.account = me.name;
   }
-  if (ask.offers || ask.account) return { ok: true, steps: steps(a), installed: false, ask };
+  if (ask.offers || ask.account) return { ok: true, steps: steps(a), offered: offerRows(a.model), installed: false, ask };
 
   const o = m().settings.offers;
   const order: [SetupStep, () => Promise<[StepState, string?]>][] = [
@@ -112,25 +113,9 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
         return ["waiting-on-you", h.installTailscale ? await h.installTailscale() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in."];
       },
     ],
-    [
-      "tools",
-      async () => {
-        if (!o.vm && !o.github) return ["skipped", "VM work isn't offered"];
-        const t = await h.tools(o);
-        return [t.state, t.detail];
-      },
-    ],
     ["agent", async () => ["done", "taskbox runs in the background"]],
-    [
-      "github",
-      async () => {
-        if (!o.github) return ["skipped", "GitHub jobs aren't offered"];
-        const g = await h.github();
-        return [g.state, g.detail];
-      },
-    ],
     // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
-    ["pair", async () => (Object.values(m().peers).some((p) => p.pairing === "paired") ? ["done", "paired"] : ["skipped", "pair any time: taskbox pair HOST"])],
+    ["pair", async () => (Object.values(m().peers).some((p) => p.pairing === "paired") ? ["done", "paired"] : ["skipped", "pair with another Mac any time"])],
   ];
   for (const [step, judge] of order) {
     const cur = m().install.setup[step].state;
@@ -143,7 +128,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
     if (state !== "done" && state !== "skipped") break;
   }
   const waitsOnTailscale = m().install.setup.tailscale.state === "waiting-on-you";
-  return { ok: true, steps: steps(a), installed: m().install.state === "installed", ...(waitsOnTailscale ? { ask: { tailscale: true } } : {}) };
+  return { ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed", ...(waitsOnTailscale ? { ask: { tailscale: true } } : {}) };
 }
 
 // One pass at a time per Mac: the person's (the app or the CLI) and the agent's own re-judging take turns.
@@ -165,3 +150,33 @@ export async function resumeSetup(a: Agent, h: SetupHost, b: Binding, version: s
 }
 
 export const steps = (a: Agent): StepView[] => SETUP_STEPS.map((s) => ({ step: s, ...a.model.install.setup[s] }));
+
+// What each offered service needs, judged on the agent's turn until it's met, so it ticks off by itself: Tart
+// downloads while setup goes on, and GitHub ticks off once it's connected. One judging of each at a time; one
+// waiting on the person is judged again every 15 s, a failed one (a download that failed) each minute.
+const AGAIN_MS: Partial<Record<NeedState, number>> = { "waiting-on-you": 15_000, failed: 60_000 };
+const judging = new WeakMap<Agent, { busy: Set<Need>; tried: Partial<Record<Need, number>> }>();
+export async function resumeNeeds(a: Agent, h: SetupHost, now: number): Promise<void> {
+  const m = a.model;
+  if (!m.install.account || !["setting-up", "installed", "updating"].includes(m.install.state)) return;
+  const o = m.settings.offers;
+  const j = judging.get(a) ?? { busy: new Set<Need>(), tried: {} };
+  judging.set(a, j);
+  const wanted: Need[] = [...(o.vm || o.github ? (["tools"] as const) : []), ...(o.github ? (["github"] as const) : [])];
+  await Promise.all(
+    wanted.map(async (need) => {
+      const cur = a.model.settings.needs[need];
+      if (cur.state === "done" || j.busy.has(need) || now - (j.tried[need] ?? 0) < (AGAIN_MS[cur.state] ?? 0)) return;
+      j.busy.add(need);
+      j.tried[need] = now;
+      try {
+        if (cur.state === "pending") a.fact({ type: "requirement", need, state: "doing" });
+        const r = need === "tools" ? await h.tools(o) : await h.github();
+        const now2 = a.model.settings.needs[need];
+        if (now2.state !== r.state || now2.detail !== r.detail) a.fact({ type: "requirement", need, state: r.state, detail: r.detail });
+      } finally {
+        j.busy.delete(need);
+      }
+    }),
+  );
+}
