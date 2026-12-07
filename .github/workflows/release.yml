@@ -65,7 +65,7 @@ jobs:
             gh release download "$t" --pattern signers-revoke.json --dir "$RUNNER_TEMP/rv/$t"
             files+=("$RUNNER_TEMP/rv/$t/signers-revoke.json")
           done
-          bun release/revokes.ts "${files[@]}" > "$out/signers-revokes.json"
+          bun release/revokes.ts ${files[@]+"${files[@]}"} > "$out/signers-revokes.json"
       - name: The tarball, the tag's tree under one top folder
         shell: bash
         run: |

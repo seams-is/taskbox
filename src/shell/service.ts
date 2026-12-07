@@ -27,7 +27,7 @@ import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
-export const SHELL_VERSION = "4.0.0-rc.1";
+export const SHELL_VERSION = "4.0.0-rc.2";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater): Handler {
