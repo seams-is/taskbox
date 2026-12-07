@@ -1,0 +1,916 @@
+// Every declared transition of the engine fires, and every guard refuses what it should, leaving the model
+// as it was. The last check: each row of the table fired in at least one test.
+import { BUG } from "../src/engine/report.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
+  type Model,
+} from "../src/engine/index.ts";
+import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
+
+afterAll(() => {
+  const missing = [...new Set(ROWS.map((r) => r.id))].filter((id) => !FIRED.has(id));
+  expect(missing).toEqual([]);
+});
+
+describe("Install", () => {
+  test("I1: the pkg opens setup; macOS older than 26 is refused", () => {
+    const b = new Box();
+    b.no({ type: "pkg-installed", version: "4.0.0", macos: 25 }, /macOS 26/);
+    const r = b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    expect(b.m.install.state).toBe("setting-up");
+    expect(b.m.install.setup.installer.state).toBe("done");
+    expect(r.effects).toContainEqual({ do: "open-setup" });
+  });
+
+  test("I2: setup ends by itself once every step is done or skipped, and the box starts Open", () => {
+    const b = new Box();
+    b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    b.ok({ type: "account-read", account: ACCOUNT });
+    b.ok({ type: "setup-step", step: "offers", state: "done" });
+    expect(b.m.install.state).toBe("setting-up");
+    b.no({ type: "setup-step", step: "offers", state: "doing" }, /can't go from done/);
+    let r = b.ok({ type: "tick" });
+    for (const s of ["account", "checks", "tailscale", "tools", "agent", "github"] as const) r = b.ok({ type: "setup-step", step: s, state: s === "github" ? "skipped" : "done" });
+    expect(b.m.install.state).toBe("setting-up");
+    r = b.ok({ type: "setup-step", step: "pair", state: "done" });
+    expect(r.fired).toContain("I2");
+    expect(b.m.install.state).toBe("installed");
+    expect(b.m.admission.state).toBe("open");
+    expect(r.effects).toContainEqual({ do: "announce", what: "installed" });
+  });
+
+  test("setup steps: waiting on you, failed and retried; the account step needs the account confirmed", () => {
+    const b = new Box();
+    b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    b.no({ type: "setup-step", step: "account", state: "done" }, /confirm the account/);
+    b.no({ type: "account-read", account: { ...ACCOUNT, uid: 502 } }, /the one at the screen/);
+    b.ok({ type: "setup-step", step: "tailscale", state: "waiting-on-you", detail: "Tailscale sign-in" });
+    b.ok({ type: "setup-step", step: "tailscale", state: "failed", detail: "VPN not approved" });
+    b.ok({ type: "setup-step", step: "tailscale", state: "failed", detail: "Tailscale isn't installed" });
+    expect(b.m.install.setup.tailscale).toEqual({ state: "failed", detail: "Tailscale isn't installed" });
+    b.ok({ type: "setup-step", step: "tailscale", state: "doing" });
+    expect(b.m.install.setup.tailscale).toEqual({ state: "doing", detail: undefined });
+    b.ok({ type: "setup-step", step: "checks", state: "done" });
+    b.no({ type: "setup-step", step: "checks", state: "done", detail: "again" }, /can't go from done to done/);
+  });
+
+  test("I3: cancel setup removes taskbox's own files", () => {
+    const b = new Box();
+    b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    const r = b.ok({ type: "cancel-setup", by: b.me() });
+    expect(b.m.install.state).toBe("not-installed");
+    expect(r.effects).toEqual([{ do: "unregister-agent" }, { do: "delete-own-files" }]);
+  });
+
+  test("I4: Update now takes only a verified, newer release; Rollback only an older one; one update at a time", () => {
+    const b = paired(installed());
+    b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: false }, /signature/);
+    b.no({ type: "update-now", by: b.me(), version: "3.9.0", verified: true }, /Rollback/);
+    b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: true, rollback: true }, /newer/);
+    b.no({ type: "update-now", by: b.me(), version: "4.0.0", verified: true }, /already on/);
+    b.submit({ id: "j1" });
+    b.ok({ type: "update-now", by: b.from(MAC_B), version: "4.1.0", verified: true });
+    expect(b.m.install.updating).toMatchObject({ phase: "waiting-for-work", to: "4.1.0", from: "4.0.0" });
+    b.no({ type: "update-now", by: b.me(), version: "4.2.0", verified: true }, /updating already/);
+  });
+
+  test("I4: a downloaded update starts at the first idle moment, or after 24 h of waiting for one", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    b.ok({ type: "item-up", id: "j1" });
+    b.ok({ type: "item-beat", id: "j1", until: b.now + 48 * H });
+    b.ok({ type: "update-downloaded", version: "4.1.0", verified: true });
+    expect(b.m.install.state).toBe("installed");
+    b.tick(23 * H);
+    expect(b.m.install.state).toBe("installed");
+    b.no({ type: "update-downloaded", version: "3.0.0", verified: true }, /isn't newer/);
+    b.no({ type: "update-downloaded", version: "4.2.0", verified: false }, /signature/);
+    const r = b.tick(H);
+    expect(r.fired).toContain("I4");
+    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
+    const idle = installed();
+    expect(idle.ok({ type: "update-downloaded", version: "4.1.0", verified: true }).fired).toEqual(["I4.x", "I4", "U1"]);
+  });
+
+  test("U1 to I5: waits for work, swaps, proves, keeps one copy", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    b.ok({ type: "item-up", id: "j1" });
+    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+    b.submit({ id: "j2" });
+    expect(b.item("j2").state).toBe("waiting"); // new starts stop
+    b.ok({ type: "item-finished", id: "j1", result: "exit 0" });
+    let r = b.ok({ type: "cleaned-up", id: "j1" });
+    expect(r.fired).toEqual(["W11(j1)", "U1"]);
+    expect(r.effects).toContainEqual({ do: "swap-app", to: "4.1.0" });
+    expect(r.effects.find((e) => e.do === "write-marker")).toMatchObject({ to: "4.1.0", from: "4.0.0" });
+    b.no({ type: "swapped", version: "4.2.0" }, /running v4.2.0/);
+    r = b.ok({ type: "swapped", version: "4.1.0" });
+    expect(r.fired).toEqual(["U2"]);
+    expect(r.effects).toEqual([{ do: "run-proof" }]);
+    r = b.ok({ type: "proof-passed" });
+    expect(b.m.install).toMatchObject({ state: "installed", version: "4.1.0", previous: "4.0.0" });
+    expect(r.effects).toContainEqual({ do: "prune-copies", keep: "4.0.0" });
+    expect(r.fired).toContain("W6(j2)");
+  });
+
+  test("U3 and I7: a failed proof, or 3 min without one, swaps back and marks the version bad", () => {
+    for (const fail of ["proof-failed", "timeout"] as const) {
+      const b = installed();
+      b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+      b.ok({ type: "swapped", version: "4.1.0" });
+      if (fail === "proof-failed") b.ok({ type: "proof-failed" });
+      else {
+        b.tick(2 * M);
+        expect(b.m.install.updating?.phase).toBe("proving");
+        b.tick(M);
+      }
+      expect(b.m.install.updating?.phase).toBe("swapping-back");
+      const r = b.ok({ type: "swapped-back" });
+      expect(b.m.install).toMatchObject({ state: "installed", version: "4.0.0", bad: ["4.1.0"] });
+      expect(r.effects.find((e) => e.do === "notify")).toMatchObject({ text: expect.stringContaining(BUG) });
+      b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: true }, /failed its check here before/);
+    }
+  });
+
+  test("I6: cancel while waiting for work; it is offered again in an hour, and not once replacing", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+    b.ok({ type: "cancel-update", by: b.me() });
+    expect(b.m.install.state).toBe("installed");
+    b.ok({ type: "item-up", id: "j1" });
+    b.ok({ type: "item-finished", id: "j1", result: "exit 0" });
+    b.ok({ type: "cleaned-up", id: "j1" });
+    expect(b.m.install.state).toBe("installed");
+    b.tick(H);
+    expect(b.m.install.updating?.phase).toBe("replacing");
+    b.no({ type: "cancel-update", by: b.me() }, /can't cancel-update while updating, replacing/);
+  });
+
+  test("I8 and I9: Remove refuses running work unless Remove now; waiting work is cancelled and its Mac told", () => {
+    const b = paired(installed());
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    b.submit({ id: "wait", kind: "macos", memoryGB: 60 }, b.from(MAC_B));
+    b.no({ type: "remove", by: b.me() }, /Remove now/);
+    let r = b.ok({ type: "remove", by: b.me(), now: true });
+    expect(b.m.install.state).toBe("removing");
+    expect(b.item("run").state).toBe("ending");
+    expect(b.item("wait")).toMatchObject({ state: "cancelled", reason: "taskbox removed by taskbox-1" });
+    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "wait", text: "taskbox removed by taskbox-1" });
+    b.no({ type: "removal-done" }, /still cleaning up/);
+    b.ok({ type: "cleaned-up", id: "run" });
+    r = b.ok({ type: "removal-done" });
+    expect(b.m.install.state).toBe("not-installed");
+    expect(r.effects.map((e) => e.do)).toEqual(["announce", "unregister-agent"]);
+  });
+
+  test("I10: the app put in the Trash by hand; a later pkg install returns to Installed", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    b.ok({ type: "app-trashed" });
+    expect(b.m.install.state).toBe("not-installed");
+    expect(b.item("j1").state).toBe("failed");
+    b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26, kept: true });
+    expect(b.m.install.state).toBe("installed");
+  });
+
+  test("I11: the bound account was removed; the user now at the Mac sets the box up again", () => {
+    const old = installed();
+    old.submit({ id: "j1" });
+    const b = new Box({ ...structuredClone(old.m), self: { name: BOX, uid: 502 } });
+    b.now = old.now;
+    b.no({ type: "pause", by: b.me() }, /runs as builder/);
+    b.no({ type: "tick" }, /runs as builder/);
+    b.no({ type: "set-up-again", by: b.me(false), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: true }, /a person/);
+    const r = b.ok({ type: "set-up-again", by: b.me(), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: true });
+    expect(b.m.install.state).toBe("setting-up");
+    expect(b.m.install.account).toBeUndefined();
+    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: the box's account was removed" });
+    expect(r.effects).toContainEqual({ do: "open-setup" });
+    // The old user, still there, can't be set up over.
+    const same = installed();
+    same.no({ type: "set-up-again", by: same.me(), account: ACCOUNT, boundAccountGone: true }, /still on this Mac/);
+    const live = new Box({ ...structuredClone(old.m), self: { name: BOX, uid: 502 } });
+    live.no({ type: "set-up-again", by: live.me(), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: false }, /still on this Mac/);
+  });
+
+  test("I.account: a rename changes only the name peers are told; another account is refused", () => {
+    const b = installed();
+    b.ok({ type: "account-read", account: { ...ACCOUNT, name: "renamed" } });
+    expect(b.m.install.account?.name).toBe("renamed");
+    b.no({ type: "account-read", account: { ...ACCOUNT, guid: "other" } }, /different account/);
+  });
+
+  test("REC: each agent start re-asks for the step under way, deletes stale runners and sweeps leaked VMs", () => {
+    const b = installed();
+    b.ok({ type: "facts", facts: { vms: [{ name: "tb-old", os: "linux", taskbox: true, memoryGB: 8 }, { name: "mine", os: "macos", taskbox: false, memoryGB: 8 }] } });
+    const r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(r.fired).toEqual(["REC"]);
+    expect(r.effects).toEqual([{ do: "delete-stale-runners" }, { do: "stop-vm", vm: "tb-old", why: "leak: no item owns it" }]);
+  });
+});
+
+describe("Admission", () => {
+  test("A1: Pause stops starts and warm VMs; running work finishes; a second Pause says who paused", () => {
+    const b = paired(installed());
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
+    const r = b.ok({ type: "pause", by: b.me() });
+    expect(r.effects).toContainEqual({ do: "stop-vm", vm: "warm-1", why: "paused" });
+    b.submit({ id: "next" });
+    expect(b.item("next").state).toBe("waiting");
+    expect(b.item("run").state).toBe("running");
+    b.no({ type: "pause", by: b.from(MAC_B) }, /already paused by taskbox-1/);
+  });
+
+  test("A2 and A3: Pause now cancels what runs, by whom; waiting work stays queued", () => {
+    const b = paired(installed());
+    b.submit({ id: "a" });
+    b.submit({ id: "b" });
+    b.ok({ type: "item-up", id: "a" });
+    b.submit({ id: "c", kind: "macos", memoryGB: 60 });
+    let r = b.ok({ type: "pause-now", by: b.from(MAC_B) });
+    expect(r.fired).toEqual(["A2", "W10(a)", "W9(b)"]);
+    expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "by mac-b (pause now)" });
+    expect(b.item("c").state).toBe("waiting");
+    b.ok({ type: "cleaned-up", id: "a" });
+    expect(b.item("a").state).toBe("cancelled");
+    r = b.ok({ type: "pause-now", by: b.me() });
+    expect(r.fired).toEqual(["A3"]);
+  });
+
+  test("A4: Resume carries the pause it saw; a pause since then wins", () => {
+    const b = paired(installed());
+    b.ok({ type: "pause", by: b.me() });
+    const seen = b.m.admission.generation;
+    b.ok({ type: "pause-now", by: b.from(MAC_B) });
+    b.no({ type: "resume", by: b.me(), generation: seen }, /paused again by mac-b/);
+    b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
+    expect(b.m.admission.state).toBe("open");
+    b.no({ type: "resume", by: b.me(), generation: b.m.admission.generation }, /not paused/);
+  });
+});
+
+describe("Item", () => {
+  test("W1 and W3: host work from another Mac asks first; approving needs a person, and the first answer wins", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    const r = b.submit({ id: "h1", kind: "host", memoryGB: 4 }, b.from(MAC_B));
+    expect(b.item("h1")).toMatchObject({ state: "asking", from: MAC_B, lease: b.now + 24 * H });
+    expect(r.effects).toEqual([{ do: "ask-approval", id: "h1" }]);
+    b.no({ type: "approve", by: b.from(MAC_B, KEY_B, false), id: "h1" }, /Touch ID/);
+    const a = b.ok({ type: "approve", by: b.from(MAC_C), id: "h1" });
+    expect(a.fired).toEqual(["W3(h1)", "W6(h1)"]);
+    b.no({ type: "approve", by: b.from(MAC_B), id: "h1" }, /already approved by mac-c/);
+    b.ok({ type: "set-host-policy", by: b.me(), mac: MAC_B, policy: "allow" });
+    b.submit({ id: "h2", kind: "host", memoryGB: 4 }, b.from(MAC_B));
+    expect(b.item("h2").state).toBe("waiting");
+    b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
+    expect(b.item("whole").state).toBe("asking");
+  });
+
+  test("W4: deny, or nobody answering in 24 h; W5: withdrawn", () => {
+    const b = paired(installed());
+    for (const id of ["d", "t", "w"]) b.submit({ id, kind: "host", memoryGB: 1 }, b.from(MAC_B));
+    b.no({ type: "deny", by: b.me(false), id: "d" }, /Touch ID/);
+    b.ok({ type: "deny", by: b.me(), id: "d" });
+    expect(b.item("d")).toMatchObject({ state: "denied", reason: "denied by taskbox-1" });
+    b.ok({ type: "cancel", by: b.from(MAC_B), id: "w" });
+    expect(b.item("w")).toMatchObject({ state: "cancelled", reason: "withdrawn by mac-b" });
+    b.tick(24 * H - S);
+    expect(b.item("t").state).toBe("asking");
+    const r = b.tick(2 * S);
+    expect(b.item("t")).toMatchObject({ state: "denied", reason: "nobody answered in 24 h" });
+    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "t", text: "nobody answered in 24 h" });
+  });
+
+  test("W2: an allowed item waits; the same id again is the same item; another Mac can't reuse it", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "j1" }, b.from(MAC_B));
+    const again = b.submit({ id: "j1", memoryGB: 99 }, b.from(MAC_B));
+    expect(again.fired).toEqual(["W2.x(j1)"]);
+    expect(b.item("j1").memoryGB).toBe(8);
+    b.no({ type: "submit", by: b.from(MAC_C), item: { id: "j1", kind: "linux", shape: "job", memoryGB: 1 } }, /another Mac's item/);
+  });
+
+  test("W2 refuses work the box doesn't offer, bad ids, and secrets on a no-secrets box or item", () => {
+    const b = installed({ ...ALL_OFFERS, host: false, noSecrets: true });
+    const sub = (item: object) => ({ type: "submit" as const, by: b.me(), item: { id: "x", kind: "linux" as const, shape: "job" as const, memoryGB: 1, ...item } });
+    b.no(sub({ kind: "host" }), /doesn't offer host work/);
+    b.no(sub({ id: "../x" }), /item id/);
+    b.no(sub({ secrets: true }), /secrets/);
+    b.no(sub({ memoryGB: -1 }), /memory/);
+    b.no(sub({ wholeMac: true }), /whole Mac/);
+    const open = installed();
+    open.no({ type: "submit", by: open.me(), item: { id: "y", kind: "linux", shape: "job", memoryGB: 1, secrets: true, noSecrets: true } }, /secrets/);
+    new Box().no({ type: "submit", by: new Box().me(), item: { id: "z", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't set up/);
+  });
+
+  test("W7: cancel or move a waiting item; the holder tells the Mac that placed it", () => {
+    const b = paired(installed());
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "c" }, b.from(MAC_B));
+    b.submit({ id: "m" }, b.from(MAC_B));
+    b.ok({ type: "cancel", by: b.from(MAC_B), id: "c" });
+    expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by mac-b" });
+    b.no({ type: "move", by: b.from(MAC_B), id: "m", to: BOX }, /already here/);
+    const r = b.ok({ type: "move", by: b.from(MAC_B), id: "m", to: MAC_C });
+    expect(b.item("m")).toMatchObject({ state: "cancelled", reason: "moved to mac-c" });
+    expect(r.effects).toEqual([{ do: "tell", mac: MAC_B, id: "m", text: "moved to mac-c" }]);
+  });
+
+  test("W6: best class first, then oldest, and smaller work backfills while the first waits for room", () => {
+    const b = installed();
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "big", kind: "macos", memoryGB: 40, rank: 0 });
+    b.at(S).submit({ id: "old", kind: "linux", memoryGB: 20, rank: 1 });
+    b.at(S).submit({ id: "new", kind: "linux", memoryGB: 20, rank: 1 });
+    b.ok({ type: "facts", facts: { vms: [{ name: "person-vm", os: "macos", taskbox: false, memoryGB: 8 }] } });
+    const r = b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
+    expect(r.fired).toEqual(["A4", "W6(big)"]);
+    // 40 + 8 outside + 4 spare leaves 12 GB: neither Linux job fits until big ends.
+    expect(b.item("old").state).toBe("waiting");
+    b.ok({ type: "item-start-failed", id: "big", reason: "vm" });
+    const after = b.ok({ type: "cleaned-up", id: "big" });
+    expect(after.fired).toEqual(["W12(big)", "W6(old)", "W6(new)"]);
+  });
+
+  test("W6 waits for room, health, a logged-in user and Open; W15 hands the slot back when Apple refuses", () => {
+    const b = installed();
+    b.ok({ type: "facts", facts: { failing: ["softnet"] } });
+    b.submit({ id: "vmjob", kind: "linux" });
+    expect(b.item("vmjob").state).toBe("waiting");
+    b.ok({ type: "facts", facts: { failing: [] } });
+    expect(b.item("vmjob").state).toBe("starting");
+    const r = b.ok({ type: "item-no-room", id: "vmjob" });
+    expect(r.fired[0]).toBe("W15(vmjob)");
+    b.ok({ type: "session", to: "logged-out" });
+    b.ok({ type: "item-no-room", id: "vmjob" });
+    expect(b.item("vmjob")).toMatchObject({ state: "waiting", reason: "a VM outside taskbox is using a slot" });
+  });
+
+  test("W8: up and running (a workspace's Connect is its Running state); beats renew the lease", () => {
+    const b = installed();
+    b.submit({ id: "ws", shape: "workspace" });
+    const r = b.ok({ type: "item-up", id: "ws" });
+    expect(r.effects).toEqual([]);
+    expect(b.item("ws")).toMatchObject({ state: "running", ran: true });
+    b.ok({ type: "item-beat", id: "ws", until: b.now + 10 * M });
+    b.no({ type: "item-beat", id: "ws", until: b.now - 1 }, /past now/);
+    b.tick(9 * M);
+    expect(b.item("ws").state).toBe("running");
+  });
+
+  test("W9: a start that fails, is cancelled, or passes its phase deadline ends through cleanup", () => {
+    const b = installed();
+    b.submit({ id: "f" });
+    b.submit({ id: "c" });
+    b.submit({ id: "t", kind: "macos" });
+    b.ok({ type: "item-start-failed", id: "f", reason: "runner" });
+    expect(b.item("f").ending).toEqual({ to: "failed", reason: "runner" });
+    b.ok({ type: "cancel", by: b.me(), id: "c" });
+    expect(b.item("c").ending).toEqual({ to: "cancelled", reason: "cancelled by taskbox-1" });
+    b.tick(46 * M);
+    expect(b.item("t").ending).toEqual({ to: "failed", reason: "prestart" });
+  });
+
+  test("W10: finished, ended, cancelled, over its memory, lost, silent past its lease, or the newest at the disk floor", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    for (const id of ["fin", "end", "can", "mem", "lost", "quiet", "old", "new"]) {
+      b.at(S).submit({ id, memoryGB: 1 });
+      b.ok({ type: "item-up", id });
+      if (id !== "quiet") b.ok({ type: "item-beat", id, until: b.now + H });
+    }
+    b.ok({ type: "item-finished", id: "fin", result: "exit 1" });
+    b.ok({ type: "end", by: b.me(), id: "end" });
+    b.ok({ type: "cancel", by: b.me(), id: "can" });
+    b.ok({ type: "item-over-limit", id: "mem", reason: "memory" });
+    const lost = b.ok({ type: "item-lost", id: "lost", reason: "vm" });
+    expect(lost.fired).toEqual(["W10(lost)"]);
+    expect(lost.effects).toEqual([{ do: "clean-up", id: "lost" }]);
+    b.tick(4 * M);
+    expect(b.item("quiet").ending).toEqual({ to: "failed", reason: "timed-out" });
+    b.ok({ type: "facts", facts: { failing: ["disk-hard"] } });
+    expect(b.item("new").ending).toEqual({ to: "failed", reason: "disk" });
+    expect(b.item("old").state).toBe("running"); // one at a time: the next newest goes once that cleanup ends
+    b.ok({ type: "cleaned-up", id: "new" });
+    expect(b.item("old").ending).toEqual({ to: "failed", reason: "disk" });
+    expect(b.item("fin").ending).toEqual({ to: "done", reason: "exit 1" });
+    expect(b.item("end").ending).toEqual({ to: "done", reason: "ended by taskbox-1" });
+    expect(b.item("can").ending?.to).toBe("cancelled");
+    expect(b.item("mem").ending).toEqual({ to: "failed", reason: "memory" });
+    expect(b.item("lost").ending).toEqual({ to: "failed", reason: "lost: vm" });
+  });
+
+  test("W11, W12, W13: cleanup leads where Ending said; past its 15 min the VM is force-stopped", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    for (const id of ["d", "f", "c"]) {
+      b.submit({ id, memoryGB: 1 });
+      b.ok({ type: "item-up", id });
+    }
+    b.ok({ type: "item-finished", id: "d", result: "exit 0" });
+    b.ok({ type: "item-over-limit", id: "f", reason: "memory" });
+    b.ok({ type: "cancel", by: b.me(), id: "c" });
+    b.ok({ type: "cleaned-up", id: "d" });
+    b.ok({ type: "cleaned-up", id: "f" });
+    expect([b.item("d").state, b.item("f").state]).toEqual(["done", "failed"]);
+    b.no({ type: "cleaned-up", id: "d" }, /done/);
+    const r = b.tick(16 * M);
+    expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by taskbox-1" });
+    expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-c" });
+  });
+
+  test("W14: at agent start, work whose VM or process is gone fails as interrupted, never rerun", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    for (const id of ["s", "r", "e", "alive"]) b.submit({ id, memoryGB: 1 });
+    b.ok({ type: "item-up", id: "r" });
+    b.ok({ type: "item-up", id: "e" });
+    b.ok({ type: "item-finished", id: "e", result: "exit 0" });
+    b.ok({ type: "item-up", id: "alive" });
+    const r = b.ok({ type: "agent-started", version: "4.0.0", alive: ["alive"] });
+    expect(r.fired).toEqual(["REC", "W14a(s)", "W14b(r)", "W14c(e)"]);
+    for (const id of ["s", "r", "e"]) expect(b.item(id)).toMatchObject({ state: "failed", reason: "interrupted" });
+    expect(b.item("alive").state).toBe("running");
+  });
+
+  test("W16: GitHub gives a warm VM a job; a box that no longer admits stops the VM instead", () => {
+    const b = installed();
+    b.ok({ type: "warm-wanted", vm: "warm-1", kind: "macos", memoryGB: 16 });
+    b.ok({ type: "warm-wanted", vm: "warm-2", kind: "macos", memoryGB: 16 });
+    b.no({ type: "warm-wanted", vm: "warm-3", kind: "macos", memoryGB: 16 }, /macOS full/);
+    b.ok({ type: "warm-took-job", vm: "warm-1", item: { id: "gh-1", kind: "macos", shape: "job", memoryGB: 0 } });
+    expect(b.item("gh-1")).toMatchObject({ state: "running", ran: true, github: true, memoryGB: 16, vm: "warm-1", from: "github" });
+    expect(b.m.warm["warm-1"]).toBeUndefined();
+    b.no({ type: "warm-took-job", vm: "nope", item: { id: "gh-2", kind: "macos", shape: "job", memoryGB: 0 } }, /isn't a warm VM/);
+    b.ok({ type: "pause", by: b.me() });
+    const r = b.ok({ type: "warm-took-job", vm: "warm-2", item: { id: "gh-3", kind: "macos", shape: "job", memoryGB: 0 } });
+    expect(r.fired).toEqual(["W16.x(gh-3)"]);
+    expect(b.m.items["gh-3"]).toBeUndefined();
+    expect(r.effects).toEqual([{ do: "stop-vm", vm: "warm-2", why: "the box isn't admitting work" }]);
+    const ns = installed({ ...ALL_OFFERS, noSecrets: true });
+    ns.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
+    expect(ns.ok({ type: "warm-took-job", vm: "warm-1", repoUsesSecrets: true, item: { id: "gh-4", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(gh-4)"]);
+  });
+
+  test("WV1 and WV2: warm VMs only where GitHub jobs are offered, and gone when their VM is", () => {
+    const b = installed({ ...ALL_OFFERS, github: false });
+    b.no({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 }, /GitHub jobs aren't offered/);
+    b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS });
+    b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
+    b.ok({ type: "warm-gone", vm: "warm-1" });
+    expect(b.m.warm).toEqual({});
+    b.ok({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 });
+    const r = b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, github: false } });
+    expect(r.effects).toEqual([{ do: "stop-vm", vm: "warm-2", why: "GitHub jobs turned off" }]);
+  });
+});
+
+describe("Pairing", () => {
+  test("P1 to P2: a code on both screens, confirmed by a person here, pins the key", () => {
+    const b = installed();
+    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /person at this Mac/);
+    let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
+    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913" }]);
+    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, theirCode: "482913" }, /Touch ID/);
+    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B });
+    expect(r.effects).toEqual([{ do: "pin-key", peer: MAC_B, key: KEY_B }]);
+    const asked = installed();
+    asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
+    expect(asked.m.peers[MAC_C]?.pairing).toBe("pairing");
+    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up taskbox first/);
+  });
+
+  test("P3: a mismatch, a cancel or 5 minutes ends pairing with nothing kept", () => {
+    const b = installed();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "222222" });
+    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "not-paired" });
+    expect(b.m.peers[MAC_B]?.key).toBeUndefined();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_B });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "111111" }, /expired/);
+    b.tick();
+    expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
+  });
+
+  test("P4: Unpair, or the peer's removed notice, forgets the key; its requests are then refused", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    b.ok({ type: "unpair", by: b.me(), peer: MAC_B });
+    b.ok({ type: "peer-removed", peer: MAC_C });
+    expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
+    b.no({ type: "pause", by: b.from(MAC_B) }, /isn't paired with taskbox-1: pair again/);
+  });
+
+  test("P5 to P7: an answer under a new key trusts nothing until paired again or forgotten", () => {
+    const b = paired(installed());
+    const r = answer(b, MAC_B, {}, "key-b-2");
+    expect(r.fired).toEqual(["P5(mac-b)"]);
+    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "key-changed", newKey: "key-b-2" });
+    b.no({ type: "pause", by: b.from(MAC_B, KEY_B) }, /doesn't trust/);
+    b.no({ type: "pause", by: b.from(MAC_B, "key-b-2") }, /doesn't trust/);
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "333333", key: "key-b-2" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "333333" });
+    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: "key-b-2" });
+    answer(b, MAC_B, {}, "key-b-3");
+    b.ok({ type: "forget", by: b.me(), peer: MAC_B });
+    expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
+  });
+
+  test("P.read, P.cancel, P.delivered: a run elsewhere leaves a cancel that goes when the lost Mac answers", () => {
+    const b = paired(installed());
+    answer(b, MAC_B, { items: [{ id: "j9", state: "running", from: BOX, kind: "linux" }] });
+    b.no({ type: "run-elsewhere", by: b.me(), peer: MAC_B, id: "j9" }, /is answering/);
+    b.at(4 * M).ok({ type: "run-elsewhere", by: b.me(), peer: MAC_B, id: "j9" });
+    const r = answer(b, MAC_B);
+    expect(r.effects).toEqual([{ do: "send-cancel", peer: MAC_B, id: "j9" }]);
+    b.ok({ type: "cancel-delivered", peer: MAC_B, id: "j9" });
+    expect(b.m.peers[MAC_B]?.pendingCancels).toEqual([]);
+  });
+});
+
+describe("Session, settings and facts", () => {
+  test("S1 to S6 are the only session changes taken", () => {
+    const b = installed();
+    for (const to of ["down", "logged-out", "down", "logged-in", "logged-out", "logged-in"] as const) b.ok({ type: "session", to });
+    b.no({ type: "session", to: "logged-in" }, /another change/);
+    b.no({ type: "facts", facts: { session: "down" } }, /session events/);
+    expect([...FIRED].filter((f) => f.startsWith("S"))).toEqual(expect.arrayContaining(["S1", "S2", "S3", "S4", "S5", "S6"]));
+  });
+
+  test("signed requests: unpaired, wrong key, skewed or with a wrong clock are refused", () => {
+    const b = paired(installed());
+    b.no({ type: "pause", by: b.from(MAC_C, "key-c-1") }, /isn't paired/);
+    b.no({ type: "pause", by: { ...b.from(MAC_B), key: "forged" } }, /doesn't trust/);
+    b.no({ type: "pause", by: { ...b.from(MAC_B), at: b.now - 6 * M } }, /5 min/);
+    b.no({ type: "set-host-policy", by: b.from(MAC_B), mac: MAC_B, policy: "allow" }, /person at this Mac/);
+    b.ok({ type: "facts", facts: { failing: ["clock"] } });
+    b.no({ type: "pause", by: b.from(MAC_B) }, /clock is off/);
+    b.ok({ type: "pause", by: b.me() });
+  });
+
+  test("an undeclared fact is refused and logged as a bug; a person's request that doesn't apply is not a bug", () => {
+    const b = installed();
+    const fact = b.no({ type: "item-up", id: "ghost" });
+    expect(fact.refused?.bug).toBe(true);
+    expect(fact.effects).toEqual([{ do: "log-bug", text: expect.stringContaining("refused:") }]);
+    const ask = b.no({ type: "cancel", by: b.me(), id: "ghost" }, /no item ghost/);
+    expect(ask.refused?.bug).toBe(false);
+    expect(ask.effects[0]?.do).toBe("log");
+  });
+});
+
+describe("the computed and observed dimensions", () => {
+  const m0 = (): Model => installed().m;
+  test("Capacity: Idle, Busy and Full, and each change is a declared transition", () => {
+    const b = installed({ ...ALL_OFFERS, host: false });
+    const seen: string[] = [];
+    let last = capacity(b.m).state;
+    const note = () => {
+      const s = capacity(b.m).state;
+      if (s !== last) seen.push(computedTransition("capacity", last, s)!);
+      last = s;
+    };
+    b.submit({ id: "a", kind: "macos", memoryGB: 8 });
+    note(); // C1
+    b.submit({ id: "b", kind: "macos", memoryGB: 8 });
+    b.submit({ id: "c", kind: "linux", memoryGB: 8 });
+    b.submit({ id: "d", kind: "linux", memoryGB: 8 });
+    note(); // C3: macOS and Linux both at their caps
+    b.ok({ type: "item-start-failed", id: "d", reason: "vm" });
+    b.ok({ type: "cleaned-up", id: "d" });
+    note(); // C4
+    for (const id of ["a", "b", "c"]) {
+      b.ok({ type: "item-start-failed", id, reason: "vm" });
+      b.ok({ type: "cleaned-up", id });
+    }
+    note(); // C2
+    const h = installed({ ...ALL_OFFERS, vm: false, github: false });
+    let hl = capacity(h.m).state;
+    h.submit({ id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 32 });
+    h.ok({ type: "approve", by: h.me(), id: "w" });
+    seen.push(computedTransition("capacity", hl, (hl = capacity(h.m).state))!); // C5
+    h.ok({ type: "cancel", by: h.me(), id: "w" });
+    h.ok({ type: "cleaned-up", id: "w" });
+    seen.push(computedTransition("capacity", hl, capacity(h.m).state)!); // C6
+    expect(seen).toEqual(["C1", "C3", "C4", "C2", "C5", "C6"]);
+    expect(CAPACITY_TRANSITIONS.map((t): string => t.id)).toEqual(seen.slice().sort());
+  });
+
+  test("Health: OK, Needs you and Failing, every change declared; memory pressure is never Needs you", () => {
+    const m = m0();
+    const at = (failing: Model["facts"]["failing"], beatUntil?: number) => health({ ...m, facts: { ...m.facts, failing, ...(beatUntil !== undefined ? { beat: { until: beatUntil } } : {}) } }, 10 * H);
+    const path = [at([]), at(["github"]), at(["github"], 0), at([], 0), at([]), at([], 0), at(["github"], 0), at(["github"]), at([])];
+    const ids = path.slice(1).map((s, i) => computedTransition("health", path[i]!, s));
+    expect(ids).toEqual(["H1", "H5", undefined, "H4", "H3", undefined, "H6", "H2"]);
+    expect(at(["memory"])).toBe("ok");
+    expect(at([], 10 * H - 4 * M)).toBe("ok");
+    expect(HEALTH_TRANSITIONS).toHaveLength(6);
+  });
+
+  test("Reach: 15 s reads, Stale at 40 s, then Offline or Waiting for login at 3 min; never Offline while this Mac is", () => {
+    const b = paired(installed());
+    const p = () => b.m.peers[MAC_B]!;
+    const seen: string[] = [];
+    let last = reach(p(), b.m.facts, b.now)!;
+    const note = () => {
+      const r = reach(p(), b.m.facts, b.now)!;
+      if (r !== last) seen.push(REACH_TRANSITIONS.find((t) => t.from === last && t.to === r)!.id);
+      last = r;
+    };
+    const online = (up: boolean) => b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [MAC_B]: up } } } });
+    answer(b), note(); // R2
+    b.at(41 * S), note(); // R1
+    b.at(3 * M), note(); // R3
+    online(true), note(); // R7
+    answer(b), note(); // R6
+    b.at(41 * S), note(); // R1
+    b.at(3 * M), note(); // R4
+    online(false), note(); // R8
+    answer(b), note(); // R5
+    answer(b, MAC_B, {}, KEY_B, 3), note(); // R9
+    answer(b), note(); // R10
+    answer(b, MAC_B, {}, KEY_B, 3), note(); // R9
+    b.at(41 * S), note(); // R11
+    answer(b), note(); // R2
+    b.at(41 * S), note(); // R1
+    b.at(3 * M).ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
+    expect(reach(p(), b.m.facts, b.now)).toBe("stale");
+    expect(seen).toEqual(["R2", "R1", "R3", "R7", "R6", "R1", "R4", "R8", "R5", "R9", "R10", "R9", "R11", "R2", "R1"]);
+    expect(new Set(seen)).toEqual(new Set(REACH_TRANSITIONS.map((t) => t.id)));
+  });
+
+  test("Session: the six declared changes cover macOS's three states", () => {
+    expect(SESSION_TRANSITIONS.map((t) => `${t.from}>${t.to}`).sort()).toEqual(["down>logged-in", "down>logged-out", "logged-in>down", "logged-in>logged-out", "logged-out>down", "logged-out>logged-in"]);
+  });
+
+  test("each event type is taken by one dimension, so a step names exactly one instance", () => {
+    const dims = new Map<string, Set<string>>();
+    for (const r of ROWS) for (const t of r.on) if (t !== "tick" && t !== "cascade" && t !== "agent-started") dims.set(t, new Set([...(dims.get(t) ?? []), r.dim]));
+    expect([...dims].filter(([, d]) => d.size > 1)).toEqual([]);
+    expect(step(create({ name: BOX, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
+  });
+});
+
+describe("Service", () => {
+  const URL = "https://quiet-river-1234.trycloudflare.com";
+  const live = (b: Box, id = "web") => {
+    b.serve({ id });
+    return b.ok({ type: "service-live", id, url: URL });
+  };
+  // Time passes with an outside check passing each minute.
+  const checked = (b: Box, ms: number, id = "web") => {
+    for (let t = 0; t < ms; t += M) b.at(M).ok({ type: "service-check", id, ok: true });
+  };
+
+  test("SV1: serve starts a Linux VM at once, or says why not; there is no waiting", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    const r = b.serve({ id: "web" });
+    expect(r.fired).toEqual(["SV1(web)"]);
+    expect(b.service("web")).toMatchObject({ state: "starting", vm: "tb-web", until: b.now + 60 * M, from: BOX, holder: BOX });
+    expect(r.effects).toContainEqual({ do: "start-service", id: "web", vm: "tb-web" });
+    const base = { port: 8000, memoryGB: 2, forMs: 60 * M, exit: "cloudflare-quick" as const };
+    const no = (s: object, why: RegExp) => b.no({ type: "serve", by: b.me(), service: { ...base, id: "x", ...s } }, why);
+    no({ port: 0 }, /port/);
+    no({ forMs: 25 * H }, /1 minute to 24 hours/);
+    no({ forMs: 0 }, /1 minute to 24 hours/);
+    no({ exit: "elsewhere" }, /the way out is one of cloudflare-quick, cloudflare-named/);
+    no({ exit: "cloudflare-named", domain: "app.example.com" }, /hostname and the token/);
+    no({ exit: "cloudflare-named", domain: "not a host", token: true }, /hostname and the token/);
+    no({ token: true }, /quick tunnel takes no domain or token/);
+    no({ exit: "cloudflare-named", domain: "app.example.com", token: true, noSecrets: true }, /secret/);
+    no({ id: "web" }, /web is starting/);
+    b.submit({ id: "job-1" });
+    no({ id: "job-1" }, /item's id/);
+    no({ memoryGB: 100 }, /memory full/);
+    b.ok({ type: "pause", by: b.me() });
+    no({}, /can't start a service now: paused/);
+    const n = installed({ ...ALL_OFFERS, noSecrets: true }, MANY);
+    n.no({ type: "serve", by: n.me(), service: { ...base, id: "x", exit: "cloudflare-named", domain: "app.example.com", token: true } }, /tunnel token is a secret/);
+    n.serve({ id: "quick" });
+  });
+
+  test("SV2, SV3, SV8: live only after an outside check; each pass renews; 2 min with none fails it", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.serve({ id: "web" });
+    b.no({ type: "service-live", id: "web", url: "http://plain.example.com" }, /https/);
+    const r = b.at(9 * S).ok({ type: "service-live", id: "web", url: URL });
+    expect(r.fired).toEqual(["SV2(web)"]);
+    expect(b.service("web")).toMatchObject({ state: "live", url: URL, checkedAt: b.now });
+    b.at(30 * S).ok({ type: "service-check", id: "web", ok: true });
+    expect(b.service("web").checkedAt).toBe(b.now);
+    const passed = b.now;
+    b.at(30 * S).ok({ type: "service-check", id: "web", ok: false });
+    expect(b.service("web").checkedAt).toBe(passed);
+    b.tick(60 * S);
+    expect(b.service("web").state).toBe("live");
+    const t = b.tick(31 * S);
+    expect(t.fired).toContain("SV8(web)");
+    expect(b.service("web")).toMatchObject({ state: "closing", ending: { to: "failed", reason: "its URL stopped answering from outside for 2 min" } });
+    expect(t.effects).toContainEqual({ do: "close-service", id: "web" });
+    b.ok({ type: "service-check", id: "web", ok: true });
+    expect(b.service("web").state).toBe("closing");
+    b.ok({ type: "service-closed", id: "web" });
+    expect(b.service("web")).toMatchObject({ state: "failed", reason: "its URL stopped answering from outside for 2 min" });
+    expect(b.service("web").lease).toBeUndefined();
+  });
+
+  test("SV4: extend from any paired Mac, never past 24 h from now", () => {
+    const b = paired(installed(ALL_OFFERS, MANY));
+    live(b);
+    const until = b.service("web").until;
+    b.ok({ type: "extend", by: b.from(), id: "web", forMs: 30 * M });
+    expect(b.service("web").until).toBe(until + 30 * M);
+    b.no({ type: "extend", by: b.from(), id: "web", forMs: 23 * H }, /within 24 hours/);
+    b.no({ type: "extend", by: b.from(), id: "web", forMs: -1 }, /some minutes/);
+    b.no({ type: "extend", by: b.from(MAC_C, "key-c-1"), id: "web", forMs: M }, /isn't paired/);
+  });
+
+  test("SV5, SV11: closed from another Mac; the VM goes, and that Mac is told", () => {
+    const b = paired(installed(ALL_OFFERS, MANY));
+    b.serve({ id: "web" }, b.from());
+    expect(b.service("web").from).toBe(MAC_B);
+    b.ok({ type: "service-live", id: "web", url: URL });
+    const r = b.ok({ type: "close", by: b.from(), id: "web" });
+    expect(r.fired).toEqual(["SV5(web)"]);
+    expect(r.effects).toContainEqual({ do: "close-service", id: "web" });
+    b.no({ type: "close", by: b.from(), id: "web" }, /web is closing/);
+    const c = b.ok({ type: "service-closed", id: "web" });
+    expect(c.fired).toEqual(["SV11(web)"]);
+    expect(b.service("web")).toMatchObject({ state: "closed", reason: "closed by mac-b" });
+    expect(c.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "web", text: "closed by mac-b" });
+    b.no({ type: "close", by: b.me(), id: "nope" }, /no service nope/);
+  });
+
+  test("SV6: a service closes by itself when its time runs out, live or still starting", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    live(b);
+    checked(b, 59 * M);
+    expect(b.service("web").state).toBe("live");
+    const r = b.tick(M);
+    expect(r.fired).toContain("SV6(web)");
+    expect(b.service("web").ending).toEqual({ to: "closed", reason: "its time ran out" });
+    b.ok({ type: "service-closed", id: "web" });
+    expect(b.service("web").state).toBe("closed");
+    b.serve({ id: "short", forMs: M });
+    b.tick(M);
+    expect(b.service("short").ending?.reason).toBe("its time ran out");
+  });
+
+  test("SV7, SV9, SV10, SV12: not live in 5 min, a failed start or a lost VM fail it; closing has its own deadline", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.serve({ id: "slow" });
+    b.tick(5 * M);
+    expect(b.service("slow").state).toBe("starting");
+    expect(b.tick(S).fired).toContain("SV7(slow)");
+    expect(b.service("slow").ending?.to).toBe("failed");
+    b.serve({ id: "bad" });
+    b.ok({ type: "service-start-failed", id: "bad", reason: "the code couldn't be sent in" });
+    expect(b.service("bad").ending).toEqual({ to: "failed", reason: "the code couldn't be sent in" });
+    live(b, "gone");
+    b.ok({ type: "service-lost", id: "gone", reason: "vm" });
+    expect(b.service("gone").ending).toEqual({ to: "failed", reason: "lost: vm" });
+    const r = b.tick(5 * M + S);
+    expect(r.fired).toEqual(expect.arrayContaining(["SV12(slow)", "SV12(bad)", "SV12(gone)"]));
+    expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-gone" });
+    expect(b.service("gone")).toMatchObject({ state: "failed", reason: "lost: vm" });
+    b.no({ type: "service-closed", id: "gone" });
+  });
+
+  test("SV13: Pause now and Remove close services; no-secrets turned on closes only tokened ones", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    live(b, "a");
+    b.serve({ id: "named", exit: "cloudflare-named", domain: "app.example.com", token: true });
+    b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+    expect(b.service("named").ending).toEqual({ to: "closed", reason: "this box now takes no secrets" });
+    expect(b.service("a").state).toBe("live");
+    b.ok({ type: "pause-now", by: b.me() });
+    expect(b.service("a").ending).toEqual({ to: "closed", reason: "by taskbox-1 (pause now)" });
+    const c = installed(ALL_OFFERS, MANY);
+    live(c, "x");
+    c.no({ type: "remove", by: c.me() }, /1 running/);
+    c.ok({ type: "remove", by: c.me(), now: true });
+    expect(c.service("x").state).toBe("closing");
+    c.no({ type: "removal-done" }, /still cleaning up/);
+    c.ok({ type: "service-closed", id: "x" });
+    c.ok({ type: "removal-done" });
+    expect(c.m.install.state).toBe("not-installed");
+  });
+
+  test("SV14: after a restart, a service whose VM is gone failed as interrupted; one still running stays", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    live(b, "a");
+    live(b, "b");
+    b.ok({ type: "close", by: b.me(), id: "b" });
+    b.serve({ id: "c" });
+    const r = b.ok({ type: "agent-started", version: "4.0.0", alive: ["c"] });
+    expect(r.fired).toEqual(expect.arrayContaining(["SV14(a)", "SV14(b)"]));
+    expect(b.service("a")).toMatchObject({ state: "failed", reason: "interrupted" });
+    expect(b.service("b")).toMatchObject({ state: "closed", reason: "closed by taskbox-1" });
+    expect(b.service("c").state).toBe("starting");
+  });
+
+  test("a service is a Linux VM to the one memory guard, shows on every Mac with its URL, and an update waits for it", () => {
+    const b = paired(installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 }));
+    live(b);
+    expect(capacity(b.m).full).toContain("linux");
+    b.submit({ id: "j" });
+    b.tick();
+    expect(b.item("j").state).toBe("waiting");
+    const peer = paired(installed(ALL_OFFERS, MANY, MAC_B), [[BOX, "key-box"]]);
+    relay(b, peer, "key-box");
+    const read = peer.m.peers[BOX]!.read!.status;
+    expect(read.services).toEqual([{ id: "web", state: "live", from: BOX, until: b.service("web").until, url: URL }]);
+    expect(headline(read)).toMatchObject({ word: "Running", detail: "1 service; Linux full" });
+    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+    checked(b, 10 * M);
+    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
+    b.ok({ type: "close", by: b.me(), id: "web" });
+    b.ok({ type: "service-closed", id: "web" });
+    b.ok({ type: "cancel", by: b.me(), id: "j" });
+    b.tick();
+    expect(b.m.install.updating?.phase).toBe("replacing");
+  });
+});
+
+describe("security review fixes", () => {
+  test("C1: confirming pins the key the code was computed over; a second ask can't replace it", () => {
+    const b = installed();
+    b.ok({ type: "pair-asked", peer: MAC_B, code: "482913", key: KEY_B, person: "person-b" });
+    // Another Mac asking under the same name while this pairing is open is refused: the first ask stands.
+    b.no({ type: "pair-asked", peer: MAC_B, code: "482913", key: "key-evil" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B, personKey: "person-b" });
+    expect(b.m.peers[MAC_B]?.askedKey).toBeUndefined();
+    // A paired Mac's name can't be asked for again from the tailnet.
+    b.no({ type: "pair-asked", peer: MAC_B, code: "000000", key: "key-evil" });
+  });
+
+  test("M2: offers, removal and rollback are set at the Mac itself, never by a paired Mac", () => {
+    const b = paired(installed());
+    b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /set at that Mac/);
+    b.no({ type: "remove", by: b.from(MAC_B), now: true }, /at the Mac itself/);
+    b.no({ type: "update-now", by: b.from(MAC_B), version: "3.9.0", verified: true, rollback: true }, /at the Mac itself/);
+    b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+  });
+
+  test("H1: removing taskbox needs a person's proof, even at the Mac", () => {
+    const b = installed();
+    b.no({ type: "remove", by: b.me(false) }, /Touch ID/);
+    b.ok({ type: "remove", by: b.me() });
+  });
+
+  test("M2: an item is cancelled only by the Mac that placed it, or by the box", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.submit({ id: "j1" }, b.from(MAC_B));
+    b.no({ type: "cancel", by: b.from(MAC_C), id: "j1" }, /only mac-b/);
+    b.ok({ type: "cancel", by: b.from(MAC_B), id: "j1" });
+    b.submit({ id: "j2" }, b.from(MAC_B));
+    b.ok({ type: "cancel", by: b.me(), id: "j2" });
+  });
+
+  test("M2: a running item is ended only by the Mac that placed it, or by the box", () => {
+    const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    for (const id of ["e1", "e2"]) {
+      b.submit({ id, memoryGB: 1 }, b.from(MAC_B));
+      b.ok({ type: "item-up", id });
+    }
+    b.no({ type: "end", by: b.from(MAC_C), id: "e1" }, /only mac-b, which placed e1, or taskbox-1 can end it/);
+    expect(b.item("e1").state).toBe("running");
+    b.ok({ type: "end", by: b.from(MAC_B), id: "e1" });
+    b.ok({ type: "end", by: b.me(), id: "e2" });
+    expect([b.item("e1").state, b.item("e2").state]).toEqual(["ending", "ending"]);
+  });
+
+  test("M2: a waiting item is moved only by the Mac that placed it, or by the box", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "m1" }, b.from(MAC_B));
+    b.submit({ id: "m2" }, b.from(MAC_B));
+    b.no({ type: "move", by: b.from(MAC_C), id: "m1", to: MAC_C }, /only mac-b, which placed m1, or taskbox-1 can move it/);
+    expect(b.item("m1").state).toBe("waiting");
+    b.ok({ type: "move", by: b.from(MAC_B), id: "m1", to: MAC_C });
+    b.ok({ type: "move", by: b.me(), id: "m2", to: MAC_C });
+    expect([b.item("m1").state, b.item("m2").state]).toEqual(["cancelled", "cancelled"]);
+  });
+
+  test("M2: a paired Mac unpairs only itself; cancelling a pairing is done at the Mac", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.no({ type: "unpair", by: b.from(MAC_C), peer: MAC_B }, /only taskbox-1 or mac-b itself can unpair mac-b/);
+    expect(b.m.peers[MAC_B]?.pairing).toBe("paired");
+    b.ok({ type: "unpair", by: b.from(MAC_C), peer: MAC_C });
+    b.ok({ type: "unpair", by: b.me(), peer: MAC_B });
+    expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
+    const d = paired(installed());
+    d.ok({ type: "pair", by: d.me(), peer: MAC_C, code: "111111", key: KEY_C });
+    d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /a person at this Mac/);
+    expect(d.m.peers[MAC_C]?.pairing).toBe("pairing");
+    d.ok({ type: "cancel-pairing", by: d.me(), peer: MAC_C });
+    expect(d.m.peers[MAC_C]?.pairing).toBe("not-paired");
+  });
+});

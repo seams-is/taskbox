@@ -1,0 +1,361 @@
+// The invariants: each check catches a model that breaks it, and each attempt to break it through events is
+// refused. A row that slipped past its guard is caught at runtime too: the step is refused as a bug.
+import { describe, expect, test } from "bun:test";
+import { checkInvariants, checkTables, type Event, INVARIANTS, type Model, ROWS, type Row, step, view } from "../src/engine/index.ts";
+import { ALL_OFFERS, answer, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, paired, S } from "./engine-kit.ts";
+
+const tick: Event = { type: "tick" };
+const broken = (prev: Model, next: Model, event: Event = tick, effects: { do: string }[] = []) =>
+  checkInvariants(next, { prev, now: 0, event, effects: effects as never }).map((b) => b.n);
+const mutate = (m: Model, f: (x: Model) => void) => {
+  const x = structuredClone(m);
+  f(x);
+  return x;
+};
+const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
+
+test("there are 17, numbered as the spec numbers them: the 14, then the services' three", () => {
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+});
+
+describe("1. One writer per fact", () => {
+  test("an item held elsewhere, a stored computed state, or this Mac as its own peer is caught", () => {
+    const b = installed();
+    expect(broken(b.m, waiting(b, "x", { holder: MAC_B }))).toEqual([1]);
+    expect(broken(b.m, { ...b.m, capacity: "full" } as Model)).toEqual([1]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.peers[BOX] = { name: BOX, pairing: "paired", watchingSince: 0, pendingCancels: [] })))).toEqual([1]);
+  });
+  test("a peer's answer never writes this box's items, and a Mac can't pair with itself", () => {
+    const b = paired(installed());
+    answer(b, MAC_B, { items: [{ id: "theirs", state: "running", from: MAC_B, kind: "linux" }] });
+    expect(b.m.items).toEqual({});
+    b.no({ type: "pair", by: b.me(), peer: BOX, code: "1", key: KEY_B }, /itself/);
+  });
+});
+
+describe("2. An item runs at most once", () => {
+  test("a final item that changes, or one that ran and would start again, is caught", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    b.ok({ type: "item-finished", id: "j", result: "exit 0" });
+    b.ok({ type: "cleaned-up", id: "j" });
+    expect(broken(b.m, mutate(b.m, (x) => (x.items.j!.state = "waiting")))).toEqual([2]);
+    expect(broken(b.m, mutate(b.m, (x) => delete x.items.j))).toEqual([2]);
+  });
+  test("resubmitting, re-upping or handing a warm VM a used id changes nothing", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(b.item("j")).toMatchObject({ state: "failed", reason: "interrupted" });
+    expect(b.submit({ id: "j" }).fired).toEqual(["W2.x(j)"]);
+    b.no({ type: "item-up", id: "j" });
+    b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
+    b.no({ type: "warm-took-job", vm: "warm-1", item: { id: "j", kind: "linux", shape: "job", memoryGB: 0 } });
+    expect(b.item("j").state).toBe("failed");
+  });
+});
+
+describe("3. A paused box admits nothing new", () => {
+  test("a start while paused is caught", () => {
+    const b = installed();
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "j" });
+    expect(broken(b.m, mutate(b.m, (x) => (x.items.j!.state = "starting")))).toContain(3);
+  });
+  test("while paused nothing starts, no warm VM starts, and GitHub's job on a warm VM is stopped", () => {
+    const b = installed();
+    b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "j" });
+    b.tick(H);
+    expect(b.item("j").state).toBe("waiting");
+    b.no({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 }, /paused/);
+    expect(b.ok({ type: "warm-took-job", vm: "warm-1", item: { id: "g", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(g)"]);
+    // Asking work may be approved while paused; it then waits.
+    paired(b);
+    b.submit({ id: "h", kind: "host" }, b.from(MAC_B));
+    b.ok({ type: "approve", by: b.me(), id: "h" });
+    expect(b.item("h").state).toBe("waiting");
+  });
+});
+
+describe("4. Only Installed admits", () => {
+  test("items while setting up, or anything but Ending while removing, is caught", () => {
+    const b = new Box();
+    b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    expect(broken(b.m, waiting(b, "x"))).toContain(4);
+    const r = installed();
+    r.ok({ type: "remove", by: r.me() });
+    expect(broken(r.m, waiting(r, "x"))).toContain(4);
+  });
+  test("no start while updating, logged out or setting up, and no work accepted before setup ends", () => {
+    const b = installed();
+    b.ok({ type: "session", to: "logged-out" });
+    b.submit({ id: "j" });
+    b.tick(M);
+    expect(b.item("j").state).toBe("waiting");
+    b.ok({ type: "session", to: "logged-in" });
+    expect(b.item("j").state).toBe("starting");
+    const s = new Box();
+    s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    s.no({ type: "submit", by: s.me(), item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't set up/);
+  });
+});
+
+describe("5. Updating waits for work", () => {
+  test("replacing the app under running work is caught", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    expect(broken(b.m, mutate(b.m, (x) => (x.install = { ...x.install, state: "updating", updating: { phase: "replacing", to: "4.1.0", from: "4.0.0", since: 0, phaseSince: 0, rollback: false } })))).toEqual([5]);
+  });
+  test("an update with work running waits, however many turns pass, until the work ends", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    b.ok({ type: "item-beat", id: "j", until: b.now + 30 * H });
+    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+    for (let i = 0; i < 10; i++) b.tick(H);
+    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
+    b.no({ type: "swapped", version: "4.1.0" });
+  });
+});
+
+describe("6. Capacity is never exceeded", () => {
+  test("three macOS VMs, whole-Mac work beside other work, or a start past the room is caught", () => {
+    const b = installed(ALL_OFFERS, { macos: 3, linux: 8, host: 8 });
+    let m = b.m;
+    for (const id of ["a", "b", "c"]) m = mutate(m, (x) => (x.items[id] = { id, kind: "macos", shape: "job", memoryGB: 1, state: "running", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 }));
+    expect(broken(b.m, m)).toContain(6);
+    const w = mutate(b.m, (x) => {
+      x.items.w = { id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 1, state: "running", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 };
+      x.items.l = { id: "l", kind: "linux", shape: "job", memoryGB: 1, state: "running", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 };
+    });
+    expect(broken(b.m, w)).toContain(6);
+    const big = mutate(b.m, (x) => (x.items.x = { id: "x", kind: "linux", shape: "job", memoryGB: 61, state: "starting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, lease: 1 }));
+    expect(broken(b.m, big)).toEqual([6]);
+  });
+  test("a third macOS job, work beside whole-Mac work, and work past the memory all wait", () => {
+    const b = paired(installed(ALL_OFFERS, { macos: 2, linux: 8, host: 8 }));
+    for (const id of ["m1", "m2", "m3"]) b.submit({ id, kind: "macos", memoryGB: 8 });
+    expect(b.item("m3").state).toBe("waiting");
+    b.submit({ id: "huge", memoryGB: 45 });
+    expect(b.item("huge").state).toBe("waiting");
+    b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 8 });
+    b.ok({ type: "approve", by: b.me(), id: "whole" });
+    expect(b.item("whole").state).toBe("waiting");
+    // The person's own VMs count too, and are never touched.
+    b.ok({ type: "facts", facts: { vms: [{ name: "own", os: "macos", taskbox: false, memoryGB: 4 }] } });
+    for (const id of ["m1", "m2"]) {
+      b.ok({ type: "item-start-failed", id, reason: "vm" });
+      b.ok({ type: "cleaned-up", id });
+    }
+    expect(b.item("m3").state).toBe("starting");
+    expect(b.item("whole").state).toBe("waiting");
+  });
+});
+
+describe("7. Silence is never success", () => {
+  test("open work with no lease, or Done without running to its end, is caught", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    expect(broken(b.m, mutate(b.m, (x) => delete x.items.j!.lease))).toEqual([7]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.items.j!.state = "done")))).toEqual([7]);
+  });
+  test("lost work that stays Running or heads for Done is caught; a lost item fails at once", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    const lost = { type: "item-lost", id: "j", reason: "vm" } as const;
+    expect(broken(b.m, b.m, lost)).toEqual([7]);
+    expect(broken(b.m, mutate(b.m, (x) => Object.assign(x.items.j!, { state: "ending", ending: { to: "done", reason: "lost: vm" } })))).toEqual([7]);
+    b.ok(lost);
+    expect(b.item("j").ending).toEqual({ to: "failed", reason: "lost: vm" });
+    b.ok({ type: "cleaned-up", id: "j" });
+    expect(b.item("j")).toMatchObject({ state: "failed", reason: "lost: vm" });
+    b.no(lost, /failed/);
+  });
+  test("work that goes silent fails timed-out; a lost box's work shows lost contact, never Done", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    b.tick(4 * M);
+    expect(b.item("j").ending).toEqual({ to: "failed", reason: "timed-out" });
+    b.tick(16 * M);
+    expect(b.item("j").state).toBe("failed");
+    const o = paired(installed(ALL_OFFERS, undefined, MAC_C), [[MAC_B, "key-b-1"]]);
+    answer(o, MAC_B, { items: [{ id: "k", state: "running", from: MAC_C, kind: "linux" }] });
+    o.at(3 * M);
+    const v = view(o.m, o.now);
+    expect(v.alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "k" }));
+  });
+});
+
+describe("8. No state needs the terminal or sudo to leave", () => {
+  test("every stored state is left by an action or by itself, and a table that loses a way out is caught", () => {
+    expect(checkTables()).toEqual([]);
+    const rows = ROWS as Row[];
+    const at = rows.findIndex((r) => r.id === "A4");
+    const [a4] = rows.splice(at, 1);
+    try {
+      expect(checkTables()).toEqual(["admission paused can't be left by an action or by itself"]);
+    } finally {
+      rows.splice(at, 0, a4!);
+    }
+  });
+});
+
+describe("9. Every change is signed", () => {
+  test("a change from a Mac not paired with that key is caught", () => {
+    const b = paired(installed());
+    const next = mutate(b.m, (x) => (x.admission.state = "paused"));
+    expect(broken(b.m, next, { type: "pause", by: { mac: MAC_C, key: "k", at: 0 } })).toEqual([9]);
+    expect(broken(b.m, next, { type: "pause", by: { mac: MAC_B, key: "key-b-1", at: 0 } })).toEqual([]);
+  });
+  test("unpaired, forged and replayed requests change nothing", () => {
+    const b = paired(installed());
+    b.no({ type: "submit", by: b.from(MAC_C, "key-c-1"), item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't paired/);
+    b.no({ type: "pause", by: b.from(MAC_B, "stolen") }, /doesn't trust/);
+    b.no({ type: "pause", by: { ...b.from(MAC_B), at: b.now - H } }, /5 min/);
+  });
+});
+
+describe("10. No secrets holds at both ends", () => {
+  test("secret-carrying work accepted into a no-secrets box is caught; the box refuses it", () => {
+    const b = installed({ ...ALL_OFFERS, noSecrets: true });
+    expect(broken(b.m, waiting(b, "s", { secrets: true }))).toEqual([10]);
+    b.no({ type: "submit", by: b.me(), item: { id: "s", kind: "linux", shape: "job", memoryGB: 1, secrets: true } }, /secrets/);
+    b.submit({ id: "plain" });
+    expect(b.item("plain").state).toBe("starting");
+  });
+});
+
+describe("11. One account per box", () => {
+  test("a change while running as another account is caught; such an engine takes nothing", () => {
+    const b = installed();
+    const other = { ...structuredClone(b.m), self: { name: BOX, uid: 777 } };
+    expect(broken(other, mutate(other, (x) => (x.admission.state = "paused")))).toEqual([11]);
+    const r = step(other, { type: "submit", by: { mac: BOX, at: 0 }, item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, 0);
+    expect(r.refused?.why).toMatch(/runs as builder/);
+    expect(step(other, { type: "facts", facts: { ramGB: 1 } }, 0).refused).toBeDefined();
+  });
+});
+
+describe("12. taskbox changes no macOS settings", () => {
+  test("an effect outside taskbox's own list is caught", () => {
+    const b = installed();
+    expect(broken(b.m, b.m, tick, [{ do: "set-sleep" }])).toEqual([12]);
+    expect(broken(b.m, b.m, tick, [{ do: "notify" }])).toEqual([]);
+  });
+});
+
+describe("13. There is always an app that starts", () => {
+  test("the kept copy pruned before the new one proves itself is caught", () => {
+    const b = installed();
+    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
+    b.ok({ type: "swapped", version: "4.1.0" });
+    expect(broken(b.m, b.m, tick, [{ do: "prune-copies" }])).toEqual([13]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.install.updating!.from = "")))).toEqual([13]);
+    const r = b.ok({ type: "proof-passed" });
+    expect(r.effects).toContainEqual({ do: "prune-copies", keep: "4.0.0" });
+  });
+});
+
+describe("14. Every state is visible on every paired Mac", () => {
+  test("each reach shows a word, and a stale read always shows its age", () => {
+    const b = paired(installed());
+    const seen = new Set<string>();
+    for (const [dt, f] of [[0, () => answer(b)], [41 * S, () => {}], [3 * M, () => {}], [0, () => answer(b, MAC_B, {}, "key-b-1", 9)]] as const) {
+      b.at(dt);
+      f();
+      const p = view(b.m, b.now).peers[0]!;
+      seen.add(p.reach!);
+      expect(p.headline).toBeDefined();
+      if (p.reach === "stale") expect(p.headline!.asOf).toBeDefined();
+      expect(broken(b.m, b.m)).toEqual([]);
+    }
+    expect(seen).toEqual(new Set(["fresh", "stale", "offline", "version-mismatch"]));
+  });
+});
+
+describe("15 to 17. Services", () => {
+  const URL = "https://quiet-river-1234.trycloudflare.com";
+  const at = (b: Box, next: Model, event: Event = tick) => checkInvariants(next, { prev: b.m, now: b.now, event, effects: [] }).map((x) => x.n);
+  const live = (b: Box, id = "web", spec = {}) => {
+    b.serve({ id, ...spec });
+    b.ok({ type: "service-live", id, url: URL });
+  };
+
+  test("15: a service open past its time, or set to live more than 24 h from now, is caught; extending can't get there", () => {
+    const b = installed();
+    live(b);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.until = b.now)))).toEqual([15]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.until = b.now + 25 * H)))).toEqual([15]);
+    expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", until: b.now, ending: { to: "closed", reason: "r" } })))).toEqual([]);
+    b.no({ type: "extend", by: b.me(), id: "web", forMs: 24 * H }, /within 24 hours/);
+  });
+
+  test("16: a tokened service open on a no-secrets box is caught; the box refuses one, and turning no-secrets on closes it", () => {
+    const b = installed();
+    live(b, "named", { exit: "cloudflare-named", domain: "app.example.com", token: true });
+    expect(at(b, mutate(b.m, (x) => (x.settings.offers.noSecrets = true)))).toEqual([16]);
+    expect(at(b, mutate(b.m, (x) => (x.services.named!.noSecrets = true)))).toEqual([16]);
+    b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+    expect(b.service("named").state).toBe("closing");
+    b.no({ type: "serve", by: b.me(), service: { id: "n2", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-named", domain: "app.example.com", token: true } }, /secret/);
+  });
+
+  test("17: live with no URL, no check, or no passing check for 2 min is caught; Live is reached only by a check", () => {
+    const b = installed();
+    b.serve({ id: "web" });
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual([17]);
+    b.ok({ type: "service-live", id: "web", url: URL });
+    expect(at(b, mutate(b.m, (x) => delete x.services.web!.url))).toEqual([17]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.checkedAt = b.now - 2 * M - 1)))).toEqual([17]);
+    b.at(2 * M);
+    expect(at(b, b.m)).toEqual([]);
+    b.tick(1);
+    expect(b.service("web").state).toBe("closing");
+  });
+
+  test("the others hold for services too: a lease, one end, no start while paused, capacity, and nothing open once removed", () => {
+    const b = installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 });
+    live(b);
+    expect(at(b, mutate(b.m, (x) => delete x.services.web!.lease))).toEqual([7]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.holder = MAC_B)))).toEqual([1]);
+    const lost = { type: "service-lost", id: "web", reason: "vm" } as const;
+    expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", ending: { to: "closed", reason: "r" } })), lost)).toEqual([7]);
+    expect(at(b, mutate(b.m, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual([6]);
+    const paused = mutate(b.m, (x) => (x.admission.state = "paused"));
+    const p = new Box(paused);
+    p.now = b.now;
+    expect(at(p, mutate(paused, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual(expect.arrayContaining([3]));
+    expect(at(b, mutate(b.m, (x) => (x.install.state = "setting-up")))).toEqual([4]);
+    b.ok({ type: "close", by: b.me(), id: "web" });
+    b.ok({ type: "service-closed", id: "web" });
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual(expect.arrayContaining([2]));
+    expect(at(b, mutate(b.m, (x) => delete x.services.web))).toEqual([2]);
+  });
+});
+
+describe("enforced at runtime", () => {
+  test("a row that slips past its guard is refused as a bug, and the model is left as it was", () => {
+    const b = installed();
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "j" });
+    const rogue: Row = { id: "ROGUE", dim: "item", on: ["tick"], from: ["waiting"], to: "starting", run: (c) => void (c.m.items[c.key]!.lease = c.now + M) };
+    const rows = ROWS as Row[];
+    rows.push(rogue);
+    try {
+      const before = JSON.stringify(b.m);
+      const r = step(b.m, tick, b.now);
+      expect(r.refused).toEqual({ why: expect.stringContaining("invariant 3"), bug: true });
+      expect(r.effects).toEqual([{ do: "log-bug", text: expect.stringContaining("would break") }]);
+      expect(JSON.stringify(r.model)).toBe(before);
+    } finally {
+      rows.pop();
+    }
+  });
+});

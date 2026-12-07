@@ -1,0 +1,57 @@
+// Each item's work folder on the box, inside the folder the shell gives it: src/ (the code it runs), log, and
+// outputs.tar once it ends. The log and outputs stay until fetched; the code goes when the item ends.
+import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { Procs } from "./proc.ts";
+
+const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
+
+export interface Folder {
+  dir: string;
+  src: string;
+  log: string;
+  outputs: string;
+}
+
+export const folderIn = (dir: string): Folder => ({ dir, src: join(dir, "src"), log: join(dir, "log"), outputs: join(dir, "outputs.tar") });
+
+// A fresh src/: code and outputs left by an earlier try of the same item go first.
+export function freshFolder(dir: string): Folder {
+  const f = folderIn(dir);
+  rmSync(f.src, { recursive: true, force: true });
+  rmSync(f.outputs, { force: true });
+  mkdirSync(f.src, { recursive: true, mode: 0o700 });
+  return f;
+}
+
+export function appendLog(f: Folder, line: string): void {
+  try {
+    appendFileSync(f.log, `${line}\n`, { mode: 0o600 });
+  } catch {
+    // The folder went (removed by hand): the line still reached the stream.
+  }
+}
+
+export const dropSource = (f: Folder) => rmSync(f.src, { recursive: true, force: true });
+export const hasOutputs = (f: Folder) => existsSync(f.outputs);
+
+// The submitting side: a repo at one commit, as a tar archive. Apple's git, by full path.
+export async function packRepo(p: Procs, repo: string, commit: string, out: string): Promise<string | undefined> {
+  const r = await p.run({ argv: ["/usr/bin/git", "-C", repo, "archive", "--format=tar", "-o", out, commit], env: SYS_ENV, timeoutMs: 10 * 60_000 });
+  return r.ok ? undefined : `git archive failed: ${r.stderr.trim().slice(0, 200)}`;
+}
+
+export async function unpack(p: Procs, archive: string, into: string): Promise<string | undefined> {
+  const r = await p.run({ argv: ["/usr/bin/tar", "-xf", archive, "-C", into], env: SYS_ENV, timeoutMs: 10 * 60_000 });
+  return r.ok ? undefined : `the code couldn't be unpacked: ${r.stderr.trim().slice(0, 200)}`;
+}
+
+// The outputs, as one archive. A path the work didn't make is left out, and said so in the log.
+export async function packOutputs(p: Procs, f: Folder, paths: string[]): Promise<string | undefined> {
+  const there = paths.filter((x) => existsSync(join(f.src, x)));
+  const missing = paths.filter((x) => !there.includes(x));
+  if (!there.length) return missing.length ? `no outputs: ${missing.join(", ")} not made` : undefined;
+  const r = await p.run({ argv: ["/usr/bin/tar", "-cf", f.outputs, "-C", f.src, "--", ...there], env: SYS_ENV, timeoutMs: 30 * 60_000 });
+  if (!r.ok) return `the outputs couldn't be packed: ${r.stderr.trim().slice(0, 200)}`;
+  return missing.length ? `outputs not made: ${missing.join(", ")}` : undefined;
+}

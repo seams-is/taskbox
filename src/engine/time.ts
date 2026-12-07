@@ -1,0 +1,50 @@
+// Every time the engine judges by. Time is always passed in; the engine never reads a clock.
+const S = 1000;
+const M = 60 * S;
+const H = 60 * M;
+
+export const READ_EVERY_MS = 15 * S; // each Mac reads each paired Mac's status (peers.ts)
+export const STALE_MS = 40 * S; // no answer for 40 s: Stale, greyed with its age (peers.ts STALE_MS)
+export const LOST_MS = 3 * M; // no answer for 3 min: Offline or Waiting for login; items "lost contact"
+export const PROOF_MS = 3 * M; // a new version must prove itself within 3 min, or it is swapped back
+export const IDLE_WAIT_MS = 24 * H; // a downloaded update waits this long for an idle moment, then waits for work
+export const ASK_MS = 24 * H; // an Asking item nobody answers is Denied
+export const CODE_MS = 5 * M; // a pairing code is good for 5 min
+export const ENDING_MS = 15 * M; // cleanup's own deadline
+export const START_MS = 45 * M; // Starting's phase deadline (beat.ts "starting a VM")
+export const RUN_LEASE_MS = 3 * M; // Running's lease, renewed by each beat (beat.ts "waiting for a job")
+export const BEAT_GRACE_MS = 5 * M; // a heartbeat past its deadline plus this reads Failing (beat.ts)
+export const RESTARTS_TO_REPORT = 3; // restarts within the window read Failing (beat.ts)
+export const RESTARTS_WINDOW_MS = 6 * H;
+export const SKEW_MS = 5 * M; // a signed request more than 5 min off is refused
+// Services: a set lifetime, required, with a default and a ceiling; live only while outside checks pass.
+export const SERVICE_DEFAULT_MS = 1 * H; // how long a service lives unless asked otherwise
+export const SERVICE_MIN_MS = 1 * M;
+export const SERVICE_MAX_MS = 24 * H; // never further than this from now, extended or not
+export const SERVICE_START_MS = 5 * M; // live within this, or it fails
+export const SERVICE_CHECK_MS = 2 * M; // live with no passing outside check this long: it fails
+export const SERVICE_CLOSING_MS = 5 * M; // closing's own deadline: then the VM is force-stopped
+export const MEMORY_SPARE_GB = 4; // memory.ts
+export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
+
+// The protocol this engine speaks. A Mac speaks its own and the one before.
+export const PROTOCOL = 1;
+export const compatible = (a: number, b: number) => Math.abs(a - b) <= 1;
+
+// "4.10.0" > "4.9.2"; a pre-release sorts before its release.
+export function cmpVersion(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core = "", pre] = v.replace(/^v/, "").split("-", 2);
+    return { nums: core.split(".").map((n) => Number(n) || 0), pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
+    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  if (x.pre === y.pre) return 0;
+  if (x.pre === undefined) return 1;
+  if (y.pre === undefined) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}

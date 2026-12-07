@@ -1,0 +1,193 @@
+// The run loop, closed: taskbox run sends the code as bytes (the repo at HEAD, or a folder), follows the
+// log, brings out/ back and exits as the job did, here or on a paired Mac; job logs and job outputs read it
+// later; check and log read the checks and taskbox's own log; the code streams over the real socket.
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { listen, send } from "../src/shell/socket.ts";
+import { localHandler } from "../src/shell/service.ts";
+import { fileBinding } from "../src/shell/setup.ts";
+import { pack } from "../src/shell/source.ts";
+import { realRun } from "../src/shell/run.ts";
+import { hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
+import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
+import { show, USAGE } from "../src/shell/main.ts";
+import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+
+setDefaultTimeout(60_000);
+
+async function paired() {
+  const clock = new FakeClock();
+  const net = new Net();
+  const a = mac("mac-a", { clock, net, exec: new JobExecutor() });
+  const b = mac("taskbox-1", { clock, net, exec: new JobExecutor() });
+  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  const r = await a.agent.pair("taskbox-1");
+  if (!r.ok) throw new Error(r.why);
+  (await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code));
+  (await confirm(b, "mac-a", r.code));
+  await settle();
+  await a.agent.readPeers();
+  return { clock, net, a, b };
+}
+
+describe("the code", () => {
+  test.serial("the repo at HEAD, with what isn't committed named; a folder as it is; nothing outside a repo", async () => {
+    const d = await repo();
+    const p = await pack(realRun, d);
+    if (!p || "why" in p) throw new Error("no pack");
+    expect(p.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(await hashFile(p.file)).toEqual({ size: p.size, sha256: p.sha256 });
+    expect((await realRun(["/usr/bin/tar", "-tf", p.file], { limitMs: 10_000, maxBytes: 64_000 })).stdout).toContain("Makefile");
+    expect(p.what).not.toMatch(/uncommitted/);
+    p.drop();
+    expect(existsSync(p.file)).toBe(false);
+    writeFileSync(join(d, "Makefile"), "changed\n");
+    const dirty = await pack(realRun, d);
+    expect(dirty && "what" in dirty && dirty.what).toMatch(/uncommitted changes stay here/);
+    const folder = await pack(realRun, tmpdir(), d);
+    if (!folder || "why" in folder) throw new Error("no folder pack");
+    expect(folder.commit).toBeUndefined();
+    expect(folder.what).toMatch(/^the folder /);
+    expect(await pack(realRun, "/")).toBeUndefined();
+    expect(await pack(realRun, d, "/no/such/folder")).toEqual({ why: "--source /no/such/folder isn't a folder" });
+    expect(SOURCE_MAX).toBe(2 * 1024 ** 3);
+  });
+
+  test.serial("streamed over the real socket after its line, hashed as it comes; other bytes are refused", async () => {
+    const { a } = await paired();
+    const short = mkdtempSync("/tmp/tb-run-"); // short: the socket's path has a length limit
+    const sock = join(short, "a.sock");
+    const dir = mkdtempSync(join(tmpdir(), "b-"));
+    const server = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, fileBinding(join(dir, "b.json"), join(dir, "n")), "4.0.0"), () => {});
+    try {
+      const file = join(dir, "code.tar");
+      writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 7));
+      const h = await hashFile(file);
+      expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true });
+      expect(readFileSync(join(a.dir, "state", "uploads", "mac-a", `${h.sha256}.tar`)).length).toBe(h.size);
+      expect(await send(sock, { op: "upload", size: h.size, sha256: "0".repeat(64) }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/sha256/) });
+      expect(await send(sock, { op: "upload", size: SOURCE_MAX + 1, sha256: h.sha256 }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/over taskbox's 2 GB/) });
+    } finally {
+      server.stop(true);
+      rmSync(short, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("taskbox run", () => {
+  test.serial("here: sends the repo, follows the log, brings out/ back into --out, exits with the job's status", async () => {
+    const { a } = await paired();
+    const d = await repo();
+    const c = cliFor(a.agent, { cwd: d });
+    const out = join(mkdtempSync(join(tmpdir(), "out-")), "results");
+    expect(await c.go("run", "--kind", "linux", "--id", "j1", "--out", out, "--", "make", "test")).toBe(0);
+    expect(c.out).toContainEqual(expect.stringMatching(/^Sending .* at [0-9a-f]{12}, \d+ KB to this Mac/));
+    expect(c.out).toContain("code: sent");
+    expect(c.out).toContain("running make test");
+    expect(c.out).toContain("taskbox: j1 done: exit 0");
+    expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("j1 ran\n");
+    expect(a.exec.ctx!.payload("j1")).toMatchObject({ image: "ghcr.io/cirruslabs/ubuntu:latest", outputs: ["out"], source: { size: expect.any(Number), sha256: expect.any(String) } });
+    expect(a.agent.model.items.j1).toMatchObject({ memoryGB: 4 });
+    expect(readFileSync(join(a.dir, "state", "items", "j1", SOURCE_FILE)).length).toBeGreaterThan(0);
+    // The job's own status is the CLI's.
+    expect(await c.go("run", "--kind", "macos", "--id", "j2", "--", "exit-3")).toBe(3);
+    expect(a.exec.ctx!.payload("j2")).toMatchObject({ image: "ghcr.io/cirruslabs/macos-tahoe-base:latest" });
+    expect(a.agent.model.items.j2).toMatchObject({ memoryGB: 8 });
+  });
+
+  test.serial("on a paired Mac: the code streams there signed, and the log and outputs come back over the wire", async () => {
+    const { a, b } = await paired();
+    const src = mkdtempSync(join(tmpdir(), "src-"));
+    writeFileSync(join(src, "job.sh"), "echo hi\n");
+    const c = cliFor(a.agent);
+    const out = mkdtempSync(join(tmpdir(), "out-"));
+    expect(await c.go("run", "--kind", "linux", "--source", src, "--on", "taskbox-1", "--id", "h1", "--no-secrets", "--out", out, "--", "exit-2")).toBe(2);
+    expect(c.out).toContain("code: sent");
+    expect(b.agent.model.items.h1).toMatchObject({ from: "mac-a", noSecrets: true, state: "done", reason: "exit 2" });
+    expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("h1 ran\n");
+    expect((b.exec.ctx!.payload("h1") as { source: object }).source).not.toHaveProperty("commit");
+    // Later, from either side.
+    const again = cliFor(a.agent);
+    expect(await again.go("job", "logs", "h1", "taskbox-1")).toBe(0);
+    expect(again.out).toEqual(["code: sent", "running exit-2", "taskbox: h1 done: exit 2"]);
+    const out2 = mkdtempSync(join(tmpdir(), "out-"));
+    expect(await again.go("job", "outputs", "h1", out2, "taskbox-1")).toBe(0);
+    expect(existsSync(join(out2, "result.txt"))).toBe(true);
+  });
+
+  test.serial("only the Mac that placed an item, or the box, reads its log and outputs", async () => {
+    const { a, b } = await paired();
+    const here = cliFor(b.agent, { cwd: "/" });
+    expect(await here.go("run", "--kind", "linux", "--id", "mine", "--", "true")).toBe(0);
+    expect(here.out[0]).toMatch(/No code sent/);
+    const there = cliFor(a.agent);
+    expect(await there.go("job", "logs", "mine", "taskbox-1")).toBe(1);
+    expect(there.out.at(-1)).toMatch(/holds no mine from mac-a/);
+    expect(await there.go("job", "outputs", "mine", mkdtempSync(join(tmpdir(), "o-")), "taskbox-1")).toBe(1);
+    expect(there.out.at(-1)).toMatch(/holds no mine from mac-a/);
+  });
+
+  test.serial("a refused or failed job never exits 0; a workspace says how to reach it and returns", async () => {
+    const { a, b } = await paired();
+    const c = cliFor(a.agent, { cwd: "/" });
+    expect(await c.go("run", "--kind", "linux", "--image", "ubuntu", "--", "true")).toBe(1);
+    expect(await c.go("run", "--kind", "lasers", "--", "true")).toBe(1);
+    expect(await c.go("run", "--kind", "linux")).toBe(1);
+    expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "fail-start")).toBe(1);
+    expect(c.out).toContainEqual(expect.stringMatching(/^taskbox: p failed/));
+    expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "true")).toBe(1); // that id is taken
+    expect(await c.go("run", "--whole-mac", "--on", "taskbox-1", "--id", "w")).toBe(0);
+    expect(c.out).toContainEqual(expect.stringMatching(/w placed on taskbox-1: waiting for a person to approve it in Taskbox's menu on taskbox-1/));
+    expect(c.out).toContainEqual(expect.stringMatching(/Screen Sharing \(vnc:\/\/taskbox-1\) or ssh taskbox-1/));
+    expect(b.agent.model.items.w).toMatchObject({ wholeMac: true, kind: "host", shape: "workspace", state: "asking" });
+  });
+});
+
+describe("check, log and the duplicates", () => {
+  test.serial("check names each failing check and its fix, here or on a paired Mac; log tails taskbox's own log", async () => {
+    const { a, b } = await paired();
+    const c = cliFor(a.agent);
+    expect(await c.go("check")).toBe(0);
+    expect(c.out.at(-1)).toBe("mac-a: every check passes.");
+    b.host.f.failing = ["disk"];
+    await b.agent.turn();
+    await a.agent.readPeers();
+    expect(await c.go("check", "taskbox-1")).toBe(0);
+    expect(c.out.at(-1)).toBe("taskbox-1: disk low: no new work starts. Fix: Free space");
+    const log = join(b.dir, "Library", "Logs", "taskbox", "agent.log");
+    mkdirSync(join(b.dir, "Library", "Logs", "taskbox"), { recursive: true });
+    writeFileSync(log, "line one\nline two\n");
+    expect(await c.go("log", "taskbox-1")).toBe(0);
+    expect(c.out.at(-1)).toBe("line one\nline two");
+  });
+
+  test.serial("unpair; add and forget are gone; pair cancel needs a Mac; nothing prints undefined", async () => {
+    const { a } = await paired();
+    const c = cliFor(a.agent);
+    expect(await c.go("pair", "cancel")).toBe(1);
+    expect(c.out.at(-1)).toBe("taskbox pair cancel MAC");
+    expect(await c.go("unpair", "taskbox-1")).toBe(0);
+    expect(c.out.at(-1)).toBe("Unpaired from taskbox-1");
+    expect(await c.go("unpair", "nobody")).toBe(1);
+    expect(await c.go("add", "x")).toBe(1);
+    expect(await c.go("forget", "x")).toBe(1);
+    expect(c.out.join("\n")).not.toContain("undefined");
+  });
+
+  test.serial("offers on another Mac and Remove point to the taskbox menu; help lists neither; pairing says confirm in the menu", async () => {
+    const { a } = await paired();
+    const c = cliFor(a.agent);
+    expect(await c.go("offer", "vm", "taskbox-1")).toBe(1);
+    expect(c.out.at(-1)).toBe("To change what taskbox-1 offers, use the taskbox menu on taskbox-1.");
+    expect(await c.go("offer", "vm,no-secrets")).toBe(0);
+    expect(await c.go("remove")).toBe(1);
+    expect(c.out.at(-1)).toBe("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
+    expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
+    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "taskbox-1", code: "123456" }] };
+    const text = show(v, 0).join("\n");
+    expect(text).toContain("confirm it in the taskbox menu on this Mac");
+    expect(text).not.toContain("pair confirm");
+  });
+});

@@ -1,0 +1,209 @@
+// The one stream the app draws from: the background process's watch, a line each time the view changes.
+// It holds only the last answer. If the agent isn't answering, it says why and what to do.
+import AppKit
+import Foundation
+import Observation
+import ServiceManagement
+import UserNotifications
+
+@MainActor @Observable
+final class Feed {
+  static let shared = Feed()
+
+  private(set) var snapshot: Snapshot?
+  private(set) var problem: Problem?
+  // When the last answer came, for "as of" on a stale read.
+  private(set) var at = Date()
+
+  struct Problem: Equatable {
+    let text: String
+    let action: Action?
+    enum Action { case openLoginItems, showLog }
+  }
+
+  func start() {
+    Notifier.setUp()
+    // The key approvals are signed with: made here, on every Mac, before the agent first needs it.
+    do { try PersonKey.ensure() } catch { problem = .init(text: "Taskbox couldn't make this Mac's approval key: \((error as? PersonKey.Failure)?.why ?? error.localizedDescription). This is \(Report.bug).", action: .showLog) }
+    Thread.detachNewThread { Feed.follow() }
+  }
+
+  private func show(_ s: Snapshot) {
+    snapshot = s
+    problem = nil
+    at = Date()
+    Notifier.post(s)
+  }
+
+  private func lost(_ p: Problem) {
+    snapshot = nil
+    problem = p
+  }
+
+  // Runs on its own thread for the app's life: watch, and when the agent goes away, start it and watch again.
+  nonisolated private static func follow() {
+    let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch"])
+    while true {
+      var why = "it isn't running"
+      do {
+        try Agent.exchange(watch) { line in
+          if let s = try? JSONDecoder().decode(Snapshot.self, from: line) {
+            DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.show(s) } }
+          }
+          return true
+        }
+        why = "it stopped answering"
+      } catch let e as Agent.Failure {
+        why = e.why
+      } catch {
+        why = error.localizedDescription
+      }
+      let problem = Background.ensure(why: why)
+      DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(problem) } }
+      Thread.sleep(forTimeInterval: 2)
+    }
+  }
+}
+
+// The background process as a per-user LaunchAgent inside the app (Contents/Library/LaunchAgents), so it
+// needs no admin and updates with the app. macOS shows its own "background item added" notice.
+enum Background {
+  static let plist = "is.seams.taskbox.agent.plist"
+
+  nonisolated static func ensure(why: String) -> Feed.Problem {
+    if let socket = Agent.override {
+      return .init(text: "Nothing answers at \(socket) (\(why)).", action: nil)
+    }
+    let service = SMAppService.agent(plistName: plist)
+    switch service.status {
+    // A service never registered reads as notFound on a fresh Mac, as well as notRegistered.
+    case .notRegistered, .notFound:
+      do {
+        try service.register()
+        return .init(text: "Starting taskbox…", action: nil)
+      } catch {
+        return .init(text: "taskbox couldn't start its background process: \(error.localizedDescription). Quit and open Taskbox again; if it lasts, this is \(Report.bug).", action: .showLog)
+      }
+    case .requiresApproval:
+      return .init(text: "taskbox needs to run in the background. Turn it on in System Settings, Login Items.", action: .openLoginItems)
+    case .enabled:
+      return .init(text: "taskbox's background process isn't answering (\(why)). It restarts by itself; if this lasts, its log says why.", action: .showLog)
+    @unknown default:
+      return .init(text: "macOS can't find taskbox's background process in this app. Install taskbox again; if it lasts, this is \(Report.bug).", action: nil)
+    }
+  }
+}
+
+// What the pkg removed of taskbox v3, said once after the install that removed it.
+@MainActor
+enum MovedNote {
+  static let path = "/Library/Application Support/Taskbox/moved-from-v3.txt"
+
+  static func showOnce() {
+    guard Agent.override == nil,
+      let text = try? String(contentsOfFile: path, encoding: .utf8), !text.isEmpty,
+      let at = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    else { return }
+    let key = "movedFromV3Shown"
+    guard UserDefaults.standard.double(forKey: key) != at.timeIntervalSince1970 else { return }
+    UserDefaults.standard.set(at.timeIntervalSince1970, forKey: key)
+    let alert = NSAlert()
+    alert.messageText = "taskbox v4 replaced taskbox v3 on this Mac"
+    alert.informativeText = text
+    NSApp.activate()
+    alert.runModal()
+  }
+}
+
+// Where a bug is reported, and the log to attach: one place, as src/shell/report.ts.
+enum Report {
+  static let issues = "https://github.com/seams-is/taskbox/issues"
+  static let log = "~/Library/Logs/taskbox/agent.log"
+  static let bug = "a bug to report at \(issues) (attach \(log))"
+}
+
+// Alarms, approval requests and notices become notifications, each once while it lasts. The menu shows them
+// all too: nothing depends on a notification being allowed or seen.
+@MainActor
+enum Notifier {
+  private static var shown = Set<String>()
+  // Notices from before the app started were shown then, or are old news.
+  private static let since = Date().timeIntervalSince1970 * 1000 - 60_000
+
+  static func setUp() {
+    let center = UNUserNotificationCenter.current()
+    center.delegate = NotificationActions.shared
+    let approve = UNNotificationAction(identifier: "approve", title: "Approve", options: [.foreground])
+    let deny = UNNotificationAction(identifier: "deny", title: "Deny", options: [.foreground])
+    center.setNotificationCategories([UNNotificationCategory(identifier: "approval", actions: [approve, deny], intentIdentifiers: [])])
+  }
+
+  struct Note: Sendable {
+    let id: String
+    let body: String
+    var mac: String?
+    var item: String?
+  }
+
+  static func notes(_ s: Snapshot) -> [Note] {
+    s.view.alarms.map { Note(id: "alarm|\($0.id)", body: $0.text) }
+      + s.view.needsYou.compactMap { n in
+        n.item.map { Note(id: "approval|\(n.mac)|\($0)", body: n.mac == s.name ? n.text : "\(n.mac): \(n.text)", mac: n.mac, item: $0) }
+      }
+      + (s.notices ?? []).filter { $0.at >= since }.map { Note(id: "notice|\($0.id)", body: $0.text) }
+  }
+
+  static func post(_ s: Snapshot) {
+    let all = notes(s)
+    shown.formIntersection(all.map(\.id))
+    let fresh = all.filter { !shown.contains($0.id) }
+    guard !fresh.isEmpty else { return }
+    shown.formUnion(fresh.map(\.id))
+    Task { await send(fresh) }
+  }
+
+  static func send(_ notes: [Note]) async {
+    let center = UNUserNotificationCenter.current()
+    guard (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
+    for n in notes {
+      let c = UNMutableNotificationContent()
+      c.title = n.item == nil ? "taskbox" : "taskbox: approve?"
+      c.body = n.body
+      if let mac = n.mac, let item = n.item {
+        c.categoryIdentifier = "approval"
+        c.userInfo = ["mac": mac, "item": item]
+      }
+      try? await center.add(UNNotificationRequest(identifier: n.id, content: c, trigger: nil))
+    }
+  }
+}
+
+// A notification's Approve or Deny: the app still asks for Touch ID or the password before it takes effect.
+final class NotificationActions: NSObject, UNUserNotificationCenterDelegate, Sendable {
+  static let shared = NotificationActions()
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    [.banner, .list, .sound]
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    let info = response.notification.request.content.userInfo
+    let action = response.actionIdentifier
+    guard let mac = info["mac"] as? String, let item = info["item"] as? String, action == "approve" || action == "deny" else { return }
+    let r = await Approvals.answer(item, on: mac, yes: action == "approve")
+    if !r.ok { await Notifier.send([.init(id: "answer|\(item)|\(Date().timeIntervalSince1970)", body: r.why ?? "taskbox refused, without a reason: \(Report.bug)")]) }
+  }
+}
+
+// Approve or Deny an item asking on a box: this Mac's person signs the yes or no for that item on that box,
+// which checks it against this Mac's pinned key.
+@MainActor
+enum Approvals {
+  static func answer(_ item: String, on box: String, yes: Bool) async -> Reply {
+    guard let me = Feed.shared.snapshot?.name else { return Reply(why: "taskbox isn't answering on this Mac yet: try again in a moment") }
+    let action = yes ? "approve" : "deny"
+    var req: [String: Any] = ["op": "command", "event": ["type": action, "id": item]]
+    if box != me { req["on"] = box }
+    return await Person.ask(req, me: me, on: box, action: action, id: item)
+  }
+}

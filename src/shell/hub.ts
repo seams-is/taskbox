@@ -1,0 +1,157 @@
+// GitHub jobs: the box's GitHub App (setup/github.ts) registers each warm VM as a one-job, just-in-time
+// self-hosted runner on its org, and deletes it once the VM ends. The VM executor asks through RunnerHub;
+// keepWarm asks the engine for one warm VM of each kind while GitHub jobs are offered.
+import { BUG } from "./report.ts";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CheckId, Fact, Model } from "../engine/index.ts";
+import { EMBEDDED } from "./embedded.ts";
+import { type Fetch, get } from "./fetch.ts";
+import { AppClient, apiCall, bodyOf, type GithubSys, installationProblem, installationsOf } from "./setup/github-app.ts";
+import { readGithub, ROLE } from "./setup/github.ts";
+import { type Pin, toolsDir } from "./setup/tart.ts";
+import { type RunnerHub, warmName } from "./work/vm.ts";
+
+type Os = "macos" | "linux";
+
+// Cirrus Labs' public images (the same family the VM jobs use), and what each warm VM holds while it waits.
+export const RUNNER_IMAGE: Record<Os, string> = { linux: "ghcr.io/cirruslabs/ubuntu:latest", macos: "ghcr.io/cirruslabs/macos-tahoe-xcode:latest" };
+export const RUNNER_MEMORY_GB: Record<Os, number> = { linux: 4, macos: 8 };
+// Workflows pick taskbox's runners by label. A box set to take no secrets registers under its own label, so a
+// workflow that holds secrets and asks for "taskbox" never lands there.
+export const LABEL = "taskbox";
+export const NO_SECRETS_LABEL = "taskbox-no-secrets";
+export const PROBE_EVERY_MS = 5 * 60_000;
+// A warm VM that ended without a job isn't replaced for this long, so a bad image or a refusing GitHub isn't retried every turn.
+export const WARM_AGAIN_MS = 60_000;
+
+const PINS = JSON.parse(EMBEDDED["versions.json"]) as { runner: Pin; runnerLinux: Pin };
+export const RUNNER_PIN: Record<Os, Pin> = { macos: PINS.runner, linux: PINS.runnerLinux };
+export const RUNNER_MAX = 400_000_000;
+export const runnerTarball = (support: string, os: Os, pin: Pin = RUNNER_PIN[os]) => join(toolsDir(support), `actions-runner-${os}-${pin.version}.tar.gz`);
+
+const hashOf = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+// The pinned actions runner for each kind, downloaded from GitHub's own release and checked by hash, kept in
+// taskbox's tools folder. Idempotent: a copy already here with the right hash is kept.
+export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: Record<Os, Pin> }): Promise<{ ok: true } | { ok: false; why: string }> {
+  const pins = d.pins ?? RUNNER_PIN;
+  mkdirSync(toolsDir(d.support), { recursive: true, mode: 0o700 });
+  for (const os of ["linux", "macos"] as const) {
+    const pin = pins[os];
+    const file = runnerTarball(d.support, os, pin);
+    if (existsSync(file) && hashOf(readFileSync(file)) === pin.sha256) continue;
+    const g = await get(d.fetch, pin.url, RUNNER_MAX, 900_000);
+    if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection, then run taskbox setup again.` };
+    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's ${BUG}.` };
+    const tmp = `${file}.${randomBytes(4).toString("hex")}`;
+    writeFileSync(tmp, g.value, { mode: 0o600 });
+    renameSync(tmp, file);
+  }
+  return { ok: true };
+}
+
+export interface HubDeps {
+  sys: GithubSys;
+  support: string; // ~/Library/Application Support/taskbox: the App's record and key, and the tools
+  log(line: string): void;
+}
+
+// The App's calls for runners. A refused key or a missing installation raises the github check (Needs you:
+// Reconnect GitHub); a later call that works clears it.
+export class GithubHub implements RunnerHub {
+  private token?: { value: string; until: number };
+  private broken?: string;
+  private probedAt = 0;
+  private quietUntil: Partial<Record<Os, number>> = {};
+  constructor(private d: HubDeps) {}
+
+  warmEnded(kind: Os): void {
+    this.quietUntil[kind] = this.d.sys.now() + WARM_AGAIN_MS;
+  }
+
+  // The kinds a new warm VM may start for now.
+  kinds(): Os[] {
+    return (["linux", "macos"] as const).filter((k) => (this.quietUntil[k] ?? 0) <= this.d.sys.now());
+  }
+
+  image = (k: Os) => RUNNER_IMAGE[k];
+  memoryGB = (k: Os) => RUNNER_MEMORY_GB[k];
+  tarball = (k: Os) => runnerTarball(this.d.support, k);
+
+  // Connected, with both runners here: only then is a warm VM worth starting.
+  ready(): boolean {
+    return !!readGithub(this.d.support) && (["linux", "macos"] as const).every((k) => existsSync(this.tarball(k)));
+  }
+
+  failing(): CheckId[] {
+    return this.broken ? ["github"] : [];
+  }
+
+  // While the check fails nothing asks GitHub, so it is asked again every 5 min, to clear once reconnected.
+  async probe(): Promise<void> {
+    if (!this.broken || this.d.sys.now() - this.probedAt < PROBE_EVERY_MS) return;
+    this.probedAt = this.d.sys.now();
+    await this.installationToken().catch((e) => this.d.log(`GitHub: ${(e as Error).message}`));
+  }
+
+  private fail(why: string): Error {
+    if (this.broken !== why) this.d.log(`GitHub jobs need you: ${why}`);
+    this.broken = why;
+    this.probedAt = this.d.sys.now();
+    this.token = undefined;
+    return new Error(why);
+  }
+
+  private async installationToken(): Promise<{ token: string; org: string }> {
+    const got = readGithub(this.d.support);
+    if (!got) throw this.fail("GitHub isn't connected: taskbox connect github ORG");
+    const { org, slug } = got.rec;
+    if (this.token && this.token.until > this.d.sys.now()) return { token: this.token.value, org };
+    const app = new AppClient(this.d.sys, { secret: () => {} }, got.rec.appId, got.pem);
+    const r = await app.installations();
+    if (r.status === 401) throw this.fail(`GitHub refuses ${slug}'s key: Reconnect GitHub with taskbox connect github ${org}`);
+    const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
+    if (!list) throw new Error(`GitHub answered ${r.status} for ${slug}'s installations`);
+    const one = installationProblem(list, { role: ROLE, org });
+    if ("why" in one) throw this.fail(`${slug}: ${one.why}`);
+    const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`);
+    const b = (await bodyOf(t)) as { token?: unknown; expires_at?: unknown } | undefined;
+    if (t.status === 401 || t.status === 404) throw this.fail(`GitHub refuses ${slug}'s installation on ${org}: Reconnect GitHub with taskbox connect github ${org}`);
+    if (!t.ok || typeof b?.token !== "string") throw new Error(`GitHub answered ${t.status} for an installation token`);
+    const expires = typeof b.expires_at === "string" ? Date.parse(b.expires_at) : Number.NaN;
+    // Used until 5 min before it expires (an hour after it was made).
+    this.token = { value: b.token, until: (Number.isFinite(expires) ? expires : this.d.sys.now() + 3_600_000) - 5 * 60_000 };
+    if (this.broken) this.d.log("GitHub answers again: GitHub jobs resume");
+    this.broken = undefined;
+    return { token: b.token, org };
+  }
+
+  private async orgCall(method: string, path: (org: string) => string, body?: unknown): Promise<Response> {
+    const { token, org } = await this.installationToken();
+    return apiCall(this.d.sys, method, path(encodeURIComponent(org)), token, body);
+  }
+
+  async jit(vm: string, kind: Os, noSecrets: boolean): Promise<{ encoded: string; runnerId: number }> {
+    const labels = ["self-hosted", kind === "linux" ? "Linux" : "macOS", "ARM64", noSecrets ? NO_SECRETS_LABEL : LABEL];
+    const r = await this.orgCall("POST", (org) => `/orgs/${org}/actions/runners/generate-jitconfig`, { name: vm, runner_group_id: 1, labels, work_folder: "_work" });
+    const b = (await bodyOf(r)) as { encoded_jit_config?: unknown; runner?: { id?: unknown } } | undefined;
+    if (r.status !== 201 || typeof b?.encoded_jit_config !== "string" || !Number.isSafeInteger(b.runner?.id)) throw new Error(`GitHub answered ${r.status} for a runner's config`);
+    return { encoded: b.encoded_jit_config, runnerId: b.runner!.id as number };
+  }
+
+  // true once the runner is gone from GitHub, whether this deleted it or it was gone already.
+  async deleteRunner(id: number): Promise<boolean> {
+    const r = await this.orgCall("DELETE", (org) => `/orgs/${org}/actions/runners/${id}`);
+    return r.status === 204 || r.status === 404;
+  }
+}
+
+// One warm VM of each kind waits for GitHub while the box offers GitHub jobs and is connected. The engine judges
+// each ask (room, pause, checks, update) and refuses what can't start; refusals here are expected, not bugs.
+export function keepWarm(m: Model, hub: Pick<GithubHub, "ready" | "memoryGB" | "kinds">, name: () => string = warmName): Fact[] {
+  if (!m.settings.offers.github || !hub.ready()) return [];
+  const have = new Set(Object.values(m.warm).map((w) => w.kind));
+  return hub.kinds().filter((k) => !have.has(k)).map((kind) => ({ type: "warm-wanted", vm: name(), kind, memoryGB: hub.memoryGB(kind) }));
+}

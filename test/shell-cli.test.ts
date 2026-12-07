@@ -1,0 +1,250 @@
+// The CLI as a thin client of the background process, and setup as the engine's setup machine: checks shown
+// and never changed, the account bound by UID and GeneratedUID, then announced to peers.
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Account, Offers } from "../src/engine/index.ts";
+import type { SetupHost } from "../src/shell/host.ts";
+import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
+import { localHandler } from "../src/shell/service.ts";
+import { fileBinding } from "../src/shell/setup.ts";
+import type { Agent } from "../src/shell/agent.ts";
+import { BUG } from "../src/shell/report.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+
+class FakeSetupHost implements SetupHost {
+  me: Account = { ...ACCOUNT };
+  failed: { text: string; fix: string }[] = [];
+  gone = false;
+  ts: "up" | "no-app" | "not-up" = "up";
+  async macos() {
+    return 26;
+  }
+  async account() {
+    return { ...this.me };
+  }
+  async accountGone() {
+    return this.gone;
+  }
+  async checks(_o: Offers) {
+    return { failed: this.failed, shown: ["FileVault is On"] };
+  }
+  async tailscale() {
+    return this.ts;
+  }
+  async tools() {
+    return { state: "done" as const, detail: "Tart here" };
+  }
+  async github() {
+    return { state: "waiting-on-you" as const, detail: "Connect GitHub: taskbox connect github ORG" };
+  }
+}
+
+function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string } = {}) {
+  const h = o.h ?? new FakeSetupHost();
+  const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cli-"));
+  const handle = localHandler(a, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
+  const out: string[] = [];
+  const answers = [...(o.answers ?? [])];
+  const run = (req: Record<string, unknown>, onLine: (v: Record<string, unknown>) => boolean | void) =>
+    new Promise<void>((resolve) => {
+      let stop: (() => void) | void;
+      let done = false;
+      const end = () => {
+        done = true;
+        stop?.();
+        resolve();
+      };
+      void handle(req, (v) => {
+        if (!done && onLine(v as Record<string, unknown>) === false) end();
+      }, end, () => {}).then((s) => (stop = s));
+    });
+  const io: Io = {
+    call: async (req) => {
+      let got: Record<string, unknown> = {};
+      await run(req, (v) => ((got = v), false));
+      return got;
+    },
+    stream: (req, onLine) => run(req, onLine),
+    out: (l) => void out.push(l),
+    tty: o.tty ?? true,
+    prompt: async () => answers.shift() ?? "",
+    sleep: async () => {},
+  };
+  return { io, out, h, dir, go: (...argv: string[]) => main(argv, io, () => a.now) };
+}
+
+describe("setup from the CLI", () => {
+  test("offers, the account, then every step: Installed, and the binding is by UID and GeneratedUID", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { answers: ["vm,host", "yes"] });
+    expect(await c.go("setup")).toBe(0);
+    expect(a.agent.model.install.state).toBe("installed");
+    expect(a.agent.model.install.account).toEqual(ACCOUNT);
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
+    expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
+    expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
+    expect(c.out.at(-1)).toBe("taskbox is set up on this Mac.");
+  });
+
+  test("without a terminal it says which answers it needs; with them it runs through", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    expect(await c.go("setup")).toBe(1);
+    expect(c.out.at(-1)).toMatch(/taskbox setup --offer LIST --yes/);
+    expect(await c.go("setup", "--offer", "none", "--yes")).toBe(0);
+    expect(a.agent.model.install.state).toBe("installed");
+  });
+
+  test("a failed check stops setup there with its fix, and a later run resumes", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
+    expect(a.agent.model.install.setup.checks.state).toBe("failed");
+    expect(c.out.join("\n")).toMatch(/12 GB free; work needs 50 GB: Free space/);
+    c.h.failed = [];
+    await c.go("setup");
+    expect(a.agent.model.install.state).toBe("installed");
+  });
+
+  test("a step that fails again for another reason shows the new reason, never the old one", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    await c.go("setup", "--offer", "vm", "--yes");
+    c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
+    await c.go("setup");
+    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update (FileVault is On: shown, not changed)" });
+  });
+
+  test("setup says so when the engine won't record a step, rather than carrying on", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    const fact = a.agent.fact.bind(a.agent);
+    a.agent.fact = (f) => (f.type === "setup-step" && f.step === "checks" ? { ok: false, why: "refused in a test" } : fact(f));
+    expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(1);
+    expect(c.out.at(-1)).toBe(`setup couldn't record its checks step (refused in a test): ${BUG}`);
+  });
+
+  test("a renamed account keeps its binding: the new name reaches peers with the next status", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    expect(a.agent.fact({ type: "account-read", account: { ...ACCOUNT, name: "renamed" } }).ok).toBe(true);
+    expect(a.agent.hello().name).toBe("mac-a");
+    expect(a.agent.model.install.account?.name).toBe("renamed");
+    expect(a.agent.fact({ type: "account-read", account: { ...ACCOUNT, guid: "99999999-2222-3333-4444-555555555555" } }).ok).toBe(false);
+  });
+});
+
+describe("commands", () => {
+  test("status prints each Mac's word; pause and resume go through the engine", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    await c.go("status");
+    expect(c.out[0]).toMatch(/^box +Ready: waiting for work$/);
+    expect(await c.go("pause")).toBe(0);
+    expect(a.agent.model.admission.state).toBe("paused");
+    expect(await c.go("pause")).toBe(1);
+    expect(c.out.at(-1)).toMatch(/already paused/);
+    expect(await c.go("resume")).toBe(0);
+    expect(a.agent.model.admission.state).toBe("open");
+  });
+
+  test("run places a job with what to run; job list and show read it back", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "j1", "--detach", "--", "make", "test")).toBe(0);
+    await settle();
+    expect(a.exec.ctx!.payload("j1")).toEqual({ command: ["make", "test"], image: "ghcr.io/cirruslabs/ubuntu:latest", outputs: ["out"] });
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--image", "my-vm", "--", "make")).toBe(1); // a VM's image is a registry reference
+    await c.go("job", "list");
+    expect(c.out.at(-1)).toMatch(/^j1 +running +linux +from box$/);
+    expect(await c.go("job", "show", "nope")).toBe(1);
+  });
+
+  test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local({ type: "submit", item: { id: "w", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } });
+    expect(a.agent.model.items.w!.state).toBe("asking");
+    for (const tty of [false, true])
+      for (const verb of ["approve", "deny"]) {
+        const c = cli(a.agent, { tty });
+        expect(await c.go(verb, "w")).toBe(1);
+        expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Taskbox's menu.*Touch ID or the Mac's password/);
+      }
+    expect(a.agent.model.items.w!.state).toBe("asking");
+  });
+
+  test("a command for another Mac names it last, and goes there signed", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    const b = mac("mac-b", { clock, net });
+    await a.agent.start({ loop: false });
+    await b.agent.start({ loop: false });
+    installed(a.agent);
+    installed(b.agent);
+    const ca = cli(a.agent, { answers: [] });
+    const r = await a.agent.pair("mac-b");
+    if (!r.ok) throw new Error(r.why);
+    // The CLI can't confirm: a person does, in the app.
+    expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(1);
+    expect(ca.out.at(-1)).toMatch(/needs a person.*Taskbox's menu/);
+    expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    await settle(); // its first read finds mac-b still pairing: nothing is forgotten
+    expect(a.agent.model.peers["mac-b"]!.pairing).toBe("paired");
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+    await settle();
+    expect(await ca.go("pause", "mac-b")).toBe(0);
+    expect(b.agent.model.admission.state).toBe("paused");
+    await a.agent.readPeers();
+    await ca.go("status");
+    expect(ca.out.some((l) => /^mac-b +Paused: by mac-a/.test(l))).toBe(true);
+    expect(await ca.go("resume", "mac-b")).toBe(0);
+    expect(b.agent.model.admission.state).toBe("open");
+  });
+
+  test("watch streams the view as JSON", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    c.io.stream = async (_req, onLine) => {
+      onLine({ ok: true, name: "box", view: a.agent.view() });
+    };
+    await c.go("watch", "--json");
+    expect(JSON.parse(c.out[0]!).view.self.word).toBe("Ready");
+  });
+});
+
+describe("parsing", () => {
+  test("offers and flags", () => {
+    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true });
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets or none`);
+    expect(typeof offersOf("lasers")).toBe("string");
+    expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
+  });
+});
