@@ -21,11 +21,30 @@ A Mac's own setup makes it a taskbox peer. What it offers its paired Macs is a s
 - **The person picks the account first, with no placeholder to copy.** `taskbox connect github` takes no argument: the app shows a field, the CLI prompts ("Which GitHub account's repos should this run? Your user name or an organisation:"). Before any browser opens, `GET /users/NAME` confirms the account exists and gives its `type` (`User` or `Organization`); a name that isn't found is refused there. The manifest then goes to `github.com/settings/apps/new` or `github.com/organizations/NAME/settings/apps/new`, so the private App is owned by the account it serves.
 - **A mismatch is caught at once, and nothing is left stray.** If GitHub still hands back an App owned by another account, taskbox refuses it and says it's still on GitHub: "This App belongs to your personal account, so it can't run jobs for acme. It's still on GitHub: delete it at https://github.com/settings/apps/SLUG/advanced, then connect again, choosing acme." GitHub's API can't delete an App, so the exact link is the fix.
 - **Several accounts:** connect once per account (a private App installs only on its owner). The holder keeps one App per account; all are on the same holder.
-- **Runners:** an organisation gets org-level runners (`organization_self_hosted_runners: write`, as today). A personal account has none, so its runners are repo-level (`POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig`, which needs `administration: write` on the selected repos). Both also need `actions: read` to see queued jobs.
+- **Runners:** registered so that only the repos the person picked can use them (see Permissions and scope below).
 - **Holder offline:** queued jobs wait in GitHub (it cancels them after 24 h). Every Mac's `github` row says "Waiting for mac-a, offline since 10:02" with one action, **Connect GitHub here**: the browser makes a new App on this Mac, and the old App's delete page opens. While the holder is online, the same action moves the key to the new Mac over the signed channel (approved with Touch ID on both) and deletes it on the old one: no browser.
 - **Not shared keys:** copying the key to every GitHub Mac removes the single holder but puts the App's rights on every disk, and a lost Mac means revoking it everywhere. One holder, with a one-action takeover, is simpler and smaller to lose. A public App shared by every taskbox user needs a server holding its key, so it's out.
 
-What changes in the code: `ORG` and `connectGithub(d, org)` in `setup/github.ts` lose the argument; `GithubRecord { org }` becomes `{ account, type: "org" | "user" }`, a list; `newAppUrl` and `startPage` choose the URL by type; `conversionProblem` and `installationProblem` accept `User` when it matches the chosen account; `PERMISSIONS.runner` is per type, plus `actions: read`; `hub.ts`'s `jit` and `deleteRunner` use `/repos/...` for users; `keepWarm` gives way to the holder's poll and placement; every "taskbox connect github ORG" string goes.
+What changes in the code: `ORG` and `connectGithub(d, org)` in `setup/github.ts` lose the argument; `GithubRecord { org }` becomes `{ account, type: "org" | "user" }`, a list; `newAppUrl` and `startPage` choose the URL by type; `conversionProblem` and `installationProblem` accept `User` when it matches the chosen account; `PERMISSIONS.runner` drops `contents: read` and adds `actions: read`, plus `administration: write` where repo-level runners are used; `jit` passes the taskbox group's id, not `runner_group_id: 1`; `hub.ts`'s `jit` and `deleteRunner` use `/repos/...` for users; `keepWarm` gives way to the holder's poll and placement; every "taskbox connect github ORG" string goes.
+
+### GitHub permissions and scope
+
+The person sees, in the app and the CLI, before anything is made: the account, the repos, and each right below in one line. The default is **one repo**; more can be added on the App's Configure page later, and taskbox shows the new list.
+
+| Right | Why | Worst case, if the key leaks | Narrower? |
+|---|---|---|---|
+| `metadata: read` | Every App has it | Names and settings of the selected repos | No (GitHub's) |
+| `actions: read` | The holder sees queued jobs in the selected repos | Read those repos' runs, logs and artifacts | No: needed to place jobs |
+| `organization_self_hosted_runners: write` (orgs) | Make and delete one-job runners, and the taskbox runner group | Add or remove runners and groups anywhere in the org, so a rogue runner could take any repo's jobs that the groups allow | Only if a runner group can limit it, below |
+| `administration: write` (personal accounts, Free orgs) | Repo-level runners, the only kind a personal account has | Change the selected repos' settings, even delete them | Scoped to the selected repos, but broad inside them |
+| `contents: read` (asked today) | Nothing: taskbox never reads repo code through the API, and the no-secrets check reads the runner's own log | Read the selected repos' code | **Drop it** |
+
+**Which repos really reach the Mac.** An org-level runner serves every repo its runner group allows; the App's "selected repositories" doesn't limit it. Today's runners join group 1, the org's default group, which every private repo in the org may use. So the selection must be enforced by GitHub, not assumed:
+
+- **An org on GitHub Team or Enterprise:** taskbox makes a runner group `taskbox`, limited to exactly the selected repos (same `organization_self_hosted_runners` right), and registers every runner there. It keeps the group's list equal to the installation's.
+- **A Free org or a personal account:** Free orgs can't make runner groups, and personal accounts have no org runners, so runners are repo-level on the selected repos, which needs `administration: write`.
+
+**Public repos and forks.** A self-hosted runner on a public repo can be given code from anyone's fork pull request. By default taskbox refuses public repos: the account page lists them greyed with the reason, and a runner group never allows them (GitHub's own default). A person can allow a public repo by name, and its jobs then run only on Macs set to no secrets; the page says to keep GitHub's "require approval for fork pull requests" on (reading that setting would need another right, so taskbox doesn't check it).
 
 ## 2. Mac setup vs service setup
 
@@ -93,7 +112,7 @@ Where a person must confirm (approve, deny, a pairing's code, removal), the CLI 
 ## 6. Changes, in build order
 
 1. **Unknown flags and commands refused**, with the nearest valid one (`parse` plus a per-command flag list).
-2. **The GitHub App owned by the right account**: no placeholder is ever printed (setup's "taskbox connect github ORG" hint goes); the app and the CLI ask for the account; `GET /users/NAME` checks it exists and its type before the browser opens; the URL follows the type; a refused App is reported as still on GitHub, with its delete link.
+2. **The GitHub App owned by the right account, with fewer rights and exact scope**: `contents: read` dropped; runners join a `taskbox` group limited to the selected repos where the plan allows (repo-level runners otherwise come in step 7); public repos refused by default; the rights and repos shown before anything is made; no placeholder is ever printed (setup's "taskbox connect github ORG" hint goes); the app and the CLI ask for the account; `GET /users/NAME` checks it exists and its type before the browser opens; the URL follows the type; a refused App is reported as still on GitHub, with its delete link.
 3. **Setup never stops on a service**: I2 ignores `github` and `tools`; their waits move to "Needs you" with one action; pairing is reached.
 4. **Connect GitHub in the app**: a button that runs `connectGithub` through the agent, the browser doing the rest; Actions.swift's Terminal text goes.
 5. **The CLI asks the app for Touch ID**: approve, deny, pair confirm, remove.
@@ -105,6 +124,6 @@ Where a person must confirm (approve, deny, a pairing's code, removal), the CLI 
 
 1. **The word "service".** The engine's `Service` (SV1 to SV14) and `taskbox services` mean a public URL today. *Recommend:* rename those to "URLs" (`taskbox urls`, `Url` in the engine); "service" means a service type from here on.
 2. **The CLI with no one at the screen** (over ssh). The Touch ID sheet can't be answered there. *Recommend:* fall back to the Mac's login password typed in the terminal, checked by macOS (the same proof the app accepts); if that can't be done without a helper, the CLI says so and the action waits in "Needs you".
-3. **`administration: write` for personal accounts.** It is GitHub's only right for repo-level runners, and it covers more of a repo's settings than runners. *Recommend:* accept it, limited to the repos the person selects, and say so on the account page before the App is made.
+3. **Free orgs and personal accounts need `administration: write`** for exact scope (repo-level runners), and it covers far more than runners. The alternative for Free orgs is the default group, which lets every private repo in the org reach the Mac. *Recommend:* repo-level with `administration: write` on one selected repo by default, shown plainly before the App is made; orgs on Team or Enterprise use the `taskbox` runner group and never ask for it.
 4. **Per-service pause beside the Mac-wide pause.** *Recommend:* keep both: Pause on a Mac pauses every service (the existing admission, with its generation); Pause on a row pauses one.
 5. **Macs connected to GitHub in rc.2, one App each.** *Recommend:* the first to upgrade becomes the holder for its account; the others show "GitHub is now held by mac-a", with a link to delete their App.
