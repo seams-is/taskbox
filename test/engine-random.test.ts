@@ -79,6 +79,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "swapped", version: version() }),
     () => ({ type: pick(["proof-passed", "proof-failed", "swapped-back", "removal-done", "proof-passed", "proof-failed", "swapped-back", "removal-done", "app-trashed"] as const) }),
     () => ({ type: "agent-started", version: version(), alive: ids.filter(() => r() < 0.5) }),
+    () => (r() < 0.3 ? { type: "app-trashed" } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "remove", by: by(), now: r() < 0.5 } : { type: "tick" }),
     () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),
     () => ({ type: "submit", by: by(), item: spec() }),

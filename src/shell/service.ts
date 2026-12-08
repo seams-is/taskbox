@@ -290,15 +290,18 @@ export async function runAgent(exe: string): Promise<never> {
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
   // Its app gone, or not the installed one: it stops cleanly, and the app registers it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
-  const watchBundle = () => {
+  let leaving = false;
+  const watchBundle = async () => {
     const why = vanished(exe, DEV, existsSync);
-    if (!why) return;
+    if (!why || leaving) return;
+    leaving = true;
     log(why);
-    shell?.stop();
+    // What it runs is ended first: a job or VM left behind would belong to a bundle that is gone.
+    await shell?.agent.halt("its app is gone").catch((e) => log(`bug: stopping its work: ${(e as Error).message}`));
     process.exit(0);
   };
-  watchBundle();
-  realClock.every(10_000, watchBundle);
+  void watchBundle();
+  realClock.every(10_000, () => void watchBundle());
   const store = join(paths.dir, "app");
   // The first act, before the state is read: a new version that keeps failing to start puts the old one back.
   if (!DEV && (await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {

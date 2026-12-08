@@ -177,6 +177,44 @@ describe("Install", () => {
     expect(b.m.install.state).toBe("installed");
   });
 
+  test("I10: the app put in the Trash with a service open, or while setting up or waiting to update, still ends everything it held", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.submit({ id: "j1" });
+    b.tick();
+    b.serve({ id: "s1" });
+    b.serve({ id: "s2" });
+    b.ok({ type: "close", by: b.me(), id: "s2" });
+    expect(b.service("s2").state).toBe("closing");
+    b.ok({ type: "app-trashed" });
+    expect(b.m.install.state).toBe("not-installed");
+    expect(b.service("s1")).toMatchObject({ state: "failed", reason: "interrupted: taskbox was put in the Trash" });
+    expect(b.service("s2")).toMatchObject({ state: "failed" });
+    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: taskbox was put in the Trash" });
+    // Waiting for an idle moment to update, with work running.
+    const u = installed();
+    u.submit({ id: "j2" });
+    u.tick();
+    u.ok({ type: "update-now", by: u.me(), version: "4.1.0", verified: true });
+    expect(u.m.install.state).toBe("updating");
+    u.ok({ type: "app-trashed" });
+    expect(u.m.install.state).toBe("not-installed");
+    expect(u.item("j2").state).toBe("failed");
+    // Still setting up.
+    const s = new Box();
+    s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    s.ok({ type: "app-trashed" });
+    expect(s.m.install.state).toBe("not-installed");
+  });
+
+  test("a refused fact says what it was refused from, as a bug", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    const r = b.no({ type: "item-finished", id: "j1", result: "exit 0" });
+    expect(r.refused).toMatchObject({ bug: true, from: "item j1 starting" });
+    const t = b.no({ type: "removal-done" });
+    expect(t.refused?.from).toBe("install installed");
+  });
+
   test("I11: the bound account was removed; the user now at the Mac sets the box up again", () => {
     const old = installed();
     old.submit({ id: "j1" });
@@ -442,7 +480,7 @@ describe("Item", () => {
     b.ok({ type: "cleaned-up", id: "d" });
     b.ok({ type: "cleaned-up", id: "f" });
     expect([b.item("d").state, b.item("f").state]).toEqual(["done", "failed"]);
-    b.no({ type: "cleaned-up", id: "d" }, /done/);
+    expect(b.no({ type: "cleaned-up", id: "d" }).refused?.from).toBe("item d done");
     const r = b.tick(16 * M);
     expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by taskbox-1" });
     expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-c" });
