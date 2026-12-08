@@ -104,16 +104,18 @@ describe("taskbox vm list and vm stop", () => {
     const placed = await cli(fm, here, ["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "vmjob", "--on", "box", "--detach", "--", "long"]);
     expect(placed).toBe(0);
     await until(fm, "the job to run", () => box.agent.model.items.vmjob?.state === "running");
+    // The box deletes a leaked clone at its next turn, and cli() moves fake time (a turn fires within it, however
+    // slow the machine): the leak is listed and stopped with the clock still, then let go with it moving.
     fm.vms.set("tb-leaked", new FakeVm("linux"));
     here.out.length = 0;
-    expect(await cli(fm, here, ["vm", "list", "box", "--json"])).toBe(0);
+    expect(await here.cli(["vm", "list", "box", "--json"])).toBe(0);
     const list = JSON.parse(here.out.at(-1)!) as { name: string; vms: { name: string; state: string; for: string; item?: string }[] };
     expect(list.name).toBe("box");
     expect(list.vms).toContainEqual(expect.objectContaining({ name: "tb-vmjob", state: "running", item: "vmjob", for: "job vmjob (linux, from mac-a, running)" }));
     expect(list.vms).toContainEqual(expect.objectContaining({ name: "tb-leaked", state: "stopped", for: "nothing: no work owns it, so taskbox deletes it" }));
     expect(box.logs).toContain("mac-a listed this Mac's VMs");
     // taskbox deletes a leaked clone by itself at its next turn; vm stop does it now.
-    expect(await cli(fm, here, ["vm", "stop", "tb-leaked", "box"])).toBe(0);
+    expect(await here.cli(["vm", "stop", "tb-leaked", "box"])).toBe(0);
     expect(here.out.at(-1)).toBe("box: stopping and deleting tb-leaked (nothing: no work owns it, so taskbox deletes it)");
     await until(fm, "the leaked clone to go", () => !fm.vms.has("tb-leaked"));
 
