@@ -2,7 +2,8 @@
 // and GitHub were setup steps until v4.0.0-rc.3: what they had reached becomes what their services need. Setup
 // stopped at the first of them that waited, so the Mac's last steps never ran: the agent reading this state is
 // running, and pairing is never required, so they are done here, and the next tick finishes setup (I2) with
-// nothing asked of the person.
+// nothing asked of the person. Free space was a setup check until v4.0.0-rc.4: a checks step that failed is
+// judged again (its words named it), on the agent's next turn, so a Mac it held finishes setup by itself.
 import { freshNeeds } from "./tables.ts";
 import type { Model, NeedState } from "./types.ts";
 import { NEED_STATES, NEEDS, SETUP_STEPS } from "./types.ts";
@@ -25,6 +26,7 @@ export function migrate(m: Saved, fresh: Model): Model {
     }
   const mac = ["installer", "offers", "account", "checks", "tailscale"] as const;
   const held = m.install.state === "setting-up" && !!m.install.account && ("tools" in old || "github" in old) && mac.every((s) => ["done", "skipped"].includes(setup[s].state));
+  if (m.install.state === "setting-up" && setup.checks.state === "failed") setup.checks = { state: "pending" };
   if (held) {
     if (setup.agent.state !== "done") setup.agent = { state: "done", detail: "taskbox runs in the background" };
     if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: "pair with another Mac any time" };

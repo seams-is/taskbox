@@ -81,13 +81,15 @@ export function capacity(m: Model): { state: CapacityState; full: WorkKind[] } {
   return { state: holders ? "busy" : "idle", full };
 }
 
-// Each check blocks only the work it affects. Memory pressure is a reason, never Needs you.
+// Each check blocks only the work it affects. Memory pressure is a reason, never Needs you. A check that is a
+// service's own need (wait) leaves the Mac's headline alone: the services it blocks wait for setup, each
+// with its one action, and start by themselves once it passes.
 export type Blocks = "all" | "vm" | "github" | "reach" | "signed" | "none";
-export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou: boolean; text: string }> = {
+export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou: boolean; text: string; wait?: true }> = {
   tailscale: { blocks: "reach", fix: "Open Tailscale", needsYou: true, text: "Tailscale isn't signed in, approved or its key expires soon" },
   github: { blocks: "github", fix: "Reconnect GitHub", needsYou: true, text: "GitHub jobs: reconnect GitHub" },
   softnet: { blocks: "vm", fix: "Reinstall taskbox", needsYou: true, text: "VM work: Softnet is missing or changed" },
-  disk: { blocks: "all", fix: "Free space", needsYou: true, text: "disk low: no new work starts" },
+  disk: { blocks: "vm", fix: "Free space", needsYou: true, text: "VMs need more free space", wait: true },
   "disk-hard": { blocks: "all", fix: "Free space", needsYou: true, text: "disk nearly full: the newest work is being ended" },
   memory: { blocks: "all", fix: "", needsYou: false, text: "memory pressure high: new work waits" },
   macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: "VM work needs macOS 26 or later" },
@@ -133,6 +135,7 @@ export function offerRows(m: Model): OfferRow[] {
     const work = OFFER_WORK[type];
     if (m.admission.state === "paused") return { type, state: "paused", detail: `by ${m.admission.by}`, since: m.admission.since, action: "", needsYou: false };
     const check = m.facts.failing.find((c) => CHECK_INFO[c].needsYou && blocksItem(CHECK_INFO[c].blocks, work));
+    if (check && CHECK_INFO[check].wait) return { type, state: "waiting-for-setup", detail: checkText(m, check), action: CHECK_INFO[check].fix, needsYou: true };
     if (check) return { type, state: "error", detail: CHECK_INFO[check].text, action: CHECK_INFO[check].fix, needsYou: false };
     // What a person can do now comes first: GitHub can be connected while Tart still downloads.
     const open = needsOf(work).filter((n) => m.settings.needs[n].state !== "done");
@@ -144,6 +147,12 @@ export function offerRows(m: Model): OfferRow[] {
   });
 }
 
+// A check's words, with this Mac's numbers where it has them.
+export function checkText(m: Model, c: CheckId): string {
+  const d = m.facts.disk;
+  return c === "disk" && d ? `VMs need ${d.need} GB free; this Mac has ${d.free} GB` : CHECK_INFO[c].text;
+}
+
 export function failingNow(m: Model, now: number): boolean {
   const b = m.facts.beat;
   const r = m.facts.restarts;
@@ -152,7 +161,7 @@ export function failingNow(m: Model, now: number): boolean {
 
 export function health(m: Model, now: number): HealthState {
   if (failingNow(m, now)) return "failing";
-  return m.facts.failing.some((c) => CHECK_INFO[c].needsYou) ? "needs-you" : "ok";
+  return m.facts.failing.some((c) => CHECK_INFO[c].needsYou && !CHECK_INFO[c].wait) ? "needs-you" : "ok";
 }
 
 // The declared transition behind a change of a computed dimension.

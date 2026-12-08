@@ -95,7 +95,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
       async () => {
         const c = await h.checks(o);
         const shown = c.shown.length ? ` (${c.shown.join("; ")}: shown, not changed)` : "";
-        return c.failed.length ? ["failed", `${c.failed.map((f) => `${f.text}: ${f.fix}`).join("; ")}${shown}`] : ["done", `checks pass${shown}`];
+        return c.failed.length ? ["failed", c.failed.map((f) => `${f.text}: ${f.fix}`).join("; ")] : ["done", `checks pass${shown}`];
       },
     ],
     // Macs reach each other only over the tailnet. Without Tailscale up, setup opens what the person needs
@@ -142,10 +142,11 @@ export function setupPass(a: Agent, h: SetupHost, b: Binding, version: string, a
   return next;
 }
 
-// The agent's turn, while setup waits on the person in Tailscale: judged again, so the step ticks off live
-// and setup carries on to the next step without anyone pressing anything.
+// The agent's turn, once the person has answered setup's questions: a step not done yet (a check, Tailscale) is
+// judged again, so it ticks off live and setup carries on without anyone pressing anything.
 export async function resumeSetup(a: Agent, h: SetupHost, b: Binding, version: string): Promise<void> {
-  if (a.model.install.state !== "setting-up" || a.model.install.setup.tailscale.state !== "waiting-on-you" || (passes.get(a)?.open ?? 0) > 0) return;
+  const s = a.model.install.setup;
+  if (a.model.install.state !== "setting-up" || s.offers.state !== "done" || s.account.state !== "done" || (passes.get(a)?.open ?? 0) > 0) return;
   await setupPass(a, h, b, version, {});
 }
 

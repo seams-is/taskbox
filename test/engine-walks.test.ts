@@ -110,7 +110,7 @@ describe("failure walks", () => {
     expect(b.m.peers[BOX]?.pendingCancels).toEqual([]);
   });
 
-  test("full disk: no new starts, Needs you to free space, the newest work ended at the hard floor, then work resumes", () => {
+  test("full disk: VM work waits for space (the Mac's headline unchanged), Needs you at the hard floor with the newest work ended, then work resumes", () => {
     const { box, b } = pair2();
     box.submit({ id: "old" });
     box.ok({ type: "item-up", id: "old" });
@@ -120,8 +120,10 @@ describe("failure walks", () => {
     box.submit({ id: "next" });
     expect(box.item("next").state).toBe("waiting");
     relay(box, b, BOX_KEY);
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "disk low: no new work starts", action: "Free space" });
-    box.ok({ type: "facts", facts: { failing: ["disk", "disk-hard"] } });
+    expect(word(b.m, b.now, BOX)?.word).toBe("Running");
+    box.ok({ type: "facts", facts: { failing: ["disk-hard"] } });
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "disk nearly full: the newest work is being ended", action: "Free space" });
     expect(box.item("new").ending).toEqual({ to: "failed", reason: "disk" });
     expect(box.item("old").state).toBe("running");
     box.ok({ type: "cleaned-up", id: "new" });

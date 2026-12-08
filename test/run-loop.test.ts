@@ -151,11 +151,11 @@ describe("check, log and the duplicates", () => {
     const c = cliFor(a.agent);
     expect(await c.go("check")).toBe(0);
     expect(c.out.at(-1)).toBe("mac-a: every check passes.");
-    b.host.f.failing = ["disk"];
+    b.host.f.failing = ["disk-hard"];
     await b.agent.turn();
     await a.agent.readPeers();
     expect(await c.go("check", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe("taskbox-1: disk low: no new work starts. Fix: Free space");
+    expect(c.out.at(-1)).toBe("taskbox-1: disk nearly full: the newest work is being ended. Fix: Free space");
     const log = join(b.dir, "Library", "Logs", "taskbox", "agent.log");
     mkdirSync(join(b.dir, "Library", "Logs", "taskbox"), { recursive: true });
     writeFileSync(log, "line one\nline two\n");

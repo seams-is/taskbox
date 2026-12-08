@@ -226,7 +226,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
           return 0;
         }
         const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
-        if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
+        if (!ask) return io.out("Setup is waiting for the step above and goes on by itself once it's met; taskbox status shows it."), 0;
         if (ask.tailscale) {
           if (!io.tty) return io.out("Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later"), 0;
           const t = (await io.prompt("Press Return once Tailscale is up, type again to open its installer again, or later to set it up before pairing: ")).trim().toLowerCase();
@@ -266,7 +266,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const { on } = await macOf(rest);
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
-      const failing = (r.failing as string[] | undefined) ?? [];
+      // A check that is a service's own need is said once, on the services it holds.
+      const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.wait);
       const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
       if (!failing.length && !waiting.length) return io.out(`${r.name}: every check passes.`), 0;
       for (const c of failing) {

@@ -203,7 +203,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => {
     peers.sync();
-    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: setup's Tailscale step: ${(e as Error).message}`));
+    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: judging setup's steps: ${(e as Error).message}`));
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(`bug: judging what a service needs: ${(e as Error).message}`));
   });
   p.log(`taskbox ${version} started as ${agent.model.self.name}`);

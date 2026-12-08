@@ -43,8 +43,8 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
     const file = runnerTarball(d.support, os, pin);
     if (existsSync(file) && hashOf(readFileSync(file)) === pin.sha256) continue;
     const g = await get(d.fetch, pin.url, RUNNER_MAX, 900_000);
-    if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection, then run taskbox setup again.` };
-    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's ${BUG}.` };
+    if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection: taskbox tries again each minute.` };
+    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used: taskbox tries again each minute. If it says this twice, it's ${BUG}.` };
     const tmp = `${file}.${randomBytes(4).toString("hex")}`;
     writeFileSync(tmp, g.value, { mode: 0o600 });
     renameSync(tmp, file);
