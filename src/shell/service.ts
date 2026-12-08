@@ -50,10 +50,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
     notices: a.notices,
     offers: a.model.settings.offers,
+    ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
   });
   return async (req, said, end, take) => {
     // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
-    const write = (v: unknown) => said(v && typeof v === "object" && !Array.isArray(v) ? { ...v, agent: version } : v);
+    // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
+    const due = () => u?.restartDue();
+    const write = (v: unknown) => said(v && typeof v === "object" && !Array.isArray(v) ? { ...v, agent: version, ...(due() ? { restartDue: due() } : {}) } : v);
     // A person's yes is a proof made by Taskbox.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.
     const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
@@ -320,6 +323,9 @@ export async function runAgent(): Promise<never> {
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
   realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
+  // Only an agent run from the app here restarts when that app is replaced: never a build run from elsewhere.
+  if (process.execPath === join(APP, "Contents", "Helpers", "taskbox"))
+    realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
   realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
   const stop = () => {
     shell!.stop();

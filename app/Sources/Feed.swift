@@ -33,7 +33,7 @@ final class Feed {
   private func show(_ s: Snapshot) {
     snapshot = s
     problem = nil
-    skew = Skew.check(s.agent)
+    skew = Skew.check(s)
     at = Date()
     Notifier.post(s)
   }
@@ -98,32 +98,43 @@ enum Background {
 }
 
 // The background process answering is another version than this app: an install replaced the app but left one
-// of the two running from before. The old one restarts, once: this app if the one on disk is newer, else the
-// background process, which launchd starts again from this app. If that doesn't do it, the person is told what to do.
+// of the two running from before. Neither restart cuts running work: this app, if the one on disk is newer, opens
+// that one and quits (work runs in the background process); the background process restarts only once no job
+// or service runs, by itself (restartDue) or, for one from before it could, by launchd when this app asks.
 @MainActor
 enum Skew {
   static let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-  private static var tried = false
+  private static var reopening = false
+  private static var asked = Date.distantPast
 
-  static func check(_ agent: String?) -> String? {
-    guard !mine.isEmpty, agent != mine else { return nil }
-    let text = "taskbox's background process is \(agent.map { "still \($0)" } ?? "an older version"), but this app is \(mine). Quit Taskbox and open it again: it restarts the background process on \(mine)."
-    guard Agent.override == nil, !tried else { return text }
-    tried = true
+  static func check(_ s: Snapshot) -> String? {
+    guard !mine.isEmpty, s.agent != mine else { return nil }
+    let was = s.agent.map { "still \($0)" } ?? "an older version"
+    guard Agent.override == nil else { return "taskbox's background process is \(was), but this app is \(mine)." }
     let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
-    let onDisk = NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String
-    if let onDisk, onDisk != mine {
-      let config = NSWorkspace.OpenConfiguration()
-      config.createsNewApplicationInstance = true
-      NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
-        DispatchQueue.main.async { NSApp.terminate(nil) }
+    if let onDisk = NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String, onDisk != mine {
+      if !reopening {
+        reopening = true
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+          DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
       }
       return "Opening Taskbox \(onDisk), just installed…"
     }
-    let restart = Process()
-    restart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    restart.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Background.plist.replacingOccurrences(of: ".plist", with: ""))"]
-    do { try restart.run() } catch { return text }
+    let busy = (s.items ?? []).contains { ["starting", "running", "ending"].contains($0.state) } || (s.services ?? []).contains(where: \.open)
+    if busy { return "taskbox's background process is \(was): it restarts on \(mine) when the running work ends." }
+    // Idle: one that restarts by itself does so within a turn; an older one is restarted here, at most once a minute.
+    if s.restartDue == nil, Date().timeIntervalSince(asked) > 60 {
+      asked = Date()
+      let restart = Process()
+      restart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+      restart.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Background.plist.replacingOccurrences(of: ".plist", with: ""))"]
+      do { try restart.run() } catch {
+        return "taskbox's background process is \(was), but this app is \(mine), and it couldn't be restarted (\(error.localizedDescription)). Quit Taskbox and open it again."
+      }
+    }
     return "Restarting taskbox's background process on \(mine)…"
   }
 }

@@ -245,6 +245,16 @@ describe("commands", () => {
     }
   });
 
+  test("offer with no list says what this Mac offers now, and how to change it", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    installed(a.agent, { vm: true, host: false, github: true, noSecrets: true });
+    const c = cli(a.agent);
+    expect(await c.go("offer")).toBe(0);
+    expect(c.out).toEqual(["box offers vm,github,no-secrets", "To change it: taskbox offer LIST, where LIST is vm, host, github and no-secrets, comma-separated, or none"]);
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true });
+  });
+
   test("a refused change of offers says why, the same in the CLI as to the app", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false }); // not set up
@@ -269,7 +279,7 @@ describe("commands", () => {
     newer.io.version = "4.0.1";
     expect(await newer.go("pause")).toBe(0); // two answers: the view, then the pause's
     expect(newer.out.filter((l) => l.includes("background process"))).toEqual([
-      "taskbox's background process is still 4.0.0, but this CLI is 4.0.1. Quit Taskbox and open it again: it restarts the background process on 4.0.1.",
+      "taskbox's background process is still 4.0.0, but this CLI is 4.0.1. Taskbox restarts it on 4.0.1 once no work runs: open Taskbox if it isn't open.",
     ]);
     // One from before agents said their version.
     const old = cli(a.agent);

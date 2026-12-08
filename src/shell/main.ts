@@ -39,7 +39,7 @@ the Mac named as its last word.
   taskbox setup [--offer LIST] [--yes] [--later]
                                          set this Mac up; LIST: vm,host,github,no-secrets or none.
                                          --later: finish without Tailscale, and set it up before pairing
-  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets
+  taskbox offer [LIST]                   what this Mac offers, or change it; no-secrets: it never takes secrets
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
 
@@ -171,9 +171,13 @@ export const pairingLine = (peer: string, code: string) =>
 
 class Stop extends Error {}
 
-// When the background process answering isn't this version: after an install that didn't restart it.
-export const agentSkew = (agent: unknown, mine: string, who: string): string =>
-  `taskbox's background process is ${typeof agent === "string" ? `still ${agent}` : "an older version"}, but ${who} is ${mine}. Quit Taskbox and open it again: it restarts the background process on ${mine}.`;
+// When the background process answering isn't this version: after an install, it restarts once no work runs.
+export const agentSkew = (r: Record<string, unknown>, mine: string, who: string): string => {
+  const was = typeof r.agent === "string" ? `still ${r.agent}` : "an older version";
+  return r.restartDue === mine
+    ? `taskbox's background process is ${was}: it restarts on ${mine} when the running work ends.`
+    : `taskbox's background process is ${was}, but ${who} is ${mine}. Taskbox restarts it on ${mine} once no work runs: open Taskbox if it isn't open.`;
+};
 
 export async function main(argv: string[], io: Io, now: () => number): Promise<number> {
   // Said once, the first time an answer comes from another version (not in --json, whose lines are JSON only).
@@ -183,7 +187,7 @@ export async function main(argv: string[], io: Io, now: () => number): Promise<n
     const check = (r: Record<string, unknown>) => {
       if (said || (r.ok !== true && !("agent" in r)) || r.agent === mine) return;
       said = true;
-      io.out(agentSkew(r.agent, mine, "this CLI"));
+      io.out(agentSkew(r, mine, "this CLI"));
     };
     const { call, stream } = io;
     io = { ...io, call: async (req) => {
@@ -273,7 +277,15 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "offer": {
       const { v, on, ws } = await macOf(rest);
       if (on && on !== v.name) return fail(`To change what ${on} offers, use the taskbox menu on ${on}.`);
-      const o = offersOf(ws[0] ?? "");
+      if (!ws[0]) {
+        // No list: what this Mac offers now, as a list the command takes, and how to change it.
+        const now = (v.offers as Offers | undefined) ?? { vm: false, host: false, github: false, noSecrets: false };
+        const words = (["vm", "host", "github", "noSecrets"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
+        io.out(`${v.name} offers ${words.join(",") || "none"}`);
+        io.out("To change it: taskbox offer LIST, where LIST is vm, host, github and no-secrets, comma-separated, or none");
+        return 0;
+      }
+      const o = offersOf(ws[0]);
       if (typeof o === "string") return fail(o);
       return answer(await send({ type: "set-offers", offers: o }, on), `${on ?? "this Mac"} now offers ${ws[0]}`);
     }

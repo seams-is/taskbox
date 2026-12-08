@@ -142,7 +142,8 @@ const startUpdate = (c: Ctx, to: string, rollback: boolean) => {
   delete c.m.install.pending;
   for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "updating" });
 };
-const idle = (m: Model) => busyWith(m) === 0;
+// No item and no service runs: what an update waits for (U1), and a restart after an install.
+export const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
 export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
   for (const it of Object.values(c.m.items)) {
