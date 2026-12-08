@@ -1,7 +1,7 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { CHECK_INFO, type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
+import { CHECK_INFO, type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
@@ -146,7 +146,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(pairingLine(p.peer, p.code));
+  for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
   for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
@@ -178,8 +178,9 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
 ];
 
 // One code, the same on both Macs: the person checks it matches and types it on each.
-export const pairingLine = (peer: string, code: string) =>
-  `Pairing with ${peer} · Code ${code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code} · The same code shows on ${peer}. Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).`;
+// grants: what pairing lets peer do here (pairingGrant), the same line Taskbox shows.
+export const pairingLine = (peer: string, code: string, grants?: string) =>
+  `Pairing with ${peer} · Code ${code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code} · The same code shows on ${peer}. Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).${grants ? `\n  ${grants}` : ""}`;
 
 class Stop extends Error {}
 
@@ -410,7 +411,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "unpair": {
       if (!rest[0]) return fail("taskbox unpair MAC");
       const r = await send({ type: "unpair", peer: rest[0] });
-      if (r.ok) return io.out(`Unpaired from ${rest[0]}`), 0;
+      if (r.ok) return io.out(`Unpaired from ${rest[0]}. ${unpairEnds(rest[0])}`), 0;
       // A Mac whose key changed is forgotten here rather than told: it no longer proves it is that Mac.
       const f = await send({ type: "forget", peer: rest[0] });
       return f.ok ? (io.out(`Forgot ${rest[0]}, whose key had changed`), 0) : fail(whyOf(r));
@@ -639,6 +640,6 @@ async function pairWhenReady(io: Io, host: string, name = host): Promise<number>
 async function pair(io: Io, host: string): Promise<number> {
   const r = await io.call({ op: "pair", address: host });
   if (!r.ok) return io.out(whyOf(r)), 1;
-  io.out(pairingLine(String(r.peer), String(r.code)));
+  io.out(pairingLine(String(r.peer), String(r.code), typeof r.grants === "string" ? r.grants : undefined));
   return 0;
 }

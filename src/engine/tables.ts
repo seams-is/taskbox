@@ -579,7 +579,7 @@ const itemRows: Row[] = [
       it.lease = c.now + RUN_LEASE_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
       if (it.wholeMac && it.from !== c.m.self.name)
-        c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: taskbox job end ${it.id} on this Mac, or taskbox pause --now.` });
+        c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: Pause now in Taskbox's menu, or taskbox job end ${it.id} on this Mac.` });
     },
   },
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },

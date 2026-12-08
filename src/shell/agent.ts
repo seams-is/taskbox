@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import type { DeviceKey } from "./keys.ts";
@@ -718,7 +718,7 @@ export class Agent {
   // --- Pairing, from this side ---------------------------------------------------------------------------
 
   // Asks the Mac at address to pair: commit, its nonce, reveal. Both Macs then show the same six digits.
-  async pair(address: string): Promise<{ ok: true; peer: string; code: string } | { ok: false; why: string }> {
+  async pair(address: string): Promise<{ ok: true; peer: string; code: string; grants: string } | { ok: false; why: string }> {
     let hi: Record<string, unknown>;
     try {
       hi = (await this.d.transport.hello(address, READ_TIMEOUT_MS)) as Record<string, unknown>;
@@ -766,7 +766,7 @@ export class Agent {
     if (!a.ok) return { ok: false, why: a.why };
     this.pending.set(peer, { theirKey: o.key, theirPerson: tp, address, at: this.now });
     this.d.clock.after(5 * 60_000, () => this.pending.get(peer)?.theirKey === o.key && this.pending.delete(peer));
-    return { ok: true, peer, code: c };
+    return { ok: true, peer, code: c, grants: pairingGrant(this.model.settings.offers, peer) };
   }
 
   // The person typed the code the other Mac shows, and said yes with Touch ID or the password here. Only then is the key the code was
@@ -786,8 +786,9 @@ export class Agent {
     return a;
   }
 
-  pairing(): { peer: string; code: string; since: number }[] {
-    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0 }));
+  // Each pairing waiting for its code, with what it grants the other Mac here.
+  pairing(): { peer: string; code: string; since: number; grants: string }[] {
+    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name) }));
   }
 
   // Facts the CLI's setup reports (the account, a step) go through here, like any other event.

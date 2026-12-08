@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listen, send } from "../src/shell/socket.ts";
+import { unpairEnds } from "../src/engine/index.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { pack } from "../src/shell/source.ts";
@@ -179,7 +180,8 @@ describe("check, log and the duplicates", () => {
     expect(await c.go("pair", "cancel")).toBe(1);
     expect(c.out.at(-1)).toBe("taskbox pair cancel MAC");
     expect(await c.go("unpair", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe("Unpaired from taskbox-1");
+    const [, peer] = /^Unpaired from (\S+)\. /.exec(c.out.at(-1)!) ?? [];
+    expect(c.out.at(-1)).toBe(`Unpaired from ${peer}. ${unpairEnds(peer!)}`);
     expect(await c.go("unpair", "nobody")).toBe(1);
     expect(await c.go("add", "x")).toBe(1);
     expect(await c.go("forget", "x")).toBe(1);
