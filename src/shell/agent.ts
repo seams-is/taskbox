@@ -29,9 +29,9 @@ export const READ_TIMEOUT_MS = 20_000; // a peer read gives up after this (peers
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
-export const OPS = ["about", "vm-list", "vm-stop"] as const;
+export const OPS = ["about", "vm-list", "vm-stop", "update"] as const;
 export type Op = (typeof OPS)[number];
-const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM" };
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac" };
 const PLACE_EVERY_MS = 5_000;
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
@@ -75,6 +75,8 @@ export interface AgentDeps {
   log(line: string): void;
   // Judges a command before the engine sees it, from here or a paired Mac (the updater: what "verified" means).
   vet?(c: Command): Command | string;
+  // taskbox update here, asked by a paired Mac (service.ts updateHere): its answer, or that it goes on.
+  update?(o: { check: boolean }): Promise<Record<string, unknown>>;
   // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
   about?(): Promise<MacPart>;
 }
@@ -827,6 +829,14 @@ export class Agent {
         }
         const r = await this.stopVm(String(m.body.vm ?? ""), m.from);
         return reply(r.ok ? { said: r.said } : { refused: r.why });
+      }
+      // A paired Mac may have this one check for the newest release and install it once no work runs.
+      case "update": {
+        if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
+        this.d.log(`${m.from} asked this Mac to update`);
+        const r = this.d.update ? await this.d.update({ check: m.body.check === true }) : { ok: false, why: `taskbox on ${me} doesn't update itself` };
+        if (r.ok && !m.body.check) this.notice(`${m.from} asked taskbox here to update`);
+        return reply(r.ok ? r : { refused: String(r.why) });
       }
       case "announce":
         if (m.body.what === "removed") this.apply({ type: "peer-removed", peer: m.from });

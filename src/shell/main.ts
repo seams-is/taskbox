@@ -87,7 +87,9 @@ the Mac named as its last word.
   taskbox unpair MAC                     stop trusting a Mac (also one whose key changed)
   Approving or denying work or a pairing is in Taskbox, with Touch ID or this Mac's password.
 
-  taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
+  taskbox update [MAC] [--check] [--from DIR]
+                                         install the newest release once no work runs, here or on a paired
+                                         Mac (DIR: a downloaded release, on this Mac)
   taskbox rollback                       go back to the version kept from the last update
   taskbox connect github                 connect GitHub for GitHub jobs: asks for the organisation, then
                                          GitHub makes and installs this Mac's App in the browser; run
@@ -465,11 +467,17 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       io.out(io.version ?? "unknown");
       return 0;
     case "update": {
-      const r = await io.call({ op: "update", ...(typeof flags.from === "string" ? { from: resolve(flags.from) } : {}), ...(flags.check ? { check: true } : {}) });
+      const { on, ws } = await macOf(rest);
+      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
+      if (on && typeof flags.from === "string") return fail(`--from takes a release folder on this Mac. Copy it to ${on} and run taskbox update --from DIR there, or run taskbox update ${on} to have it download the newest release.`);
+      const r = await io.call({ op: "update", ...(on ? { on } : {}), ...(typeof flags.from === "string" ? { from: resolve(flags.from) } : {}), ...(flags.check ? { check: true } : {}) });
       if (!r.ok) return fail(whyOf(r));
-      if (typeof r.none === "string") return io.out(`Nothing to update: ${r.none}.`), 0;
-      if (typeof r.ready === "string") return io.out(`v${r.ready} is downloaded and checked. taskbox update installs it once no work runs.`), 0;
-      return io.out(`Updating to v${r.version}: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).`), 0;
+      const at = on ? `${on}: ` : "";
+      if (r.checking === true) return io.out(`${at}checking for the newest release, and installing it once no work runs. taskbox about ${on} shows its version.`), 0;
+      if (typeof r.none === "string") return io.out(`${at}Nothing to update: ${r.none}.`), 0;
+      if (typeof r.ready === "string") return io.out(`${at}v${r.ready} is downloaded and checked. taskbox update${on ? ` ${on}` : ""} installs it once no work runs.`), 0;
+      if (r.setup === true) return io.out(`${at}Updating to v${r.version}: the app is swapped and taskbox restarts on it once no setup step is running; setup carries on where it was.`), 0;
+      return io.out(`${at}Updating to v${r.version}: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).`), 0;
     }
     case "rollback": {
       const r = await io.call({ op: "rollback" });

@@ -12,7 +12,10 @@ import { type Runner, realRun } from "../src/shell/run.ts";
 import { NAMESPACE, RELEASE_APP, signerFingerprint, signerLines } from "../src/release.ts";
 import { REVOKES } from "../src/release/revokes.ts";
 import { shaOf } from "../src/release/signers.ts";
-import { pkgName } from "../src/shell/update/release.ts";
+import { download, pkgName, RELEASES_REPO } from "../src/shell/update/release.ts";
+import type { Fetch } from "../src/shell/fetch.ts";
+import { SIGNATURE, STATEMENT } from "../src/release.ts";
+import { localHandler as handler, updateHere } from "../src/shell/service.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -72,10 +75,11 @@ function world(o: { team?: string } = {}) {
   let restarts = 0;
   let probe: string | undefined;
   let agent: Agent | undefined;
+  let fetch: Fetch = async () => new Response("", { status: 404 });
   // One start of the agent at version: what launchd does after each restart.
   const start = async (version: string) => {
     const u = new Updater({
-      run, fetch: async () => new Response("", { status: 404 }), clock, app, store: join(paths.dir, "app"), marker: paths.marker, version, pinned: key.line, team: o.team ?? "", root,
+      run, fetch: (u, i) => fetch(u, i), clock, app, store: join(paths.dir, "app"), marker: paths.marker, version, pinned: key.line, team: o.team ?? "", root,
       log: (l) => void log.push(l), notify: (l) => void log.push(`notice: ${l}`), restart: () => (restarts++, agent!.stop()), probe: async () => probe,
       model: () => agent!.model, fact: (f) => void agent!.fact(f),
     });
@@ -90,8 +94,39 @@ function world(o: { team?: string } = {}) {
     return { agent, u };
   };
   const release = (version: string, r: { pin?: Pin; revokes?: string[]; name?: string } = {}) => appRelease(key, "/bin/echo", version, join(dir, r.name ?? `release-${version}`), r);
-  return { dir, app, root, paths, key, log, start, release, signing, restarts: () => restarts, setProbe: (p?: string) => void (probe = p), installedVersion: () => versionIn(realRun, join(app, "Contents")) };
+  return { dir, app, root, paths, key, log, start, release, signing, restarts: () => restarts, setFetch: (f: Fetch) => void (fetch = f), setProbe: (p?: string) => void (probe = p), installedVersion: () => versionIn(realRun, join(app, "Contents")) };
 }
+
+// GitHub's list of releases and their files, as the updater reads them: each release's files from its folder,
+// or a stand-in byte when it has none. A pre-release is marked so unless said otherwise.
+function github(releases: { version: string; folder?: string; prerelease?: boolean; draft?: boolean }[]): Fetch {
+  const names = (v: string) => [STATEMENT, SIGNATURE, REVOKES, pkgName(v)];
+  return async (url) => {
+    if (url === `https://api.github.com/repos/${RELEASES_REPO}/releases?per_page=50`)
+      return Response.json(releases.map((r) => ({ tag_name: `v${r.version}`, draft: r.draft ?? false, prerelease: r.prerelease ?? r.version.includes("-rc."), assets: names(r.version).map((name) => ({ name, browser_download_url: `https://github.com/${RELEASES_REPO}/releases/download/v${r.version}/${name}` })) })));
+    const m = /\/releases\/download\/v([^/]+)\/([^/]+)$/.exec(url);
+    const r = m && releases.find((x) => x.version === m[1]);
+    if (!m || !r) return new Response("", { status: 404 });
+    return new Response(r.folder ? readFileSync(join(r.folder, m[2]!)) : "x");
+  };
+}
+
+describe("pre-releases on GitHub", () => {
+  const newest = async (installed: string, releases: Parameters<typeof github>[0]) => {
+    const got = await download({ fetch: github(releases), work: mkdtempSync(join(tmpdir(), "taskbox-dl-")), installed });
+    return got.ok ? got.version : got.why;
+  };
+  test("a release candidate takes the next candidate, rc.10 after rc.9, and then the final release", async () => {
+    const list = [{ version: "3.0.0-rc.10" }, { version: "4.0.0-rc.9" }, { version: "4.0.0-rc.10" }, { version: "4.0.0-rc.2" }, { version: "4.0.0-rc.11", draft: true }, { version: "4.0.0-rc.12", prerelease: false }];
+    expect(await newest("4.0.0-rc.9", list)).toBe("4.0.0-rc.10");
+    expect(await newest("4.0.0-rc.10", list)).toBe("v4.0.0-rc.10 is the newest");
+    expect(await newest("4.0.0-rc.10", [...list, { version: "4.0.0" }])).toBe("4.0.0");
+  });
+  test("a final release never takes a candidate, even of a later version", async () => {
+    expect(await newest("4.0.0", [{ version: "4.0.0" }, { version: "4.1.0-rc.1" }])).toBe("v4.0.0 is the newest");
+    expect(await newest("4.0.0", [{ version: "4.0.0" }, { version: "4.1.0-rc.1" }, { version: "4.0.1" }])).toBe("4.0.1");
+  });
+});
 
 describe("the updater", () => {
   test.serial("a checked release waits for work, swaps in one step, proves itself, and rolls back", async () => {
@@ -152,6 +187,81 @@ describe("the updater", () => {
     await u.replaced();
     expect(w.restarts()).toBe(1);
     expect(w.log).toContainEqual("the app here is v4.1.0 now, installed over v4.0.0; restarting on it");
+  }, 60_000);
+
+  test.serial("partway through setup, an install of the pkg restarts it on the new app once no setup step is being done", async () => {
+    const w = world();
+    const { agent, u } = await w.start("4.0.0");
+    expect(agent.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }).ok).toBe(true);
+    expect(agent.model.install.state).toBe("setting-up");
+    buildApp(join(w.dir, "installed"), "/bin/echo", "4.1.0");
+    expect(agent.fact({ type: "setup-step", step: "tailscale", state: "doing" }).ok).toBe(true);
+    await u.replaced();
+    expect([w.restarts(), u.restartDue()]).toEqual([0, "4.1.0"]);
+    expect(agent.fact({ type: "setup-step", step: "tailscale", state: "waiting-on-you" }).ok).toBe(true);
+    await u.replaced();
+    expect(w.restarts()).toBe(1);
+  }, 60_000);
+
+  test.serial("partway through setup, taskbox update installs a checked release itself, and setup carries on", async () => {
+    const w = world();
+    let { agent, u } = await w.start("4.0.0");
+    expect(agent.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }).ok).toBe(true);
+    expect(agent.local({ type: "set-offers", offers: { vm: false, host: true, github: false, noSecrets: false, ask: false } }).ok).toBe(true);
+    const offers = agent.model.install.setup.offers.state;
+    const h = handler(agent, {} as never, fileBinding(join(w.dir, "binding.json"), join(w.dir, "none")), "4.0.0", u);
+    const ask = async (req: Record<string, unknown>) => {
+      let got: Record<string, unknown> = {};
+      await h(req, (v) => void (got = v as Record<string, unknown>), () => {}, () => {});
+      return got;
+    };
+    const folder = w.release("4.1.0");
+    const out: string[] = [];
+    expect(await main(["update", "--from", folder], { call: ask, stream: async () => {}, out: (l) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {}, version: "4.0.0" }, () => agent.now)).toBe(0);
+    expect(out.at(-1)).toBe("Updating to v4.1.0: the app is swapped and taskbox restarts on it once no setup step is running; setup carries on where it was.");
+    await u.replaced();
+    expect(w.restarts()).toBe(1);
+    expect(await w.installedVersion()).toBe("4.1.0");
+    expect(readMarker(w.paths.marker)).toMatchObject({ to: "4.1.0", from: "4.0.0" });
+    ({ agent, u } = await w.start("4.1.0"));
+    expect(agent.model.install.state).toBe("setting-up");
+    expect(agent.model.install.version).toBe("4.1.0");
+    expect(agent.model.install.setup.offers.state).toBe(offers);
+    expect(existsSync(w.paths.marker)).toBe(false);
+    // The hourly check finds nothing newer.
+    w.setFetch(github([{ version: "4.1.0" }]));
+    expect(await u.check()).toEqual({ ok: true, none: "v4.1.0 is the newest" });
+  }, 60_000);
+
+  test.serial("partway through setup, the hourly check installs the newest release; one that can't start is put back and not taken again", async () => {
+    const w = world();
+    let { agent, u } = await w.start("4.0.0");
+    expect(agent.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }).ok).toBe(true);
+    const gh = github([{ version: "4.0.0" }, { version: "4.1.0", folder: w.release("4.1.0") }]);
+    let reads = 0;
+    w.setFetch((url, i) => (url.includes("api.github.com") && reads++, gh(url, i)));
+    // Asked twice at once (the hour's check and a paired Mac's): one download, one answer.
+    expect(await Promise.all([u.check(), u.check()])).toEqual([{ ok: true, version: "4.1.0" }, { ok: true, version: "4.1.0" }]);
+    expect(reads).toBe(1);
+    await u.replaced();
+    expect([w.restarts(), await w.installedVersion()]).toEqual([1, "4.1.0"]);
+    // 4.1.0 dies before it reads its state, again and again: its first act puts 4.0.0 back.
+    const store = join(w.paths.dir, "app");
+    const now = readMarker(w.paths.marker)!.since + 1000;
+    for (let i = 0; i < MAX_LAUNCHES; i++) expect(await rescue({ run: realRun, app: w.app, store, marker: w.paths.marker, version: "4.1.0", now })).toBe("go");
+    expect(await rescue({ run: realRun, app: w.app, store, marker: w.paths.marker, version: "4.1.0", now })).toBe("restart");
+    ({ agent, u } = await w.start("4.0.0"));
+    expect(await w.installedVersion()).toBe("4.0.0");
+    expect(w.log).toContainEqual(`notice: v4.1.0 couldn't start here, so taskbox is back on v4.0.0. This is ${BUG}.`);
+    expect(await u.check()).toEqual({ ok: true, none: "v4.1.0 failed its check here before" });
+    await u.replaced();
+    expect(w.restarts()).toBe(1);
+  }, 60_000);
+
+  test.serial("updateHere says plainly when this taskbox doesn't update itself", async () => {
+    const w = world();
+    const { agent } = await w.start("4.0.0");
+    expect(await updateHere(agent, undefined)).toEqual({ ok: false, why: "taskbox on box isn't running from its installed app, so it doesn't update itself. Install it from its pkg" });
   }, 60_000);
 
   test.serial("an agent never restarts for the app here when it didn't start from it, or the app is its own", async () => {
