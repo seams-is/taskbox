@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -30,9 +30,9 @@ export const READ_TIMEOUT_MS = 20_000; // a peer read gives up after this (peers
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
-export const OPS = ["about", "vm-list", "vm-stop", "restart", "log-since"] as const;
+export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since"] as const;
 export type Op = (typeof OPS)[number];
-const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it" };
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it" };
 const PLACE_EVERY_MS = 5_000;
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
@@ -76,6 +76,8 @@ export interface AgentDeps {
   log(line: string): void;
   // Judges a command before the engine sees it, from here or a paired Mac (the updater: what "verified" means).
   vet?(c: Command): Command | string;
+  // taskbox update here, asked by a paired Mac (service.ts updateHere): its answer, or that it goes on.
+  update?(o: { check: boolean }): Promise<Record<string, unknown>>;
   // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
   about?(): Promise<MacPart>;
   // Ends this process cleanly; launchd starts it again. Without it (a test, a checkout), it can't restart itself.
@@ -176,12 +178,23 @@ export class Agent {
     this.persist(this.model);
   }
 
+  // This process ends for good, its app being gone: the loops stop, then every executor kills what it runs
+  // (a command or VM left behind would belong to a bundle that no longer exists). What was running is failed
+  // as interrupted at the next start, and the log says which work it was.
+  async halt(why: string): Promise<void> {
+    this.stop();
+    const m = this.model;
+    const open = [...Object.values(m.items).filter((i) => ["starting", "running", "ending"].includes(i.state)).map((i) => i.id), ...Object.values(m.services).filter((s) => ["starting", "live", "closing"].includes(s.state)).map((s) => s.id)];
+    this.d.log(open.length ? `${why}: stopping ${open.join(", ")}; each fails as interrupted when taskbox next starts` : `${why}: nothing was running`);
+    await Promise.all(this.d.executors.map((x) => x.halt?.().catch((e) => this.d.log(`bug: ${x.name} couldn't stop its work: ${(e as Error).message}`))));
+  }
+
   // The only way the model changes. Saved before any effect runs, so a crash between the two re-asks
   // for the effect at the next start rather than losing the change.
   apply(e: Event): Result {
     const r = step(this.model, e, this.now);
     if (r.refused) {
-      if (r.refused.bug) this.d.log(`bug: ${e.type} refused: ${r.refused.why}`);
+      if (r.refused.bug) this.d.log(`bug: ${e.type} refused${r.refused.from ? ` from ${r.refused.from}` : ""}: ${r.refused.why}`);
       return r;
     }
     const changed = JSON.stringify(stored(r.model)) !== JSON.stringify(stored(this.model));
@@ -467,7 +480,7 @@ export class Agent {
           // The request itself is in the view's "Needs you", with Approve and Deny, on every paired Mac.
           return this.d.log(`${e.id} from ${this.model.items[e.id]?.from ?? "?"} asks to run on ${this.model.self.name}`);
         case "show-code":
-          return this.notice(`Pairing with ${e.peer}: the code is ${e.code}. Check it shows the same there.`);
+          return this.notice(`${e.asked ? `${e.peer} wants to pair with ${this.model.self.name}` : `Pairing with ${e.peer}`}. Code ${spaced(e.code)}: if ${e.peer} shows the same, approve in Taskbox on both Macs.`);
         case "pin-key":
         case "forget-key":
           return this.d.log(`${e.do === "pin-key" ? "trusts" : "forgot"} ${e.peer}'s key`);
@@ -821,7 +834,7 @@ export class Agent {
     const m = o.m;
     // Paired on the other Mac's screen but not confirmed here yet: say so, now that its signature checked, so it
     // doesn't take this Mac for unpaired.
-    if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.model.peers[m.from]?.pairing === "pairing") return { reply: await reply({ refused: `${me} is still pairing with ${m.from}: confirm the code on ${me}` }) };
+    if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.model.peers[m.from]?.pairing === "pairing") return { reply: await reply({ refused: `${me} is still pairing with ${m.from}: approve the pairing in Taskbox on ${me}` }) };
     return { m, key: o.key, say: reply };
   }
 
@@ -876,6 +889,14 @@ export class Agent {
         const r = await this.stopVm(String(m.body.vm ?? ""), m.from);
         return reply(r.ok ? { said: r.said } : { refused: r.why });
       }
+      // A paired Mac may have this one check for the newest release and install it once no work runs.
+      case "update": {
+        if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
+        this.d.log(`${m.from} asked this Mac to update`);
+        const r = this.d.update ? await this.d.update({ check: m.body.check === true }) : { ok: false, why: `taskbox on ${me} doesn't update itself` };
+        if (r.ok && !m.body.check) this.notice(`${m.from} asked taskbox here to update`);
+        return reply(r.ok ? r : { refused: String(r.why) });
+      }
       case "announce":
         if (m.body.what === "removed") this.apply({ type: "peer-removed", peer: m.from });
         else void this.readPeer(m.from);
@@ -924,7 +945,7 @@ export class Agent {
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: `${address} isn't taskbox` };
     if (peer === this.model.self.name) return { ok: false, why: "that's this Mac" };
-    if ((this.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: `${this.model.self.name} is already pairing with ${peer}: confirm or cancel that first` };
+    if ((this.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: `${this.model.self.name} is already pairing with ${peer}: approve or deny that in Taskbox first, or wait 5 min` };
     const myPerson = this.myPerson();
     if (!myPerson) return { ok: false, why: `${this.model.self.name} has no approval key yet: open Taskbox on this Mac once, then pair again` };
     const mine = randomBytes(16).toString("hex");
@@ -965,15 +986,16 @@ export class Agent {
     return { ok: true, peer, code: c, grants: pairingGrant(this.model.settings.offers, peer) };
   }
 
-  // The person typed the code the other Mac shows, and said yes with Touch ID or the password here. Only then is the key the code was
-  // computed over pinned (the engine keeps it), and the address it came from kept.
-  confirm(peer: string, theirCode: string, proof?: Proof): Answer {
+  // The person compared the code this Mac showed with the other Mac's, and said yes with Touch ID or the password
+  // here; code is the one shown. Only then is the key the code was computed over pinned (the engine keeps it), and
+  // the address it came from kept.
+  confirm(peer: string, code: string, proof?: Proof): Answer {
     const p = this.pending.get(peer);
     if (!p) return { ok: false, why: `${this.model.self.name} isn't pairing with ${peer}: start again with taskbox pair` };
     if (this.model.peers[peer]?.askedKey !== p.theirKey) return { ok: false, why: `${this.model.self.name}'s pairing with ${peer} changed: cancel it and pair again` };
-    const a = this.local({ type: "confirm-code", peer, theirCode }, proof);
+    const a = this.local({ type: "confirm-code", peer, code }, proof);
     if (a.ok || this.model.peers[peer]?.pairing !== "pairing") this.pending.delete(peer);
-    if (a.ok && this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `The codes don't match, so nothing was paired. Start again with taskbox pair, and check the code on ${peer}.` };
+    if (a.ok && this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `The code approved isn't this pairing's (it was started again meanwhile), so nothing was paired. Pair with ${peer} again.` };
     if (a.ok) {
       this.shell.addresses[peer] = p.address;
       this.persist(this.model);
@@ -982,9 +1004,9 @@ export class Agent {
     return a;
   }
 
-  // Each pairing waiting for its code, with what it grants the other Mac here.
-  pairing(): { peer: string; code: string; since: number; grants: string }[] {
-    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name) }));
+  // Each pairing waiting for a person's yes here, with what it grants the other Mac here; asked: the other Mac asked.
+  pairing(): { peer: string; code: string; since: number; grants: string; asked: boolean }[] {
+    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name), asked: !!p.asked }));
   }
 
   // Facts the CLI's setup reports (the account, a step) go through here, like any other event.

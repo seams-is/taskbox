@@ -48,6 +48,8 @@ export class Updater {
   private admin?: { version: string; pkg: string; parts: string[] };
   private due?: string; // the version the app here holds now, when it isn't this agent's
   private fromApp = false; // the app here was this agent's version when it started: it runs from that app
+  private next?: string; // partway through setup: a staged version the updater swaps in itself at a quiet turn
+  private checking?: Promise<Staged | { ok: true; none: string }>;
 
   constructor(readonly d: UpdaterDeps) {}
 
@@ -59,14 +61,33 @@ export class Updater {
   // An install (the pkg) replaced the app under this agent: it restarts from the new app once no work runs,
   // the idle moment an update waits for (U1), so a running job is never cut. Not while an update runs: that
   // restarts by itself. Each turn, and only for an agent that started as the app here's version: a build run
-  // from elsewhere never restarts for it.
+  // from elsewhere never restarts for it. Partway through setup the engine runs no update (I4 is from
+  // Installed), so a staged version is swapped in here first, as the pkg would place it.
   async replaced(): Promise<void> {
-    if (!this.fromApp || this.d.model().install.state !== "installed") return void (this.due = undefined);
+    if (!this.fromApp || !updatable(this.d.model())) return void (this.due = undefined);
+    if (this.next && this.d.model().install.state === "setting-up" && quiet(this.d.model())) await this.early(this.next);
     const v = await this.installed();
     this.due = v && v !== this.d.version ? v : undefined;
-    if (!this.due || !idle(this.d.model()) || this.d.model().install.state !== "installed") return;
+    if (!this.due || !quiet(this.d.model())) return;
     this.d.log(`the app here is v${this.due} now, installed over v${this.d.version}; restarting on it`);
     this.d.restart();
+  }
+
+  // Partway through setup, a checked release staged here is installed at the next quiet turn.
+  soon(version: string): void {
+    if (cmpVersion(version, this.d.version) > 0 && this.ready.has(version)) this.next = version;
+  }
+
+  // The swap the engine's U1 does, with its marker: a new version that can't start is put back by its first
+  // act (rescue), and afterStart keeps that marker while setup lasts so the same version isn't taken again.
+  private async early(version: string): Promise<void> {
+    delete this.next;
+    writeMarker(this.d.marker, { to: version, from: this.d.version, since: this.d.clock.now() });
+    const why = await this.swapTo(version);
+    if (!why) return this.d.log(`swapped in v${version} partway through setup`);
+    rmSync(this.d.marker, { force: true });
+    this.d.log(`bug: the update to v${version} can't swap: ${why}`);
+    this.d.notify(`The update to v${version} is stuck: ${why}. This is ${BUG}.`);
   }
 
   // The version this agent restarts on once no work runs, if the app here was replaced.
@@ -113,15 +134,24 @@ export class Updater {
 
   // Each hour, and for taskbox update: the newest release on this Mac's channel, downloaded, checked and staged.
   // The engine then installs it at an idle moment (I4).
-  async check(o: { want?: string } = {}): Promise<Staged | { ok: true; none: string }> {
+  // One at a time: a check asked while one runs (the hour's, this Mac's, a paired Mac's) gets that one's answer.
+  check(o: { want?: string } = {}): Promise<Staged | { ok: true; none: string }> {
+    if (o.want) return this.checkNow(o);
+    this.checking ??= this.checkNow(o).finally(() => delete this.checking);
+    return this.checking;
+  }
+
+  private async checkNow(o: { want?: string }): Promise<Staged | { ok: true; none: string }> {
     const m = this.d.model();
-    if (m.install.state !== "installed" && !o.want) return { ok: true, none: "taskbox isn't set up yet" };
+    if (!updatable(m) && !o.want) return { ok: true, none: m.install.state === "updating" ? "an update is already running" : "taskbox isn't set up yet" };
     const got = await download({ fetch: this.d.fetch, work: this.d.store, installed: this.d.version, ...(o.want ? { want: o.want } : {}), ...(this.d.repo ? { repo: this.d.repo } : {}) });
     if (!got.ok) return got.none ? { ok: true, none: got.why } : { ok: false, why: got.why };
     try {
-      if (m.install.bad.includes(got.version)) return { ok: true, none: `v${got.version} failed its check here before` };
+      const back = readMarker(this.d.marker);
+      if (m.install.bad.includes(got.version) || (back?.back && back.to === got.version)) return { ok: true, none: `v${got.version} failed its check here before` };
       const s = await this.stage(got.folder);
-      if (s.ok) this.d.fact({ type: "update-downloaded", version: s.version, verified: true });
+      if (s.ok && m.install.state === "setting-up") this.soon(s.version);
+      else if (s.ok) this.d.fact({ type: "update-downloaded", version: s.version, verified: true });
       else if (s.admin) this.d.notify(`Needs you: an admin must approve. ${s.why}`);
       return s;
     } finally {
@@ -144,6 +174,7 @@ export class Updater {
   afterStart(): void {
     const mk = readMarker(this.d.marker);
     const u = this.d.model().install.updating;
+    if (mk?.back && !u && this.d.model().install.state === "setting-up") return this.d.notify(`v${mk.to} couldn't start here, so taskbox is back on v${mk.from}. This is ${BUG}.`);
     if (mk && !u) return void rmSync(this.d.marker, { force: true });
     if (!mk?.back || !u || u.to !== mk.to) return;
     if (u.phase === "replacing") this.d.fact({ type: "swapped", version: mk.to });
@@ -248,6 +279,11 @@ export class Updater {
     return this.d.probe();
   }
 }
+
+// An install the updater acts on: set up, or partway through setup. Not while an update or a removal runs.
+const updatable = (m: Model) => m.install.state === "installed" || m.install.state === "setting-up";
+// The moment a restart may follow: no work runs, and no setup step is being done right now.
+const quiet = (m: Model) => updatable(m) && idle(m) && !(m.install.state === "setting-up" && Object.values(m.install.setup).some((s) => s.state === "doing"));
 
 // The first act of every start, before the agent reads its state: a new version that keeps failing to start
 // is put back by its own code, and launchd then starts the old one.

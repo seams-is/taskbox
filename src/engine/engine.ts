@@ -11,6 +11,7 @@ import { isCommand, NEEDS, SETUP_STEPS } from "./types.ts";
 export interface Refusal {
   why: string;
   bug: boolean; // a person's request that doesn't apply now is not a bug; a fact that breaks the model is
+  from?: string; // the state the event met, as "item j1 running": what a bug line says it was refused from
 }
 export interface Result {
   model: Model;
@@ -107,7 +108,7 @@ function instances(m: Model, dim: RowDim): string[] {
 
 export function step(m: Model, e: Event, now: number): Result {
   const no = authorize(m, e, now);
-  if (no) return refuse(m, no);
+  if (no) return refuse(m, no, e);
   const draft = structuredClone(m);
   const out: Effect[] = [];
   const fired: string[] = [];
@@ -145,11 +146,11 @@ export function step(m: Model, e: Event, now: number): Result {
     let rounds = 0;
     while (all("tick") > 0) if (++rounds > 20) throw new Stop("the automatic rows did not settle", true);
   } catch (x) {
-    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug });
+    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug }, e);
     throw x;
   }
   const broken = checkInvariants(draft, { prev: m, now, event: e, effects: out });
-  if (broken.length) return refuse(m, { why: `would break ${broken.map((b) => `invariant ${b.n}: ${b.text}`).join("; ")}`, bug: true });
+  if (broken.length) return refuse(m, { why: `would break ${broken.map((b) => `invariant ${b.n}: ${b.text}`).join("; ")}`, bug: true }, e);
   return { model: draft, effects: out, fired };
 }
 
@@ -162,7 +163,7 @@ function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: 
   if (key === undefined) throw new Stop(`${e.type} names no ${dim}`, true);
   const cur = stateOf(m, dim, key);
   const from = rows.filter((r) => r.from.includes(cur));
-  if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : `no declared transition takes ${e.type} from ${dim} ${cur}`, !isCommand(e));
+  if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : `no declared transition takes ${e.type}`, !isCommand(e));
   let first: string | undefined;
   for (const r of from) {
     const why = r.guard?.(ctx(key));
@@ -172,6 +173,15 @@ function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: 
   throw new Stop(first!, !isCommand(e));
 }
 
-function refuse(m: Model, r: Refusal): Result {
+// Where the event met the model: the state of the one thing it names, as "item j1 running".
+function fromOf(m: Model, e: Event): string | undefined {
+  const dim = ROWS.find((r) => r.on.includes(e.type))?.dim;
+  const key = dim && keyOf(dim, e);
+  if (!dim || key === undefined) return undefined;
+  return `${dim}${key ? ` ${key}` : ""} ${stateOf(m, dim, key)}`;
+}
+
+function refuse(m: Model, r: Refusal, e: Event): Result {
+  r = { ...r, from: fromOf(m, e) };
   return { model: m, effects: [{ do: r.bug ? "log-bug" : "log", text: `refused: ${r.why}` }], fired: [], refused: r };
 }

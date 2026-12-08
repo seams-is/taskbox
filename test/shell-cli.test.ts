@@ -211,10 +211,10 @@ describe("commands", () => {
     // Both Macs say what pairing lets the other do there, from their own offers.
     expect(r.grants).toBe(pairingGrant(OFFERS, "mac-b"));
     await ca.go("status");
-    expect(ca.out.join("\n")).toContain(`Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).\n  ${pairingGrant(OFFERS, "mac-b")}`);
-    // The CLI can't confirm: a person does, in the app.
+    expect(ca.out.join("\n")).toContain(`If they match, approve in Taskbox on each (Touch ID or the Mac's password); if not, deny.\n  ${pairingGrant(OFFERS, "mac-b")}`);
+    // The CLI can't approve a pairing: a person does, in the app.
     expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(1);
-    expect(ca.out.at(-1)).toMatch(/needs a person.*Taskbox's menu/);
+    expect(ca.out.at(-1)).toMatch(/needs a person: Taskbox shows the pairing on this Mac/);
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
     await settle(); // its first read finds mac-b still pairing: nothing is forgotten
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("paired");

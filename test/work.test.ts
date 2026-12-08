@@ -151,6 +151,22 @@ describe("host work", () => {
     expect(types(r).at(-1)).toBe("cleaned-up");
   });
 
+  test("halt kills a running command's group, reports nothing, and leaves no record for recovery", async () => {
+    const r = rig();
+    r.items.set("h3", item("h3"));
+    r.orders.set("h3", { command: ["long"] });
+    r.mac.commands.set("long", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "h3" });
+    await r.mac.advance(0);
+    const child = r.mac.children.find((c) => c.o.argv[0] === "/bin/zsh")!;
+    const before = r.events.length;
+    await r.work.host.halt();
+    await r.mac.advance(0);
+    expect(child.killed).toEqual(["KILL"]);
+    expect(r.events.length).toBe(before);
+    expect(existsSync(join(r.root, "state", "host-pids", "h3.json"))).toBe(false);
+  });
+
   test("recovery ends a host command a crashed agent left running, checked by its start time", async () => {
     const r = rig();
     const pids = join(r.root, "state", "host-pids");
@@ -235,6 +251,18 @@ describe("VM work", () => {
     expect(of(r, "item-beat").length).toBe(4);
     await r.work.handle({ do: "clean-up", id: "sb" });
     expect(r.mac.vms.size).toBe(0);
+  });
+
+  test("halt kills a VM and deletes it, reporting nothing", async () => {
+    const r = rig();
+    r.items.set("sb2", item("sb2", { kind: "macos", shape: "workspace" }));
+    r.orders.set("sb2", { image: "ghcr.io/cirruslabs/macos-tahoe-base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", command: [] });
+    await r.work.handle({ do: "start-item", id: "sb2", vm: "tb-sb2" });
+    const before = r.events.length;
+    await r.work.vm.halt();
+    await r.mac.advance(0);
+    expect(r.mac.vms.size).toBe(0);
+    expect(r.events.length).toBe(before);
   });
 
   test("cancelled while starting: the start stops where it is, and cleanup deletes the clone", async () => {

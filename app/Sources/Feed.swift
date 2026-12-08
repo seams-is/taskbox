@@ -36,6 +36,7 @@ final class Feed {
     skew = Skew.check(s)
     at = Date()
     Notifier.post(s)
+    PairPopups.update(s)
   }
 
   private func lost(_ p: Problem) {
