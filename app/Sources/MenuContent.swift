@@ -366,28 +366,6 @@ struct ServiceLine: View {
   }
 }
 
-struct PairingRow: View {
-  let pairing: PairingCode
-  let me: String
-  let act: (@escaping @MainActor () async -> Reply) -> Void
-  @State private var theirs = ""
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text("Pairing with \(pairing.peer) · Code \(spacedCode(pairing.code))").font(.callout)
-      Text("The same code shows on \(pairing.peer). Type it to confirm.").font(.caption).foregroundStyle(.secondary)
-      if let g = pairing.grants { Text(g).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-      HStack {
-        TextField("Code", text: $theirs).textFieldStyle(.roundedBorder)
-        Button("Confirm") {
-          let code = theirs.filter(\.isNumber)
-          act { await Person.ask(["op": "confirm", "peer": pairing.peer, "code": code], me: me, on: me, action: "confirm-code", id: pairing.peer) }
-        }.disabled(theirs.filter(\.isNumber).count != 6)
-      }
-    }
-  }
-}
-
 extension Headline {
   func line(_ now: Date) -> String {
     let clock = Date.FormatStyle().hour().minute()

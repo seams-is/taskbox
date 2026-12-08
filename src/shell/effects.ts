@@ -46,6 +46,9 @@ export interface Executor {
   handle(effect: WorkEffect, ctx: ExecutorCtx): Promise<void>;
   // At agent start, before recovery: the item ids and warm VM names whose VM or process still runs.
   alive(ctx: ExecutorCtx): Promise<string[]>;
+  // The process is ending for good (its app is gone): stops everything this executor runs, now, and reports
+  // nothing, so nothing is left running from a bundle that no longer exists. The next start fails the work.
+  halt?(): Promise<void>;
   // Each turn: what this executor sees on the host, such as every running VM (the person's own too).
   observe?(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>>;
   // taskbox vm list: every VM of taskbox's this executor sees or is making, clones in progress included.

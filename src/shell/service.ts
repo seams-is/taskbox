@@ -4,7 +4,7 @@ import { BUG } from "./report.ts";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { type Clock, realClock } from "./clock.ts";
+import { type Clock, realClock, within } from "./clock.ts";
 import { realRun } from "./run.ts";
 import { offerRows, type Offers, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
@@ -116,15 +116,14 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         }
         return end();
       case "update": {
-        if (!u) {
-          write({ ok: false, why: "taskbox isn't running from its installed app here, so it doesn't update itself" });
-          return end();
+        // On a paired Mac: it checks and installs there (updateHere), asked over the mesh.
+        const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
+        const check = req.check === true;
+        if (!on) write(await updateHere(a, u, { ...(typeof req.from === "string" ? { from: req.from } : {}), check }));
+        else {
+          const r = await a.remoteOp(on, "update", { check });
+          write(r.ok ? { ...r.body, ok: true } : r);
         }
-        const s = typeof req.from === "string" ? await u.stage(req.from) : await u.check();
-        if (!s.ok) write(s);
-        else if ("none" in s) write({ ok: true, none: s.none });
-        else if (req.check === true) write({ ok: true, ready: s.version });
-        else write({ ...a.local({ type: "update-now", version: s.version, verified: true }), version: s.version });
         return end();
       }
       case "rollback": {
@@ -148,6 +147,23 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     }
   };
 }
+
+// taskbox update, here or asked by a paired Mac: the newest release on this Mac's channel (or the release
+// folder given) checked and staged, then installed once no work runs. Set up, the engine installs it (I4);
+// partway through setup the updater swaps it in itself (Updater.replaced).
+export async function updateHere(a: Agent, u: Updater | undefined, o: { from?: string; check?: boolean } = {}): Promise<Record<string, unknown>> {
+  if (!u) return { ok: false, why: `taskbox on ${a.model.self.name} isn't running from its installed app, so it doesn't update itself. Install it from its pkg` };
+  const s = o.from ? await u.stage(o.from) : await u.check();
+  if (!s.ok) return s;
+  if ("none" in s) return { ok: true, none: s.none };
+  if (o.check) return { ok: true, ready: s.version };
+  if (a.model.install.state === "setting-up") return u.soon(s.version), { ok: true, version: s.version, setup: true };
+  return { ...a.local({ type: "update-now", version: s.version, verified: true }), version: s.version };
+}
+
+// A paired Mac's taskbox update waits this long for the answer, under the 20 s a request to another Mac has: a
+// download that takes longer goes on, and says how it ended in this Mac's notices.
+export const UPDATE_ANSWER_MS = 15_000;
 
 // The run loop's reads and bytes: code sent ahead of a job, an item's log and outputs, the checks and this Mac's
 // log. Each acts here, or on the paired Mac named in on.
@@ -252,6 +268,13 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, ...(u ? { updater: u } : {}) }), notify, log: p.log,
     ...(u ? { vet: (c) => u.vet(c) } : {}),
     ...(p.about ? { about: p.about } : {}),
+    update: async (o) => {
+      const go = updateHere(made!, u, o).catch((e: Error) => ({ ok: false, why: `${e.message}. This is ${BUG}` }));
+      const r = await within(p.clock, go, UPDATE_ANSWER_MS);
+      if (r) return r;
+      void go.then((x) => !x.ok && made!.notice(`taskbox update, asked from another Mac: ${String(x.why)}`));
+      return { ok: true, checking: true };
+    },
   });
   made = agent;
   p.made?.(agent);
@@ -290,15 +313,18 @@ export async function runAgent(exe: string): Promise<never> {
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
   // Its app gone, or not the installed one: it stops cleanly, and the app registers it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
-  const watchBundle = () => {
+  let leaving = false;
+  const watchBundle = async () => {
     const why = vanished(exe, DEV, existsSync);
-    if (!why) return;
+    if (!why || leaving) return;
+    leaving = true;
     log(why);
-    shell?.stop();
+    // What it runs is ended first: a job or VM left behind would belong to a bundle that is gone.
+    await shell?.agent.halt("its app is gone").catch((e) => log(`bug: stopping its work: ${(e as Error).message}`));
     process.exit(0);
   };
-  watchBundle();
-  realClock.every(10_000, watchBundle);
+  void watchBundle();
+  realClock.every(10_000, () => void watchBundle());
   const store = join(paths.dir, "app");
   // The first act, before the state is read: a new version that keeps failing to start puts the old one back.
   if (!DEV && (await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {

@@ -125,6 +125,16 @@ export class VmExecutor implements Executor {
     return [...this.runs.values()].filter((r) => r.booted && !r.ended).flatMap((r) => [...[r.id ?? r.service].filter((x): x is string => !!x), r.vm]);
   }
 
+  // The process is ending: every VM of this agent's is killed and deleted, and none of it is reported.
+  async halt(): Promise<void> {
+    const runs = [...this.runs.values()];
+    for (const r of runs) {
+      r.cleaning = true;
+      for (const s of r.stops.splice(0)) s();
+    }
+    await Promise.race([Promise.all(runs.map((r) => this.forceStop(r.vm).catch(() => {}))), this.d.procs.sleep(20_000)]);
+  }
+
   // Each turn: every running Tart VM, by its real process, the person's own and leaked ones included. A
   // taskbox clone that is stopped and that nothing here is starting holds only disk, and goes.
   async observe(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>> {

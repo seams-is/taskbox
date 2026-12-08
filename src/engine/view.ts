@@ -206,6 +206,9 @@ export function pairingGrant(o: Pick<Offers, "vm" | "host" | "ask">, peer: strin
   return `Once paired, ${peer} can ${can}.${o.host && o.ask ? " Host work waits for a person here to approve it." : ""} Unpair any time.`;
 }
 
+// A pairing's six digits as "123 456": the same in Taskbox (spacedCode), taskbox pair and the notice.
+export const spaced = (code: string): string => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
+
 // What unpairing ends (P4): the same words in Taskbox's Unpair confirmation (MenuContent.swift) and taskbox unpair.
 export const unpairEnds = (peer: string) =>
   `Neither Mac can run work on the other or pause it any more, and ${peer} forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.`;

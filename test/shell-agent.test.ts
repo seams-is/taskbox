@@ -171,6 +171,34 @@ describe("the agent", () => {
     expect(a.logs.some((l) => /isn't a work fact/.test(l))).toBe(true);
   });
 
+  test("a refused fact is logged as a bug line with the state it met", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local(job("j1"));
+    await settle();
+    a.agent.ctx.report({ type: "item-up", id: "j1" }); // already running: nothing declares this
+    await settle();
+    expect(a.logs).toContainEqual(expect.stringMatching(/^bug: item-up refused from item j1 running: /));
+  });
+
+  test("halt: the loops stop, every executor ends what it runs, and the log says which work", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start();
+    installed(a.agent);
+    a.agent.local(job("j1"));
+    await settle();
+    await a.agent.halt("its app is gone");
+    expect(a.exec.halted).toBe(1);
+    expect(a.logs).toContainEqual("its app is gone: stopping j1; each fails as interrupted when taskbox next starts");
+    expect(a.agent.shell.running).toBe(false);
+    const turns = a.host.reads;
+    await clock.advance(30_000);
+    expect(a.host.reads).toBe(turns);
+  });
+
   test("a payload is kept only for an item the engine took", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });

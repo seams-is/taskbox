@@ -8,5 +8,5 @@ export { idle, ROWS, type Row, warmUnwanted } from "./tables.ts";
 export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, OFFER_NAMES, OFFER_WORDS, capacity, health, offerRows, room, computedTransition, type OfferRow } from "./computed.ts";
 export { SESSION_TRANSITIONS, REACH_TRANSITIONS, reach } from "./observed.ts";
 export { INVARIANTS, checkInvariants, checkTables } from "./invariants.ts";
-export { status, waitingFor, headline, peerHeadline, peerOffers, view, pairingGrant, unpairEnds, type Headline, type View, type Alarm, type NeedsYou } from "./view.ts";
+export { status, waitingFor, headline, peerHeadline, peerOffers, view, pairingGrant, spaced, unpairEnds, type Headline, type View, type Alarm, type NeedsYou } from "./view.ts";
 export { BUG, ISSUES, LOG_PATH } from "./report.ts";

@@ -214,6 +214,7 @@ export interface Peer {
   askedPerson?: string;
   code?: string;
   codeSince?: number;
+  asked?: boolean; // the other Mac asked: its person started this pairing there
   watchingSince: number;
   read?: { at: number; protocol: number; status: StatusAnswer }; // observed: never stored
   pendingCancels: string[]; // cancels to send when it answers again (Run again elsewhere)
@@ -295,7 +296,7 @@ export type Command =
   | { type: "run-elsewhere"; by: By; peer: string; id: string }
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
   | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
-  | { type: "confirm-code"; by: By; peer: string; theirCode: string }
+  | { type: "confirm-code"; by: By; peer: string; code: string } // code: the one this Mac showed the person, who compared it and said yes
   | { type: "cancel-pairing"; by: By; peer: string }
   | { type: "unpair"; by: By; peer: string }
   | { type: "forget"; by: By; peer: string };
@@ -369,7 +370,7 @@ export type Effect =
   | { do: "stop-vm"; vm: string; why: string }
   | { do: "start-warm"; vm: string; kind: "macos" | "linux" }
   | { do: "delete-stale-runners" }
-  | { do: "show-code"; peer: string; code: string }
+  | { do: "show-code"; peer: string; code: string; asked: boolean }
   | { do: "pin-key"; peer: string; key: string }
   | { do: "forget-key"; peer: string }
   | { do: "send-cancel"; peer: string; id: string }
