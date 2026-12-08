@@ -61,6 +61,16 @@ func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45
     let scale = Double(rep.pixelsWide) / view.bounds.width
     let knobs = bands(rep, scale, white).filter { $0.y1 - $0.y0 >= 8 } // not the disclosure chevron
     print("drawn \\(rep.pixelsWide)x\\(rep.pixelsHigh) at \\(view.bounds.size), middle \\(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.description ?? "none")")
+    // For a failure's message: the brightest colour in the switches' column, row by row.
+    var col: [String] = []
+    for y in stride(from: 0, to: rep.pixelsHigh, by: max(1, rep.pixelsHigh / 40)) {
+      var best: NSColor? = nil
+      for x in Int(Double(rep.pixelsWide) * 0.75)..<rep.pixelsWide {
+        if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent + c.greenComponent + c.blueComponent > (best.map { $0.redComponent + $0.greenComponent + $0.blueComponent } ?? -1) { best = c }
+      }
+      col.append(best.map { String(format: "%d:%.2f,%.2f,%.2f", y, $0.redComponent, $0.greenComponent, $0.blueComponent) } ?? "\\(y):none")
+    }
+    print("column " + col.joined(separator: " "))
     print("before " + json(knobs))
     for i in knobs.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
