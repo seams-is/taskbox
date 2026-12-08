@@ -169,13 +169,33 @@ describe("GitHub jobs against a fake GitHub", () => {
     expect(keepWarm(b.agent.model, b.hub)).toEqual([]); // not asked again every turn
     b.clock.t += WARM_AGAIN_MS;
     expect(keepWarm(b.agent.model, b.hub).length).toBe(2);
-    expect(b.logs.join("\n")).toMatch(/Reconnect GitHub with taskbox connect github acme/);
+    expect(b.logs.join("\n")).toMatch(/GitHub refuses acme-box-runners-0a1b's key: reconnect GitHub/);
     b.gh.refuseKey = false;
     await b.hub.probe();
     expect(b.hub.failing()).toEqual(["github"]); // asked again only after 5 min
     b.clock.t += PROBE_EVERY_MS - WARM_AGAIN_MS;
     await b.hub.probe();
     expect(b.hub.failing()).toEqual([]);
+  });
+
+  test("GitHub turned off while a warm VM's image is still cloning: the clone is ended, and nothing is left", async () => {
+    const b = await box();
+    b.mac.holdClones = true;
+    await b.warm();
+    const clones = b.mac.children.filter((c) => c.o.argv[1] === "clone");
+    expect(clones.length).toBe(2);
+    expect(b.agent.local({ type: "set-offers", offers: { ...OFFERS, github: false } }).ok).toBe(true);
+    await b.settle();
+    expect(clones.every((c) => c.killed.length > 0)).toBe(true);
+    expect(b.agent.model.warm).toEqual({});
+    expect([...b.mac.vms.keys()].filter((v) => v.startsWith("tb-warm-"))).toEqual([]);
+    expect(b.agent.view().self.word).toBe("Ready");
+  });
+
+  test("keeping warm asks for nothing while GitHub's connection isn't proved", async () => {
+    const b = await box();
+    expect(b.agent.fact({ type: "requirement", need: "github", state: "doing" }).ok).toBe(true);
+    expect(keepWarm(b.agent.model, b.hub)).toEqual([]);
   });
 
   test("nothing warms until GitHub is connected and both runners are downloaded", async () => {

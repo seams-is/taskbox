@@ -1,12 +1,12 @@
 // What GitHub jobs need: one GitHub App for this Mac, made from a manifest in the person's own browser and
 // installed by them on their org (github-app.ts, listen.ts). The App's key stays in the user's own taskbox
-// folder (0700, the key 0600); nothing of it is sent anywhere but GitHub. The agent proves it at each setup pass: the App answers, installed once, on the
+// folder (0700, the key 0600); nothing of it is sent anywhere but GitHub. The agent reads it from GitHub each time it is judged: the App answers, installed once, on the
 // org, on selected repositories, with its own rights and no more.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { realClock } from "../clock.ts";
-import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationsOf, installPage, publicProblem } from "./github-app.ts";
+import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem } from "./github-app.ts";
 import { type ListenEvent, serveOnce } from "./listen.ts";
 
 export const ROLE = "runner" as const;
@@ -45,20 +45,41 @@ function writeGithub(support: string, rec: GithubRecord, pem: string): void {
   }
 }
 
-// What GitHub jobs need from GitHub: met once the App is installed as it should be. A failed one is judged
-// again each minute (resumeNeeds); one that waits on the person, each turn.
-export async function proveGithub(sys: GithubSys, support: string): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }> {
+// What GitHub's answer says about the App, read fresh each time: nothing of an earlier answer is kept. open is the
+// page that fixes it; remake, that only a new App will (its key is refused).
+export type GithubRead = { state: "done" | "waiting-on-you" | "failed"; detail: string; open?: string; remake?: true };
+
+// What GitHub jobs need from GitHub, read from GitHub's API each time it is judged (resumeNeeds: each minute, or
+// when the person looks): the App answers, installed once on the org, on selected repositories that are there,
+// not suspended, with its own rights. No webhook tells taskbox of a change, so this read is how it notices.
+export async function proveGithub(sys: GithubSys, support: string): Promise<GithubRead> {
   const got = readGithub(support);
   if (!got) return { state: "waiting-on-you", detail: "GitHub isn't connected yet" };
+  const { org, slug } = got.rec;
+  const offline: GithubRead = { state: "failed", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute" };
+  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: `GitHub answered ${status} for ${slug}'s ${what}: retrying each minute` });
+  const refused: GithubRead = { state: "waiting-on-you", detail: `GitHub refuses ${slug} (deleted, or its key revoked): reconnect GitHub`, remake: true };
   const app = new AppClient(sys, quiet, got.rec.appId, got.pem);
   const r = await app.installations().catch(() => undefined);
-  if (!r) return { state: "failed", detail: "GitHub couldn't be reached: check the internet connection. taskbox tries again each minute." };
-  if (r.status === 401) return { state: "waiting-on-you", detail: `GitHub refuses ${got.rec.slug}'s key (deleted, or its key revoked): Reconnect GitHub with taskbox connect github ${got.rec.org}` };
+  if (!r) return offline;
+  if (r.status === 401) return refused;
   const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
-  if (!list) return { state: "failed", detail: `GitHub answered ${r.status} for ${got.rec.slug}'s installations. taskbox tries again each minute.` };
-  const one = installationProblem(list, { role: ROLE, org: got.rec.org });
-  if ("why" in one) return { state: "waiting-on-you", detail: `${got.rec.slug}: ${one.why}. Open ${installPage(got.rec.slug)}` };
-  return { state: "done", detail: `GitHub: ${got.rec.slug} on ${got.rec.org}` };
+  if (!list) return odd(r.status, "installations");
+  const one = installationProblem(list, { role: ROLE, org, slug });
+  if ("why" in one) return { state: "waiting-on-you", detail: `${slug}: ${one.why}`, ...(one.where === "install" ? { open: installPage(slug) } : one.where && list[0] ? { open: installationPage(org, list[0].id) } : {}) };
+  // Which repositories it reaches, with a token that may only read metadata.
+  const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`, { permissions: { metadata: "read" } }).catch(() => undefined);
+  if (!t) return offline;
+  if (t.status === 401 || t.status === 404) return refused;
+  const token = ((await bodyOf(t)) as { token?: unknown } | undefined)?.token;
+  if (!t.ok || typeof token !== "string") return odd(t.status, "installation token");
+  const repos = await apiCall(sys, "GET", "/installation/repositories?per_page=1", token).catch(() => undefined);
+  if (!repos) return offline;
+  const n = repos.ok ? ((await bodyOf(repos)) as { total_count?: unknown } | undefined)?.total_count : undefined;
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return odd(repos.status, "repositories");
+  const page = installationPage(org, one.id);
+  if (n === 0) return { state: "waiting-on-you", detail: `${slug}: it can reach no repositories. Pick the ones whose jobs this Mac runs at ${page}`, open: page };
+  return { state: "done", detail: `${slug} on ${org}, ${n} ${n === 1 ? "repository" : "repositories"}` };
 }
 
 export interface ConnectDeps {
@@ -72,6 +93,18 @@ export interface ConnectDeps {
 // taskbox connect github ORG, at the Mac: the person's browser makes the App and installs it.
 export async function connectGithub(d: ConnectDeps, org: string): Promise<boolean> {
   if (!ORG.test(org)) return d.say(`${org} isn't a GitHub organisation name`), false;
+  // Run again for the org it is connected to: GitHub is read again, and what needs fixing opens; a new App only
+  // when GitHub refuses this one.
+  const had = readGithub(d.support);
+  if (had && had.rec.org.toLowerCase() === org.toLowerCase()) {
+    const p = await proveGithub(d.sys, d.support);
+    if (!p.remake) {
+      if (p.state === "done") return d.say(`Connected: ${p.detail}.`), true;
+      d.say(p.detail);
+      if (p.open) d.open(p.open);
+      return waitConnected(d);
+    }
+  }
   const since = d.sys.now();
   const state = randomBytes(32).toString("hex");
   const pageToken = randomBytes(32).toString("hex");
@@ -95,11 +128,16 @@ export async function connectGithub(d: ConnectDeps, org: string): Promise<boolea
   writeGithub(d.support, { org, appId: conv.id, slug: conv.slug }, conv.pem);
   d.say(`Made ${conv.slug}. On the next page choose Only select repositories, pick the repositories whose jobs this Mac runs, and click Install.`);
   d.open(installPage(conv.slug));
+  return waitConnected(d);
+}
+
+// Until GitHub says the App is installed as it should be, for up to 10 minutes.
+async function waitConnected(d: ConnectDeps): Promise<boolean> {
   const until = d.sys.now() + WAIT_MS;
   for (;;) {
     const p = await proveGithub(d.sys, d.support);
     if (p.state === "done") return d.say(`Connected: ${p.detail}.`), true;
-    if (d.sys.now() >= until) return d.say(`Not connected yet: ${p.detail}. Run taskbox setup once it is installed.`), false;
+    if (d.sys.now() >= until) return d.say(`Not connected yet: ${p.detail}. taskbox checks again each minute, and taskbox status reads it again.`), false;
     await d.sys.sleep(POLL_MS);
   }
 }
