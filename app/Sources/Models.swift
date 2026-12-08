@@ -96,6 +96,7 @@ struct Notice: Decodable, Identifiable {
 struct PairingCode: Decodable, Identifiable {
   let peer: String
   let code: String
+  let grants: String? // what pairing lets peer do on this Mac (pairingGrant in src/engine/view.ts)
   var id: String { peer }
 }
 
@@ -114,6 +115,8 @@ struct Snapshot: Decodable {
   let steps: [Step]?
   let notices: [Notice]?
   let offers: [String: Bool]? // what this Mac offers: vm, host, github, noSecrets
+  let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
+  let restartDue: String? // the app was replaced: the background process restarts on this version once no work runs
 }
 
 // Any other answer: a command's, setup's, hello's or pairing's.

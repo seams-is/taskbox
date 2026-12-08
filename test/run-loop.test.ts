@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listen, send } from "../src/shell/socket.ts";
+import { unpairEnds } from "../src/engine/index.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { pack } from "../src/shell/source.ts";
@@ -65,7 +66,7 @@ describe("the code", () => {
       const file = join(dir, "code.tar");
       writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 7));
       const h = await hashFile(file);
-      expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true });
+      expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true, agent: "4.0.0" });
       expect(readFileSync(join(a.dir, "state", "uploads", "mac-a", `${h.sha256}.tar`)).length).toBe(h.size);
       expect(await send(sock, { op: "upload", size: h.size, sha256: "0".repeat(64) }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/sha256/) });
       expect(await send(sock, { op: "upload", size: SOURCE_MAX + 1, sha256: h.sha256 }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/over taskbox's 2 GB/) });
@@ -161,11 +162,11 @@ describe("check, log and the duplicates", () => {
     const c = cliFor(a.agent);
     expect(await c.go("check")).toBe(0);
     expect(c.out.at(-1)).toBe("mac-a: every check passes.");
-    b.host.f.failing = ["disk"];
+    b.host.f.failing = ["disk-hard"];
     await b.agent.turn();
     await a.agent.readPeers();
     expect(await c.go("check", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe("taskbox-1: disk low: no new work starts. Fix: Free space");
+    expect(c.out.at(-1)).toBe("taskbox-1: the disk is nearly full: the newest work is ended. Fix: Free space");
     const log = join(b.dir, "Library", "Logs", "taskbox", "agent.log");
     mkdirSync(join(b.dir, "Library", "Logs", "taskbox"), { recursive: true });
     writeFileSync(log, "line one\nline two\n");
@@ -179,7 +180,8 @@ describe("check, log and the duplicates", () => {
     expect(await c.go("pair", "cancel")).toBe(1);
     expect(c.out.at(-1)).toBe("taskbox pair cancel MAC");
     expect(await c.go("unpair", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe("Unpaired from taskbox-1");
+    const [, peer] = /^Unpaired from (\S+)\. /.exec(c.out.at(-1)!) ?? [];
+    expect(c.out.at(-1)).toBe(`Unpaired from ${peer}. ${unpairEnds(peer!)}`);
     expect(await c.go("unpair", "nobody")).toBe(1);
     expect(await c.go("add", "x")).toBe(1);
     expect(await c.go("forget", "x")).toBe(1);

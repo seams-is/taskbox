@@ -12,6 +12,9 @@ struct MenuContent: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
+      if let skew = feed.skew {
+        Text(skew).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      }
       if let s = feed.snapshot {
         content(s)
       } else if let p = feed.problem {
@@ -24,7 +27,7 @@ struct MenuContent: View {
       }
       if let s = feed.snapshot, s.install == "installed", let offers = s.offers {
         Divider()
-        SettingsSection(offers: offers, act: act)
+        SettingsSection(offers: offers)
       }
       Divider()
       HStack {
@@ -147,9 +150,13 @@ struct MenuContent: View {
 let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"]
 
 // What this Mac offers its paired Macs, as switches. Only this Mac changes its own (the engine refuses a peer).
+// Each row: the title with its help wrapping under it, the switch at the right edge. A refusal shows under its
+// switch, which goes back to what the engine holds.
 struct SettingsSection: View {
   let offers: [String: Bool]
-  let act: (@escaping @MainActor () async -> Reply) -> Void
+  @State private var open: Bool
+  @State private var asked: [String: Bool] = [:] // a switch moved, its answer not back yet
+  @State private var refused: [String: String] = [:]
   static let rows: [(key: String, title: String, help: String)] = [
     ("vm", "VM jobs", "macOS and Linux jobs in fresh Tart VMs, deleted afterwards"),
     ("host", "Host jobs", "jobs and whole-Mac workspaces on this Mac itself, as this account"),
@@ -160,23 +167,42 @@ struct SettingsSection: View {
   // The same words as the CLI's (ASK_HELP in src/shell/main.ts) and setup's.
   static let ask = (key: "ask", title: "Ask first", help: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent")
 
+  init(offers: [String: Bool], open: Bool = false) {
+    self.offers = offers
+    _open = State(initialValue: open)
+  }
+
   var body: some View {
-    DisclosureGroup("Settings: what this Mac offers") {
+    DisclosureGroup("Settings: what this Mac offers", isExpanded: $open) {
       ForEach(Self.rows, id: \.key) { row in
-        Toggle(isOn: Binding(get: { offers[row.key] ?? false }, set: { on in set(row.key, on) })) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text(row.title)
-            Text(row.help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+              Text(row.title)
+              Text(row.help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(row.title, isOn: Binding(get: { asked[row.key] ?? offers[row.key] ?? false }, set: { set(row.key, $0) }))
+              .labelsHidden().toggleStyle(.switch).controlSize(.small).fixedSize()
           }
-        }.toggleStyle(.switch).controlSize(.small)
+          if let why = refused[row.key] {
+            Text(why).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          }
+        }
       }
     }
   }
 
   private func set(_ key: String, _ on: Bool) {
-    var next = offers
+    var next = offers.merging(asked) { _, moved in moved }
     next[key] = on
-    act { await Agent.send(["type": "set-offers", "offers": next]) }
+    asked[key] = on
+    refused[key] = nil
+    Task { @MainActor in
+      let r = await Agent.send(["type": "set-offers", "offers": next])
+      asked[key] = nil
+      if !r.ok { refused[key] = r.why ?? "taskbox refused, without a reason: \(Report.bug)" }
+    }
   }
 }
 
@@ -197,6 +223,7 @@ struct MacRow: View {
         if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
         Spacer()
         control
+        RowActions(name: name, here: here, headline: headline, items: items, services: services, act: act)
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
@@ -219,6 +246,57 @@ struct MacRow: View {
       } else if ["Ready", "Running", "Needs you"].contains(h.word) {
         Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
       }
+    }
+  }
+}
+
+// A Mac row's other actions, in one small menu: Pause now (when something runs) and, for a paired Mac,
+// Unpair. Each asks first, naming what it ends. Neither needs a person's yes (docs/engine.md rule 1).
+struct RowActions: View {
+  let name: String
+  let here: Bool
+  let headline: Headline?
+  let items: [ItemRow]
+  let services: [ServiceRow]
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+  @State private var asking: Ask?
+
+  enum Ask: Identifiable { case pauseNow, unpair; var id: Self { self } }
+
+  // What Pause now cancels (A2/A3: starting and running items, open services); waiting work stays queued.
+  private var running: [String] {
+    items.filter { $0.state == "starting" || $0.state == "running" }.map { "\($0.shape == "workspace" ? "workspace" : "job") \($0.id)\($0.from == name ? "" : " from \($0.from)")" }
+      + services.filter(\.open).map { "service \($0.id)" }
+  }
+
+  // As taskbox unpair: a Mac whose key changed can't be told, so it is forgotten here instead.
+  private func unpair() async -> Reply {
+    let r = await Agent.send(["type": "unpair", "peer": name])
+    if r.ok { return r }
+    let f = await Agent.send(["type": "forget", "peer": name])
+    return f.ok ? f : r
+  }
+
+  var body: some View {
+    let live = headline.map { $0.grey != true } ?? false
+    if (live && !running.isEmpty) || !here {
+      Menu {
+        if live && !running.isEmpty { Button("Pause now…") { asking = .pauseNow } }
+        if !here { Button("Unpair…") { asking = .unpair } }
+      } label: { Image(systemName: "ellipsis.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .confirmationDialog(asking == .unpair ? "Unpair \(name)?" : "Pause \(name) now?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+          switch a {
+          case .pauseNow: Button("Pause now", role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
+          case .unpair: Button("Unpair", role: .destructive) { act { await unpair() } }
+          }
+        } message: { a in
+          switch a {
+          case .pauseNow: Text("This cancels \(running.joined(separator: ", ")). Work waiting stays queued; Resume starts it again.")
+          // The same words as taskbox unpair (unpairEnds in src/engine/view.ts).
+          case .unpair: Text("Neither Mac can run work on the other or pause it any more, and \(name) forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.")
+          }
+        }
     }
   }
 }
@@ -282,6 +360,7 @@ struct PairingRow: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("Pairing with \(pairing.peer) · Code \(spacedCode(pairing.code))").font(.callout)
       Text("The same code shows on \(pairing.peer). Type it to confirm.").font(.caption).foregroundStyle(.secondary)
+      if let g = pairing.grants { Text(g).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       HStack {
         TextField("Code", text: $theirs).textFieldStyle(.roundedBorder)
         Button("Confirm") {

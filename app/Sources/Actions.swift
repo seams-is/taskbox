@@ -77,7 +77,7 @@ enum Open {
       NSWorkspace.shared.open(URL(string: Report.issues)!)
       if here { log(); return "Describe what happened at the page that opened, and attach the log shown in Finder (\(Report.log))." }
       return "Describe what happened at the page that opened, and attach \(mac)'s log, \(Report.log) on \(mac)."
-    case "Reinstall taskbox":
+    case "Open installer":
       NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/taskbox/releases/latest")!)
       return "\(here ? "Here" : "On \(mac)"): download the newest Taskbox pkg from the page that opened, and open it. An admin approves once."
     case "Ask an admin":

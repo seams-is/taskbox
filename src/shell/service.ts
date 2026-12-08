@@ -55,8 +55,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
     notices: a.notices,
     offers: a.model.settings.offers,
+    ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
   });
-  return async (req, write, end, take) => {
+  return async (req, said, end, take) => {
+    // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
+    // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
+    const due = () => u?.restartDue();
+    const write = (v: unknown) => said(v && typeof v === "object" && !Array.isArray(v) ? { ...v, agent: version, ...(due() ? { restartDue: due() } : {}) } : v);
     // A person's yes is a proof made by Taskbox.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.
     const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
@@ -64,8 +69,16 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(viewOf());
         return end();
       case "watch": {
-        write(viewOf());
-        return a.watch(() => write(viewOf()));
+        // A line each time what it shows changes: all of it, not only the engine's view, so a setting such as
+        // No secrets, which changes no row, still reaches the menu.
+        let shown = "";
+        const send = () => {
+          const v = viewOf();
+          const text = JSON.stringify(v);
+          if (text !== shown) write(v), (shown = text);
+        };
+        send();
+        return a.watch(send);
       }
       case "command": {
         const event = req.event as CommandBody;
@@ -225,7 +238,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => {
     peers.sync();
-    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: setup's Tailscale step: ${(e as Error).message}`));
+    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: judging setup's steps: ${(e as Error).message}`));
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(`bug: judging what a service needs: ${(e as Error).message}`));
   });
   p.log(`taskbox ${version} started as ${agent.model.self.name}`);
@@ -338,6 +351,7 @@ export async function runAgent(exe: string): Promise<never> {
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
   realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
+  if (updater) realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
   if (updater) realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
   const stop = () => {
     shell!.stop();

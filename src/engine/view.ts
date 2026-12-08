@@ -3,7 +3,7 @@
 import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
-import type { Facts, Item, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
+import type { Facts, Item, Model, Offers, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, SETUP_STEPS } from "./types.ts";
 import { BUG } from "./report.ts";
 import { canStart } from "./tables.ts";
@@ -95,7 +95,7 @@ export function headline(s: StatusAnswer): Headline {
   if (s.install === "removing") return { word: "Removing", detail: "" };
   if (s.health === "failing") return { word: "Needs you", detail: `taskbox stopped moving: ${BUG}`, action: "Report a bug" };
   if (s.health === "needs-you") {
-    const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou);
+    const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.row);
     return { word: "Needs you", detail: c?.text ?? "a check failed", ...(c?.fix ? { action: c.fix } : {}) };
   }
   if (s.admission === "paused") return { word: "Paused", detail: `by ${s.pausedBy}${active.length ? `; ${active.length} finishing` : ""}`, since: s.pausedSince, ...(active.length ? {} : { action: "Resume" }) };
@@ -184,3 +184,15 @@ export function view(m: Model, now: number): View {
   if (offline) alarms.push({ kind: "this-mac-offline", text: "This Mac is offline: sign in to Tailscale" });
   return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: "This Mac is offline: sign in to Tailscale" } : {}) };
 }
+
+// What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is
+// confirmed (Taskbox's Add a Mac and menu, taskbox pair). The other Mac shows what it lets this one do.
+export function pairingGrant(o: Pick<Offers, "vm" | "host" | "ask">, peer: string): string {
+  const work = [o.vm ? "VM work" : "", o.host ? "host work" : ""].filter(Boolean).join(" and ");
+  const can = work ? `run ${work} on this Mac${o.host ? ", the whole Mac included," : ""} and pause it` : "see this Mac and pause it, but this Mac offers it no work";
+  return `Once paired, ${peer} can ${can}.${o.host && o.ask ? " Host work waits for a person here to approve it." : ""} Unpair any time.`;
+}
+
+// What unpairing ends (P4): the same words in Taskbox's Unpair confirmation (MenuContent.swift) and taskbox unpair.
+export const unpairEnds = (peer: string) =>
+  `Neither Mac can run work on the other or pause it any more, and ${peer} forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.`;
