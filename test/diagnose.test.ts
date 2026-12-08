@@ -241,9 +241,32 @@ describe("what about reads", () => {
     const ran: string[][] = [];
     const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
     const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.agent", identity: "release", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", pkgId: "is.seams.taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "not-up", address: () => undefined });
-    expect(ran.map((a) => a[0])).toEqual(["/bin/ps", "/bin/launchctl", "/usr/bin/plutil", "/usr/sbin/pkgutil", "/usr/bin/sw_vers", "/usr/bin/osascript", "/usr/sbin/sysctl", "/usr/bin/vm_stat", "/usr/sbin/sysctl"]);
+    expect(ran.map((a) => a[0])).toEqual(["/bin/launchctl", "/usr/bin/plutil", "/usr/sbin/pkgutil", "/usr/bin/sw_vers", "/usr/bin/osascript", "/usr/sbin/sysctl", "/usr/bin/vm_stat", "/usr/sbin/sysctl"]);
     expect(ran.find((a) => a[0] === "/bin/launchctl")).toEqual(["/bin/launchctl", "print", "gui/501/is.seams.taskbox.agent"]);
     expect(m).toMatchObject({ identity: "release", launchd: { state: "not loaded" }, tart: { present: false }, softnet: false, disk: {}, tailscale: { state: "not-up" } });
+  });
+
+  // ps names the process as launchd started it ("taskbox"), not by path: the agent says the file it runs from.
+  test("runs from: the agent's own executable, read when it started", async () => {
+    const run = async () => ({ code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
+    const exe = "/Applications/Taskbox.app/Contents/Helpers/taskbox";
+    const m = await readMac({ run, uid: 501, exe, label: "is.seams.taskbox.agent", identity: "release", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "up", address: () => undefined });
+    expect(m.path).toBe(exe);
+    const lines = aboutLines({ name: "mac-a", version: "4.0.0", pid: 1, started: { at: 0, why: "first start" }, install: { state: "installed", version: "4.0.0" }, ...m });
+    expect(lines).toContain(`  runs from  ${exe}`);
+  });
+
+  // The version named for going back is one whose copy is kept here, or none: never one rollback can't reach.
+  test("kept for going back: only a version whose copy is kept", async () => {
+    const base = { name: "mac-a", version: "4.0.0-rc.4", pid: 1, started: { at: 0, why: "updated from 4.0.0-rc.3" } };
+    const mac = { launchd: { label: "l", state: "running" as const }, app: { path: "" }, cli: { path: "" }, tart: { path: "", present: false, version: "" }, softnet: false, disk: {}, memory: {}, tailscale: { state: "up" } };
+    const line = (previous: string | undefined, kept: string[] | undefined) =>
+      aboutLines({ ...base, install: { state: "installed", version: "4.0.0-rc.4", ...(previous ? { previous } : {}) }, ...mac, ...(kept ? { kept } : {}) }).find((l) => l.includes("installed  "))!;
+    expect(line("4.0.0-rc.3", ["4.0.0-rc.3"])).toContain("kept for going back: 4.0.0-rc.3");
+    expect(line("4.0.0-rc.2", [])).toContain("nothing kept for going back");
+    expect(line("4.0.0-rc.2", [])).not.toContain("4.0.0-rc.2");
+    expect(line(undefined, [])).toContain("nothing kept for going back");
+    expect(line("4.0.0-rc.3", undefined)).toContain("kept for going back: 4.0.0-rc.3");
   });
 
   test("a dev build reads its own app and agent, and no pkg receipt, and says it's a dev build", async () => {

@@ -21,7 +21,7 @@ import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps }
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
-import { APP, TEAM } from "./update/app.ts";
+import { APP, copies, TEAM } from "./update/app.ts";
 import { DEV } from "./dev.ts";
 import { bundleOf, vanished } from "./placement.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
@@ -476,7 +476,8 @@ export async function runAgent(exe: string): Promise<never> {
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).
       about: () =>
         readMac({
-          run: realRun, uid, label: LABEL, identity: DEV ? "dev" : "release", app: DEV ? bundleOf(exe) ?? "" : APP, cli: DEV ? exe : CLI_LINK, ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
+          run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app: DEV ? bundleOf(exe) ?? "" : APP, cli: DEV ? exe : CLI_LINK,
+          ...(DEV ? {} : { pkgId: "is.seams.taskbox", kept: async () => (await copies(realRun, store)).map((c) => c.version) }),
           tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => base.tailnetAddress(),
         }),
     });

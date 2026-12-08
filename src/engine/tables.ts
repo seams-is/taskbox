@@ -362,8 +362,13 @@ const installRows: Row[] = [
       if (u?.phase === "proving") c.out.push({ do: "run-proof" });
       if (u?.phase === "swapping-back" && E<"agent-started">(c).version !== u.from) c.out.push({ do: "swap-back", to: u.from });
       if (c.m.install.state === "removing") c.out.push({ do: "run-removal" });
-      // A pkg installed over a running taskbox: the version that starts is the one installed.
-      if (!u) c.m.install.version = E<"agent-started">(c).version;
+      // A pkg installed over a running taskbox: the version that starts is the one installed. Installer
+      // replaced the app, so no copy of the version that ran before is kept: nothing to go back to until the
+      // next update keeps one (I5). An older copy kept from an earlier update is never what going back means.
+      if (!u && c.m.install.version !== E<"agent-started">(c).version) {
+        c.m.install.version = E<"agent-started">(c).version;
+        delete c.m.install.previous;
+      }
       for (const w of Object.keys(c.m.warm)) if (!E<"agent-started">(c).alive.includes(w)) c.go("WV2", w);
       c.out.push({ do: "delete-stale-runners" });
       sweep(c);
