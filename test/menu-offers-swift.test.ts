@@ -85,6 +85,11 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
     }
     print("column " + col.joined(separator: " "))
     print("before " + json(found))
+    // A click on nothing first: on CI the window's first click only brings it forward.
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 4, y: 4), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     for i in found.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
       let k = knobs(draw(view, nil), scale)[i]
