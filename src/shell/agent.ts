@@ -6,11 +6,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
 import { scrub } from "./secrets.ts";
+import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
 import type { DeviceKey } from "./keys.ts";
 import { skKeyProblem } from "./sshsig.ts";
@@ -19,8 +20,8 @@ import { freshShell, load, type Paths, save, type ShellRecord } from "./store.ts
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
-import { folderIn } from "./work/folder.ts";
-import { archiveProblem, chunkOf, Incoming, sweep, tailOf } from "./upload.ts";
+import { folderIn, plainLog } from "./work/folder.ts";
+import { archiveProblem, chunkOf, Incoming, sweep } from "./upload.ts";
 import { randomBytes } from "node:crypto";
 
 export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeouts and starts
@@ -31,9 +32,9 @@ export const QUIT_TELL_MS = 5_000; // and this long for paired Macs to hear it s
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
-export const OPS = ["about", "vm-list", "vm-stop", "update"] as const;
+export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since"] as const;
 export type Op = (typeof OPS)[number];
-const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac" };
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it" };
 const PLACE_EVERY_MS = 5_000;
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
@@ -81,6 +82,8 @@ export interface AgentDeps {
   update?(o: { check: boolean }): Promise<Record<string, unknown>>;
   // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
   about?(): Promise<MacPart>;
+  // Ends this process cleanly; launchd starts it again. Without it (a test, a checkout), it can't restart itself.
+  restart?(): void;
 }
 
 // A VM of taskbox's, and what it is for, as taskbox vm list shows it.
@@ -132,6 +135,8 @@ export class Agent {
   started = { at: 0, why: "" };
   // What each paired Mac said it answers, at its last status read (OPS); undefined: it didn't say, so it's older.
   private peerOps = new Map<string, readonly string[] | undefined>();
+  // A restart asked for while work runs: who asked. It happens at the first turn with none.
+  private restartFor?: string;
 
   constructor(readonly d: AgentDeps) {}
 
@@ -378,17 +383,40 @@ export class Agent {
 
   // One diagnostic op on a paired Mac. A Mac whose version lacks it says so, with its version, rather than the
   // refusal an older Mac gives a message it doesn't know.
-  async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string }> {
+  // kind: the message that carries it, when that isn't the op's own (log-since rides on read-log).
+  async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}, kind: Message["kind"] = op as Message["kind"]): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string }> {
     const p = this.model.peers[peer];
     if (p?.pairing !== "paired") return { ok: false, why: `${this.model.self.name} isn't paired with ${peer}: taskbox pair ${peer}` };
-    const older = () => {
-      const v = p.read?.status.version;
-      return { ok: false as const, why: `${peer} runs ${v ? `taskbox ${v}` : "an older taskbox"}, which can't ${DOES[op]}. Update it: taskbox update, on ${peer} (or Update… in Taskbox's menu there).` };
-    };
-    if (p.read && this.peerOps.has(peer) && !this.peerOps.get(peer)?.includes(op)) return older();
-    const a = await this.send(peer, op, body);
-    if (!a.ok) return /not a taskbox message for this Mac|isn't something .* takes/.test(a.why) ? older() : { ok: false, why: a.why };
+    if (p.read && this.peerOps.has(peer) && !this.peerOps.get(peer)?.includes(op)) return this.older(peer, op);
+    const a = await this.send(peer, kind, body);
+    if (!a.ok) return /not a taskbox message for this Mac|isn't something .* takes/.test(a.why) ? this.older(peer, op) : { ok: false, why: a.why };
     return { ok: true, body: a.body };
+  }
+
+  private older(peer: string, op: Op): { ok: false; why: string } {
+    const v = this.model.peers[peer]?.read?.status.version;
+    return { ok: false, why: `${peer} runs ${v ? `taskbox ${v}` : "an older taskbox"}, which can't ${DOES[op]}. Update it: taskbox update, on ${peer} (or Update… in Taskbox's menu there).` };
+  }
+
+  // taskbox restart: at once when no work runs, or with now (what runs ends as interrupted); else at the first
+  // turn with none. Logged and shown in the menu here.
+  restart(by: string, now: boolean): { ok: true; said: string } | { ok: false; why: string } {
+    const restart = this.d.restart;
+    if (!restart) return { ok: false, why: `taskbox on ${this.model.self.name} isn't running as its LaunchAgent (it was started by hand), so it can't restart itself: stop it there and start it again` };
+    const who = by === this.model.self.name ? "this Mac" : by;
+    const running = [...Object.values(this.model.items).filter((i) => isActive(i.state)).map((i) => `${i.shape} ${i.id}`), ...Object.values(this.model.services).filter((v) => isOpenService(v.state)).map((v) => `service ${v.id}`)];
+    const them = running.join(", ");
+    const end = running.length > 1 ? "end" : "ends";
+    if (!running.length || now) {
+      this.notice(`${who} restarted taskbox${running.length ? `, ending ${them}` : ""}`);
+      this.restartFor = undefined;
+      // The answer goes first.
+      this.d.clock.after(500, () => restart());
+      return { ok: true, said: running.length ? `restarting taskbox now; ${them} ${end} as interrupted` : "restarting taskbox now" };
+    }
+    this.restartFor = by;
+    this.notice(`${who} asked taskbox to restart: it does once ${them} ${end}`);
+    return { ok: true, said: `taskbox restarts once ${them} ${end}. taskbox restart --now restarts it at once and ends ${running.length > 1 ? "them" : "it"}` };
   }
 
   // --- Each turn ---------------------------------------------------------------------------------------
@@ -399,6 +427,7 @@ export class Agent {
     try {
       await this.observe();
       this.apply({ type: "tick" });
+      if (this.restartFor && idle(this.model)) this.restart(this.restartFor, true);
       for (const id of this.tokens.keys()) if (!["starting", "live"].includes(this.model.services[id]?.state ?? "")) this.tokens.delete(id);
     } finally {
       this.turning = false;
@@ -588,12 +617,13 @@ export class Agent {
   }
 
   // The item's log from offset, and where it stands.
-  logOf(id: string, offset: number, asker = this.model.self.name): LogChunk {
+  // streams: stderr lines keep their mark (ERR, work/folder.ts), for taskbox exec.
+  logOf(id: string, offset: number, asker = this.model.self.name, streams = false): LogChunk {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
     const c = chunkOf(folderIn(this.itemDir(id)).log, Number.isSafeInteger(offset) && offset >= 0 ? offset : 0);
-    return { ok: true, ...c, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state) };
+    return { ok: true, text: streams ? c.text : plainLog(c.text), offset: c.offset, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state) };
   }
 
   // The item's outputs archive here, or why there is none.
@@ -607,16 +637,30 @@ export class Agent {
     return { ok: false, why: `${id} made no outputs: a job's outputs are what it leaves in its out/ folder` };
   }
 
-  // This Mac's log, its last lines, with any secret cut out.
-  logTail(lines = 100): string {
-    return scrub(tailOf(this.d.paths.log, lines), this.tokens.values());
+  // Text with every key and token cut out, the open services' own tokens included.
+  secretless(text: string): string {
+    return scrub(text, this.tokens.values());
   }
 
-  // A paired Mac's item log, or its own log when id is undefined.
-  async remoteLog(peer: string, id: string | undefined, offset: number): Promise<LogChunk | { ok: true; tail: string }> {
-    const a = await this.send(peer, "read-log", { ...(id !== undefined ? { id } : {}), offset });
+  // This Mac's log: its last lines, its lines since a time, or what came after an offset; any secret cut out.
+  ownLog(want: LogWant = { lines: 100 }): LogRead {
+    const r = readLog(this.d.paths.log, want);
+    return { ...r, text: this.secretless(r.text) };
+  }
+
+  // A paired Mac's own log. Its last 100 lines work with any version; by time or from an offset needs log-since.
+  async peerLog(peer: string, want: LogWant = { lines: 100 }): Promise<({ ok: true } & LogRead) | { ok: false; why: string }> {
+    const a = "lines" in want ? await this.send(peer, "read-log", { offset: 0, lines: want.lines }) : await this.remoteOp(peer, "log-since", "since" in want ? { since: want.since } : { offset: want.offset, follow: true }, "read-log");
     if (!a.ok) return { ok: false, why: a.why };
-    if (id === undefined) return { ok: true, tail: String(a.body.tail ?? "") };
+    const b = a.body;
+    if (!("lines" in want) && typeof b.end !== "number") return this.older(peer, "log-since");
+    return { ok: true, text: String(b.tail ?? ""), end: typeof b.end === "number" ? b.end : 0, ...(b.cut === true ? { cut: true } : {}) };
+  }
+
+  // A paired Mac's item log; streams as for logOf.
+  async remoteLog(peer: string, id: string, offset: number, streams = false): Promise<LogChunk> {
+    const a = await this.send(peer, "read-log", { id, offset, ...(streams ? { streams } : {}) });
+    if (!a.ok) return { ok: false, why: a.why };
     const b = a.body;
     if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: `${peer} answered a log taskbox can't read` };
     return { ok: true, text: b.text, offset: b.offset, state: b.state, ...(typeof b.reason === "string" ? { reason: b.reason } : {}), final: b.final === true };
@@ -706,18 +750,23 @@ export class Agent {
     await Promise.all(this.paired().map((p) => this.readPeer(p)));
   }
 
-  async readPeer(peer: string): Promise<void> {
+  // Why it couldn't be read, if it couldn't.
+  async readPeer(peer: string): Promise<string | undefined> {
     const a = await this.send(peer, "status", {});
     if (!a.ok) {
       // Its own signed word that this Mac isn't paired there (P4: told removed).
       if (/isn't paired with/.test(a.why) && !a.unreached) this.apply({ type: "peer-removed", peer });
-      return;
+      return a.why;
     }
     const s = a.body.status as ReturnType<typeof status> | undefined;
     const protocol = typeof a.body.protocol === "number" ? a.body.protocol : 0;
     this.peerOps.set(peer, Array.isArray(a.body.ops) ? (a.body.ops as unknown[]).filter((x): x is string => typeof x === "string") : undefined);
-    if (!s || typeof s !== "object" || s.name !== peer) return this.d.log(`${peer} answered a status taskbox can't read`);
+    if (!s || typeof s !== "object" || s.name !== peer) {
+      this.d.log(`${peer} answered a status taskbox can't read`);
+      return `${peer} answered a status taskbox can't read`;
+    }
     this.apply({ type: "peer-answered", peer, key: a.key, protocol, status: s });
+    return undefined;
   }
 
   // A command for a paired Mac, signed here. A placement whose reply is lost is retried with the same id
@@ -828,14 +877,24 @@ export class Agent {
         // A paired Mac manages this one: it may read its log, and the log of each item it placed here.
         if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
         if (m.body.id === undefined) {
-          this.d.log(`${m.from} read this Mac's log`);
-          return reply({ tail: this.logTail() });
+          const b = m.body;
+          const want: LogWant = typeof b.since === "number" ? { since: b.since } : b.follow === true && typeof b.offset === "number" ? { offset: b.offset } : { lines: typeof b.lines === "number" ? Math.max(1, Math.min(1000, b.lines)) : 100 };
+          // A follow's next reads aren't logged: each would add a line to what it follows.
+          if (!("offset" in want)) this.d.log(`${m.from} read this Mac's log`);
+          const r = this.ownLog(want);
+          return reply({ tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) });
         }
         if (typeof m.body.id !== "string") return reply({ refused: "not a log request" });
-        const c = this.logOf(m.body.id, Number(m.body.offset ?? 0), m.from);
+        const c = this.logOf(m.body.id, Number(m.body.offset ?? 0), m.from, m.body.streams === true);
         return reply(c.ok ? { ...c } : { refused: c.why });
       }
       // A paired Mac manages this one (pairing is the consent): it may read about it and its VMs, and stop one.
+      case "restart":
+        if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
+        {
+          const r = this.restart(m.from, m.body.now === true);
+          return reply(r.ok ? { said: r.said } : { refused: r.why });
+        }
       case "about":
       case "vm-list":
       case "vm-stop": {

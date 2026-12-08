@@ -4,7 +4,7 @@ import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows
 import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
-import { isActive, isFinal, isOpenService, SETUP_STEPS } from "./types.ts";
+import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { BUG } from "./report.ts";
 import { canStart } from "./tables.ts";
 
@@ -61,7 +61,17 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
       return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}) };
     }),
     services: Object.values(m.services).map((v) => ({ id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...((v.reason ?? v.ending?.reason) ? { reason: v.reason ?? v.ending!.reason } : {}) })),
+    ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets }),
   };
+}
+
+// What a paired Mac offers, in words, from its last read: "Offers: VM work, GitHub jobs (Waiting for setup); No
+// secrets". Paused isn't said per offer: the Mac's own word says it. A Mac too old to say: nothing.
+export function peerOffers(s: StatusAnswer | undefined): string | undefined {
+  if (!s || !Array.isArray(s.offered)) return undefined;
+  const rows = s.offered.filter((o) => OFFER_TYPES.includes(o?.type) && OFFER_STATES.includes(o?.state));
+  const words = rows.map((o) => (o.state === "active" || o.state === "paused" ? OFFER_NAMES[o.type] : `${OFFER_NAMES[o.type]} (${OFFER_WORDS[o.state]})`));
+  return `${words.length ? `Offers: ${words.join(", ")}` : "Offers no work"}${s.noSecrets === true ? "; No secrets" : ""}`;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -144,7 +154,7 @@ export interface NeedsYou {
 export interface View {
   self: Headline;
   offered: (OfferRow & { name: string; word: string })[]; // this Mac's services, each in its state
-  peers: { name: string; reach?: ReachState; headline?: Headline; lostContact: string[] }[];
+  peers: { name: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string }[];
   needsYou: NeedsYou[];
   alarms: Alarm[];
   banner?: string;
@@ -159,7 +169,10 @@ export function lostContact(p: Peer, now: number): string[] {
 export function view(m: Model, now: number): View {
   const mine = status(m, now);
   const self = headline(mine);
-  const peers = Object.values(m.peers).map((p) => ({ name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, now) }));
+  const peers = Object.values(m.peers).map((p) => {
+    const offers = p.pairing === "paired" ? peerOffers(p.read?.status) : undefined;
+    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, now), ...(offers ? { offers } : {}) };
+  });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];
   if (self.word === "Needs you") needsYou.push({ mac: m.self.name, text: self.detail, action: self.action ?? "" });

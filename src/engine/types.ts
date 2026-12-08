@@ -200,6 +200,9 @@ export interface StatusAnswer {
   stopped?: boolean;
   // Older Macs leave it out.
   services?: { id: string; state: ServiceState; from: string; until: number; url?: string; reason?: string }[];
+  // What it offers its paired Macs, each in its state, and No secrets. Older Macs leave them out.
+  offered?: { type: OfferType; state: OfferState }[];
+  noSecrets?: boolean;
 }
 
 export interface Peer {

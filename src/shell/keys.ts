@@ -2,8 +2,9 @@
 // ssh-keygen and its Secure Enclave provider. It is presence-free, so the
 // background process can sign every read and answer; it says which Mac signed, never that a person was there.
 // The handle file names the enclave key and holds no secret: copied to another Mac it signs nothing.
+import { NAME } from "./dev.ts";
 import { BUG } from "./report.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "./run.ts";
@@ -12,13 +13,15 @@ import { signsInProcess, skKeyProblem } from "./sshsig.ts";
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
-export const DEVICE_LABEL = "taskbox-device";
 export const PEER_NS = "taskbox-peer";
 // The person key: a second Secure Enclave key, made by Taskbox.app with the access control .userPresence, so
 // each signature needs Touch ID or this Mac's login password, and every Mac can make one. Only the app signs
 // with it (person.ts, app/Sources/PersonKey.swift); it writes the public key here for the agent to pin.
 export const PERSON_PUB = "person.pub";
 const SIGN_MS = 20_000;
+// A new device key's label: taskbox-device, or taskbox-dev-device in a dev build, then a random tag, so no two
+// keys share one: ssh-keygen -K names its files by label, and a dev build's keys are never the install's.
+export const deviceLabel = (): string => `${NAME}-device-${randomBytes(4).toString("hex")}`;
 
 export interface DeviceKey {
   key: string; // "sk-ecdsa-sha2-nistp256@openssh.com <base64>"
@@ -34,7 +37,7 @@ export async function enclaveKey(run: Runner, dir: string): Promise<DeviceKey | 
   chmodSync(dir, 0o700);
   const handle = join(dir, "device");
   if (!existsSync(`${handle}.pub`)) {
-    const made = await makeKey(run, dir, handle, DEVICE_LABEL, "none");
+    const made = await makeKey(run, dir, handle, deviceLabel());
     if (made) return { why: made };
   }
   const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
@@ -59,31 +62,41 @@ export function readPersonKey(dir: string): string | undefined {
   }
 }
 
-// Presence-free (-t none), so the background process can sign. Only an identity made just now is taken, never
-// one already listed.
-async function makeKey(run: Runner, dir: string, handle: string, label: string, type: "none"): Promise<string | undefined> {
-  const list = async () => {
+// Presence-free (-t none), so the background process can sign. The label is new (deviceLabel), so the one key
+// listed under it is the one made just now, and a failure deletes it rather than leave it in the Secure Enclave.
+async function makeKey(run: Runner, dir: string, handle: string, label: string): Promise<string | undefined> {
+  const listed = async () => {
     const r = await run([SC_AUTH, "list-ctk-identities"], { limitMs: 30_000, maxBytes: 200_000 });
     return r.code === 0 ? labelHashes(r.stdout, label) : undefined;
   };
-  const before = await list();
-  if (!before) return "sc_auth can't list this Mac's keys";
-  const r = await run([SC_AUTH, "create-ctk-identity", "-l", label, "-k", "p-256-ne", "-t", type], { limitMs: 60_000, maxBytes: 64_000 });
-  if (r.code !== 0) return `sc_auth couldn't make a Secure Enclave key (exit ${r.code})`;
-  const made = ((await list()) ?? []).filter((h) => !before.includes(h));
-  if (made.length !== 1) return made.length ? `sc_auth made ${made.length} keys labelled ${label}, expected 1` : `sc_auth made no key labelled ${label}`;
+  const failed = async (why: string) => {
+    const hashes = await listed();
+    if (!hashes) return `${why}; the key it made may be left: sc_auth list-ctk-identities shows it, labelled ${label}`;
+    const left: string[] = [];
+    for (const h of hashes) if ((await run([SC_AUTH, "delete-ctk-identity", "-h", h], { limitMs: 30_000, maxBytes: 64_000 })).code !== 0) left.push(h);
+    return left.length ? `${why}; sc_auth couldn't delete the key it made: ${left.map((h) => `sc_auth delete-ctk-identity -h ${h}`).join(" and ")} deletes it` : why;
+  };
+  const r = await run([SC_AUTH, "create-ctk-identity", "-l", label, "-k", "p-256-ne", "-t", "none"], { limitMs: 60_000, maxBytes: 64_000 });
+  if (r.code !== 0) return failed(`sc_auth couldn't make a Secure Enclave key (exit ${r.code})`);
+  const made = (await listed()) ?? [];
+  if (made.length !== 1) return failed(made.length ? `sc_auth made ${made.length} keys labelled ${label}, expected 1` : `sc_auth made no key labelled ${label}`);
   const tmp = mkdtempSync(join(dir, "export-"));
   try {
-    // -K writes every key the provider holds into the folder it runs in; only this one's pair is kept.
-    const got = await run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: 60_000, maxBytes: 64_000, cwd: tmp, env: { SSH_SK_PROVIDER: SK_PROVIDER, SSH_ASKPASS: "/usr/bin/true", SSH_ASKPASS_REQUIRE: "force" } });
-    if (got.code !== 0) return `ssh-keygen couldn't read the new key (exit ${got.code})`;
+    // -K writes every key the provider holds into the folder it runs in, a file per label, and asks before it
+    // writes over one: other keys can share a label, so it is told yes. Only this key's pair is kept.
+    const got = await run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: 60_000, maxBytes: 64_000, cwd: tmp, stdin: new TextEncoder().encode("y\n".repeat(1000)), env: { SSH_SK_PROVIDER: SK_PROVIDER, SSH_ASKPASS: "/usr/bin/true", SSH_ASKPASS_REQUIRE: "force" } });
+    if (got.code !== 0) return await failed(`ssh-keygen couldn't read the new key (exit ${got.code})`);
     const lineOf = (f: string) => readFileSync(join(tmp, f), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
     const pub = readdirSync(tmp).find((f) => f.endsWith(".pub") && !skKeyProblem(lineOf(f)) && pointHash(lineOf(f)) === made[0]);
-    if (!pub) return "ssh-keygen didn't list the new key";
+    if (!pub) return await failed("ssh-keygen didn't list the new key");
+    writeFileSync(join(dir, "made"), `${made[0]}\n`, { mode: 0o600 });
     renameSync(join(tmp, pub.slice(0, -4)), handle);
     renameSync(join(tmp, pub), `${handle}.pub`);
-    writeFileSync(join(dir, "made"), `${made[0]}\n`, { mode: 0o600 });
     return undefined;
+  } catch (e) {
+    rmSync(handle, { force: true });
+    rmSync(join(dir, "made"), { force: true });
+    return await failed(`taskbox couldn't keep the new key in ${dir}: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

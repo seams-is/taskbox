@@ -16,6 +16,7 @@ struct PeerView: Decodable, Identifiable {
   let reach: String?
   let headline: Headline?
   let lostContact: [String]
+  let offers: String? // what it offers, from its last read (peerOffers in src/engine/view.ts); none from an older Mac
   var id: String { name }
 }
 
@@ -136,7 +137,6 @@ struct Reply: Decodable {
   var none: String?
   var ready: String?
   var version: String?
-  var lines: [String]? // taskbox about, as the CLI prints it (src/shell/about.ts)
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
   var confirm: Bool?
   var ends: [String]?

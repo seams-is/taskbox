@@ -55,7 +55,7 @@ struct MenuContent: View {
     MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
     ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
-      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
+      MacRow(name: p.name, here: false, headline: p.headline, offers: p.offers, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
     }
     if !s.view.needsYou.isEmpty {
       Divider()
@@ -129,17 +129,9 @@ struct MenuContent: View {
     }
   }
 
-  // taskbox about for one Mac, here or paired: which taskbox runs there, since when, and the Mac under it.
+  // taskbox about for one Mac, here or paired, in its own window (Diagnose.swift).
   private func about(_ name: String, on: String?) {
-    note = "Reading about \(name)…"
-    noteIsSteps = true
-    Task { @MainActor in
-      var req: [String: Any] = ["op": "about"]
-      if let on { req["on"] = on }
-      let r = await Agent.ask(req)
-      note = r.ok ? (r.lines ?? []).joined(separator: "\n") : (r.why ?? "taskbox refused, without a reason: \(Report.bug)")
-      noteIsSteps = r.ok
-    }
+    Diagnose.show(.about, name: name, on: on)
   }
 
   private func remove(_ me: String) {
@@ -223,6 +215,7 @@ struct MacRow: View {
   let name: String
   let here: Bool
   let headline: Headline?
+  var offers: String? = nil // another Mac's offers, read-only: only that Mac changes them
   let items: [ItemRow]
   let services: [ServiceRow]
   let generation: Int?
@@ -242,6 +235,7 @@ struct MacRow: View {
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
       }
+      if let offers { Text(offers).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       ForEach(items.filter(\.live)) { i in
         // A waiting item says what it waits for.
         let why = i.state == "waiting" ? i.reason.map { ": \($0)" } ?? "" : ""
@@ -264,7 +258,7 @@ struct MacRow: View {
   }
 }
 
-// A Mac row's other actions, in one small menu: About this Mac, Pause now (when something runs) and, for a
+// A Mac row's other actions, in one small menu: About this Mac, Log, Make a report, Pause now (when something runs) and, for a
 // paired Mac, Unpair. The last two ask first, naming what they end; neither needs a person's yes (docs/engine.md rule 1).
 struct RowActions: View {
   let name: String
@@ -296,6 +290,8 @@ struct RowActions: View {
     let live = headline.map { $0.grey != true } ?? false
     Menu {
       Button("About this Mac") { about() }
+      Button("Log") { Diagnose.show(.log, name: name, on: here ? nil : name) }
+      Button("Make a report") { Diagnose.show(.report, name: name, on: here ? nil : name) }
       if live && !running.isEmpty { Button("Pause now…") { asking = .pauseNow } }
       if !here { Button("Unpair…") { asking = .unpair } }
     } label: { Image(systemName: "ellipsis.circle") }

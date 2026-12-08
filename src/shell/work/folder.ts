@@ -24,6 +24,12 @@ export function freshFolder(dir: string): Folder {
   return f;
 }
 
+// In a host item's log, a line the command wrote to stderr starts with ERR, and taskbox's own note with NOTE:
+// taskbox exec keeps them apart from stdout, and every other reader gets the log without them (plainLog).
+export const ERR = "\u0002";
+export const NOTE = "\u0003";
+export const plainLog = (text: string) => text.replace(/^[\u0002\u0003]/gm, "");
+
 export function appendLog(f: Folder, line: string): void {
   try {
     appendFileSync(f.log, `${line}\n`, { mode: 0o600 });
