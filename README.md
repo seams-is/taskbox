@@ -73,7 +73,7 @@ That gives a public URL for a server in its own Linux VM, closed after `--for`. 
 
 ## Build
 
-`release/build.sh OUT` builds the installer pkg, with Taskbox.app only inside it; `app/build.sh` builds an ad hoc app in `app/build.noindex` to work on. [docs/release.md](docs/release.md) says how a release is signed and published. [docs/engine.md](docs/engine.md) describes the state machine both run. `bun test` runs the tests.
+`release/build.sh OUT` builds the installer pkg, with Taskbox.app only inside it; `app/build.sh` builds Taskbox Dev in `app/build.noindex` to work on: its own app (`is.seams.taskbox.dev`, its own agent and folders), never the installed one. [docs/release.md](docs/release.md) says how a release is signed and published. [docs/engine.md](docs/engine.md) describes the state machine both run. `bun test` runs the tests.
 
 ## Licences
 

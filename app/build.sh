@@ -3,7 +3,10 @@
 # process) in Contents/Helpers, and the LaunchAgent that SMAppService registers. With IDENTITY (a Developer ID
 # Application SHA-1 from the keychain) it signs with the hardened runtime and a secure timestamp, else ad hoc.
 # --notarize then submits it with the keychain profile taskbox-notary and staples the ticket.
-# Usage: [IDENTITY=SHA1] [BUN=path] [BUILD=dir] app/build.sh [--notarize]
+# KIND=release builds the app as it ships (is.seams.taskbox); KIND=dev, the default without IDENTITY, builds a
+# separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts), so a dev build never
+# registers over the installed app or is found in its place.
+# Usage: [IDENTITY=SHA1] [KIND=release|dev] [BUN=path] [BUILD=dir] app/build.sh [--notarize]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
@@ -14,13 +17,22 @@ version=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' "$repo/src/sh
 pin=$(sed -n 's|.*bun-v\([0-9.]*\)/bun-darwin-aarch64.zip.*|\1|p' "$repo/versions.json")
 [ "$("$bun" --version)" = "$pin" ] || echo "note: bun $("$bun" --version) builds this engine; releases use the pinned bun $pin" >&2
 
+if [ -n "${IDENTITY:-}" ]; then kind=${KIND:-release}; else kind=${KIND:-dev}; fi
+case "$kind" in
+  release) id=is.seams.taskbox name=Taskbox define=() ;;
+  dev) id=is.seams.taskbox.dev name="Taskbox Dev" define=(--define TASKBOX_DEV=true) ;;
+  *) echo "KIND is release or dev, not $kind" >&2; exit 2 ;;
+esac
+
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents"
-(cd "$repo" && "$bun" build --compile src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null)
+(cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null)
 /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 \
   -o "$app/Contents/MacOS/Taskbox" "$here"/Sources/*.swift
-sed "s/VERSION/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
-cp "$here/is.seams.taskbox.agent.plist" "$app/Contents/Library/LaunchAgents/"
+sed -e "s/VERSION/$version/g" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
+  "$here/Info.plist" > "$app/Contents/Info.plist"
+sed -e "s/is\.seams\.taskbox\.agent/$id.agent/" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
+  "$here/is.seams.taskbox.agent.plist" > "$app/Contents/Library/LaunchAgents/$id.agent.plist"
 # The release keys the engine pins, and a change of them signed by the keys before, for the updater to check.
 mkdir -p "$app/Contents/Resources/signers"
 for f in allowed_signers transition.json transition.json.sig; do
@@ -43,4 +55,4 @@ if [ "${1:-}" = --notarize ]; then
   /usr/bin/xcrun stapler staple "$app"
   rm "$out/Taskbox.zip" "$out/notary.txt"
 fi
-echo "built $app ($version)"
+echo "built $app ($version, $kind: $id)"

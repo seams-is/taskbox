@@ -4,6 +4,29 @@
 import Foundation
 import Security
 
+// A dev build (app/build.sh's default) is its own app, as src/shell/dev.ts: bundle ID is.seams.taskbox.dev, its
+// own agent and folders named taskbox-dev, so it never registers over the installed app or shares its state.
+enum Identity {
+  static let dev = (Bundle.main.bundleIdentifier ?? "").hasSuffix(".dev")
+  // The folder name under Application Support and Logs.
+  static let name = dev ? "taskbox-dev" : "taskbox"
+}
+
+// What the app does when macOS says the background process is on but nothing answers.
+enum Heal {
+  // How long nothing answers before the app registers the background process again: well past a start.
+  static let after: TimeInterval = 60
+
+  enum Step: Equatable { case wait, reregister, report }
+
+  // downFor: seconds nothing has answered while macOS says it's on. ownCopy: this app may register it (the
+  // installed copy, or a dev build). Once per outage: if registering again didn't bring it back, it reports.
+  static func step(downFor: TimeInterval, tried: Bool, ownCopy: Bool) -> Step {
+    if downFor < after { return .wait }
+    return ownCopy && !tried ? .reregister : .report
+  }
+}
+
 enum Placement {
   static let installed = "/Applications/Taskbox.app"
 

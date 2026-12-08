@@ -3,6 +3,7 @@
 // crash or power cut leaves the old file or the new one, never half of either.
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { NAME } from "./dev.ts";
 import { checkInvariants, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
 
 export interface Paths {
@@ -16,7 +17,7 @@ export interface Paths {
   log: string;
 }
 
-export const pathsFor = (home: string, dir = join(home, "Library", "Application Support", "taskbox")): Paths => ({
+export const pathsFor = (home: string, dir = join(home, "Library", "Application Support", NAME)): Paths => ({
   dir,
   state: join(dir, "state.json"),
   socket: join(dir, "agent.sock"),
@@ -24,7 +25,7 @@ export const pathsFor = (home: string, dir = join(home, "Library", "Application 
   key: join(dir, "key"),
   marker: join(dir, "updating.json"),
   binding: join(dir, "binding.json"),
-  log: join(home, "Library", "Logs", "taskbox", "agent.log"),
+  log: join(home, "Library", "Logs", NAME, "agent.log"),
 });
 
 // The shell's own records beside the model: where each paired Mac answers, and the agent's past starts.

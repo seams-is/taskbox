@@ -34,7 +34,7 @@ rm -f "$OUT/engine"
 echo "engine $(shasum -a 256 "$OUT/engine" | cut -c1-64)"
 APPDIR=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-app.XXXXXX")
 trap 'rm -rf "$APPDIR"' EXIT
-BUILD="$APPDIR/build.noindex" BUN=$BUN /bin/bash "$REPO/app/build.sh"
+KIND=release BUILD="$APPDIR/build.noindex" BUN=$BUN /bin/bash "$REPO/app/build.sh"
 # An ad hoc build's engine runs from anywhere, and reads nothing beside itself.
 [ -n "${IDENTITY:-}" ] || (cd / && "$APPDIR/build.noindex/Taskbox.app/Contents/Helpers/taskbox" help < /dev/null > /dev/null)
 /bin/sh "$HERE/pkg.sh" "$APPDIR/build.noindex/Taskbox.app" "$OUT" $NOTARIZE

@@ -13,20 +13,22 @@ import { connectGithub, readGithub, realGithubSys } from "./setup/github.ts";
 import { ask, request, send } from "./socket.ts";
 import { pack, unpackInto } from "./source.ts";
 import { pathsFor } from "./store.ts";
-import { misplaced } from "./placement.ts";
+import { bundleOf, misplaced } from "./placement.ts";
+import { DEV } from "./dev.ts";
 
 const argv = process.argv.slice(2);
 const paths = pathsFor(homedir());
 
 // A release copy outside /Applications (placement.ts) does nothing: no agent, no command.
-const stray = await misplaced(realRun, realpathSync(process.execPath));
+const exe = realpathSync(process.execPath);
+const stray = await misplaced(realRun, exe);
 if (stray) {
   console.error(stray);
   process.exit(1);
 }
 
 if (argv[0] === "agent" && argv[1] === "run") {
-  await runAgent();
+  await runAgent(exe);
 } else {
   const notRunning = (e: unknown) => ({ ok: false, why: `taskbox isn't running on this Mac (${(e as Error).message}). Open Taskbox, which starts it; its log is ${paths.log}.` });
   // Nothing answers: Taskbox.app starts the background process (it registers it with macOS), so open it and
@@ -34,7 +36,8 @@ if (argv[0] === "agent" && argv[1] === "run") {
   let started: Promise<boolean> | undefined;
   const start = () =>
     (started ??= (async () => {
-      if (!(await startViaApp({ run: realRun })).ok) return false;
+      // A dev build's CLI opens its own app, never the installed one.
+      if (!(await startViaApp({ run: realRun, ...(DEV ? { app: bundleOf(exe) ?? "" } : {}) })).ok) return false;
       for (let i = 0; i < 60; i++) {
         if (await ask(paths.socket, { op: "view" }).then(() => true, () => false)) return true;
         await realClock.sleep(500);

@@ -7,11 +7,23 @@ import { APP, CODESIGN } from "./update/app.ts";
 
 const IN_APP = /^(\/.+\.app)\/Contents\/Helpers\/taskbox$/;
 
+// The app exe is the engine of, if it is one.
+export const bundleOf = (exe: string): string | undefined => IN_APP.exec(exe)?.[1];
+
 // The bundle exe sits in, when it is the engine inside an app other than the installed one; else undefined.
 export const otherBundle = (exe: string): string | undefined => {
-  const app = IN_APP.exec(exe)?.[1];
+  const app = bundleOf(exe);
   return app && app !== APP ? app : undefined;
 };
+
+// Why the background process at exe should stop, or undefined: its app was deleted (launchd would otherwise
+// keep a process from a bundle in the Trash), or it isn't a dev build and runs from an app other than the
+// installed one. Once it exits, the app it belongs to registers it again from where it is now.
+export function vanished(exe: string, dev: boolean, exists: (p: string) => boolean): string | undefined {
+  if (!exists(exe)) return `stopping: this background process's file, ${exe}, is gone (its app was moved or deleted). Taskbox registers it again when it opens.`;
+  const other = dev ? undefined : otherBundle(exe);
+  return other ? `stopping: this background process runs from ${other}, not ${APP}. Taskbox in Applications registers it again from there.` : undefined;
+}
 
 // The team that signed a file, "" when it is signed ad hoc or not at all.
 export async function teamOf(run: Runner, path: string): Promise<string> {
