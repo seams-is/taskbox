@@ -1,6 +1,7 @@
 // A release runs only from /Applications/Taskbox.app, as the engine does (src/shell/placement.ts): the pkg puts
 // Softnet and the CLI link beside that copy, and macOS keeps one background item per bundle ID, so a copy
-// elsewhere would take it over without them. A build signed ad hoc (dev, the tests) runs anywhere.
+// elsewhere would take it over without them. A dev build (its own bundle ID, Identity) and a build signed ad hoc
+// (the tests) run anywhere.
 import Foundation
 import Security
 
@@ -31,8 +32,8 @@ enum Placement {
   static let installed = "/Applications/Taskbox.app"
 
   // team: the team that signed this app, "" when ad hoc, nil when it can't be read (then it counts as a release).
-  static func runs(team: String?, bundle: String) -> Bool {
-    bundle == installed || team == ""
+  static func runs(team: String?, bundle: String, dev: Bool = Identity.dev) -> Bool {
+    dev || bundle == installed || team == ""
   }
 
   enum Offer: Equatable { case move, openInstalled, neither }

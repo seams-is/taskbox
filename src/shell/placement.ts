@@ -1,7 +1,8 @@
 // A release runs only from /Applications/Taskbox.app: the pkg places Softnet and the CLI link beside that copy,
 // and macOS's background item is one per bundle ID, so a second copy (a build folder, a download) would take it
 // over without them. The engine in any other Taskbox.app signed by a team refuses to start, the CLI and the
-// background process alike. One signed ad hoc (a dev build, a test's) runs anywhere, as does bun in a checkout.
+// background process alike. A dev build (dev.ts) runs anywhere, whoever signed it, as do one signed ad hoc (a
+// test's) and bun in a checkout.
 import type { Runner } from "./run.ts";
 import { APP, CODESIGN } from "./update/app.ts";
 

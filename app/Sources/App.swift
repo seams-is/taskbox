@@ -43,7 +43,6 @@ struct TaskboxApp: App {
 struct MenuIcon: View {
   let feed: Feed
   @Environment(\.openWindow) private var openWindow
-  @State private var offeredSetup = false
 
   // What needs a person: each "Needs you" row and alarm, or 1 when taskbox isn't answering.
   private var count: Int {
@@ -56,15 +55,10 @@ struct MenuIcon: View {
       Image(systemName: count > 0 ? "exclamationmark.triangle.fill" : "shippingbox")
       if count > 0 { Text("\(count)").monospacedDigit() }
     }
-      // A Mac that isn't set up opens setup once, at launch.
-      .onChange(of: feed.snapshot?.install) { _, install in
-        guard let install, !offeredSetup else { return }
-        offeredSetup = true
-        if install != "installed" {
-          openWindow(id: "setup")
-          NSApp.activate()
-        }
-      }
+      .modifier(OfferSetup(install: feed.snapshot?.install) {
+        openWindow(id: "setup")
+        NSApp.activate()
+      })
       .task { await Snapshotter.runIfAsked(feed) }
   }
 }
