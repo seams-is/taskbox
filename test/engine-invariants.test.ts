@@ -73,10 +73,9 @@ describe("3. A paused box admits nothing new", () => {
     expect(b.item("j").state).toBe("waiting");
     b.no({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 }, /paused/);
     expect(b.ok({ type: "warm-took-job", vm: "warm-1", item: { id: "g", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(g)"]);
-    // Asking work may be approved while paused; it then waits.
+    // Host work from a paired Mac is placed while paused; it then waits.
     paired(b);
     b.submit({ id: "h", kind: "host" }, b.from(MAC_B));
-    b.ok({ type: "approve", by: b.me(), id: "h" });
     expect(b.item("h").state).toBe("waiting");
   });
 });
@@ -143,7 +142,6 @@ describe("6. Capacity is never exceeded", () => {
     b.submit({ id: "huge", memoryGB: 45 });
     expect(b.item("huge").state).toBe("waiting");
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 8 });
-    b.ok({ type: "approve", by: b.me(), id: "whole" });
     expect(b.item("whole").state).toBe("waiting");
     // The person's own VMs count too, and are never touched.
     b.ok({ type: "facts", facts: { vms: [{ name: "own", os: "macos", taskbox: false, memoryGB: 4 }] } });

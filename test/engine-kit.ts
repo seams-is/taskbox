@@ -13,7 +13,7 @@ export const S = 1000;
 export const M = 60 * S;
 export const H = 60 * M;
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
-export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, noSecrets: false };
+export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, noSecrets: false, ask: false };
 
 // Every row that fired in any test, for the check that each declared transition is exercised.
 export const FIRED = new Set<string>();

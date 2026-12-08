@@ -8,7 +8,7 @@ import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
 import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
 
-const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false };
+const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
 
 function fakeMac() {
   const m = { pressure: "1", now: 0, softnet: true, paired: 0 };

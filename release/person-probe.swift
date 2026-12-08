@@ -9,7 +9,7 @@ do {
   case "ensure": print(try PersonKey.ensure())
   case "sign":
     let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-    print(try PersonKey.sign(text, reason: "approve ws on this Mac (the taskbox self-test)"), terminator: "")
+    print(try PersonKey.sign(text, reason: "remove taskbox from this Mac (the taskbox self-test)"), terminator: "")
   default:
     FileHandle.standardError.write(Data("usage: person-probe ensure|sign\n".utf8))
     exit(2)

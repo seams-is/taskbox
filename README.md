@@ -40,7 +40,7 @@ taskbox run --kind macos --on taskbox-1 --out results -- xcodebuild test
 taskbox run --whole-mac --on taskbox-1
 ```
 
-A person approves it in Taskbox's menu on that Mac, with Touch ID or its password. The Mac is then yours, as its logged-in user, over Screen Sharing or ssh; new jobs wait until `taskbox job end ID taskbox-1`.
+Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, as its logged-in user, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host or whole-Mac request from another Mac.
 
 ## Secrets
 
