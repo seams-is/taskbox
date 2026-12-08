@@ -40,7 +40,7 @@ function world() {
 
   const clone = { head: COMMIT, status: "" };
   const git = async (a: string[]): Promise<Run> => ok(a[0] === "rev-parse" ? `${clone.head}\n` : clone.status);
-  const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, touches: 0, tags: 0, builds: 0, built: ENGINE };
+  const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, listFails: false, releases: [] as Record<string, unknown>[], older: new Map<string, { statement: string; revokes: string }>(), touches: 0, tags: 0, builds: 0, built: ENGINE };
   const said: string[] = [];
   const gh = async (a: string[]): Promise<Run> => {
     const path = a[0] === "api" ? a[1]! : "";
@@ -55,11 +55,21 @@ function world() {
       const run = { id: 7, head_branch: "v3.0.1", head_sha: COMMIT, path: ".github/workflows/release.yml", html_url: URL };
       return ok({ workflow_runs: n === 0 ? [] : [{ ...run, ...(n === 1 ? { status: "waiting" } : { status: "completed", conclusion: "success" }) }] });
     }
-    if (path.endsWith("/releases/latest")) return no("gh: Not Found (HTTP 404)");
+    if (path.includes("/releases?per_page=")) {
+      expect(a.slice(2)).toEqual(["--paginate", "--slurp"]);
+      return g.listFails ? no("gh: Bad Gateway (HTTP 502)") : ok([g.releases.slice(0, 1), g.releases.slice(1)]);
+    }
     if (path.endsWith(`/git/commits/${COMMIT}`)) return ok({ tree: { sha: s.tree } });
     if (path.endsWith("/pulls/61")) return ok({ merged: true, base: { ref: "main" }, merge_commit_sha: COMMIT, title: "Release 3.0.1", user: { login: "pat" } });
     if (path.includes("/compare/main...")) return ok({ status: "identical" });
     if (a[0] === "release" && a[1] === "view") return g.draft ? ok({ isDraft: !g.published, url: "https://github.com/x", assets: [...g.draft.keys()].map((name) => ({ name })) }) : no("release not found");
+    if (a[0] === "release" && a[1] === "download" && a[2] !== "v3.0.1") {
+      const o = g.older.get(a[2]!);
+      if (!o) return no(`unexpected gh ${a.join(" ")}`);
+      writeFileSync(join(a[a.indexOf("--dir") + 1]!, "statement.json"), o.statement);
+      writeFileSync(join(a[a.indexOf("--dir") + 1]!, REVOKES), o.revokes);
+      return ok();
+    }
     if (a[0] === "release" && a[1] === "download") {
       for (const [n, b] of g.draft!) writeFileSync(join(a[a.indexOf("--dir") + 1]!, n), b);
       return ok();
@@ -173,5 +183,39 @@ test("a draft without the revoke list its statement names stops the release: not
   };
   expect(await release(w.d, "3.0.1")).toBe(1);
   expect(w.said.at(-1)).toBe(`failed   the draft has no ${REVOKES}, which its statement names, and the updater refuses a release without it. Delete the draft and re-run the release run.`);
+  expect([w.g.touches, w.g.published]).toEqual([0, false]);
+}, 30_000);
+
+// A previous release that holds a revoke the draft lacks, as GitHub lists it: pre-releases only, out of order.
+function olderRelease(w: ReturnType<typeof world>, version: string, revoked: string[]) {
+  const revokes = revokeListText(revoked);
+  const st = statementText(statementFor(version, { assets: { [REVOKES]: sha(new TextEncoder().encode(revokes)) } }));
+  w.g.older.set(`v${version}`, { statement: st, revokes });
+  return { tag_name: `v${version}`, draft: false, prerelease: true, assets: [{ name: REVOKES }] };
+}
+
+test("the previous release is the highest version below this one, pre-releases included, by version not date", async () => {
+  const w = world();
+  const rc10 = olderRelease(w, "3.0.1-rc.10", ["a".repeat(64)]);
+  const rc9 = olderRelease(w, "3.0.1-rc.9", []);
+  // rc.10 sorts after rc.9; a draft of the same version and a later version are no candidates.
+  w.g.releases = [rc9, { tag_name: "v3.0.1", draft: true, assets: [] }, { tag_name: "v3.0.2-rc.1", draft: false, assets: [] }, rc10];
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said.at(-1)).toBe("failed   the draft's revoke list drops a revoke v3.0.1-rc.10 holds. Delete the draft and re-run the release run.");
+  expect([w.g.touches, w.g.published]).toEqual([0, false]);
+}, 30_000);
+
+test("with no earlier release the check has nothing to compare and goes on", async () => {
+  const w = world();
+  w.g.releases = [{ tag_name: "v3.0.2-rc.1", draft: false, assets: [] }];
+  expect(await release(w.d, "3.0.1")).toBe(0);
+  expect(w.g.published).toBe(true);
+}, 30_000);
+
+test("a release list GitHub doesn't give stops the release: the revoke check is never skipped", async () => {
+  const w = world();
+  w.g.listFails = true;
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said.at(-1)).toStartWith("failed   GitHub didn't list the releases: gh: Bad Gateway (HTTP 502).");
   expect([w.g.touches, w.g.published]).toEqual([0, false]);
 }, 30_000);
