@@ -16,6 +16,7 @@ struct PeerView: Decodable, Identifiable {
   let reach: String?
   let headline: Headline?
   let lostContact: [String]
+  let offers: String? // what it offers, from its last read (peerOffers in src/engine/view.ts); none from an older Mac
   var id: String { name }
 }
 

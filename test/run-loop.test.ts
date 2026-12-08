@@ -201,5 +201,8 @@ describe("check, log and the duplicates", () => {
     const text = show(v, 0).join("\n");
     expect(text).toContain("If they match, approve in Taskbox on each");
     expect(text).not.toContain("pair confirm");
+    // Another Mac's offers show under its line, read-only; an older Mac's, nothing.
+    const peers = [{ name: "taskbox-1", headline: { word: "Ready", detail: "" }, lostContact: [], offers: "Offers: VM work; No secrets" }, { name: "mac-c", headline: { word: "Ready", detail: "" }, lostContact: [] }];
+    expect(show({ name: "mac-a", view: { peers, self: { word: "Ready", detail: "" }, needsYou: [], alarms: [] } }, 0)).toEqual(["mac-a       Ready", "taskbox-1   Ready", "  Offers: VM work; No secrets", "mac-c       Ready"]);
   });
 });

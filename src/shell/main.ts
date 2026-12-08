@@ -154,7 +154,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (view.banner) out.push(view.banner);
   const width = Math.max(name.length, ...view.peers.map((p) => p.name.length)) + 2;
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
-  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
+  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.offers ? [`  ${p.offers}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
   for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
