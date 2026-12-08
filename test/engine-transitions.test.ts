@@ -532,33 +532,45 @@ describe("Item", () => {
 });
 
 describe("Pairing", () => {
-  test("P1 to P2: a code on both screens, confirmed by a person here, pins the key", () => {
+  test("P1 to P2: a code on both screens, compared and approved by a person here, pins the key", () => {
     const b = installed();
     b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /person at this Mac/);
     let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
-    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913" }]);
-    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, theirCode: "482913" }, /Touch ID/);
-    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913", asked: false }]);
+    expect(b.m.peers[MAC_B]?.asked).toBeUndefined();
+    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, code: "482913" }, /approve the pairing in Taskbox on this Mac \(Touch ID/);
+    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B });
     expect(r.effects).toEqual([{ do: "pin-key", peer: MAC_B, key: KEY_B }]);
+    // Asked from the other Mac: this one says so ("MAC wants to pair"), and its person approves just the same.
     const asked = installed();
-    asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
-    expect(asked.m.peers[MAC_C]?.pairing).toBe("pairing");
+    r = asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
+    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_C, code: "111111", asked: true }]);
+    expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "pairing", asked: true });
+    asked.ok({ type: "confirm-code", by: asked.me(), peer: MAC_C, code: "111111" });
+    expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "paired", key: KEY_C });
+    expect(asked.m.peers[MAC_C]?.asked).toBeUndefined();
     new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up taskbox first/);
   });
 
-  test("P3: a mismatch, a cancel or 5 minutes ends pairing with nothing kept", () => {
+  test("P3: approving a code that isn't this pairing's, a deny or 5 minutes ends pairing with nothing kept", () => {
     const b = installed();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "222222" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "222222" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "not-paired" });
     expect(b.m.peers[MAC_B]?.key).toBeUndefined();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
     b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_B });
+    expect(b.m.peers[MAC_B]?.code).toBeUndefined();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
-    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "111111" }, /expired/);
+    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "111111" }, /expired/);
     b.tick();
     expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
+    // Denied on the Mac that was asked: nothing kept, not even who asked.
+    b.ok({ type: "pair-asked", peer: MAC_C, code: "444444", key: KEY_C });
+    b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_C });
+    expect(b.m.peers[MAC_C]).toMatchObject({ pairing: "not-paired" });
+    expect([b.m.peers[MAC_C]?.asked, b.m.peers[MAC_C]?.askedKey]).toEqual([undefined, undefined]);
   });
 
   test("P4: Unpair, or the peer's removed notice, forgets the key; its requests are then refused", () => {
@@ -577,7 +589,7 @@ describe("Pairing", () => {
     b.no({ type: "pause", by: b.from(MAC_B, KEY_B) }, /doesn't trust/);
     b.no({ type: "pause", by: b.from(MAC_B, "key-b-2") }, /doesn't trust/);
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "333333", key: "key-b-2" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "333333" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "333333" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: "key-b-2" });
     answer(b, MAC_B, {}, "key-b-3");
     b.ok({ type: "forget", by: b.me(), peer: MAC_B });
@@ -906,7 +918,7 @@ describe("security review fixes", () => {
     b.ok({ type: "pair-asked", peer: MAC_B, code: "482913", key: KEY_B, person: "person-b" });
     // Another Mac asking under the same name while this pairing is open is refused: the first ask stands.
     b.no({ type: "pair-asked", peer: MAC_B, code: "482913", key: "key-evil" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B, personKey: "person-b" });
     expect(b.m.peers[MAC_B]?.askedKey).toBeUndefined();
     // A paired Mac's name can't be asked for again from the tailnet.

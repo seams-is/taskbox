@@ -1,4 +1,4 @@
-// Macs talking: pairing with six digits, signed reads every 15 s, grey at 40 s, Offline or Waiting for login at
+// Macs talking: pairing by comparing six digits, signed reads every 15 s, grey at 40 s, Offline or Waiting for login at
 // 3 min, signed changes, and every way a message that shouldn't count is refused.
 import { describe, expect, test } from "bun:test";
 import { confirm, FakeClock, installed, mac, Net, OFFERS, proof, settle, testKey, yes, type Mac } from "./shell-kit.ts";
@@ -18,13 +18,16 @@ async function pairedPair(o: { setup?: boolean } = {}) {
   return { clock, net, a, b };
 }
 
+// mac-a adds mac-b; each person compares the code on their own screen with the other's and approves it.
 async function pair(a: Mac, b: Mac) {
   const r = await a.agent.pair("mac-b");
   if (!r.ok) throw new Error(r.why);
-  const theirs = b.agent.pairing().find((p) => p.peer === "mac-a")!.code;
-  expect(theirs).toBe(r.code); // both screens show the same six digits
-  expect((await confirm(a, "mac-b", theirs)).ok).toBe(true);
-  expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+  const shownA = a.agent.pairing().find((p) => p.peer === "mac-b")!;
+  const shownB = b.agent.pairing().find((p) => p.peer === "mac-a")!;
+  expect([shownA.code, shownB.code]).toEqual([r.code, r.code]); // both screens show the same six digits
+  expect([shownA.asked, shownB.asked]).toEqual([false, true]); // mac-b's says "mac-a wants to pair"
+  expect((await confirm(a, "mac-b", shownA.code)).ok).toBe(true);
+  expect((await confirm(b, "mac-a", shownB.code)).ok).toBe(true);
   await settle();
 }
 
@@ -42,17 +45,49 @@ describe("pairing", () => {
     expect(v.headline?.word).toBe("Ready");
   });
 
-  test("a code typed wrong pairs nothing", async () => {
+  test("the Mac asked is told who asks and the code, in words a person can act on", async () => {
+    const { a, b } = await pairedPair();
+    const r = await a.agent.pair("mac-b");
+    if (!r.ok) throw new Error(r.why);
+    const spacedCode = `${r.code.slice(0, 3)} ${r.code.slice(3)}`;
+    expect(b.notices).toContain(`mac-a wants to pair with mac-b. Code ${spacedCode}: if mac-a shows the same, approve in Taskbox on both Macs.`);
+    expect(a.notices).toContain(`Pairing with mac-b. Code ${spacedCode}: if mac-b shows the same, approve in Taskbox on both Macs.`);
+    expect(b.agent.pairing()[0]!.grants).toMatch(/^Once paired, mac-a can .*Unpair any time\.$/);
+  });
+
+  test("a Mac in the middle shows each side a different code, so the person denies", async () => {
+    // mallory answers mac-a as "mac-b" and pairs with the real mac-b as "mac-a": two pairings, two key pairs.
+    const clock = new FakeClock();
+    const left = new Net();
+    const right = new Net();
+    const a = mac("mac-a", { clock, net: left });
+    const m1 = mac("mac-b", { clock, net: left });
+    const m2 = mac("mac-a", { clock, net: right });
+    const b = mac("mac-b", { clock, net: right });
+    for (const x of [a, m1, m2, b]) await x.agent.start(), installed(x.agent);
+    const ra = await a.agent.pair("mac-b");
+    const rb = await m2.agent.pair("mac-b");
+    if (!ra.ok || !rb.ok) throw new Error("pairing didn't start");
+    const onA = a.agent.pairing()[0]!.code;
+    const onB = b.agent.pairing()[0]!.code;
+    expect(onA).not.toBe(onB); // each code is over both keys and both nonces, committed first: 1 in a million to match
+    expect((await confirm(b, "mac-a", onA)).ok).toBe(false); // approving what the other screen showed can't pair either
+    expect(b.agent.model.peers["mac-a"]?.key).toBeUndefined();
+  });
+
+  test("approving a code that isn't this pairing's (a screen from before) pairs nothing", async () => {
     const { a, b } = await pairedPair();
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     const wrong = r.code === "000000" ? "111111" : "000000";
-    expect((await confirm(a, "mac-b", wrong)).ok).toBe(false); // P3: not paired
+    const c = await confirm(a, "mac-b", wrong);
+    expect(c.ok).toBe(false); // P3: not paired
+    if (!c.ok) expect(c.why).toBe("The code approved isn't this pairing's (it was started again meanwhile), so nothing was paired. Pair with mac-b again.");
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("not-paired");
     expect(b.agent.model.peers["mac-a"]!.pairing).toBe("pairing");
   });
 
-  test("confirming needs a person's yes on every Mac: the caller's word counts for nothing", async () => {
+  test("approving needs a person's yes on every Mac: the caller's word counts for nothing", async () => {
     const clock = new FakeClock();
     const net = new Net();
     const a = mac("mac-a", { clock, net });

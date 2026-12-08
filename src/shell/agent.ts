@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -449,7 +449,7 @@ export class Agent {
           // The request itself is in the view's "Needs you", with Approve and Deny, on every paired Mac.
           return this.d.log(`${e.id} from ${this.model.items[e.id]?.from ?? "?"} asks to run on ${this.model.self.name}`);
         case "show-code":
-          return this.notice(`Pairing with ${e.peer}: the code is ${e.code}. Check it shows the same there.`);
+          return this.notice(`${e.asked ? `${e.peer} wants to pair with ${this.model.self.name}` : `Pairing with ${e.peer}`}. Code ${spaced(e.code)}: if ${e.peer} shows the same, approve in Taskbox on both Macs.`);
         case "pin-key":
         case "forget-key":
           return this.d.log(`${e.do === "pin-key" ? "trusts" : "forgot"} ${e.peer}'s key`);
@@ -783,7 +783,7 @@ export class Agent {
     const m = o.m;
     // Paired on the other Mac's screen but not confirmed here yet: say so, now that its signature checked, so it
     // doesn't take this Mac for unpaired.
-    if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.model.peers[m.from]?.pairing === "pairing") return { reply: await reply({ refused: `${me} is still pairing with ${m.from}: confirm the code on ${me}` }) };
+    if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.model.peers[m.from]?.pairing === "pairing") return { reply: await reply({ refused: `${me} is still pairing with ${m.from}: approve the pairing in Taskbox on ${me}` }) };
     return { m, key: o.key, say: reply };
   }
 
@@ -876,7 +876,7 @@ export class Agent {
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: `${address} isn't taskbox` };
     if (peer === this.model.self.name) return { ok: false, why: "that's this Mac" };
-    if ((this.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: `${this.model.self.name} is already pairing with ${peer}: confirm or cancel that first` };
+    if ((this.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: `${this.model.self.name} is already pairing with ${peer}: approve or deny that in Taskbox first, or wait 5 min` };
     const myPerson = this.myPerson();
     if (!myPerson) return { ok: false, why: `${this.model.self.name} has no approval key yet: open Taskbox on this Mac once, then pair again` };
     const mine = randomBytes(16).toString("hex");
@@ -917,15 +917,16 @@ export class Agent {
     return { ok: true, peer, code: c, grants: pairingGrant(this.model.settings.offers, peer) };
   }
 
-  // The person typed the code the other Mac shows, and said yes with Touch ID or the password here. Only then is the key the code was
-  // computed over pinned (the engine keeps it), and the address it came from kept.
-  confirm(peer: string, theirCode: string, proof?: Proof): Answer {
+  // The person compared the code this Mac showed with the other Mac's, and said yes with Touch ID or the password
+  // here; code is the one shown. Only then is the key the code was computed over pinned (the engine keeps it), and
+  // the address it came from kept.
+  confirm(peer: string, code: string, proof?: Proof): Answer {
     const p = this.pending.get(peer);
     if (!p) return { ok: false, why: `${this.model.self.name} isn't pairing with ${peer}: start again with taskbox pair` };
     if (this.model.peers[peer]?.askedKey !== p.theirKey) return { ok: false, why: `${this.model.self.name}'s pairing with ${peer} changed: cancel it and pair again` };
-    const a = this.local({ type: "confirm-code", peer, theirCode }, proof);
+    const a = this.local({ type: "confirm-code", peer, code }, proof);
     if (a.ok || this.model.peers[peer]?.pairing !== "pairing") this.pending.delete(peer);
-    if (a.ok && this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `The codes don't match, so nothing was paired. Start again with taskbox pair, and check the code on ${peer}.` };
+    if (a.ok && this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `The code approved isn't this pairing's (it was started again meanwhile), so nothing was paired. Pair with ${peer} again.` };
     if (a.ok) {
       this.shell.addresses[peer] = p.address;
       this.persist(this.model);
@@ -934,9 +935,9 @@ export class Agent {
     return a;
   }
 
-  // Each pairing waiting for its code, with what it grants the other Mac here.
-  pairing(): { peer: string; code: string; since: number; grants: string }[] {
-    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name) }));
+  // Each pairing waiting for a person's yes here, with what it grants the other Mac here; asked: the other Mac asked.
+  pairing(): { peer: string; code: string; since: number; grants: string; asked: boolean }[] {
+    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name), asked: !!p.asked }));
   }
 
   // Facts the CLI's setup reports (the account, a step) go through here, like any other event.
