@@ -171,12 +171,23 @@ export class Agent {
     this.persist(this.model);
   }
 
+  // This process ends for good, its app being gone: the loops stop, then every executor kills what it runs
+  // (a command or VM left behind would belong to a bundle that no longer exists). What was running is failed
+  // as interrupted at the next start, and the log says which work it was.
+  async halt(why: string): Promise<void> {
+    this.stop();
+    const m = this.model;
+    const open = [...Object.values(m.items).filter((i) => ["starting", "running", "ending"].includes(i.state)).map((i) => i.id), ...Object.values(m.services).filter((s) => ["starting", "live", "closing"].includes(s.state)).map((s) => s.id)];
+    this.d.log(open.length ? `${why}: stopping ${open.join(", ")}; each fails as interrupted when taskbox next starts` : `${why}: nothing was running`);
+    await Promise.all(this.d.executors.map((x) => x.halt?.().catch((e) => this.d.log(`bug: ${x.name} couldn't stop its work: ${(e as Error).message}`))));
+  }
+
   // The only way the model changes. Saved before any effect runs, so a crash between the two re-asks
   // for the effect at the next start rather than losing the change.
   apply(e: Event): Result {
     const r = step(this.model, e, this.now);
     if (r.refused) {
-      if (r.refused.bug) this.d.log(`bug: ${e.type} refused: ${r.refused.why}`);
+      if (r.refused.bug) this.d.log(`bug: ${e.type} refused${r.refused.from ? ` from ${r.refused.from}` : ""}: ${r.refused.why}`);
       return r;
     }
     const changed = JSON.stringify(stored(r.model)) !== JSON.stringify(stored(this.model));

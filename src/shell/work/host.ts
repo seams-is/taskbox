@@ -51,6 +51,17 @@ export class HostExecutor implements Executor {
     return [...this.runs.values()].filter((r) => r.live).map((r) => r.id);
   }
 
+  // The process is ending: every command still running is killed with its group, and none of it is reported.
+  async halt(): Promise<void> {
+    const live = [...this.runs.values()].filter((r) => r.child && !r.ended);
+    for (const r of live) {
+      r.cleaning = true;
+      r.child!.kill("KILL");
+    }
+    await Promise.race([Promise.all(live.map((r) => r.child!.exited)), this.d.procs.sleep(5_000)]);
+    for (const r of live) this.forget(r.id);
+  }
+
   private start(id: string, ctx: ExecutorCtx): Promise<void> {
     const run: HostRun = { id, ctx, f: folderIn(ctx.dir(id)), live: false, cleaning: false, stops: [] };
     this.runs.set(id, run);

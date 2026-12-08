@@ -152,7 +152,10 @@ export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): v
     const id = via[it.state];
     if (id) c.go(id, it.id, { to: cause === "cancel" || it.state === "asking" || it.state === "waiting" ? "cancelled" : "failed", reason });
   }
-  closeServices(c, cause === "cancel" ? "closed" : "failed", reason);
+  if (cause === "cancel") closeServices(c, "closed", reason);
+  else
+    // Interrupted: the shell ends what runs itself, so a service is over at once, not closing.
+    for (const sv of Object.values(c.m.services)) if (["starting", "live", "closing"].includes(sv.state)) c.go("SV15", sv.id, { to: "failed", reason });
 }
 // Closes every service that is starting or live, through its own declared row (SV13).
 export function closeServices(c: Ctx, to: "closed" | "failed", reason: string, only: (s: Service) => boolean = () => true): void {
@@ -314,7 +317,7 @@ const installRows: Row[] = [
     },
   },
   {
-    id: "I10", dim: "install", on: ["app-trashed"], from: ["installed"], to: "not-installed",
+    id: "I10", dim: "install", on: ["app-trashed"], from: ["setting-up", "installed", "updating:waiting-for-work"], to: "not-installed",
     // The binding and kept state stay, so a later pkg install returns to Installed (I1).
     run: (c) => endAll(c, "interrupt", "interrupted: taskbox was put in the Trash"),
   },
@@ -767,6 +770,14 @@ const serviceRows: Row[] = [
     },
   },
   { id: "SV13", dim: "service", on: ["cascade"], from: OPEN, to: "closing", run: (c) => closeTo(c, c.data!.to === "closed" ? "closed" : "failed", c.data!.reason) },
+  {
+    // Its Mac's taskbox was put in the Trash or its account removed: the process that held it is ending, so it fails at once.
+    id: "SV15", dim: "service", on: ["cascade"], from: [...OPEN, "closing"], to: "failed",
+    run: (c) => {
+      svc(c).ending = { to: "failed", reason: c.data!.reason };
+      closedAs(c);
+    },
+  },
   {
     // At agent start: a service whose VM is gone was interrupted. Its token went with the old process.
     id: "SV14", dim: "service", on: ["agent-started"], from: ["starting", "live", "closing"], to: (c) => svc(c).ending?.to ?? "failed",

@@ -174,7 +174,7 @@ describe("7. Silence is never success", () => {
     expect(b.item("j").ending).toEqual({ to: "failed", reason: "lost: vm" });
     b.ok({ type: "cleaned-up", id: "j" });
     expect(b.item("j")).toMatchObject({ state: "failed", reason: "lost: vm" });
-    b.no(lost, /failed/);
+    expect(b.no(lost).refused?.from).toBe("item j failed");
   });
   test("work that goes silent fails timed-out; a lost box's work shows lost contact, never Done", () => {
     const b = installed();
@@ -350,7 +350,7 @@ describe("enforced at runtime", () => {
     try {
       const before = JSON.stringify(b.m);
       const r = step(b.m, tick, b.now);
-      expect(r.refused).toEqual({ why: expect.stringContaining("invariant 3"), bug: true });
+      expect(r.refused).toMatchObject({ why: expect.stringContaining("invariant 3"), bug: true });
       expect(r.effects).toEqual([{ do: "log-bug", text: expect.stringContaining("would break") }]);
       expect(JSON.stringify(r.model)).toBe(before);
     } finally {
