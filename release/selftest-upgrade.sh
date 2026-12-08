@@ -178,7 +178,8 @@ gx() { "$TART" exec "$VM" /bin/sh -c "$1"; }
 status_json() { gx '/usr/local/bin/taskbox status --json' 2>/dev/null; }
 field() { printf '%s' "$1" | /usr/bin/jq -r "$2 // empty" 2>/dev/null; }
 item_state() { field "$(status_json)" ".items[]? | select(.id == \"$JOB\") | .state"; }
-registered() { gx "/bin/launchctl print gui/\$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1; }
+# The background process registered, and saved by macOS's background items store (it saves a few seconds later).
+registered() { gx '/usr/bin/sudo -n /usr/bin/grep -q is.seams.taskbox.agent /private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v*.btm' > /dev/null 2>&1; }
 agent_pid() {
   gsh <<'EOF'
 /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" 2>/dev/null | /usr/bin/awk '$1 == "pid" && $2 == "=" { print $3; exit }'
@@ -259,7 +260,7 @@ EOF
 install_pkg() {
   gx "/usr/bin/sudo -n /usr/sbin/installer -pkg /var/tmp/upgrade/$1.pkg -target /" || return 1
   # In Tart's macOS 26 image launchd can't start a background item first registered in this boot ("not a
-  # bundle", exit 78) until macOS starts again. Installs over a registered one need no restart.
+  # bundle", exit 78) until macOS starts again, after the item is saved. Installs over a saved one need no restart.
   if [ "$1" = old ]; then
     until_ok 60 "Taskbox registering its background process" registered || return 1
     restart || return 1
@@ -277,6 +278,12 @@ set_up() {
 # What must survive an install: the Mac's name, its offers, its peers and pairing.
 kept() { field "$(status_json)" '{name, offers, peers: [.view.peers[]? | .name], pairing}'; }
 start_job() {
+  # Before v4.0.0-rc.4 host work from the Mac itself waited on a person's Touch ID, which a VM can't give; that
+  # release kept a per-Mac "allow" with no CLI, set here on its socket. A later release refuses it: no harm.
+  gsh "$(field "$(status_json)" .name)" <<'EOF'
+printf '{"op":"command","event":{"type":"set-host-policy","mac":"%s","policy":"allow"}}\n' "$1" | /usr/bin/nc -U -w 5 "$HOME/Library/Application Support/taskbox/agent.sock"
+EOF
+  echo
   gx "cd /var/tmp/upgrade && /usr/local/bin/taskbox run --kind host --id $JOB --detach -- /bin/sh /var/tmp/upgrade/job.sh" || return 1
   running() { [ "$(item_state)" = running ]; }
   until_ok 120 "the job running" running || { echo "it is $(item_state)"; return 1; }
