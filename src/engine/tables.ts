@@ -479,6 +479,7 @@ const create = (c: Ctx, s: ItemSpec, from: string): Item => {
 export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
   if (m.install.state !== "installed") return m.install.state === "updating" ? "updating" : "not installed";
   if (m.facts.session !== "logged-in") return "the box's user isn't logged in";
+  if (m.facts.quitting) return QUITTING;
   if (m.admission.state === "paused") return "paused";
   if (failingNow(m, now)) return "taskbox is failing";
   const b = blockedBy(m, it);
@@ -794,6 +795,7 @@ const serviceRows: Row[] = [
 
 // Why no warm VM should be there now, if none should: one there is stopped (WV3), and none is started (WV1).
 export function warmUnwanted(m: Model): string | undefined {
+  if (m.facts.quitting) return QUITTING;
   if (!m.settings.offers.github) return "GitHub jobs aren't offered";
   if (m.settings.needs.github.state !== "done") return `GitHub jobs is waiting for setup: ${needText(m, "github")}`;
   if (m.facts.failing.includes("github")) return "GitHub stopped answering";
@@ -949,7 +951,20 @@ const sessionRows: Row[] = (
 
 // --- The box's settings and observed facts ---------------------------------------------------------------
 
+const QUITTING = "taskbox is quitting on this Mac";
 const boxRows: Row[] = [
+  // Quit: what runs here ends now, open services close and warm VMs stop; nothing new starts while they do.
+  // Queued and asking work waits for the next start. Facts aren't stored, so that start clears quitting.
+  {
+    id: "B.quit", dim: "box", on: ["quit"], from: ["box"], to: "box",
+    run: (c) => {
+      c.m.facts = { ...c.m.facts, quitting: true };
+      const why = `taskbox was quit on ${c.m.self.name}`;
+      for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: why });
+      closeServices(c, "closed", why);
+      stopWarm(c, why);
+    },
+  },
   {
     id: "B.offers", dim: "box", on: ["set-offers"], from: ["box"], to: "box",
     guard: (c) => {

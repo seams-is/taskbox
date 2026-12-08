@@ -22,6 +22,8 @@ export interface Io {
   // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
   folder?(path: string): string | undefined;
   env?(name: string): string | undefined;
+  // taskbox start: opens Taskbox, which starts the background process, and waits for it to answer.
+  start?(): Promise<{ ok: true } | { ok: false; why: string }>;
   connectGithub?(org: string, mac: string): Promise<boolean>; // runs here: the person's browser makes the App
   connectedOrg?(): string | undefined; // the org this Mac's GitHub App is for, if one was made
   version?: string;
@@ -32,6 +34,9 @@ export interface Io {
   // Outputs (an archive of out/) into a folder here; or why not.
   unpack?(archive: string, dir: string): Promise<string | undefined>;
 }
+
+// What every command that needs the background process says while it's stopped (quit, or not started yet).
+export const NOT_RUNNING = "taskbox isn't running on this Mac. Open Taskbox to start it, or run taskbox start.";
 
 // The Ask first setting's words, the same in Taskbox's setup and menu (SetupView.swift, MenuContent.swift).
 export const ASK_HELP = "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent";
@@ -96,6 +101,10 @@ the Mac named as its last word.
   taskbox unpair MAC                     stop trusting a Mac (also one whose key changed)
   Approving or denying work or a pairing is in Taskbox, with Touch ID or this Mac's password.
 
+  taskbox quit [--yes]                   stop taskbox on this Mac (the menu's Quit): running work here ends,
+                                         after a confirmation (--yes skips it); it stays stopped until you
+                                         open Taskbox, run taskbox start, or log in again
+  taskbox start                          start it again
   taskbox update [MAC] [--check] [--from DIR]
                                          install the newest release once no work runs, here or on a paired
                                          Mac (DIR: a downloaded release, on this Mac)
@@ -259,6 +268,9 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       return 0;
     case "status": {
       await look();
+      const first = await io.call({ op: "view" });
+      // Stopped is a state, not a failure: status says it, and how to start it.
+      if (!first.ok && first.stopped === true) return io.out(flags.json ? JSON.stringify({ ok: true, stopped: true, why: whyOf(first) }) : `This Mac: Stopped. ${whyOf(first)}`), 0;
       const v = await view();
       if (flags.json) return io.out(JSON.stringify(v)), 0;
       for (const l of show(v, now(), rest[0])) io.out(l);
@@ -498,9 +510,43 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     }
     case "remove":
       return fail("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
+    case "quit":
+    case "start": {
+      if (rest.length) return fail(`taskbox ${cmd} acts on this Mac only: run it on ${rest[0]}, or use Taskbox's menu there.`);
+      if (cmd === "quit") return quit(io, flags.yes === true || flags.force === true);
+      if ((await io.call({ op: "view" })).ok) return io.out("taskbox is already running on this Mac."), 0;
+      if (!io.start) return fail("This taskbox can't start itself: open Taskbox.");
+      io.out("Opening Taskbox, which starts taskbox on this Mac…");
+      const r = await io.start();
+      return r.ok ? (io.out("taskbox is running on this Mac."), 0) : fail(r.why);
+    }
     default:
       return fail(`taskbox doesn't know "${cmd}".\n\n${USAGE}`);
   }
+}
+
+// taskbox quit, as the menu's Quit: with work running it says what ends and asks (--yes: don't ask), then
+// waits until the background process has gone, so taskbox start can follow it.
+export const QUIT_GONE_MS = 60_000;
+async function quit(io: Io, yes: boolean): Promise<number> {
+  let r = await io.call({ op: "quit", ...(yes ? { force: true } : {}) });
+  if (!r.ok && r.stopped === true) return io.out("taskbox isn't running on this Mac, so there's nothing to quit."), 0;
+  if (!r.ok && r.confirm === true) {
+    io.out(whyOf(r));
+    for (const e of (r.ends as string[] | undefined) ?? []) io.out(`  - ${e}`);
+    if (!io.tty) return io.out("Nothing was stopped. To quit anyway: taskbox quit --yes"), 1;
+    const a = (await io.prompt("Quit taskbox and end this work? (yes/no) ")).trim().toLowerCase();
+    if (a !== "yes" && a !== "y") return io.out("taskbox is still running; nothing was stopped."), 1;
+    r = await io.call({ op: "quit", force: true });
+  }
+  if (!r.ok) return io.out(whyOf(r)), 1;
+  if (((r.ends as string[] | undefined) ?? []).length) io.out("Ending the running work…");
+  for (let waited = 0; waited < QUIT_GONE_MS; waited += 500) {
+    const v = await io.call({ op: "view" });
+    if (!v.ok && v.stopped === true) return io.out("taskbox has quit on this Mac. Open Taskbox or run taskbox start to start it again."), 0;
+    await io.sleep(500);
+  }
+  return io.out(`taskbox was asked to quit but is still running after ${QUIT_GONE_MS / 1000} s. taskbox log says what it's doing; if it doesn't stop, this is ${BUG}.`), 1;
 }
 
 // taskbox log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until

@@ -31,7 +31,7 @@ Time is always passed in. Staleness (40 s), lost contact (3 min), leases, the 3-
 
 ## Showing it
 
-`view(model, now)` gives this Mac's headline, each paired Mac's headline, what needs a person, and the alarms. Each headline is one of nine words: Setting up, Ready, Running, Paused, Updating, Removing, Needs you, Waiting for login, Offline. `status(model, now)` is the answer a box gives its peers; each peer derives its headline from it.
+`view(model, now)` gives this Mac's headline, each paired Mac's headline, what needs a person, and the alarms. Each headline is one of ten words: Setting up, Ready, Running, Paused, Updating, Removing, Needs you, Waiting for login, Offline, Stopped (a paired Mac that said it quit, until it answers again). `status(model, now)` is the answer a box gives its peers; each peer derives its headline from it.
 
 ## Tests
 

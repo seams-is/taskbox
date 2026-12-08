@@ -1,5 +1,5 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
-// the headline (one of nine words, first rule that matches wins), what needs a person, and the alarms.
+// the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
 import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
@@ -118,6 +118,8 @@ export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefin
   if (p.pairing === "key-changed") return { word: "Needs you", detail: `${p.name} has a new key`, action: "Pair again" };
   const r = reach(p, f, now);
   if (!r) return undefined;
+  // It said it was quitting: that holds until it answers again, so it never reads as lost or asleep.
+  if (p.read?.status.stopped) return { word: "Stopped", detail: `taskbox was quit on ${p.name}: open Taskbox there to start it`, since: p.read.at };
   const since = p.read?.at ?? p.watchingSince;
   const unlock = `unlock ${p.name} at its screen or through Screen Sharing`;
   if (r === "offline") {
@@ -212,3 +214,24 @@ export const spaced = (code: string): string => (code.length === 6 ? `${code.sli
 // What unpairing ends (P4): the same words in Taskbox's Unpair confirmation (MenuContent.swift) and taskbox unpair.
 export const unpairEnds = (peer: string) =>
   `Neither Mac can run work on the other or pause it any more, and ${peer} forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.`;
+
+// Quit: what stopping taskbox on this Mac ends or holds up, one line each, for the confirmation the app and
+// the CLI show. Empty: nothing is running, and Quit just quits. Running work is cancelled at once, not waited
+// for: a job can run for hours, and Quit should do what it says now.
+export const QUIT_SAYS = "taskbox stops on this Mac until you open Taskbox again or next log in, and paired Macs show it as Stopped. Quitting now:";
+export function quitEnds(m: Model): string[] {
+  const me = m.self.name;
+  const from = (f: string) => (f === me ? "from this Mac" : `from ${f}`);
+  const what = (i: Item) => (i.wholeMac ? `the whole-Mac session ${i.id} ${from(i.from)}` : `${i.shape === "workspace" ? "workspace" : "job"} ${i.id} ${from(i.from)}`);
+  const items = Object.values(m.items);
+  const out = items.filter((i) => i.state === "starting" || i.state === "running").map((i) => `cancels ${what(i)}`);
+  out.push(...Object.values(m.services).filter((s) => isOpenService(s.state) && s.state !== "closing").map((s) => `closes service ${s.id}${s.url ? ` (${s.url})` : ""}`));
+  const queued = items.filter((i) => i.state === "waiting" || i.state === "asking").length;
+  if (queued) out.push(`holds ${queued} queued ${queued === 1 ? "job" : "jobs"} until taskbox starts again`);
+  for (const p of Object.values(m.peers))
+    for (const i of p.read?.status.items ?? [])
+      if (i.from === me && !isFinal(i.state)) out.push(`leaves ${i.id} running on ${p.name}: its log and outputs reach this Mac again when taskbox starts`);
+  if (m.install.state === "setting-up") out.push("pauses setup: it carries on when taskbox starts again");
+  if (m.install.state === "updating") out.push(`pauses the update to v${m.install.updating?.to ?? "?"}: it carries on when taskbox starts again`);
+  return out;
+}

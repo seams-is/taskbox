@@ -41,7 +41,7 @@ struct MenuContent: View {
               Button("Remove taskbox", role: .destructive) { remove(s.name) }
             } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it.") }
         }
-        Button("Quit") { NSApp.terminate(nil) }
+        Button("Quit") { Task { await Quitter.quit() } }
       }
     }
     .padding(14)
@@ -376,7 +376,7 @@ extension Headline {
     case "Running": return .blue
     case "Needs you": return .orange
     case "Paused": return .yellow
-    case "Offline", "Waiting for login": return .gray
+    case "Offline", "Waiting for login", "Stopped": return .gray
     default: return .purple
     }
   }

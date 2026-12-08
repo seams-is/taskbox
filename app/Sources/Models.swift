@@ -119,6 +119,7 @@ struct Snapshot: Decodable {
   let offers: [String: Bool]? // what this Mac offers: vm, host, github, noSecrets
   let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
   let restartDue: String? // the app was replaced: the background process restarts on this version once no work runs
+  let quitting: Bool? // Quit, from this menu or taskbox quit: the app closes too
 }
 
 // Any other answer: a command's, setup's, hello's or pairing's.
@@ -136,6 +137,9 @@ struct Reply: Decodable {
   var none: String?
   var ready: String?
   var version: String?
+  // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
+  var confirm: Bool?
+  var ends: [String]?
 
   struct Ask: Decodable { let account: String?; let offers: Bool? }
   struct Hello: Decodable {

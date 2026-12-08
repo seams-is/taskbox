@@ -7,7 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
 import { startViaApp } from "./launchagent.ts";
-import { main } from "./main.ts";
+import { main, NOT_RUNNING } from "./main.ts";
 import { runAgent, SHELL_VERSION } from "./service.ts";
 import { connectGithub, readGithub, realGithubSys } from "./setup/github.ts";
 import { ask, notAnswering, request, send } from "./socket.ts";
@@ -31,32 +31,25 @@ if (stray) {
 if (argv[0] === "agent" && argv[1] === "run") {
   await runAgent(exe);
 } else {
-  // "Isn't running" only when nothing listens on the socket; an answer that broke off is a bug (BUG).
+  // "Isn't running" only when nothing listens on the socket: quit, or not started yet. The CLI never starts it
+  // behind the person's back: Quit means stopped until Taskbox opens or taskbox start. An answer that broke off
+  // is a bug (BUG).
   const notRunning = (e: unknown) =>
     notAnswering(e)
-      ? { ok: false, why: `taskbox isn't running on this Mac (${(e as Error).message}). Open Taskbox, which starts it; its log is ${paths.log}.` }
+      ? { ok: false, stopped: true, why: NOT_RUNNING }
       : { ok: false, why: `taskbox's answer broke off (${(e as Error).message}). This is ${BUG}; taskbox log shows what the background process said.` };
-  // Nothing answers: Taskbox.app starts the background process (it registers it with macOS), so open it and
-  // wait for the socket, at most 30 s. In a checkout, run taskbox agent run in a terminal instead.
-  let started: Promise<boolean> | undefined;
-  const start = () =>
-    (started ??= (async () => {
-      // A dev build's CLI opens its own app, never the installed one.
-      if (!(await startViaApp({ run: realRun, ...(DEV ? { app: bundleOf(exe) ?? "" } : {}) })).ok) return false;
-      for (let i = 0; i < 60; i++) {
-        if (await ask(paths.socket, { op: "view" }).then(() => true, () => false)) return true;
-        await realClock.sleep(500);
-      }
-      return false;
-    })());
-  const call = async (req: Record<string, unknown>) => {
-    try {
-      return await ask(paths.socket, req);
-    } catch (e) {
-      if (!notAnswering(e) || !(await start())) return notRunning(e);
-      return ask(paths.socket, req).catch(notRunning);
+  // taskbox start: Taskbox.app starts the background process (it registers it with macOS, or asks launchd to
+  // start it), so open it and wait for the socket, at most 30 s. A dev build's CLI opens its own app.
+  const start = async (): Promise<{ ok: true } | { ok: false; why: string }> => {
+    const o = await startViaApp({ run: realRun, ...(DEV ? { app: bundleOf(exe) ?? "" } : {}) });
+    if (!o.ok) return o;
+    for (let i = 0; i < 60; i++) {
+      if (await ask(paths.socket, { op: "view" }).then(() => true, () => false)) return { ok: true };
+      await realClock.sleep(500);
     }
+    return { ok: false, why: `Taskbox opened, but taskbox didn't answer in 30 s. Taskbox's menu says why; its log is ${paths.log}.` };
   };
+  const call = (req: Record<string, unknown>) => ask(paths.socket, req).catch(notRunning);
   let rl: ReturnType<typeof createInterface> | undefined;
   const code = await main(
     argv,
@@ -83,6 +76,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
       pack: (dir) => pack(realRun, resolve("."), dir),
       upload: (req, file) => send(paths.socket, req, file).catch(notRunning),
       unpack: (archive, dir) => unpackInto(realRun, archive, dir),
+      start,
       connectedOrg: () => readGithub(paths.dir)?.rec.org,
       connectGithub: (org, mac) =>
         connectGithub({ sys: realGithubSys, support: paths.dir, mac, say: (l) => console.log(l), open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }, org),
