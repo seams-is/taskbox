@@ -24,7 +24,7 @@ import { EMBEDDED } from "./embedded.ts";
 import { APP, copies, TEAM } from "./update/app.ts";
 import { DEV } from "./dev.ts";
 import { bundleOf, vanished } from "./placement.ts";
-import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
+import { checkOnSchedule, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
 import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
 import { checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
@@ -37,7 +37,7 @@ import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 export const RESTART_EXIT = 75;
 const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
 
-export const SHELL_VERSION = "4.0.0-rc.4";
+export const SHELL_VERSION = "4.0.0-rc.5";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
@@ -489,7 +489,7 @@ export async function runAgent(exe: string): Promise<never> {
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
   realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
   if (updater) realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
-  if (updater) realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
+  if (updater) checkOnSchedule(updater, realClock, log);
   const stop = () => {
     shell!.stop();
     process.exit(0);

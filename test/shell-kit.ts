@@ -40,6 +40,11 @@ export class FakeClock implements Clock {
     this.after(ms, () => c.abort());
     return c.signal;
   }
+  // The Mac sleeps for ms: the time moves on and no timer fires, as macOS's timers wait out a sleep.
+  sleepFor(ms: number): void {
+    this.t += ms;
+    for (const x of this.timers) x.at += ms;
+  }
   // Moves time on, firing each timer due on the way, and lets the promises they start settle.
   async advance(ms: number): Promise<void> {
     const end = this.t + ms;

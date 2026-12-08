@@ -7,6 +7,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { realClock } from "../clock.ts";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 
@@ -169,10 +170,20 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: stri
 
 // The newest published release on this Mac's channel (or the one named), downloaded to a new folder in work.
 // Untrusted until checkRelease has read it.
-export async function download(o: { fetch: Fetch; work: string; installed: string; want?: string; repo?: string }): Promise<{ ok: true; folder: string; version: string } | { ok: false; why: string; none?: true }> {
+// GitHub answering that it limits this network's requests (403 or 429 with no requests left, or a Retry-After)
+// gives the time it may be asked again: no check runs before then (limited).
+export async function download(o: { fetch: Fetch; work: string; installed: string; want?: string; repo?: string; now?: () => number }): Promise<{ ok: true; folder: string; version: string } | { ok: false; why: string; none?: true; limited?: number }> {
   const repo = o.repo ?? RELEASES_REPO;
   const channel = channelOf(o.installed);
-  const list = await get(o.fetch, `https://api.github.com/repos/${repo}/releases?per_page=50`, 8_000_000, 30_000);
+  const now = o.now ?? realClock.now;
+  let limited: number | undefined;
+  const watched: Fetch = async (u, i) => {
+    const r = await o.fetch(u, i);
+    limited = rateLimited(r, now());
+    return r;
+  };
+  const list = await get(watched, `https://api.github.com/repos/${repo}/releases?per_page=50`, 8_000_000, 30_000);
+  if (limited) return { ok: false, limited, why: "GitHub is limiting requests from this network" };
   if (!list.ok) return { ok: false, why: `GitHub's list of releases couldn't be read (${list.why}): taskbox tries again in an hour` };
   let rels: Record<string, unknown>[];
   try {
@@ -204,4 +215,14 @@ export async function download(o: { fetch: Fetch; work: string; installed: strin
     writeFileSync(join(folder, n), g.value, { mode: 0o600 });
   }
   return { ok: true, folder, version };
+}
+
+// When GitHub's answer says it limits requests, the time it may be asked again; otherwise undefined.
+export function rateLimited(r: Response, now: number): number | undefined {
+  if (r.status !== 403 && r.status !== 429) return undefined;
+  const after = Number(r.headers.get("retry-after"));
+  if (r.headers.has("retry-after") && Number.isFinite(after) && after >= 0) return now + Math.max(after, 1) * 1000;
+  const reset = Number(r.headers.get("x-ratelimit-reset"));
+  if (r.headers.get("x-ratelimit-remaining") === "0") return Number.isFinite(reset) && reset * 1000 > now ? reset * 1000 : now + 60 * 60_000;
+  return r.status === 429 ? now + 60_000 : undefined;
 }
