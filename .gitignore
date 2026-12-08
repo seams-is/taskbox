@@ -4,3 +4,4 @@ taskbox.json
 app/build.noindex/
 # Where builds went before: an old copy may still be there.
 app/build/
+.DS_Store
