@@ -267,6 +267,32 @@ describe("headlines of the combined states (section 6)", () => {
     expect(view(box.m, box.now).self.word).toBe("Running");
   });
 
+  test("a peer's offers, read-only from its status: each in its state, No secrets, nothing from an older Mac", () => {
+    const { box, b } = pair2();
+    const offers = () => view(b.m, b.now).peers.find((p) => p.name === BOX)?.offers;
+    expect(offers()).toBe("Offers: VM work, Host work, GitHub jobs");
+    box.ok({ type: "set-offers", by: box.me(), offers: { ...ALL_OFFERS, host: false, noSecrets: true } });
+    box.ok({ type: "requirement", need: "github", state: "waiting-on-you" });
+    relay(box, b, BOX_KEY);
+    expect(offers()).toBe("Offers: VM work, GitHub jobs (Waiting for setup); No secrets");
+    // Paused shows once, in the Mac's word, not after each offer.
+    box.ok({ type: "pause", by: box.me() });
+    relay(box, b, BOX_KEY);
+    expect(offers()).toBe("Offers: VM work, GitHub jobs; No secrets");
+    box.ok({ type: "set-offers", by: box.me(), offers: { vm: false, host: false, github: false, noSecrets: false, ask: false } });
+    relay(box, b, BOX_KEY);
+    expect(offers()).toBe("Offers no work");
+    // An older Mac says nothing of its offers; a garbled entry is left out.
+    const { offered: _, noSecrets: __, ...old } = b.m.peers[BOX]!.read!.status;
+    b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 1, status: old });
+    expect(offers()).toBeUndefined();
+    b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 1, status: { ...old, offered: [{ type: "vm", state: "active" }, { type: "rm -rf", state: "active" } as never, null as never] } });
+    expect(offers()).toBe("Offers: VM work");
+    // A Mac whose key changed is trusted for nothing: no offers shown.
+    b.ok({ type: "peer-answered", peer: BOX, key: "a-new-key", protocol: 1, status: b.m.peers[BOX]!.read!.status });
+    expect(offers()).toBeUndefined();
+  });
+
   test("a peer: key changed, version mismatch and this Mac offline", () => {
     const { b } = pair2();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });

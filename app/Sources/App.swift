@@ -11,13 +11,17 @@ struct TaskboxApp: App {
     // A release outside /Applications registers and starts nothing: it offers to move or open, then quits.
     if !Placement.runs(team: Placement.ownTeam(), bundle: Bundle.main.bundleURL.resolvingSymlinksInPath().path) {
       NSApplication.shared.setActivationPolicy(.accessory)
+      DockIcon.start()
       exit(Misplaced.run())
     }
     // The engine's Remove opens a new instance with --remove: it removes the rest (Remove.swift), then quits.
     if CommandLine.arguments.contains("--remove") {
       NSApplication.shared.setActivationPolicy(.accessory)
+      DockIcon.start()
       exit(Remove.run())
     }
+    // In the Dock and ⌘-Tab while one of its windows is open (DockIcon.swift).
+    DockIcon.start()
     Feed.shared.start()
     DispatchQueue.main.async { MovedNote.showOnce() }
   }

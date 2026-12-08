@@ -55,7 +55,7 @@ struct MenuContent: View {
     MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
     ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
-      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
+      MacRow(name: p.name, here: false, headline: p.headline, offers: p.offers, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
     }
     if !s.view.needsYou.isEmpty {
       Divider()
@@ -223,6 +223,7 @@ struct MacRow: View {
   let name: String
   let here: Bool
   let headline: Headline?
+  var offers: String? = nil // another Mac's offers, read-only: only that Mac changes them
   let items: [ItemRow]
   let services: [ServiceRow]
   let generation: Int?
@@ -242,6 +243,7 @@ struct MacRow: View {
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
       }
+      if let offers { Text(offers).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       ForEach(items.filter(\.live)) { i in
         // A waiting item says what it waits for.
         let why = i.state == "waiting" ? i.reason.map { ": \($0)" } ?? "" : ""
