@@ -126,6 +126,7 @@ struct Reply: Decodable {
   var peer: String?
   var code: String?
   var hello: Hello?
+  var macs: [TailnetMac]? // the tailnet's Macs, for Add a Mac (src/shell/macs.ts)
   // update's answers: nothing newer, a release downloaded and checked, or the version it's updating to.
   var none: String?
   var ready: String?
@@ -140,4 +141,35 @@ struct Reply: Decodable {
   }
 
   init(why: String) { self.why = why }
+}
+
+// A Mac on this tailnet, as Tailscale lists it (src/shell/macs.ts). Two with one name are two rows.
+struct TailnetMac: Decodable, Identifiable, Equatable {
+  let name: String
+  let address: String?
+  let online: Bool
+  let lastSeen: Double?
+  let paired: Bool
+  let taskbox: String?
+  let why: String?
+  var id: String { "\(name) \(address ?? "")" }
+  var pickable: Bool { why == nil && address != nil }
+
+  static let emptyHint = "No other Macs on this tailnet yet. On the other Mac: install Tailscale and sign in to the same tailnet as this Mac, then install taskbox and open it."
+
+  // "Online, taskbox set up", "Offline, last seen 3 hours ago", "Already paired with this Mac".
+  var detail: String {
+    if paired { return "Already paired with this Mac" }
+    var where_ = online ? "Online" : "Offline"
+    if !online, let t = lastSeen {
+      where_ += ", last seen " + RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: t / 1000), relativeTo: Date())
+    }
+    let tb: String? = switch taskbox {
+    case "installed": "taskbox set up"
+    case "setting-up": "taskbox setting up"
+    case "not-set-up": "taskbox not set up yet"
+    default: online ? "taskbox not answering" : nil
+    }
+    return [where_, tb].compactMap { $0 }.joined(separator: ", ")
+  }
 }

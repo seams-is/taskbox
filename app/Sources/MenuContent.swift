@@ -275,9 +275,10 @@ struct PairingRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text("Pairing with \(pairing.peer). This Mac's code: \(pairing.code)").font(.callout)
+      Text("Pairing with \(pairing.peer) · Code \(spacedCode(pairing.code))").font(.callout)
+      Text("The same code shows on \(pairing.peer). Type it to confirm.").font(.caption).foregroundStyle(.secondary)
       HStack {
-        TextField("The code \(pairing.peer) shows", text: $theirs).textFieldStyle(.roundedBorder)
+        TextField("Code", text: $theirs).textFieldStyle(.roundedBorder)
         Button("Confirm") {
           let code = theirs.filter(\.isNumber)
           act { await Person.ask(["op": "confirm", "peer": pairing.peer, "code": code], me: me, on: me, action: "confirm-code", id: pairing.peer) }
