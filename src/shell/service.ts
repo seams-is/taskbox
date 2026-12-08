@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { offerRows, type Offers, status, waitingFor } from "../engine/index.ts";
+import { type OfferRow, offerRows, type Offers, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -27,6 +27,7 @@ import { bundleOf, vanished } from "./placement.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
 import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
+import { checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
@@ -174,23 +175,34 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
     case "logs": {
       const id = String(req.id);
       const offset = Number(req.offset ?? 0);
-      if (!on) return done(a.logOf(id, offset));
-      return a.remoteLog(on, id, offset).then(done);
+      const streams = req.streams === true;
+      if (!on) return done(a.logOf(id, offset, a.model.self.name, streams));
+      return a.remoteLog(on, id, offset, streams).then(done);
     }
     case "outputs": {
       const id = String(req.id);
       return (on ? a.fetchOutputs(on, id) : Promise.resolve(a.outputsOf(id))).then(done);
     }
-    case "checks": {
-      if (!on) return done({ ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model) });
-      const p = a.model.peers[on];
-      if (!p?.read) return done({ ok: false, why: p?.pairing === "paired" ? `taskbox hasn't read ${on} yet: try again in 15 s` : `${a.model.self.name} isn't paired with ${on}` });
-      return done({ ok: true, name: on, failing: p.read.status.failing, asOf: p.read.at });
-    }
+    case "checks":
+      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered) } : r));
+    // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow).
     case "log": {
-      if (!on) return done({ ok: true, tail: a.logTail() });
-      return a.remoteLog(on, undefined, 0).then(done);
+      const want: LogWant = typeof req.sinceMs === "number" ? { since: a.now - req.sinceMs } : typeof req.offset === "number" ? { offset: req.offset } : { lines: 100 };
+      if (!on) {
+        const r = a.ownLog(want);
+        return done({ ok: true, tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) });
+      }
+      return a.peerLog(on, want).then((r) => done(r.ok ? { ok: true, tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) } : r));
     }
+    case "restart":
+      return (async () => {
+        const now = req.now === true;
+        const r = on ? await a.remoteOp(on, "restart", { now }) : a.restart(a.model.self.name, now);
+        if (!r.ok) return done(r);
+        done({ ok: true, said: "said" in r ? r.said : String(r.body.said ?? "") });
+      })();
+    case "report":
+      return report(a, on, typeof req.by === "string" ? req.by.slice(0, 80) : undefined).then(done);
     // Diagnostics, here or on the paired Mac named (docs/diagnose.md).
     case "about":
       return (async () => {
@@ -218,6 +230,45 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
   }
 }
 
+// taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
+async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[] } | { ok: false; why: string }> {
+  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model) };
+  if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: `${a.model.self.name} isn't paired with ${on}: taskbox pair ${on}` };
+  const why = await a.readPeer(on);
+  const read = a.model.peers[on]?.read;
+  if (why || !read) return { ok: false, why: `${on} didn't answer just now: ${why ?? "no reply"}. taskbox status shows when it last did` };
+  return { ok: true, name: on, failing: read.status.failing, offered: [] };
+}
+
+// taskbox report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
+// in one file here. A part that can't be read says why; the rest is still there. Nothing is sent anywhere.
+async function report(a: Agent, on: string | undefined, by?: string): Promise<Record<string, unknown>> {
+  const me = a.model.self.name;
+  const mac = on ?? me;
+  const part = (r: { ok: true; lines: string[] } | { ok: false; why: string }): Part => (r.ok ? { lines: r.lines } : { why: r.why });
+  const [about, check, vms, log] = await Promise.all([
+    (on ? a.remoteOp(on, "about") : a.about().then((x) => ({ ok: true as const, body: { about: x } }))).then((r) => {
+      if (!r.ok) return part(r);
+      const x = r.body.about as About | undefined;
+      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: aboutLines(x) } : { why: `${mac} answered an about taskbox can't read` };
+    }),
+    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered) } : r)),
+    (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
+    (on ? a.peerLog(on, { lines: 300 }) : Promise.resolve({ ok: true as const, ...a.ownLog({ lines: 300 }) })).then((r) => part(r.ok ? { ok: true, lines: r.text ? r.text.split("\n") : ["(empty)"] } : r)),
+  ]);
+  const versions = [
+    `${me} (made here): taskbox ${a.d.version}${by ? `, asked by ${by}` : ""}`,
+    ...Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => `${p.name}: ${p.read ? `taskbox ${p.read.status.version}, read ${new Date(p.read.at).toISOString().slice(11, 16)} UTC` : "not read yet"}`),
+  ];
+  const text = a.secretless(reportText({ mac, madeOn: me, at: a.now, versions, about, check, vms, log }));
+  try {
+    const path = saveReport(join(dirname(a.d.paths.log), "reports"), mac, a.now, text);
+    return { ok: true, path, text };
+  } catch (e) {
+    return { ok: false, why: `taskbox couldn't save the report: ${(e as Error).message}. Check there's free space, then try again` };
+  }
+}
+
 // Everything the background process is made of. runAgent passes the real ones; tests pass temp folders, a
 // test key, a fake Mac and loopback.
 export interface ShellParts {
@@ -237,6 +288,7 @@ export interface ShellParts {
   version?: string;
   updater?: Updater;
   about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
+  restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
   made?(a: Agent): void; // the agent, before it starts: the updater reads its model from the first act
 }
 
@@ -252,6 +304,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, ...(u ? { updater: u } : {}) }), notify, log: p.log,
     ...(u ? { vet: (c) => u.vet(c) } : {}),
     ...(p.about ? { about: p.about } : {}),
+    ...(p.restart ? { restart: p.restart } : {}),
   });
   made = agent;
   p.made?.(agent);
@@ -368,6 +421,8 @@ export async function runAgent(exe: string): Promise<never> {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, updater, made: (a) => void (agent = a),
+      // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
+      ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).
       about: () =>
         readMac({

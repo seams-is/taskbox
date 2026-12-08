@@ -134,7 +134,6 @@ struct Reply: Decodable {
   var none: String?
   var ready: String?
   var version: String?
-  var lines: [String]? // taskbox about, as the CLI prints it (src/shell/about.ts)
 
   struct Ask: Decodable { let account: String?; let offers: Bool? }
   struct Hello: Decodable {

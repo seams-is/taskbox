@@ -21,7 +21,8 @@ export interface StartOpts {
   stdin?: string | { file: string };
   // Bytes, not lines: stdout goes straight to this file (an archive of outputs).
   stdout?: { file: string };
-  onLine?: (line: string) => void;
+  // Each line as it comes, and which stream it came on.
+  onLine?: (line: string, from: "out" | "err") => void;
   // Its own process group, so everything it starts can be ended with it.
   group?: boolean;
 }
@@ -81,8 +82,8 @@ export function realProcs(clock: Clock = realClock): Procs {
       if (outFd !== undefined) closeSync(outFd);
     }
     const on = o.onLine ?? (() => {});
-    const reading = [lines(p.stderr as ReadableStream<Uint8Array>, on, keep?.err)];
-    if (!o.stdout) reading.push(lines(p.stdout as ReadableStream<Uint8Array>, on, keep?.out));
+    const reading = [lines(p.stderr as ReadableStream<Uint8Array>, (l) => on(l, "err"), keep?.err)];
+    if (!o.stdout) reading.push(lines(p.stdout as ReadableStream<Uint8Array>, (l) => on(l, "out"), keep?.out));
     const exited = Promise.all([p.exited, ...reading]).then((): Exit => (p.signalCode ? { signal: String(p.signalCode).replace(/^SIG/, "") } : { code: p.exitCode ?? -1 }));
     return {
       pid: p.pid,

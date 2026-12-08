@@ -8,32 +8,15 @@ import { ask } from "../src/shell/socket.ts";
 import { scrub } from "../src/shell/secrets.ts";
 import { aboutLines, launchdOf, pkgOf, readMac } from "../src/shell/about.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
-import { e2e, macAt, pairUp, until } from "./e2e-kit.ts";
-import { FakeMac, FakeVm } from "./work-fake.ts";
+import { cli, e2e, macAt, twoMacs, until } from "./e2e-kit.ts";
+import { FakeVm } from "./work-fake.ts";
 
-async function twoMacs(fm: FakeMac, offer = "vm,host") {
-  const here = await macAt("mac-a", fm, false);
-  const box = await macAt("box", fm, true);
-  expect(await here.cli(["setup", "--offer", "none", "--yes"])).toBe(0);
-  expect(await box.cli(["setup", "--offer", offer, "--yes"])).toBe(0);
-  await pairUp(fm, here, box);
-  here.out.length = 0;
-  return { here, box };
-}
 
 const logLines = (path: string, lines: number, width: number) => {
   mkdirSync(dirname(path), { recursive: true });
   for (let i = 0; i < lines; i++) appendFileSync(path, `${String(i).padStart(4, "0")} ${"z".repeat(width - 5)}\n`);
 };
 
-// Every CLI call runs on the real socket while fake time moves on, so a follow that sleeps still ends.
-async function cli(fm: FakeMac, m: Awaited<ReturnType<typeof macAt>>, argv: string[]): Promise<number> {
-  let code: number | undefined;
-  const p = m.cli(argv).then((c) => void (code = c));
-  await until(fm, `taskbox ${argv.join(" ")}`, () => code !== undefined, 3_000);
-  await p;
-  return code!;
-}
 
 describe("taskbox log MAC", () => {
   for (const [what, lines, width] of [["1 KB", 10, 100], ["9 KB", 100, 92], ["64 KB, the most it sends", 100, 650]] as const)
@@ -137,24 +120,32 @@ describe("taskbox vm stop, a clone in progress", () => {
 describe("taskbox exec", () => {
   e2e("one command on a paired Mac: its output here, its exit status, no code sent; logged and shown there", async (fm) => {
     const { here, box } = await twoMacs(fm);
-    fm.commands.set("fails", (a, c) => (c.line(STARTED), c.line(`said ${a.slice(1).join(" ")}`), c.exit({ code: 3 })));
+    fm.commands.set("fails", (a, c) => (c.err(STARTED), c.line(`said ${a.slice(1).join(" ")}`), c.err("warned on stderr"), c.exit({ code: 3 })));
     expect(await cli(fm, here, ["exec", "box", "--", "fails", "with", "three"])).toBe(3);
-    expect(here.out).toContain("said with three");
+    // stdout here on stdout; stderr and taskbox's own words on stderr.
+    expect(here.out).toEqual(["said with three"]);
+    expect(here.err).toContain("warned on stderr");
+    expect(here.err.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ done: exit 3$/);
     const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
     expect(box.agent.model.items[id]).toMatchObject({ kind: "host", from: "mac-a", state: "done", reason: "exit 3" });
     expect(box.agent.notices.map((n) => n.text)).toContain(`mac-a ran: fails with three (${id})`);
     expect(fm.argvs.some((a) => a[0] === "/usr/bin/tar")).toBe(false); // no code was packed or sent
+    // Any other reader of its log gets it as one stream, with no marks.
+    here.out.length = 0;
+    expect(await cli(fm, here, ["job", "logs", id, "box"])).toBe(0);
+    expect(here.out.slice(0, 2)).toEqual(["said with three", "warned on stderr"]);
+    expect(here.out.join("\n")).not.toMatch(/[\u0002\u0003]/);
 
     here.out.length = 0;
-    expect(await cli(fm, here, ["exec", "box", "--json", "--", "echo", "hi"])).toBe(0);
-    expect(JSON.parse(here.out.at(-1)!)).toMatchObject({ ok: true, mac: "box", state: "done", reason: "exit 0", exit: 0, output: expect.stringContaining("ran echo hi") });
+    expect(await cli(fm, here, ["exec", "box", "--json", "--", "fails", "hi"])).toBe(3);
+    expect(JSON.parse(here.out.at(-1)!)).toMatchObject({ ok: true, mac: "box", state: "done", reason: "exit 3", exit: 3, stdout: "said hi", stderr: "warned on stderr" });
   }, 30_000);
 
   e2e("past --timeout it's cancelled there and exits 124; here, it runs on this Mac", async (fm) => {
     const { here, box } = await twoMacs(fm);
     fm.commands.set("hang", (_a, c) => c.line(STARTED));
     expect(await cli(fm, here, ["exec", "box", "--timeout", "30s", "--", "hang"])).toBe(124);
-    expect(here.out.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ ran past --timeout 30s: cancelled$/);
+    expect(here.err.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ ran past --timeout 30s: cancelled$/);
     const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
     await until(fm, "the command to be cancelled there", () => box.agent.model.items[id]?.state === "cancelled");
     expect(box.agent.model.items[id]!.reason).toBe("cancelled by mac-a");
@@ -172,7 +163,7 @@ describe("taskbox exec", () => {
     expect(await box.cli(["offer", "vm,host,ask"])).toBe(0);
     here.out.length = 0;
     expect(await cli(fm, here, ["exec", "box", "--timeout", "1m", "--", "echo", "hi"])).toBe(124);
-    expect(here.out).toContainEqual(expect.stringMatching(/^taskbox: exec-[0-9a-f]+ is waiting for a person to approve it\.\.\.$/));
+    expect(here.err).toContainEqual(expect.stringMatching(/^taskbox: exec-[0-9a-f]+ is waiting for a person to approve it\.\.\.$/));
     expect(Object.values(box.agent.model.items).find((i) => i.id.startsWith("exec-"))?.state).toBe("cancelled");
     expect(box.logs).toContainEqual(expect.stringMatching(/^mac-a asks to run: echo hi \(exec-[0-9a-f]+\)$/));
   }, 30_000);

@@ -1,19 +1,21 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { CHECK_INFO, type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
+import { type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
-import { BUG } from "./report.ts";
-import { RELEASES_REPO } from "./update/release.ts";
+import { BUG, LOG_PATH } from "./report.ts";
+import { ERR, NOTE } from "./work/folder.ts";
+import { checkLines, commandFor, hhmm, vmLines } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
   stream(req: Record<string, unknown>, onLine: (v: Record<string, unknown>) => boolean | void): Promise<void>;
   out(line: string): void;
+  err?(line: string): void; // stderr: taskbox exec's command's own, and taskbox's words around it (else out)
   tty: boolean; // a person at a terminal, who can answer prompts. It proves nothing: a person's yes is made in the app
   prompt(q: string): Promise<string>;
   sleep(ms: number): Promise<void>;
@@ -40,13 +42,20 @@ the Mac named as its last word.
   taskbox status [MAC] [--json]          what each Mac is doing
   taskbox watch --json                   the same, a line each time it changes
   taskbox check [MAC] [--json]           what needs fixing, and how
-  taskbox log [MAC] [--json]             the last lines of taskbox's own log
+  taskbox log [MAC] [--since 1h] [--follow] [--json]
+                                         taskbox's own log: its last 100 lines, or those in the last
+                                         --since (90s, 30m, 2h); --follow prints each new line as it comes
+  taskbox report [MAC] [--json]          about, check, vm list, the log's last lines and the versions, in
+                                         one file here to attach to a bug report; keys and tokens cut out,
+                                         sent nowhere
+  taskbox restart [MAC] [--now]          restart taskbox there once no work runs; --now at once, ending
+                                         what runs
   taskbox about [MAC] [--json]           which taskbox runs there, since when and why, and the Mac under it
   taskbox vm list [MAC] [--json]         taskbox's VMs there, clones in progress included, and what each is for
   taskbox vm stop VM [MAC]               stop and delete one (a job's VM: the job is cancelled)
   taskbox exec [MAC] [--timeout 10m] [--json] -- COMMAND...
                                          one command on that Mac as its taskbox account, no code sent: its
-                                         output here, and its exit status. It's host work: that Mac must offer
+                                         stdout and stderr here, and its exit status. It's host work: that Mac must offer
                                          it, and with Ask first a person there approves it. Diagnosing a Mac:
                                          docs/diagnose.md
   taskbox setup [--offer LIST] [--yes] [--later]
@@ -95,7 +104,7 @@ the Mac named as its last word.
   taskbox version                        (or taskbox --version)`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "from", "source", "out", "timeout"]);
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "from", "source", "out", "timeout", "since"]);
 export function parse(argv: string[]): Args {
   const words: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -128,20 +137,12 @@ export function offersOf(list: string): Offers | string {
 }
 
 const ago = (now: number, t: number) => `${Math.max(0, Math.round((now - t) / 1000))} s ago`;
-const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 export function line(name: string, h: Headline | undefined, now: number, width = 14): string {
   if (!h) return `${name.padEnd(width)} not paired`;
   const tail = [h.detail, h.since ? `since ${hhmm(h.since)}` : "", h.grey && h.asOf ? `as of ${ago(now, h.asOf)}` : ""].filter(Boolean).join(", ");
   return `${name.padEnd(width)} ${h.word}${tail ? `: ${tail}` : ""}${h.action ? `  [${h.action}]` : ""}`;
 }
 
-// The command that does an action the engine names, where the CLI has one.
-const COMMANDS: Record<string, string> = {
-  "Connect GitHub": "taskbox connect github",
-  "Reconnect GitHub": "taskbox connect github",
-  "Open installer": `open https://github.com/${RELEASES_REPO}/releases/latest, then open the Taskbox pkg`,
-};
-const commandFor = (action: string) => COMMANDS[action] ?? action;
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
 export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? `checked ${hhmm(r.checked)}` : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
 
@@ -331,23 +332,28 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
       if (flags.json) return io.out(JSON.stringify(r)), 0;
-      // A service's own check is said once, on the service it holds.
-      const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
-      const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
-      if (!failing.length && !waiting.length) return io.out(`${r.name}: every check passes.`), 0;
-      for (const c of failing) {
-        const i = CHECK_INFO[c as keyof typeof CHECK_INFO];
-        io.out(i ? `${r.name}: ${i.text}${i.fix ? `. Fix: ${commandFor(i.fix)}` : ""}` : `${r.name}: ${c} fails (a check this version doesn't know: update taskbox here)`);
-      }
-      for (const o of waiting) io.out(`${r.name}: ${OFFER_NAMES[o.type]}: ${o.detail}${o.action ? `. Fix: ${commandFor(o.action)}` : ""}`);
+      for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [])) io.out(l);
       return 0;
     }
     case "log": {
-      const { on } = await macOf(rest);
-      const r = await io.call({ op: "log", ...(on ? { on } : {}) });
+      const { on, ws } = await macOf(rest);
+      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
+      return log(io, flags, on);
+    }
+    case "restart": {
+      const { v, on, ws } = await macOf(rest);
+      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
+      const r = await io.call({ op: "restart", ...(flags.now ? { now: true } : {}), ...(on ? { on } : {}) });
+      return r.ok ? (io.out(`${on ?? v.name}: ${r.said}.`), 0) : fail(whyOf(r));
+    }
+    case "report": {
+      const { on, ws } = await macOf(rest);
+      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
+      const r = await io.call({ op: "report", by: `the CLI, taskbox ${io.version ?? "unknown"}`, ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
-      if (flags.json) return io.out(JSON.stringify(r)), 0;
-      io.out(String(r.tail ?? "") || "taskbox's log is empty.");
+      if (flags.json) return io.out(JSON.stringify({ ok: true, path: r.path, text: r.text })), 0;
+      io.out(`Saved ${on ? `${on}'s` : "this Mac's"} report: ${r.path}`);
+      io.out("Keys and tokens are cut out of it, and it went nowhere: read it, then attach it to your bug report.");
       return 0;
     }
     case "about": {
@@ -367,10 +373,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         const r = await io.call({ op: "vms", ...(on ? { on } : {}) });
         if (!r.ok) return fail(whyOf(r));
         if (flags.json) return io.out(JSON.stringify(r)), 0;
-        const vms = (r.vms as { name: string; state: string; for: string; since?: number }[]) ?? [];
-        if (!vms.length) return io.out(`No taskbox VMs on ${r.name}.`), 0;
-        const w = Math.max(...vms.map((x) => x.name.length)) + 2;
-        for (const x of vms) io.out(`${x.name.padEnd(w)} ${x.state.padEnd(9)} ${x.since ? `since ${hhmm(x.since)}  ` : ""}${x.for}`);
+        for (const l of vmLines(String(r.name), (r.vms as { name: string; state: string; for: string; since?: number }[]) ?? [])) io.out(l);
         return 0;
       }
       if (sub === "stop") {
@@ -492,6 +495,30 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   }
 }
 
+// taskbox log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until
+// that Mac stops answering (or Ctrl-C).
+async function log(io: Io, flags: Record<string, string | true>, on?: string): Promise<number> {
+  const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
+  const sinceMs = typeof flags.since === "string" ? durationOf(flags.since) : undefined;
+  if (flags.since !== undefined && !sinceMs) return fail(`--since ${flags.since === true ? "" : flags.since} isn't a time: use 90s, 30m or 2h`);
+  const at = on ? { on } : {};
+  const print = (r: Record<string, unknown>) => (flags.json ? io.out(JSON.stringify(r)) : r.tail ? io.out(String(r.tail)) : undefined);
+  const r = await io.call({ op: "log", ...at, ...(sinceMs ? { sinceMs } : {}) });
+  if (!r.ok) return fail(whyOf(r));
+  if (!flags.json && r.cut) io.out(`(earlier lines left out: taskbox sends at most 64 KB of its log. All of it is ${LOG_PATH}${on ? ` on ${on}` : ""}.)`);
+  if (!flags.json && !r.tail && !flags.follow) io.out(sinceMs ? `Nothing in taskbox's log${on ? ` on ${on}` : ""} in the last ${flags.since}.` : "taskbox's log is empty.");
+  else print(r);
+  if (!flags.follow) return 0;
+  for (let end = Number(r.end); ; ) {
+    if (!Number.isSafeInteger(end)) return fail(`taskbox${on ? ` on ${on}` : " here"} can't follow its log: update it`);
+    const n = await io.call({ op: "log", offset: end, ...at });
+    if (!n.ok) return fail(whyOf(n));
+    if (n.tail) print(n);
+    else await io.sleep(1_000);
+    end = Number(n.end);
+  }
+}
+
 // EXEC_MS: how long taskbox exec waits, approval included, before it cancels the command.
 export const EXEC_MS = 10 * 60_000;
 export const TIMED_OUT = 124; // as timeout(1) exits
@@ -510,9 +537,13 @@ async function exec(io: Io, now: () => number, flags: Record<string, string | tr
   const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
   if (!r.ok) return fail(`${where} didn't take it: ${whyOf(r)}`);
   const t0 = now();
-  const output: string[] = [];
-  const end = await follow(flags.json ? { ...io, out: (l) => void output.push(l) } : io, id, on, () => now() - t0 > limit);
-  if (!end) return flags.json ? fail(output.join("\n")) : 1;
+  // The command's stdout here on stdout, its stderr on stderr, and taskbox's words around it on stderr too.
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const notes: string[] = [];
+  const err = io.err ?? io.out;
+  const end = await follow(flags.json ? { ...io, out: (l) => void stdout.push(l), err: (l) => void stderr.push(l) } : io, id, on, { over: () => now() - t0 > limit, streams: true, note: flags.json ? (l) => void notes.push(l) : err });
+  if (!end) return flags.json ? fail(notes.join("\n")) : 1;
   let code: number;
   let state = end.state;
   let reason = end.reason;
@@ -520,13 +551,13 @@ async function exec(io: Io, now: () => number, flags: Record<string, string | tr
     const c = await send({ type: "cancel", id }, on);
     state = "cancelled";
     reason = `ran past --timeout ${typeof flags.timeout === "string" ? flags.timeout : "10m"}${c.ok ? "" : `, and cancelling it failed: ${whyOf(c)}`}`;
-    if (!flags.json) io.out(`taskbox: ${id} ${reason}${c.ok ? ": cancelled" : ""}`);
+    if (!flags.json) err(`taskbox: ${id} ${reason}${c.ok ? ": cancelled" : ""}`);
     code = TIMED_OUT;
   } else {
     const exit = /^exit (\d+)$/.exec(end.reason ?? "");
     code = end.state !== "done" ? 1 : exit ? Number(exit[1]) : 0;
   }
-  if (flags.json) io.out(JSON.stringify({ ok: true, mac: where, id, state, ...(reason ? { reason } : {}), exit: code, output: output.join("\n") }));
+  if (flags.json) io.out(JSON.stringify({ ok: true, mac: where, id, state, ...(reason ? { reason } : {}), exit: code, stdout: stdout.join("\n"), stderr: stderr.join("\n") }));
   return code;
 }
 
@@ -596,26 +627,28 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
 }
 
 // An item's log, followed until it ends: its final state and reason, or undefined when it can't be read.
-async function follow(io: Io, id: string, on?: string, over?: () => boolean): Promise<{ state: string; reason?: string } | undefined> {
+// streams: stderr lines (marked ERR, work/folder.ts) go to io.err; note: where taskbox's own words go (NOTE).
+async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean; streams?: boolean; note?: (l: string) => void } = {}): Promise<{ state: string; reason?: string } | undefined> {
   let offset = 0;
   let said = "";
+  const note = o.note ?? io.out;
   for (;;) {
-    if (over?.()) return { state: "timeout" };
-    const r = await io.call({ op: "logs", id, offset, ...(on ? { on } : {}) });
+    if (o.over?.()) return { state: "timeout" };
+    const r = await io.call({ op: "logs", id, offset, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) });
     if (!r.ok) {
-      io.out(`${whyOf(r)}${on ? `. taskbox job logs ${id} ${on} follows it again.` : ""}`);
+      note(`${whyOf(r)}${on ? `. taskbox job logs ${id} ${on} follows it again.` : ""}`);
       return undefined;
     }
     const text = String(r.text ?? "");
-    if (text) for (const l of text.replace(/\n$/, "").split("\n")) io.out(l);
+    if (text) for (const l of text.replace(/\n$/, "").split("\n")) l.startsWith(ERR) ? (io.err ?? io.out)(l.slice(1)) : l.startsWith(NOTE) ? note(l.slice(1)) : io.out(l);
     offset = Number(r.offset);
     const state = String(r.state);
     if (r.final === true) {
       const reason = typeof r.reason === "string" ? r.reason : undefined;
-      io.out(`taskbox: ${id} ${state}${reason ? `: ${reason}` : ""}`);
+      note(`taskbox: ${id} ${state}${reason ? `: ${reason}` : ""}`);
       return { state, ...(reason ? { reason } : {}) };
     }
-    if (state !== said && (state === "asking" || state === "waiting")) io.out(`taskbox: ${id} is ${state === "asking" ? "waiting for a person to approve it" : "waiting for room"}...`);
+    if (state !== said && (state === "asking" || state === "waiting")) note(`taskbox: ${id} is ${state === "asking" ? "waiting for a person to approve it" : "waiting for room"}...`);
     said = state;
     if (!text) await io.sleep(1_000);
   }

@@ -1,7 +1,7 @@
 // Two Macs end to end, each the real background process (startShell: the agent, the CLI's socket and the
 // peer listener) on temp folders, with the real work executors over a fake Tart, sharing this Mac's loopback in
 // place of the tailnet. shell-e2e.test.ts and diagnose.test.ts use it.
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { httpTransport } from "../src/shell/net.ts";
@@ -52,9 +52,11 @@ export async function macAt(name: string, fm: FakeMac, work: boolean) {
   });
   const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
   const person = personKey();
+  const restarts: number[] = []; // each time taskbox restart ended the process, by the fake clock
   const shell = await startShell({
     paths, clock: fm, uid: process.getuid!(), key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, allow: loopback,
+    restart: () => void restarts.push(fm.now()),
   });
   let stopped = false;
   const stop = () => {
@@ -63,10 +65,12 @@ export async function macAt(name: string, fm: FakeMac, work: boolean) {
   };
   later(fm, stop);
   const out: string[] = [];
+  const err: string[] = [];
   const io = (prompt: () => Promise<string>) => ({
     call: (r: Record<string, unknown>) => ask(paths.socket, r),
     stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(paths.socket, r, f),
     out: (l: string) => void out.push(l),
+    err: (l: string) => void err.push(l),
     tty: true,
     prompt,
     sleep: async () => {},
@@ -75,7 +79,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean) {
   // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
     ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
-  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, cli, confirm, stop };
+  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, err, restarts, cli, confirm, stop };
 }
 
 // Fake time moves a second at a time while real HTTP runs between the two.
@@ -99,4 +103,24 @@ export async function pairUp(fm: FakeMac, here: Mac, box: Mac): Promise<void> {
   // The box keeps the address the other spoke from. On one loopback the two differ by port; real Macs share one.
   box.agent.shell.addresses[here.name] = `127.0.0.1:${here.port}`;
   await until(fm, "each Mac to read the other", () => here.agent.view().peers[0]?.reach === "fresh" && box.agent.view().peers[0]?.reach === "fresh");
+}
+
+// A Mac and a box it's paired with, set up: the box offers offer.
+export async function twoMacs(fm: FakeMac, offer = "vm,host") {
+  const here = await macAt("mac-a", fm, false);
+  const box = await macAt("box", fm, true);
+  expect(await here.cli(["setup", "--offer", "none", "--yes"])).toBe(0);
+  expect(await box.cli(["setup", "--offer", offer, "--yes"])).toBe(0);
+  await pairUp(fm, here, box);
+  here.out.length = 0;
+  return { here, box };
+}
+
+// Every CLI call runs on the real socket while fake time moves on, so a follow that sleeps still ends.
+export async function cli(fm: FakeMac, m: Mac, argv: string[]): Promise<number> {
+  let code: number | undefined;
+  const p = m.cli(argv).then((c) => void (code = c));
+  await until(fm, `taskbox ${argv.join(" ")}`, () => code !== undefined, 3_000);
+  await p;
+  return code!;
 }
