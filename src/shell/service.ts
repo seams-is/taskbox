@@ -250,7 +250,7 @@ export async function runAgent(): Promise<never> {
     process.exit(0);
   }
   let agent: Agent | undefined;
-  const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false };
+  const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
   const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
   let runnersHere = false;
   const tools = {

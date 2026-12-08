@@ -225,7 +225,7 @@ export async function proof(person: DeviceKey, p: Omit<Proof, "sig">): Promise<P
 }
 
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
-export const OFFERS = { vm: true, host: true, github: false, noSecrets: false };
+export const OFFERS = { vm: true, host: true, github: false, noSecrets: false, ask: false };
 
 // Setting up through the engine's own setup facts, as setup.ts does, without a real Mac.
 export function installed(a: Agent, offers = OFFERS): void {

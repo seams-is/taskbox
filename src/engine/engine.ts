@@ -28,7 +28,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     services: {},
     warm: {},
     peers: {},
-    settings: { offers: { vm: false, host: false, github: false, noSecrets: false }, caps: { macos: 2, linux: 2, host: 1 }, hostPolicy: {}, needs: freshNeeds() },
+    settings: { offers: { vm: false, host: false, github: false, noSecrets: false, ask: false }, caps: { macos: 2, linux: 2, host: 1 }, needs: freshNeeds() },
     facts: { session: "logged-in", vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
   };
 }
@@ -48,7 +48,7 @@ class Stop extends Error {
   }
 }
 
-const LOCAL_ONLY: readonly Command["type"][] = ["pair", "confirm-code", "cancel-pairing", "forget", "set-up-again", "set-host-policy"];
+const LOCAL_ONLY: readonly Command["type"][] = ["pair", "confirm-code", "cancel-pairing", "forget", "set-up-again"];
 
 // Invariants 9 and 11: every change comes from this Mac or a paired key, signed within 5 min; and the engine
 // takes nothing at all while it runs as another user than the box's.

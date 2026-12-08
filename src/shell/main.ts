@@ -30,6 +30,9 @@ export interface Io {
   unpack?(archive: string, dir: string): Promise<string | undefined>;
 }
 
+// The Ask first setting's words, the same in Taskbox's setup and menu (SetupView.swift, MenuContent.swift).
+export const ASK_HELP = "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent";
+
 export const USAGE = `taskbox: share this Mac's compute with your other Macs. A command acts on this Mac, or on
 the Mac named as its last word.
 
@@ -38,9 +41,10 @@ the Mac named as its last word.
   taskbox check [MAC]                    what needs fixing, and how
   taskbox log [MAC]                      the last lines of taskbox's own log
   taskbox setup [--offer LIST] [--yes] [--later]
-                                         set this Mac up; LIST: vm,host,github,no-secrets or none.
+                                         set this Mac up; LIST: vm,host,github,no-secrets,ask or none.
                                          --later: finish without Tailscale, and set it up before pairing
-  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets
+  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets;
+                                         ask: ${ASK_HELP.replace("; ", ";\n                                         ")}
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
 
@@ -53,7 +57,7 @@ the Mac named as its last word.
                                          --id ID names it.
   taskbox run --whole-mac --on MAC [-- COMMAND...]
                                          hold a whole Mac for GPU- or memory-heavy apps, as its logged-in
-                                         user; a person approves it in Taskbox's menu there
+                                         user
   taskbox job list [MAC]
   taskbox job show|logs ID [MAC]         one job; logs follows it until it ends
   taskbox job outputs ID DIR [MAC]       what it left in out/, into DIR
@@ -101,14 +105,15 @@ export function parse(argv: string[]): Args {
 }
 
 export function offersOf(list: string): Offers | string {
-  const o: Offers = { vm: false, host: false, github: false, noSecrets: false };
+  const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
   if (list === "none") return o;
   for (const w of list.split(",").map((x) => x.trim())) {
     if (w === "vm") o.vm = true;
     else if (w === "host") o.host = true;
     else if (w === "github") o.github = true;
     else if (w === "no-secrets") o.noSecrets = true;
-    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets or none`;
+    else if (w === "ask") o.ask = true;
+    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets, ask or none`;
   }
   return o;
 }
@@ -246,7 +251,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         }
         if (!io.tty) return fail(`Setup needs answers: taskbox setup --offer LIST${ask.account ? " --yes" : ""}`);
         if (ask.offers && !offers) {
-          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, no-secrets, or none: ")).trim() || "none");
+          io.out(`ask: ${ASK_HELP}`);
+          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, no-secrets, ask, or none: ")).trim() || "none");
           if (typeof offers === "string") return fail(offers);
         }
         if (ask.account && !account) {
@@ -452,7 +458,9 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   const later = on ? ` ${on}` : "";
   io.out(`${id} placed on ${where}${state === "asking" ? `: waiting for a person to approve it in Taskbox's menu on ${where}` : ""}.`);
   if (workspace) {
-    if (whole) io.out(`Once it runs, ${where} is yours${on ? `: reach it with Screen Sharing (vnc://${on}) or ssh ${on}, as its logged-in user` : ""}. New jobs wait meanwhile.`);
+    // The address taskbox reached it on: a bare name may resolve to another tailnet node.
+    const at = on && typeof r.address === "string" ? r.address : undefined;
+    if (whole) io.out(`Once it runs, ${where} is yours${at ? `: reach it with Screen Sharing (vnc://${at}) or ssh ${at}, as its logged-in user` : on ? ", as its logged-in user, over Screen Sharing or ssh" : ""}. New jobs wait meanwhile.`);
     io.out(`taskbox job show ${id}${later} shows it; taskbox job end ${id}${later} ends it.`);
     return 0;
   }

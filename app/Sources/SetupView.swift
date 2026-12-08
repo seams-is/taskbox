@@ -9,7 +9,7 @@ struct SetupView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var reply: Reply?
   @State private var busy = false
-  @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false]
+  @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false]
   @State private var wrongAccount = false
 
   private var installed: Bool { feed.snapshot?.install == "installed" || reply?.installed == true }
@@ -62,6 +62,7 @@ struct SetupView: View {
       Toggle("Host work: commands and whole-Mac workspaces in this account", isOn: bind("host"))
       Toggle("GitHub jobs, in VMs", isOn: bind("github"))
       Toggle("No secrets: work here never receives secret values", isOn: bind("noSecrets"))
+      Toggle("\(SettingsSection.ask.title): \(SettingsSection.ask.help)", isOn: bind("ask"))
       HStack {
         Spacer()
         Button("Continue") {

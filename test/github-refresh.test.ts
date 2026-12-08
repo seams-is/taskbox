@@ -56,7 +56,7 @@ async function box() {
   const clock = new FakeClock();
   const a = mac("box", { clock });
   await a.agent.start({ loop: false });
-  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false });
+  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false, ask: false });
   a.agent.fact({ type: "requirement", need: "github", state: "pending" });
   const gh = new FakeGithub();
   const support = connected();
