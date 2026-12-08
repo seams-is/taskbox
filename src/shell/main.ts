@@ -7,6 +7,7 @@ import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG } from "./report.ts";
+import { RELEASES_REPO } from "./update/release.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
@@ -127,7 +128,11 @@ export function line(name: string, h: Headline | undefined, now: number, width =
 }
 
 // The command that does an action the engine names, where the CLI has one.
-const COMMANDS: Record<string, string> = { "Connect GitHub": "taskbox connect github", "Reconnect GitHub": "taskbox connect github" };
+const COMMANDS: Record<string, string> = {
+  "Connect GitHub": "taskbox connect github",
+  "Reconnect GitHub": "taskbox connect github",
+  "Open installer": `open https://github.com/${RELEASES_REPO}/releases/latest, then open the Taskbox pkg`,
+};
 const commandFor = (action: string) => COMMANDS[action] ?? action;
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
 export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? `checked ${hhmm(r.checked)}` : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
@@ -242,7 +247,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
           return 0;
         }
         const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
-        if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
+        if (!ask) return io.out("Setup is waiting for the step above and goes on by itself once it's met; taskbox status shows it."), 0;
         if (ask.tailscale) {
           if (!io.tty) return io.out("Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later"), 0;
           const t = (await io.prompt("Press Return once Tailscale is up, type again to open its installer again, or later to set it up before pairing: ")).trim().toLowerCase();
@@ -284,7 +289,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!on) await look();
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
-      const failing = (r.failing as string[] | undefined) ?? [];
+      // A service's own check is said once, on the service it holds.
+      const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
       const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
       if (!failing.length && !waiting.length) return io.out(`${r.name}: every check passes.`), 0;
       for (const c of failing) {

@@ -101,15 +101,16 @@ describe("setup from the CLI", () => {
     expect(a.agent.model.install.state).toBe("installed");
   });
 
-  test("a failed check stops setup there with its fix, and a later run resumes", async () => {
+  test("a failed check stops setup there with its fix, and setup goes on once it passes", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
     expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
     expect(a.agent.model.install.setup.checks.state).toBe("failed");
-    expect(c.out.join("\n")).toMatch(/12 GB free; work needs 50 GB: Free space/);
+    expect(c.out.join("\n")).toMatch(/taskbox needs macOS 26 or later: Open Software Update/);
+    expect(c.out.join("\n")).not.toMatch(/setup again/);
     c.h.failed = [];
     await c.go("setup");
     expect(a.agent.model.install.state).toBe("installed");
@@ -119,11 +120,12 @@ describe("setup from the CLI", () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    c.h.failed = [{ text: "an old reason", fix: "Fix it" }];
     await c.go("setup", "--offer", "vm", "--yes");
     c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
     await c.go("setup");
-    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update (FileVault is On: shown, not changed)" });
+    // One line per thing: a note that is only shown never joins a failure.
+    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update" });
   });
 
   test("setup says so when the engine won't record a step, rather than carrying on", async () => {

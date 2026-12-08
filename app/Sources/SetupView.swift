@@ -107,12 +107,7 @@ struct SetupView: View {
           }
         }
       }
-      if steps.contains(where: { ($0.state == "waiting-on-you" && $0.step != "tailscale") || $0.state == "failed" }) {
-        HStack {
-          Spacer()
-          Button("Check again") { Task { await pass() } }.keyboardShortcut(.defaultAction)
-        }
-      }
+      // A step not done yet is judged again on the agent's turn and ticks off here by itself.
     }
   }
 

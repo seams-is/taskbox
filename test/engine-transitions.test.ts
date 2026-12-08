@@ -627,10 +627,12 @@ describe("the computed and observed dimensions", () => {
   test("Health: OK, Needs you and Failing, every change declared; memory pressure is never Needs you", () => {
     const m = m0();
     const at = (failing: Model["facts"]["failing"], beatUntil?: number) => health({ ...m, facts: { ...m.facts, failing, ...(beatUntil !== undefined ? { beat: { until: beatUntil } } : {}) } }, 10 * H);
-    const path = [at([]), at(["github"]), at(["github"], 0), at([], 0), at([]), at([], 0), at(["github"], 0), at(["github"]), at([])];
+    const path = [at([]), at(["clock"]), at(["clock"], 0), at([], 0), at([]), at([], 0), at(["clock"], 0), at(["clock"]), at([])];
     const ids = path.slice(1).map((s, i) => computedTransition("health", path[i]!, s));
     expect(ids).toEqual(["H1", "H5", undefined, "H4", "H3", undefined, "H6", "H2"]);
     expect(at(["memory"])).toBe("ok");
+    // A service's own check is said on its row, never as the Mac's health.
+    for (const c of ["github", "softnet", "disk", "macos"] as const) expect(at([c])).toBe("ok");
     expect(at([], 10 * H - 4 * M)).toBe("ok");
     expect(HEALTH_TRANSITIONS).toHaveLength(6);
   });

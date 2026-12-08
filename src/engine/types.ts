@@ -247,6 +247,7 @@ export interface Facts {
   tailnet: { selfOnline: boolean; peers: Record<string, boolean> };
   sleeps: boolean;
   fileVault?: boolean; // unknown until fdesetup answers
+  disk?: { free: number; need: number }; // GB free, and what VM work needs: set while VM work or GitHub jobs are offered
 }
 
 export interface Model {
