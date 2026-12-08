@@ -48,4 +48,14 @@ export interface Executor {
   alive(ctx: ExecutorCtx): Promise<string[]>;
   // Each turn: what this executor sees on the host, such as every running VM (the person's own too).
   observe?(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>>;
+  // taskbox vm list: every VM of taskbox's this executor sees or is making, clones in progress included.
+  vms?(): Promise<VmSeen[]>;
+}
+
+// One of taskbox's VMs as the executor sees it: its image being cloned, starting, running, being stopped, or a
+// stopped clone. pid: the clone's or the VM's process.
+export interface VmSeen {
+  name: string;
+  state: "cloning" | "starting" | "running" | "stopping" | "stopped";
+  pid?: number;
 }

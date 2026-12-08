@@ -10,7 +10,8 @@ import { startViaApp } from "./launchagent.ts";
 import { main } from "./main.ts";
 import { runAgent, SHELL_VERSION } from "./service.ts";
 import { connectGithub, readGithub, realGithubSys } from "./setup/github.ts";
-import { ask, request, send } from "./socket.ts";
+import { ask, notAnswering, request, send } from "./socket.ts";
+import { BUG } from "./report.ts";
 import { pack, unpackInto } from "./source.ts";
 import { pathsFor } from "./store.ts";
 
@@ -20,7 +21,11 @@ const paths = pathsFor(homedir());
 if (argv[0] === "agent" && argv[1] === "run") {
   await runAgent();
 } else {
-  const notRunning = (e: unknown) => ({ ok: false, why: `taskbox isn't running on this Mac (${(e as Error).message}). Open Taskbox, which starts it; its log is ${paths.log}.` });
+  // "Isn't running" only when nothing listens on the socket; an answer that broke off is a bug (BUG).
+  const notRunning = (e: unknown) =>
+    notAnswering(e)
+      ? { ok: false, why: `taskbox isn't running on this Mac (${(e as Error).message}). Open Taskbox, which starts it; its log is ${paths.log}.` }
+      : { ok: false, why: `taskbox's answer broke off (${(e as Error).message}). This is ${BUG}; taskbox log shows what the background process said.` };
   // Nothing answers: Taskbox.app starts the background process (it registers it with macOS), so open it and
   // wait for the socket, at most 30 s. In a checkout, run taskbox agent run in a terminal instead.
   let started: Promise<boolean> | undefined;
@@ -37,7 +42,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
     try {
       return await ask(paths.socket, req);
     } catch (e) {
-      if (!(await start())) return notRunning(e);
+      if (!notAnswering(e) || !(await start())) return notRunning(e);
       return ask(paths.socket, req).catch(notRunning);
     }
   };

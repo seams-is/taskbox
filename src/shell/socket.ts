@@ -6,8 +6,55 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 export const LINE_MAX = 512 * 1024;
+// Answers waiting for the socket to take them. A watcher that stops reading past this is dropped.
+export const OUTBOX_MAX = 64 * 1024 ** 2;
+// The connection closed before a whole answer line came: taskbox answered, but not all of it.
+export const CUT_OFF = "taskbox closed the connection without answering";
+
+// Bun's write() takes only what the socket's buffer holds (8 KiB for a local socket on macOS) and returns
+// how much: the rest waits here and goes on drain, and end() waits for it. Written once and closed at once,
+// a long answer was cut off at 8 KiB.
+interface Out {
+  out: Buffer[];
+  queued: number;
+  ending?: boolean;
+}
+type Sock = { write(b: Uint8Array): number; end(): void };
+function flush(s: Sock, o: Out): void {
+  while (o.out.length) {
+    const b = o.out[0]!;
+    const n = Math.max(0, s.write(b));
+    o.queued -= n;
+    if (n < b.length) return void (o.out[0] = b.subarray(n));
+    o.out.shift();
+  }
+  if (o.ending) s.end();
+}
+function queue(s: Sock, o: Out, text: string): void {
+  if (o.ending) return;
+  const b = Buffer.from(text);
+  o.out.push(b);
+  o.queued += b.length;
+  if (o.queued > OUTBOX_MAX) {
+    o.out = [];
+    o.ending = true;
+    return s.end();
+  }
+  if (o.out.length === 1) flush(s, o);
+}
+function finish(s: Sock, o: Out): void {
+  o.ending = true;
+  flush(s, o);
+}
+
+// Nothing listens on the socket: taskbox isn't running here. Anything else (an answer cut off) is a bug.
+export function notAnswering(e: unknown): boolean {
+  const code = (e as { code?: unknown } | undefined)?.code;
+  return code === "ENOENT" || code === "ECONNREFUSED";
+}
 export const SUN_PATH_MAX = 103; // sockaddr_un's sun_path on macOS, less its NUL
 
 type Libc = { symbols: { getpeereid: (fd: number, uid: unknown, gid: unknown) => number } };
@@ -26,7 +73,7 @@ export type Write = (v: unknown) => void;
 // before the handler's first await, gets every byte after the request's line, as it comes: an upload.
 export type Handler = (req: Record<string, unknown>, write: Write, end: () => void, take: (sink: (b: Uint8Array) => void) => void) => Promise<(() => void) | void>;
 
-interface Conn {
+interface Conn extends Out {
   buf?: Buffer;
   sink?: (b: Uint8Array) => void;
   done?: () => void;
@@ -42,12 +89,15 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
     unix: path,
     socket: {
       open(s) {
-        s.data = { closed: false };
+        s.data = { closed: false, out: [], queued: 0 };
         const who = peerUid((s as unknown as { fd?: number }).fd);
         if (who !== uid) {
           log(`refused a local connection from uid ${who ?? "unknown"}: taskbox answers only its own user`);
           s.end();
         }
+      },
+      drain(s) {
+        flush(s, s.data);
       },
       data(s, chunk) {
         const c = s.data;
@@ -61,27 +111,28 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
         const rest = c.buf.subarray(nl + 1);
         c.buf = undefined;
         const write: Write = (v) => {
-          if (!c.closed) s.write(`${JSON.stringify(v)}\n`);
+          if (!c.closed) queue(s, c, `${JSON.stringify(v)}\n`);
         };
+        const end = () => finish(s, c);
         let req: Record<string, unknown>;
         try {
           req = JSON.parse(line) as Record<string, unknown>;
         } catch {
           write({ ok: false, why: "not JSON" });
-          return void s.end();
+          return end();
         }
         c.done = () => {};
         const take = (sink: (b: Uint8Array) => void) => {
           c.sink = sink;
           if (rest.length) sink(rest);
         };
-        handle(req, write, () => s.end(), take)
+        handle(req, write, end, take)
           .then((d) => {
             if (d) c.done = d;
           })
           .catch((e) => {
             write({ ok: false, why: `bug: ${(e as Error).message}` });
-            s.end();
+            end();
           });
       },
       close(s) {
@@ -99,15 +150,20 @@ export function request(path: string, req: unknown, onLine: (v: Record<string, u
   return new Promise((resolve, reject) => {
     let buf = "";
     let opened = false;
+    const text = new StringDecoder("utf8");
+    const o: Out = { out: [], queued: 0 };
     Bun.connect({
       unix: path,
       socket: {
         open(s) {
           opened = true;
-          s.write(`${JSON.stringify(req)}\n`);
+          queue(s, o, `${JSON.stringify(req)}\n`);
+        },
+        drain(s) {
+          flush(s, o);
         },
         data(s, chunk) {
-          buf += chunk.toString();
+          buf += text.write(chunk);
           let nl: number;
           while ((nl = buf.indexOf("\n")) >= 0) {
             const line = buf.slice(0, nl);
@@ -141,7 +197,7 @@ export function send(path: string, req: unknown, file: string): Promise<Record<s
       resolve(JSON.parse(buf.slice(0, nl)) as Record<string, unknown>);
     });
     s.on("error", (e) => !done && reject(e));
-    s.on("close", () => !done && reject(new Error("taskbox closed the connection without answering")));
+    s.on("close", () => !done && reject(new Error(CUT_OFF)));
   });
 }
 
@@ -152,6 +208,6 @@ export async function ask(path: string, req: unknown): Promise<Record<string, un
     got = v;
     return false;
   });
-  if (!got) throw new Error("taskbox closed the connection without answering");
+  if (!got) throw new Error(CUT_OFF);
   return got;
 }

@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Facts, ItemSpec } from "../../engine/index.ts";
-import type { Executor, ExecutorCtx, WorkEffect } from "../effects.ts";
+import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
 import { Guard, OWN_VM } from "./guard.ts";
@@ -141,6 +141,19 @@ export class VmExecutor implements Executor {
       await this.d.tart.delete(v.Name);
     }
     return Guard.facts(r);
+  }
+
+  // Every VM of taskbox's: those this agent is cloning, starting, running or stopping, then the rest Tart
+  // lists or that run (a leaked one, a stopped clone). Nobody else's.
+  async vms(): Promise<VmSeen[]> {
+    const seen = new Map<string, VmSeen>();
+    for (const r of this.runs.values()) {
+      const pid = (r.clone ?? r.boot)?.pid;
+      seen.set(r.vm, { name: r.vm, state: r.cleaning ? "stopping" : r.ended ? "stopped" : r.clone ? "cloning" : r.booted ? "running" : "starting", ...(pid ? { pid } : {}) });
+    }
+    for (const v of (await this.d.guard.vms()) ?? []) if (v.taskbox && !seen.has(v.name)) seen.set(v.name, { name: v.name, state: "running", pid: v.pid });
+    for (const v of (await this.d.tart.list()) ?? []) if (v.Source === "local" && OWN_VM.test(v.Name) && !seen.has(v.Name)) seen.set(v.Name, { name: v.Name, state: v.Running ? "running" : "stopped" });
+    return [...seen.values()];
   }
 
   private byId = (id: string) => [...this.runs.values()].find((r) => r.id === id);

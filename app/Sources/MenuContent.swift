@@ -49,10 +49,10 @@ struct MenuContent: View {
 
   @ViewBuilder private func content(_ s: Snapshot) -> some View {
     if let banner = s.view.banner { Label(banner, systemImage: "wifi.slash").foregroundStyle(.orange) }
-    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act)
+    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
     ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
-      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act)
+      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
     }
     if !s.view.needsYou.isEmpty {
       Divider()
@@ -126,6 +126,19 @@ struct MenuContent: View {
     }
   }
 
+  // taskbox about for one Mac, here or paired: which taskbox runs there, since when, and the Mac under it.
+  private func about(_ name: String, on: String?) {
+    note = "Reading about \(name)…"
+    noteIsSteps = true
+    Task { @MainActor in
+      var req: [String: Any] = ["op": "about"]
+      if let on { req["on"] = on }
+      let r = await Agent.ask(req)
+      note = r.ok ? (r.lines ?? []).joined(separator: "\n") : (r.why ?? "taskbox refused, without a reason: \(Report.bug)")
+      noteIsSteps = r.ok
+    }
+  }
+
   private func remove(_ me: String) {
     act { await Person.ask(["op": "command", "event": ["type": "remove"]], me: me, on: me, action: "remove", id: me) }
   }
@@ -188,6 +201,7 @@ struct MacRow: View {
   let services: [ServiceRow]
   let generation: Int?
   let act: (@escaping @MainActor () async -> Reply) -> Void
+  let about: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
@@ -196,6 +210,7 @@ struct MacRow: View {
         Text(name).font(.headline)
         if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
         Spacer()
+        Button("About") { about() }.controlSize(.small).help("About this Mac: which taskbox runs there, since when, and the Mac under it")
         control
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in

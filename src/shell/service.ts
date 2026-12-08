@@ -13,7 +13,7 @@ import { listMacs } from "./macs.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
 import { type DeviceKey, enclaveKey, readPersonKey } from "./keys.ts";
 import type { Proof } from "./person.ts";
-import { unregisterViaApp } from "./launchagent.ts";
+import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
@@ -23,7 +23,8 @@ import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
 import { APP, TEAM } from "./update/app.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
-import { ensureTart, tartPath } from "./setup/tart.ts";
+import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
+import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
@@ -175,6 +176,28 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       if (!on) return done({ ok: true, tail: a.logTail() });
       return a.remoteLog(on, undefined, 0).then(done);
     }
+    // Diagnostics, here or on the paired Mac named (docs/diagnose.md).
+    case "about":
+      return (async () => {
+        const r = on ? await a.remoteOp(on, "about") : { ok: true as const, body: { about: await a.about() } };
+        if (!r.ok) return done(r);
+        const about = r.body.about as About | undefined;
+        if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: `${on} answered an about taskbox can't read` });
+        done({ ok: true, about, lines: aboutLines(about) });
+      })();
+    case "vms":
+      return (async () => {
+        const r = on ? await a.remoteOp(on, "vm-list") : { ok: true as const, body: { vms: await a.vms() } };
+        if (!r.ok) return done(r);
+        done({ ok: true, name: on ?? a.model.self.name, vms: Array.isArray(r.body.vms) ? r.body.vms : [] });
+      })();
+    case "vm-stop":
+      return (async () => {
+        const vm = String(req.vm ?? "");
+        const r = on ? await a.remoteOp(on, "vm-stop", { vm }) : await a.stopVm(vm, a.model.self.name);
+        if (!r.ok) return done(r);
+        done({ ok: true, said: "said" in r ? r.said : String(r.body.said ?? "") });
+      })();
     default:
       return done({ ok: false, why: `taskbox's background process doesn't take ${String(req.op)}` });
   }
@@ -198,6 +221,7 @@ export interface ShellParts {
   allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
   version?: string;
   updater?: Updater;
+  about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
   made?(a: Agent): void; // the agent, before it starts: the updater reads its model from the first act
 }
 
@@ -212,6 +236,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), host: p.host, transport: p.transport, executors: p.executors,
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, ...(u ? { updater: u } : {}) }), notify, log: p.log,
     ...(u ? { vet: (c) => u.vet(c) } : {}),
+    ...(p.about ? { about: p.about } : {}),
   });
   made = agent;
   p.made?.(agent);
@@ -316,6 +341,11 @@ export async function runAgent(): Promise<never> {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       unregister: () => unregisterViaApp({ run: realRun }, log), log, updater, made: (a) => void (agent = a),
+      about: () =>
+        readMac({
+          run: realRun, uid, label: LABEL, app: APP, cli: CLI_LINK, pkgId: "is.seams.taskbox", tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady,
+          tailscale: () => base.tailscale(), address: () => base.tailnetAddress(),
+        }),
     });
   } catch (e) {
     log(`taskbox can't start: ${(e as Error).message}. This is ${BUG}; the state file is left as it is.`);
