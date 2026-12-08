@@ -121,7 +121,7 @@ describe("taskbox pair", () => {
     const { a, b } = await pairable(tailnet);
     const c = cliOn(a, tailnet, { answers: ["1"] });
     expect(await c.go("pair")).toBe(0);
-    expect(c.out.join("\n")).toContain("mac-b and this Mac both show a code.");
+    expect(c.out.join("\n")).toMatch(/Pairing with mac-b · Code \d{3} \d{3} · The same code shows on mac-b\. Type it/);
     expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
   });
 

@@ -68,7 +68,7 @@ the Mac named as its last word.
   taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
 
   taskbox pair [MAC]                     pair with another Mac on this tailnet, by its tailnet name, once
-                                         its setup is done (a code shows on both). With no MAC: pick one
+                                         its setup is done (both show the same code). With no MAC: pick one
   taskbox pair cancel MAC
   taskbox unpair MAC                     stop trusting a Mac (also one whose key changed)
   Approving, denying and confirming a pairing's code are in Taskbox's menu: Touch ID or this Mac's password.
@@ -134,7 +134,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(`Pairing with ${p.peer}: code ${p.code}. If ${p.peer} shows the same, confirm it in the taskbox menu on this Mac.`);
+  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(pairingLine(p.peer, p.code));
   for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
@@ -164,6 +164,10 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
   ...((v.services as ServiceRow[] | undefined) ?? []).map((s) => ({ mac: v.name as string, s })),
   ...Object.entries((v.peerServices as Record<string, ServiceRow[]> | undefined) ?? {}).flatMap(([mac, list]) => list.map((s) => ({ mac, s }))),
 ];
+
+// One code, the same on both Macs: the person checks it matches and types it on each.
+export const pairingLine = (peer: string, code: string) =>
+  `Pairing with ${peer} · Code ${code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code} · The same code shows on ${peer}. Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).`;
 
 class Stop extends Error {}
 
@@ -343,7 +347,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "pair": {
       if (rest[0] === "confirm") {
         // A person confirms, and only Taskbox.app can ask them: any process can run the CLI.
-        return fail(`Confirming a pairing needs a person: type the code ${rest[1] ?? "the other Mac"} shows in Taskbox's menu on this Mac, then use Touch ID or the Mac's password.`);
+        return fail("Confirming a pairing needs a person: type the code both Macs show in Taskbox's menu on this Mac, then use Touch ID or the Mac's password.");
       }
       if (rest[0] === "cancel") {
         if (!rest[1]) return fail("taskbox pair cancel MAC");
@@ -581,7 +585,6 @@ async function pairWhenReady(io: Io, host: string, name = host): Promise<number>
 async function pair(io: Io, host: string): Promise<number> {
   const r = await io.call({ op: "pair", address: host });
   if (!r.ok) return io.out(whyOf(r)), 1;
-  io.out(`${r.peer} and this Mac both show a code. This Mac's: ${r.code}`);
-  io.out(`In Taskbox's menu here, type the code ${r.peer} shows; on ${r.peer}, type ${r.code} in its menu. Each asks for Touch ID or the Mac's password.`);
+  io.out(pairingLine(String(r.peer), String(r.code)));
   return 0;
 }

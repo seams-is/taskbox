@@ -138,7 +138,7 @@ let stepNames = [
 ]
 
 // Adding a Mac: pick it from the Macs on this tailnet (Tailscale's own list, refreshed while this is open) or
-// type its tailnet name; wait for taskbox's setup on it, then pair with the 6-digit code shown on both screens.
+// type its tailnet name; wait for taskbox's setup on it, then pair: both Macs show one code, typed on each to confirm.
 // Either Mac can add the other: once paired, the two are equal peers.
 struct AddMacView: View {
   let feed: Feed
@@ -165,11 +165,12 @@ struct AddMacView: View {
           Text("\(name): \(status)")
         }
       case let .code(peer, mine):
-        Text("Both Macs show a code. This Mac's:")
-        Text(spaced(mine)).font(.system(size: 34, weight: .semibold, design: .monospaced))
-        TextField("The code \(peer) shows", text: $theirs).textFieldStyle(.roundedBorder).onSubmit { if ready { confirm(peer, mine) } }
+        Text("Pairing with \(peer)")
+        Text(spacedCode(mine)).font(.system(size: 34, weight: .semibold, design: .monospaced))
+        Text("The same code shows on \(peer). Type it to confirm.").fixedSize(horizontal: false, vertical: true)
+        TextField("Code", text: $theirs).textFieldStyle(.roundedBorder).onSubmit { if ready { confirm(peer, mine) } }
       case let .done(peer, mine):
-        Text("Paired here. On \(peer), confirm this Mac's code in taskbox's menu: \(spaced(mine)).").fixedSize(horizontal: false, vertical: true)
+        Text("Confirmed here. To finish, type the same code in Taskbox's menu on \(peer): \(spacedCode(mine)).").fixedSize(horizontal: false, vertical: true)
       }
       if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
       HStack {
@@ -276,8 +277,10 @@ struct AddMacView: View {
     dismiss()
   }
 
-  private func spaced(_ code: String) -> String { code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code }
 }
+
+// A pairing's six digits as "123 456".
+func spacedCode(_ code: String) -> String { code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code }
 
 // One Mac on the tailnet: its name, online or when last seen, and what its taskbox says. One that can't be
 // picked is greyed with why.

@@ -187,7 +187,7 @@ describe("check, log and the duplicates", () => {
     expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
     const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "taskbox-1", code: "123456" }] };
     const text = show(v, 0).join("\n");
-    expect(text).toContain("confirm it in the taskbox menu on this Mac");
+    expect(text).toContain("Type it in Taskbox's menu on each Mac to confirm");
     expect(text).not.toContain("pair confirm");
   });
 });

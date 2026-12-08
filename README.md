@@ -21,7 +21,7 @@ Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu o
 taskbox pair taskbox-1
 ```
 
-Both Macs show a code: in each Mac's menu, type the code the other shows, with Touch ID or the Mac's password.
+Both Macs show the same code. Check it matches, then type it in each Mac's menu to confirm, with Touch ID or the Mac's password.
 
 ## Run a job
 
