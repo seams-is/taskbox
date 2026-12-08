@@ -9,6 +9,8 @@
 
 `release/selftest-person.sh` checks approvals on a Mac with no Touch ID, in a fresh Tart VM: the app's key is made, Cancel signs nothing, the login password signs, and an agent takes that signature and nothing less.
 
+The build leaves the engine and the pkg and nothing else: the app is built in a temp folder and deleted. A release runs only from `/Applications/Taskbox.app`. A copy anywhere else does nothing: the app offers to move it there or open the installed one, and its engine refuses to run. A build signed ad hoc runs anywhere.
+
 The app's updater downloads `statement.json`, `statement.json.sig` and `Taskbox-vVERSION.pkg` from the newest release on its channel.
 
 ## Signing releases (maintainers only)

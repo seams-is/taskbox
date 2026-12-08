@@ -1,6 +1,6 @@
 // The new taskbox entry: `taskbox agent run` is the background process the LaunchAgent starts; every other
 // command is the thin client (main.ts). src/cli.ts stays the v2 CLI until the release that deletes it.
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -13,9 +13,17 @@ import { connectGithub, readGithub, realGithubSys } from "./setup/github.ts";
 import { ask, request, send } from "./socket.ts";
 import { pack, unpackInto } from "./source.ts";
 import { pathsFor } from "./store.ts";
+import { misplaced } from "./placement.ts";
 
 const argv = process.argv.slice(2);
 const paths = pathsFor(homedir());
+
+// A release copy outside /Applications (placement.ts) does nothing: no agent, no command.
+const stray = await misplaced(realRun, realpathSync(process.execPath));
+if (stray) {
+  console.error(stray);
+  process.exit(1);
+}
 
 if (argv[0] === "agent" && argv[1] === "run") {
   await runAgent();

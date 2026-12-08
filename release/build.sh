@@ -3,6 +3,7 @@
 # With bun at its pin in versions.json (checked by hash, kept in a cache between builds) it writes
 #   OUT/engine               the engine, compiled and unsigned: the bytes the signer compares with the release run's
 #   OUT/Taskbox-vX.pkg       Taskbox.app (app/build.sh) in the installer pkg (release/pkg.sh)
+# and nothing else: the app is built in a temp folder and deleted, so no copy is left to open outside Applications.
 # IDENTITY, INSTALLER and --notarize are as release/pkg.sh takes them; without them the app is signed ad hoc and
 # the pkg is unsigned.
 set -eu
@@ -31,5 +32,9 @@ fi
 rm -f "$OUT/engine"
 (cd "$REPO" && "$BUN" build --compile src/shell/bin.ts --outfile "$OUT/engine" > /dev/null)
 echo "engine $(shasum -a 256 "$OUT/engine" | cut -c1-64)"
-BUN=$BUN /bin/bash "$REPO/app/build.sh"
-/bin/sh "$HERE/pkg.sh" "$REPO/app/build/Taskbox.app" "$OUT" $NOTARIZE
+APPDIR=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-app.XXXXXX")
+trap 'rm -rf "$APPDIR"' EXIT
+BUILD="$APPDIR/build.noindex" BUN=$BUN /bin/bash "$REPO/app/build.sh"
+# An ad hoc build's engine runs from anywhere, and reads nothing beside itself.
+[ -n "${IDENTITY:-}" ] || (cd / && "$APPDIR/build.noindex/Taskbox.app/Contents/Helpers/taskbox" help < /dev/null > /dev/null)
+/bin/sh "$HERE/pkg.sh" "$APPDIR/build.noindex/Taskbox.app" "$OUT" $NOTARIZE

@@ -1,13 +1,13 @@
 #!/bin/bash
-# Builds app/build/Taskbox.app: the Swift menu-bar app, the bun-compiled engine (the CLI and the background
+# Builds Taskbox.app in BUILD (default app/build.noindex, which Spotlight doesn't index): the Swift menu-bar app, the bun-compiled engine (the CLI and the background
 # process) in Contents/Helpers, and the LaunchAgent that SMAppService registers. With IDENTITY (a Developer ID
 # Application SHA-1 from the keychain) it signs with the hardened runtime and a secure timestamp, else ad hoc.
 # --notarize then submits it with the keychain profile taskbox-notary and staples the ticket.
-# Usage: [IDENTITY=SHA1] [BUN=path] app/build.sh [--notarize]
+# Usage: [IDENTITY=SHA1] [BUN=path] [BUILD=dir] app/build.sh [--notarize]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
-out="$here/build"
+out="${BUILD:-$here/build.noindex}"
 app="$out/Taskbox.app"
 bun=${BUN:-bun}
 version=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' "$repo/src/shell/service.ts")

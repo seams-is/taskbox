@@ -53,7 +53,8 @@ function selfReads(source: string, file = "src/x.ts"): string[] {
       if (n.text === "process" && !(member && PROCESS_OK.has(member))) {
         // process.argv.slice(2), in an entry: the words it was given.
         const slice = member === "argv" && ts.isPropertyAccessExpression(p.parent) && p.parent.name.text === "slice" && ts.isCallExpression(p.parent.parent) && p.parent.parent.arguments.length === 1 && text(p.parent.parent.arguments[0]) === undefined && p.parent.parent.arguments[0]!.getText(sf) === "2";
-        if (!(slice && entry)) hit(n, `process${member ? `.${member}` : " but by an allowed member"}`);
+        // process.execPath, in an entry: where it runs, for placement.ts, never a path to read beside it.
+        if (!((slice || member === "execPath") && entry)) hit(n, `process${member ? `.${member}` : " but by an allowed member"}`);
       }
       if (n.text === "Bun" && !(member && BUN_OK.has(member))) hit(n, `Bun${member ? `.${member}` : " but by an allowed member"}`);
       if (n.text === "require") {
@@ -167,6 +168,8 @@ describe("the compiled engine reads nothing from disk about itself", () => {
     // An entry reads its own words, and only an entry.
     expect(selfReads("if (import.meta.main) run(process.argv.slice(2));", "src/shell/bin.ts")).toEqual([]);
     expect(selfReads("if (import.meta.main) run(process.argv.slice(2));")).toEqual(["1: process.argv"]);
+    expect(selfReads("const stray = misplaced(run, process.execPath);", "src/shell/bin.ts")).toEqual([]);
+    expect(selfReads("const stray = misplaced(run, process.execPath);")).toEqual(["1: process.execPath"]);
     expect(selfReads("run({ proc: process });")).toEqual(["1: process but by an allowed member"]);
     expect(selfReads('import { dlopen } from "bun:ffi";', "src/shell/socket.ts")).toEqual([]);
     expect(selfReads('import { dlopen } from "bun:ffi";')).toEqual(["1: import from bun:ffi"]);

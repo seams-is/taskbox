@@ -77,7 +77,6 @@ jobs:
         run: |
           set -euo pipefail
           release/build.sh "$RUNNER_TEMP/build"
-          cd / && "$GITHUB_WORKSPACE/app/build/Taskbox.app/Contents/Helpers/taskbox" help < /dev/null > /dev/null
       - name: The engine, for the signer to compare
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2, GitHub-owned
         with:

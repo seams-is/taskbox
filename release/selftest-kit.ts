@@ -79,7 +79,7 @@ export function buildAppRelease(repo: string, ref: string, version: string, key:
     const env = { BUN: process.execPath, IDENTITY: "", INSTALLER: "" };
     run("/bin/bash", [join(src, "app/build.sh")], { cwd: src, env });
     mkdirSync(out, { recursive: true });
-    run("/bin/sh", [join(src, "release/pkg.sh"), join(src, "app/build/Taskbox.app"), out], { cwd: src, env });
+    run("/bin/sh", [join(src, "release/pkg.sh"), join(src, "app/build.noindex/Taskbox.app"), out], { cwd: src, env });
     signRelease(key, version, join(out, pkgName(version)));
   } finally {
     rmSync(work, { recursive: true, force: true });
