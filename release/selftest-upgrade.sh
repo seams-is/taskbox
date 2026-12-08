@@ -346,7 +346,9 @@ after() {
   [ -z "$seen" ] || { echo "taskbox's install went through $(echo $seen) during the upgrade: a setup step ran again"; ok=1; }
   st=$(status_json)
   [ -z "$(field "$st" .steps)" ] || { echo "taskbox shows setup steps after the upgrade"; ok=1; }
-  kept > "$LOGS/$SCEN-kept.after"
+  # An offer the new version adds (v4.0.0-rc.4's ask, off: pairing is the consent) isn't a change; one kept is.
+  field "$(status_json)" '{name, offers, peers: [.view.peers[]? | .name], pairing}' |
+    /usr/bin/jq --slurpfile b "$LOGS/$SCEN-kept.before" '.offers |= with_entries(select(.key as $k | $b[0].offers | has($k)))' > "$LOGS/$SCEN-kept.after"
   diff "$LOGS/$SCEN-kept.before" "$LOGS/$SCEN-kept.after" || { echo "the name, offers, peers or pairing changed (< before, > after)"; ok=1; }
   v=$(gx '/usr/local/bin/taskbox version')
   [ "$v" = "$NEW_V" ] || { echo "taskbox version says $v, not $NEW_V"; ok=1; }
