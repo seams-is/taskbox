@@ -22,6 +22,8 @@ import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
 import { APP, TEAM } from "./update/app.ts";
+import { DEV } from "./dev.ts";
+import { bundleOf, vanished } from "./placement.ts";
 import { CHECK_EVERY_MS, rescue, Updater } from "./update/updater.ts";
 import { ensureTart, tartPath } from "./setup/tart.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
@@ -253,15 +255,28 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
 }
 
 // The LaunchAgent's process, put together from this Mac's real parts.
-export async function runAgent(): Promise<never> {
+// exe: the engine's own file, as bin.ts read it. A dev build updates nothing: the updater and its rescue act on
+// the installed app.
+export async function runAgent(exe: string): Promise<never> {
   const home = homedir();
   const paths = pathsFor(home);
   const uid = process.getuid!();
   mkdirSync(dirname(paths.log), { recursive: true });
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
+  // Its app gone, or not the installed one: it stops cleanly, and the app registers it again (placement.ts).
+  let shell: Awaited<ReturnType<typeof startShell>> | undefined;
+  const watchBundle = () => {
+    const why = vanished(exe, DEV, existsSync);
+    if (!why) return;
+    log(why);
+    shell?.stop();
+    process.exit(0);
+  };
+  watchBundle();
+  realClock.every(10_000, watchBundle);
   const store = join(paths.dir, "app");
   // The first act, before the state is read: a new version that keeps failing to start puts the old one back.
-  if ((await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {
+  if (!DEV && (await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {
     log(`v${SHELL_VERSION} didn't prove itself after several starts: the previous version is back in place`);
     process.exit(0);
   }
@@ -307,12 +322,11 @@ export async function runAgent(): Promise<never> {
     noSecrets: () => offers().noSecrets,
     hub,
   });
-  let shell: Awaited<ReturnType<typeof startShell>> | undefined;
   const restart = () => {
     shell?.stop();
     process.exit(0);
   };
-  updater = new Updater({
+  if (!DEV) updater = new Updater({
     run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], team: TEAM,
     log, notify: (t) => (agent ? agent.notice(t) : log(`notice: ${t}`)), restart,
     probe: async () => {
@@ -328,7 +342,7 @@ export async function runAgent(): Promise<never> {
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => unregisterViaApp({ run: realRun }, log), log, updater, made: (a) => void (agent = a),
+      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, updater, made: (a) => void (agent = a),
     });
   } catch (e) {
     log(`taskbox can't start: ${(e as Error).message}. This is ${BUG}; the state file is left as it is.`);
@@ -337,8 +351,8 @@ export async function runAgent(): Promise<never> {
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
   realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
-  realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
-  realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
+  if (updater) realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
+  if (updater) realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
   const stop = () => {
     shell!.stop();
     process.exit(0);

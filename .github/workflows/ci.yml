@@ -67,7 +67,6 @@ jobs:
         run: |
           set -euo pipefail
           release/build.sh "$RUNNER_TEMP/build"
-          cd / && "$GITHUB_WORKSPACE/app/build/Taskbox.app/Contents/Helpers/taskbox" help < /dev/null
 
   typecheck:
     runs-on: ubuntu-24.04

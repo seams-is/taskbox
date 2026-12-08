@@ -46,10 +46,13 @@ final class Feed {
   // Runs on its own thread for the app's life: watch, and when the agent goes away, start it and watch again.
   nonisolated private static func follow() {
     let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch"])
+    var outage = Background.Outage()
     while true {
       var why = "it isn't running"
+      var answered = false
       do {
         try Agent.exchange(watch) { line in
+          answered = true
           if let s = try? JSONDecoder().decode(Snapshot.self, from: line) {
             DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.show(s) } }
           }
@@ -61,7 +64,15 @@ final class Feed {
       } catch {
         why = error.localizedDescription
       }
-      let problem = Background.ensure(why: why)
+      if answered { outage = Background.Outage() }
+      // Said before macOS is asked: with its record of the background item broken, the asking can hang, and
+      // the menu shows this meanwhile rather than nothing.
+      if outage.since == nil {
+        outage.since = Date()
+        let first = Feed.Problem(text: "taskbox isn't answering (\(why)). Checking its background process…", action: .showLog)
+        DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(first) } }
+      }
+      let problem = Background.ensure(why: why, outage: &outage)
       DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(problem) } }
       Thread.sleep(forTimeInterval: 2)
     }
@@ -71,9 +82,16 @@ final class Feed {
 // The background process as a per-user LaunchAgent inside the app (Contents/Library/LaunchAgents), so it
 // needs no admin and updates with the app. macOS shows its own "background item added" notice.
 enum Background {
-  static let plist = "is.seams.taskbox.agent.plist"
+  // As app/build.sh names it: is.seams.taskbox.agent.plist, or is.seams.taskbox.dev.agent.plist in a dev build.
+  static let plist = "\(Bundle.main.bundleIdentifier ?? "is.seams.taskbox").agent.plist"
 
-  nonisolated static func ensure(why: String) -> Feed.Problem {
+  // Since when nothing has answered, and whether the app registered the process again in that time.
+  struct Outage {
+    var since: Date?
+    var tried = false
+  }
+
+  nonisolated static func ensure(why: String, outage: inout Outage) -> Feed.Problem {
     if let socket = Agent.override {
       return .init(text: "Nothing answers at \(socket) (\(why)).", action: nil)
     }
@@ -90,7 +108,23 @@ enum Background {
     case .requiresApproval:
       return .init(text: "taskbox needs to run in the background. Turn it on in System Settings, Login Items.", action: .openLoginItems)
     case .enabled:
-      return .init(text: "taskbox's background process isn't answering (\(why)). It restarts by itself; if this lasts, its log says why.", action: .showLog)
+      // macOS can say it's on while launchd can't start it (its app was deleted): register it again, once.
+      let ownCopy = Identity.dev || Bundle.main.bundleURL.resolvingSymlinksInPath().path == Placement.installed
+      switch Heal.step(downFor: Date().timeIntervalSince(outage.since ?? Date()), tried: outage.tried, ownCopy: ownCopy) {
+      case .wait:
+        return .init(text: "taskbox's background process isn't answering (\(why)). It restarts by itself; if this lasts, its log says why.", action: .showLog)
+      case .reregister:
+        outage.tried = true
+        do {
+          try service.unregister()
+          try service.register()
+          return .init(text: "taskbox's background process wasn't answering, so Taskbox registered it again. Starting taskbox…", action: nil)
+        } catch {
+          return .init(text: "taskbox's background process isn't answering (\(why)), and registering it again failed: \(error.localizedDescription). Turn taskbox off and on in System Settings, General, Login Items, then quit and open Taskbox; if it lasts, this is \(Report.bug).", action: .openLoginItems)
+        }
+      case .report:
+        return .init(text: "taskbox's background process isn't answering (\(why))\(outage.tried ? ", even after Taskbox registered it again" : ""). Quit Taskbox and open it from Applications; if it lasts, this is \(Report.bug).", action: .showLog)
+      }
     @unknown default:
       return .init(text: "macOS can't find taskbox's background process in this app. Install taskbox again; if it lasts, this is \(Report.bug).", action: nil)
     }
