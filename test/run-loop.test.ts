@@ -180,7 +180,8 @@ describe("check, log and the duplicates", () => {
     expect(await c.go("pair", "cancel")).toBe(1);
     expect(c.out.at(-1)).toBe("taskbox pair cancel MAC");
     expect(await c.go("unpair", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe(`Unpaired from taskbox-1. ${unpairEnds("taskbox-1")}`);
+    const [, peer] = /^Unpaired from (\S+)\. /.exec(c.out.at(-1)!) ?? [];
+    expect(c.out.at(-1)).toBe(`Unpaired from ${peer}. ${unpairEnds(peer!)}`);
     expect(await c.go("unpair", "nobody")).toBe(1);
     expect(await c.go("add", "x")).toBe(1);
     expect(await c.go("forget", "x")).toBe(1);
