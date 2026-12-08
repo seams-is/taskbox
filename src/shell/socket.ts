@@ -4,7 +4,6 @@
 // an upload's bytes follow its line (take).
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
-import { createConnection } from "node:net";
 import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
@@ -179,25 +178,58 @@ export function request(path: string, req: unknown, onLine: (v: Record<string, u
   });
 }
 
-// One request with a file's bytes after it, read as a stream; the first answer.
+// One request with a file's bytes after it, read as a stream; the first answer. The answer can come before the
+// last byte goes (a refused upload: too big, a wrong hash), and the agent may close then: Bun's socket takes
+// the writes that come after as zero bytes, where node:net would throw EPIPE out of the file's stream.
 export function send(path: string, req: unknown, file: string): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let buf = "";
     let done = false;
-    const s = createConnection({ path }, () => {
-      s.write(`${JSON.stringify(req)}\n`);
-      createReadStream(file).on("error", (e) => (s.destroy(), reject(e))).pipe(s, { end: false });
-    });
-    s.on("data", (b) => {
-      buf += b.toString();
-      const nl = buf.indexOf("\n");
-      if (nl < 0 || done) return;
-      done = true;
-      s.destroy();
-      resolve(JSON.parse(buf.slice(0, nl)) as Record<string, unknown>);
-    });
-    s.on("error", (e) => !done && reject(e));
-    s.on("close", () => !done && reject(new Error(CUT_OFF)));
+    let closed = false;
+    let drained: (() => void) | undefined;
+    const text = new StringDecoder("utf8");
+    const pump = async (s: { write(b: Uint8Array): number }) => {
+      // Waits on drain for what the socket didn't take; false once it has closed.
+      const put = async (b: Uint8Array) => {
+        while (b.length && !closed) {
+          b = b.subarray(Math.max(0, s.write(b)));
+          if (b.length) await new Promise<void>((r) => (drained = r));
+        }
+        return !closed;
+      };
+      if (!(await put(Buffer.from(`${JSON.stringify(req)}\n`)))) return;
+      for await (const b of createReadStream(file) as AsyncIterable<Buffer>) if (!(await put(b))) return;
+    };
+    Bun.connect({
+      unix: path,
+      socket: {
+        open(s) {
+          pump(s).catch((e) => {
+            done = true;
+            s.end();
+            reject(e);
+          });
+        },
+        drain() {
+          drained?.();
+        },
+        data(s, chunk) {
+          buf += text.write(chunk);
+          const nl = buf.indexOf("\n");
+          if (nl < 0 || done) return;
+          done = true;
+          s.end();
+          resolve(JSON.parse(buf.slice(0, nl)) as Record<string, unknown>);
+        },
+        close() {
+          closed = true;
+          drained?.();
+          if (!done) reject(new Error(CUT_OFF));
+        },
+        error: (_s, e) => void (!done && reject(e)),
+        connectError: (_s, e) => reject(e),
+      },
+    }).catch(reject);
   });
 }
 
