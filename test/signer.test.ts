@@ -2,7 +2,7 @@
 // signs with an in-memory Secure Enclave-type key. What it publishes is checked by the box's own verify, with
 // the real /usr/bin/ssh-keygen.
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitTreeSha } from "../src/release/tree.ts";
@@ -20,11 +20,12 @@ const ENGINE = new TextEncoder().encode("the engine, unsigned");
 const ok = (o: unknown = ""): Run => ({ code: 0, stdout: typeof o === "string" ? o : JSON.stringify(o), stderr: "" });
 const no = (stderr: string): Run => ({ code: 1, stdout: "", stderr });
 
-function world() {
+// pin: the signers line the release's tarball pins, the in-memory key's unless named.
+function world(pin?: string) {
   const key = keyPair();
   const dir = mkdtempSync(join(tmpdir(), "taskbox-signer-"));
   mkdirSync(join(dir, "taskbox", "signers"), { recursive: true });
-  writeFileSync(join(dir, "taskbox", "signers", "allowed_signers"), key.line);
+  writeFileSync(join(dir, "taskbox", "signers", "allowed_signers"), pin ?? key.line);
   writeFileSync(join(dir, "taskbox", "run.sh"), "#!/bin/sh\n");
   chmodSync(join(dir, "taskbox", "run.sh"), 0o755);
   const t = Bun.spawnSync(["/usr/bin/tar", "--format", "ustar", "-czf", join(dir, "t.tgz"), "-C", dir, "taskbox"], { env: { PATH: "/usr/bin:/bin" } });
@@ -40,7 +41,7 @@ function world() {
 
   const clone = { head: COMMIT, status: "" };
   const git = async (a: string[]): Promise<Run> => ok(a[0] === "rev-parse" ? `${clone.head}\n` : clone.status);
-  const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, listFails: false, releases: [] as Record<string, unknown>[], older: new Map<string, { statement: string; revokes: string }>(), touches: 0, tags: 0, builds: 0, built: ENGINE };
+  const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, listFails: false, releases: [] as Record<string, unknown>[], older: new Map<string, { statement: string; revokes: string }>(), touches: 0, tags: 0, builds: 0, built: ENGINE, sign: (m: Uint8Array): string | Uint8Array => sshsig(key, m, { namespace: NAMESPACE }) };
   const said: string[] = [];
   const gh = async (a: string[]): Promise<Run> => {
     const path = a[0] === "api" ? a[1]! : "";
@@ -87,12 +88,12 @@ function world() {
     return no(`unexpected gh ${a.join(" ")}`);
   };
   const keygen = async (a: string[]): Promise<Run> => {
-    if (a[0] === "-l") return ok(`256 ${signerFingerprint(key.line)} ssh: (ECDSA-SK)\n`);
+    if (a[0] === "-l") return ok(`256 ${signerFingerprint(pin ?? key.line)} ssh: (ECDSA-SK)\n`);
     // The exact call taskbox sign made, so the signature is the kind boxes take.
     expect(a.slice(0, 5)).toEqual(["-Y", "sign", "-n", NAMESPACE, "-f"]);
     expect(a[5]).toBe(keyFile);
     g.touches++;
-    writeFileSync(`${a[6]}.sig`, sshsig(key, new Uint8Array(readFileSync(a[6]!)), { namespace: NAMESPACE }));
+    writeFileSync(`${a[6]}.sig`, g.sign(new Uint8Array(readFileSync(a[6]!))));
     return ok();
   };
   // release/build.sh OUT --notarize: the engine, and the signed, notarized pkg.
@@ -103,7 +104,7 @@ function world() {
     return 0;
   };
   const d = { repo: REPO, key: keyFile, work: dir, gh, keygen, git, build, verify: realKeygen, out: (l: string) => void said.push(l), sleep: async () => {} };
-  return { d, g, said, s, tgz, clone };
+  return { d, g, said, s, tgz, clone, key };
 }
 
 test("tags, waits for approval, checks, builds, signs once, publishes: and a box takes what it published", async () => {
@@ -218,4 +219,55 @@ test("a release list GitHub doesn't give stops the release: the revoke check is 
   expect(await release(w.d, "3.0.1")).toBe(1);
   expect(w.said.at(-1)).toStartWith("failed   GitHub didn't list the releases: gh: Bad Gateway (HTTP 502).");
   expect([w.g.touches, w.g.published]).toEqual([0, false]);
+}, 30_000);
+
+// ssh-keygen -Y sign can exit 0 with a signature that doesn't verify: a Touch ID prompt dismissed or timed out.
+// The signer's last check is the box's own (verifySigned, the real ssh-keygen); it says what the signature shows,
+// uploads nothing and keeps the statement and signature for a look.
+async function badSignature(w: ReturnType<typeof world>): Promise<string> {
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  const last = w.said.at(-1)!;
+  expect([w.g.touches, w.g.draft!.has(PKG), w.g.draft!.has("statement.json.sig"), w.g.published]).toEqual([1, false, false, false]);
+  expect(last).not.toContain("Report this as a bug");
+  const kept = /kept in (\S+?)[;.]( |$)/.exec(last)?.[1];
+  expect(kept && existsSync(join(kept, "statement.json")) && existsSync(join(kept, "statement.json.sig"))).toBe(true);
+  rmSync(kept!, { recursive: true, force: true });
+  return last;
+}
+
+test("a signature without the presence flag: Touch ID wasn't confirmed, run it again", async () => {
+  const w = world();
+  w.g.sign = (m) => sshsig(w.key, m, { namespace: NAMESPACE, flags: 0 });
+  expect(await badSignature(w)).toMatch(/^failed   Touch ID wasn't confirmed: the new signature by SHA256:\S+ doesn't show you were present \(flags 0x00\)\. Run this again and confirm Touch ID when it asks\. Nothing was uploaded\./);
+}, 30_000);
+
+test("a signature by the pinned key that doesn't verify over the statement: most likely Touch ID, with ssh-keygen's words", async () => {
+  const w = world();
+  w.g.sign = (m) => sshsig(w.key, new Uint8Array([...m, 0x20]), { namespace: NAMESPACE });
+  const last = await badSignature(w);
+  expect(last).toStartWith("failed   Touch ID most likely wasn't confirmed: the new signature names the pinned key SHA256:");
+  expect(last).toContain("; ssh-keygen said: ");
+}, 30_000);
+
+test("a signature by another key: says which, and that the release pins another", async () => {
+  const w = world();
+  const other = keyPair();
+  w.g.sign = (m) => sshsig(other, m, { namespace: NAMESPACE });
+  expect(await badSignature(w)).toStartWith(`failed   the new signature is by ${signerFingerprint(other.line)}, and the release pins ${signerFingerprint(w.key.line)}, so the Secure Enclave answered with another key.`);
+}, 30_000);
+
+test("a file that isn't a signature: Touch ID wasn't confirmed", async () => {
+  const w = world();
+  w.g.sign = () => new Uint8Array();
+  expect(await badSignature(w)).toStartWith("failed   Touch ID wasn't confirmed: ssh-keygen wrote no signature taskbox reads.");
+}, 30_000);
+
+// The real Secure Enclave signature (fixtures/se-signature) is by the release key signers/allowed_signers pins,
+// over message.txt. Pinned as a release pins it, it signs no statement, and the signer says so.
+test("a real Secure Enclave signature by the pinned key, over other bytes, fails the signer's last check", async () => {
+  const fx = (n: string) => readFileSync(join(import.meta.dir, "fixtures/se-signature", n), "utf8");
+  const pin = `taskbox-release namespaces="taskbox-release" ${fx("key.pub").trim()}\n`;
+  const w = world(pin);
+  w.g.sign = () => fx("message.txt.sig");
+  expect(await badSignature(w)).toStartWith(`failed   Touch ID most likely wasn't confirmed: the new signature names the pinned key ${signerFingerprint(pin)} (flags 0x`);
 }, 30_000);
