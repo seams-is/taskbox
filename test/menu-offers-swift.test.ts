@@ -90,9 +90,14 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
       let k = knobs(draw(view, nil), scale)[i]
       print("click \\(i) at \\(k)")
       let p = NSPoint(x: CGFloat(k.x0 + k.x1) / 2, y: view.bounds.height - CGFloat(k.y0 + k.y1) / 2)
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        window.sendEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-      }
+      let event = { (type: NSEvent.EventType) in NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+      // Where the down starts a tracking loop (on CI, with no mouse), it waits for an up from the queue: one is
+      // posted there from another thread. Where it doesn't, the up is sent straight after.
+      let up = event(.leftMouseUp)
+      nonisolated(unsafe) let queued = up
+      Thread.detachNewThread { Thread.sleep(forTimeInterval: 0.2); NSApp.postEvent(queued, atStart: false) }
+      window.sendEvent(event(.leftMouseDown))
+      window.sendEvent(up)
       RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     }
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
