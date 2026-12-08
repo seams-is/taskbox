@@ -23,10 +23,10 @@ describe("the tailnet's Macs", () => {
   });
 
   test("a paired Mac is marked and can't be picked, by its address, its tailnet name or the name it answers with", () => {
-    const t = up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-c"), peer("studio", { address: "100.64.0.9" }), peer("mac-d")]);
-    const r = macsOf(t, { names: ["Studio-Mac"], addresses: ["100.64.0.2:47821", "mac-c.tail1234.ts.net"] }, { "100.64.0.9": { name: "studio-mac", install: "installed" } });
+    const t = up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-c"), peer("mac-f", { address: "100.64.0.9" }), peer("mac-d")]);
+    const r = macsOf(t, { names: ["Mac-F-Named"], addresses: ["100.64.0.2:47821", "mac-c.tail1234.ts.net"] }, { "100.64.0.9": { name: "mac-f-named", install: "installed" } });
     if (!r.ok) throw new Error(r.why);
-    expect(r.macs.map((m) => [m.name, m.paired])).toEqual([["mac-d", false], ["mac-b", true], ["mac-c", true], ["studio", true]]);
+    expect(r.macs.map((m) => [m.name, m.paired])).toEqual([["mac-d", false], ["mac-b", true], ["mac-c", true], ["mac-f", true]]);
     expect(r.macs.find((m) => m.name === "mac-b")!.why).toBe("already paired with this Mac");
     expect(pick(r.macs, "mac-b")).toEqual({ why: "mac-b is already paired with this Mac" });
   });
@@ -39,13 +39,13 @@ describe("the tailnet's Macs", () => {
   });
 
   test("the same Mac twice on the tailnet is two rows, as Tailscale shows them, the online one first", () => {
-    const r = macsOf(up([peer("taskbox-1", { online: false, address: "100.64.0.5", lastSeen: NOW - 30 * 24 * HOUR }), peer("taskbox-1-1", { address: "100.64.0.6" })]), none);
+    const r = macsOf(up([peer("mac-e", { online: false, address: "100.64.0.5", lastSeen: NOW - 30 * 24 * HOUR }), peer("mac-e-1", { address: "100.64.0.6" })]), none);
     if (!r.ok) throw new Error(r.why);
-    expect(r.macs.map((m) => [m.name, m.online])).toEqual([["taskbox-1-1", true], ["taskbox-1", false]]);
-    expect(pick(r.macs, "taskbox-1-1")).toEqual({ mac: r.macs[0]! });
-    expect(pick(r.macs, "TASKBOX-1-1.tail1234.ts.net.")).toEqual({ mac: r.macs[0]! });
+    expect(r.macs.map((m) => [m.name, m.online])).toEqual([["mac-e-1", true], ["mac-e", false]]);
+    expect(pick(r.macs, "mac-e-1")).toEqual({ mac: r.macs[0]! });
+    expect(pick(r.macs, "MAC-E-1.tail1234.ts.net.")).toEqual({ mac: r.macs[0]! });
     expect(pick(r.macs, "100.64.0.6")).toEqual({ mac: r.macs[0]! });
-    expect(pick(r.macs, "taskbox-2")).toBeUndefined();
+    expect(pick(r.macs, "mac-x")).toBeUndefined();
   });
 
   test("empty, Tailscale not connected, not installed or unreadable: each says what to do", () => {
