@@ -84,7 +84,7 @@ describe("setup from the CLI", () => {
     expect(await c.go("setup")).toBe(0);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
     expect(c.out.slice(-3)).toEqual(["taskbox is set up on this Mac.", "  VM work: Waiting for setup, getting Tart ready for VMs", "  Host work: Active"]);
@@ -188,15 +188,12 @@ describe("commands", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
-    a.agent.local({ type: "submit", item: { id: "w", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } });
-    expect(a.agent.model.items.w!.state).toBe("asking");
     for (const tty of [false, true])
       for (const verb of ["approve", "deny"]) {
         const c = cli(a.agent, { tty });
         expect(await c.go(verb, "w")).toBe(1);
         expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Taskbox's menu.*Touch ID or the Mac's password/);
       }
-    expect(a.agent.model.items.w!.state).toBe("asking");
   });
 
   test("a command for another Mac names it last, and goes there signed", async () => {
@@ -244,8 +241,9 @@ describe("commands", () => {
 
 describe("parsing", () => {
   test("offers and flags", () => {
-    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true });
-    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets or none`);
+    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true, ask: false });
+    expect(offersOf("host,ask")).toEqual({ vm: false, host: true, github: false, noSecrets: false, ask: true });
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, ask or none`);
     expect(typeof offersOf("lasers")).toBe("string");
     expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
   });

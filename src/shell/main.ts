@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG } from "./report.ts";
 import { RELEASES_REPO } from "./update/release.ts";
+import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -29,6 +30,9 @@ export interface Io {
   unpack?(archive: string, dir: string): Promise<string | undefined>;
 }
 
+// The Ask first setting's words, the same in Taskbox's setup and menu (SetupView.swift, MenuContent.swift).
+export const ASK_HELP = "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent";
+
 export const USAGE = `taskbox: share this Mac's compute with your other Macs. A command acts on this Mac, or on
 the Mac named as its last word.
 
@@ -37,9 +41,10 @@ the Mac named as its last word.
   taskbox check [MAC]                    what needs fixing, and how
   taskbox log [MAC]                      the last lines of taskbox's own log
   taskbox setup [--offer LIST] [--yes] [--later]
-                                         set this Mac up; LIST: vm,host,github,no-secrets or none.
+                                         set this Mac up; LIST: vm,host,github,no-secrets,ask or none.
                                          --later: finish without Tailscale, and set it up before pairing
-  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets
+  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets;
+                                         ask: ${ASK_HELP.replace("; ", ";\n                                         ")}
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
 
@@ -52,7 +57,7 @@ the Mac named as its last word.
                                          --id ID names it.
   taskbox run --whole-mac --on MAC [-- COMMAND...]
                                          hold a whole Mac for GPU- or memory-heavy apps, as its logged-in
-                                         user; a person approves it in Taskbox's menu there
+                                         user
   taskbox job list [MAC]
   taskbox job show|logs ID [MAC]         one job; logs follows it until it ends
   taskbox job outputs ID DIR [MAC]       what it left in out/, into DIR
@@ -67,8 +72,8 @@ the Mac named as its last word.
   taskbox services                       every Mac's services and their URLs
   taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
 
-  taskbox pair HOST                      pair with the Mac at HOST, its tailnet name, once its setup is
-                                         done (a code shows on both)
+  taskbox pair [MAC]                     pair with another Mac on this tailnet, by its tailnet name, once
+                                         its setup is done (both show the same code). With no MAC: pick one
   taskbox pair cancel MAC
   taskbox unpair MAC                     stop trusting a Mac (also one whose key changed)
   Approving, denying and confirming a pairing's code are in Taskbox's menu: Touch ID or this Mac's password.
@@ -99,14 +104,15 @@ export function parse(argv: string[]): Args {
 }
 
 export function offersOf(list: string): Offers | string {
-  const o: Offers = { vm: false, host: false, github: false, noSecrets: false };
+  const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
   if (list === "none") return o;
   for (const w of list.split(",").map((x) => x.trim())) {
     if (w === "vm") o.vm = true;
     else if (w === "host") o.host = true;
     else if (w === "github") o.github = true;
     else if (w === "no-secrets") o.noSecrets = true;
-    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets or none`;
+    else if (w === "ask") o.ask = true;
+    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets, ask or none`;
   }
   return o;
 }
@@ -138,7 +144,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(`Pairing with ${p.peer}: code ${p.code}. If ${p.peer} shows the same, confirm it in the taskbox menu on this Mac.`);
+  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(pairingLine(p.peer, p.code));
   for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
@@ -168,6 +174,10 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
   ...((v.services as ServiceRow[] | undefined) ?? []).map((s) => ({ mac: v.name as string, s })),
   ...Object.entries((v.peerServices as Record<string, ServiceRow[]> | undefined) ?? {}).flatMap(([mac, list]) => list.map((s) => ({ mac, s }))),
 ];
+
+// One code, the same on both Macs: the person checks it matches and types it on each.
+export const pairingLine = (peer: string, code: string) =>
+  `Pairing with ${peer} · Code ${code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code} · The same code shows on ${peer}. Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).`;
 
 class Stop extends Error {}
 
@@ -240,7 +250,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         }
         if (!io.tty) return fail(`Setup needs answers: taskbox setup --offer LIST${ask.account ? " --yes" : ""}`);
         if (ask.offers && !offers) {
-          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, no-secrets, or none: ")).trim() || "none");
+          io.out(`ask: ${ASK_HELP}`);
+          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, no-secrets, ask, or none: ")).trim() || "none");
           if (typeof offers === "string") return fail(offers);
         }
         if (ask.account && !account) {
@@ -348,17 +359,14 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "pair": {
       if (rest[0] === "confirm") {
         // A person confirms, and only Taskbox.app can ask them: any process can run the CLI.
-        return fail(`Confirming a pairing needs a person: type the code ${rest[1] ?? "the other Mac"} shows in Taskbox's menu on this Mac, then use Touch ID or the Mac's password.`);
+        return fail("Confirming a pairing needs a person: type the code both Macs show in Taskbox's menu on this Mac, then use Touch ID or the Mac's password.");
       }
       if (rest[0] === "cancel") {
         if (!rest[1]) return fail("taskbox pair cancel MAC");
         return answer(await send({ type: "cancel-pairing", peer: rest[1] }), `Stopped pairing with ${rest[1]}`);
       }
-      if (!rest[0]) {
-        for (const l of show(await view(), now()).filter((l) => l.startsWith("Pairing"))) io.out(l);
-        return 0;
-      }
-      return pairWhenReady(io, rest[0]);
+      if (!rest[0]) for (const l of show(await view(), now()).filter((l) => l.startsWith("Pairing"))) io.out(l);
+      return pairPicked(io, now, rest[0]);
     }
     case "unpair": {
       if (!rest[0]) return fail("taskbox unpair MAC");
@@ -448,7 +456,9 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   const later = on ? ` ${on}` : "";
   io.out(`${id} placed on ${where}${state === "asking" ? `: waiting for a person to approve it in Taskbox's menu on ${where}` : ""}.`);
   if (workspace) {
-    if (whole) io.out(`Once it runs, ${where} is yours${on ? `: reach it with Screen Sharing (vnc://${on}) or ssh ${on}, as its logged-in user` : ""}. New jobs wait meanwhile.`);
+    // The address taskbox reached it on: a bare name may resolve to another tailnet node.
+    const at = on && typeof r.address === "string" ? r.address : undefined;
+    if (whole) io.out(`Once it runs, ${where} is yours${at ? `: reach it with Screen Sharing (vnc://${at}) or ssh ${at}, as its logged-in user` : on ? ", as its logged-in user, over Screen Sharing or ssh" : ""}. New jobs wait meanwhile.`);
     io.out(`taskbox job show ${id}${later} shows it; taskbox job end ${id}${later} ends it.`);
     return 0;
   }
@@ -541,15 +551,47 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   }
 }
 
+// taskbox pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
+// list a typed name is still tried as it is.
+async function pairPicked(io: Io, now: () => number, typed?: string): Promise<number> {
+  const fail = (why: string) => (io.out(why), 1);
+  const r = await io.call({ op: "macs" });
+  const list = r as unknown as MacList;
+  const macs: MacRow[] = list.ok && Array.isArray(list.macs) ? list.macs : [];
+  const width = Math.max(12, ...macs.map((m) => m.name.length)) + 2;
+  const listing = () => (macs.length ? macs.map((m, i) => `  ${String(i + 1).padStart(2)}  ${rowLine(m, now(), width)}${m.why && !m.paired ? `  (${m.why})` : ""}`) : [`  ${EMPTY_HINT}`]);
+  const available = () => macs.filter((m) => !m.why).map((m) => m.name);
+  if (typed) {
+    if (!list.ok) return pairWhenReady(io, typed);
+    const p = pick(macs, typed);
+    if (!p) {
+      const a = available();
+      return fail(`No Mac called ${typed} on this tailnet. ${a.length ? `Macs you can pair with: ${a.join(", ")}.` : EMPTY_HINT}`);
+    }
+    if ("why" in p) return fail(`${p.why}.`);
+    return pairWhenReady(io, p.mac.address!, p.mac.name);
+  }
+  if (!list.ok) return fail(`${whyOf(r)}\nOr: taskbox pair MAC, with the other Mac's tailnet name.`);
+  io.out("Macs on this tailnet:");
+  for (const l of listing()) io.out(l);
+  if (!available().length) return macs.length ? fail("None of them can be paired now: see why above.") : 1;
+  if (!io.tty) return fail("taskbox pair MAC: name one of the Macs above.");
+  const a = (await io.prompt("Which Mac? Its number or name (Return to stop): ")).trim();
+  if (!a) return 0;
+  const n = Number(a);
+  const chosen = Number.isInteger(n) && n >= 1 && n <= macs.length ? macs[n - 1]! : undefined;
+  return pairPicked(io, now, chosen?.name ?? a);
+}
+
 // Waits for the Mac at host to answer and finish its setup, showing where it is, then pairs.
-async function pairWhenReady(io: Io, host: string): Promise<number> {
+async function pairWhenReady(io: Io, host: string, name = host): Promise<number> {
   let last = "";
   for (;;) {
     const r = await io.call({ op: "hello", address: host });
     const h = r.hello as { name?: string; install?: string; setup?: { n: number; of: number; waiting?: string } } | undefined;
     if (h?.install === "installed") return pair(io, host);
     const now = !r.ok ? "not answering yet: install taskbox there and open it (at its screen or through Screen Sharing)" : h?.install === "setting-up" ? `setting up: step ${h.setup?.n} of ${h.setup?.of}${h.setup?.waiting ? `, waiting for ${h.setup.waiting}` : ""}` : "not set up yet: finish Taskbox's setup there";
-    if (now !== last) io.out(`  ${h?.name ?? host}: ${now}`), (last = now);
+    if (now !== last) io.out(`  ${h?.name ?? name}: ${now}`), (last = now);
     await io.sleep(5_000);
   }
 }
@@ -557,7 +599,6 @@ async function pairWhenReady(io: Io, host: string): Promise<number> {
 async function pair(io: Io, host: string): Promise<number> {
   const r = await io.call({ op: "pair", address: host });
   if (!r.ok) return io.out(whyOf(r)), 1;
-  io.out(`${r.peer} and this Mac both show a code. This Mac's: ${r.code}`);
-  io.out(`In Taskbox's menu here, type the code ${r.peer} shows; on ${r.peer}, type ${r.code} in its menu. Each asks for Touch ID or the Mac's password.`);
+  io.out(pairingLine(String(r.peer), String(r.code)));
   return 0;
 }

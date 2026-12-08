@@ -2,7 +2,7 @@
 // pairing follows, each service shows its own state, and an rc.2 Mac stuck on them comes out set up.
 import { describe, expect, test } from "bun:test";
 import { create, migrate, type Model, NEEDS, offerRows, SETUP_STEPS, stored, view } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired } from "./engine-kit.ts";
 
 // Setup walked through the Mac's own steps only: Tart is downloading and GitHub isn't connected.
 function setUpWaiting(): Box {
@@ -31,7 +31,6 @@ describe("services never hold the Mac's setup", () => {
 
   test("each service has its own state: host work runs while VM work waits for Tart and GitHub for its connection", () => {
     const b = setUpWaiting();
-    b.ok({ type: "set-host-policy", by: b.me(), mac: b.m.self.name, policy: "allow" });
     b.submit({ id: "h1", kind: "host", memoryGB: 1 });
     b.submit({ id: "v1", kind: "linux", memoryGB: 4 });
     b.tick();
@@ -120,5 +119,24 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
     const again = migrate(stored(b.m) as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }));
     expect(stored(again)).toEqual(stored(b.m));
     expect(NEEDS.every((n) => again.settings.needs[n].state === "done")).toBe(true);
+  });
+});
+
+describe("an rc.3 Mac, where every Mac asked a person first", () => {
+  test("the update drops hostPolicy, asks no more, and what was asking starts", () => {
+    const old = paired(installed({ ...ALL_OFFERS, ask: true }));
+    old.submit({ id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, old.from(MAC_B));
+    expect(old.item("ws").state).toBe("asking");
+    // As rc.3 saved it: no Ask first setting, and a hostPolicy that asked.
+    const s = stored(old.m) as unknown as Record<string, any>;
+    delete s.settings.offers.ask;
+    s.settings.hostPolicy = { [MAC_B]: "ask" };
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.4")));
+    b.now = old.now;
+    expect(b.m.settings.offers.ask).toBe(false);
+    expect("hostPolicy" in b.m.settings).toBe(false);
+    // The agent's first turn after the update: this Mac's facts, then its rows.
+    expect(b.ok({ type: "facts", facts: old.m.facts }).fired).toEqual(expect.arrayContaining(["W3(ws)", "W6(ws)"]));
+    expect(b.item("ws").state).toBe("starting");
   });
 });

@@ -8,7 +8,7 @@ const BOX_KEY = "key-box-1";
 // taskbox-1 and mac-b, paired both ways, clocks together; mac-c paired with mac-b only.
 function pair2() {
   const box = paired(installed(ALL_OFFERS, MANY));
-  const b = paired(installed({ vm: false, host: false, github: false, noSecrets: false }, undefined, MAC_B), [[BOX, BOX_KEY]]);
+  const b = paired(installed({ vm: false, host: false, github: false, noSecrets: false, ask: false }, undefined, MAC_B), [[BOX, BOX_KEY]]);
   const tick = (dt: number) => {
     box.at(dt).ok({ type: "tick" });
     b.at(dt).ok({ type: "tick" });
@@ -171,7 +171,7 @@ describe("failure walks", () => {
   });
 
   test("two Macs deciding at once: pause wins, the first approval wins, one update at a time, ids are idempotent", () => {
-    const box = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    const box = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
     box.ok({ type: "pause", by: box.from(MAC_B) });
     const seenByB = box.m.admission.generation;
     box.ok({ type: "pause-now", by: box.from(MAC_C) });
@@ -262,8 +262,6 @@ describe("headlines of the combined states (section 6)", () => {
   test("whole-Mac work holds the box: Running, others waiting", () => {
     const box = installed(ALL_OFFERS, MANY);
     box.submit({ id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 32 });
-    expect(view(box.m, box.now).needsYou).toEqual([{ mac: BOX, text: "w from taskbox-1 asks to run", action: "Approve or Deny", id: "w" }]);
-    box.ok({ type: "approve", by: box.me(), id: "w" });
     box.submit({ id: "j" });
     expect(box.item("j").state).toBe("waiting");
     expect(view(box.m, box.now).self.word).toBe("Running");

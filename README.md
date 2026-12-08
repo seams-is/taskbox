@@ -15,13 +15,13 @@ Taskbox opens in the menu bar and walks you through setup, Tailscale included: i
 
 ## Add a Mac
 
-Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu, or type its tailnet name:
+Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on either Mac and pick the other from the tailnet's Macs. Or from the CLI (no name: pick from the list):
 
 ```
 taskbox pair taskbox-1
 ```
 
-Both Macs show a code: in each Mac's menu, type the code the other shows, with Touch ID or the Mac's password.
+Both Macs show the same code. Check it matches, then type it in each Mac's menu to confirm, with Touch ID or the Mac's password.
 
 ## Run a job
 
@@ -40,7 +40,7 @@ taskbox run --kind macos --on taskbox-1 --out results -- xcodebuild test
 taskbox run --whole-mac --on taskbox-1
 ```
 
-A person approves it in Taskbox's menu on that Mac, with Touch ID or its password. The Mac is then yours, as its logged-in user, over Screen Sharing or ssh; new jobs wait until `taskbox job end ID taskbox-1`.
+Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, as its logged-in user, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host or whole-Mac request from another Mac.
 
 ## Secrets
 

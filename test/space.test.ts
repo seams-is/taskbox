@@ -46,7 +46,7 @@ describe("what this Mac reads of its free space", () => {
   });
 
   test("host work alone never asks for a VM's room", async () => {
-    const { host } = fakeMac(22e9, { vm: false, host: true, github: false, noSecrets: false });
+    const { host } = fakeMac(22e9, { ...ALL_OFFERS, vm: false, github: false });
     const f = await host.facts();
     expect(f.failing).toEqual([]);
     expect(f.disk).toBeUndefined();
@@ -73,7 +73,6 @@ describe("a Mac short on space", () => {
 
   test("VM work waits and host work runs; freed space starts the VM work with nothing pressed", () => {
     const b = installed();
-    b.ok({ type: "set-host-policy", by: b.me(), mac: b.m.self.name, policy: "allow" });
     b.ok({ type: "facts", facts: low });
     b.submit({ id: "h1", kind: "host", memoryGB: 1 });
     b.submit({ id: "v1", kind: "linux", memoryGB: 4 });
@@ -199,7 +198,7 @@ describe("one problem is said once, in plain words", () => {
   });
 
   test("GitHub jobs offered without VM work says the reason itself", () => {
-    const b = installed({ vm: false, host: false, github: true, noSecrets: false });
+    const b = installed({ ...ALL_OFFERS, vm: false, host: false });
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     expect(said(b).needsYou).toEqual(["GitHub jobs: needs taskbox's network helper, which the installer adds [Open installer]"]);
   });

@@ -59,7 +59,7 @@ async function macAt(name: string, offers: string, app: boolean) {
 }
 
 const here = await macAt("mac-a", "none", true);
-const box = await macAt("box", "vm,host", false);
+const box = await macAt("box", "vm,host,ask", false); // box asks first, so render-1 waits for a yes
 console.log(`\nOpen the app now, so it makes mac-a's approval key:\n  TASKBOX_SOCKET="${here.paths.socket}" app/build/Taskbox.app/Contents/MacOS/Taskbox\n`);
 while (!readPersonKey(here.paths.key)) await Bun.sleep(500);
 await here.cli(["pair", `127.0.0.1:${box.port}`]);

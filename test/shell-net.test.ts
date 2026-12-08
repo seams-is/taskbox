@@ -1,7 +1,7 @@
 // Macs talking: pairing with six digits, signed reads every 15 s, grey at 40 s, Offline or Waiting for login at
 // 3 min, signed changes, and every way a message that shouldn't count is refused.
 import { describe, expect, test } from "bun:test";
-import { confirm, FakeClock, installed, mac, Net, proof, settle, testKey, yes, type Mac } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, proof, settle, testKey, yes, type Mac } from "./shell-kit.ts";
 import { seal } from "../src/shell/wire.ts";
 
 async function pairedPair(o: { setup?: boolean } = {}) {
@@ -225,9 +225,12 @@ describe("placing work", () => {
     if (!r.ok) expect(r.why).toMatch(/Not sure mac-b got j2: taskbox job show j2 mac-b/);
   });
 
-  test("host work from a peer asks a person at the box first", async () => {
+  test("host work from a peer starts with no person; a box that asks first asks its person", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
+    expect((await a.agent.remote("mac-b", { type: "submit", item: { id: "h0", kind: "host", shape: "job", memoryGB: 4 } })).ok).toBe(true);
+    expect(b.agent.model.items.h0!.state).not.toBe("asking");
+    expect(b.agent.local({ type: "set-offers", offers: { ...OFFERS, ask: true } }).ok).toBe(true);
     const r = await a.agent.remote("mac-b", { type: "submit", item: { id: "h1", kind: "host", shape: "job", memoryGB: 4 } });
     expect(r.ok).toBe(true);
     expect(b.agent.model.items.h1!.state).toBe("asking");

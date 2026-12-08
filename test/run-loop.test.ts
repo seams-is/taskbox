@@ -130,7 +130,11 @@ describe("taskbox run", () => {
   });
 
   test.serial("a refused or failed job never exits 0; a workspace says how to reach it and returns", async () => {
-    const { a, b } = await paired();
+    const { a, b, net } = await paired();
+    // The box as taskbox reaches it: its paired tailnet address, not its name.
+    const box = b.agent.model.self.name;
+    net.agents.set("100.64.0.9:47821", b.agent);
+    a.agent.shell.addresses[box] = "100.64.0.9:47821";
     const c = cliFor(a.agent, { cwd: "/" });
     expect(await c.go("run", "--kind", "linux", "--image", "ubuntu", "--", "true")).toBe(1);
     expect(await c.go("run", "--kind", "lasers", "--", "true")).toBe(1);
@@ -139,9 +143,15 @@ describe("taskbox run", () => {
     expect(c.out).toContainEqual(expect.stringMatching(/^taskbox: p failed/));
     expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "true")).toBe(1); // that id is taken
     expect(await c.go("run", "--whole-mac", "--on", "taskbox-1", "--id", "w")).toBe(0);
-    expect(c.out).toContainEqual(expect.stringMatching(/w placed on taskbox-1: waiting for a person to approve it in Taskbox's menu on taskbox-1/));
-    expect(c.out).toContainEqual(expect.stringMatching(/Screen Sharing \(vnc:\/\/taskbox-1\) or ssh taskbox-1/));
-    expect(b.agent.model.items.w).toMatchObject({ wholeMac: true, kind: "host", shape: "workspace", state: "asking" });
+    // Pairing is the consent: no approval, and the hint names the address taskbox reached the Mac on, never a bare
+    // name that may resolve to another tailnet node.
+    expect(c.out).toContainEqual(`w placed on ${box}.`);
+    expect(c.out).toContainEqual(expect.stringContaining("Screen Sharing (vnc://100.64.0.9) or ssh 100.64.0.9, as its logged-in user"));
+    expect(c.out.join("\n")).not.toContain("approve");
+    expect(c.out.join("\n")).not.toContain(`vnc://${box}`);
+    expect(b.agent.model.items.w).toMatchObject({ wholeMac: true, kind: "host", shape: "workspace", state: "running" });
+    // The person at the box is told who holds it, and how to end it.
+    expect(b.notices).toContainEqual(expect.stringMatching(/^mac-a is using this Mac \(whole-Mac, w\)\..*taskbox job end w/));
   });
 });
 
@@ -187,7 +197,7 @@ describe("check, log and the duplicates", () => {
     expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
     const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "taskbox-1", code: "123456" }] };
     const text = show(v, 0).join("\n");
-    expect(text).toContain("confirm it in the taskbox menu on this Mac");
+    expect(text).toContain("Type it in Taskbox's menu on each Mac to confirm");
     expect(text).not.toContain("pair confirm");
   });
 });
