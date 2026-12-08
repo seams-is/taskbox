@@ -90,6 +90,7 @@ export interface AgentDeps {
 export interface VmRow {
   name: string;
   state: VmSeen["state"] | "expected";
+  progress?: string;
   pid?: number;
   for: string;
   item?: string;
@@ -351,7 +352,7 @@ export class Agent {
     const names = new Set([...seen.keys(), ...owners.keys()]);
     return [...names].sort().map((name) => {
       const v = seen.get(name);
-      return { name, state: v?.state ?? "expected", ...(v?.pid ? { pid: v.pid } : {}), ...(owners.get(name) ?? { for: "nothing: no work owns it, so taskbox deletes it" }) };
+      return { name, state: v?.state ?? "expected", ...(v?.progress ? { progress: v.progress } : {}), ...(v?.pid ? { pid: v.pid } : {}), ...(owners.get(name) ?? { for: "nothing: no work owns it, so taskbox deletes it" }) };
     });
   }
 
@@ -634,7 +635,7 @@ export class Agent {
     const file = folderIn(this.itemDir(id)).outputs;
     if (existsSync(file)) return { ok: true, file };
     if (!isFinal(it.state)) return { ok: false, why: `${id} is ${it.state}: its outputs come back once it ends` };
-    return { ok: false, why: `${id} made no outputs: a job's outputs are what it leaves in its out/ folder` };
+    return { ok: false, why: `${id} left nothing in its out/ folder, so there are no outputs to bring back: a job's outputs are the files its command writes into out/` };
   }
 
   // Text with every key and token cut out, the open services' own tokens included.

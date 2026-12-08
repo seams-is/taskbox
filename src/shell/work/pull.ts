@@ -7,10 +7,15 @@ import { exitText } from "./proc.ts";
 import type { Tart } from "./tart.ts";
 import type { Clock } from "../clock.ts";
 
-// No new line from Tart for this long ends a pull. Tart prints each whole percent, so the largest image
-// (about 30 GB) still says something every 20 min at 250 KB/s, and Tart's own retries (5 tries, each with a
-// network timeout of a minute or so) fit well inside it.
+// No progress for this long ends a pull. Progress is Tart's percent of the compressed bytes fetched changing:
+// Tart prints each new whole percent, so the largest image (about 30 GB) still moves every 20 min at 250 KB/s,
+// and Tart's own retries (5 tries, each with a network timeout of a minute or so) fit well inside it. Other
+// lines (a retry's words) are not progress: a pull that only talks is stalled.
 export const STALL_MS = 20 * 60_000;
+
+// Tart's progress lines, as it writes them to anything but a CI log: "0%", then each new percent as an update
+// of that line ("ESC[1A", CR, "ESC[J", "42%"). proc.ts splits at the CR; the escapes go here, so "42%" is seen.
+const ESCAPES = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 export interface PullProgress {
   percent?: number;
@@ -87,15 +92,19 @@ export class Pulls {
       });
     };
     const child = this.tart.pulling(image, (l) => {
-      watch();
-      const line = l.trim();
+      const line = l.replace(ESCAPES, "").trim();
       if (!line) return;
       const gb = /^pulling disk \(([\d.]+) GB/.exec(line)?.[1];
       const pc = /^(\d{1,3})%$/.exec(line)?.[1];
-      if (gb) p.progress = { ...p.progress, gb: Number(gb), percent: 0 };
-      else if (pc) p.progress = { ...p.progress, percent: Number(pc) };
-      else p.said = [...p.said, line].slice(-5);
-      if (gb || pc) for (const w of p.waiters) w(p.progress);
+      if (!gb && !pc) {
+        p.said = [...p.said, line].slice(-5);
+        return;
+      }
+      const was = p.progress.percent;
+      p.progress = gb ? { gb: Number(gb), percent: 0 } : { ...p.progress, percent: Number(pc) };
+      if (p.progress.percent === was) return;
+      watch();
+      for (const w of p.waiters) w(p.progress);
     });
     p.child = child;
     watch();

@@ -41,7 +41,8 @@ export interface Procs extends Clock {
 
 const LINE_MAX = 64 * 1024;
 
-async function lines(s: ReadableStream<Uint8Array>, onLine: (l: string) => void, keep?: string[]): Promise<void> {
+// A stream's lines, a bare CR ending one too (Tart rewrites its progress line with one: pull.ts).
+export async function lines(s: ReadableStream<Uint8Array>, onLine: (l: string) => void, keep?: string[]): Promise<void> {
   const dec = new TextDecoder();
   let buf = "";
   for await (const chunk of s) {

@@ -214,7 +214,7 @@ export class FakeMac implements Procs {
         this.vms.get(r[0]!)?.child?.exit({ code: 0 });
         return c.exit();
       case "delete":
-        if (!this.vms.delete(r[0]!)) err("the VM does not exist");
+        if (!this.vms.delete(r[0]!)) return err("the VM does not exist"), c.exit({ code: 1 });
         return c.exit();
       case "exec": {
         const args = r[0] === "-i" ? r.slice(1) : r;

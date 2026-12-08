@@ -387,7 +387,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         const r = await io.call({ op: "vms", ...(on ? { on } : {}) });
         if (!r.ok) return fail(whyOf(r));
         if (flags.json) return io.out(JSON.stringify(r)), 0;
-        for (const l of vmLines(String(r.name), (r.vms as { name: string; state: string; for: string; since?: number }[]) ?? [])) io.out(l);
+        for (const l of vmLines(String(r.name), (r.vms as { name: string; state: string; progress?: string; for: string; since?: number }[]) ?? [])) io.out(l);
         return 0;
       }
       if (sub === "stop") {

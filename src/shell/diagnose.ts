@@ -90,12 +90,14 @@ export function checkLines(name: string, failing: string[], offered: OfferRow[] 
   ];
 }
 
-export type VmLine = { name: string; state: string; for: string; since?: number };
-// taskbox vm list's lines.
+export type VmLine = { name: string; state: string; progress?: string; for: string; since?: number };
+// taskbox vm list's lines. A VM waiting for its image says how far the download is.
 export function vmLines(name: string, vms: VmLine[]): string[] {
   if (!vms.length) return [`No taskbox VMs on ${name}.`];
   const w = Math.max(...vms.map((x) => x.name.length)) + 2;
-  return vms.map((x) => `${x.name.padEnd(w)} ${x.state.padEnd(9)} ${x.since ? `since ${hhmm(x.since)}  ` : ""}${x.for}`);
+  const state = (x: VmLine) => (x.state === "downloading" ? `downloading its image${x.progress ? `, ${x.progress}` : ""}` : x.state);
+  const sw = Math.max(9, ...vms.map((x) => state(x).length));
+  return vms.map((x) => `${x.name.padEnd(w)} ${state(x).padEnd(sw)} ${x.since ? `since ${hhmm(x.since)}  ` : ""}${x.for}`);
 }
 
 // One part of a report: its lines, or why they couldn't be read.

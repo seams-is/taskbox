@@ -54,6 +54,19 @@ describe("host work", () => {
     expect(readFileSync(r.work.logOf("h1"), "utf8")).toContain("frame 1 done");
   });
 
+  test("a job that leaves no outputs says nothing about them: only asking for them says there are none", async () => {
+    const r = rig();
+    r.items.set("h3", item("h3"));
+    r.orders.set("h3", { source: sent(r.root, "h3"), command: ["uname"], outputs: ["out"] });
+    r.mac.commands.set("uname", (_a, c) => (c.line(STARTED), c.exit({ code: 0 })));
+    await r.work.handle({ do: "start-item", id: "h3" });
+    await r.mac.advance(0);
+    await r.work.handle({ do: "clean-up", id: "h3" });
+    expect(readFileSync(r.work.logOf("h3"), "utf8")).not.toContain("out");
+    expect(r.logs.join("\n")).not.toContain("not made");
+    expect(r.work.outputs("h3")).toBeUndefined();
+  });
+
   test("a command that never starts is a failed launch, never Done, even with exit 0", async () => {
     const r = rig();
     r.items.set("h2", item("h2"));
@@ -209,6 +222,8 @@ describe("VM work", () => {
     expect(r.work.outputs("j1")).toBeDefined();
     expect(r.mac.tartArgvs("stop").length).toBe(1);
     expect(r.mac.vms.has("tb-j1")).toBe(false);
+    // The box log's last word on the VM is that it went.
+    expect(r.logs.filter((l) => l.startsWith("tb-j1: ")).at(-1)).toBe("tb-j1: deleted");
     expect(await r.work.alive()).toEqual([]);
   });
 
