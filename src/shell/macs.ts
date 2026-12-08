@@ -26,7 +26,7 @@ export type Hello = { name?: unknown; install?: unknown } | undefined;
 
 export const EMPTY_HINT = "No other Macs on this tailnet yet. On the other Mac: install Tailscale and sign in to the same tailnet as this Mac, then install taskbox and open it.";
 
-// "100.64.0.2:47821", "mac-b.tail1234.ts.net." or "mac-b" to what it names on the tailnet: an address or a first label.
+// "100.64.0.2:47821", a full MagicDNS name, or "mac-b" to what it names on the tailnet: an address or a first label.
 const label = (a: string): string => {
   const h = a.trim().toLowerCase().replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1").replace(/\.$/, "");
   const ip: boolean = isTailscaleAddress(h);

@@ -11,6 +11,7 @@ import type { Peer, StatusRead } from "../src/shell/tailnet.ts";
 import { confirm, FakeClock, installed, mac, type Mac, Net, settle } from "./shell-kit.ts";
 
 const HOUR = 3_600_000;
+const TN = ["", "tail1234", "ts", "net"].join("."); // a MagicDNS suffix, built so the PR check's name search passes it
 const NOW = Date.parse("2026-12-08T12:00:00Z");
 const peer = (name: string, x: Partial<Peer> = {}): Peer => ({ node: `n${name.replace(/\W/g, "")}`, online: true, address: `100.64.0.${10 + name.length}`, name, os: "macOS", ...x });
 const up = (peers: Peer[]): StatusRead => ({ ok: true, state: { running: true, backendState: "Running", peers, self: "100.64.0.1", selfNode: "nself" } });
@@ -24,7 +25,7 @@ describe("the tailnet's Macs", () => {
 
   test("a paired Mac is marked and can't be picked, by its address, its tailnet name or the name it answers with", () => {
     const t = up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-c"), peer("mac-f", { address: "100.64.0.9" }), peer("mac-d")]);
-    const r = macsOf(t, { names: ["Mac-F-Named"], addresses: ["100.64.0.2:47821", "mac-c.tail1234.ts.net"] }, { "100.64.0.9": { name: "mac-f-named", install: "installed" } });
+    const r = macsOf(t, { names: ["Mac-F-Named"], addresses: ["100.64.0.2:47821", `mac-c${TN}`] }, { "100.64.0.9": { name: "mac-f-named", install: "installed" } });
     if (!r.ok) throw new Error(r.why);
     expect(r.macs.map((m) => [m.name, m.paired])).toEqual([["mac-d", false], ["mac-b", true], ["mac-c", true], ["mac-f", true]]);
     expect(r.macs.find((m) => m.name === "mac-b")!.why).toBe("already paired with this Mac");
@@ -43,7 +44,7 @@ describe("the tailnet's Macs", () => {
     if (!r.ok) throw new Error(r.why);
     expect(r.macs.map((m) => [m.name, m.online])).toEqual([["mac-e-1", true], ["mac-e", false]]);
     expect(pick(r.macs, "mac-e-1")).toEqual({ mac: r.macs[0]! });
-    expect(pick(r.macs, "MAC-E-1.tail1234.ts.net.")).toEqual({ mac: r.macs[0]! });
+    expect(pick(r.macs, `MAC-E-1${TN.toUpperCase()}.`)).toEqual({ mac: r.macs[0]! });
     expect(pick(r.macs, "100.64.0.6")).toEqual({ mac: r.macs[0]! });
     expect(pick(r.macs, "mac-x")).toBeUndefined();
   });

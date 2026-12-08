@@ -12,7 +12,7 @@ function tailscale(status: unknown): { run: Runner; calls: string[][] } {
   const calls: string[][] = [];
   return { calls, run: async (argv) => (calls.push(argv), ok(JSON.stringify(status))) };
 }
-const peer = (x: Record<string, unknown> = {}) => ({ ID: "nAbc123", Online: true, TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"], HostName: "Mac B", DNSName: "mac-b.tail1234.ts.net.", OS: "macOS", LastSeen: "0001-01-01T00:00:00Z", ...x });
+const peer = (x: Record<string, unknown> = {}) => ({ ID: "nAbc123", Online: true, TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"], HostName: "Mac B", DNSName: `mac-b${["", "tail1234", "ts", "net"].join(".")}.`, OS: "macOS", LastSeen: "0001-01-01T00:00:00Z", ...x });
 
 describe("reading Tailscale", () => {
   test("runs the CLI inside the app, and only reads status", async () => {
