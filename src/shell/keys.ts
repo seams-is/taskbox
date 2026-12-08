@@ -7,18 +7,21 @@ import { BUG } from "./report.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Clock } from "./clock.ts";
 import type { Runner } from "./run.ts";
 import { signsInProcess, skKeyProblem } from "./sshsig.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
+export const IOREG = "/usr/sbin/ioreg";
 export const PEER_NS = "taskbox-peer";
 // The person key: a second Secure Enclave key, made by Taskbox.app with the access control .userPresence, so
 // each signature needs Touch ID or this Mac's login password, and every Mac can make one. Only the app signs
 // with it (person.ts, app/Sources/PersonKey.swift); it writes the public key here for the agent to pin.
 export const PERSON_PUB = "person.pub";
 const SIGN_MS = 20_000;
+const LOCKED_MS = 10_000;
 // A new device key's label: taskbox-device, or taskbox-dev-device in a dev build, then a random tag, so no two
 // keys share one: ssh-keygen -K names its files by label, and a dev build's keys are never the install's.
 export const deviceLabel = (): string => `${NAME}-device-${randomBytes(4).toString("hex")}`;
@@ -32,13 +35,23 @@ export interface DeviceKey {
 export const verify = (key: string, message: string, armoured: string): boolean => signsInProcess(key, message, armoured, PEER_NS, false);
 
 // The key in dir, or a new one made there; or why the Secure Enclave can't be used.
-export async function enclaveKey(run: Runner, dir: string): Promise<DeviceKey | { why: string }> {
+// A new key is made only while this Mac is unlocked. While it's locked, macOS keeps the keychain locked and
+// doesn't publish a new Secure Enclave key to it, so ssh-keygen can neither list nor sign with the key sc_auth
+// just made (sc_auth itself still shows it). So it waits for the unlock, and a make the lock cut short is tried
+// again after it.
+export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clock: Pick<Clock, "sleep">; log(text: string): void }): Promise<DeviceKey | { why: string }> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const handle = join(dir, "device");
-  if (!existsSync(`${handle}.pub`)) {
+  for (let told = false; !existsSync(`${handle}.pub`); ) {
+    if (await locked(run, o.uid)) {
+      if (!told) o.log("this Mac is locked, and its key can only be made while it's unlocked: taskbox starts when it's unlocked");
+      told = true;
+      await o.clock.sleep(LOCKED_MS);
+      continue;
+    }
     const made = await makeKey(run, dir, handle, deviceLabel());
-    if (made) return { why: made };
+    if (made && !(await locked(run, o.uid))) return { why: made };
   }
   const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
   if (skKeyProblem(key)) return { why: `${handle}.pub isn't a Secure Enclave key` };
@@ -100,6 +113,34 @@ async function makeKey(run: Runner, dir: string, handle: string, label: string):
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+// Whether this user's screen is locked, from ioreg's console sessions. Unknown counts as unlocked.
+async function locked(run: Runner, uid: number): Promise<boolean> {
+  let line = "";
+  // The root entry runs to hundreds of KB; only the one line of console sessions is kept.
+  const r = await run([IOREG, "-n", "Root", "-d1"], { limitMs: 10_000, maxBytes: 64_000, onLine: (l) => void (l.includes('"IOConsoleUsers" =') && (line = l)) });
+  return r.code === 0 && screenLocked(line, uid);
+}
+
+// ioreg's console sessions line, "IOConsoleUsers" = ({...},{...}): a {} per session, naming its user and, while
+// its screen is locked, "CGSSessionScreenIsLocked"=Yes. Braces inside quoted names don't count.
+export function screenLocked(line: string, uid: number): boolean {
+  const sessions: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let from = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{" && depth++ === 0) from = i;
+    else if (c === "}" && --depth === 0) sessions.push(line.slice(from, i + 1));
+  }
+  const mine = sessions.find((d) => new RegExp(`"kCGSSessionUserIDKey"=${uid}\\b`).test(d));
+  return mine !== undefined && /"CGSSessionScreenIsLocked"=Yes\b/.test(mine);
 }
 
 // The 40-hex hashes sc_auth list-ctk-identities shows for keys with this label.

@@ -1,27 +1,46 @@
-// Making this Mac's device key against a fake sc_auth and ssh-keygen -K: a label of its own, other keys that
-// share a label, and a failed make that leaves no key in the Secure Enclave.
+// Making this Mac's device key against a fake sc_auth, ssh-keygen -K and ioreg: a label of its own, other keys
+// that share a label, a failed make that leaves no key in the Secure Enclave, and a Mac that's locked.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deviceLabel, enclaveKey, pointHash, SC_AUTH, SSH_KEYGEN } from "../src/shell/keys.ts";
+import { deviceLabel, enclaveKey, IOREG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
 import type { RunResult, Runner } from "../src/shell/run.ts";
 import { keyPair } from "./sshsig.ts";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
 const exit = (code: number): RunResult => ({ code, stdout: "", stderr: "", timedOut: false, tooBig: false });
 
-// The Secure Enclave's identities, and sc_auth and ssh-keygen -K over them as Apple's do: -K writes a file per
-// label and, asked to write over one, reads its answer from stdin.
-function enclave(o: { keygen?: number } = {}) {
-  const ids: { hash: string; label: string; key: string }[] = [];
+const UID = 501;
+// ioreg's root entry: a long line, then the console sessions, another user's (unlocked, with a brace in its
+// name) and this user's.
+const sessions = (locked: boolean) => `+-o Root  <class IORegistryEntry, id 0x100000100, retain 29>
+    {
+      "IOKitDiagnostics" = {"Classes"={"IOService"=1}}
+      "IOConsoleUsers" = ({"kCGSSessionUserIDKey"=502,"kCGSessionLongUserNameKey"="A } {\\" B","CGSSessionScreenIsLocked"=No},{"kCGSSessionOnConsoleKey"=Yes,${locked ? '"CGSSessionScreenIsLocked"=Yes,' : ""}"kCGSSessionUserIDKey"=${UID}})
+    }
+`;
+
+// The Secure Enclave's identities, and sc_auth, ssh-keygen -K and ioreg over them as Apple's do: -K writes a
+// file per label and, asked to write over one, reads its answer from stdin; and a key made while the Mac is
+// locked isn't published to the keychain, so -K never lists it, though sc_auth does.
+function enclave(o: { keygen?: number; locked?: boolean } = {}) {
+  const ids: { hash: string; label: string; key: string; hidden: boolean }[] = [];
+  const state = { locked: o.locked ?? false, lockOnMake: false };
   const add = (label: string) => {
     const key = keyPair().key;
-    ids.push({ hash: pointHash(key), label, key });
+    ids.push({ hash: pointHash(key), label, key, hidden: state.locked });
   };
   const run: Runner = async (argv, opts) => {
+    if (argv[0] === IOREG) {
+      if (opts.onLine) for (const l of sessions(state.locked).split("\n")) opts.onLine(l);
+      return ok();
+    }
     if (argv[0] === SC_AUTH && argv[1] === "list-ctk-identities") return ok(`Key Type Public Key Hash Prot Label\n${ids.map((i) => `p-256-ne ${i.hash} none ${i.label} ${i.label}`).join("\n")}\n`);
-    if (argv[0] === SC_AUTH && argv[1] === "create-ctk-identity") return add(argv[3]!), ok();
+    if (argv[0] === SC_AUTH && argv[1] === "create-ctk-identity") {
+      if (state.lockOnMake) state.locked = true;
+      return add(argv[3]!), ok();
+    }
     if (argv[0] === SC_AUTH && argv[1] === "delete-ctk-identity") {
       const at = ids.findIndex((i) => i.hash === argv[3]);
       return at < 0 ? exit(1) : (ids.splice(at, 1), ok());
@@ -29,7 +48,7 @@ function enclave(o: { keygen?: number } = {}) {
     if (argv[0] === SSH_KEYGEN && argv.includes("-K")) {
       if (o.keygen) return exit(o.keygen);
       const answers = new TextDecoder().decode(opts.stdin ?? new Uint8Array()).split("\n");
-      for (const i of ids) {
+      for (const i of ids.filter((x) => !x.hidden)) {
         const f = join(opts.cwd!, `id_ecdsa_sk_rk_${i.label}`);
         if (existsSync(f) && answers.shift() !== "y") return exit(255);
         writeFileSync(f, "handle\n");
@@ -39,7 +58,14 @@ function enclave(o: { keygen?: number } = {}) {
     }
     throw new Error(`ran ${argv.join(" ")}`);
   };
-  return { ids, add, run };
+  return { ids, add, run, state };
+}
+
+// A clock whose sleeps run then() and count, and a log that keeps its lines.
+function waits(then = () => {}) {
+  const lines: string[] = [];
+  const o = { uid: UID, slept: 0, clock: { sleep: async () => (o.slept++, then()) }, log: (l: string) => void lines.push(l) };
+  return { o, lines };
 }
 
 describe("this Mac's device key", () => {
@@ -54,7 +80,7 @@ describe("this Mac's device key", () => {
     e.add("taskbox-device");
     e.add("taskbox-device");
     const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
-    const key = await enclaveKey(e.run, dir);
+    const key = await enclaveKey(e.run, dir, waits().o);
     if ("why" in key) throw new Error(key.why);
     expect(e.ids).toHaveLength(3);
     const made = e.ids[2]!;
@@ -69,7 +95,7 @@ describe("this Mac's device key", () => {
     e.add("taskbox-device");
     const before = e.ids.map((i) => i.hash);
     const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
-    const key = await enclaveKey(e.run, dir);
+    const key = await enclaveKey(e.run, dir, waits().o);
     expect(key).toEqual({ why: "ssh-keygen couldn't read the new key (exit 255)" });
     expect(e.ids.map((i) => i.hash)).toEqual(before);
     expect(existsSync(join(dir, "made"))).toBe(false);
@@ -79,7 +105,60 @@ describe("this Mac's device key", () => {
   test("a key it can't delete is named, with the command that deletes it", async () => {
     const e = enclave({ keygen: 1 });
     const run: Runner = (argv, o) => (argv[1] === "delete-ctk-identity" ? Promise.resolve(exit(1)) : e.run(argv, o));
-    const key = await enclaveKey(run, join(mkdtempSync(join(tmpdir(), "keys-")), "key"));
+    const key = await enclaveKey(run, join(mkdtempSync(join(tmpdir(), "keys-")), "key"), waits().o);
     expect(key).toEqual({ why: `ssh-keygen couldn't read the new key (exit 1); sc_auth couldn't delete the key it made: sc_auth delete-ctk-identity -h ${e.ids[0]!.hash} deletes it` });
+  });
+
+  test("a locked Mac: no key is made until it's unlocked, and it's said once", async () => {
+    const e = enclave({ locked: true });
+    const w = waits(() => {
+      if (w.o.slept === 3) e.state.locked = false;
+    });
+    const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
+    const key = await enclaveKey((argv, opts) => {
+      if (argv[1] === "create-ctk-identity") expect(e.state.locked).toBe(false);
+      return e.run(argv, opts);
+    }, dir, w.o);
+    if ("why" in key) throw new Error(key.why);
+    expect(w.o.slept).toBe(3);
+    expect(w.lines).toEqual(["this Mac is locked, and its key can only be made while it's unlocked: taskbox starts when it's unlocked"]);
+    expect(e.ids).toHaveLength(1);
+    expect(key.key).toBe(e.ids[0]!.key);
+  });
+
+  test("locked while making: that key is deleted, and the next, made once it's unlocked, is kept", async () => {
+    const e = enclave();
+    e.state.lockOnMake = true;
+    const w = waits(() => {
+      e.state.lockOnMake = false;
+      e.state.locked = false;
+    });
+    const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
+    const key = await enclaveKey(e.run, dir, w.o);
+    if ("why" in key) throw new Error(key.why);
+    expect(w.o.slept).toBe(1);
+    expect(e.ids).toHaveLength(1);
+    expect(e.ids[0]!.hidden).toBe(false);
+    expect(key.key).toBe(e.ids[0]!.key);
+    expect(readFileSync(join(dir, "made"), "utf8")).toBe(`${e.ids[0]!.hash}\n`);
+  });
+
+  test("an unlocked Mac whose new key ssh-keygen can't list is a bug, not a wait", async () => {
+    const e = enclave();
+    const w = waits();
+    const run: Runner = (argv, o) => (argv[1] === "create-ctk-identity" ? (e.add(argv[3]!), e.ids.at(-1)!.hidden = true, Promise.resolve(ok())) : e.run(argv, o));
+    const key = await enclaveKey(run, join(mkdtempSync(join(tmpdir(), "keys-")), "key"), w.o);
+    expect(key).toEqual({ why: "ssh-keygen didn't list the new key" });
+    expect(e.ids).toHaveLength(0);
+    expect(w.o.slept).toBe(0);
+  });
+
+  test("the screen lock is read from this user's console session only", () => {
+    const line = (locked: boolean) => sessions(locked).split("\n").find((l) => l.includes("IOConsoleUsers"))!;
+    expect(screenLocked(line(true), UID)).toBe(true);
+    expect(screenLocked(line(false), UID)).toBe(false);
+    expect(screenLocked(line(true), 502)).toBe(false);
+    expect(screenLocked(line(true), 50)).toBe(false);
+    expect(screenLocked("", UID)).toBe(false);
   });
 });
