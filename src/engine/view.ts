@@ -107,8 +107,11 @@ function running(s: StatusAnswer): string[] {
   const services = (s.services ?? []).filter((v) => isOpenService(v.state)).length;
   const stopping = s.warmStopping ?? 0;
   const standing = (s.warm ?? 0) - stopping;
-  // What a starting item is doing, when it says: its image's download, mostly.
-  const doing = active.filter((i) => i.state === "starting" && i.reason).map((i) => `${i.id}: ${i.reason}`);
+  // What a starting item is doing, when it says (its image's download, mostly), and how far a running one has got.
+  const doing = active.flatMap((i) => {
+    const said = i.state === "starting" ? i.reason : i.state === "running" ? progressText(i) : undefined;
+    return said ? [`${i.id}: ${said}`] : [];
+  });
   return [
     jobs ? plural(jobs, "job") : "",
     host ? plural(host, "host item") : "",

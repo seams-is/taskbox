@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installed, H, M, S } from "./engine-kit.ts";
-import { type Fact, type JobProgress, progressText, status, stored } from "../src/engine/index.ts";
+import { type Fact, headline, type JobProgress, progressText, status, stored } from "../src/engine/index.ts";
 import { Steps } from "../src/shell/work/progress.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
@@ -183,6 +183,7 @@ describe("the engine", () => {
     expect(status(b.m, b.now).items[0]).toMatchObject({ step: "Test", n: 2, percent: 40, text: "3 of 8" });
     expect(JSON.stringify(stored(b.m))).not.toContain("Test");
     expect(progressText(status(b.m, b.now).items[0]!)).toBe("step 2, Test, 40%, 3 of 8");
+    expect(headline(status(b.m, b.now)).detail).toContain("j1: step 2, Test, 40%, 3 of 8");
   });
 
   test("a checklist past its limits is refused", () => {
