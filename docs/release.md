@@ -9,6 +9,9 @@
 
 `release/selftest-person.sh` checks approvals on a Mac with no Touch ID, in a fresh Tart VM: the app's key is made, Cancel signs nothing, the login password signs, and an agent takes that signature and nothing less.
 
+`release/selftest-upgrade.sh` installs the candidate's pkg over a running older taskbox in fresh Tart VMs (a host job running; a Mac left mid-setup): the job isn't cut and the background process restarts on the new version.
+Run it before every release on the box, or any Mac that runs VMs and isn't one; `--dry-run` prints its plan.
+
 The app's updater downloads `statement.json`, `statement.json.sig` and `Taskbox-vVERSION.pkg` from the newest release on its channel.
 
 ## Signing releases (maintainers only)
