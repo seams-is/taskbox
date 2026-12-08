@@ -1,0 +1,231 @@
+// GitHub's installation, read again: no webhook tells taskbox when the person changes the App's installation on
+// GitHub (its repositories, uninstalled, suspended), so taskbox reads it each time the need is judged and when the
+// person looks. What's shown is always the last read, with when; a failed read is an error, never the old answer.
+import { describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Io, main } from "../src/shell/main.ts";
+import { localHandler } from "../src/shell/service.ts";
+import { fileBinding, resumeNeeds } from "../src/shell/setup.ts";
+import type { SetupHost } from "../src/shell/host.ts";
+import { connectGithub, proveGithub } from "../src/shell/setup/github.ts";
+import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
+
+const PEM = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey;
+const RIGHTS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" };
+const SETTINGS = "https://github.com/organizations/an-org/settings/installations/9";
+
+// GitHub as the App sees it, changed by the test as the person would change it on github.com.
+class FakeGithub {
+  selection = "selected";
+  installed = true;
+  suspended = false;
+  repos = 2;
+  reachable = true;
+  reads = 0;
+  gate?: Promise<void>; // GitHub slow to answer, until the test lets it
+  fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    await this.gate;
+    if (!this.reachable) throw new TypeError("offline");
+    const path = new URL(url).pathname;
+    if (path === "/app/installations") {
+      this.reads++;
+      return Response.json(this.installed ? [{ id: 9, account: { login: "an-org", type: "Organization" }, target_type: "Organization", repository_selection: this.selection, permissions: RIGHTS, suspended_at: this.suspended ? "2026-12-08T10:00:00Z" : null }] : []);
+    }
+    if (path === "/app/installations/9/access_tokens" && init?.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({ permissions: { metadata: "read" } });
+      return Response.json({ token: "ghs_test", expires_at: "2026-12-08T11:00:00Z" }, { status: 201 });
+    }
+    if (path === "/installation/repositories") return Response.json({ total_count: this.repos, repositories: [] });
+    return new Response("", { status: 404 });
+  };
+}
+
+function connected(): string {
+  const support = mkdtempSync(join(tmpdir(), "gh-refresh-"));
+  mkdirSync(join(support, "github"), { mode: 0o700 });
+  writeFileSync(join(support, "github", "app.pem"), PEM, { mode: 0o600 });
+  writeFileSync(join(support, "github", "app.json"), JSON.stringify({ org: "an-org", appId: 7, slug: "the-app" }));
+  return support;
+}
+
+// A Mac set up to offer GitHub jobs, whose GitHub need is read through proveGithub from the fake GitHub.
+async function box() {
+  const clock = new FakeClock();
+  const a = mac("box", { clock });
+  await a.agent.start({ loop: false });
+  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false, ask: false });
+  a.agent.fact({ type: "requirement", need: "github", state: "pending" });
+  const gh = new FakeGithub();
+  const support = connected();
+  const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: gh.fetch };
+  const h: SetupHost = {
+    macos: async () => 26,
+    account: async () => ({ ...ACCOUNT }),
+    accountGone: async () => false,
+    checks: async () => ({ failed: [], shown: [] }),
+    tailscale: async () => "up",
+    tools: async () => ({ state: "done", detail: "Tart ready" }),
+    github: async () => {
+      const r = await proveGithub(sys, support);
+      return { state: r.state, detail: r.detail };
+    },
+  };
+  const dir = mkdtempSync(join(tmpdir(), "gh-bind-"));
+  const handle = localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
+  const out: string[] = [];
+  const io: Io = {
+    call: (req) => new Promise((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {})),
+    stream: async () => {},
+    out: (l) => void out.push(l),
+    tty: false,
+    prompt: async () => "",
+    sleep: async () => {},
+  };
+  const need = () => a.agent.model.settings.needs.github;
+  const row = () => a.agent.view().offered.find((o) => o.type === "github")!;
+  return { a, h, gh, clock, out, need, row, go: (...argv: string[]) => main(argv, io, () => clock.now()) };
+}
+
+describe("GitHub's installation, read again", () => {
+  test("the stuck case: installed on All repositories, then changed to selected on GitHub: taskbox status reads it again and shows Active", async () => {
+    const x = await box();
+    x.gh.selection = "all";
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    expect(x.need().state).toBe("waiting-on-you");
+    // What to change and where: the installation's own settings page.
+    expect(x.row().detail).toBe(`the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}`);
+    // The person changes it on GitHub and looks: no restart, no wait for a turn. status answers at once with the
+    // last read and its time, while GitHub (slow here) is read again; what it says shows once it lands.
+    x.gh.selection = "selected";
+    let open = () => {};
+    x.gh.gate = new Promise((r) => (open = r));
+    const at = new Date(x.clock.now()).toTimeString().slice(0, 5);
+    expect(await x.go("status")).toBe(0);
+    expect(x.out.find((l) => l.includes("GitHub jobs"))).toBe(`  GitHub jobs: Waiting for setup, the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}, checked ${at}  [taskbox connect github]`);
+    open();
+    await settle();
+    expect(x.need().state).toBe("done");
+    expect(await x.go("status")).toBe(0);
+    expect(x.out.filter((l) => l.includes("GitHub jobs")).at(-1)).toBe(`  GitHub jobs: Active, the-app on an-org, 2 repositories, checked ${at}`);
+  });
+
+  test("changed to selected: Active on the agent's own turn, without a restart", async () => {
+    const x = await box();
+    x.gh.selection = "all";
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    x.gh.selection = "selected";
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 15_000);
+    expect(x.row()).toMatchObject({ state: "active", detail: "the-app on an-org, 2 repositories", checked: x.clock.now() });
+  });
+
+  test("met, then the App is uninstalled or suspended on GitHub: taskbox notices within a minute and says what to do", async () => {
+    const x = await box();
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    expect(x.row().state).toBe("active");
+    x.gh.installed = false;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 30_000);
+    expect(x.row().state).toBe("active"); // read each minute, no more often
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 60_000);
+    expect(x.row()).toMatchObject({ state: "waiting-for-setup", needsYou: true, detail: "the-app: it isn't installed on an-org. Install it at https://github.com/apps/the-app/installations/new" });
+    x.gh.installed = true;
+    x.gh.suspended = true;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 120_000);
+    expect(x.row()).toMatchObject({ needsYou: true, detail: `the-app: its installation on an-org is suspended. Unsuspend it at ${SETTINGS}` });
+    x.gh.suspended = false;
+    x.gh.repos = 0;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 135_000);
+    expect(x.row().detail).toBe(`the-app: it can reach no repositories. Pick the ones whose jobs this Mac runs at ${SETTINGS}`);
+  });
+
+  test("a read that fails is an error with what to do, never the old answer", async () => {
+    const x = await box();
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    expect(x.row().detail).toBe("the-app on an-org, 2 repositories");
+    x.gh.reachable = false;
+    x.clock.t += 60_000;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    // taskbox retries it by itself: Error, saying so, and not under Needs you, where nothing could be done.
+    expect(x.row()).toMatchObject({ state: "error", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute", action: "", needsYou: false, checked: x.clock.now() });
+    expect(x.need().state).toBe("failed");
+    expect(x.a.agent.view().needsYou).toEqual([]);
+  });
+
+  test("met while the runners download: the read shows at once, not the answer before it", async () => {
+    const x = await box();
+    x.gh.selection = "all";
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    x.gh.selection = "selected";
+    let during = "";
+    const read = x.h.github;
+    x.h.github = async (progress) => {
+      const r = await read();
+      progress?.({ state: "doing", detail: `${r.detail}; getting GitHub's actions runners` });
+      during = x.row().detail;
+      return r;
+    };
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 15_000);
+    expect(during).toBe("the-app on an-org, 2 repositories; getting GitHub's actions runners");
+    expect(x.row().state).toBe("active");
+  });
+
+  test("the app's menu opening reads GitHub now: one read per look, none in between", async () => {
+    const x = await box();
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    const n = x.gh.reads;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 1_000);
+    expect(x.gh.reads).toBe(n);
+    x.gh.selection = "all";
+    expect(await x.go("check")).toBe(0);
+    expect(x.out.at(-1)).toBe("box: every check passes."); // the last read, at once
+    await settle();
+    expect(x.gh.reads).toBe(n + 1);
+    expect(await x.go("check")).toBe(0);
+    expect(x.out.at(-1)).toBe(`box: GitHub jobs: the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}. Fix: taskbox connect github`);
+  });
+});
+
+describe("taskbox connect github, run again", () => {
+  test("for the org it's connected to: no new App; the installation's page opens, and it waits until GitHub says it's right", async () => {
+    const support = connected();
+    const gh = new FakeGithub();
+    gh.selection = "all";
+    let t = 0;
+    const opened: string[] = [];
+    const said: string[] = [];
+    const sys = { now: () => t, sleep: async (ms: number) => void ((t += ms), t >= 10_000 && (gh.selection = "selected")), timeout: () => new AbortController().signal, fetch: gh.fetch };
+    expect(await connectGithub({ sys, support, mac: "box", open: (u) => void opened.push(u), say: (l) => void said.push(l) }, "an-org")).toBe(true);
+    expect(opened).toEqual([SETTINGS]);
+    expect(said.at(-1)).toBe("Connected: the-app on an-org, 2 repositories.");
+  });
+
+  test("GitHub refuses the App's key: only then is a new App made", async () => {
+    const support = connected();
+    const sys = { now: () => 0, sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 401 }) };
+    const r = await proveGithub(sys, support);
+    expect(r).toMatchObject({ state: "waiting-on-you", remake: true, detail: "GitHub refuses the-app (deleted, or its key revoked): reconnect GitHub" });
+  });
+});
+
+describe("what taskbox says about GitHub", () => {
+  test("is words for people: no detail names a command, the action carries it", async () => {
+    const x = await box();
+    const said: string[] = [];
+    const look = async () => {
+      await resumeNeeds(x.a.agent, x.h, x.clock.now(), ["github"]);
+      said.push(x.row().detail, ...x.a.agent.view().needsYou.map((n) => n.text));
+    };
+    x.gh.selection = "all";
+    await look();
+    x.gh.selection = "selected";
+    x.gh.suspended = true;
+    await look();
+    x.gh.installed = false;
+    await look();
+    x.gh.reachable = false;
+    await look();
+    expect(said.filter((t) => /taskbox [a-z]/.test(t))).toEqual([]);
+  });
+});

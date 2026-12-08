@@ -43,8 +43,8 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
     const file = runnerTarball(d.support, os, pin);
     if (existsSync(file) && hashOf(readFileSync(file)) === pin.sha256) continue;
     const g = await get(d.fetch, pin.url, RUNNER_MAX, 900_000);
-    if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection, then run taskbox setup again.` };
-    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used. Run taskbox setup again; if it says this twice, it's ${BUG}.` };
+    if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}; is this Mac online?): retrying each minute` };
+    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
     const tmp = `${file}.${randomBytes(4).toString("hex")}`;
     writeFileSync(tmp, g.value, { mode: 0o600 });
     renameSync(tmp, file);
@@ -96,6 +96,13 @@ export class GithubHub implements RunnerHub {
     await this.installationToken().catch((e) => this.d.log(`GitHub: ${(e as Error).message}`));
   }
 
+  // GitHub's installation read well just now (proveGithub): a raised check is proved again at once, not in 5 min.
+  async recheck(): Promise<void> {
+    if (!this.broken) return;
+    this.probedAt = 0;
+    await this.probe();
+  }
+
   private fail(why: string): Error {
     if (this.broken !== why) this.d.log(`GitHub jobs need you: ${why}`);
     this.broken = why;
@@ -111,14 +118,14 @@ export class GithubHub implements RunnerHub {
     if (this.token && this.token.until > this.d.sys.now()) return { token: this.token.value, org };
     const app = new AppClient(this.d.sys, { secret: () => {} }, got.rec.appId, got.pem);
     const r = await app.installations();
-    if (r.status === 401) throw this.fail(`GitHub refuses ${slug}'s key: Reconnect GitHub with taskbox connect github ${org}`);
+    if (r.status === 401) throw this.fail(`GitHub refuses ${slug}'s key: reconnect GitHub`);
     const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
     if (!list) throw new Error(`GitHub answered ${r.status} for ${slug}'s installations`);
-    const one = installationProblem(list, { role: ROLE, org });
+    const one = installationProblem(list, { role: ROLE, org, slug });
     if ("why" in one) throw this.fail(`${slug}: ${one.why}`);
     const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`);
     const b = (await bodyOf(t)) as { token?: unknown; expires_at?: unknown } | undefined;
-    if (t.status === 401 || t.status === 404) throw this.fail(`GitHub refuses ${slug}'s installation on ${org}: Reconnect GitHub with taskbox connect github ${org}`);
+    if (t.status === 401 || t.status === 404) throw this.fail(`GitHub refuses ${slug}'s installation on ${org}: reconnect GitHub`);
     if (!t.ok || typeof b?.token !== "string") throw new Error(`GitHub answered ${t.status} for an installation token`);
     const expires = typeof b.expires_at === "string" ? Date.parse(b.expires_at) : Number.NaN;
     // Used until 5 min before it expires (an hour after it was made).

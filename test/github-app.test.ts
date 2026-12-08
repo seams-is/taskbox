@@ -96,7 +96,7 @@ describe("GitHub's answers, checked", () => {
 
   test("an installation: one, on the org, selected repositories, exactly its rights", () => {
     const one = (x: Record<string, unknown> = {}) => installationsOf([{ id: 9, account: { login: "example-org" }, target_type: "Organization", repository_selection: "selected", permissions: SOURCE_RIGHTS, ...x }])!;
-    const src = { role: "source" as const, org: "example-org" };
+    const src = { role: "source" as const, org: "example-org", slug: "the-app" };
     expect(installationProblem(one(), src)).toMatchObject({ id: 9 });
     expect(installationProblem([], src)).toMatchObject({ waiting: true, grew: false });
     expect(installationProblem(one({ repository_selection: "all" }), src)).toMatchObject({ grew: true, why: expect.stringMatching(/All repositories/) });
