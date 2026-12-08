@@ -406,6 +406,7 @@ const setupRows: Row[] = [
       const e = E<"requirement">(c);
       if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
       else delete c.m.settings.needs[e.need].detail;
+      c.m.settings.needs[e.need].at = c.now;
     },
   },
   // GitHub's side can change while taskbox isn't running (the App uninstalled, its key revoked), and a state

@@ -181,25 +181,28 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
 // grew: the App reaches more than it should, so its key is never used. waiting: not installed yet, or waiting for the admin's click.
 export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure" };
 
-export function installationProblem(list: Installation[], o: { role: AppRole; org: string }): InstallFail | Installation {
-  if (list.length === 0) return { why: "the App isn't installed yet", grew: false, waiting: true, where: "install" };
+export function installationProblem(list: Installation[], o: { role: AppRole; org: string; slug: string }): InstallFail | Installation {
+  if (list.length === 0) return { why: `it isn't installed on ${o.org}. Install it at ${installPage(o.slug)}`, grew: false, waiting: true, where: "install" };
   if (list.length !== 1) return { why: `the App is installed ${list.length} times; it may be installed once, on ${o.org}`, grew: true };
   const one = list[0]!;
   if (one.account.toLowerCase() !== o.org.toLowerCase() || (one.accountType !== "" && one.accountType !== "Organization")) {
     return { why: `the App is installed on ${one.account.replace(/[^\x20-\x7e]/g, "").slice(0, 40) || "an account"}, and this box's org is ${o.org}`, grew: true };
   }
-  if (one.selection !== "selected") return { why: "the App is installed on All repositories. On its Configure page, choose Only select repositories", grew: true, where: "configure" };
-  if (one.suspended) return { why: "the App's installation is suspended", grew: false };
+  const page = installationPage(o.org, one.id);
+  if (one.selection !== "selected") return { why: `it can reach All repositories. Choose Only select repositories at ${page}`, grew: true, where: "configure" };
+  if (one.suspended) return { why: `its installation on ${o.org} is suspended. Unsuspend it at ${page}`, grew: false, where: "configure" };
   const want: Record<string, string> = PERMISSIONS[o.role];
   if (!sameRights(one.permissions, want)) {
     const more = Object.keys(one.permissions).some((k) => want[k] !== one.permissions[k]);
     if (more) return { why: `the App's installation has other rights than ${rightsWords(o.role)}`, grew: true };
-    return { why: `the App's installation lacks some of ${rightsWords(o.role)}: approve its new permissions on its Configure page`, grew: false, waiting: true, where: "configure" };
+    return { why: `its installation lacks some of ${rightsWords(o.role)}. Approve its new permissions at ${page}`, grew: false, waiting: true, where: "configure" };
   }
   return one;
 }
 
 export const installPage = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
+// The installation's own settings on GitHub: its repositories, its permissions to approve, suspend.
+export const installationPage = (org: string, id: number) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/installations/${id}`;
 
 function b64url(data: string | Buffer): string {
   return Buffer.from(data).toString("base64url");
