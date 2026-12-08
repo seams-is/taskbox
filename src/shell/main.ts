@@ -87,7 +87,7 @@ the Mac named as its last word.
   taskbox job cancel ID [MAC]            stop a job; taskbox job end ID [MAC] ends a workspace
 
   taskbox serve DIR|REPO@REF PORT [--for 1h] [--domain HOST] [--on MAC] [-- COMMAND...]
-                                         a public URL for a server in its own Linux VM, closed after --for
+                                         a public URL for a server in its own Linux VM, closed --for after it goes live
                                          (1 min to 24 h). Default: a Cloudflare quick tunnel, no account;
                                          --domain HOST uses your own tunnel, its token in TUNNEL_TOKEN:
                                          a tunnel for this alone, its token rotated once the service closes.

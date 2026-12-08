@@ -103,7 +103,8 @@ export interface Service extends ServiceSpec {
   from: string; // the Mac that asked for it
   since: number;
   startedAt: number;
-  until: number; // it closes at this time, and never later
+  until: number; // it closes at this time, and never later; while Starting it moves on with the clock (credit)
+  counted?: number; // while Starting: the time to which its wait has been given back to its life
   vm: string;
   // Starting: live by then. Live: the next passing outside check by then. Closing: cleanup's deadline.
   lease?: number;

@@ -697,6 +697,7 @@ const svc = (c: Ctx) => c.m.services[c.key]!;
 const closeTo = (c: Ctx, to: "closed" | "failed", reason: string) => {
   const sv = svc(c);
   delete sv.doing;
+  delete sv.counted;
   sv.ending = { to, reason };
   sv.lease = c.now + SERVICE_CLOSING_MS;
   c.out.push({ do: "close-service", id: sv.id });
@@ -706,6 +707,12 @@ const closedAs = (c: Ctx) => {
   sv.reason = sv.ending!.reason;
   delete sv.ending;
   if (sv.from !== c.m.self.name) c.out.push({ do: "tell", mac: sv.from, id: sv.id, text: sv.reason });
+};
+// The time it asked for is time live: what Starting takes (an image's download, say) is given back to it.
+const credit = (c: Ctx) => {
+  const sv = svc(c);
+  sv.until += c.now - (sv.counted ?? sv.startedAt);
+  sv.counted = c.now;
 };
 const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease current");
 const OPEN: readonly ServiceState[] = ["starting", "live"];
@@ -734,6 +741,8 @@ const serviceRows: Row[] = [
     guard: (c) => (/^https:\/\/[^\s/]+\/?$/.test(E<"service-live">(c).url) ? undefined : "a service's URL is https://HOST"),
     run: (c) => {
       const sv = svc(c);
+      credit(c);
+      delete sv.counted;
       sv.url = E<"service-live">(c).url;
       delete sv.doing;
       sv.checkedAt = c.now;
@@ -762,6 +771,7 @@ const serviceRows: Row[] = [
     },
   },
   { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
+  { id: "SV.wait", dim: "service", on: ["tick"], from: ["starting"], to: KEEP, guard: (c) => (c.now > (svc(c).counted ?? svc(c).startedAt) ? undefined : "counted to now"), run: credit },
   { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
   { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
   { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "its URL stopped answering from outside for 2 min") },

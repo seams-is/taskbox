@@ -857,7 +857,7 @@ describe("Service", () => {
     b.no({ type: "close", by: b.me(), id: "nope" }, /no service nope/);
   });
 
-  test("SV6: a service closes by itself when its time runs out, live or still starting", () => {
+  test("SV6: a live service closes by itself when its time runs out", () => {
     const b = installed(ALL_OFFERS, MANY);
     live(b);
     checked(b, 59 * M);
@@ -867,8 +867,26 @@ describe("Service", () => {
     expect(b.service("web").ending).toEqual({ to: "closed", reason: "its time ran out" });
     b.ok({ type: "service-closed", id: "web" });
     expect(b.service("web").state).toBe("closed");
+  });
+
+  test("SV.wait: a service's time counts from when it goes live; Starting (a slow download) never eats it", () => {
+    const b = installed(ALL_OFFERS, MANY);
     b.serve({ id: "short", forMs: M });
-    b.tick(M);
+    for (let i = 0; i < 40; i++) {
+      b.at(M).ok({ type: "service-beat", id: "short", until: b.now + 45 * M, doing: "Downloading the Linux image" });
+      b.tick();
+    }
+    expect(b.service("short").state).toBe("starting");
+    expect(b.service("short").until).toBe(b.now + M);
+    b.ok({ type: "extend", by: b.me(), id: "short", forMs: 30 * M });
+    b.tick(10 * M);
+    expect(b.service("short").until).toBe(b.now + 31 * M);
+    b.at(2 * M).ok({ type: "service-live", id: "short", url: "https://short.example.com" });
+    expect(b.service("short").until).toBe(b.now + 31 * M);
+    checked(b, 30 * M, "short");
+    b.tick();
+    expect(b.service("short").state).toBe("live");
+    expect(b.tick(M).fired).toContain("SV6(short)");
     expect(b.service("short").ending?.reason).toBe("its time ran out");
   });
 
