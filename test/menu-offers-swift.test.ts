@@ -11,19 +11,19 @@ const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", 
 const dir = mkdtempSync("/tmp/tb-menu-"); // short: the socket's path has a length limit
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-// The section as the menu draws it (MenuContent: padding 14, width 360), opened, in dark mode, where each
+// switch's knob is the brightest grey on the right. It prints the knobs' boxes, clicks each, and prints them again with
 // switch's knob is the only pure white. It prints the knobs' boxes, clicks each, and prints them again with
 // the bands of red text.
 const harness = `import AppKit
 import SwiftUI
 
 typealias Box = (y0: Int, y1: Int, x0: Int, x1: Int)
-func bands(_ rep: NSBitmapImageRep, _ scale: Double, _ hit: (NSColor) -> Bool) -> [Box] {
+func bands(_ rep: NSBitmapImageRep, _ scale: Double, from: Int = 0, _ hit: (NSColor) -> Bool) -> [Box] {
   var out: [Box] = []
   var cur: Box? = nil
   for y in 0..<rep.pixelsHigh {
     var lo = Int.max, hi = -1
-    for x in 0..<rep.pixelsWide {
+    for x in from..<rep.pixelsWide {
       if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.98, hit(c) { lo = min(lo, x); hi = max(hi, x) }
     }
     if hi >= 0 { cur = cur.map { ($0.y0, y, min($0.x0, lo), max($0.x1, hi)) } ?? (y, y, lo, hi) }
@@ -33,8 +33,18 @@ func bands(_ rep: NSBitmapImageRep, _ scale: Double, _ hit: (NSColor) -> Bool) -
   return out.map { (Int(Double($0.y0) / scale), Int(Double($0.y1) / scale), Int(Double($0.x0) / scale), Int(Double($0.x1) / scale)) }
 }
 func json(_ bs: [Box]) -> String { "[" + bs.map { "[\\($0.y0),\\($0.y1),\\($0.x0),\\($0.x1)]" }.joined(separator: ",") + "]" }
-func white(_ c: NSColor) -> Bool { c.redComponent > 0.98 && c.greenComponent > 0.98 && c.blueComponent > 0.98 }
-func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45 && c.blueComponent < 0.45 }
+// The switches' knobs: the brightest grey in the right quarter, where only switches are (pure white on a Mac at
+// its screen, a little less drawn with no screen, as on CI). Red: a refusal's text.
+func grey(_ c: NSColor) -> Double? {
+  abs(c.redComponent - c.greenComponent) < 0.03 && abs(c.greenComponent - c.blueComponent) < 0.03 ? Double(c.redComponent + c.greenComponent + c.blueComponent) / 3 : nil
+}
+func knobs(_ rep: NSBitmapImageRep, _ scale: Double) -> [Box] {
+  let from = rep.pixelsWide * 3 / 4
+  var top = 0.0
+  for y in 0..<rep.pixelsHigh { for x in from..<rep.pixelsWide { if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), let g = grey(c) { top = max(top, g) } } }
+  return bands(rep, scale, from: from) { (grey($0) ?? 0) >= top - 0.02 }.filter { $0.y1 - $0.y0 >= 8 }
+}
+func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueComponent) > 0.3 }
 
 @MainActor func draw(_ view: NSView, _ png: String?) -> NSBitmapImageRep {
   view.frame.size = view.fittingSize
@@ -59,7 +69,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45
     window.orderFrontRegardless()
     var rep = draw(view, nil)
     let scale = Double(rep.pixelsWide) / view.bounds.width
-    let knobs = bands(rep, scale, white).filter { $0.y1 - $0.y0 >= 8 } // not the disclosure chevron
+    let found = knobs(rep, scale)
     print("drawn \\(rep.pixelsWide)x\\(rep.pixelsHigh) at \\(view.bounds.size), middle \\(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.description ?? "none")")
     // For a failure's message: the brightest colour in the switches' column, row by row.
     var col: [String] = []
@@ -71,10 +81,10 @@ func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45
       col.append(best.map { String(format: "%d:%.2f,%.2f,%.2f", y, $0.redComponent, $0.greenComponent, $0.blueComponent) } ?? "\\(y):none")
     }
     print("column " + col.joined(separator: " "))
-    print("before " + json(knobs))
-    for i in knobs.indices {
+    print("before " + json(found))
+    for i in found.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
-      let k = bands(draw(view, nil), scale, white).filter { $0.y1 - $0.y0 >= 8 }[i]
+      let k = knobs(draw(view, nil), scale)[i]
       let p = NSPoint(x: CGFloat(k.x0 + k.x1) / 2, y: view.bounds.height - CGFloat(k.y0 + k.y1) / 2)
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         window.sendEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
@@ -83,7 +93,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45
     }
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     rep = draw(view, CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil)
-    print("after " + json(bands(rep, scale, white).filter { $0.y1 - $0.y0 >= 8 }))
+    print("after " + json(knobs(rep, scale)))
     print("red " + json(bands(rep, scale, red)))
   }
 }
