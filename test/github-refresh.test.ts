@@ -11,6 +11,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeNeeds } from "../src/shell/setup.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { connectGithub, proveGithub } from "../src/shell/setup/github.ts";
+import { warmUnwanted } from "../src/engine/index.ts";
 import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
 const PEM = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey;
@@ -119,6 +120,20 @@ describe("GitHub's installation, read again", () => {
     x.gh.selection = "selected";
     await resumeNeeds(x.a.agent, x.h, x.clock.now() + 15_000);
     expect(x.row()).toMatchObject({ state: "active", detail: "the-app on an-org, 2 repositories", checked: x.clock.now() });
+  });
+
+  test("after a restart, the stored answer isn't trusted: the first turn reads GitHub again, and only then may warm VMs start", async () => {
+    const x = await box();
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    expect(x.need().state).toBe("done");
+    x.gh.installed = false; // uninstalled on GitHub while taskbox wasn't running
+    x.a.agent.apply({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(x.need().state).toBe("doing");
+    expect(warmUnwanted(x.a.agent.model)).toMatch(/waiting for setup/);
+    // Read at once, not a minute after the last read before the restart.
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 1_000);
+    expect(x.need().state).toBe("waiting-on-you");
+    expect(warmUnwanted(x.a.agent.model)).toMatch(/waiting for setup/);
   });
 
   test("met, then the App is uninstalled or suspended on GitHub: taskbox notices within a minute and says what to do", async () => {
