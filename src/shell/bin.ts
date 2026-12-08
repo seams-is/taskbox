@@ -64,6 +64,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
       call,
       stream: (req, onLine) => request(paths.socket, req, onLine).catch((e) => void onLine(notRunning(e))),
       out: (l) => console.log(l),
+      err: (l) => console.error(l),
       tty: !!process.stdin.isTTY && !!process.stdout.isTTY,
       prompt: async (q) => {
         rl ??= createInterface({ input: process.stdin, output: process.stdout });

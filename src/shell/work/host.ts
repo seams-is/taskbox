@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { userInfo } from "node:os";
 import type { Executor, ExecutorCtx, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
-import { appendLog, dropSource, type Folder, folderIn, freshFolder, packOutputs, unpack } from "./folder.ts";
+import { appendLog, dropSource, ERR, NOTE, type Folder, folderIn, freshFolder, packOutputs, unpack } from "./folder.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
@@ -76,7 +76,7 @@ export class HostExecutor implements Executor {
 
   private note(run: HostRun, line: string): void {
     run.ctx.log(`${run.id}: ${line}`);
-    appendLog(run.f, `taskbox: ${line}`);
+    appendLog(run.f, `${NOTE}taskbox: ${line}`);
   }
 
   private async begin(run: HostRun): Promise<void> {
@@ -117,13 +117,13 @@ export class HostExecutor implements Executor {
         cwd: run.f.dir,
         stdin: exportsOf(varsOf(this.d, it, o, run.f.src)),
         group: true,
-        onLine: (l) => {
+        onLine: (l, from) => {
           if (!started && l === STARTED) {
             started = true;
             run.live = true;
             return this.up(run, o.maxMinutes, it.memoryGB || HOST_DEFAULT_LIMIT_GB);
           }
-          appendLog(run.f, l);
+          appendLog(run.f, from === "err" ? `${ERR}${l}` : l);
           this.d.onLine?.(id, l);
         },
       });

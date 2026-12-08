@@ -33,7 +33,10 @@ export class FakeChild implements Child {
     this.exited = new Promise((r) => (this.settle = r));
   }
   line(l: string) {
-    this.o.onLine?.(l);
+    this.o.onLine?.(l, "out");
+  }
+  err(l: string) {
+    this.o.onLine?.(l, "err");
   }
   exit(e: Exit = { code: 0 }) {
     if (this.done) return;
