@@ -2,7 +2,8 @@
 # Builds Taskbox.app in BUILD (default app/build.noindex, which Spotlight doesn't index): the Swift menu-bar app, the bun-compiled engine (the CLI and the background
 # process) in Contents/Helpers, and the LaunchAgent that SMAppService registers. With IDENTITY (a Developer ID
 # Application SHA-1 from the keychain) it signs with the hardened runtime and a secure timestamp, else ad hoc.
-# --notarize then submits it with the keychain profile taskbox-notary and staples the ticket.
+# --notarize then submits it with the keychain profile taskbox-notary and staples the ticket. A dev build without
+# IDENTITY is signed with an Apple Development certificate if the keychain has one, else ad hoc (see below).
 # KIND=release builds the app as it ships (is.seams.taskbox); KIND=dev, the default without IDENTITY, builds a
 # separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts), so a dev build never
 # registers over the installed app or is found in its place.
@@ -42,8 +43,18 @@ done
 install -m 755 "$repo/src/shell/setup/uninstall" "$app/Contents/Resources/uninstall"
 /usr/bin/xattr -cr "$app"
 
+# A dev build is signed with this Mac's Apple Development certificate when the keychain has one. macOS lets a
+# background item start only with the signature it was first registered with, and renews that only for a signer
+# with a Team ID: an ad hoc dev build's agent is killed at each start after a rebuild changes its code.
+if [ -z "${IDENTITY:-}" ] && [ "$kind" = dev ]; then
+  dev_identity=$(/usr/bin/security find-identity -v -p codesigning | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -1)
+  [ -n "$dev_identity" ] || echo "note: no Apple Development certificate in the keychain, so this dev build is signed ad hoc; after a rebuild macOS may stop its background process until Taskbox Dev registers it again" >&2
+fi
+
 # Inside out: the engine with its one entitlement, then the app around it.
-if [ -n "${IDENTITY:-}" ]; then sign=(--timestamp --sign "$IDENTITY"); else sign=(--sign -); fi
+if [ -n "${IDENTITY:-}" ]; then sign=(--timestamp --sign "$IDENTITY")
+elif [ -n "${dev_identity:-}" ]; then sign=(--sign "$dev_identity")
+else sign=(--sign -); fi
 /usr/bin/codesign --force --options runtime "${sign[@]}" --entitlements "$here/engine.entitlements" "$app/Contents/Helpers/taskbox"
 /usr/bin/codesign --force --options runtime "${sign[@]}" "$app"
 /usr/bin/codesign --verify --deep --strict "$app"

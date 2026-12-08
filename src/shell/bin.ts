@@ -20,9 +20,9 @@ import { DEV } from "./dev.ts";
 const argv = process.argv.slice(2);
 const paths = pathsFor(homedir());
 
-// A release copy outside /Applications (placement.ts) does nothing: no agent, no command.
+// A release copy outside /Applications (placement.ts) does nothing: no agent, no command. A dev build runs anywhere.
 const exe = realpathSync(process.execPath);
-const stray = await misplaced(realRun, exe);
+const stray = DEV ? undefined : await misplaced(realRun, exe);
 if (stray) {
   console.error(stray);
   process.exit(1);

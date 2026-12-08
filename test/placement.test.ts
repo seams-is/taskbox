@@ -82,6 +82,21 @@ describe("the background process notices its app is gone", () => {
 });
 
 describe("a dev build is its own app", () => {
+  test("app/build.sh signs a dev build with the keychain's Apple Development certificate, and never a release one", () => {
+    const b = readFileSync(join(REPO, "app/build.sh"), "utf8");
+    const pick = /dev_identity=\$\(\/usr\/bin\/security find-identity -v -p codesigning \| (sed -n '[^']*') \| head -1\)/.exec(b)?.[1];
+    expect(pick).toBeDefined();
+    const found = (list: string) => Bun.spawnSync(["/bin/sh", "-c", `${pick} | head -1`], { stdin: Buffer.from(list) }).stdout.toString().trim();
+    const dev = "0123456789ABCDEF0123456789ABCDEF01234567";
+    const rel = "89ABCDEF0123456789ABCDEF0123456789ABCDEF";
+    expect(found(`  1) ${rel} "Developer ID Application: Pat (ABCDE12345)"\n  2) ${dev} "Apple Development: Pat (FGHIJ67890)"\n     2 valid identities found\n`)).toBe(dev);
+    expect(found(`  1) ${rel} "Developer ID Application: Pat (ABCDE12345)"\n     1 valid identities found\n`)).toBe("");
+    expect(found("     0 valid identities found\n")).toBe("");
+    // Only a dev build without IDENTITY looks; ad hoc when there is none.
+    expect(b).toContain('if [ -z "${IDENTITY:-}" ] && [ "$kind" = dev ]; then');
+    expect(b).toContain('else sign=(--sign -); fi');
+  });
+
   test("bun in a checkout, as the tests run, is the installed identity", () => {
     expect(DEV).toBe(false);
     expect(NAME).toBe("taskbox");
@@ -96,6 +111,8 @@ describe("a dev build is its own app", () => {
     expect(b).toContain('if [ -n "${IDENTITY:-}" ]; then kind=${KIND:-release}; else kind=${KIND:-dev}; fi');
     expect(b).toContain('"$app/Contents/Library/LaunchAgents/$id.agent.plist"');
     expect(readFileSync(join(REPO, "release/build.sh"), "utf8")).toContain("KIND=release BUILD=");
+    // The engine of a dev build runs from wherever it was built, whoever signed it.
+    expect(readFileSync(join(REPO, "src/shell/bin.ts"), "utf8")).toContain("const stray = DEV ? undefined : await misplaced(realRun, exe);");
     expect(readFileSync(join(REPO, "release/selftest-kit.ts"), "utf8")).toContain('KIND: "release"');
     // The define is read by name, so the engine stays the installed one without it.
     expect(readFileSync(join(REPO, "src/shell/dev.ts"), "utf8")).toContain('typeof TASKBOX_DEV !== "undefined" && TASKBOX_DEV === true');
@@ -114,6 +131,7 @@ say(Placement.runs(team: "ABCDE12345", bundle: "/Applications/Taskbox.app"))
 say(Placement.runs(team: "", bundle: "/Volumes/Work/taskbox/app/build.noindex/Taskbox.app"))
 say(Placement.runs(team: nil, bundle: "/tmp/Taskbox.app"))
 say(Placement.runs(team: nil, bundle: "/Applications/Taskbox.app"))
+say(Placement.runs(team: "ABCDE12345", bundle: "/Volumes/Work/taskbox/app/build.noindex/Taskbox.app", dev: true))
 say(Placement.offer(mine: "4.0.0", installed: nil, canWrite: true))
 say(Placement.offer(mine: "4.0.0", installed: "4.0.0-rc.3", canWrite: true))
 say(Placement.offer(mine: "4.0.0", installed: "4.0.0", canWrite: true))
@@ -138,6 +156,7 @@ say(Identity.dev)
       "true", // ad hoc, anywhere
       "false", // a signature it can't read counts as a release
       "true",
+      "true", // a dev build, signed by a team, anywhere
       "move", // none installed
       "move", // the installed one is older
       "openInstalled", // the same version
