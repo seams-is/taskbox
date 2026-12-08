@@ -10,7 +10,7 @@
 `release/selftest-person.sh` checks approvals on a Mac with no Touch ID, in a fresh Tart VM: the app's key is made, Cancel signs nothing, the login password signs, and an agent takes that signature and nothing less.
 
 `release/selftest-upgrade.sh` installs the candidate's pkg over a running older taskbox in fresh Tart VMs (a host job running; a Mac left mid-setup): the job isn't cut and the background process restarts on the new version. With `--self-update DIR|VERSION` (a signed release) the old install also updates itself to it with no pkg: `--old 4.0.0-rc.N --self-update 4.0.0-rc.N+1` needs no build.
-Run it before every release on the box, or any Mac that runs VMs and isn't one; `--dry-run` prints its plan.
+Run it before every release on the box, or any Mac that runs VMs and isn't one; `--dry-run` prints its plan. One runs at a time; all it says is also kept in `output.log` in its log folder.
 
 The build leaves the engine and the pkg and nothing else: the app is built in a temp folder and deleted. A release runs only from `/Applications/Taskbox.app`. A copy anywhere else does nothing: the app offers to move it there or open the installed one, and its engine refuses to run. A build signed ad hoc runs anywhere.
 

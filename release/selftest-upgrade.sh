@@ -19,7 +19,8 @@
 #     the new version, setup kept what was done, and finishes on the new version.
 #   3 self-update (with --self-update): as 1, but the old install updates itself.
 # It uses Tart directly, with VMs named taskbox-upgrade-*, and nothing else of this Mac's: not its taskbox, its
-# agent, its other VMs or its Tailscale. Every exit deletes its VM. Logs: ~/Library/Logs/taskbox-selftest.
+# agent, its other VMs or its Tailscale. Every exit deletes its VM. One runs at a time (a second refuses, naming the
+# first's pid). Logs: ~/Library/Logs/taskbox-selftest/upgrade-*, all it says in output.log there too.
 # TART: Tart's path (default: tart on PATH). DISK_GB: each VM's disk (default 120: host work needs 50 GB free).
 set -u
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
@@ -57,6 +58,55 @@ if [ -n "$SELF" ] && ! is_version "$SELF"; then
 fi
 case "$DISK_GB" in "" | *[!0-9]*) echo "DISK_GB must be a number of GB"; exit 2 ;; esac
 
+# One upgrade test at a time on a Mac: a second would fight the first over its VMs. The lock says which runs.
+# All it says also goes to output.log in its log folder: no shell redirect of a second run can cut it.
+VM="" RUN_PID="" SAMPLER="" WATCHDOG="" WORK="" LOCK="" LOGS=""
+vm_down() {
+  [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
+  SAMPLER=""
+  [ -n "$VM" ] || return 0
+  "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
+  [ -n "$RUN_PID" ] && kill "$RUN_PID" 2>/dev/null
+  "$TART" delete "$VM" > /dev/null 2>&1 && echo "  done: deleted the VM $VM"
+  VM="" RUN_PID=""
+}
+cleanup() {
+  trap - EXIT INT TERM HUP
+  vm_down
+  [ -n "$WATCHDOG" ] && kill "$WATCHDOG" 2>/dev/null
+  [ -z "$WORK" ] || rm -rf "$WORK"
+  [ -z "$LOCK" ] || rm -rf "$LOCK"
+  [ -z "$LOGS" ] || echo "The logs: $LOGS"
+}
+if [ $DRY -eq 0 ]; then
+  ROOT="$HOME/Library/Logs/taskbox-selftest"
+  mkdir -p "$ROOT" || { echo "failed: $ROOT couldn't be made"; exit 1; }
+  if ! mkdir "$ROOT/upgrade.lock" 2>/dev/null; then
+    pid=$(cat "$ROOT/upgrade.lock/pid" 2>/dev/null) out=$(cat "$ROOT/upgrade.lock/output" 2>/dev/null)
+    if [ -z "$pid" ]; then
+      echo "failed: another upgrade test is starting on this Mac, or one stopped before it said its pid. If none is running (pgrep -fl selftest-upgrade), delete $ROOT/upgrade.lock and start again."
+      exit 1
+    elif kill -0 "$pid" 2>/dev/null; then
+      echo "failed: another upgrade test is running on this Mac (pid $pid${out:+; it writes to $out}). Wait for it to end: two at once fight over the VMs."
+      exit 1
+    fi
+    # Its test is gone, killed before it could clean up: the lock is taken over.
+    rm -rf "$ROOT/upgrade.lock"
+    mkdir "$ROOT/upgrade.lock" 2>/dev/null || { echo "failed: another upgrade test started at the same moment: wait for it to end"; exit 1; }
+  fi
+  LOCK="$ROOT/upgrade.lock"
+  echo $$ > "$LOCK/pid"
+  trap cleanup EXIT
+  trap 'echo "failed: stopped before the end"; exit 1' INT TERM HUP
+  LOGS="$ROOT/upgrade-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$LOGS" && mkfifo "$LOGS/.output" || { echo "failed: $LOGS couldn't be made"; exit 1; }
+  echo "$LOGS/output.log" > "$LOCK/output"
+  # tee ignores the signals that stop the test, so it still writes what cleanup says.
+  ( trap '' INT TERM HUP; exec tee "$LOGS/output.log" < "$LOGS/.output" ) &
+  exec > "$LOGS/.output" 2>&1
+  rm -f "$LOGS/.output"
+fi
+
 # The plan, said before anything is done.
 if [ -z "$OLD" ]; then old_is="the newest published app release, downloaded from GitHub and checked as the updater checks it"
 elif [ -f "$OLD" ]; then old_is="$OLD"
@@ -84,30 +134,9 @@ if [ -n "$ours" ]; then
   exit 1
 fi
 
-LOGS="$HOME/Library/Logs/taskbox-selftest/upgrade-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$LOGS"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-upgrade.XXXXXX")
-VM="" RUN_PID="" SAMPLER="" WATCHDOG=""
-vm_down() {
-  [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
-  SAMPLER=""
-  [ -n "$VM" ] || return 0
-  "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
-  [ -n "$RUN_PID" ] && kill "$RUN_PID" 2>/dev/null
-  "$TART" delete "$VM" > /dev/null 2>&1 && echo "  done: deleted the VM $VM"
-  VM="" RUN_PID=""
-}
-cleanup() {
-  trap - EXIT INT TERM HUP
-  vm_down
-  [ -n "$WATCHDOG" ] && kill "$WATCHDOG" 2>/dev/null
-  rm -rf "$WORK"
-  echo "The logs: $LOGS"
-}
-trap cleanup EXIT
-trap 'echo "failed: stopped before the end"; exit 1' INT TERM HUP
 # A hard limit: past it the test stops, and cleanup still runs.
-( sleep "${LIMIT_S:-7200}"; kill -TERM $$ 2>/dev/null ) &
+( sleep "${LIMIT_S:-7200}"; kill -TERM $$ 2>/dev/null ) > /dev/null 2>&1 &
 WATCHDOG=$!
 
 say() { printf '%s\n' "$*"; }

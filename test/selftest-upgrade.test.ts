@@ -1,14 +1,18 @@
 // The upgrade test (release/selftest-upgrade.sh and .ts): the parts that run without a VM. The old release is the
 // newest published one that carries an app release's files; the script checks what it's given and says its plan.
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkedFrom, newestAppRelease } from "../release/selftest-upgrade.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "release", "selftest-upgrade.sh");
-const sh = (...args: string[]) => spawnSync("/bin/sh", [SCRIPT, ...args], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME!, TART: "/nonexistent/tart" } });
+// A home of its own: a run's lock and logs go under HOME/Library/Logs/taskbox-selftest.
+const HOME = mkdtempSync(join(tmpdir(), "taskbox-upgrade-home-"));
+const ROOT = join(HOME, "Library", "Logs", "taskbox-selftest");
+afterAll(() => rmSync(HOME, { recursive: true, force: true }));
+const sh = (...args: string[]) => spawnSync("/bin/sh", [SCRIPT, ...args], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME, TART: "/nonexistent/tart" } });
 const app = (v: string) => ["statement.json", "statement.json.sig", "signers-revokes.json", `Taskbox-v${v}.pkg`].map((name) => ({ name }));
 
 describe("the old release", () => {
@@ -44,6 +48,7 @@ describe("the script", () => {
     expect(r.stdout).toContain("VM taskbox-upgrade-running");
     expect(r.stdout).toContain("3 self-update: skipped");
     expect(r.stdout).toContain("dry run: nothing was downloaded, built or started");
+    expect(existsSync(ROOT)).toBe(false); // no lock, no log folder
   });
 
   test("rc.N to rc.N+1 with no pkg built: the self-update release's pkg is the new one, downloaded like the old", () => {
@@ -71,5 +76,38 @@ describe("the script", () => {
     const r = sh();
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("--tart PATH");
+  });
+
+  test("one at a time: a second run refuses, naming the first's pid, and leaves its lock alone", () => {
+    const lock = join(ROOT, "upgrade.lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(join(lock, "pid"), `${process.pid}\n`);
+    writeFileSync(join(lock, "output"), "/first/output.log\n");
+    const r = sh();
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain(`another upgrade test is running on this Mac (pid ${process.pid}; it writes to /first/output.log)`);
+    expect(readFileSync(join(lock, "pid"), "utf8").trim()).toBe(String(process.pid));
+    // A lock with no pid yet: one is starting, or stopped before it could say; it isn't taken.
+    rmSync(join(lock, "pid"));
+    expect(sh().stdout).toContain("another upgrade test is starting on this Mac");
+    rmSync(ROOT, { recursive: true, force: true });
+  });
+
+  test("a lock left by a run that's gone is taken over, and the run's output is kept in its log folder", () => {
+    const lock = join(ROOT, "upgrade.lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(join(lock, "pid"), "99999999\n"); // no such process
+    const r = sh();
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("--tart PATH");
+    expect(existsSync(lock)).toBe(false); // released on exit
+    const runs = readdirSync(ROOT).filter((d) => d.startsWith("upgrade-"));
+    expect(runs).toHaveLength(1);
+    const out = readFileSync(join(ROOT, runs[0]!, "output.log"), "utf8");
+    expect(out).toContain("taskbox's upgrade test");
+    expect(out).toContain("--tart PATH");
+    expect(out).toContain(`The logs: ${join(ROOT, runs[0]!)}`);
+    expect(readdirSync(join(ROOT, runs[0]!))).toEqual(["output.log"]);
+    rmSync(ROOT, { recursive: true, force: true });
   });
 });
