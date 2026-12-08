@@ -21,7 +21,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
   const ids = ["a", "b", "c", "d", "e"];
   const vms = ["warm-1", "warm-2", "tb-a", "tb-b", "own"];
   // From a box set up and paired with both Macs, so the walk spends its steps on work, not on setup.
-  const start = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+  const start = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
   let m: Model = start.m;
   let now = start.now;
   let taken = 0;
@@ -64,7 +64,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "pkg-installed", version: "4.0.0", macos: pick([25, 26, 26]), kept: r() < 0.5 }),
     () => ({ type: "account-read", account: r() < 0.9 ? { ...ACCOUNT, name: pick(["builder", "renamed"]) } : { ...ACCOUNT, uid: 600 } }),
     () => ({ type: "setup-step", step: pick(SETUP_STEPS), state: pick(["doing", "waiting-on-you", "failed", "done", "done", "skipped"] as StepState[]) }),
-    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3 } }),
+    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3, ask: r() < 0.8 } }),
     () => (r() < 0.2 ? { type: "cancel-setup", by: by() } : { type: "tick" }),
     () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "admin", "tailscale", "macos"] as const)] } }),
     () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
@@ -83,6 +83,8 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),
     () => ({ type: "submit", by: by(), item: spec() }),
     () => ({ type: "submit", by: by(), item: spec() }),
+    // Host work from a paired Mac: it asks while this Mac asks first.
+    () => ({ type: "submit", by: { mac: MAC_B, key: KEY_B, at: now, person: false }, item: { ...spec(), kind: "host" } }),
     () => ({ type: "approve", by: by(), id: idIn("asking") }),
     () => ({ type: pick(["approve", "approve", "deny", "cancel", "end"] as const), by: by(), id: r() < 0.5 ? idIn("asking") : idIn("waiting", "starting", "running") }),
     () => ({ type: "move", by: by(), id: idIn("asking", "waiting"), to: pick([MAC_B, MAC_C]) }),

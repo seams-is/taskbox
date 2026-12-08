@@ -157,10 +157,13 @@ struct SettingsSection: View {
   @State private var refused: [String: String] = [:]
   static let rows: [(key: String, title: String, help: String)] = [
     ("vm", "VM jobs", "macOS and Linux jobs in fresh Tart VMs, deleted afterwards"),
-    ("host", "Host jobs", "jobs and whole-Mac workspaces on this Mac itself, as this account, each approved by a person"),
+    ("host", "Host jobs", "jobs and whole-Mac workspaces on this Mac itself, as this account"),
     ("github", "GitHub jobs", "GitHub Actions jobs, each in a fresh VM"),
     ("noSecrets", "No secrets", "never take work that holds secrets: for untrusted code, such as pull requests from forks"),
+    ask,
   ]
+  // The same words as the CLI's (ASK_HELP in src/shell/main.ts) and setup's.
+  static let ask = (key: "ask", title: "Ask first", help: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent")
 
   init(offers: [String: Bool], open: Bool = false) {
     self.offers = offers

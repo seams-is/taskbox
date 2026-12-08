@@ -78,7 +78,8 @@ export interface Notice {
 }
 export const NOTICES_KEPT = 20;
 
-export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof status> } | { ok: false; why: string; unsure?: boolean };
+// address: where this Mac reached the peer (remote only), for connect hints that mustn't resolve a bare name.
+export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof status>; address?: string } | { ok: false; why: string; unsure?: boolean };
 
 interface Pending {
   theirKey: string;
@@ -576,7 +577,8 @@ export class Agent {
       const a = await this.send(peer, "command", { event: body, ...(proof ? { proof } : {}), ...(payload ? { payload } : {}), ...(token !== undefined ? { token } : {}) });
       if (a.ok) {
         void this.readPeer(peer);
-        return { ok: true, fired: Array.isArray(a.body.fired) ? (a.body.fired as string[]) : [], status: a.body.status as ReturnType<typeof status> };
+        const at = this.shell.addresses[peer];
+        return { ok: true, fired: Array.isArray(a.body.fired) ? (a.body.fired as string[]) : [], status: a.body.status as ReturnType<typeof status>, ...(at ? { address: host(at) } : {}) };
       }
       if (!a.unreached || body.type !== "submit" || this.now >= until) {
         if (a.unreached && body.type === "submit") return { ok: false, unsure: true, why: `Not sure ${peer} got ${body.item.id}: taskbox job show ${body.item.id} ${peer} when it's back` };

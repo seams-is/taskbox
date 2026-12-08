@@ -217,12 +217,14 @@ export interface Offers {
   host: boolean;
   github: boolean;
   noSecrets: boolean;
+  // Ask first: a person here approves each host job or whole-Mac workspace from another Mac. Off (the
+  // default): pairing is the consent, and that work starts like any other.
+  ask: boolean;
 }
 
 export interface Settings {
   offers: Offers;
   caps: Record<WorkKind, number>;
-  hostPolicy: Record<string, "ask" | "allow">; // host work from each Mac; default ask
   needs: Record<Need, { state: NeedState; detail?: string }>;
 }
 
@@ -284,7 +286,6 @@ export type Command =
   | { type: "extend"; by: By; id: string; forMs: number }
   | { type: "run-elsewhere"; by: By; peer: string; id: string }
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
-  | { type: "set-host-policy"; by: By; mac: string; policy: "ask" | "allow" }
   | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
   | { type: "confirm-code"; by: By; peer: string; theirCode: string }
   | { type: "cancel-pairing"; by: By; peer: string }

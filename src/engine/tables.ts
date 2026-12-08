@@ -455,7 +455,8 @@ function accepts(m: Model, s: ItemSpec): string | undefined {
   if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
   return undefined;
 }
-const needsPerson = (m: Model, s: ItemSpec, from: string) => !!s.wholeMac || (s.kind === "host" && (m.settings.hostPolicy[from] ?? "ask") !== "allow");
+// Host work, the whole Mac included, from a paired Mac waits for a person here only when this Mac asks first.
+const needsPerson = (m: Model, s: ItemSpec, from: string) => m.settings.offers.ask && s.kind === "host" && from !== m.self.name;
 const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   const it: Item = { ...s, state: "waiting", holder: c.m.self.name, from, queuedAt: c.now, since: c.now, ran: false };
   c.m.items[s.id] = it;
@@ -520,6 +521,12 @@ const itemRows: Row[] = [
       delete item(c).lease;
     },
   },
+  {
+    // Asking first turned off here (or an update from when every Mac asked): pairing is the consent.
+    id: "W3", dim: "item", on: ["tick"], from: ["asking"], to: "waiting",
+    guard: (c) => (c.m.settings.offers.ask ? "this Mac asks first" : undefined),
+    run: (c) => void delete item(c).lease,
+  },
   { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs a person, in Taskbox's menu (Touch ID or the Mac's password)"), run: (c) => finish(c, `denied by ${who(c)}`) },
   { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, "nobody answered in 24 h") },
   { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `withdrawn ${by(c)}`) },
@@ -559,6 +566,9 @@ const itemRows: Row[] = [
       const it = item(c);
       it.ran = true;
       it.lease = c.now + RUN_LEASE_MS;
+      // The person here sees another Mac take this whole Mac, and how to end it.
+      if (it.wholeMac && it.from !== c.m.self.name)
+        c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: taskbox job end ${it.id} on this Mac, or taskbox pause --now.` });
     },
   },
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },
@@ -904,13 +914,6 @@ const boxRows: Row[] = [
       if (!c.m.settings.offers.github) for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "GitHub jobs turned off" });
       // A token never stays on a box that now takes no secrets: its services close.
       if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
-    },
-  },
-  {
-    id: "B.policy", dim: "box", on: ["set-host-policy"], from: ["box"], to: "box",
-    guard: (c) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : "host work policy is set at the box"),
-    run: (c) => {
-      c.m.settings.hostPolicy = { ...c.m.settings.hostPolicy, [E<"set-host-policy">(c).mac]: E<"set-host-policy">(c).policy };
     },
   },
   {

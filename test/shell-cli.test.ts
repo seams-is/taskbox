@@ -84,7 +84,7 @@ describe("setup from the CLI", () => {
     expect(await c.go("setup")).toBe(0);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
     expect(c.out.slice(-3)).toEqual(["taskbox is set up on this Mac.", "  VM work: Waiting for setup, getting Tart ready for VMs", "  Host work: Active"]);
@@ -186,15 +186,12 @@ describe("commands", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
-    a.agent.local({ type: "submit", item: { id: "w", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } });
-    expect(a.agent.model.items.w!.state).toBe("asking");
     for (const tty of [false, true])
       for (const verb of ["approve", "deny"]) {
         const c = cli(a.agent, { tty });
         expect(await c.go(verb, "w")).toBe(1);
         expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Taskbox's menu.*Touch ID or the Mac's password/);
       }
-    expect(a.agent.model.items.w!.state).toBe("asking");
   });
 
   test("a command for another Mac names it last, and goes there signed", async () => {
@@ -226,18 +223,21 @@ describe("commands", () => {
     expect(b.agent.model.admission.state).toBe("open");
   });
 
-  test("every change of what this Mac offers reaches the watch, No secrets too, though it changes no row", async () => {
+  test("every change of what this Mac offers reaches the watch, No secrets and Ask first too, though they change no row", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
-    installed(a.agent, { vm: true, host: false, github: false, noSecrets: false });
+    installed(a.agent, { vm: true, host: false, github: false, noSecrets: false, ask: false });
     const c = cli(a.agent);
     const lines: Record<string, unknown>[] = [];
     void c.io.stream({ op: "watch" }, (v) => void lines.push(v)); // never ends: read as it goes
+    const none = { vm: false, host: false, github: false, noSecrets: false, ask: false };
     for (const [list, offers] of [
-      ["vm,host", { vm: true, host: true, github: false, noSecrets: false }],
-      ["vm,host,no-secrets", { vm: true, host: true, github: false, noSecrets: true }],
-      ["vm,host", { vm: true, host: true, github: false, noSecrets: false }],
+      ["vm,host", { ...none, vm: true, host: true }],
+      ["vm,host,no-secrets", { ...none, vm: true, host: true, noSecrets: true }],
+      ["vm,host,no-secrets,ask", { ...none, vm: true, host: true, noSecrets: true, ask: true }],
+      ["vm,host,ask", { ...none, vm: true, host: true, ask: true }],
+      ["vm,host", { ...none, vm: true, host: true }],
     ] as const) {
       expect(await c.go("offer", list)).toBe(0);
       await settle();
@@ -248,18 +248,18 @@ describe("commands", () => {
   test("offer with no list says what this Mac offers now, and how to change it", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
-    installed(a.agent, { vm: true, host: false, github: true, noSecrets: true });
+    installed(a.agent, { vm: true, host: false, github: true, noSecrets: true, ask: true });
     const c = cli(a.agent);
     expect(await c.go("offer")).toBe(0);
-    expect(c.out).toEqual(["box offers vm,github,no-secrets", "To change it: taskbox offer LIST, where LIST is vm, host, github and no-secrets, comma-separated, or none"]);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true });
+    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets and ask, comma-separated, or none"]);
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true, ask: true });
   });
 
   test("a refused change of offers says why, the same in the CLI as to the app", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false }); // not set up
     const c = cli(a.agent);
-    const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false } } });
+    const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false, ask: false } } });
     expect(app).toMatchObject({ ok: false, why: "taskbox isn't set up on this Mac" });
     expect(await c.go("offer", "host")).toBe(1);
     expect(c.out.at(-1)).toBe(app.why as string);
@@ -309,8 +309,9 @@ describe("commands", () => {
 
 describe("parsing", () => {
   test("offers and flags", () => {
-    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true });
-    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets or none`);
+    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true, ask: false });
+    expect(offersOf("host,ask")).toEqual({ vm: false, host: true, github: false, noSecrets: false, ask: true });
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, ask or none`);
     expect(typeof offersOf("lasers")).toBe("string");
     expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
   });
