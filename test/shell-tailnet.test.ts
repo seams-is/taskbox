@@ -12,7 +12,7 @@ function tailscale(status: unknown): { run: Runner; calls: string[][] } {
   const calls: string[][] = [];
   return { calls, run: async (argv) => (calls.push(argv), ok(JSON.stringify(status))) };
 }
-const peer = (x: Record<string, unknown> = {}) => ({ ID: "nAbc123", Online: true, TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"], ...x });
+const peer = (x: Record<string, unknown> = {}) => ({ ID: "nAbc123", Online: true, TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"], HostName: "Mac B", DNSName: `mac-b${["", "tail1234", "ts", "net"].join(".")}.`, OS: "macOS", LastSeen: "0001-01-01T00:00:00Z", ...x });
 
 describe("reading Tailscale", () => {
   test("runs the CLI inside the app, and only reads status", async () => {
@@ -22,9 +22,9 @@ describe("reading Tailscale", () => {
   });
 
   test("this Mac's address and its peers; a peer with an odd ID is dropped, and only Tailscale addresses count", async () => {
-    const t = tailscale({ BackendState: "Running", Self: { TailscaleIPs: ["fd7a::2", "100.64.0.7"] }, Peer: { a: peer(), b: peer({ ID: "bad id!" }), c: peer({ ID: "nOther1", Online: false, TailscaleIPs: ["192.168.1.2", "100.128.0.1"] }) } });
+    const t = tailscale({ BackendState: "Running", Self: { ID: "nSelf01", TailscaleIPs: ["fd7a::2", "100.64.0.7"] }, Peer: { a: peer(), b: peer({ ID: "bad id!" }), c: peer({ ID: "nOther1", Online: false, TailscaleIPs: ["192.168.1.2", "100.128.0.1"], DNSName: "", HostName: "old\u202ename", OS: "linux", LastSeen: "2026-12-01T10:00:00Z" }) } });
     const r = await readTailnet({ run: t.run, app: APP, exists: () => true });
-    expect(r).toEqual({ ok: true, state: { running: true, backendState: "Running", self: "100.64.0.7", peers: [{ node: "nAbc123", online: true, address: "100.101.102.103" }, { node: "nOther1", online: false, address: null }] } });
+    expect(r).toEqual({ ok: true, state: { running: true, backendState: "Running", self: "100.64.0.7", selfNode: "nSelf01", peers: [{ node: "nAbc123", online: true, address: "100.101.102.103", name: "mac-b", os: "macOS" }, { node: "nOther1", online: false, address: null, name: "old name", os: "linux", lastSeen: Date.parse("2026-12-01T10:00:00Z") }] } });
   });
 
   test("no app, a failed or odd answer, each says so", async () => {

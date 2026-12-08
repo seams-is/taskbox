@@ -89,7 +89,7 @@ test("two Macs pair over the CLI; a VM job placed on the box runs there and its 
   // Pairing: this Mac asks, both show one code, and each side's person types the code the other shows, in the app.
   const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "mac-a")!.code;
   expect(await here.cli(["pair", `127.0.0.1:${box.port}`])).toBe(0);
-  const mine = /This Mac's: (\d{6})/.exec(here.out.join("\n"))![1]!;
+  const mine = /Code (\d{3}) (\d{3})/.exec(here.out.join("\n"))!.slice(1).join("");
   expect(await boxShows()).toBe(mine);
   expect(await here.cli(["pair", "confirm", "box", mine])).toBe(1); // the CLI can't: a person does, in the app
   expect((await here.confirm("box", await boxShows())).ok).toBe(true);

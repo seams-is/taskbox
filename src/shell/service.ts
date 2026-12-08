@@ -9,6 +9,7 @@ import { realRun } from "./run.ts";
 import { offerRows, type Offers, status } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
+import { listMacs } from "./macs.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
 import { type DeviceKey, enclaveKey, readPersonKey } from "./keys.ts";
 import type { Proof } from "./person.ts";
@@ -26,6 +27,8 @@ import { ensureTart, tartPath } from "./setup/tart.ts";
 import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
+
+const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
 
 export const SHELL_VERSION = "4.0.0-rc.3";
 
@@ -78,6 +81,14 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       case "confirm":
         write(a.confirm(String(req.peer), String(req.code), proof));
         return end();
+      case "macs": {
+        // The tailnet's Macs for Add a Mac and taskbox pair; a Mac without the read says why.
+        const paired = Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => p.name);
+        const known = { names: paired, addresses: paired.flatMap((n) => (a.shell.addresses[n] ? [a.shell.addresses[n]!] : [])) };
+        const read = h.tailnet ? h.tailnet.bind(h) : async () => ({ ok: false as const, why: "unreadable" as const, detail: "" });
+        write(await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known));
+        return end();
+      }
       case "hello":
         try {
           write({ ok: true, hello: await a.d.transport.hello(String(req.address), 10_000) });

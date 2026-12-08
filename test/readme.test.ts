@@ -31,7 +31,7 @@ test.serial("every README example works", async () => {
       const exit = await c.go(...argv);
       if (argv[0] === "pair") {
         // Each Mac's person types the other's code in Taskbox's menu, with Touch ID or the password.
-        const mine = c.out.join("\n").match(/This Mac's: (\d{6})/)?.[1] ?? "";
+        const mine = c.out.join("\n").match(/Code (\d{3}) (\d{3})/)?.slice(1).join("") ?? "";
         expect((await confirm(here, "taskbox-1", box.agent.pairing()[0]!.code)).ok).toBe(true);
         expect((await confirm(box, "macbook", mine)).ok).toBe(true);
         await settle();
