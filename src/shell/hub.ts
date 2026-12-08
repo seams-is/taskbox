@@ -96,6 +96,13 @@ export class GithubHub implements RunnerHub {
     await this.installationToken().catch((e) => this.d.log(`GitHub: ${(e as Error).message}`));
   }
 
+  // GitHub's installation read well just now (proveGithub): a raised check is proved again at once, not in 5 min.
+  async recheck(): Promise<void> {
+    if (!this.broken) return;
+    this.probedAt = 0;
+    await this.probe();
+  }
+
   private fail(why: string): Error {
     if (this.broken !== why) this.d.log(`GitHub jobs need you: ${why}`);
     this.broken = why;
@@ -114,7 +121,7 @@ export class GithubHub implements RunnerHub {
     if (r.status === 401) throw this.fail(`GitHub refuses ${slug}'s key: Reconnect GitHub with taskbox connect github ${org}`);
     const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
     if (!list) throw new Error(`GitHub answered ${r.status} for ${slug}'s installations`);
-    const one = installationProblem(list, { role: ROLE, org });
+    const one = installationProblem(list, { role: ROLE, org, slug });
     if ("why" in one) throw this.fail(`${slug}: ${one.why}`);
     const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`);
     const b = (await bodyOf(t)) as { token?: unknown; expires_at?: unknown } | undefined;

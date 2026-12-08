@@ -16,7 +16,7 @@ import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
-import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
+import { type Binding, fileBinding, recheckNeeds, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
@@ -27,7 +27,7 @@ import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
-export const SHELL_VERSION = "4.0.0-rc.3";
+export const SHELL_VERSION = "4.0.0-rc.4";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater): Handler {
@@ -102,6 +102,11 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
         return end();
       }
+      // The person looks: GitHub is read again now, rather than at the next minute's read.
+      case "recheck":
+        await recheckNeeds(a, h, a.now, a.d.clock).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
+        write({ ok: true });
+        return end();
       case "setup":
         write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
         // What the services need starts now, not at the next turn: Tart downloads while the person reads on.
@@ -235,13 +240,18 @@ export async function runAgent(): Promise<never> {
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false };
   const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
+  let runnersHere = false;
   const tools = {
     tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
-    // Connected, then the pinned actions runners, fetched like Tart.
-    github: async () => {
+    // Read from GitHub each time, then the pinned actions runners, fetched like Tart once per start.
+    github: async (progress?: (r: { state: "doing"; detail: string }) => void) => {
       const g = await proveGithub(realGithubSys, paths.dir);
-      if (g.state !== "done") return g;
+      if (g.state !== "done") return { state: g.state, detail: g.detail };
+      await hub.recheck();
+      if (runnersHere) return g;
+      progress?.({ state: "doing", detail: `${g.detail}; getting GitHub's actions runners` });
       const r = await ensureRunners({ fetch: (u, i) => fetch(u, i), support: paths.dir });
+      runnersHere = r.ok;
       return r.ok ? g : { state: "failed" as const, detail: r.why };
     },
     tailscale: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) },

@@ -8,6 +8,7 @@ import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
 import type { Binding } from "./setup/binding.ts";
 import { BUG } from "./report.ts";
+import { type Clock, within } from "./clock.ts";
 
 export { type Binding, fileBinding, MACHINE_BINDING } from "./setup/binding.ts";
 
@@ -151,32 +152,44 @@ export async function resumeSetup(a: Agent, h: SetupHost, b: Binding, version: s
 
 export const steps = (a: Agent): StepView[] => SETUP_STEPS.map((s) => ({ step: s, ...a.model.install.setup[s] }));
 
-// What each offered service needs, judged on the agent's turn until it's met, so it ticks off by itself: Tart
-// downloads while setup goes on, and GitHub ticks off once it's connected. One judging of each at a time; one
-// waiting on the person is judged again every 15 s, a failed one (a download that failed) each minute.
-const AGAIN_MS: Partial<Record<NeedState, number>> = { "waiting-on-you": 15_000, failed: 60_000 };
-const judging = new WeakMap<Agent, { busy: Set<Need>; tried: Partial<Record<Need, number>> }>();
-export async function resumeNeeds(a: Agent, h: SetupHost, now: number): Promise<void> {
+// What each offered service needs, judged on the agent's turn, so it ticks off by itself: Tart downloads while
+// setup goes on, and GitHub ticks off once it's connected. One judging of each at a time; one waiting on the
+// person is judged again every 15 s, a failed one each minute. GitHub is read again each minute once met too, as
+// nothing else tells taskbox its installation changed (repositories, uninstalled, suspended); force reads it now,
+// when the person looks (recheckNeeds). Each judging is recorded with its time, even when nothing changed.
+const AGAIN_MS: Record<Need, Partial<Record<NeedState, number>>> = {
+  tools: { "waiting-on-you": 15_000, failed: 60_000, done: Infinity },
+  github: { "waiting-on-you": 15_000, failed: 60_000, done: 60_000 },
+};
+const judging = new WeakMap<Agent, { busy: Map<Need, Promise<void>>; tried: Partial<Record<Need, number>> }>();
+export async function resumeNeeds(a: Agent, h: SetupHost, now: number, force: readonly Need[] = []): Promise<void> {
   const m = a.model;
   if (!m.install.account || !["setting-up", "installed", "updating"].includes(m.install.state)) return;
   const o = m.settings.offers;
-  const j = judging.get(a) ?? { busy: new Set<Need>(), tried: {} };
+  const j = judging.get(a) ?? { busy: new Map<Need, Promise<void>>(), tried: {} };
   judging.set(a, j);
   const wanted: Need[] = [...(o.vm || o.github ? (["tools"] as const) : []), ...(o.github ? (["github"] as const) : [])];
+  const put = (need: Need, r: { state: NeedState; detail?: string }) => void a.fact({ type: "requirement", need, state: r.state, ...(r.detail ? { detail: r.detail } : {}) });
   await Promise.all(
     wanted.map(async (need) => {
       const cur = a.model.settings.needs[need];
-      if (cur.state === "done" || j.busy.has(need) || now - (j.tried[need] ?? 0) < (AGAIN_MS[cur.state] ?? 0)) return;
-      j.busy.add(need);
+      const going = j.busy.get(need);
+      if (going) return force.includes(need) ? going : undefined;
+      if (!force.includes(need) && now - (j.tried[need] ?? 0) < (AGAIN_MS[need][cur.state] ?? 0)) return;
       j.tried[need] = now;
-      try {
-        if (cur.state === "pending") a.fact({ type: "requirement", need, state: "doing" });
-        const r = need === "tools" ? await h.tools(o) : await h.github();
-        const now2 = a.model.settings.needs[need];
-        if (now2.state !== r.state || now2.detail !== r.detail) a.fact({ type: "requirement", need, state: r.state, detail: r.detail });
-      } finally {
-        j.busy.delete(need);
-      }
+      const run = (async () => {
+        if (cur.state === "pending") put(need, { state: "doing" });
+        put(need, need === "tools" ? await h.tools(o) : await h.github((r) => put(need, r)));
+      })().finally(() => j.busy.delete(need));
+      j.busy.set(need, run);
+      return run;
     }),
   );
+}
+
+// The person looks (taskbox status or check, the app's menu, taskbox connect github): GitHub is read now. What is
+// shown waits for the read at most a few seconds; a slower one lands when it's done.
+export const RECHECK_WAIT_MS = 5_000;
+export async function recheckNeeds(a: Agent, h: SetupHost, now: number, clock: Pick<Clock, "sleep">): Promise<void> {
+  await within(clock, resumeNeeds(a, h, now, ["github"]), RECHECK_WAIT_MS);
 }

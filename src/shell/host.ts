@@ -69,13 +69,14 @@ export interface SetupHost {
   // Opens Tailscale, its checked installer or its App Store page, and says what the person does there.
   installTailscale?(): Promise<string>;
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
-  github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
+  // GitHub read again; progress shows a read that's met while the runners download, so an old answer isn't left up.
+  github(progress?: (r: { state: "doing"; detail: string }) => void): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
 }
 
 // What VM work's and GitHub jobs' needs (Tart, GitHub) take on a real Mac (setup/tart.ts, setup/github.ts); tests pass fakes.
 export interface SetupTools {
   tart(): Promise<{ ok: true; path: string; fetched: boolean } | { ok: false; why: string }>;
-  github(): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
+  github(progress?: (r: { state: "doing"; detail: string }) => void): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
   tailscale?: { open(): Promise<string>; up(): void }; // setup/tailscale.ts
 }
 
@@ -196,8 +197,8 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if (!softnet()) return { state: "failed", detail: `Tart is ready, but Softnet isn't at ${SOFTNET}: VM work needs it. Install taskbox again from its pkg (an admin must approve).` };
       return { state: "done", detail: `Tart ${t.fetched ? "downloaded" : "ready"} at ${t.path}; Softnet in place` };
     },
-    async github() {
-      return tools ? tools.github() : { state: "failed", detail: "Connect GitHub isn't wired here" };
+    async github(progress) {
+      return tools ? tools.github(progress) : { state: "failed", detail: "Connect GitHub isn't wired here" };
     },
   };
   return self;

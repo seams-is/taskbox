@@ -124,6 +124,7 @@ export interface OfferRow {
   detail: string;
   action: string; // "" when taskbox does it by itself
   since?: number;
+  checked?: number; // GitHub jobs: when GitHub was last read, which the detail says
   needsYou: boolean; // a person must act: a need waits on them or failed
 }
 
@@ -137,10 +138,13 @@ export function offerRows(m: Model): OfferRow[] {
     // What a person can do now comes first: GitHub can be connected while Tart still downloads.
     const open = needsOf(work).filter((n) => m.settings.needs[n].state !== "done");
     const need = open.find((n) => ["failed", "waiting-on-you"].includes(m.settings.needs[n].state)) ?? open[0];
-    if (!need) return { type, state: "active", detail: "", action: "", needsYou: false };
+    // GitHub's answer is shown with when it was read, so an old one is never taken for now.
+    const gh = m.settings.needs.github;
+    const read = type === "github" && gh.at !== undefined && (!need || need === "github") ? { checked: gh.at } : {};
+    if (!need) return { type, state: "active", detail: type === "github" ? (gh.detail ?? "") : "", action: "", needsYou: false, ...read };
     const n = m.settings.needs[need];
-    const action = n.state === "failed" && need === "tools" ? "" : NEED_INFO[need].action;
-    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "failed" || n.state === "waiting-on-you" };
+    const action = n.state === "failed" ? "" : NEED_INFO[need].action; // failed: taskbox tries again by itself
+    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "failed" || n.state === "waiting-on-you", ...read };
   });
 }
 

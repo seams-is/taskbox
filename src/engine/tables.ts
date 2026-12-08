@@ -404,6 +404,7 @@ const setupRows: Row[] = [
       const e = E<"requirement">(c);
       if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
       else delete c.m.settings.needs[e.need].detail;
+      c.m.settings.needs[e.need].at = c.now;
     },
   },
 ];

@@ -200,7 +200,7 @@ describe("services' needs", () => {
     const at = a.agent.now;
     await resumeNeeds(a.agent, h, at);
     expect(a.agent.model.settings.needs.tools.state).toBe("failed");
-    expect(a.agent.model.settings.needs.github).toEqual({ state: "waiting-on-you", detail: "GitHub isn't connected yet" });
+    expect(a.agent.model.settings.needs.github).toMatchObject({ state: "waiting-on-you", detail: "GitHub isn't connected yet" });
     const n = tries;
     tart = { state: "done", detail: "Tart ready" };
     await resumeNeeds(a.agent, h, at + 5_000);

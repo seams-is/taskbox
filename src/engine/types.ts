@@ -223,7 +223,7 @@ export interface Settings {
   offers: Offers;
   caps: Record<WorkKind, number>;
   hostPolicy: Record<string, "ask" | "allow">; // host work from each Mac; default ask
-  needs: Record<Need, { state: NeedState; detail?: string }>;
+  needs: Record<Need, { state: NeedState; detail?: string; at?: number }>; // at: when the shell last judged it
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
