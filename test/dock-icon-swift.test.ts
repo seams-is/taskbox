@@ -12,15 +12,25 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const harness = `import AppKit
 
-// Each step after the one before has settled, in a running app, as Taskbox is.
-@MainActor func steps(_ list: [(String, () -> Void)]) {
-  guard let (name, act) = list.first else { exit(0) }
+// Each step in a running app, as Taskbox is: its policy is awaited until it is what the step expects (the window
+// server's own notifications come when they come), and a step expecting no change is given a moment to show one.
+@MainActor func steps(_ list: [(String, String, () -> Void)]) {
+  guard let (name, want, act) = list.first else { exit(0) }
+  func policy() -> String { NSApp.activationPolicy() == .regular ? "regular" : NSApp.activationPolicy() == .accessory ? "accessory" : "other" }
+  let before = policy()
   act()
-  DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-    let p = NSApp.activationPolicy()
-    print(name, p == .regular ? "regular" : p == .accessory ? "accessory" : "other")
-    steps(Array(list.dropFirst()))
+  let started = Date()
+  func check() {
+    let now = policy()
+    let settled = Date().timeIntervalSince(started) > (want == before ? 0.7 : 20)
+    if (now == want && want != before) || settled {
+      print(name, now)
+      steps(Array(list.dropFirst()))
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { check() }
+    }
   }
+  check()
 }
 
 @main struct Harness {
@@ -37,12 +47,13 @@ const harness = `import AppKit
     w.isReleasedWhenClosed = false
     DispatchQueue.main.async {
       steps([
-        ("start", {}),
-        ("menu", { menu.orderFrontRegardless() }),
-        ("window", { menu.orderOut(nil); w.makeKeyAndOrderFront(nil) }),
-        ("minimised", { w.miniaturize(nil) }),
-        ("restored", { w.deminiaturize(nil) }),
-        ("closed", { w.close() }),
+        ("start", "accessory", {}),
+        ("menu", "accessory", { menu.orderFrontRegardless() }),
+        // As the app shows a window: forward, and active.
+        ("window", "regular", { menu.orderOut(nil); w.makeKeyAndOrderFront(nil); NSApp.activate() }),
+        ("minimised", "regular", { w.miniaturize(nil) }),
+        ("restored", "regular", { w.deminiaturize(nil) }),
+        ("closed", "accessory", { w.close() }),
       ])
     }
     app.run()
