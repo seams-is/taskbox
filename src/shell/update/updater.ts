@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Clock } from "../clock.ts";
+import { type Clock, hhmm } from "../clock.ts";
 import type { Fetch } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 import { type CheckId, cmpVersion, type Command, type Effect, type Fact, idle, type Model } from "../../engine/index.ts";
@@ -17,7 +17,18 @@ import { checkRelease, download, pkgName } from "./release.ts";
 import { swapFolders } from "./swap.ts";
 import { BUG } from "../report.ts";
 
+// When this Mac looks for a new release by itself: a little after the agent starts (by then a login or a boot
+// has done its own work, and the network is up), a little after the Mac wakes from sleep, and each hour after
+// the last check. Never twice within CHECK_GAP_MS whatever asked, and never while GitHub says to wait. A
+// person's taskbox update always asks GitHub at once, unless GitHub said to wait.
+export const FIRST_CHECK_MS = 2 * 60_000;
 export const CHECK_EVERY_MS = 60 * 60_000;
+export const CHECK_GAP_MS = 5 * 60_000;
+// The schedule's tick. Asleep, a Mac runs no ticks, so the first tick after a wake comes late by about the
+// sleep's length: a gap over WOKE_MS between two ticks is a wake. It needs no hook into macOS, and a clock
+// set forward reads the same, which only means one more check.
+export const TICK_MS = 60_000;
+export const WOKE_MS = 3 * TICK_MS;
 
 export interface UpdaterDeps {
   run: Runner;
@@ -50,6 +61,8 @@ export class Updater {
   private fromApp = false; // the app here was this agent's version when it started: it runs from that app
   private next?: string; // partway through setup: a staged version the updater swaps in itself at a quiet turn
   private checking?: Promise<Staged | { ok: true; none: string }>;
+  private asked = -Infinity; // when this Mac last asked GitHub for its releases
+  private waitUntil = 0; // GitHub limits this network's requests until then
 
   constructor(readonly d: UpdaterDeps) {}
 
@@ -132,7 +145,7 @@ export class Updater {
     return `v${a.version} changes taskbox's system parts (${a.parts.join(", ")}), which only an admin may replace. Open ${a.pkg} and approve it in Installer.`;
   }
 
-  // Each hour, and for taskbox update: the newest release on this Mac's channel, downloaded, checked and staged.
+  // On the schedule (checkOnSchedule), and for taskbox update: the newest release on this Mac's channel, downloaded, checked and staged.
   // The engine then installs it at an idle moment (I4).
   // One at a time: a check asked while one runs (the hour's, this Mac's, a paired Mac's) gets that one's answer.
   check(o: { want?: string } = {}): Promise<Staged | { ok: true; none: string }> {
@@ -141,10 +154,22 @@ export class Updater {
     return this.checking;
   }
 
+  // The schedule's own check (checkOnSchedule): none within CHECK_GAP_MS of the last, or while GitHub says to wait.
+  mayCheck(): boolean {
+    const now = this.d.clock.now();
+    return now - this.asked >= CHECK_GAP_MS && now >= this.waitUntil;
+  }
+
   private async checkNow(o: { want?: string }): Promise<Staged | { ok: true; none: string }> {
     const m = this.d.model();
     if (!updatable(m) && !o.want) return { ok: true, none: m.install.state === "updating" ? "an update is already running" : "taskbox isn't set up yet" };
-    const got = await download({ fetch: this.d.fetch, work: this.d.store, installed: this.d.version, ...(o.want ? { want: o.want } : {}), ...(this.d.repo ? { repo: this.d.repo } : {}) });
+    if (this.d.clock.now() < this.waitUntil) return { ok: false, why: this.waitText() };
+    this.asked = this.d.clock.now();
+    const got = await download({ fetch: this.d.fetch, work: this.d.store, installed: this.d.version, now: this.d.clock.now, ...(o.want ? { want: o.want } : {}), ...(this.d.repo ? { repo: this.d.repo } : {}) });
+    if (!got.ok && got.limited) {
+      this.waitUntil = got.limited;
+      return { ok: false, why: this.waitText() };
+    }
     if (!got.ok) return got.none ? { ok: true, none: got.why } : { ok: false, why: got.why };
     try {
       const back = readMarker(this.d.marker);
@@ -157,6 +182,10 @@ export class Updater {
     } finally {
       rmSync(got.folder, { recursive: true, force: true });
     }
+  }
+
+  private waitText(): string {
+    return `GitHub is limiting requests from this network, so taskbox checks for a new release again after ${hhmm(this.waitUntil)}`;
   }
 
   // Every update-now, from here or a paired Mac, is judged here: "verified" means a checked copy is kept on
@@ -296,4 +325,19 @@ export async function rescue(o: { run: Runner; app: string; store: string; marke
   swapFolders(join(o.app, "Contents"), join(c.dir, KEPT));
   writeMarker(o.marker, { ...m, back: true });
   return "restart";
+}
+
+// The schedule of this Mac's own checks (FIRST_CHECK_MS, CHECK_EVERY_MS): one tick a minute decides. A check
+// held back by the gap or by GitHub runs at the first tick after. Returns the stop.
+export function checkOnSchedule(u: Pick<Updater, "check" | "mayCheck">, clock: Pick<Clock, "now" | "every">, log: (line: string) => void): () => void {
+  let last = clock.now();
+  let due = last + FIRST_CHECK_MS;
+  return clock.every(TICK_MS, () => {
+    const now = clock.now();
+    if (now - last > WOKE_MS) due = now + TICK_MS; // woke: the next tick checks, once the network is back
+    last = now;
+    if (now < due || !u.mayCheck()) return;
+    due = now + CHECK_EVERY_MS;
+    void u.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`));
+  });
 }

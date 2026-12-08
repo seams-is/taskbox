@@ -12,7 +12,7 @@ import { type Runner, realRun } from "../src/shell/run.ts";
 import { NAMESPACE, RELEASE_APP, signerFingerprint, signerLines } from "../src/release.ts";
 import { REVOKES } from "../src/release/revokes.ts";
 import { shaOf } from "../src/release/signers.ts";
-import { download, pkgName, RELEASES_REPO } from "../src/shell/update/release.ts";
+import { download, pkgName, rateLimited, RELEASES_REPO } from "../src/shell/update/release.ts";
 import type { Fetch } from "../src/shell/fetch.ts";
 import { SIGNATURE, STATEMENT } from "../src/release.ts";
 import { localHandler as handler, updateHere } from "../src/shell/service.ts";
@@ -24,7 +24,8 @@ import { fileBinding, parseBinding, readMachineBinding } from "../src/shell/setu
 import { pathsFor } from "../src/shell/store.ts";
 import { copies, versionIn } from "../src/shell/update/app.ts";
 import { firstAct, MAX_LAUNCHES, readMarker, writeMarker } from "../src/shell/update/marker.ts";
-import { rescue, Updater } from "../src/shell/update/updater.ts";
+import { CHECK_EVERY_MS, CHECK_GAP_MS, checkOnSchedule, FIRST_CHECK_MS, rescue, TICK_MS, Updater } from "../src/shell/update/updater.ts";
+import { hhmm } from "../src/shell/clock.ts";
 import { FakeClock, FakeExecutor, FakeHost, installed, Net, testKey } from "./shell-kit.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
 
@@ -94,7 +95,7 @@ function world(o: { team?: string } = {}) {
     return { agent, u };
   };
   const release = (version: string, r: { pin?: Pin; revokes?: string[]; name?: string } = {}) => appRelease(key, "/bin/echo", version, join(dir, r.name ?? `release-${version}`), r);
-  return { dir, app, root, paths, key, log, start, release, signing, restarts: () => restarts, setFetch: (f: Fetch) => void (fetch = f), setProbe: (p?: string) => void (probe = p), installedVersion: () => versionIn(realRun, join(app, "Contents")) };
+  return { dir, app, root, paths, key, log, clock, start, release, signing, restarts: () => restarts, setFetch: (f: Fetch) => void (fetch = f), setProbe: (p?: string) => void (probe = p), installedVersion: () => versionIn(realRun, join(app, "Contents")) };
 }
 
 // GitHub's list of releases and their files, as the updater reads them: each release's files from its folder,
@@ -408,6 +409,89 @@ describe("the updater", () => {
     expect(await why(w.release("4.1.0", { name: "mismatch", pin: { signers: key2.line, transition, sig: sign(w.key) } }))).toContain("pins release keys other than the ones its signed change names");
     expect(await u.stage(w.release("4.1.0", { name: "signed", pin: { signers, transition, sig: sign(w.key) } }))).toEqual({ ok: true, version: "4.1.0" });
   }, 120_000);
+});
+
+describe("when this Mac checks for a new release", () => {
+  // A Mac partway through setup on v4.0.0, with nothing newer published; reads counts GitHub's list being asked.
+  const checking = async () => {
+    const w = world();
+    const { agent, u } = await w.start("4.0.0");
+    expect(agent.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }).ok).toBe(true);
+    const gh = github([{ version: "4.0.0" }]);
+    let reads = 0;
+    let answer: (() => Response) | undefined;
+    w.setFetch(async (url, i) => (url.includes("api.github.com") && reads++, answer ? answer() : gh(url, i)));
+    const stop = checkOnSchedule(u, w.clock, (l) => void w.log.push(l));
+    return { w, u, stop, reads: () => reads, answer: (f?: () => Response) => void (answer = f) };
+  };
+
+  test.serial("soon after the agent starts, then each hour", async () => {
+    const c = await checking();
+    await c.w.clock.advance(FIRST_CHECK_MS - TICK_MS);
+    expect(c.reads()).toBe(0);
+    await c.w.clock.advance(TICK_MS);
+    expect(c.reads()).toBe(1);
+    await c.w.clock.advance(CHECK_EVERY_MS - TICK_MS);
+    expect(c.reads()).toBe(1);
+    await c.w.clock.advance(TICK_MS);
+    expect(c.reads()).toBe(2);
+    c.stop();
+  }, 60_000);
+
+  test.serial("soon after the Mac wakes; a person's taskbox update asks at once, and the schedule never checks within a few minutes of it", async () => {
+    const c = await checking();
+    await c.w.clock.advance(FIRST_CHECK_MS);
+    expect(c.reads()).toBe(1);
+    // Asleep 8 hours: the first tick after waking sees the gap, and the tick after checks, with the network back.
+    c.w.clock.sleepFor(8 * 60 * 60_000);
+    await c.w.clock.advance(TICK_MS);
+    expect(c.reads()).toBe(1);
+    await c.w.clock.advance(TICK_MS);
+    expect(c.reads()).toBe(2);
+    // A person asks a minute before the hour's check: GitHub is asked at once, and the hour's check waits out the gap.
+    await c.w.clock.advance(CHECK_EVERY_MS - TICK_MS);
+    await c.u.check();
+    expect(c.reads()).toBe(3);
+    await c.w.clock.advance(TICK_MS);
+    expect(c.reads()).toBe(3);
+    await c.w.clock.advance(CHECK_GAP_MS - TICK_MS);
+    expect(c.reads()).toBe(4);
+    // The hour then runs from that check.
+    await c.w.clock.advance(CHECK_EVERY_MS - TICK_MS);
+    expect(c.reads()).toBe(4);
+    await c.w.clock.advance(TICK_MS);
+    expect(c.reads()).toBe(5);
+    c.stop();
+  }, 60_000);
+
+  test.serial("GitHub's rate limit is kept: no check until the time it gives, with a clear log line", async () => {
+    const c = await checking();
+    const reset = c.w.clock.now() + FIRST_CHECK_MS + 30 * 60_000;
+    c.answer(() => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(reset / 1000)) } }));
+    await c.w.clock.advance(FIRST_CHECK_MS);
+    expect(c.reads()).toBe(1);
+    const why = `GitHub is limiting requests from this network, so taskbox checks for a new release again after ${hhmm(Math.ceil(reset / 1000) * 1000)}`;
+    expect(c.w.log).toContainEqual(`update check: ${why}`);
+    // Not a wake, not an hour, not a person makes it ask before then.
+    expect(await c.u.check()).toEqual({ ok: false, why });
+    c.w.clock.sleepFor(10 * 60_000);
+    await c.w.clock.advance(5 * TICK_MS);
+    expect(c.reads()).toBe(1);
+    c.answer();
+    await c.w.clock.advance(30 * 60_000);
+    expect(c.reads()).toBe(2);
+    c.stop();
+  }, 60_000);
+
+  test("GitHub's answers that limit requests", () => {
+    const at = (status: number, headers: Record<string, string>) => rateLimited(new Response("", { status, headers }), 1_000_000);
+    expect(at(200, {})).toBeUndefined();
+    expect(at(403, {})).toBeUndefined(); // refused for another reason
+    expect(at(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "2000" })).toBe(2_000_000);
+    expect(at(403, { "x-ratelimit-remaining": "0" })).toBe(1_000_000 + 60 * 60_000);
+    expect(at(429, { "retry-after": "90" })).toBe(1_090_000);
+    expect(at(429, {})).toBe(1_060_000);
+  });
 });
 
 describe("the marker and the account record", () => {
