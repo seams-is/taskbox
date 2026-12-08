@@ -135,6 +135,7 @@ export interface Warm {
   kind: "macos" | "linux";
   memoryGB: number;
   since: number;
+  ending?: string; // asked to stop, and why: it holds its room until it's gone (warm-gone)
 }
 
 export interface Account {
@@ -191,6 +192,9 @@ export interface StatusAnswer {
   capacity: CapacityState;
   fullKinds: WorkKind[];
   outsideVms: number;
+  // VMs standing by for GitHub jobs, and those of them stopping. Older Macs leave them out.
+  warm?: number;
+  warmStopping?: number;
   items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string }[];
   // Older Macs leave it out.
   services?: { id: string; state: ServiceState; from: string; until: number; url?: string; reason?: string }[];

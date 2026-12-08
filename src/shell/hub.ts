@@ -5,7 +5,7 @@ import { BUG } from "./report.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CheckId, Fact, Model } from "../engine/index.ts";
+import { type CheckId, type Fact, type Model, warmUnwanted } from "../engine/index.ts";
 import { EMBEDDED } from "./embedded.ts";
 import { type Fetch, get } from "./fetch.ts";
 import { AppClient, apiCall, bodyOf, type GithubSys, installationProblem, installationsOf } from "./setup/github-app.ts";
@@ -148,10 +148,11 @@ export class GithubHub implements RunnerHub {
   }
 }
 
-// One warm VM of each kind waits for GitHub while the box offers GitHub jobs and is connected. The engine judges
-// each ask (room, pause, checks, update) and refuses what can't start; refusals here are expected, not bugs.
+// One warm VM of each kind waits for GitHub while the box offers GitHub jobs and its connection is proved
+// (warmUnwanted, the engine's own rule). The engine judges each ask (room, pause, checks, update) and refuses
+// what can't start.
 export function keepWarm(m: Model, hub: Pick<GithubHub, "ready" | "memoryGB" | "kinds">, name: () => string = warmName): Fact[] {
-  if (!m.settings.offers.github || !hub.ready()) return [];
+  if (warmUnwanted(m) || !hub.ready()) return [];
   const have = new Set(Object.values(m.warm).map((w) => w.kind));
   return hub.kinds().filter((k) => !have.has(k)).map((kind) => ({ type: "warm-wanted", vm: name(), kind, memoryGB: hub.memoryGB(kind) }));
 }
