@@ -3,6 +3,7 @@
 // later; check and log read the checks and taskbox's own log; the code streams over the real socket.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listen, send } from "../src/shell/socket.ts";
@@ -72,6 +73,20 @@ describe("the code", () => {
       expect(await send(sock, { op: "upload", size: SOURCE_MAX + 1, sha256: h.sha256 }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/over taskbox's 2 GB/) });
     } finally {
       server.stop(true);
+      rmSync(short, { recursive: true, force: true });
+    }
+  });
+  test.serial("a refusal that closes the socket at once still arrives, though the code is still being written", async () => {
+    const short = mkdtempSync("/tmp/tb-run-");
+    const sock = join(short, "a.sock");
+    const file = join(short, "code.tar");
+    writeFileSync(file, Buffer.alloc(8 * 1024 * 1024, 7));
+    // Answers and closes outright, as an agent that has refused: the sender's later writes have no one to go to.
+    const server = createServer((c) => (c.write(`${JSON.stringify({ ok: false, why: "refused" })}\n`), c.destroy())).listen(sock);
+    try {
+      for (let i = 0; i < 20; i++) expect(await send(sock, { op: "upload" }, file)).toEqual({ ok: false, why: "refused" });
+    } finally {
+      server.close();
       rmSync(short, { recursive: true, force: true });
     }
   });
