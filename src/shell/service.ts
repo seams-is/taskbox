@@ -434,7 +434,7 @@ export async function runAgent(exe: string): Promise<never> {
     const f = await base.facts();
     return { ...f, failing: [...(f.failing ?? []), ...(updater?.failing() ?? []), ...hub.failing()] };
   } };
-  const key = await enclaveKey(realRun, paths.key);
+  const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
     log(`taskbox can't start: ${key.why}. This is ${BUG}.`);
     process.exit(1);
