@@ -178,6 +178,7 @@ gx() { "$TART" exec "$VM" /bin/sh -c "$1"; }
 status_json() { gx '/usr/local/bin/taskbox status --json' 2>/dev/null; }
 field() { printf '%s' "$1" | /usr/bin/jq -r "$2 // empty" 2>/dev/null; }
 item_state() { field "$(status_json)" ".items[]? | select(.id == \"$JOB\") | .state"; }
+registered() { gx "/bin/launchctl print gui/\$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1; }
 agent_pid() {
   gsh <<'EOF'
 /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" 2>/dev/null | /usr/bin/awk '$1 == "pid" && $2 == "=" { print $3; exit }'
@@ -194,11 +195,9 @@ until_ok() {
   done
 }
 
-vm_up() {
-  VM="$PREFIX-$1"
-  "$TART" clone "$IMAGE" "$VM" || { echo "Tart couldn't clone $IMAGE: check the name, and that this Mac can pull it"; return 1; }
-  "$TART" set "$VM" --disk-size "$DISK_GB" || { echo "Tart couldn't grow $VM's disk to $DISK_GB GB"; return 1; }
-  "$TART" run "$VM" --no-graphics --no-audio --no-clipboard > "$LOGS/$VM-run.log" 2>&1 &
+# boot: the VM started, and its user logged in at the screen.
+boot() {
+  "$TART" run "$VM" --no-graphics --no-audio --no-clipboard >> "$LOGS/$VM-run.log" 2>&1 &
   RUN_PID=$!
   t=0
   until "$TART" exec "$VM" /usr/bin/true > /dev/null 2>&1; do
@@ -211,12 +210,27 @@ vm_up() {
     sleep 5
   done
   console() { [ "$(gx '/usr/bin/stat -f %Su /dev/console')" = "$(gx '/usr/bin/id -un')" ]; }
-  until_ok 180 "the image's user logging in at the screen" console || return 1
+  until_ok 180 "the image's user logging in at the screen" console
+}
+# restart: the VM shut down and started again; /var/tmp/upgrade is kept.
+restart() {
+  "$TART" stop "$VM" --timeout 60 > /dev/null 2>&1 || { echo "Tart couldn't stop $VM"; return 1; }
+  wait "$RUN_PID" 2>/dev/null
+  boot
+}
+
+vm_up() {
+  VM="$PREFIX-$1"
+  "$TART" clone "$IMAGE" "$VM" || { echo "Tart couldn't clone $IMAGE: check the name, and that this Mac can pull it"; return 1; }
+  "$TART" set "$VM" --disk-size "$DISK_GB" || { echo "Tart couldn't grow $VM's disk to $DISK_GB GB"; return 1; }
+  boot || return 1
   gx '/usr/bin/sudo -n /usr/bin/true' || { echo "the image's user needs sudo without a password"; return 1; }
   # The disk Tart grew, given to macOS's volume; then host work's 50 GB free.
   gsh <<'EOF' || { echo "the VM's disk couldn't be grown"; return 1; }
 part=$(/usr/sbin/diskutil list disk0 | /usr/bin/awk '/ Apple_APFS / { print $NF; exit }')
 yes | /usr/bin/sudo -n /usr/sbin/diskutil repairDisk disk0 > /dev/null 2>&1
+# repairDisk sometimes grows the container itself: grown again it fails (-69743), so only free space is taken.
+/usr/sbin/diskutil list disk0 | /usr/bin/grep -q '(free space)' || exit 0
 /usr/bin/sudo -n /usr/sbin/diskutil apfs resizeContainer "$part" 0 > /dev/null
 EOF
   free=$(gx "/bin/df -g / | /usr/bin/awk 'NR == 2 { print \$4 }'")
@@ -225,16 +239,16 @@ EOF
   gsh <<'EOF' || { echo "GitHub couldn't be blocked in the VM"; return 1; }
 printf '0.0.0.0 github.com api.github.com objects.githubusercontent.com release-assets.githubusercontent.com\n' | /usr/bin/sudo -n /usr/bin/tee -a /etc/hosts > /dev/null
 /usr/bin/sudo -n /usr/bin/dscacheutil -flushcache
-/bin/rm -rf /tmp/upgrade && /bin/mkdir -p /tmp/upgrade
+/bin/rm -rf /var/tmp/upgrade && /bin/mkdir -p /var/tmp/upgrade
 EOF
-  "$TART" exec -i "$VM" /bin/sh -c 'cat > /tmp/upgrade/old.pkg' < "$OLD" && "$TART" exec -i "$VM" /bin/sh -c 'cat > /tmp/upgrade/new.pkg' < "$NEW" || { echo "the pkgs couldn't be copied into the VM"; return 1; }
+  "$TART" exec -i "$VM" /bin/sh -c 'cat > /var/tmp/upgrade/old.pkg' < "$OLD" && "$TART" exec -i "$VM" /bin/sh -c 'cat > /var/tmp/upgrade/new.pkg' < "$NEW" || { echo "the pkgs couldn't be copied into the VM"; return 1; }
   # The host job: it runs until the test releases it, so it straddles the install.
   gsh <<'EOF' || return 1
-cat > /tmp/upgrade/job.sh <<'JOB'
+cat > /var/tmp/upgrade/job.sh <<'JOB'
 echo "the job started"
 n=0
-while [ ! -e /tmp/upgrade/release ] && [ $n -lt 1800 ]; do sleep 1; n=$((n + 1)); done
-[ -e /tmp/upgrade/release ] || { echo "the test didn't release the job within 30 minutes"; exit 1; }
+while [ ! -e /var/tmp/upgrade/release ] && [ $n -lt 1800 ]; do sleep 1; n=$((n + 1)); done
+[ -e /var/tmp/upgrade/release ] || { echo "the test didn't release the job within 30 minutes"; exit 1; }
 echo "the job ran to its end"
 JOB
 EOF
@@ -243,7 +257,13 @@ EOF
 
 # What a person's install does: the pkg with Installer's one admin approval (here sudo), then the app registers the agent.
 install_pkg() {
-  gx "/usr/bin/sudo -n /usr/sbin/installer -pkg /tmp/upgrade/$1.pkg -target /" || return 1
+  gx "/usr/bin/sudo -n /usr/sbin/installer -pkg /var/tmp/upgrade/$1.pkg -target /" || return 1
+  # In Tart's macOS 26 image launchd can't start a background item first registered in this boot ("not a
+  # bundle", exit 78) until macOS starts again. Installs over a registered one need no restart.
+  if [ "$1" = old ]; then
+    until_ok 60 "Taskbox registering its background process" registered || return 1
+    restart || return 1
+  fi
   answers() { status_json > /dev/null; }
   until_ok 120 "taskbox answering after the install" answers || return 1
   echo "installed $1.pkg; taskbox answers"
@@ -257,7 +277,7 @@ set_up() {
 # What must survive an install: the Mac's name, its offers, its peers and pairing.
 kept() { field "$(status_json)" '{name, offers, peers: [.view.peers[]? | .name], pairing}'; }
 start_job() {
-  gx "cd /tmp/upgrade && /usr/local/bin/taskbox run --kind host --id $JOB --detach -- /bin/sh /tmp/upgrade/job.sh" || return 1
+  gx "cd /var/tmp/upgrade && /usr/local/bin/taskbox run --kind host --id $JOB --detach -- /bin/sh /var/tmp/upgrade/job.sh" || return 1
   running() { [ "$(item_state)" = running ]; }
   until_ok 120 "the job running" running || { echo "it is $(item_state)"; return 1; }
   echo "$JOB runs"
@@ -280,7 +300,7 @@ job_on() {
   echo "the job still runs, in the same background process (pid $pid)${due:+, which restarts on v$due when it ends}"
 }
 job_ends() {
-  gx '/usr/bin/touch /tmp/upgrade/release' || return 1
+  gx '/usr/bin/touch /var/tmp/upgrade/release' || return 1
   # Asked again while taskbox doesn't answer: it may restart as soon as the job ends.
   final() { case "$(item_state)" in done | failed | cancelled | denied) return 0 ;; *) return 1 ;; esac; }
   until_ok 120 "the job ending" final || { s=$(item_state); echo "it is ${s:-missing from the answer}"; return 1; }
@@ -355,8 +375,8 @@ resumed() {
   echo "set up on v$NEW_V; the CLI says nothing about another version"
 }
 self_update() {
-  /usr/bin/tar -C "$SELF" -cf - . | "$TART" exec -i "$VM" /bin/sh -c '/bin/mkdir -p /tmp/upgrade/release-dir && /usr/bin/tar -xf - -C /tmp/upgrade/release-dir' || return 1
-  gx '/usr/local/bin/taskbox update --from /tmp/upgrade/release-dir'
+  /usr/bin/tar -C "$SELF" -cf - . | "$TART" exec -i "$VM" /bin/sh -c '/bin/mkdir -p /var/tmp/upgrade/release-dir && /usr/bin/tar -xf - -C /var/tmp/upgrade/release-dir' || return 1
+  gx '/usr/local/bin/taskbox update --from /var/tmp/upgrade/release-dir'
 }
 
 RESULTS=""
