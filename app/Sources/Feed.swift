@@ -30,7 +30,18 @@ final class Feed {
     Thread.detachNewThread { Feed.follow() }
   }
 
+  // Whether this app has seen taskbox running, so a Quit it sees is this taskbox's, not the end of one from before.
+  private var sawRunning = false
+
   private func show(_ s: Snapshot) {
+    // Quit, here or from taskbox quit: the app closes with it. Opened while one was still quitting, it waits for
+    // that to finish, then starts taskbox again.
+    if s.quitting == true {
+      if sawRunning { NSApp.terminate(nil) }
+      lost(.init(text: "taskbox is quitting; it starts again in a moment…", action: nil))
+      return
+    }
+    sawRunning = true
     snapshot = s
     problem = nil
     skew = Skew.check(s)
@@ -89,6 +100,26 @@ enum Background {
   struct Outage {
     var since: Date?
     var tried = false
+    var started = false // asked launchd to start it, once: it stays stopped after Quit until asked
+  }
+
+  static let label = plist.replacingOccurrences(of: ".plist", with: "")
+
+  // launchctl on the background process: kickstart starts it if it isn't running (after Quit), kill TERM stops
+  // it as a logout does. Neither changes how it's registered, so the next login starts it as ever.
+  nonisolated static func launchctl(_ args: [String]) -> Bool {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    p.arguments = args
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return false }
+    p.waitUntilExit()
+    return p.terminationStatus == 0
+  }
+  nonisolated static func start() -> Bool { launchctl(["kickstart", "gui/\(getuid())/\(label)"]) }
+  @discardableResult nonisolated static func stop() -> Bool {
+    Agent.override == nil && launchctl(["kill", "TERM", "gui/\(getuid())/\(label)"])
   }
 
   nonisolated static func ensure(why: String, outage: inout Outage) -> Feed.Problem {
@@ -108,6 +139,11 @@ enum Background {
     case .requiresApproval:
       return .init(text: "taskbox needs to run in the background. Turn it on in System Settings, Login Items.", action: .openLoginItems)
     case .enabled:
+      // Quit leaves it registered but stopped: opening Taskbox starts it.
+      if !outage.started {
+        outage.started = true
+        if start() { return .init(text: "Starting taskbox…", action: nil) }
+      }
       // macOS can say it's on while launchd can't start it (its app was deleted): register it again, once.
       let ownCopy = Identity.dev || Bundle.main.bundleURL.resolvingSymlinksInPath().path == Placement.installed
       switch Heal.step(downFor: Date().timeIntervalSince(outage.since ?? Date()), tried: outage.tried, ownCopy: ownCopy) {
@@ -164,7 +200,7 @@ enum Skew {
       asked = Date()
       let restart = Process()
       restart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-      restart.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Background.plist.replacingOccurrences(of: ".plist", with: ""))"]
+      restart.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Background.label)"]
       do { try restart.run() } catch {
         return "taskbox's background process is \(was), but this app is \(mine), and it couldn't be restarted (\(error.localizedDescription)). Quit Taskbox and open it again."
       }

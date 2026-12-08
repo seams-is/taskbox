@@ -48,7 +48,7 @@ class Stop extends Error {
   }
 }
 
-const LOCAL_ONLY: readonly Command["type"][] = ["pair", "confirm-code", "cancel-pairing", "forget", "set-up-again"];
+const LOCAL_ONLY: readonly Command["type"][] = ["pair", "confirm-code", "cancel-pairing", "forget", "set-up-again", "quit"];
 
 // Invariants 9 and 11: every change comes from this Mac or a paired key, signed within 5 min; and the engine
 // takes nothing at all while it runs as another user than the box's.

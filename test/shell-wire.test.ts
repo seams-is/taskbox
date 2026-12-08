@@ -118,10 +118,11 @@ describe("the local socket", () => {
 });
 
 describe("the LaunchAgent, registered only by the app", () => {
-  test("the app's plist: as the user, in their GUI session only, restarted by launchd, run from the app", () => {
+  test("the app's plist: as the user, in their GUI session only, restarted by launchd after a crash but not after Quit, run from the app", () => {
     const p = readFileSync(join(import.meta.dir, "../app/is.seams.taskbox.agent.plist"), "utf8");
     expect(p).toContain("<key>LimitLoadToSessionType</key><string>Aqua</string>");
-    expect(p).toContain("<key>KeepAlive</key><true/>");
+    expect(p).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
+    expect(p).toContain("<key>RunAtLoad</key><true/>");
     expect(p).toContain("<key>BundleProgram</key><string>Contents/Helpers/taskbox</string>");
     expect(p).toContain("<string>agent</string>");
     expect(p).not.toContain("UserName");

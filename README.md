@@ -67,6 +67,10 @@ That gives a public URL for a server in its own Linux VM, closed after `--for`. 
 
 `taskbox help` lists every command. To find out what a Mac is doing, from any paired Mac: [docs/diagnose.md](docs/diagnose.md).
 
+## Quit
+
+**Quit** in the menu, or `taskbox quit`, stops taskbox on this Mac until you open Taskbox again (or `taskbox start`) or log in again. With work running it says what ends and asks first; paired Macs show the Mac as Stopped.
+
 ## Remove
 
 **Remove…** in the menu takes everything away with one admin approval and lists what it removed. Tart images in `~/.tart` stay.

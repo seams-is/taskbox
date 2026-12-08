@@ -35,8 +35,8 @@ export const isActive = (s: ItemState) => ACTIVE.includes(s);
 export const SERVICE_FINAL: readonly ServiceState[] = ["closed", "failed"];
 export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 
-// The nine words every Mac shows for a box.
-export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline"] as const;
+// The ten words every Mac shows for a box.
+export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline", "Stopped"] as const;
 export type Word = (typeof WORDS)[number];
 
 // Setup: the Mac's own seven steps, the Installer's and taskbox's six. What a service needs is not among them.
@@ -196,6 +196,8 @@ export interface StatusAnswer {
   warm?: number;
   warmStopping?: number;
   items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string }[];
+  // Sent once, as the Mac quits (an announce): taskbox isn't running there until it's opened again.
+  stopped?: boolean;
   // Older Macs leave it out.
   services?: { id: string; state: ServiceState; from: string; until: number; url?: string; reason?: string }[];
 }
@@ -248,6 +250,8 @@ export interface Facts {
   sleeps: boolean;
   fileVault?: boolean; // unknown until fdesetup answers
   disk?: { free: number; need: number }; // GB free, and what VM work needs: set while VM work or GitHub jobs are offered
+  // Quit: taskbox is stopping here, so nothing starts while what ran ends. Never stored: the next start clears it.
+  quitting?: boolean;
 }
 
 export interface Model {
@@ -295,7 +299,9 @@ export type Command =
   | { type: "confirm-code"; by: By; peer: string; theirCode: string }
   | { type: "cancel-pairing"; by: By; peer: string }
   | { type: "unpair"; by: By; peer: string }
-  | { type: "forget"; by: By; peer: string };
+  | { type: "forget"; by: By; peer: string }
+  // Quit: taskbox stops on this Mac (the app's Quit, taskbox quit). Only this Mac quits itself.
+  | { type: "quit"; by: By };
 
 export type Fact =
   | { type: "tick" }

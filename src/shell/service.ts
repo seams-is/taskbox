@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { offerRows, type Offers, status, waitingFor } from "../engine/index.ts";
+import { offerRows, type Offers, QUIT_SAYS, quitEnds, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -31,12 +31,16 @@ import { proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
+// launchd starts the agent again only after an exit that isn't 0 (the plist's KeepAlive: SuccessfulExit false):
+// a crash, or this, when it restarts on purpose. 0 is a stop that lasts: Quit, until Taskbox opens or next login.
+export const RESTART_EXIT = 75;
 const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
 
 export const SHELL_VERSION = "4.0.0-rc.4";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
-export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater): Handler {
+// quit: stops taskbox here (Agent.quit), after the answer is sent.
+export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater, quit: () => void = () => undefined): Handler {
   const viewOf = () => ({
     ok: true,
     name: a.model.self.name,
@@ -56,6 +60,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
     notices: a.notices,
     offers: a.model.settings.offers,
+    // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
+    ...(a.model.facts.quitting ? { quitting: true } : {}),
     ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
   });
   return async (req, said, end, take) => {
@@ -131,6 +137,15 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         const prev = a.model.install.previous;
         write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
         return end();
+      }
+      // Quit: with work running, the person confirms first (force: the app's second button, or --yes).
+      case "quit": {
+        const ends = quitEnds(a.model);
+        const go = !ends.length || req.force === true || !!a.model.facts.quitting;
+        write(go ? { ok: true, ends } : { ok: false, confirm: true, why: QUIT_SAYS, ends });
+        end();
+        if (go) quit();
+        return;
       }
       // The person looks: GitHub is read again now, rather than at the next minute's read. Nothing waits for it:
       // what's shown is the last read, with its time, and watch (the app's menu) shows the new one when it lands.
@@ -238,6 +253,8 @@ export interface ShellParts {
   updater?: Updater;
   about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
   made?(a: Agent): void; // the agent, before it starts: the updater reads its model from the first act
+  // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
+  exit?(): void;
 }
 
 // Starts the agent, the CLI's socket and the listener for other Macs, which follows the tailnet address.
@@ -258,7 +275,17 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   await u?.init();
   await agent.start();
   u?.afterStart();
-  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u), p.log);
+  let quitting = false;
+  const quit = () => {
+    if (quitting) return;
+    quitting = true;
+    void agent.quit().catch((e) => p.log(`bug: quitting: ${(e as Error).message}`)).finally(() => {
+      p.log(`taskbox ${version} quit`);
+      stop();
+      p.exit?.();
+    });
+  };
+  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log);
   const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => {
@@ -267,16 +294,13 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(`bug: judging what a service needs: ${(e as Error).message}`));
   });
   p.log(`taskbox ${version} started as ${agent.model.self.name}`);
-  return {
-    agent,
-    peerPort: () => peers.port,
-    stop: () => {
-      unsync();
-      agent.stop();
-      local.stop(true);
-      peers.stop();
-    },
+  const stop = () => {
+    unsync();
+    agent.stop();
+    local.stop(true);
+    peers.stop();
   };
+  return { agent, peerPort: () => peers.port, stop };
 }
 
 // The LaunchAgent's process, put together from this Mac's real parts.
@@ -288,7 +312,7 @@ export async function runAgent(exe: string): Promise<never> {
   const uid = process.getuid!();
   mkdirSync(dirname(paths.log), { recursive: true });
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
-  // Its app gone, or not the installed one: it stops cleanly, and the app registers it again (placement.ts).
+  // Its app gone, or not the installed one: it stops cleanly and stays stopped; the app starts it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
   const watchBundle = () => {
     const why = vanished(exe, DEV, existsSync);
@@ -303,7 +327,7 @@ export async function runAgent(exe: string): Promise<never> {
   // The first act, before the state is read: a new version that keeps failing to start puts the old one back.
   if (!DEV && (await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {
     log(`v${SHELL_VERSION} didn't prove itself after several starts: the previous version is back in place`);
-    process.exit(0);
+    process.exit(RESTART_EXIT);
   }
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
@@ -349,7 +373,7 @@ export async function runAgent(exe: string): Promise<never> {
   });
   const restart = () => {
     shell?.stop();
-    process.exit(0);
+    process.exit(RESTART_EXIT);
   };
   if (!DEV) updater = new Updater({
     run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], team: TEAM,
@@ -367,7 +391,7 @@ export async function runAgent(exe: string): Promise<never> {
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, updater, made: (a) => void (agent = a),
+      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, updater, made: (a) => void (agent = a), exit: () => process.exit(0),
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).
       about: () =>
         readMac({

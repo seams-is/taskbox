@@ -4,7 +4,7 @@ import { BUG } from "../src/engine/report.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
-  type Model,
+  type Model, view,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
@@ -252,6 +252,33 @@ describe("Admission", () => {
     b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
     expect(b.m.admission.state).toBe("open");
     b.no({ type: "resume", by: b.me(), generation: b.m.admission.generation }, /not paused/);
+  });
+
+  test("B.quit: what runs ends, services close, warm VMs stop and nothing starts; only this Mac quits itself", () => {
+    const b = paired(installed());
+    b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
+    b.submit({ id: "a" });
+    b.ok({ type: "item-up", id: "a" });
+    b.no({ type: "quit", by: b.from(MAC_B) }, /done by a person at this Mac/);
+    const r = b.ok({ type: "quit", by: b.me() });
+    expect(r.fired).toContain("B.quit");
+    expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "taskbox was quit on taskbox-1" });
+    expect(r.effects).toContainEqual({ do: "stop-vm", vm: "warm-1", why: "taskbox was quit on taskbox-1" });
+    b.no({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 }, /quitting/);
+    b.submit({ id: "b" });
+    b.tick(60 * S);
+    expect(b.item("b").state).toBe("waiting");
+  });
+
+  test("A Mac that said it quit shows Stopped, not lost or asleep, until it answers again", () => {
+    const b = paired(installed());
+    answer(b, MAC_B, { stopped: true });
+    const word = () => view(b.m, b.now).peers.find((p) => p.name === MAC_B)!.headline;
+    expect(word()).toMatchObject({ word: "Stopped", detail: "taskbox was quit on mac-b: open Taskbox there to start it" });
+    b.tick(10 * M);
+    expect(word()?.word).toBe("Stopped");
+    answer(b, MAC_B);
+    expect(word()?.word).toBe("Ready");
   });
 });
 

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -26,6 +26,8 @@ import { randomBytes } from "node:crypto";
 export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeouts and starts
 export const BEAT_MS = 60_000; // the agent's own heartbeat reaches this far; a stalled loop reads Failing after it plus grace
 export const READ_TIMEOUT_MS = 20_000; // a peer read gives up after this (peers.ts)
+export const QUIT_WAIT_MS = 30_000; // Quit waits this long for cancelled work to clean up
+export const QUIT_TELL_MS = 5_000; // and this long for paired Macs to hear it stopped
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
@@ -169,6 +171,25 @@ export class Agent {
     for (const s of this.stops.splice(0)) s();
     this.shell.running = false;
     this.persist(this.model);
+  }
+
+  // Quit (the app's Quit, taskbox quit): what runs here ends now, then paired Macs are told this Mac is
+  // stopped, so they show Stopped rather than lost. The caller then stops and exits: 0, so launchd leaves it stopped
+  // (KeepAlive restarts only a crash) until Taskbox opens again or the next login. Cleanup is waited for at most
+  // QUIT_WAIT_MS; what's left then is put right at the next start (W14 and the sweep).
+  async quit(): Promise<void> {
+    if (!this.model.facts.quitting) {
+      const r = this.apply({ type: "quit", by: { mac: this.model.self.name, at: this.now } });
+      if (r.refused) this.d.log(`bug: quit refused: ${r.refused.why}`);
+      this.d.log("quitting: taskbox was asked to quit on this Mac");
+    }
+    const busy = () =>
+      Object.values(this.model.items).some((i) => isActive(i.state)) || Object.values(this.model.services).some((s) => isOpenService(s.state)) || Object.keys(this.model.warm).length > 0;
+    for (const until = this.now + QUIT_WAIT_MS; busy() && this.now < until; ) await this.d.clock.sleep(1000);
+    if (busy()) this.d.log("quitting: some work was still ending; the next start finishes it");
+    const said = { ...status(this.model, this.now), stopped: true };
+    const told = Promise.all(this.paired().map((p) => this.send(p, "announce", { what: "stopped", status: said }).catch(() => undefined)));
+    await Promise.race([told, this.d.clock.sleep(QUIT_TELL_MS)]);
   }
 
   // The only way the model changes. Saved before any effect runs, so a crash between the two re-asks
@@ -817,10 +838,17 @@ export class Agent {
         const r = await this.stopVm(String(m.body.vm ?? ""), m.from);
         return reply(r.ok ? { said: r.said } : { refused: r.why });
       }
-      case "announce":
+      case "announce": {
         if (m.body.what === "removed") this.apply({ type: "peer-removed", peer: m.from });
-        else void this.readPeer(m.from);
+        // It quit: its last word, kept until it answers again. Older Macs read it again instead, and find it gone.
+        else if (m.body.what === "stopped") {
+          const st = m.body.status as StatusAnswer | undefined;
+          const p = this.model.peers[m.from];
+          if (p?.pairing === "paired" && st && typeof st === "object" && st.name === m.from && Array.isArray(st.items))
+            this.apply({ type: "peer-answered", peer: m.from, key: o.key, protocol: p.read?.protocol ?? PROTOCOL, status: { ...st, stopped: true } });
+        } else void this.readPeer(m.from);
         return reply({});
+      }
       case "tell":
         this.notice(`${m.from}: ${String(m.body.id).slice(0, 64)}: ${String(m.body.text).slice(0, 200)}`);
         return reply({});
