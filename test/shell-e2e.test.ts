@@ -2,16 +2,13 @@
 // listener) on temp folders, with the real work executors over a fake Tart. They pair through the CLI, one
 // places a Linux VM job on the other, it runs, and its result shows on the first; then the box goes quiet and
 // the first shows "lost contact". Both Macs share this Mac's loopback in place of the tailnet.
-import { afterEach, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { ask } from "../src/shell/socket.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
-import { cleanUp, macAt, until } from "./e2e-kit.ts";
-import { FakeMac, TART } from "./work-fake.ts";
+import { e2e, macAt, until } from "./e2e-kit.ts";
+import { TART } from "./work-fake.ts";
 
-afterEach(cleanUp);
-
-test("two Macs pair over the CLI; a VM job placed on the box runs there and its result shows here; then lost contact", async () => {
-  const fm = new FakeMac();
+e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its result shows here; then lost contact", async (fm) => {
   const here = await macAt("mac-a", fm, false);
   const box = await macAt("box", fm, true);
   expect(box.logs).toContain(`answering other Macs on 127.0.0.1:${box.port}`);

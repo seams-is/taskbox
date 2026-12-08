@@ -1,6 +1,7 @@
 // Two Macs end to end, each the real background process (startShell: the agent, the CLI's socket and the
 // peer listener) on temp folders, with the real work executors over a fake Tart, sharing this Mac's loopback in
 // place of the tailnet. shell-e2e.test.ts and diagnose.test.ts use it.
+import { test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { httpTransport } from "../src/shell/net.ts";
@@ -14,16 +15,26 @@ import { FakeHost, personKey, proof, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
-const cleanup: (() => void)[] = [];
-// Each test file calls this after each test: the Macs stop and their folders go.
-export const cleanUp = () => {
-  for (const f of cleanup.splice(0).reverse()) f();
-};
+// What each test's Macs leave to undo, by the test's own FakeMac: tests run concurrently, so one test's end
+// never stops another's Macs.
+const cleanups = new WeakMap<FakeMac, (() => void)[]>();
+const later = (fm: FakeMac, f: () => void) => void (cleanups.get(fm) ?? cleanups.set(fm, []).get(fm)!).push(f);
+
+// A test with its own fake Mac: its Macs stop and their folders go when it ends, pass or fail.
+export const e2e = (name: string, f: (fm: FakeMac) => Promise<void>, ms = 60_000) =>
+  test(name, async () => {
+    const fm = new FakeMac();
+    try {
+      await f(fm);
+    } finally {
+      for (const g of (cleanups.get(fm) ?? []).reverse()) g();
+    }
+  }, ms);
 
 // One Mac: its own folder, key and log; the box also runs VM work through the real executors.
 export async function macAt(name: string, fm: FakeMac, work: boolean) {
   const dir = mkdtempSync(`/tmp/tb-e2e-${name}-`); // short: the socket's path has a length limit
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  later(fm, () => rmSync(dir, { recursive: true, force: true }));
   const paths = pathsFor(dir, join(dir, "state"));
   mkdirSync(paths.dir, { recursive: true });
   const logs: string[] = [];
@@ -50,7 +61,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean) {
     if (!stopped) shell.stop();
     stopped = true;
   };
-  cleanup.push(stop);
+  later(fm, stop);
   const out: string[] = [];
   const io = (prompt: () => Promise<string>) => ({
     call: (r: Record<string, unknown>) => ask(paths.socket, r),

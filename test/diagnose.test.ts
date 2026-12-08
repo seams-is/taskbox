@@ -1,27 +1,24 @@
 // Diagnosing a Mac from a paired one, end to end over the real socket and HTTP: taskbox log, about, vm list,
 // vm stop and exec, each audited on the Mac it reads or acts on, and each saying plainly when that Mac's
 // version can't do it. No secret leaves in a log or about answer.
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { ask } from "../src/shell/socket.ts";
 import { scrub } from "../src/shell/secrets.ts";
 import { launchdOf, pkgOf, readMac } from "../src/shell/about.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
-import { cleanUp, macAt, pairUp, until } from "./e2e-kit.ts";
+import { e2e, macAt, pairUp, until } from "./e2e-kit.ts";
 import { FakeMac, FakeVm } from "./work-fake.ts";
 
-afterEach(cleanUp);
-
-async function twoMacs(offer = "vm,host") {
-  const fm = new FakeMac();
+async function twoMacs(fm: FakeMac, offer = "vm,host") {
   const here = await macAt("mac-a", fm, false);
   const box = await macAt("box", fm, true);
   expect(await here.cli(["setup", "--offer", "none", "--yes"])).toBe(0);
   expect(await box.cli(["setup", "--offer", offer, "--yes"])).toBe(0);
   await pairUp(fm, here, box);
   here.out.length = 0;
-  return { fm, here, box };
+  return { here, box };
 }
 
 const logLines = (path: string, lines: number, width: number) => {
@@ -40,8 +37,8 @@ async function cli(fm: FakeMac, m: Awaited<ReturnType<typeof macAt>>, argv: stri
 
 describe("taskbox log MAC", () => {
   for (const [what, lines, width] of [["1 KB", 10, 100], ["9 KB", 100, 92], ["64 KB, the most it sends", 100, 650]] as const)
-    test(`a ${what} tail arrives whole, here and from a paired Mac; the box logs who read it`, async () => {
-      const { fm, here, box } = await twoMacs();
+    e2e(`a ${what} tail arrives whole, here and from a paired Mac; the box logs who read it`, async (fm) => {
+      const { here, box } = await twoMacs(fm);
       logLines(box.agent.d.paths.log, lines, width);
       expect(await cli(fm, here, ["log", "box"])).toBe(0);
       const got = here.out.join("\n").split("\n");
@@ -56,8 +53,8 @@ describe("taskbox log MAC", () => {
 });
 
 describe("taskbox about", () => {
-  test("here and for a paired Mac: the running version, when and why it started, and the install; audited there", async () => {
-    const { fm, here, box } = await twoMacs();
+  e2e("here and for a paired Mac: the running version, when and why it started, and the install; audited there", async (fm) => {
+    const { here, box } = await twoMacs(fm);
     expect(await cli(fm, here, ["about", "box", "--json"])).toBe(0);
     const a = JSON.parse(here.out.at(-1)!);
     expect(a).toMatchObject({ name: "box", version: box.agent.d.version, install: { state: "installed" }, started: { why: "first start" }, launchd: { label: "is.seams.taskbox.agent" } });
@@ -72,8 +69,8 @@ describe("taskbox about", () => {
     expect(here.out.at(-1)).toMatch(/No Mac called nowhere here/);
   }, 30_000);
 
-  test("a Mac whose version can't answer it says which version it runs, and how to update it", async () => {
-    const { fm, here } = await twoMacs();
+  e2e("a Mac whose version can't answer it says which version it runs, and how to update it", async (fm) => {
+    const { here } = await twoMacs(fm);
     // Its status reply carried no list of ops: an older taskbox.
     (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", undefined);
     expect(await cli(fm, here, ["about", "box"])).toBe(1);
@@ -88,8 +85,8 @@ describe("taskbox about", () => {
 });
 
 describe("taskbox vm list and vm stop", () => {
-  test("a job's VM and a leaked clone show with what they're for; stopping them cancels the job and deletes the clone", async () => {
-    const { fm, here, box } = await twoMacs();
+  e2e("a job's VM and a leaked clone show with what they're for; stopping them cancels the job and deletes the clone", async (fm) => {
+    const { here, box } = await twoMacs(fm);
     fm.commands.set("long", (_a, c) => c.line(STARTED));
     const placed = await cli(fm, here, ["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "vmjob", "--on", "box", "--detach", "--", "long"]);
     expect(placed).toBe(0);
@@ -122,8 +119,8 @@ describe("taskbox vm list and vm stop", () => {
 });
 
 describe("taskbox vm stop, a clone in progress", () => {
-  test("a job's VM still cloning its image lists as cloning; stopping it ends the clone and cancels the job", async () => {
-    const { fm, here, box } = await twoMacs();
+  e2e("a job's VM still cloning its image lists as cloning; stopping it ends the clone and cancels the job", async (fm) => {
+    const { here, box } = await twoMacs(fm);
     fm.holdClones = true;
     expect(await cli(fm, here, ["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "slow", "--on", "box", "--detach", "--", "make"])).toBe(0);
     await until(fm, "the clone to start", () => fm.children.some((c) => c.o.argv[1] === "clone" && c.o.argv.includes("tb-slow")));
@@ -138,8 +135,8 @@ describe("taskbox vm stop, a clone in progress", () => {
 });
 
 describe("taskbox exec", () => {
-  test("one command on a paired Mac: its output here, its exit status, no code sent; logged and shown there", async () => {
-    const { fm, here, box } = await twoMacs();
+  e2e("one command on a paired Mac: its output here, its exit status, no code sent; logged and shown there", async (fm) => {
+    const { here, box } = await twoMacs(fm);
     fm.commands.set("fails", (a, c) => (c.line(STARTED), c.line(`said ${a.slice(1).join(" ")}`), c.exit({ code: 3 })));
     expect(await cli(fm, here, ["exec", "box", "--", "fails", "with", "three"])).toBe(3);
     expect(here.out).toContain("said with three");
@@ -153,8 +150,8 @@ describe("taskbox exec", () => {
     expect(JSON.parse(here.out.at(-1)!)).toMatchObject({ ok: true, mac: "box", state: "done", reason: "exit 0", exit: 0, output: expect.stringContaining("ran echo hi") });
   }, 30_000);
 
-  test("past --timeout it's cancelled there and exits 124; here, it runs on this Mac", async () => {
-    const { fm, here, box } = await twoMacs();
+  e2e("past --timeout it's cancelled there and exits 124; here, it runs on this Mac", async (fm) => {
+    const { here, box } = await twoMacs(fm);
     fm.commands.set("hang", (_a, c) => c.line(STARTED));
     expect(await cli(fm, here, ["exec", "box", "--timeout", "30s", "--", "hang"])).toBe(124);
     expect(here.out.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ ran past --timeout 30s: cancelled$/);
@@ -168,8 +165,8 @@ describe("taskbox exec", () => {
     expect(box.logs.some((l) => /^this Mac ran: echo local \(exec-/.test(l))).toBe(true);
   }, 30_000);
 
-  test("it's host work: a Mac that doesn't offer it says so, and with Ask first it waits for a person there", async () => {
-    const { fm, here, box } = await twoMacs("vm");
+  e2e("it's host work: a Mac that doesn't offer it says so, and with Ask first it waits for a person there", async (fm) => {
+    const { here, box } = await twoMacs(fm, "vm");
     expect(await cli(fm, here, ["exec", "box", "--", "echo", "hi"])).toBe(1);
     expect(here.out.at(-1)).toBe("box didn't take it: this Mac doesn't offer host work");
     expect(await box.cli(["offer", "vm,host,ask"])).toBe(0);
@@ -194,8 +191,8 @@ describe("secrets never leave in log or about", () => {
     expect(scrub("plain log line: box answered in 12 ms")).toBe("plain log line: box answered in 12 ms");
   });
 
-  test("a log holding them reads without them, here and from a paired Mac; about holds no key", async () => {
-    const { fm, here, box } = await twoMacs();
+  e2e("a log holding them reads without them, here and from a paired Mac; about holds no key", async (fm) => {
+    const { here, box } = await twoMacs(fm);
     mkdirSync(dirname(box.agent.d.paths.log), { recursive: true });
     appendFileSync(box.agent.d.paths.log, `github: ${GH}\njwt ${JWT}\nTUNNEL_TOKEN=${TUNNEL}\n${PEM}\nlast line\n`);
     for (const [m, argv] of [[here, ["log", "box"]], [box, ["log"]], [here, ["about", "box", "--json"]], [box, ["about", "--json"]]] as const) {
@@ -226,8 +223,7 @@ describe("what about reads", () => {
     expect(m).toMatchObject({ launchd: { state: "not loaded" }, tart: { present: false }, softnet: false, disk: {}, tailscale: { state: "not-up" } });
   });
 
-  test("a Mac partway through setup still answers about", async () => {
-    const fm = new FakeMac();
+  e2e("a Mac partway through setup still answers about", async (fm) => {
     const m = await macAt("fresh", fm, false);
     expect(await cli(fm, m, ["about"])).toBe(0);
     expect(m.out[0]).toBe(`fresh: taskbox ${m.agent.d.version}, not-installed`);
