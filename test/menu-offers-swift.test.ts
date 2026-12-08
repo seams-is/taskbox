@@ -58,6 +58,9 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
 @main struct Harness {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.accessory)
+    // Never hangs a test: what it saw so far is printed as it goes.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 90) { print("gave up after 90 s"); exit(3) }
+    setvbuf(stdout, nil, _IOLBF, 0)
     let offers = ["vm": false, "host": false, "github": false, "noSecrets": false]
     let root = VStack(alignment: .leading) { SettingsSection(offers: offers, open: true) }.padding(14).frame(width: 360)
     let view = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
@@ -85,6 +88,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
     for i in found.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
       let k = knobs(draw(view, nil), scale)[i]
+      print("click \\(i) at \\(k)")
       let p = NSPoint(x: CGFloat(k.x0 + k.x1) / 2, y: view.bounds.height - CGFloat(k.y0 + k.y1) / 2)
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         window.sendEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
@@ -120,7 +124,8 @@ describe.skipIf(!swiftc)("the menu's offer switches", () => {
     }, () => {});
     const run = Bun.spawn([bin, process.env.MENU_PNG ?? ""], { env: { ...process.env, TASKBOX_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
     const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
-    expect({ code: await run.exited, err }).toMatchObject({ code: 0 });
+    const code = await run.exited;
+    if (code !== 0) throw new Error(`the harness ended with ${code}:\n${out}\n${err}`);
     server.stop(true);
     const got = Object.fromEntries(out.trim().split("\n").filter((l) => /^(before|after|red) /.test(l)).map((l) => [l.split(" ")[0], JSON.parse(l.slice(l.indexOf(" ") + 1)) as number[][]]));
 
