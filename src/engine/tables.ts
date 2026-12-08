@@ -142,7 +142,8 @@ const startUpdate = (c: Ctx, to: string, rollback: boolean) => {
   delete c.m.install.pending;
   stopWarm(c, "updating");
 };
-const idle = (m: Model) => busyWith(m) === 0;
+// No item and no service runs: what an update waits for (U1), and a restart after an install.
+export const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
 export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
   for (const it of Object.values(c.m.items)) {
@@ -578,7 +579,7 @@ const itemRows: Row[] = [
       it.lease = c.now + RUN_LEASE_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
       if (it.wholeMac && it.from !== c.m.self.name)
-        c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: taskbox job end ${it.id} on this Mac, or taskbox pause --now.` });
+        c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: Pause now in Taskbox's menu, or taskbox job end ${it.id} on this Mac.` });
     },
   },
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },

@@ -14,6 +14,8 @@ import { REVOKES } from "../src/release/revokes.ts";
 import { shaOf } from "../src/release/signers.ts";
 import { pkgName } from "../src/shell/update/release.ts";
 import { Agent } from "../src/shell/agent.ts";
+import { main } from "../src/shell/main.ts";
+import { localHandler } from "../src/shell/service.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
 import { fileBinding, parseBinding, readMachineBinding } from "../src/shell/setup/binding.ts";
 import { pathsFor } from "../src/shell/store.ts";
@@ -122,6 +124,45 @@ describe("the updater", () => {
     await until("the rollback's proof", () => agent.model.install.state === "installed");
     expect(agent.model.install.version).toBe("4.0.0");
     expect(await w.installedVersion()).toBe("4.0.0");
+  }, 60_000);
+
+  test.serial("an install over a running agent: it restarts on the new app only once no work runs, never cutting a job", async () => {
+    const w = world();
+    const { agent, u } = await w.start("4.0.0");
+    installed(agent);
+    buildApp(join(w.dir, "installed"), "/bin/echo", "4.1.0"); // the pkg puts 4.1.0 in the app's place
+    const view = localHandler(agent, {} as never, fileBinding(join(w.dir, "binding.json"), join(w.dir, "none")), "4.0.0", u);
+    const ask = async () => {
+      let got: Record<string, unknown> = {};
+      await view({ op: "view" }, (v) => void (got = v as Record<string, unknown>), () => {}, () => {});
+      return got;
+    };
+    expect(agent.local({ type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 1 } }).ok).toBe(true);
+    await u.replaced();
+    expect(w.restarts()).toBe(0);
+    expect(u.restartDue()).toBe("4.1.0");
+    expect(await ask()).toMatchObject({ agent: "4.0.0", restartDue: "4.1.0" });
+    // The CLI says when it restarts.
+    const out: string[] = [];
+    await main(["status"], { call: ask, stream: async () => {}, out: (l) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {}, version: "4.1.0" }, () => agent.now);
+    expect(out[0]).toBe("taskbox's background process is still 4.0.0: it restarts on 4.1.0 when the running work ends.");
+    // The job ends: the next turn restarts it, from the app here.
+    agent.fact({ type: "item-finished", id: "j1", result: "exit 0" });
+    agent.fact({ type: "cleaned-up", id: "j1" });
+    await u.replaced();
+    expect(w.restarts()).toBe(1);
+    expect(w.log).toContainEqual("the app here is v4.1.0 now, installed over v4.0.0; restarting on it");
+  }, 60_000);
+
+  test.serial("an agent never restarts for the app here when it didn't start from it, or the app is its own", async () => {
+    // The app's own version; and a build run from elsewhere, another version than the app here from its start.
+    for (const version of ["4.0.0", "9.9.9"]) {
+      const w = world();
+      const { agent, u } = await w.start(version);
+      installed(agent);
+      await u.replaced();
+      expect([w.restarts(), u.restartDue()]).toEqual([0, undefined]);
+    }
   }, 60_000);
 
   test.serial("a new version that fails its proof is swapped back and marked bad", async () => {
@@ -301,7 +342,7 @@ describe("the marker and the account record", () => {
     const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
     const { linkSync, readFileSync } = require("node:fs") as typeof import("node:fs");
     const text = readFileSync(join(import.meta.dir, "..", "src/shell/setup/postinstall"), "utf8");
-    const step = text.slice(text.indexOf("fi\n", text.indexOf("gave Taskbox.app")) + 3, text.indexOf("# Open the app"));
+    const step = text.slice(text.indexOf("fi\n", text.indexOf("gave Taskbox.app")) + 3, text.indexOf("# Over a taskbox already running"));
     const run = (plant: (sn: string) => void) => {
       const d = mkdtempSync(join(tmpdir(), "postinstall-"));
       mkdirSync(join(d, "softnet"));
@@ -322,6 +363,33 @@ describe("the marker and the account record", () => {
       expect(r.out).toContain("is a link, not the file taskbox installed");
       expect(r.calls).toMatch(/^chown -h root:wheel .*\/softnet$/m); // the folder taken back while it's checked
     }
+  });
+
+  // Its restart step, run on its own with launchctl, pkill, pgrep and sleep as recording stand-ins: never the real ones.
+  test("the postinstall quits the old app and never restarts the background process, so no running work is cut", () => {
+    const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const text = readFileSync(join(import.meta.dir, "..", "src/shell/setup/postinstall"), "utf8");
+    expect(text).not.toMatch(/kickstart|launchctl (kill|bootout|stop)/);
+    const step = text.slice(text.indexOf("# Over a taskbox already running"), text.indexOf("# Open the app"));
+    const run = (o: { volume?: string; app: boolean }) => {
+      const d = mkdtempSync(join(tmpdir(), "postinstall-"));
+      const log = join(d, "calls.log");
+      const stub = (n: string, body: string) => writeFileSync(join(d, n), `#!/bin/sh\necho "${n} $*" >> "${log}"\n${body}\n`, { mode: 0o755 });
+      stub("pkill", `exit ${o.app ? 0 : 1}`);
+      stub("pgrep", "exit 1");
+      stub("sleep", "");
+      const body = step.replaceAll("/usr/bin/pkill", join(d, "pkill")).replaceAll("/usr/bin/pgrep", join(d, "pgrep")).replaceAll("/bin/sleep", join(d, "sleep"));
+      for (const real of ["/usr/bin/pkill", "/usr/bin/pgrep", "/bin/sleep", "launchctl"]) expect(body).not.toContain(real);
+      const r = spawnSync("/bin/sh", ["-c", `VOLUME='${o.volume ?? ""}' uid=501\nsay() { echo "$*"; }\n${body}`], { encoding: "utf8" });
+      return { out: r.stdout, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
+    };
+    const over = run({ app: true });
+    expect(over.calls).toEqual(["pkill -U 501 -x Taskbox", "pgrep -U 501 -x Taskbox"]);
+    expect(over.out).toContain("taskbox restarts on the new version once no work runs");
+    expect(run({ app: false })).toEqual({ out: "", calls: ["pkill -U 501 -x Taskbox"] });
+    // Onto another volume: that Mac's processes aren't this one's.
+    expect(run({ volume: "/Volumes/Other", app: true }).calls).toEqual([]);
   });
 });
 

@@ -1,12 +1,13 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { CHECK_INFO, type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, type View, type WorkKind } from "../engine/index.ts";
+import { CHECK_INFO, type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG } from "./report.ts";
+import { RELEASES_REPO } from "./update/release.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
@@ -51,7 +52,7 @@ the Mac named as its last word.
   taskbox setup [--offer LIST] [--yes] [--later]
                                          set this Mac up; LIST: vm,host,github,no-secrets,ask or none.
                                          --later: finish without Tailscale, and set it up before pairing
-  taskbox offer LIST                     change what this Mac offers; no-secrets: it never takes secrets;
+  taskbox offer [LIST]                   what this Mac offers, or change it; no-secrets: it never takes secrets;
                                          ask: ${ASK_HELP.replace("; ", ";\n                                         ")}
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
@@ -135,7 +136,11 @@ export function line(name: string, h: Headline | undefined, now: number, width =
 }
 
 // The command that does an action the engine names, where the CLI has one.
-const COMMANDS: Record<string, string> = { "Connect GitHub": "taskbox connect github", "Reconnect GitHub": "taskbox connect github" };
+const COMMANDS: Record<string, string> = {
+  "Connect GitHub": "taskbox connect github",
+  "Reconnect GitHub": "taskbox connect github",
+  "Open installer": `open https://github.com/${RELEASES_REPO}/releases/latest, then open the Taskbox pkg`,
+};
 const commandFor = (action: string) => COMMANDS[action] ?? action;
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
 export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? `checked ${hhmm(r.checked)}` : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
@@ -149,7 +154,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-  for (const p of (v.pairing as { peer: string; code: string }[]) ?? []) out.push(pairingLine(p.peer, p.code));
+  for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
   for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
@@ -181,12 +186,37 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
 ];
 
 // One code, the same on both Macs: the person checks it matches and types it on each.
-export const pairingLine = (peer: string, code: string) =>
-  `Pairing with ${peer} · Code ${code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code} · The same code shows on ${peer}. Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).`;
+// grants: what pairing lets peer do here (pairingGrant), the same line Taskbox shows.
+export const pairingLine = (peer: string, code: string, grants?: string) =>
+  `Pairing with ${peer} · Code ${code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code} · The same code shows on ${peer}. Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).${grants ? `\n  ${grants}` : ""}`;
 
 class Stop extends Error {}
 
+// When the background process answering isn't this version: after an install, it restarts once no work runs.
+export const agentSkew = (r: Record<string, unknown>, mine: string, who: string): string => {
+  const was = typeof r.agent === "string" ? `still ${r.agent}` : "an older version";
+  return r.restartDue === mine
+    ? `taskbox's background process is ${was}: it restarts on ${mine} when the running work ends.`
+    : `taskbox's background process is ${was}, but ${who} is ${mine}. Taskbox restarts it on ${mine} once no work runs: open Taskbox if it isn't open.`;
+};
+
 export async function main(argv: string[], io: Io, now: () => number): Promise<number> {
+  // Said once, the first time an answer comes from another version (not in --json, whose lines are JSON only).
+  const mine = io.version;
+  if (mine && !argv.includes("--json")) {
+    let said = false;
+    const check = (r: Record<string, unknown>) => {
+      if (said || (r.ok !== true && !("agent" in r)) || r.agent === mine) return;
+      said = true;
+      io.out(agentSkew(r, mine, "this CLI"));
+    };
+    const { call, stream } = io;
+    io = { ...io, call: async (req) => {
+      const r = await call(req);
+      check(r);
+      return r;
+    }, stream: (req, f) => stream(req, (v) => (check(v), f(v))) };
+  }
   try {
     return await run(argv, io, now);
   } catch (e) {
@@ -250,7 +280,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
           return 0;
         }
         const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
-        if (!ask) return io.out("Setup is waiting for the step above. Run taskbox setup again once it's done."), 0;
+        if (!ask) return io.out("Setup is waiting for the step above and goes on by itself once it's met; taskbox status shows it."), 0;
         if (ask.tailscale) {
           if (!io.tty) return io.out("Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later"), 0;
           const t = (await io.prompt("Press Return once Tailscale is up, type again to open its installer again, or later to set it up before pairing: ")).trim().toLowerCase();
@@ -273,7 +303,15 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "offer": {
       const { v, on, ws } = await macOf(rest);
       if (on && on !== v.name) return fail(`To change what ${on} offers, use the taskbox menu on ${on}.`);
-      const o = offersOf(ws[0] ?? "");
+      if (!ws[0]) {
+        // No list: what this Mac offers now, as a list the command takes, and how to change it.
+        const now = (v.offers as Offers | undefined) ?? (offersOf("none") as Offers);
+        const words = (["vm", "host", "github", "noSecrets", "ask"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
+        io.out(`${v.name} offers ${words.join(",") || "none"}`);
+        io.out("To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets and ask, comma-separated, or none");
+        return 0;
+      }
+      const o = offersOf(ws[0]);
       if (typeof o === "string") return fail(o);
       return answer(await send({ type: "set-offers", offers: o }, on), `${on ?? "this Mac"} now offers ${ws[0]}`);
     }
@@ -293,7 +331,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
       if (flags.json) return io.out(JSON.stringify(r)), 0;
-      const failing = (r.failing as string[] | undefined) ?? [];
+      // A service's own check is said once, on the service it holds.
+      const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
       const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
       if (!failing.length && !waiting.length) return io.out(`${r.name}: every check passes.`), 0;
       for (const c of failing) {
@@ -417,7 +456,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "unpair": {
       if (!rest[0]) return fail("taskbox unpair MAC");
       const r = await send({ type: "unpair", peer: rest[0] });
-      if (r.ok) return io.out(`Unpaired from ${rest[0]}`), 0;
+      if (r.ok) return io.out(`Unpaired from ${rest[0]}. ${unpairEnds(rest[0])}`), 0;
       // A Mac whose key changed is forgotten here rather than told: it no longer proves it is that Mac.
       const f = await send({ type: "forget", peer: rest[0] });
       return f.ok ? (io.out(`Forgot ${rest[0]}, whose key had changed`), 0) : fail(whyOf(r));
@@ -685,6 +724,6 @@ async function pairWhenReady(io: Io, host: string, name = host): Promise<number>
 async function pair(io: Io, host: string): Promise<number> {
   const r = await io.call({ op: "pair", address: host });
   if (!r.ok) return io.out(whyOf(r)), 1;
-  io.out(pairingLine(String(r.peer), String(r.code)));
+  io.out(pairingLine(String(r.peer), String(r.code), typeof r.grants === "string" ? r.grants : undefined));
   return 0;
 }

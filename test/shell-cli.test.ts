@@ -4,14 +4,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Account, Offers } from "../src/engine/index.ts";
+import { type Account, type Offers, pairingGrant } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { BUG } from "../src/shell/report.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, settle } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
@@ -101,15 +101,16 @@ describe("setup from the CLI", () => {
     expect(a.agent.model.install.state).toBe("installed");
   });
 
-  test("a failed check stops setup there with its fix, and a later run resumes", async () => {
+  test("a failed check stops setup there with its fix, and setup goes on once it passes", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
     expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
     expect(a.agent.model.install.setup.checks.state).toBe("failed");
-    expect(c.out.join("\n")).toMatch(/12 GB free; work needs 50 GB: Free space/);
+    expect(c.out.join("\n")).toMatch(/taskbox needs macOS 26 or later: Open Software Update/);
+    expect(c.out.join("\n")).not.toMatch(/setup again/);
     c.h.failed = [];
     await c.go("setup");
     expect(a.agent.model.install.state).toBe("installed");
@@ -119,11 +120,12 @@ describe("setup from the CLI", () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = [{ text: "12 GB free; work needs 50 GB", fix: "Free space" }];
+    c.h.failed = [{ text: "an old reason", fix: "Fix it" }];
     await c.go("setup", "--offer", "vm", "--yes");
     c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
     await c.go("setup");
-    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update (FileVault is On: shown, not changed)" });
+    // One line per thing: a note that is only shown never joins a failure.
+    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update" });
   });
 
   test("setup says so when the engine won't record a step, rather than carrying on", async () => {
@@ -206,6 +208,10 @@ describe("commands", () => {
     const ca = cli(a.agent, { answers: [] });
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
+    // Both Macs say what pairing lets the other do there, from their own offers.
+    expect(r.grants).toBe(pairingGrant(OFFERS, "mac-b"));
+    await ca.go("status");
+    expect(ca.out.join("\n")).toContain(`Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).\n  ${pairingGrant(OFFERS, "mac-b")}`);
     // The CLI can't confirm: a person does, in the app.
     expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(1);
     expect(ca.out.at(-1)).toMatch(/needs a person.*Taskbox's menu/);
@@ -221,6 +227,76 @@ describe("commands", () => {
     expect(ca.out.some((l) => /^mac-b +Paused: by mac-a/.test(l))).toBe(true);
     expect(await ca.go("resume", "mac-b")).toBe(0);
     expect(b.agent.model.admission.state).toBe("open");
+  });
+
+  test("every change of what this Mac offers reaches the watch, No secrets and Ask first too, though they change no row", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent, { vm: true, host: false, github: false, noSecrets: false, ask: false });
+    const c = cli(a.agent);
+    const lines: Record<string, unknown>[] = [];
+    void c.io.stream({ op: "watch" }, (v) => void lines.push(v)); // never ends: read as it goes
+    const none = { vm: false, host: false, github: false, noSecrets: false, ask: false };
+    for (const [list, offers] of [
+      ["vm,host", { ...none, vm: true, host: true }],
+      ["vm,host,no-secrets", { ...none, vm: true, host: true, noSecrets: true }],
+      ["vm,host,no-secrets,ask", { ...none, vm: true, host: true, noSecrets: true, ask: true }],
+      ["vm,host,ask", { ...none, vm: true, host: true, ask: true }],
+      ["vm,host", { ...none, vm: true, host: true }],
+    ] as const) {
+      expect(await c.go("offer", list)).toBe(0);
+      await settle();
+      expect(lines.at(-1)!.offers).toEqual(offers);
+    }
+  });
+
+  test("offer with no list says what this Mac offers now, and how to change it", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    installed(a.agent, { vm: true, host: false, github: true, noSecrets: true, ask: true });
+    const c = cli(a.agent);
+    expect(await c.go("offer")).toBe(0);
+    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets and ask, comma-separated, or none"]);
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true, ask: true });
+  });
+
+  test("a refused change of offers says why, the same in the CLI as to the app", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false }); // not set up
+    const c = cli(a.agent);
+    const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false, ask: false } } });
+    expect(app).toMatchObject({ ok: false, why: "taskbox isn't set up on this Mac" });
+    expect(await c.go("offer", "host")).toBe(1);
+    expect(c.out.at(-1)).toBe(app.why as string);
+    expect(a.agent.model.settings.offers.host).toBe(false);
+  });
+
+  test("an answer from another version of the background process says so once, with what to do", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const same = cli(a.agent);
+    same.io.version = "4.0.0";
+    await same.go("status");
+    expect(same.out.join("\n")).not.toMatch(/background process/);
+    const newer = cli(a.agent);
+    newer.io.version = "4.0.1";
+    expect(await newer.go("pause")).toBe(0); // two answers: the view, then the pause's
+    expect(newer.out.filter((l) => l.includes("background process"))).toEqual([
+      "taskbox's background process is still 4.0.0, but this CLI is 4.0.1. Taskbox restarts it on 4.0.1 once no work runs: open Taskbox if it isn't open.",
+    ]);
+    // One from before agents said their version.
+    const old = cli(a.agent);
+    old.io.version = "4.0.1";
+    const call = old.io.call;
+    old.io.call = async (req) => {
+      const { agent: _, ...r } = await call(req);
+      return r;
+    };
+    await old.go("status");
+    expect(old.out[0]).toMatch(/^taskbox's background process is an older version, but this CLI is 4\.0\.1\./);
   });
 
   test("watch streams the view as JSON", async () => {

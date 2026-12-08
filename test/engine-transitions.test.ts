@@ -265,7 +265,7 @@ describe("Item", () => {
     b.ok({ type: "cleaned-up", id: "h" });
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
     expect(b.item("whole").state).toBe("starting");
-    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*taskbox job end whole/) });
+    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*Pause now in Taskbox.s menu.*taskbox job end whole/) });
     // Still refused: an unpaired Mac, host work not offered, and nothing starts while paused.
     b.no({ type: "submit", by: b.from(MAC_C, "key-c-1"), item: { id: "u", kind: "host", shape: "job", memoryGB: 1 } }, /isn't paired/);
     const off = paired(installed({ ...ALL_OFFERS, host: false }));
@@ -627,10 +627,12 @@ describe("the computed and observed dimensions", () => {
   test("Health: OK, Needs you and Failing, every change declared; memory pressure is never Needs you", () => {
     const m = m0();
     const at = (failing: Model["facts"]["failing"], beatUntil?: number) => health({ ...m, facts: { ...m.facts, failing, ...(beatUntil !== undefined ? { beat: { until: beatUntil } } : {}) } }, 10 * H);
-    const path = [at([]), at(["github"]), at(["github"], 0), at([], 0), at([]), at([], 0), at(["github"], 0), at(["github"]), at([])];
+    const path = [at([]), at(["clock"]), at(["clock"], 0), at([], 0), at([]), at([], 0), at(["clock"], 0), at(["clock"]), at([])];
     const ids = path.slice(1).map((s, i) => computedTransition("health", path[i]!, s));
     expect(ids).toEqual(["H1", "H5", undefined, "H4", "H3", undefined, "H6", "H2"]);
     expect(at(["memory"])).toBe("ok");
+    // A service's own check is said on its row, never as the Mac's health.
+    for (const c of ["github", "softnet", "disk", "macos"] as const) expect(at([c])).toBe("ok");
     expect(at([], 10 * H - 4 * M)).toBe("ok");
     expect(HEALTH_TRANSITIONS).toHaveLength(6);
   });

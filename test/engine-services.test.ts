@@ -52,12 +52,12 @@ describe("services never hold the Mac's setup", () => {
   test("error and paused: a failed need or a check that blocks one service leaves the others as they are", () => {
     const b = installed();
     b.ok({ type: "requirement", need: "tools", state: "failed", detail: "Tart couldn't be downloaded" });
-    expect(rows(b.m)).toEqual({ vm: "error", host: "active", github: "error" });
+    expect(rows(b.m)).toEqual({ vm: "error", host: "active", github: "waiting-for-setup" });
     b.ok({ type: "requirement", need: "tools", state: "done" });
     b.ok({ type: "facts", facts: { failing: ["github"] } });
     expect(rows(b.m)).toEqual({ vm: "active", host: "active", github: "error" });
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
-    expect(rows(b.m)).toEqual({ vm: "error", host: "active", github: "error" });
+    expect(rows(b.m)).toEqual({ vm: "waiting-for-setup", host: "active", github: "waiting-for-setup" });
     b.ok({ type: "facts", facts: { failing: [] } });
     b.ok({ type: "pause", by: b.me() });
     expect(rows(b.m)).toEqual({ vm: "paused", host: "paused", github: "paused" });

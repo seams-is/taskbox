@@ -24,7 +24,14 @@ export const FILEVAULT_EVERY_MS = 60 * 60_000;
 // fdesetup status: "FileVault is On." or "FileVault is Off."; anything else is unknown.
 export const fileVaultOf = (out: string | undefined): boolean | undefined => (/^FileVault is On\b/m.test(out ?? "") ? true : /^FileVault is Off\b/m.test(out ?? "") ? false : undefined);
 const GB = 1024 ** 3;
-export const DISK_FLOOR_GB = 50;
+// Free space as macOS counts it, what Finder shows as "available": purgeable space macOS frees on demand
+// included, which statfs leaves out. Read through Foundation with Apple's own osascript, at most once a minute.
+export const OSASCRIPT = "/usr/bin/osascript";
+const AVAILABLE_JS = 'ObjC.import("Foundation"); const k = $.NSURLVolumeAvailableCapacityForImportantUsageKey; String(ObjC.unwrap($.NSURL.fileURLWithPath(HOME).resourceValuesForKeysError($([k]), null).objectForKey(k)))';
+export const DISK_EVERY_MS = 60_000;
+// In Finder's GB (10^9 bytes). VM work needs room to pull and clone a VM: the default macOS image and a job's
+// own writes. Below the hard floor any new work waits and the newest is ended, so the disk never fills.
+export const DISK_VM_GB = 60;
 export const DISK_HARD_GB = 10;
 // Memory pressure above normal this long holds new work back (a reason, never Needs you).
 export const PRESSURE_MS = 10 * 60_000;
@@ -90,10 +97,14 @@ export interface RealHost extends Host, SetupHost {
 
 export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools): RealHost {
   const macos = async () => Number((await read(run, [SW_VERS, "-productVersion"]))?.split(".")[0] ?? 0);
-  const disk = () => {
-    const s = statfsSync(home);
-    const free = s.bavail * s.bsize;
-    return { free, floor: Math.max(DISK_FLOOR_GB * GB, 0.1 * s.blocks * s.bsize) };
+  // Free GB; statfs's lower count if osascript doesn't answer.
+  let space: { at: number; free: number } | undefined;
+  const freeGB = async () => {
+    if (space && now() - space.at < DISK_EVERY_MS) return space.free;
+    const bytes = Number(await read(run, [OSASCRIPT, "-l", "JavaScript", "-e", AVAILABLE_JS.replace("HOME", JSON.stringify(home))]));
+    const s = Number.isFinite(bytes) && bytes > 0 ? undefined : statfsSync(home);
+    space = { at: now(), free: Math.floor((s ? s.bavail * s.bsize : bytes) / 1e9) };
+    return space.free;
   };
   const tailnet = () => readTailnet({ run });
   let address: string | undefined;
@@ -130,11 +141,10 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async facts() {
       const o = offers();
       const failing: CheckId[] = [];
-      const d = disk();
-      if (o.vm || o.host || o.github) {
-        if (d.free < DISK_HARD_GB * GB) failing.push("disk-hard");
-        else if (d.free < d.floor) failing.push("disk");
-      }
+      // Each service waits only on the room it needs: a VM's for VM work and GitHub jobs, a margin for any.
+      const free = o.vm || o.host || o.github ? await freeGB() : undefined;
+      if (free !== undefined && free < DISK_HARD_GB) failing.push("disk-hard");
+      else if (free !== undefined && (o.vm || o.github) && free < DISK_VM_GB) failing.push("disk");
       if ((o.vm || o.github) && (await macos()) < 26) failing.push("macos");
       if ((o.vm || o.github) && !softnet()) failing.push("softnet");
       if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
@@ -149,6 +159,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       const addresses: Record<string, boolean> = {};
       if (t.ok) for (const p of t.state.peers) if (p.address) addresses[p.address] = p.online;
       const facts: Partial<Facts> & { addresses: Record<string, boolean> } = {
+        ...(free !== undefined && (o.vm || o.github) ? { disk: { free, need: DISK_VM_GB } } : {}),
         ramGB: Number.isFinite(ram) ? Math.floor(ram) : 0,
         failing,
         sleeps: sleep !== undefined && sleep !== "0",
@@ -171,13 +182,12 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       const out = await read(run, [DSCL, ".", "-search", "/Users", "GeneratedUID", a.guid]);
       return out === undefined || out === "";
     },
-    async checks(o) {
+    // Only what the Mac itself needs to join. What work needs (space, Softnet, Tart) is each service's own,
+    // judged every turn (facts, resumeNeeds); taskbox runs only on Apple silicon, so that needs no check.
+    async checks() {
       const failed: { text: string; fix: string }[] = [];
       const shown: string[] = [];
       if ((await macos()) < 26) failed.push({ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" });
-      if ((o.vm || o.github) && (await read(run, [SYSCTL, "-n", "hw.optional.arm64"])) !== "1") failed.push({ text: "VM work needs a Mac with Apple silicon", fix: "Turn off VM work and GitHub jobs here" });
-      const d = disk();
-      if ((o.vm || o.host || o.github) && d.free < d.floor) failed.push({ text: `${Math.floor(d.free / GB)} GB free; work needs ${Math.ceil(d.floor / GB)} GB`, fix: "Free space" });
       const fv = await read(run, [FDESETUP, "status"]);
       if (fv) shown.push(fv.split("\n")[0]!.replace(/\.$/, ""));
       return { failed, shown };

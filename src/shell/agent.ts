@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -116,10 +116,9 @@ export class Agent {
   shell!: ShellRecord;
   private seen = new Seen();
   private pending = new Map<string, Pending>(); // pairing under way, by the other Mac's name
-  private watchers = new Set<(v: View) => void>();
+  private watchers = new Set<() => void>(); // told of each change; each sends what it shows, if that changed
   private stops: (() => void)[] = [];
   private turning = false;
-  private shown = ""; // the last view sent to watchers: they hear only of changes
   readonly notices: Notice[] = []; // the latest, in memory only: a notice is news, not state
   private noticed = 0;
   // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
@@ -198,12 +197,7 @@ export class Agent {
   }
 
   private tellWatchers(): void {
-    if (!this.watchers.size) return;
-    const v = this.view();
-    const text = JSON.stringify([v, this.notices.at(-1)?.id]);
-    if (text === this.shown) return;
-    this.shown = text;
-    for (const w of this.watchers) w(v);
+    for (const w of this.watchers) w();
   }
 
   // A notice for the person: kept for the watch view (the latest NOTICES_KEPT), and logged.
@@ -222,8 +216,7 @@ export class Agent {
     return view(this.model, this.now);
   }
 
-  watch(f: (v: View) => void): () => void {
-    this.shown = "";
+  watch(f: () => void): () => void {
     this.watchers.add(f);
     return () => this.watchers.delete(f);
   }
@@ -862,7 +855,7 @@ export class Agent {
   // --- Pairing, from this side ---------------------------------------------------------------------------
 
   // Asks the Mac at address to pair: commit, its nonce, reveal. Both Macs then show the same six digits.
-  async pair(address: string): Promise<{ ok: true; peer: string; code: string } | { ok: false; why: string }> {
+  async pair(address: string): Promise<{ ok: true; peer: string; code: string; grants: string } | { ok: false; why: string }> {
     let hi: Record<string, unknown>;
     try {
       hi = (await this.d.transport.hello(address, READ_TIMEOUT_MS)) as Record<string, unknown>;
@@ -910,7 +903,7 @@ export class Agent {
     if (!a.ok) return { ok: false, why: a.why };
     this.pending.set(peer, { theirKey: o.key, theirPerson: tp, address, at: this.now });
     this.d.clock.after(5 * 60_000, () => this.pending.get(peer)?.theirKey === o.key && this.pending.delete(peer));
-    return { ok: true, peer, code: c };
+    return { ok: true, peer, code: c, grants: pairingGrant(this.model.settings.offers, peer) };
   }
 
   // The person typed the code the other Mac shows, and said yes with Touch ID or the password here. Only then is the key the code was
@@ -930,8 +923,9 @@ export class Agent {
     return a;
   }
 
-  pairing(): { peer: string; code: string; since: number }[] {
-    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0 }));
+  // Each pairing waiting for its code, with what it grants the other Mac here.
+  pairing(): { peer: string; code: string; since: number; grants: string }[] {
+    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name) }));
   }
 
   // Facts the CLI's setup reports (the account, a step) go through here, like any other event.
