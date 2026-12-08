@@ -47,18 +47,21 @@ export class Updater {
   private ready = new Set<string>(); // versions with a copy of their Contents kept here
   private admin?: { version: string; pkg: string; parts: string[] };
   private due?: string; // the version the app here holds now, when it isn't this agent's
+  private fromApp = false; // the app here was this agent's version when it started: it runs from that app
 
   constructor(readonly d: UpdaterDeps) {}
 
   async init(): Promise<void> {
+    this.fromApp = (await this.installed()) === this.d.version;
     for (const c of await copies(this.d.run, this.d.store)) this.ready.add(c.version);
   }
 
   // An install (the pkg) replaced the app under this agent: it restarts from the new app once no work runs,
   // the idle moment an update waits for (U1), so a running job is never cut. Not while an update runs: that
-  // restarts by itself. Each turn, only when this agent runs from the app here.
+  // restarts by itself. Each turn, and only for an agent that started as the app here's version: a build run
+  // from elsewhere never restarts for it.
   async replaced(): Promise<void> {
-    if (this.d.model().install.state !== "installed") return void (this.due = undefined);
+    if (!this.fromApp || this.d.model().install.state !== "installed") return void (this.due = undefined);
     const v = await this.installed();
     this.due = v && v !== this.d.version ? v : undefined;
     if (!this.due || !idle(this.d.model()) || this.d.model().install.state !== "installed") return;

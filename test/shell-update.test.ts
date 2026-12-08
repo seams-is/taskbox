@@ -127,10 +127,11 @@ describe("the updater", () => {
   }, 60_000);
 
   test.serial("an install over a running agent: it restarts on the new app only once no work runs, never cutting a job", async () => {
-    const w = world(); // the app here holds 4.0.0: the agent still running is 3.9.0, from before the install
-    const { agent, u } = await w.start("3.9.0");
+    const w = world();
+    const { agent, u } = await w.start("4.0.0");
     installed(agent);
-    const view = localHandler(agent, {} as never, fileBinding(join(w.dir, "binding.json"), join(w.dir, "none")), "3.9.0", u);
+    buildApp(join(w.dir, "installed"), "/bin/echo", "4.1.0"); // the pkg puts 4.1.0 in the app's place
+    const view = localHandler(agent, {} as never, fileBinding(join(w.dir, "binding.json"), join(w.dir, "none")), "4.0.0", u);
     const ask = async () => {
       let got: Record<string, unknown> = {};
       await view({ op: "view" }, (v) => void (got = v as Record<string, unknown>), () => {}, () => {});
@@ -139,26 +140,29 @@ describe("the updater", () => {
     expect(agent.local({ type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 1 } }).ok).toBe(true);
     await u.replaced();
     expect(w.restarts()).toBe(0);
-    expect(u.restartDue()).toBe("4.0.0");
-    expect(await ask()).toMatchObject({ agent: "3.9.0", restartDue: "4.0.0" });
+    expect(u.restartDue()).toBe("4.1.0");
+    expect(await ask()).toMatchObject({ agent: "4.0.0", restartDue: "4.1.0" });
     // The CLI says when it restarts.
     const out: string[] = [];
-    await main(["status"], { call: ask, stream: async () => {}, out: (l) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {}, version: "4.0.0" }, () => agent.now);
-    expect(out[0]).toBe("taskbox's background process is still 3.9.0: it restarts on 4.0.0 when the running work ends.");
+    await main(["status"], { call: ask, stream: async () => {}, out: (l) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {}, version: "4.1.0" }, () => agent.now);
+    expect(out[0]).toBe("taskbox's background process is still 4.0.0: it restarts on 4.1.0 when the running work ends.");
     // The job ends: the next turn restarts it, from the app here.
     agent.fact({ type: "item-finished", id: "j1", result: "exit 0" });
     agent.fact({ type: "cleaned-up", id: "j1" });
     await u.replaced();
     expect(w.restarts()).toBe(1);
-    expect(w.log).toContainEqual("the app here is v4.0.0 now, installed over v3.9.0; restarting on it");
+    expect(w.log).toContainEqual("the app here is v4.1.0 now, installed over v4.0.0; restarting on it");
   }, 60_000);
 
-  test.serial("an agent the same version as the app here never restarts for it", async () => {
-    const w = world();
-    const { agent, u } = await w.start("4.0.0");
-    installed(agent);
-    await u.replaced();
-    expect([w.restarts(), u.restartDue()]).toEqual([0, undefined]);
+  test.serial("an agent never restarts for the app here when it didn't start from it, or the app is its own", async () => {
+    // The app's own version; and a build run from elsewhere, another version than the app here from its start.
+    for (const version of ["4.0.0", "9.9.9"]) {
+      const w = world();
+      const { agent, u } = await w.start(version);
+      installed(agent);
+      await u.replaced();
+      expect([w.restarts(), u.restartDue()]).toEqual([0, undefined]);
+    }
   }, 60_000);
 
   test.serial("a new version that fails its proof is swapped back and marked bad", async () => {

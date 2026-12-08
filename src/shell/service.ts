@@ -323,9 +323,7 @@ export async function runAgent(): Promise<never> {
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
   realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
-  // Only an agent run from the app here restarts when that app is replaced: never a build run from elsewhere.
-  if (process.execPath === join(APP, "Contents", "Helpers", "taskbox"))
-    realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
+  realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
   realClock.every(CHECK_EVERY_MS, () => void updater!.check().then((r) => !r.ok && log(`update check: ${r.why}`), (e) => log(`bug: update check: ${(e as Error).message}`)));
   const stop = () => {
     shell!.stop();
