@@ -9,9 +9,10 @@ import ServiceManagement
 enum Remove {
   private static let fm = FileManager.default
   private static let home = fm.homeDirectoryForCurrentUser
-  static let support = home.appendingPathComponent("Library/Application Support/taskbox")
-  static let logs = home.appendingPathComponent("Library/Logs/taskbox")
-  static let rootParts = ["/usr/local/bin/taskbox", "/Library/Application Support/Taskbox"]
+  static let support = home.appendingPathComponent("Library/Application Support/\(Identity.name)")
+  static let logs = home.appendingPathComponent("Library/Logs/\(Identity.name)")
+  // The pkg's, so the installed app's: a dev build never takes them.
+  static let rootParts = Identity.dev ? [] : ["/usr/local/bin/taskbox", "/Library/Application Support/Taskbox"]
   static let script = "Contents/Resources/uninstall"
   static let issues = "https://github.com/seams-is/taskbox/issues"
 
@@ -29,12 +30,12 @@ enum Remove {
     unregister(&r)
     let github = githubApp()
     deleteKeys(&r)
-    delete(support, as: "taskbox's settings, state and keys (~/Library/Application Support/taskbox)", &r)
+    delete(support, as: "taskbox's settings, state and keys (~/Library/Application Support/\(Identity.name))", &r)
     if rootParts.contains(where: there) { root(&r) }
     // Its uninstall stays at hand while a root part is left.
     if !rootParts.contains(where: there) { trashApp(&r) }
     // The log stays while anything is left, for a bug report.
-    if r.left.isEmpty { delete(logs, as: "taskbox's log (~/Library/Logs/taskbox)", &r) } else { r.stays.append("taskbox's log, \(logs.path): attach it to a bug report at \(issues)") }
+    if r.left.isEmpty { delete(logs, as: "taskbox's log (~/Library/Logs/\(Identity.name))", &r) } else { r.stays.append("taskbox's log, \(logs.path): attach it to a bug report at \(issues)") }
     if there(home.appendingPathComponent(".tart").path) { r.stays.append("Tart's VM images in ~/.tart: delete them there if you don't need them") }
     if let github { r.stays.append("Your GitHub App \(github) on GitHub: delete it in your organisation's settings, Developer settings, GitHub Apps, if no other Mac uses it") }
     r.stays.append("Tailscale: it is Tailscale's own app, not taskbox's")

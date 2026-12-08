@@ -76,10 +76,12 @@ export function buildAppRelease(repo: string, ref: string, version: string, key:
     const app = join(src, "src/shell/update/app.ts");
     if (existsSync(app)) writeFileSync(app, readFileSync(app, "utf8").replace(/^export const TEAM = "[^"]*";$/m, 'export const TEAM = "";'));
     // The tree's own build: no IDENTITY or INSTALLER, so the app is signed ad hoc and the pkg left unsigned.
-    const env = { BUN: process.execPath, IDENTITY: "", INSTALLER: "" };
+    const env = { BUN: process.execPath, IDENTITY: "", INSTALLER: "", KIND: "release" };
     run("/bin/bash", [join(src, "app/build.sh")], { cwd: src, env });
     mkdirSync(out, { recursive: true });
-    run("/bin/sh", [join(src, "release/pkg.sh"), join(src, "app/build/Taskbox.app"), out], { cwd: src, env });
+    // Where that tree's app/build.sh puts it: app/build.noindex, or app/build before it.
+    const built = ["app/build.noindex/Taskbox.app", "app/build/Taskbox.app"].map((p) => join(src, p)).find((p) => existsSync(p))!;
+    run("/bin/sh", [join(src, "release/pkg.sh"), built, out], { cwd: src, env });
     signRelease(key, version, join(out, pkgName(version)));
   } finally {
     rmSync(work, { recursive: true, force: true });

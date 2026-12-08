@@ -4,9 +4,10 @@
 // CLI starts the agent by opening the app, and Remove unregisters it through the app.
 import { existsSync } from "node:fs";
 import type { Runner } from "./run.ts";
+import { DEV } from "./dev.ts";
 import { APP } from "./update/app.ts";
 
-export const LABEL = "is.seams.taskbox.agent";
+export const LABEL = DEV ? "is.seams.taskbox.dev.agent" : "is.seams.taskbox.agent";
 export const CLI_LINK = "/usr/local/bin/taskbox"; // placed by the pkg
 const OPEN = "/usr/bin/open";
 

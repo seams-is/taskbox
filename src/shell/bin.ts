@@ -1,6 +1,6 @@
 // The new taskbox entry: `taskbox agent run` is the background process the LaunchAgent starts; every other
 // command is the thin client (main.ts). src/cli.ts stays the v2 CLI until the release that deletes it.
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -14,12 +14,22 @@ import { ask, notAnswering, request, send } from "./socket.ts";
 import { BUG } from "./report.ts";
 import { pack, unpackInto } from "./source.ts";
 import { pathsFor } from "./store.ts";
+import { bundleOf, misplaced } from "./placement.ts";
+import { DEV } from "./dev.ts";
 
 const argv = process.argv.slice(2);
 const paths = pathsFor(homedir());
 
+// A release copy outside /Applications (placement.ts) does nothing: no agent, no command.
+const exe = realpathSync(process.execPath);
+const stray = await misplaced(realRun, exe);
+if (stray) {
+  console.error(stray);
+  process.exit(1);
+}
+
 if (argv[0] === "agent" && argv[1] === "run") {
-  await runAgent();
+  await runAgent(exe);
 } else {
   // "Isn't running" only when nothing listens on the socket; an answer that broke off is a bug (BUG).
   const notRunning = (e: unknown) =>
@@ -31,7 +41,8 @@ if (argv[0] === "agent" && argv[1] === "run") {
   let started: Promise<boolean> | undefined;
   const start = () =>
     (started ??= (async () => {
-      if (!(await startViaApp({ run: realRun })).ok) return false;
+      // A dev build's CLI opens its own app, never the installed one.
+      if (!(await startViaApp({ run: realRun, ...(DEV ? { app: bundleOf(exe) ?? "" } : {}) })).ok) return false;
       for (let i = 0; i < 60; i++) {
         if (await ask(paths.socket, { op: "view" }).then(() => true, () => false)) return true;
         await realClock.sleep(500);

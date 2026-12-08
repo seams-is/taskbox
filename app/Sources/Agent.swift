@@ -7,8 +7,8 @@ enum Agent {
   // registering the real one.
   static let override = ProcessInfo.processInfo.environment["TASKBOX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
   static let socketPath = override ?? FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/taskbox/agent.sock").path
-  static let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/taskbox/agent.log").path
+    .appendingPathComponent("Library/Application Support/\(Identity.name)/agent.sock").path
+  static let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(Identity.name)/agent.log").path
 
   struct Failure: Error { let why: String }
 

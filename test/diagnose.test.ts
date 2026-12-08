@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { ask } from "../src/shell/socket.ts";
 import { scrub } from "../src/shell/secrets.ts";
-import { launchdOf, pkgOf, readMac } from "../src/shell/about.ts";
+import { aboutLines, launchdOf, pkgOf, readMac } from "../src/shell/about.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { e2e, macAt, pairUp, until } from "./e2e-kit.ts";
 import { FakeMac, FakeVm } from "./work-fake.ts";
@@ -217,10 +217,24 @@ describe("what about reads", () => {
   test("every tool it runs is Apple's, by full path, or taskbox's own CLI; it changes nothing", async () => {
     const ran: string[][] = [];
     const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
-    const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.agent", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", pkgId: "is.seams.taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "not-up", address: () => undefined });
+    const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.agent", identity: "release", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", pkgId: "is.seams.taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "not-up", address: () => undefined });
     expect(ran.map((a) => a[0])).toEqual(["/bin/ps", "/bin/launchctl", "/usr/bin/plutil", "/usr/sbin/pkgutil", "/usr/bin/sw_vers", "/usr/bin/osascript", "/usr/sbin/sysctl", "/usr/bin/vm_stat", "/usr/sbin/sysctl"]);
     expect(ran.find((a) => a[0] === "/bin/launchctl")).toEqual(["/bin/launchctl", "print", "gui/501/is.seams.taskbox.agent"]);
-    expect(m).toMatchObject({ launchd: { state: "not loaded" }, tart: { present: false }, softnet: false, disk: {}, tailscale: { state: "not-up" } });
+    expect(m).toMatchObject({ identity: "release", launchd: { state: "not loaded" }, tart: { present: false }, softnet: false, disk: {}, tailscale: { state: "not-up" } });
+  });
+
+  test("a dev build reads its own app and agent, and no pkg receipt, and says it's a dev build", async () => {
+    const ran: string[][] = [];
+    const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
+    const app = "/tmp/build/Taskbox.app";
+    const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.dev.agent", identity: "dev", app, cli: `${app}/Contents/Helpers/taskbox`, tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "up", address: () => undefined });
+    expect(ran.some((a) => a[0] === "/usr/sbin/pkgutil")).toBe(false);
+    expect(ran).toContainEqual(["/bin/launchctl", "print", "gui/501/is.seams.taskbox.dev.agent"]);
+    expect(ran).toContainEqual(["/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${app}/Contents/Info.plist`]);
+    const lines = aboutLines({ name: "mac-a", version: "4.0.0-rc.4", pid: 1, started: { at: 0, why: "first start" }, install: { state: "installed", version: "4.0.0-rc.4" }, ...m });
+    expect(lines[0]).toBe("mac-a: taskbox 4.0.0-rc.4 (dev build), installed");
+    expect(lines.join("\n")).toContain("a dev build, built with app/build.sh");
+    expect(lines.join("\n")).toContain(`app        not found at ${app}`);
   });
 
   e2e("a Mac partway through setup still answers about", async (fm) => {

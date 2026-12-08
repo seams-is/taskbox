@@ -1,6 +1,7 @@
 // taskbox about: what this Mac's taskbox is, read now, for a person or an agent diagnosing it. Every read is
 // Apple's own tool by full path, or a file taskbox placed; nothing is changed. No key, token or secret is in it.
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { LABEL } from "./launchagent.ts";
 import type { Runner } from "./run.ts";
 import { parseVmStat } from "./work/guard.ts";
 
@@ -14,6 +15,7 @@ export interface AgentPart {
 }
 
 export interface MacPart {
+  identity?: "dev" | "release"; // a dev build (app/build.sh KIND dev) is its own app, apart from the installed one
   path?: string; // the executable the agent runs from, as macOS lists its process
   launchd: { label: string; state: string; pid?: number; lastExit?: string } | { label: string; state: "not loaded" };
   app: { path: string; version?: string };
@@ -32,10 +34,11 @@ export type About = AgentPart & MacPart;
 export interface AboutReads {
   run: Runner;
   uid: number;
-  label: string; // is.seams.taskbox.agent
-  app: string; // /Applications/Taskbox.app
-  cli: string; // /usr/local/bin/taskbox
-  pkgId: string; // is.seams.taskbox
+  label: string; // is.seams.taskbox.agent, or a dev build's is.seams.taskbox.dev.agent
+  identity: "dev" | "release";
+  app: string; // /Applications/Taskbox.app, or the dev build's own app
+  cli: string; // /usr/local/bin/taskbox, or the dev build's engine
+  pkgId?: string; // is.seams.taskbox; a dev build has no pkg
   tart: { path: string; version: string };
   softnet(): boolean;
   tailscale(): Promise<string>;
@@ -87,7 +90,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
     out(run, ["/bin/launchctl", "print", `gui/${r.uid}/${r.label}`]),
     out(run, ["/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${r.app}/Contents/Info.plist`]),
     existsSync(r.cli) ? out(run, [r.cli, "--version"]) : Promise.resolve(undefined),
-    out(run, ["/usr/sbin/pkgutil", "--pkg-info", r.pkgId]),
+    r.pkgId ? out(run, ["/usr/sbin/pkgutil", "--pkg-info", r.pkgId]) : Promise.resolve(undefined),
     out(run, ["/usr/bin/sw_vers", "-productVersion"]),
     out(run, FINDER_FREE),
     out(run, ["/usr/sbin/sysctl", "-n", "hw.memsize"]),
@@ -109,6 +112,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
     tart = statSync(r.tart.path).isFile();
   } catch {}
   return {
+    identity: r.identity,
     ...(path?.startsWith("/") ? { path } : {}),
     launchd: launchdOf(r.label, launchd),
     app: { path: r.app, ...(appVersion && VERSION.test(appVersion) ? { version: appVersion } : {}) },
@@ -125,7 +129,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
 
 // Nothing read: a Mac that couldn't read itself (tests, a fake host) still answers with what the agent knows.
 export const UNREAD: MacPart = {
-  launchd: { label: "is.seams.taskbox.agent", state: "not loaded" },
+  launchd: { label: LABEL, state: "not loaded" },
   app: { path: "" },
   cli: { path: "" },
   tart: { path: "", present: false, version: "" },
@@ -143,13 +147,13 @@ export function aboutLines(a: About): string[] {
   const pad = (k: string) => k.padEnd(10);
   const install = a.install;
   const ins = [
-    a.pkg ? `pkg ${a.pkg.version} installed ${when(a.pkg.at)}` : "no pkg receipt",
+    a.pkg ? `pkg ${a.pkg.version} installed ${when(a.pkg.at)}` : a.identity === "dev" ? "a dev build, built with app/build.sh" : "no pkg receipt",
     install.previous ? `kept for going back: ${install.previous}` : "",
     install.updating ? `updating: ${install.updating}` : "",
     install.pending ? `${install.pending} downloaded, waiting for no work` : "",
   ].filter(Boolean);
   return [
-    `${a.name}: taskbox ${a.version}, ${install.state}`,
+    `${a.name}: taskbox ${a.version}${a.identity === "dev" ? " (dev build)" : ""}, ${install.state}`,
     `  ${pad("agent")} ${a.version}, pid ${a.pid}, started ${when(a.started.at)}: ${a.started.why}`,
     `  ${pad("runs from")} ${a.path ?? "unread"}`,
     `  ${pad("launchd")} ${l.label}: ${l.state}${"pid" in l && l.pid ? `, pid ${l.pid}` : ""}${"lastExit" in l && l.lastExit ? `, last exit ${l.lastExit}` : ""}`,
