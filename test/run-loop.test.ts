@@ -155,7 +155,7 @@ describe("check, log and the duplicates", () => {
     await b.agent.turn();
     await a.agent.readPeers();
     expect(await c.go("check", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe("taskbox-1: disk nearly full: the newest work is being ended. Fix: Free space");
+    expect(c.out.at(-1)).toBe("taskbox-1: the disk is nearly full: the newest work is ended. Fix: Free space");
     const log = join(b.dir, "Library", "Logs", "taskbox", "agent.log");
     mkdirSync(join(b.dir, "Library", "Logs", "taskbox"), { recursive: true });
     writeFileSync(log, "line one\nline two\n");

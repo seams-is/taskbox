@@ -123,7 +123,7 @@ describe("failure walks", () => {
     expect(word(b.m, b.now, BOX)?.word).toBe("Running");
     box.ok({ type: "facts", facts: { failing: ["disk-hard"] } });
     relay(box, b, BOX_KEY);
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "disk nearly full: the newest work is being ended", action: "Free space" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "the disk is nearly full: the newest work is ended", action: "Free space" });
     expect(box.item("new").ending).toEqual({ to: "failed", reason: "disk" });
     expect(box.item("old").state).toBe("running");
     box.ok({ type: "cleaned-up", id: "new" });
@@ -207,7 +207,7 @@ describe("failure walks", () => {
     box.ok({ type: "facts", facts: { failing: ["admin"] } });
     box.submit({ id: "j" }, box.from(MAC_B));
     expect(box.item("j").state).toBe("starting");
-    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", detail: "an admin must approve" });
+    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", detail: "an admin must approve the installer", action: "Ask an admin" });
     box.ok({ type: "facts", facts: { failing: [] } });
     box.ok({ type: "item-up", id: "j" });
     relay(box, b, BOX_KEY);
@@ -239,8 +239,8 @@ describe("headlines of the combined states (section 6)", () => {
     box.ok({ type: "pause-now", by: box.me() });
     for (const id of ["a", "ws"]) box.ok({ type: "cleaned-up", id });
     expect(self()).toMatchObject({ word: "Paused", detail: "by taskbox-1", action: "Resume" });
-    box.ok({ type: "facts", facts: { failing: ["github"] } });
-    expect(self()).toMatchObject({ word: "Needs you", detail: "GitHub jobs: reconnect GitHub", action: "Reconnect GitHub" });
+    box.ok({ type: "facts", facts: { failing: ["clock"] } });
+    expect(self()).toMatchObject({ word: "Needs you", detail: "the clock is more than 5 min off", action: "Open Date & Time" });
     box.ok({ type: "facts", facts: { failing: ["memory"] } });
     expect(self().word).toBe("Paused"); // memory pressure is a reason, not Needs you
     box.ok({ type: "resume", by: box.me(), generation: box.m.admission.generation });

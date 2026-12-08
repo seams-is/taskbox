@@ -7,6 +7,7 @@ import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG } from "./report.ts";
+import { RELEASES_REPO } from "./update/release.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -119,7 +120,11 @@ export function line(name: string, h: Headline | undefined, now: number, width =
 }
 
 // The command that does an action the engine names, where the CLI has one.
-const COMMANDS: Record<string, string> = { "Connect GitHub": "taskbox connect github", "Reconnect GitHub": "taskbox connect github" };
+const COMMANDS: Record<string, string> = {
+  "Connect GitHub": "taskbox connect github",
+  "Reconnect GitHub": "taskbox connect github",
+  "Open installer": `open https://github.com/${RELEASES_REPO}/releases/latest, then open the Taskbox pkg`,
+};
 const commandFor = (action: string) => COMMANDS[action] ?? action;
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
 export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
@@ -266,8 +271,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const { on } = await macOf(rest);
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
-      // A check that is a service's own need is said once, on the services it holds.
-      const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.wait);
+      // A service's own check is said once, on the service it holds.
+      const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
       const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
       if (!failing.length && !waiting.length) return io.out(`${r.name}: every check passes.`), 0;
       for (const c of failing) {

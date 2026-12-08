@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Account, create, migrate, type Model, type Offers, offerRows, stored, view } from "../src/engine/index.ts";
+import { type Account, CHECK_INFO, create, migrate, type Model, type Offers, offerRows, stored, view } from "../src/engine/index.ts";
 import { DISK_HARD_GB, DISK_VM_GB, OSASCRIPT, realHost, type SetupHost } from "../src/shell/host.ts";
 import type { Runner } from "../src/shell/run.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -67,10 +67,8 @@ describe("a Mac short on space", () => {
     expect(rows(b.m)).toEqual({ vm: "waiting-for-setup", host: "active", github: "waiting-for-setup" });
     const v = view(b.m, b.now);
     expect(v.self.word).toBe("Ready");
-    expect(v.needsYou).toEqual([
-      { mac: b.m.self.name, text: "VM work: VMs need 60 GB free; this Mac has 22 GB", action: "Free space" },
-      { mac: b.m.self.name, text: "GitHub jobs: VMs need 60 GB free; this Mac has 22 GB", action: "Free space" },
-    ]);
+    expect(v.needsYou).toEqual([{ mac: b.m.self.name, text: "VM work: needs 60 GB free; this Mac has 22 GB", action: "Free space" }]);
+    expect(v.offered.find((r) => r.type === "github")).toMatchObject({ detail: "waiting for VM work", action: "" });
   });
 
   test("VM work waits and host work runs; freed space starts the VM work with nothing pressed", () => {
@@ -181,5 +179,42 @@ describe("an rc.3 Mac stuck in setup on the old disk check", () => {
     expect(JSON.stringify(view(x.a.agent.model, x.a.agent.now))).not.toMatch(/93 GB/);
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
     expect(x.a.agent.model.install.state).toBe("installed");
+  });
+});
+
+describe("one problem is said once, in plain words", () => {
+  const said = (b: ReturnType<typeof installed>) => {
+    const v = view(b.m, b.now);
+    return { self: v.self, needsYou: v.needsYou.map((n) => `${n.text} [${n.action}]`), rows: v.offered.map((r) => `${r.name}: ${[r.word, r.detail].filter(Boolean).join(", ")}`) };
+  };
+
+  test("the network helper missing: VM work waits for it with Open installer; GitHub jobs waits for VM work; the headline stays Ready", () => {
+    const b = installed();
+    b.ok({ type: "facts", facts: { failing: ["softnet"] } });
+    expect(said(b)).toEqual({
+      self: { word: "Ready", detail: "waiting for work" },
+      needsYou: ["VM work: needs taskbox's network helper, which the installer adds [Open installer]"],
+      rows: ["VM work: Waiting for setup, needs taskbox's network helper, which the installer adds", "Host work: Active", "GitHub jobs: Waiting for setup, waiting for VM work"],
+    });
+  });
+
+  test("GitHub jobs offered without VM work says the reason itself", () => {
+    const b = installed({ vm: false, host: false, github: true, noSecrets: false });
+    b.ok({ type: "facts", facts: { failing: ["softnet"] } });
+    expect(said(b).needsYou).toEqual(["GitHub jobs: needs taskbox's network helper, which the installer adds [Open installer]"]);
+  });
+
+  test("a Mac's own problem is its headline's one reason; its services only say this Mac needs you", () => {
+    const b = installed();
+    b.ok({ type: "facts", facts: { failing: ["disk-hard"] } });
+    const s = said(b);
+    expect(s.self).toEqual({ word: "Needs you", detail: "the disk is nearly full: the newest work is ended", action: "Free space" });
+    expect(s.needsYou).toEqual(["the disk is nearly full: the newest work is ended [Free space]"]);
+    expect(s.rows).toEqual(["VM work: Error, this Mac needs you", "Host work: Error, this Mac needs you", "GitHub jobs: Error, this Mac needs you"]);
+  });
+
+  test("no check's words name another service, nest a headline, or use jargon", () => {
+    for (const c of Object.values(CHECK_INFO)) expect(c.text).not.toMatch(/Softnet|missing or changed|VM work:|GitHub jobs:|Needs you/);
+    expect(CHECK_INFO.softnet.fix).toBe("Open installer");
   });
 });

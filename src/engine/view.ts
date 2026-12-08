@@ -58,7 +58,7 @@ export function headline(s: StatusAnswer): Headline {
   if (s.install === "removing") return { word: "Removing", detail: "" };
   if (s.health === "failing") return { word: "Needs you", detail: `taskbox stopped moving: ${BUG}`, action: "Report a bug" };
   if (s.health === "needs-you") {
-    const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.wait);
+    const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.row);
     return { word: "Needs you", detail: c?.text ?? "a check failed", ...(c?.fix ? { action: c.fix } : {}) };
   }
   if (s.admission === "paused") return { word: "Paused", detail: `by ${s.pausedBy}${active.length ? `; ${active.length} finishing` : ""}`, since: s.pausedSince, ...(active.length ? {} : { action: "Resume" }) };
