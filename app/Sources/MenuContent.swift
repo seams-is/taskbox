@@ -237,8 +237,8 @@ struct MacRow: View {
       }
       if let offers { Text(offers).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       ForEach(items.filter(\.live)) { i in
-        // A waiting item says what it waits for.
-        let why = i.state == "waiting" ? i.reason.map { ": \($0)" } ?? "" : ""
+        // A waiting item says what it waits for; a starting one, what it is doing (its image's download).
+        let why = i.state == "waiting" || i.state == "starting" ? i.reason.map { ": \($0)" } ?? "" : ""
         Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
@@ -347,7 +347,7 @@ struct ServiceLine: View {
       if let u = service.url, let url = URL(string: u) {
         Link(u, destination: url).font(.caption)
       } else {
-        Text("Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
+        Text(service.reason.map { "Starting: \($0)" } ?? "Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
       }
     }
   }

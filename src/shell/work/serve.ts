@@ -276,6 +276,7 @@ export class Services {
     run.ctx = ctx;
     run.cleaning = true;
     for (const s of run.stops.splice(0)) s();
+    run.pulling?.();
     run.clone?.kill("KILL");
     run.tunnel?.kill("KILL");
     run.cmd?.kill("KILL");

@@ -80,7 +80,8 @@ export class Tart {
     }
   }
 
-  // A clone may pull its image first, for many minutes: started, so whoever stops the VM can end it.
+  // An image's download (pull.ts), however long it takes, and a clone from the image once it is here.
+  pulling = (image: string, onLine: (l: string) => void): Child => this.p.start({ argv: [this.c.bin, "pull", image], env: this.env, onLine });
   cloning = (image: string, vm: string, onLine: (l: string) => void): Child => this.p.start({ argv: [this.c.bin, "clone", image, vm], env: this.env, onLine });
   set = (vm: string, memoryMB: number, cpus?: number) => this.run(["set", vm, "--memory", String(memoryMB), ...(cpus ? ["--cpu", String(cpus)] : [])], 30_000);
 

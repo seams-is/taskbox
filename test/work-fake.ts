@@ -76,7 +76,10 @@ export class FakeMac implements Procs {
   commands = new Map<string, Behave>();
   tartFails = new Map<string, string>(); // tart verb -> stderr, to make it fail
   guestAnswersAfter = 0;
-  holdClones = false; // a clone still pulling its image: it ends only when killed, and leaves no VM
+  holdClones = false; // a clone that never ends until killed, and leaves no VM
+  images = new Set<string>(); // images Tart has pulled
+  // How tart pull behaves; by default it says a little and the image is here.
+  pullDoes?: Behave;
   private guestTries = 0;
   // /usr/bin/curl on the box: the outside check. Default: the URL's name doesn't resolve yet.
   curl: (argv: string[]) => { out: string; code?: number } = () => ({ out: "{}" });
@@ -181,7 +184,12 @@ export class FakeMac implements Procs {
     }
     switch (verb) {
       case "list":
-        c.line(JSON.stringify([...this.vms].map(([Name, v]) => ({ Name, Source: "local", Running: !!v.child && !v.child.done, State: v.child && !v.child.done ? "running" : "stopped" }))));
+        c.line(JSON.stringify([...[...this.vms].map(([Name, v]) => ({ Name, Source: "local", Running: !!v.child && !v.child.done, State: v.child && !v.child.done ? "running" : "stopped" })), ...[...this.images].map((Name) => ({ Name, Source: "OCI", Running: false, State: "stopped" }))]));
+        return c.exit();
+      case "pull":
+        if (this.pullDoes) return this.pullDoes(a, c);
+        c.line("pulling manifest...");
+        this.images.add(r[0]!);
         return c.exit();
       case "get": {
         const v = this.vms.get(r[0]!);

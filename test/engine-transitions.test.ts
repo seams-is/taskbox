@@ -4,7 +4,7 @@ import { BUG } from "../src/engine/report.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
-  type Model, view,
+  type Model, SERVICE_START_MS, status, view,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
@@ -857,7 +857,7 @@ describe("Service", () => {
     b.no({ type: "close", by: b.me(), id: "nope" }, /no service nope/);
   });
 
-  test("SV6: a service closes by itself when its time runs out, live or still starting", () => {
+  test("SV6: a live service closes by itself when its time runs out", () => {
     const b = installed(ALL_OFFERS, MANY);
     live(b);
     checked(b, 59 * M);
@@ -867,8 +867,26 @@ describe("Service", () => {
     expect(b.service("web").ending).toEqual({ to: "closed", reason: "its time ran out" });
     b.ok({ type: "service-closed", id: "web" });
     expect(b.service("web").state).toBe("closed");
+  });
+
+  test("SV.wait: a service's time counts from when it goes live; Starting (a slow download) never eats it", () => {
+    const b = installed(ALL_OFFERS, MANY);
     b.serve({ id: "short", forMs: M });
-    b.tick(M);
+    for (let i = 0; i < 40; i++) {
+      b.at(M).ok({ type: "service-beat", id: "short", until: b.now + 45 * M, doing: "Downloading the Linux image" });
+      b.tick();
+    }
+    expect(b.service("short").state).toBe("starting");
+    expect(b.service("short").until).toBe(b.now + M);
+    b.ok({ type: "extend", by: b.me(), id: "short", forMs: 30 * M });
+    b.tick(10 * M);
+    expect(b.service("short").until).toBe(b.now + 31 * M);
+    b.at(2 * M).ok({ type: "service-live", id: "short", url: "https://short.example.com" });
+    expect(b.service("short").until).toBe(b.now + 31 * M);
+    checked(b, 30 * M, "short");
+    b.tick();
+    expect(b.service("short").state).toBe("live");
+    expect(b.tick(M).fired).toContain("SV6(short)");
     expect(b.service("short").ending?.reason).toBe("its time ran out");
   });
 
@@ -1022,5 +1040,25 @@ describe("security review fixes", () => {
     expect(d.m.peers[MAC_C]?.pairing).toBe("pairing");
     d.ok({ type: "cancel-pairing", by: d.me(), peer: MAC_C });
     expect(d.m.peers[MAC_C]?.pairing).toBe("not-paired");
+  });
+});
+
+describe("SV.beat: a service downloading its image", () => {
+  test("the engine keeps a downloading service starting past 5 min, shows what it does, then gives it 5 min from its VM's start", () => {
+    const b = installed();
+    b.ok({ type: "serve", by: b.me(), service: { id: "web", port: 8000, memoryGB: 2, forMs: 3 * H, exit: "cloudflare-quick" } });
+    for (let i = 1; i <= 8; i++) {
+      b.at(M).ok({ type: "service-beat", id: "web", until: b.now + 45 * M, doing: `Downloading the Linux image: ${i * 10}% of 3.1 GB` });
+      b.tick();
+    }
+    expect(b.service("web").state).toBe("starting");
+    expect(status(b.m, b.now).services![0]!.reason).toBe("Downloading the Linux image: 80% of 3.1 GB");
+    b.ok({ type: "service-beat", id: "web", until: b.now + SERVICE_START_MS, doing: "starting its VM" });
+    b.tick(SERVICE_START_MS - 1_000);
+    expect(b.service("web").state).toBe("starting");
+    b.tick(2_000);
+    expect(b.service("web").state).toBe("closing");
+    expect(b.service("web").doing).toBeUndefined();
+    expect(b.service("web").ending!.reason).toMatch(/not live within 5 min/);
   });
 });

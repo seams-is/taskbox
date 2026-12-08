@@ -87,7 +87,7 @@ the Mac named as its last word.
   taskbox job cancel ID [MAC]            stop a job; taskbox job end ID [MAC] ends a workspace
 
   taskbox serve DIR|REPO@REF PORT [--for 1h] [--domain HOST] [--on MAC] [-- COMMAND...]
-                                         a public URL for a server in its own Linux VM, closed after --for
+                                         a public URL for a server in its own Linux VM, closed --for after it goes live
                                          (1 min to 24 h). Default: a Cloudflare quick tunnel, no account;
                                          --domain HOST uses your own tunnel, its token in TUNNEL_TOKEN:
                                          a tunnel for this alone, its token rotated once the service closes.
@@ -435,7 +435,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!list.length) return io.out("No services."), 0;
       for (const { mac, s } of list) {
         const open = s.state === "starting" || s.state === "live";
-        io.out(`${mac.padEnd(14)} ${s.id.padEnd(16)} ${s.state.padEnd(9)} ${s.url ?? ""}${open ? `  closes ${hhmm(s.until)}` : s.reason ? `  ${s.reason}` : ""}`);
+        io.out(`${mac.padEnd(14)} ${s.id.padEnd(16)} ${s.state.padEnd(9)} ${s.url ?? ""}${open ? `  closes ${hhmm(s.until)}${s.state === "starting" && s.reason ? `  ${s.reason}` : ""}` : s.reason ? `  ${s.reason}` : ""}`);
       }
       return 0;
     }
@@ -749,17 +749,25 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const where = on ?? "this Mac";
   io.out(`${id}: starting on ${where} in its own Linux VM...`);
   if (domain) io.out(`  Your tunnel's token goes to cloudflared in the VM, not to your server. Use a tunnel made for ${domain} alone, and rotate its token in Cloudflare once the service closes.`);
+  // While its image downloads it says how far, and the wait counts from the last word it gave.
+  let said = "";
+  let heard = t0;
   for (;;) {
     await io.sleep(on ? 2_000 : 1_000);
     const v = await io.call(on ? { op: "read", peer: on } : { op: "view" });
     const s = servicesOf(v).find((x) => x.s.id === id && x.mac === (on ?? v.name))?.s;
+    if (s?.state === "starting" && s.reason && s.reason !== said) {
+      said = s.reason;
+      heard = now();
+      io.out(`  ${said}`);
+    }
     if (s?.state === "live") {
       io.out(s.url!);
       io.out(`  live in ${((now() - t0) / 1000).toFixed(1)} s on ${where}; closes at ${hhmm(s.until)}. taskbox close ${id}, or taskbox extend ${id} 30m`);
       return 0;
     }
     if (s && s.state !== "starting") return fail(`${id} didn't go live: ${s.reason ?? s.state}`);
-    if (now() - t0 > 6 * 60_000) return fail(`${id} isn't live after 6 min. taskbox services shows it; taskbox close ${id} ends it.`);
+    if (now() - heard > 6 * 60_000) return fail(`${id} isn't live, and has said nothing new for 6 min. taskbox services shows it; taskbox close ${id} ends it.`);
   }
 }
 

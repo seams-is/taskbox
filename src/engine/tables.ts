@@ -496,6 +496,7 @@ export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github"
 }
 const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
   const it = item(c);
+  delete it.doing;
   it.ending = { to: to === "closed" ? "cancelled" : to, reason };
   it.lease = c.now + ENDING_MS;
   c.out.push({ do: "clean-up", id: it.id });
@@ -575,6 +576,7 @@ const itemRows: Row[] = [
     run: (c) => {
       const it = item(c);
       it.reason = "a VM outside taskbox is using a slot";
+      delete it.doing;
       delete it.lease;
       delete it.vm;
       delete it.startedAt;
@@ -585,13 +587,14 @@ const itemRows: Row[] = [
     run: (c) => {
       const it = item(c);
       it.ran = true;
+      delete it.doing;
       it.lease = c.now + RUN_LEASE_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
       if (it.wholeMac && it.from !== c.m.self.name)
         c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: Pause now in Taskbox's menu, or taskbox job end ${it.id} on this Mac.` });
     },
   },
-  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },
+  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).why ?? E<"item-start-failed">(c).reason) },
   { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
@@ -671,7 +674,11 @@ const itemRows: Row[] = [
     id: "W.beat", dim: "item", on: ["item-beat"], from: ["starting", "running"], to: KEEP,
     guard: (c) => (E<"item-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
     run: (c) => {
-      item(c).lease = Math.max(item(c).lease ?? 0, E<"item-beat">(c).until);
+      const it = item(c);
+      const { until, doing } = E<"item-beat">(c);
+      it.lease = Math.max(it.lease ?? 0, until);
+      if (doing && it.state === "starting") it.doing = doing;
+      else if (doing !== undefined) delete it.doing;
     },
   },
 ];
@@ -694,6 +701,8 @@ function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
 const svc = (c: Ctx) => c.m.services[c.key]!;
 const closeTo = (c: Ctx, to: "closed" | "failed", reason: string) => {
   const sv = svc(c);
+  delete sv.doing;
+  delete sv.counted;
   sv.ending = { to, reason };
   sv.lease = c.now + SERVICE_CLOSING_MS;
   c.out.push({ do: "close-service", id: sv.id });
@@ -703,6 +712,12 @@ const closedAs = (c: Ctx) => {
   sv.reason = sv.ending!.reason;
   delete sv.ending;
   if (sv.from !== c.m.self.name) c.out.push({ do: "tell", mac: sv.from, id: sv.id, text: sv.reason });
+};
+// The time it asked for is time live: what Starting takes (an image's download, say) is given back to it.
+const credit = (c: Ctx) => {
+  const sv = svc(c);
+  sv.until += c.now - (sv.counted ?? sv.startedAt);
+  sv.counted = c.now;
 };
 const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease current");
 const OPEN: readonly ServiceState[] = ["starting", "live"];
@@ -731,7 +746,10 @@ const serviceRows: Row[] = [
     guard: (c) => (/^https:\/\/[^\s/]+\/?$/.test(E<"service-live">(c).url) ? undefined : "a service's URL is https://HOST"),
     run: (c) => {
       const sv = svc(c);
+      credit(c);
+      delete sv.counted;
       sv.url = E<"service-live">(c).url;
+      delete sv.doing;
       sv.checkedAt = c.now;
       sv.lease = c.now + SERVICE_CHECK_MS;
     },
@@ -758,9 +776,21 @@ const serviceRows: Row[] = [
     },
   },
   { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
+  { id: "SV.wait", dim: "service", on: ["tick"], from: ["starting"], to: KEEP, guard: (c) => (c.now > (svc(c).counted ?? svc(c).startedAt) ? undefined : "counted to now"), run: credit },
   { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
   { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
   { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "its URL stopped answering from outside for 2 min") },
+  {
+    id: "SV.beat", dim: "service", on: ["service-beat"], from: ["starting"], to: KEEP,
+    guard: (c) => (E<"service-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
+    run: (c) => {
+      const sv = svc(c);
+      const { until, doing } = E<"service-beat">(c);
+      sv.lease = until;
+      if (doing) sv.doing = doing;
+      else if (doing !== undefined) delete sv.doing;
+    },
+  },
   { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
   { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
   {

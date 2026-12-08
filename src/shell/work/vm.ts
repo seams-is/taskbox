@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Facts, ItemSpec } from "../../engine/index.ts";
+import { BUG, type Facts, type ItemSpec, SERVICE_START_MS, START_MS } from "../../engine/index.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
@@ -13,6 +13,7 @@ import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
+import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Services } from "./serve.ts";
 
 type Os = "macos" | "linux";
@@ -52,7 +53,10 @@ export interface RunnerHub {
 }
 
 export const GUEST_UP_TRIES = 90;
+// A clone from an image already on this Mac: a copy-on-write copy, seconds. Downloads are pull.ts's, untimed.
 export const CLONE_MS = 15 * 60_000;
+// A download's progress reaches the engine (and every Mac's status) at most this often.
+export const PROGRESS_MS = 15_000;
 
 export interface VmRun {
   vm: string;
@@ -62,6 +66,8 @@ export interface VmRun {
   service?: string; // or the service it holds (serve.ts)
   tunnel?: Child; // a service's way out, beside its server (cmd)
   f?: Folder;
+  pulling?: () => void; // waiting for its image's download (pull.ts): stopping the VM stops the waiting
+  shown?: { at: number; tenth: number }; // the download's progress last told
   clone?: Child; // its image's clone, while it runs: stopping the VM ends it
   boot?: Child;
   cmd?: Child;
@@ -85,11 +91,13 @@ export class VmExecutor implements Executor {
   readonly runs = new Map<string, VmRun>();
   private told = new Set<string>();
   private services: Services;
+  readonly pulls: Pulls;
   constructor(
     private d: WorkDeps,
     private hub?: RunnerHub,
   ) {
     this.services = new Services(this, d);
+    this.pulls = new Pulls(d.tart, d.procs);
   }
 
   takes(e: WorkEffect, ctx: ExecutorCtx): boolean {
@@ -127,9 +135,11 @@ export class VmExecutor implements Executor {
 
   // The process is ending: every VM of this agent's is killed and deleted, and none of it is reported.
   async halt(): Promise<void> {
+    this.pulls.halt();
     const runs = [...this.runs.values()];
     for (const r of runs) {
       r.cleaning = true;
+      r.pulling?.();
       for (const s of r.stops.splice(0)) s();
     }
     await Promise.race([Promise.all(runs.map((r) => this.forceStop(r.vm).catch(() => {}))), this.d.procs.sleep(20_000)]);
@@ -159,7 +169,7 @@ export class VmExecutor implements Executor {
     const seen = new Map<string, VmSeen>();
     for (const r of this.runs.values()) {
       const pid = (r.clone ?? r.boot)?.pid;
-      seen.set(r.vm, { name: r.vm, state: r.cleaning ? "stopping" : r.ended ? "stopped" : r.clone ? "cloning" : r.booted ? "running" : "starting", ...(pid ? { pid } : {}) });
+      seen.set(r.vm, { name: r.vm, state: r.cleaning ? "stopping" : r.ended ? "stopped" : r.clone || r.pulling ? "cloning" : r.booted ? "running" : "starting", ...(pid ? { pid } : {}) });
     }
     for (const v of (await this.d.guard.vms()) ?? []) if (v.taskbox && !seen.has(v.name)) seen.set(v.name, { name: v.name, state: "running", pid: v.pid });
     for (const v of (await this.d.tart.list()) ?? []) if (v.Source === "local" && OWN_VM.test(v.Name) && !seen.has(v.Name)) seen.set(v.Name, { name: v.Name, state: v.Running ? "running" : "stopped" });
@@ -173,9 +183,10 @@ export class VmExecutor implements Executor {
     if (run.f) appendLog(run.f, `taskbox: ${line}`);
   }
 
+  // why becomes the item's reason, so the Mac that sent it reads what happened, never a bare "vm".
   private failed(run: VmRun, reason: "prestart" | "vm" | "runner", why: string): void {
     this.note(run, why);
-    if (run.id) run.ctx.report({ type: "item-start-failed", id: run.id, reason });
+    if (run.id) run.ctx.report({ type: "item-start-failed", id: run.id, reason, why: why || reason });
   }
 
   // --- Items: jobs and sandboxes ---
@@ -250,10 +261,20 @@ export class VmExecutor implements Executor {
     run.stops.push(keepLease(this.d, run.ctx, run.id!, maxMinutes));
   }
 
-  // Clone, size, boot, wait for the guest's agent, seal. undefined when the VM is up.
+  // Download (shared, untimed), clone, size, boot, wait for the guest's agent, seal. undefined when the VM is up.
   async bootVm(run: VmRun, image: string, memoryGB: number, cpus?: number): Promise<string | undefined> {
     const t = this.d.tart;
     if (run.cleaning) return undefined;
+    const what = `the ${run.kind === "linux" ? "Linux" : "macOS"} image`;
+    const w = this.pulls.get(image, (p) => this.progress(run, what, p));
+    run.pulling = w.leave;
+    const pulled = await w.done;
+    run.pulling = undefined;
+    if (run.cleaning) return undefined;
+    if (pulled === null) return "it was stopped while its image downloaded";
+    if (pulled) return `${what} (${image}) couldn't be downloaded: ${pulled}. Check this Mac's internet connection, then try again: the download starts over.`;
+    // Its image is here: a service's 5 minutes to go live count from now, as its VM starts.
+    if (run.shown) this.beat(run, "starting its VM", run.service ? SERVICE_START_MS : START_MS);
     const said: string[] = [];
     const clone = t.cloning(image, run.vm, (l) => said.push(l));
     run.clone = clone;
@@ -262,7 +283,7 @@ export class VmExecutor implements Executor {
     late();
     run.clone = undefined;
     if (run.cleaning) return undefined;
-    if (!("code" in exit && exit.code === 0)) return `the image couldn't be cloned (${exitText(exit)}): ${said.join("\n").trim().slice(-200)}`;
+    if (!("code" in exit && exit.code === 0)) return `${what} (${image}) is on this Mac but couldn't be copied into a VM: Tart ended with ${exitText(exit)}: ${said.join(" / ").trim().slice(-300) || "it said nothing"}. Check the Mac has free space (taskbox check); if it does, this is ${BUG}.`;
     if (memoryGB > 0 || cpus) {
       const s = await t.set(run.vm, Math.round((memoryGB || 4) * 1024), cpus);
       if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
@@ -300,6 +321,27 @@ export class VmExecutor implements Executor {
     return undefined;
   }
 
+  // A download's progress: in the log at each tenth, and as what the item or service is doing (its row in status,
+  // on every Mac) at most every PROGRESS_MS. Each report renews its start lease: a moving download never times out.
+  private progress(run: VmRun, what: string, p: PullProgress): void {
+    const text = `Downloading ${what}${p.percent === undefined ? "" : `: ${progressText(p)}`}`;
+    const now = this.d.procs.now();
+    const tenth = Math.floor((p.percent ?? 0) / 10);
+    const last = run.shown;
+    if (!last || tenth > last.tenth) this.note(run, text);
+    if ((run.id || run.service) && (!last || now - last.at >= PROGRESS_MS)) {
+      // A moving download's lease reaches past the stall limit, so only a stall (pull.ts) ends it.
+      this.beat(run, text, START_MS);
+      run.shown = { at: now, tenth };
+    } else run.shown = { at: last?.at ?? now, tenth: Math.max(tenth, last?.tenth ?? 0) };
+  }
+
+  private beat(run: VmRun, doing: string, ms: number): void {
+    const until = this.d.procs.now() + ms;
+    if (run.service) run.ctx.report({ type: "service-beat", id: run.service, until, doing });
+    else if (run.id) run.ctx.report({ type: "item-beat", id: run.id, until, doing });
+  }
+
   // Ending: outputs out, the command and the VM stopped, the VM deleted, the runner deleted.
   private async cleanUp(id: string, ctx: ExecutorCtx): Promise<void> {
     const run = this.byId(id);
@@ -316,6 +358,7 @@ export class VmExecutor implements Executor {
     run.ctx = ctx;
     run.cleaning = true;
     for (const s of run.stops.splice(0)) s();
+    run.pulling?.();
     run.clone?.kill("KILL");
     await run.starting;
     const o = orderOf(ctx.payload(id), true);
@@ -487,6 +530,7 @@ export class VmExecutor implements Executor {
       ctx.log(`${vm}: stopping the warm VM: ${why}`);
       run.cleaning = true;
       for (const s of run.stops.splice(0)) s();
+      run.pulling?.();
       run.clone?.kill("KILL");
       run.cmd?.kill("KILL");
       await run.starting;
@@ -505,6 +549,7 @@ export class VmExecutor implements Executor {
   private async forceStop(vm: string): Promise<void> {
     if (!OWN_VM.test(vm)) return;
     const run = this.runs.get(vm);
+    run?.pulling?.();
     run?.clone?.kill("KILL");
     run?.cmd?.kill("KILL");
     run?.tunnel?.kill("KILL");
