@@ -51,6 +51,7 @@ describe("2. An item runs at most once", () => {
     expect(b.item("j")).toMatchObject({ state: "failed", reason: "interrupted" });
     expect(b.submit({ id: "j" }).fired).toEqual(["W2.x(j)"]);
     b.no({ type: "item-up", id: "j" });
+    b.ok({ type: "requirement", need: "github", state: "done" }); // proved again after the start
     b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
     b.no({ type: "warm-took-job", vm: "warm-1", item: { id: "j", kind: "linux", shape: "job", memoryGB: 0 } });
     expect(b.item("j").state).toBe("failed");

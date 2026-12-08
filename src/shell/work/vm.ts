@@ -52,6 +52,7 @@ export interface RunnerHub {
 }
 
 export const GUEST_UP_TRIES = 90;
+export const CLONE_MS = 15 * 60_000;
 
 export interface VmRun {
   vm: string;
@@ -61,6 +62,7 @@ export interface VmRun {
   service?: string; // or the service it holds (serve.ts)
   tunnel?: Child; // a service's way out, beside its server (cmd)
   f?: Folder;
+  clone?: Child; // its image's clone, while it runs: stopping the VM ends it
   boot?: Child;
   cmd?: Child;
   booted: boolean;
@@ -228,8 +230,16 @@ export class VmExecutor implements Executor {
   // Clone, size, boot, wait for the guest's agent, seal. undefined when the VM is up.
   async bootVm(run: VmRun, image: string, memoryGB: number, cpus?: number): Promise<string | undefined> {
     const t = this.d.tart;
-    const c = await t.clone(image, run.vm);
-    if (!c.ok) return `the image couldn't be cloned: ${c.stderr.trim().slice(0, 200)}`;
+    if (run.cleaning) return undefined;
+    const said: string[] = [];
+    const clone = t.cloning(image, run.vm, (l) => said.push(l));
+    run.clone = clone;
+    const late = this.d.procs.after(CLONE_MS, () => clone.kill("KILL"));
+    const exit = await clone.exited;
+    late();
+    run.clone = undefined;
+    if (run.cleaning) return undefined;
+    if (!("code" in exit && exit.code === 0)) return `the image couldn't be cloned (${exitText(exit)}): ${said.join("\n").trim().slice(-200)}`;
     if (memoryGB > 0 || cpus) {
       const s = await t.set(run.vm, Math.round((memoryGB || 4) * 1024), cpus);
       if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
@@ -283,6 +293,7 @@ export class VmExecutor implements Executor {
     run.ctx = ctx;
     run.cleaning = true;
     for (const s of run.stops.splice(0)) s();
+    run.clone?.kill("KILL");
     await run.starting;
     const o = orderOf(ctx.payload(id), true);
     if (typeof o !== "string" && o.outputs?.length && run.booted && !run.ended && run.f) await this.fetchOutputs(run, o.outputs);
@@ -453,6 +464,7 @@ export class VmExecutor implements Executor {
       ctx.log(`${vm}: stopping the warm VM: ${why}`);
       run.cleaning = true;
       for (const s of run.stops.splice(0)) s();
+      run.clone?.kill("KILL");
       run.cmd?.kill("KILL");
       await run.starting;
       // A job it took and this box refused: the engine never made an item, and the warm VM is already gone there.
@@ -470,6 +482,7 @@ export class VmExecutor implements Executor {
   private async forceStop(vm: string): Promise<void> {
     if (!OWN_VM.test(vm)) return;
     const run = this.runs.get(vm);
+    run?.clone?.kill("KILL");
     run?.cmd?.kill("KILL");
     run?.tunnel?.kill("KILL");
     if (run?.boot) run.boot.kill("KILL");

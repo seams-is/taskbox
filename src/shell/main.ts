@@ -21,6 +21,7 @@ export interface Io {
   folder?(path: string): string | undefined;
   env?(name: string): string | undefined;
   connectGithub?(org: string, mac: string): Promise<boolean>; // runs here: the person's browser makes the App
+  connectedOrg?(): string | undefined; // the org this Mac's GitHub App is for, if one was made
   version?: string;
   // A job's code: the folder named, or the repo the CLI runs in at HEAD (undefined: in no repo). source.ts.
   pack?(dir?: string): Promise<Packed | { why: string } | undefined>;
@@ -81,7 +82,8 @@ the Mac named as its last word.
   taskbox update [--check] [--from DIR]  install the newest release once no work runs (DIR: a downloaded release)
   taskbox rollback                       go back to the version kept from the last update
   taskbox connect github                 connect GitHub for GitHub jobs: asks for the organisation, then
-                                         GitHub makes and installs this Mac's App in the browser
+                                         GitHub makes and installs this Mac's App in the browser; run
+                                         again, it reads GitHub again and opens what needs fixing
   taskbox version                        (or taskbox --version)`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
@@ -133,7 +135,7 @@ const COMMANDS: Record<string, string> = {
 };
 const commandFor = (action: string) => COMMANDS[action] ?? action;
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
-export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
+export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? `checked ${hhmm(r.checked)}` : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
 
 export function show(v: Record<string, unknown>, now: number, only?: string): string[] {
   const view = v.view as View;
@@ -196,6 +198,9 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   const [cmd, ...rest] = words;
   const fail = (why: string) => (io.out(why), 1);
   const answer = (r: Record<string, unknown>, what: string): number => (r.ok ? (io.out(what), 0) : fail(whyOf(r)));
+  // The person looks: GitHub is read again in the background; what shows now is the last read, with its time
+  // (an agent too old for it says no; that's fine).
+  const look = () => io.call({ op: "recheck" }).catch(() => undefined);
   const view = async () => {
     const v = await io.call({ op: "view" });
     if (!v.ok) throw new Stop(whyOf(v));
@@ -217,6 +222,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       io.out(USAGE);
       return 0;
     case "status": {
+      await look();
       const v = await view();
       if (flags.json) return io.out(JSON.stringify(v)), 0;
       for (const l of show(v, now(), rest[0])) io.out(l);
@@ -280,6 +286,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       return runJob(io, flags, send);
     case "check": {
       const { on } = await macOf(rest);
+      if (!on) await look();
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
       // A service's own check is said once, on the service it holds.
@@ -394,10 +401,11 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (rest[0] !== "github") return fail("taskbox connects only GitHub: taskbox connect github");
       if (!io.connectGithub || !io.tty) return fail("Connect GitHub needs a person at this Mac's screen: its browser makes the App.");
       const v = await view();
-      const org = rest[1] ?? (await io.prompt("Which GitHub organisation's jobs should this Mac run? ")).trim();
+      const org = rest[1] ?? io.connectedOrg?.() ?? (await io.prompt("Which GitHub organisation's jobs should this Mac run? ")).trim();
       if (!org) return fail("No organisation given, so nothing was made.");
-      if (!(await io.connectGithub(org, String(v.name)))) return 1;
-      return io.out("GitHub is connected. GitHub jobs turn Active here once taskbox has checked it, within a few seconds: taskbox status shows it."), 0;
+      const ok = await io.connectGithub(org, String(v.name));
+      await look();
+      return ok ? 0 : 1;
     }
     case "remove":
       return fail("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");

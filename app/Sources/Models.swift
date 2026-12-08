@@ -46,6 +46,7 @@ struct OfferedRow: Decodable, Identifiable {
   let word: String?
   let detail: String
   let action: String
+  let checked: Double? // GitHub jobs: when GitHub was last read (ms since 1970)
   var id: String { type }
 }
 

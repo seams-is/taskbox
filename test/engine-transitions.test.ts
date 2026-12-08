@@ -208,7 +208,7 @@ describe("Install", () => {
     const b = installed();
     b.ok({ type: "facts", facts: { vms: [{ name: "tb-old", os: "linux", taskbox: true, memoryGB: 8 }, { name: "mine", os: "macos", taskbox: false, memoryGB: 8 }] } });
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
-    expect(r.fired).toEqual(["REC"]);
+    expect(r.fired).toEqual(["REC", "RQ2(github)"]);
     expect(r.effects).toEqual([{ do: "delete-stale-runners" }, { do: "stop-vm", vm: "tb-old", why: "leak: no item owns it" }]);
   });
 });
@@ -456,7 +456,7 @@ describe("Item", () => {
     b.ok({ type: "item-finished", id: "e", result: "exit 0" });
     b.ok({ type: "item-up", id: "alive" });
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: ["alive"] });
-    expect(r.fired).toEqual(["REC", "W14a(s)", "W14b(r)", "W14c(e)"]);
+    expect(r.fired).toEqual(["REC", "RQ2(github)", "W14a(s)", "W14b(r)", "W14c(e)"]);
     for (const id of ["s", "r", "e"]) expect(b.item(id)).toMatchObject({ state: "failed", reason: "interrupted" });
     expect(b.item("alive").state).toBe("running");
   });
@@ -489,7 +489,7 @@ describe("Item", () => {
     expect(b.m.warm).toEqual({});
     b.ok({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 });
     const r = b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, github: false } });
-    expect(r.effects).toEqual([{ do: "stop-vm", vm: "warm-2", why: "GitHub jobs turned off" }]);
+    expect(r.effects).toEqual([{ do: "stop-vm", vm: "warm-2", why: "GitHub jobs aren't offered" }]);
   });
 });
 

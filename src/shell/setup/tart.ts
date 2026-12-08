@@ -42,8 +42,8 @@ export async function ensureTart(d: TartDeps): Promise<{ ok: true; path: string;
   const tools = toolsDir(d.support);
   mkdirSync(tools, { recursive: true, mode: 0o700 });
   const g = await get(d.fetch, pin.url, TART_MAX, 900_000);
-  if (!g.ok) return { ok: false, why: `Tart ${pin.version} couldn't be downloaded (${g.why}). Check this Mac's internet connection: taskbox tries again each minute.` };
-  if (createHash("sha256").update(g.value).digest("hex") !== pin.sha256) return { ok: false, why: `the Tart ${pin.version} download isn't the one taskbox pins, so it wasn't used: taskbox tries again each minute. If it says this twice, it's ${BUG}.` };
+  if (!g.ok) return { ok: false, why: `Tart ${pin.version} couldn't be downloaded (${g.why}; is this Mac online?): retrying each minute` };
+  if (createHash("sha256").update(g.value).digest("hex") !== pin.sha256) return { ok: false, why: `the Tart ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
   const tmp = join(tools, `.tart-${randomBytes(6).toString("hex")}`);
   try {
     mkdirSync(tmp, { mode: 0o700 });

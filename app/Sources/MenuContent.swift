@@ -43,6 +43,8 @@ struct MenuContent: View {
     }
     .padding(14)
     .frame(width: 360)
+    // The person looks: GitHub is read again now; what it says comes back through the feed.
+    .onAppear { Task { _ = await Agent.ask(["op": "recheck"]) } }
   }
 
   @ViewBuilder private func content(_ s: Snapshot) -> some View {
@@ -200,8 +202,10 @@ struct MacRow: View {
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
       }
       ForEach(items.filter(\.live)) { i in
-        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")")
-          .font(.caption).foregroundStyle(.secondary)
+        // A waiting item says what it waits for.
+        let why = i.state == "waiting" ? i.reason.map { ": \($0)" } ?? "" : ""
+        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
       ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : name, act: act) }
     }
@@ -223,9 +227,11 @@ struct MacRow: View {
 // What needs a person is also under Needs you, with its button.
 struct OfferedLine: View {
   let row: OfferedRow
+  private static let hhmm = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
 
   var body: some View {
-    let text = [row.word ?? row.state, row.detail].filter { !$0.isEmpty }.joined(separator: ", ")
+    let at = row.checked.map { "checked " + OfferedLine.hhmm.string(from: Date(timeIntervalSince1970: $0 / 1000)) } ?? "" // as the CLI says it
+    let text = [row.word ?? row.state, row.detail, at].filter { !$0.isEmpty }.joined(separator: ", ")
     Text("\(row.name ?? row.type): \(text)").font(.caption)
       .foregroundStyle(row.state == "active" ? Color.secondary : row.state == "error" ? Color.red : Color.orange)
       .fixedSize(horizontal: false, vertical: true)
