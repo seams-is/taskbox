@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUG, type Facts, type ItemSpec, START_MS } from "../../engine/index.ts";
+import { BUG, type Facts, type ItemSpec, SERVICE_START_MS, START_MS } from "../../engine/index.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
@@ -273,7 +273,8 @@ export class VmExecutor implements Executor {
     if (run.cleaning) return undefined;
     if (pulled === null) return "it was stopped while its image downloaded";
     if (pulled) return `${what} (${image}) couldn't be downloaded: ${pulled}. Check this Mac's internet connection, then try again: the download starts over.`;
-    if (run.shown && run.id) run.ctx.report({ type: "item-beat", id: run.id, until: this.d.procs.now() + START_MS, doing: "starting its VM" });
+    // Its image is here: a service's 5 minutes to go live count from now, as its VM starts.
+    if (run.shown) this.beat(run, "starting its VM", run.service ? SERVICE_START_MS : START_MS);
     const said: string[] = [];
     const clone = t.cloning(image, run.vm, (l) => said.push(l));
     run.clone = clone;
@@ -320,18 +321,25 @@ export class VmExecutor implements Executor {
     return undefined;
   }
 
-  // A download's progress: in the item's log at each tenth, and as what the item is doing (its row in status, on
-  // every Mac) at most every PROGRESS_MS. Each report renews the item's start lease: a moving download never times out.
+  // A download's progress: in the log at each tenth, and as what the item or service is doing (its row in status,
+  // on every Mac) at most every PROGRESS_MS. Each report renews its start lease: a moving download never times out.
   private progress(run: VmRun, what: string, p: PullProgress): void {
     const text = `Downloading ${what}${p.percent === undefined ? "" : `: ${progressText(p)}`}`;
     const now = this.d.procs.now();
     const tenth = Math.floor((p.percent ?? 0) / 10);
     const last = run.shown;
     if (!last || tenth > last.tenth) this.note(run, text);
-    if (run.id && (!last || now - last.at >= PROGRESS_MS)) {
-      run.ctx.report({ type: "item-beat", id: run.id, until: now + START_MS, doing: text });
+    if ((run.id || run.service) && (!last || now - last.at >= PROGRESS_MS)) {
+      // A moving download's lease reaches past the stall limit, so only a stall (pull.ts) ends it.
+      this.beat(run, text, START_MS);
       run.shown = { at: now, tenth };
     } else run.shown = { at: last?.at ?? now, tenth: Math.max(tenth, last?.tenth ?? 0) };
+  }
+
+  private beat(run: VmRun, doing: string, ms: number): void {
+    const until = this.d.procs.now() + ms;
+    if (run.service) run.ctx.report({ type: "service-beat", id: run.service, until, doing });
+    else if (run.id) run.ctx.report({ type: "item-beat", id: run.id, until, doing });
   }
 
   // Ending: outputs out, the command and the VM stopped, the VM deleted, the runner deleted.

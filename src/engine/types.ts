@@ -111,6 +111,7 @@ export interface Service extends ServiceSpec {
   checkedAt?: number; // the last outside check that passed
   ending?: { to: "closed" | "failed"; reason: string };
   reason?: string;
+  doing?: string; // while Starting: what it is doing now (its image's download), shown in place of a reason
 }
 
 export interface Item extends ItemSpec {
@@ -339,6 +340,9 @@ export type Fact =
   | { type: "service-live"; id: string; url: string }
   | { type: "service-check"; id: string; ok: boolean }
   | { type: "service-start-failed"; id: string; reason: string }
+  // While Starting, from its executor: the lease set to until (a download that moves; then 5 min once its VM
+  // boots), and what it is doing now.
+  | { type: "service-beat"; id: string; until: number; doing?: string }
   | { type: "service-lost"; id: string; reason: "vm" | "server" | "tunnel" }
   | { type: "service-closed"; id: string }
   | { type: "warm-wanted"; vm: string; kind: "macos" | "linux"; memoryGB: number }

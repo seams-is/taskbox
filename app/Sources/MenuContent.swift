@@ -347,7 +347,7 @@ struct ServiceLine: View {
       if let u = service.url, let url = URL(string: u) {
         Link(u, destination: url).font(.caption)
       } else {
-        Text("Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
+        Text(service.reason.map { "Starting: \($0)" } ?? "Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
       }
     }
   }

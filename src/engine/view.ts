@@ -60,7 +60,10 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
       const reason = i.state === "starting" && i.doing ? i.doing : reasons ? waitingFor(m, i, now) : i.reason;
       return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}) };
     }),
-    services: Object.values(m.services).map((v) => ({ id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...((v.reason ?? v.ending?.reason) ? { reason: v.reason ?? v.ending!.reason } : {}) })),
+    services: Object.values(m.services).map((v) => {
+      const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
+      return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
+    }),
     ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets }),
   };
 }

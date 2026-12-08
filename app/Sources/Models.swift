@@ -77,6 +77,7 @@ struct ServiceRow: Decodable, Identifiable {
   let state: String
   let url: String?
   let until: Double?
+  let reason: String?
   var open: Bool { state == "starting" || state == "live" }
 }
 

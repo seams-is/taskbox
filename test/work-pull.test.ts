@@ -3,9 +3,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { H, installed, M } from "./engine-kit.ts";
-import { status } from "../src/engine/index.ts";
+import { SERVICE_START_MS, status } from "../src/engine/index.ts";
 import { headline } from "../src/engine/view.ts";
 import { STALL_MS } from "../src/shell/work/pull.ts";
+import { PROGRESS_MS } from "../src/shell/work/vm.ts";
 import { type FakeChild, item, of, rig, TART, type Rig } from "./work-fake.ts";
 
 const UBUNTU = "ghcr.io/cirruslabs/ubuntu:latest";
@@ -175,4 +176,33 @@ test("taskbox status's headline says a starting job's download, beside the count
   b.submit({ id: "j1" });
   b.ok({ type: "item-beat", id: "j1", until: b.now + H, doing: "Downloading the Linux image: 94% of 3.1 GB" });
   expect(headline(status(b.m, b.now)).detail).toBe("1 job; j1: Downloading the Linux image: 94% of 3.1 GB");
+});
+
+describe("a service whose image needs downloading", () => {
+  test("shares the download, says how far it is, and its 5 minutes to go live start only when its VM does", async () => {
+    const r = rig();
+    const pulls = slowPulls(r);
+    r.services.set("web", { id: "web", port: 8000, memoryGB: 2, forMs: 3 * H, exit: "cloudflare-quick", state: "starting", holder: "taskbox-1", from: "taskbox-1", since: 0, startedAt: 0, until: 3 * H, vm: "tb-web" });
+    r.orders.set("web", { image: UBUNTU, command: ["python3"] } as never);
+    const j = job(r, "j1");
+    const sv = r.work.handle({ do: "start-service", id: "web", vm: "tb-web" });
+    await r.mac.advance(0);
+    for (let pc = 1; pc <= 30; pc++) {
+      await r.mac.advance(PROGRESS_MS);
+      pulls[0]!.line(`${pc}%`);
+    }
+    await r.mac.advance(0);
+    expect(r.mac.tartArgvs("pull").length).toBe(1);
+    const svBeats = of(r, "service-beat");
+    expect(svBeats.at(-1)).toEqual({ type: "service-beat", id: "web", until: r.mac.now() + 45 * M, doing: "Downloading the Linux image: 30% of 3.1 GB" });
+    finish(r, pulls[0]!);
+    await r.mac.advance(0);
+    const booting = of(r, "service-beat").find((b) => b.doing === "starting its VM")!;
+    expect(booting.until - r.mac.now()).toBeLessThanOrEqual(SERVICE_START_MS);
+    expect(booting.until - r.mac.now()).toBeGreaterThan(SERVICE_START_MS - 1_000);
+    await r.work.handle({ do: "close-service", id: "web" });
+    await r.work.handle({ do: "clean-up", id: "j1" });
+    await r.mac.advance(10_000);
+    await Promise.all([j, sv]);
+  });
 });

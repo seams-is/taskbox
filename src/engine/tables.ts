@@ -696,6 +696,7 @@ function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
 const svc = (c: Ctx) => c.m.services[c.key]!;
 const closeTo = (c: Ctx, to: "closed" | "failed", reason: string) => {
   const sv = svc(c);
+  delete sv.doing;
   sv.ending = { to, reason };
   sv.lease = c.now + SERVICE_CLOSING_MS;
   c.out.push({ do: "close-service", id: sv.id });
@@ -734,6 +735,7 @@ const serviceRows: Row[] = [
     run: (c) => {
       const sv = svc(c);
       sv.url = E<"service-live">(c).url;
+      delete sv.doing;
       sv.checkedAt = c.now;
       sv.lease = c.now + SERVICE_CHECK_MS;
     },
@@ -763,6 +765,17 @@ const serviceRows: Row[] = [
   { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
   { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
   { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "its URL stopped answering from outside for 2 min") },
+  {
+    id: "SV.beat", dim: "service", on: ["service-beat"], from: ["starting"], to: KEEP,
+    guard: (c) => (E<"service-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
+    run: (c) => {
+      const sv = svc(c);
+      const { until, doing } = E<"service-beat">(c);
+      sv.lease = until;
+      if (doing) sv.doing = doing;
+      else if (doing !== undefined) delete sv.doing;
+    },
+  },
   { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
   { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
   {
