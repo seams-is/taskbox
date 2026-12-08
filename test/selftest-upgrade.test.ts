@@ -2,6 +2,8 @@
 // newest published one that carries an app release's files; the script checks what it's given and says its plan.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkedFrom, newestAppRelease } from "../release/selftest-upgrade.ts";
 
@@ -42,6 +44,21 @@ describe("the script", () => {
     expect(r.stdout).toContain("VM taskbox-upgrade-running");
     expect(r.stdout).toContain("3 self-update: skipped");
     expect(r.stdout).toContain("dry run: nothing was downloaded, built or started");
+  });
+
+  test("rc.N to rc.N+1 with no pkg built: the self-update release's pkg is the new one, downloaded like the old", () => {
+    const r = sh("--dry-run", "--old", "4.0.0-rc.4", "--self-update", "4.0.0-rc.5");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("new:   the --self-update release's pkg");
+    expect(r.stdout).toContain("3 self-update: VM taskbox-upgrade-self: old set up, a host job running, it updates itself to v4.0.0-rc.5, downloaded from GitHub");
+    const dir = mkdtempSync(join(tmpdir(), "taskbox-selfdir-"));
+    for (const f of ["statement.json", "statement.json.sig", "signers-revokes.json", "Taskbox-v4.0.0-rc.5.pkg"]) writeFileSync(join(dir, f), "");
+    const d = sh("--dry-run", "--self-update", dir);
+    expect(d.status).toBe(0);
+    expect(d.stdout).toContain(`it updates itself to the release in ${dir}`);
+    rmSync(join(dir, "signers-revokes.json"));
+    expect(sh("--dry-run", "--self-update", dir).stdout).toContain("not a release folder (it has no signers-revokes.json)");
+    expect(sh("--self-update", "latest").stdout).toContain("--self-update takes a release folder or a version");
   });
 
   test("refuses what it can't use, before anything starts", () => {

@@ -46,5 +46,20 @@ export function cmpVersion(a: string, b: string): number {
   if (x.pre === y.pre) return 0;
   if (x.pre === undefined) return 1;
   if (y.pre === undefined) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  // Each dotted part of the pre-release in turn, numbers as numbers (semver 11.4): rc.10 is after rc.9.
+  const a1 = x.pre.split(".");
+  const b1 = y.pre.split(".");
+  for (let i = 0; i < Math.max(a1.length, b1.length); i++) {
+    const p = a1[i];
+    const q = b1[i];
+    if (p === q) continue;
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    const n = /^\d+$/.test(p);
+    const m = /^\d+$/.test(q);
+    if (n && m) return Math.sign(Number(p) - Number(q));
+    if (n !== m) return n ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
+  return 0;
 }

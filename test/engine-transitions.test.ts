@@ -3,7 +3,7 @@
 import { BUG } from "../src/engine/report.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
-  CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
+  CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
   type Model,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
@@ -73,6 +73,15 @@ describe("Install", () => {
     b.ok({ type: "update-now", by: b.from(MAC_B), version: "4.1.0", verified: true });
     expect(b.m.install.updating).toMatchObject({ phase: "waiting-for-work", to: "4.1.0", from: "4.0.0" });
     b.no({ type: "update-now", by: b.me(), version: "4.2.0", verified: true }, /updating already/);
+  });
+
+  test("versions order as semver does: rc.10 after rc.9, a candidate before its release", () => {
+    const sorted = ["4.0.0", "4.0.0-rc.10", "3.0.0-rc.10", "4.0.0-rc.9", "4.0.1", "4.0.0-rc.2", "4.10.0", "4.9.0"].sort(cmpVersion);
+    expect(sorted).toEqual(["3.0.0-rc.10", "4.0.0-rc.2", "4.0.0-rc.9", "4.0.0-rc.10", "4.0.0", "4.0.1", "4.9.0", "4.10.0"]);
+    expect(cmpVersion("v4.0.0-rc.4", "4.0.0-rc.4")).toBe(0);
+    const b = installed();
+    b.m.install.version = "4.0.0-rc.9";
+    expect(b.ok({ type: "update-downloaded", version: "4.0.0-rc.10", verified: true }).fired).toContain("I4");
   });
 
   test("I4: a downloaded update starts at the first idle moment, or after 24 h of waiting for one", () => {

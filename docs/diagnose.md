@@ -15,7 +15,7 @@ Then by what the Mac shows:
 | It shows | Run, in order |
 |---|---|
 | Offline or lost contact | `status` here (when it last answered), then at that Mac: `about` (launchd state, Tailscale and its address) |
-| An old version after an update | `about MAC --json`: `version` is what runs, `app.version` what's installed, `started.why` whether the update took |
+| An old version after an update | `about MAC --json`: `version` is what runs, `app.version` what's installed, `started.why` whether the update took; then `update MAC` |
 | Needs you, or a check failing | `check MAC --json`, then `log MAC --json` |
 | Work waiting, or Running with nothing you placed | `status MAC --json` (each item's reason), `vm list MAC --json` (what each VM is for) |
 | A VM that won't go | `vm list MAC --json`, then `vm stop VM MAC` |
@@ -23,4 +23,4 @@ Then by what the Mac shows:
 
 `exec` is host work: that Mac must offer host work, and with Ask first a person there approves it. It runs as that Mac's taskbox account, sends no code, and is cancelled after `--timeout` (10 min by default, exit 124).
 
-A Mac whose taskbox is too old for a command says which version it runs; update it there with `taskbox update`. None of these answers holds a key or token.
+A Mac whose taskbox is too old for a command says which version it runs: `taskbox update MAC` updates it from here, or `taskbox update` at that Mac when it is older than v4.0.0-rc.5. None of these answers holds a key or token.

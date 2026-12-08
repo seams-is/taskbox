@@ -1,12 +1,15 @@
 #!/bin/sh
 # The upgrade test: taskbox installed over a running older taskbox, in throwaway macOS VMs. From a checkout, on a
 # Mac that runs VMs with Tart (a box; not inside a VM):
-#   release/selftest-upgrade.sh [--old PKG|VERSION] [--new PKG] [--self-update DIR] [--image IMAGE] [--tart PATH] [--dry-run]
+#   release/selftest-upgrade.sh [--old PKG|VERSION] [--new PKG] [--self-update DIR|VERSION] [--image IMAGE] [--tart PATH] [--dry-run]
 #   --old   the release installed first: a pkg, or a published version (default: the newest published app release),
 #           downloaded from GitHub and checked as the updater checks it (selftest-upgrade.ts)
-#   --new   the pkg installed over it (default: one built from this checkout with release/build.sh, signed ad hoc)
-#   --self-update DIR  also run scenario 3: a release folder as the signer publishes it (statement.json, its
-#           signature, the revoke list, the pkg), which the old install updates itself to with no pkg
+#   --new   the pkg installed over it (default: the --self-update release's pkg; else one built from this checkout
+#           with release/build.sh, signed ad hoc)
+#   --self-update DIR|VERSION  also run scenario 3: a signed release, which the old install updates itself to with
+#           no pkg. DIR: a folder of the four files the signer publishes (statement.json, its signature, the revoke
+#           list, Taskbox-vVERSION.pkg); VERSION: a published release, downloaded from GitHub and checked as --old is.
+#           rc.N to rc.N+1 with no build: --old 4.0.0-rc.N --self-update 4.0.0-rc.N+1
 #   --dry-run  print the plan and stop: nothing is downloaded, built or started
 # Scenarios, each in a fresh VM from IMAGE (its user admin, with sudo without a password, logged in at the screen):
 #   1 running: the old release set up, a host job running; the new pkg installed over it. The job isn't cut; once
@@ -21,7 +24,7 @@
 set -u
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 export PATH
-USAGE="usage: release/selftest-upgrade.sh [--old PKG|VERSION] [--new PKG] [--self-update DIR] [--image IMAGE] [--tart PATH] [--dry-run]"
+USAGE="usage: release/selftest-upgrade.sh [--old PKG|VERSION] [--new PKG] [--self-update DIR|VERSION] [--image IMAGE] [--tart PATH] [--dry-run]"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(dirname "$HERE")
 PREFIX=taskbox-upgrade
@@ -41,17 +44,26 @@ while [ $# -gt 0 ]; do
     *) echo "taskbox's upgrade test doesn't take \"$1\". $USAGE"; exit 2 ;;
   esac
 done
-case "$OLD" in "" | *.pkg) ;; *) printf '%s' "$OLD" | grep -q -E '^v?[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' || { echo "--old takes a pkg or a version such as 4.0.0-rc.3, not $OLD"; exit 2; } ;; esac
+is_version() { printf '%s' "$1" | grep -q -E '^v?[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; }
+case "$OLD" in "" | *.pkg) ;; *) is_version "$OLD" || { echo "--old takes a pkg or a version such as 4.0.0-rc.3, not $OLD"; exit 2; } ;; esac
 case "$OLD" in *.pkg) [ -f "$OLD" ] || { echo "--old $OLD: there's no such pkg"; exit 2; } ;; esac
 [ -z "$NEW" ] || [ -f "$NEW" ] || { echo "--new $NEW: there's no such pkg"; exit 2; }
-[ -z "$SELF" ] || [ -f "$SELF/statement.json" ] || { echo "--self-update $SELF: not a release folder (it has no statement.json)"; exit 2; }
+if [ -n "$SELF" ] && ! is_version "$SELF"; then
+  [ -d "$SELF" ] || { echo "--self-update takes a release folder or a version such as 4.0.0-rc.5, not $SELF"; exit 2; }
+  for f in statement.json statement.json.sig signers-revokes.json; do
+    [ -f "$SELF/$f" ] || { echo "--self-update $SELF: not a release folder (it has no $f). Download the release's four files into it: gh release download vVERSION --repo seams-is/taskbox --pattern 'statement.json*' --pattern signers-revokes.json --pattern 'Taskbox-v*.pkg'"; exit 2; }
+  done
+  ls "$SELF"/Taskbox-v*.pkg > /dev/null 2>&1 || { echo "--self-update $SELF: not a release folder (it has no Taskbox-vVERSION.pkg)"; exit 2; }
+fi
 case "$DISK_GB" in "" | *[!0-9]*) echo "DISK_GB must be a number of GB"; exit 2 ;; esac
 
 # The plan, said before anything is done.
 if [ -z "$OLD" ]; then old_is="the newest published app release, downloaded from GitHub and checked as the updater checks it"
 elif [ -f "$OLD" ]; then old_is="$OLD"
 else old_is="v${OLD#v}, downloaded from GitHub and checked as the updater checks it"; fi
-new_is=${NEW:-"built from this checkout ($REPO) with release/build.sh, signed ad hoc"}
+if [ -n "$NEW" ]; then new_is=$NEW
+elif [ -n "$SELF" ]; then new_is="the --self-update release's pkg"
+else new_is="built from this checkout ($REPO) with release/build.sh, signed ad hoc"; fi
 echo "taskbox's upgrade test"
 echo "  Tart:  ${TART:-not found}"
 echo "  image: $IMAGE, its disk grown to $DISK_GB GB"
@@ -59,8 +71,9 @@ echo "  old:   $old_is"
 echo "  new:   $new_is"
 echo "  1 running: VM $PREFIX-running: old set up, a host job running, new installed over it"
 echo "  2 stuck:   VM $PREFIX-stuck: old left mid-setup, new installed over it"
-if [ -n "$SELF" ]; then echo "  3 self-update: VM $PREFIX-self: old set up, a host job running, it updates itself to $SELF"
-else echo "  3 self-update: skipped (give --self-update DIR, a signed release folder, once the self-updater takes it)"; fi
+if [ -z "$SELF" ]; then echo "  3 self-update: skipped (give --self-update DIR|VERSION: a signed release)"
+elif is_version "$SELF"; then echo "  3 self-update: VM $PREFIX-self: old set up, a host job running, it updates itself to v${SELF#v}, downloaded from GitHub and checked as the updater checks it"
+else echo "  3 self-update: VM $PREFIX-self: old set up, a host job running, it updates itself to the release in $SELF"; fi
 if [ $DRY -eq 1 ]; then echo "dry run: nothing was downloaded, built or started"; exit 0; fi
 
 [ -n "$TART" ] && [ -x "$TART" ] || { echo "failed: Tart isn't on PATH. Give its path: --tart PATH"; exit 1; }
@@ -130,6 +143,20 @@ bun_path() {
   [ -x "$b" ] && echo "$b"
 }
 echo "preparing the releases"
+# fetch VERSION OUT: a published release downloaded and checked as the updater checks it; says its pkg.
+fetch() {
+  BUN=$(bun_path) || { echo "failed: fetching a release needs bun: run release/build.sh once (it downloads the pinned bun), or give a pkg or folder" >&2; return 1; }
+  line=$(cd "$REPO" && "$BUN" --no-install "$HERE/selftest-upgrade.ts" old ${1:+"$1"} "$2" 2> "$LOGS/fetch-$(basename "$2").log" | tail -n 1)
+  pkg=${line#* }
+  [ -n "$line" ] && [ -f "$pkg" ] || { cat "$LOGS/fetch-$(basename "$2").log" >&2; echo "failed: the release couldn't be downloaded and checked (above)" >&2; return 1; }
+  echo "$pkg"
+}
+if [ -n "$SELF" ] && is_version "$SELF"; then
+  echo "  downloading v${SELF#v} for the self-update and checking it as the updater does ..."
+  pkg=$(fetch "$SELF" "$WORK/self") || exit 1
+  SELF=$(dirname "$pkg")
+fi
+[ -n "$NEW" ] || [ -z "$SELF" ] || NEW=$(ls "$SELF"/Taskbox-v*.pkg | head -n 1)
 if [ -z "$NEW" ]; then
   xcrun --find swiftc > /dev/null 2>&1 || { echo "failed: building the new release needs Xcode's swiftc. Build it on a Mac with Xcode (release/build.sh OUT) and give --new OUT/Taskbox-vX.pkg"; exit 1; }
   echo "  building the new release from $REPO ..."
@@ -137,11 +164,8 @@ if [ -z "$NEW" ]; then
   NEW=$(ls "$WORK"/new/Taskbox-v*.pkg)
 fi
 if [ -z "$OLD" ] || [ ! -f "$OLD" ]; then
-  BUN=$(bun_path) || { echo "failed: fetching the old release needs bun: run release/build.sh once (it downloads the pinned bun), or give --old PKG"; exit 1; }
   echo "  downloading the old release and checking it as the updater does ..."
-  line=$(cd "$REPO" && "$BUN" --no-install "$HERE/selftest-upgrade.ts" old ${OLD:+"$OLD"} "$WORK/old" 2> "$LOGS/old.log" | tail -n 1)
-  OLD=${line#* }
-  [ -n "$line" ] && [ -f "$OLD" ] || { cat "$LOGS/old.log"; echo "failed: the old release couldn't be downloaded and checked (above)"; exit 1; }
+  OLD=$(fetch "$OLD" "$WORK/old") || exit 1
 fi
 OLD_V=$(pkg_version "$OLD") || { echo "failed: $OLD isn't a pkg this test can read"; exit 1; }
 NEW_V=$(pkg_version "$NEW") || { echo "failed: $NEW isn't a pkg this test can read"; exit 1; }
@@ -386,7 +410,7 @@ if [ -n "$SELF" ]; then
   result "3 self-update"
 else
   RESULTS="$RESULTS
-  3 self-update: skipped (no --self-update DIR)"
+  3 self-update: skipped (no --self-update DIR|VERSION)"
 fi
 
 echo "summary:$RESULTS"

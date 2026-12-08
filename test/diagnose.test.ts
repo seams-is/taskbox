@@ -84,6 +84,36 @@ describe("taskbox about", () => {
   }, 30_000);
 });
 
+describe("taskbox update MAC", () => {
+  e2e("a paired Mac has it check and install there, audited there; one that doesn't update itself, or is older, says so", async (fm) => {
+    const { here, box } = await twoMacs(fm);
+    // The box here runs outside an installed app: it says so, by name.
+    expect(await cli(fm, here, ["update", "box"])).toBe(1);
+    expect(here.out.at(-1)).toContain("taskbox on box isn't running from its installed app, so it doesn't update itself");
+    expect(box.logs).toContain("mac-a asked this Mac to update");
+    // An updater there: what it says comes back, and the box shows who asked.
+    const asked: unknown[] = [];
+    (box.agent.d as { update?: (o: { check: boolean }) => Promise<Record<string, unknown>> }).update = async (o) => (asked.push(o), o.check ? { ok: true, ready: "9.9.9" } : { ok: true, version: "9.9.9" });
+    here.out.length = 0;
+    expect(await cli(fm, here, ["update", "box"])).toBe(0);
+    expect(here.out.at(-1)).toBe("box: Updating to v9.9.9: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).");
+    expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked taskbox here to update");
+    expect(await cli(fm, here, ["update", "box", "--check"])).toBe(0);
+    expect(here.out.at(-1)).toBe("box: v9.9.9 is downloaded and checked. taskbox update box installs it once no work runs.");
+    expect(asked).toEqual([{ check: false }, { check: true }]);
+    (box.agent.d as { update?: unknown }).update = async () => ({ ok: true, checking: true });
+    expect(await cli(fm, here, ["update", "box"])).toBe(0);
+    expect(here.out.at(-1)).toBe("box: checking for the newest release, and installing it once no work runs. taskbox about box shows its version.");
+    // A release folder is this Mac's: it isn't sent.
+    expect(await cli(fm, here, ["update", "box", "--from", "/tmp"])).toBe(1);
+    expect(here.out.at(-1)).toContain("--from takes a release folder on this Mac");
+    // A box older than taskbox update MAC.
+    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", ["about", "vm-list", "vm-stop"]);
+    expect(await cli(fm, here, ["update", "box"])).toBe(1);
+    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Update… in Taskbox's menu there).`);
+  }, 30_000);
+});
+
 describe("taskbox vm list and vm stop", () => {
   e2e("a job's VM and a leaked clone show with what they're for; stopping them cancels the job and deletes the clone", async (fm) => {
     const { here, box } = await twoMacs(fm);
