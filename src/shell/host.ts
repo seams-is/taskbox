@@ -4,7 +4,7 @@ import { readFileSync, statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
-import { readTailnet } from "./tailnet.ts";
+import { readTailnet, type StatusRead } from "./tailnet.ts";
 import { type Account, type CheckId, type Facts, type Offers, SKEW_MS } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
 
@@ -66,6 +66,8 @@ export interface SetupHost {
   accountGone(a: Account): Promise<boolean>;
   checks(o: Offers): Promise<{ failed: { text: string; fix: string }[]; shown: string[] }>;
   tailscale(): Promise<"up" | "no-app" | "not-up">;
+  // Tailscale's status, read now: the tailnet's machines, for Add a Mac (macs.ts).
+  tailnet?(): Promise<StatusRead>;
   // Opens Tailscale, its checked installer or its App Store page, and says what the person does there.
   installTailscale?(): Promise<string>;
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
@@ -179,6 +181,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if (fv) shown.push(fv.split("\n")[0]!.replace(/\.$/, ""));
       return { failed, shown };
     },
+    tailnet,
     async tailscale() {
       const t = await tailnet();
       const s = t.ok ? (t.state.running ? "up" : "not-up") : t.why === "no-app" ? "no-app" : "not-up";

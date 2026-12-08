@@ -11,11 +11,15 @@ export interface TailnetDeps {
   exists?: (path: string) => boolean;
 }
 
-// A Mac on the tailnet, by Tailscale's StableNodeID.
+// A machine on the tailnet, by Tailscale's StableNodeID: its tailnet name (MagicDNS's first label, which
+// Tailscale keeps unique), its OS as Tailscale reports it, and when it was last seen.
 export interface Peer {
   node: string;
   online: boolean;
   address: string | null;
+  name: string;
+  os: string;
+  lastSeen?: number;
 }
 
 export interface TailnetState {
@@ -23,6 +27,7 @@ export interface TailnetState {
   backendState: string;
   peers: Peer[];
   self?: string; // this Mac's own tailnet IPv4 address
+  selfNode?: string; // and its StableNodeID
 }
 
 export type StatusRead = { ok: true; state: TailnetState } | { ok: false; why: "no-app" | "unreadable" | "timeout" | "not-json"; detail: string };
@@ -46,7 +51,11 @@ export function isTailscaleAddress(a: unknown): a is string {
 function peerOf(p: Record<string, unknown>): Peer | undefined {
   if (typeof p.ID !== "string" || !/^[A-Za-z0-9]{2,64}$/.test(p.ID)) return undefined;
   const ips = Array.isArray(p.TailscaleIPs) ? p.TailscaleIPs : [];
-  return { node: p.ID, online: p.Online === true, address: (ips.find(isTailscaleAddress) as string | undefined) ?? null };
+  const name = scrub(p.DNSName, 253).split(".")[0] || scrub(p.HostName, 63);
+  const seen = typeof p.LastSeen === "string" ? Date.parse(p.LastSeen) : NaN;
+  // Go's zero time (year 1) means never.
+  const lastSeen = Number.isFinite(seen) && seen > 0 ? seen : undefined;
+  return { node: p.ID, online: p.Online === true, address: (ips.find(isTailscaleAddress) as string | undefined) ?? null, name, os: scrub(p.OS, 30), ...(lastSeen ? { lastSeen } : {}) };
 }
 
 export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
@@ -69,7 +78,9 @@ export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
     const peer = peerOf(p as Record<string, unknown>);
     if (peer) peers.push(peer);
   }
-  const me = v.Self && typeof v.Self === "object" && !Array.isArray(v.Self) ? (v.Self as Record<string, unknown>).TailscaleIPs : undefined;
+  const meRec = v.Self && typeof v.Self === "object" && !Array.isArray(v.Self) ? (v.Self as Record<string, unknown>) : undefined;
+  const me = meRec?.TailscaleIPs;
   const self = Array.isArray(me) ? (me.find(isTailscaleAddress) as string | undefined) : undefined;
-  return { ok: true, state: { running: backendState === "Running", backendState, peers, ...(self ? { self } : {}) } };
+  const selfNode = typeof meRec?.ID === "string" && /^[A-Za-z0-9]{2,64}$/.test(meRec.ID) ? meRec.ID : undefined;
+  return { ok: true, state: { running: backendState === "Running", backendState, peers, ...(self ? { self } : {}), ...(selfNode ? { selfNode } : {}) } };
 }

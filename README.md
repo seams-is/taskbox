@@ -15,7 +15,7 @@ Taskbox opens in the menu bar and walks you through setup, Tailscale included: i
 
 ## Add a Mac
 
-Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu, or type its tailnet name:
+Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on either Mac and pick the other from the tailnet's Macs. Or from the CLI (no name: pick from the list):
 
 ```
 taskbox pair taskbox-1

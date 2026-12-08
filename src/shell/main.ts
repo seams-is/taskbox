@@ -7,6 +7,7 @@ import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG } from "./report.ts";
+import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -66,8 +67,8 @@ the Mac named as its last word.
   taskbox services                       every Mac's services and their URLs
   taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
 
-  taskbox pair HOST                      pair with the Mac at HOST, its tailnet name, once its setup is
-                                         done (a code shows on both)
+  taskbox pair [MAC]                     pair with another Mac on this tailnet, by its tailnet name, once
+                                         its setup is done (a code shows on both). With no MAC: pick one
   taskbox pair cancel MAC
   taskbox unpair MAC                     stop trusting a Mac (also one whose key changed)
   Approving, denying and confirming a pairing's code are in Taskbox's menu: Touch ID or this Mac's password.
@@ -348,11 +349,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         if (!rest[1]) return fail("taskbox pair cancel MAC");
         return answer(await send({ type: "cancel-pairing", peer: rest[1] }), `Stopped pairing with ${rest[1]}`);
       }
-      if (!rest[0]) {
-        for (const l of show(await view(), now()).filter((l) => l.startsWith("Pairing"))) io.out(l);
-        return 0;
-      }
-      return pairWhenReady(io, rest[0]);
+      if (!rest[0]) for (const l of show(await view(), now()).filter((l) => l.startsWith("Pairing"))) io.out(l);
+      return pairPicked(io, now, rest[0]);
     }
     case "unpair": {
       if (!rest[0]) return fail("taskbox unpair MAC");
@@ -535,15 +533,47 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   }
 }
 
+// taskbox pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
+// list a typed name is still tried as it is.
+async function pairPicked(io: Io, now: () => number, typed?: string): Promise<number> {
+  const fail = (why: string) => (io.out(why), 1);
+  const r = await io.call({ op: "macs" });
+  const list = r as unknown as MacList;
+  const macs: MacRow[] = list.ok && Array.isArray(list.macs) ? list.macs : [];
+  const width = Math.max(12, ...macs.map((m) => m.name.length)) + 2;
+  const listing = () => (macs.length ? macs.map((m, i) => `  ${String(i + 1).padStart(2)}  ${rowLine(m, now(), width)}${m.why && !m.paired ? `  (${m.why})` : ""}`) : [`  ${EMPTY_HINT}`]);
+  const available = () => macs.filter((m) => !m.why).map((m) => m.name);
+  if (typed) {
+    if (!list.ok) return pairWhenReady(io, typed);
+    const p = pick(macs, typed);
+    if (!p) {
+      const a = available();
+      return fail(`No Mac called ${typed} on this tailnet. ${a.length ? `Macs you can pair with: ${a.join(", ")}.` : EMPTY_HINT}`);
+    }
+    if ("why" in p) return fail(`${p.why}.`);
+    return pairWhenReady(io, p.mac.address!, p.mac.name);
+  }
+  if (!list.ok) return fail(`${whyOf(r)}\nOr: taskbox pair MAC, with the other Mac's tailnet name.`);
+  io.out("Macs on this tailnet:");
+  for (const l of listing()) io.out(l);
+  if (!available().length) return macs.length ? fail("None of them can be paired now: see why above.") : 1;
+  if (!io.tty) return fail("taskbox pair MAC: name one of the Macs above.");
+  const a = (await io.prompt("Which Mac? Its number or name (Return to stop): ")).trim();
+  if (!a) return 0;
+  const n = Number(a);
+  const chosen = Number.isInteger(n) && n >= 1 && n <= macs.length ? macs[n - 1]! : undefined;
+  return pairPicked(io, now, chosen?.name ?? a);
+}
+
 // Waits for the Mac at host to answer and finish its setup, showing where it is, then pairs.
-async function pairWhenReady(io: Io, host: string): Promise<number> {
+async function pairWhenReady(io: Io, host: string, name = host): Promise<number> {
   let last = "";
   for (;;) {
     const r = await io.call({ op: "hello", address: host });
     const h = r.hello as { name?: string; install?: string; setup?: { n: number; of: number; waiting?: string } } | undefined;
     if (h?.install === "installed") return pair(io, host);
     const now = !r.ok ? "not answering yet: install taskbox there and open it (at its screen or through Screen Sharing)" : h?.install === "setting-up" ? `setting up: step ${h.setup?.n} of ${h.setup?.of}${h.setup?.waiting ? `, waiting for ${h.setup.waiting}` : ""}` : "not set up yet: finish Taskbox's setup there";
-    if (now !== last) io.out(`  ${h?.name ?? host}: ${now}`), (last = now);
+    if (now !== last) io.out(`  ${h?.name ?? name}: ${now}`), (last = now);
     await io.sleep(5_000);
   }
 }

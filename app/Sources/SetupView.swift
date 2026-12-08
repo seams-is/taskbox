@@ -137,7 +137,9 @@ let stepNames = [
   "pair": "Your other Macs",
 ]
 
-// Adding a Mac: wait for taskbox's setup on it, then pair with the 6-digit code shown on both screens.
+// Adding a Mac: pick it from the Macs on this tailnet (Tailscale's own list, refreshed while this is open) or
+// type its tailnet name; wait for taskbox's setup on it, then pair with the 6-digit code shown on both screens.
+// Either Mac can add the other: once paired, the two are equal peers.
 struct AddMacView: View {
   let feed: Feed
   @State var host: String
@@ -147,53 +149,98 @@ struct AddMacView: View {
   @State private var why: String?
   @State private var theirs = ""
   @State private var waiting: Task<Void, Never>?
+  @State private var list: Reply?
+  @State private var chosen: String?
 
-  enum Phase: Equatable { case pick, waiting, code(peer: String, mine: String), done(peer: String, mine: String) }
+  enum Phase: Equatable { case pick, waiting(name: String), code(peer: String, mine: String), done(peer: String, mine: String) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Add a Mac").font(.title2.bold())
       switch phase {
-      case .pick:
-        Text("On the new Mac, at its screen or through Screen Sharing: install Tailscale and sign in to the same tailnet as this Mac, then install taskbox and open it. Its setup guides you.")
-          .fixedSize(horizontal: false, vertical: true)
-        HStack {
-          TextField("Its name in Tailscale", text: $host).textFieldStyle(.roundedBorder).onSubmit(find)
-          Button("Find it", action: find).keyboardShortcut(.defaultAction).disabled(host.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-      case .waiting:
+      case .pick: picker
+      case let .waiting(name):
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
-          Text("\(host): \(status)")
+          Text("\(name): \(status)")
         }
       case let .code(peer, mine):
         Text("Both Macs show a code. This Mac's:")
         Text(spaced(mine)).font(.system(size: 34, weight: .semibold, design: .monospaced))
-        HStack {
-          TextField("The code \(peer) shows", text: $theirs).textFieldStyle(.roundedBorder)
-          Button("Confirm") { confirm(peer, mine) }.keyboardShortcut(.defaultAction).disabled(theirs.filter(\.isNumber).count != 6)
-        }
+        TextField("The code \(peer) shows", text: $theirs).textFieldStyle(.roundedBorder).onSubmit { if ready { confirm(peer, mine) } }
       case let .done(peer, mine):
         Text("Paired here. On \(peer), confirm this Mac's code in taskbox's menu: \(spaced(mine)).").fixedSize(horizontal: false, vertical: true)
       }
       if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
       HStack {
-        Button("Open Tailscale") { Open.tailscale() }
+        if case .done = phase {} else { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction) }
         Spacer()
-        if case .done = phase { Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) } else { Button("Cancel", action: cancel) }
+        switch phase {
+        case .pick: Button("Pair", action: pairChosen).keyboardShortcut(.defaultAction).disabled(target == nil)
+        case let .code(peer, mine): Button("Confirm") { confirm(peer, mine) }.keyboardShortcut(.defaultAction).disabled(!ready)
+        case .done: Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        case .waiting: EmptyView()
+        }
       }
     }
     .padding(20)
     .frame(width: 440)
+    .task(id: phase == .pick) {
+      while phase == .pick && !Task.isCancelled {
+        list = await Agent.ask(["op": "macs"])
+        try? await Task.sleep(for: .seconds(5))
+      }
+    }
     .onDisappear { waiting?.cancel() }
   }
 
-  private func find() {
-    let address = host.trimmingCharacters(in: .whitespaces)
-    guard !address.isEmpty else { return }
+  @ViewBuilder private var picker: some View {
+    if let list, list.ok, let macs = list.macs {
+      if macs.isEmpty {
+        Text(TailnetMac.emptyHint).fixedSize(horizontal: false, vertical: true)
+        Button("Open Tailscale") { Open.tailscale() }
+      } else {
+        Text("Macs on this tailnet").font(.headline)
+        ScrollView {
+          VStack(spacing: 2) { ForEach(macs) { m in TailnetMacRow(mac: m, chosen: $chosen, typed: $host) } }
+        }
+        .frame(maxHeight: 240)
+        .fixedSize(horizontal: false, vertical: true)
+      }
+    } else if let list, let w = list.why {
+      Text(w).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      Button("Open Tailscale") { Open.tailscale() }
+    } else {
+      HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reading Tailscale's list of Macs…").foregroundStyle(.secondary) }
+    }
+    TextField("Or type its tailnet name", text: $host).textFieldStyle(.roundedBorder)
+      .onChange(of: host) { if !host.isEmpty { chosen = nil } }
+      .onSubmit(pairChosen)
+  }
+
+  private var ready: Bool { theirs.filter(\.isNumber).count == 6 }
+
+  // What Pair goes to: the row picked (its tailnet address), else the name typed.
+  private var target: (address: String, name: String)? {
+    if let c = chosen, let m = list?.macs?.first(where: { $0.id == c && $0.pickable }), let a = m.address { return (a, m.name) }
+    let typed = host.trimmingCharacters(in: .whitespaces)
+    guard !typed.isEmpty else { return nil }
+    if let m = list?.macs?.first(where: { $0.name.lowercased() == typed.lowercased() }) {
+      guard m.pickable, let a = m.address else { return nil }
+      return (a, m.name)
+    }
+    return (typed, typed)
+  }
+
+  private func pairChosen() {
+    guard let (address, name) = target else {
+      let typed = host.trimmingCharacters(in: .whitespaces)
+      if let m = list?.macs?.first(where: { $0.name.lowercased() == typed.lowercased() }), let w = m.why { why = "\(m.name) is \(w)." }
+      return
+    }
     why = nil
     status = "looking for it"
-    phase = .waiting
+    phase = .waiting(name: name)
     waiting = Task { @MainActor in
       while !Task.isCancelled {
         let r = await Agent.ask(["op": "hello", "address": address])
@@ -207,7 +254,7 @@ struct AddMacView: View {
           let s = h?.setup
           status = "setting up, step \(s?.n ?? 1) of \(s?.of ?? 6)\(s?.waiting.map { ", waiting for \($0)" } ?? "")"
         case (true, _): status = "taskbox isn't set up there yet"
-        default: status = "not answering yet"
+        default: status = "not answering yet: install taskbox there and open it"
         }
         try? await Task.sleep(for: .seconds(5))
       }
@@ -230,4 +277,37 @@ struct AddMacView: View {
   }
 
   private func spaced(_ code: String) -> String { code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code }
+}
+
+// One Mac on the tailnet: its name, online or when last seen, and what its taskbox says. One that can't be
+// picked is greyed with why.
+struct TailnetMacRow: View {
+  let mac: TailnetMac
+  @Binding var chosen: String?
+  @Binding var typed: String
+
+  var body: some View {
+    let on = chosen == mac.id
+    Button {
+      chosen = mac.id
+      typed = ""
+    } label: {
+      HStack(spacing: 8) {
+        Circle().fill(mac.online ? Color.green : Color.secondary.opacity(0.5)).frame(width: 8, height: 8)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(mac.name).font(.body.weight(.medium))
+          Text(mac.detail).font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        if mac.paired { Text("Paired").font(.caption).foregroundStyle(.secondary) }
+      }
+      .padding(.horizontal, 8).padding(.vertical, 5)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(on ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!mac.pickable)
+    .opacity(mac.pickable ? 1 : 0.55)
+  }
 }
