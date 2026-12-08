@@ -7,14 +7,14 @@ import { join } from "node:path";
 import { NOTICES_KEPT } from "../src/shell/agent.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, settle } from "./shell-kit.ts";
 
 test("notices and approval requests show in watch, a line each time; only the latest are kept", async () => {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net });
   const b = mac("taskbox-1", { clock, net });
-  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, { ...OFFERS, ask: m === b });
   const dir = mkdtempSync(join(tmpdir(), "notices-"));
   const handle = localHandler(a.agent, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const lines: Record<string, unknown>[] = [];
@@ -32,7 +32,7 @@ test("notices and approval requests show in watch, a line each time; only the la
   await confirm(b, "mac-a", r.code);
   await settle();
 
-  // A workspace from mac-a on the box asks there: the box's request shows in mac-a's "Needs you", with its id.
+  // A workspace from mac-a on a box that asks first asks there: the box's request shows in mac-a's "Needs you", with its id.
   expect((await a.agent.remote("taskbox-1", { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
   await a.agent.readPeers();
   const needs = (lines.at(-1)!.view as { needsYou: { id?: string; mac: string }[] }).needsYou;

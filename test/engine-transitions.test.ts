@@ -256,8 +256,28 @@ describe("Admission", () => {
 });
 
 describe("Item", () => {
-  test("W1 and W3: host work from another Mac asks first; approving needs a person, and the first answer wins", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+  test("W2: pairing is the consent: host and whole-Mac work from a paired Mac start with no person, and the person here is told", () => {
+    const b = paired(installed(ALL_OFFERS, MANY));
+    b.submit({ id: "h", kind: "host", memoryGB: 1 }, b.from(MAC_B));
+    expect(b.item("h").state).toBe("starting");
+    b.ok({ type: "item-up", id: "h" });
+    b.ok({ type: "item-finished", id: "h", result: "exit 0" });
+    b.ok({ type: "cleaned-up", id: "h" });
+    b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
+    expect(b.item("whole").state).toBe("starting");
+    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*taskbox job end whole/) });
+    // Still refused: an unpaired Mac, host work not offered, and nothing starts while paused.
+    b.no({ type: "submit", by: b.from(MAC_C, "key-c-1"), item: { id: "u", kind: "host", shape: "job", memoryGB: 1 } }, /isn't paired/);
+    const off = paired(installed({ ...ALL_OFFERS, host: false }));
+    off.no({ type: "submit", by: off.from(MAC_B), item: { id: "n", kind: "host", shape: "job", memoryGB: 1 } }, /doesn't offer host work/);
+    const p = paired(installed());
+    p.ok({ type: "pause", by: p.me() });
+    p.submit({ id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, p.from(MAC_B));
+    expect(p.item("w").state).toBe("waiting");
+  });
+
+  test("W1 and W3: with Ask first, host work from another Mac asks; approving needs a person, and the first answer wins", () => {
+    const b = paired(installed({ ...ALL_OFFERS, ask: true }), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
     const r = b.submit({ id: "h1", kind: "host", memoryGB: 4 }, b.from(MAC_B));
     expect(b.item("h1")).toMatchObject({ state: "asking", from: MAC_B, lease: b.now + 24 * H });
     expect(r.effects).toEqual([{ do: "ask-approval", id: "h1" }]);
@@ -265,15 +285,19 @@ describe("Item", () => {
     const a = b.ok({ type: "approve", by: b.from(MAC_C), id: "h1" });
     expect(a.fired).toEqual(["W3(h1)", "W6(h1)"]);
     b.no({ type: "approve", by: b.from(MAC_B), id: "h1" }, /already approved by mac-c/);
-    b.ok({ type: "set-host-policy", by: b.me(), mac: MAC_B, policy: "allow" });
-    b.submit({ id: "h2", kind: "host", memoryGB: 4 }, b.from(MAC_B));
+    // This Mac's own host work never asks: its person is here.
+    b.submit({ id: "h2", kind: "host", memoryGB: 4 });
     expect(b.item("h2").state).toBe("waiting");
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
     expect(b.item("whole").state).toBe("asking");
+    // Ask first turned off: what was asking waits for room like any other work.
+    expect(b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS }).fired).toContain("W3(whole)");
+    expect(b.item("whole")).toMatchObject({ state: "waiting" });
+    expect(b.item("whole").lease).toBeUndefined();
   });
 
   test("W4: deny, or nobody answering in 24 h; W5: withdrawn", () => {
-    const b = paired(installed());
+    const b = paired(installed({ ...ALL_OFFERS, ask: true }));
     for (const id of ["d", "t", "w"]) b.submit({ id, kind: "host", memoryGB: 1 }, b.from(MAC_B));
     b.no({ type: "deny", by: b.me(false), id: "d" }, /Touch ID/);
     b.ok({ type: "deny", by: b.me(), id: "d" });
@@ -548,7 +572,6 @@ describe("Session, settings and facts", () => {
     b.no({ type: "pause", by: b.from(MAC_C, "key-c-1") }, /isn't paired/);
     b.no({ type: "pause", by: { ...b.from(MAC_B), key: "forged" } }, /doesn't trust/);
     b.no({ type: "pause", by: { ...b.from(MAC_B), at: b.now - 6 * M } }, /5 min/);
-    b.no({ type: "set-host-policy", by: b.from(MAC_B), mac: MAC_B, policy: "allow" }, /person at this Mac/);
     b.ok({ type: "facts", facts: { failing: ["clock"] } });
     b.no({ type: "pause", by: b.from(MAC_B) }, /clock is off/);
     b.ok({ type: "pause", by: b.me() });
@@ -593,7 +616,6 @@ describe("the computed and observed dimensions", () => {
     const h = installed({ ...ALL_OFFERS, vm: false, github: false });
     let hl = capacity(h.m).state;
     h.submit({ id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 32 });
-    h.ok({ type: "approve", by: h.me(), id: "w" });
     seen.push(computedTransition("capacity", hl, (hl = capacity(h.m).state))!); // C5
     h.ok({ type: "cancel", by: h.me(), id: "w" });
     h.ok({ type: "cleaned-up", id: "w" });

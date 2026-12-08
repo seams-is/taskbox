@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { confirm, FakeClock, installed, mac, Net, personKey, proof, settle, testKey, yes } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, personKey, proof, settle, testKey, yes } from "./shell-kit.ts";
 import { commit, type Envelope, type Message, seal } from "../src/shell/wire.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 
@@ -12,7 +12,8 @@ async function two() {
   const net = new Net();
   const a = mac("mac-a", { clock, net });
   const b = mac("taskbox-1", { clock, net });
-  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  // The box asks first: host and whole-Mac work from mac-a waits for a person there.
+  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, { ...OFFERS, ask: m === b });
   return { clock, net, a, b };
 }
 
@@ -102,11 +103,11 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
   });
 
   test("removing taskbox and denying need the person's proof, even from the Mac's own socket", async () => {
-    const { a, clock } = await two();
-    a.agent.local({ type: "submit", item: { id: "w2", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } });
-    expect(a.agent.local({ type: "deny", id: "w2" }).ok).toBe(false);
+    const { a, b, clock } = await pairedOwner();
+    const box = b.agent.model.self.name;
+    expect(b.agent.local({ type: "deny", id: "ws" }).ok).toBe(false);
     expect(a.agent.local({ type: "remove" })).toMatchObject({ ok: false, why: expect.stringMatching(/Touch ID or the Mac's password/) });
-    expect(a.agent.local({ type: "deny", id: "w2" }, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "deny", id: "w2", at: clock.now() })).ok).toBe(true);
+    expect(b.agent.local({ type: "deny", id: "ws" }, await proof(b.person!, { mac: box, on: box, action: "deny", id: "ws", at: clock.now() })).ok).toBe(true);
     expect(a.agent.local({ type: "remove", now: true }, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() })).ok).toBe(true);
   });
 
@@ -136,14 +137,14 @@ describe("approval gap: no Mac's socket stands for a person", () => {
       // A signature by some other key is no way round it.
       expect(a.agent.local(c, await proof(personKey(), { mac: "mac-a", on: "mac-a", action: c.type, id: c.type === "remove" ? "mac-a" : "w", at: clock.now() })).ok).toBe(false);
     }
-    expect(a.agent.model.items.w!.state).toBe("asking");
+    expect(a.agent.model.items.w!.state).not.toBe("denied");
     expect(await a.agent.pair("taskbox-1")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on this Mac once/) });
     const ask = await seal(b.key, { kind: "pair-ask", from: "taskbox-1", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
     expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
     // Once the app has made it, it is read, pinned and used.
     const k = personKey();
     (a.agent.d as { person?: () => string }).person = () => k.key;
-    expect(a.agent.local({ type: "deny", id: "w" }, await proof(k, { mac: "mac-a", on: "mac-a", action: "deny", id: "w", at: clock.now() })).ok).toBe(true);
+    expect(a.agent.local({ type: "remove", now: true }, await proof(k, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() })).ok).toBe(true);
     expect(a.agent.shell.person).toBe(k.key);
   });
 
