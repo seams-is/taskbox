@@ -57,7 +57,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(warm.length ? { warm: warm.length } : {}),
     ...(stopping ? { warmStopping: stopping } : {}),
     items: Object.values(m.items).map((i) => {
-      const reason = reasons ? waitingFor(m, i, now) : i.reason;
+      const reason = i.state === "starting" && i.doing ? i.doing : reasons ? waitingFor(m, i, now) : i.reason;
       return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}) };
     }),
     services: Object.values(m.services).map((v) => ({ id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...((v.reason ?? v.ending?.reason) ? { reason: v.reason ?? v.ending!.reason } : {}) })),
@@ -85,9 +85,12 @@ function running(s: StatusAnswer): string[] {
   const services = (s.services ?? []).filter((v) => isOpenService(v.state)).length;
   const stopping = s.warmStopping ?? 0;
   const standing = (s.warm ?? 0) - stopping;
+  // What a starting item is doing, when it says: its image's download, mostly.
+  const doing = active.filter((i) => i.state === "starting" && i.reason).map((i) => `${i.id}: ${i.reason}`);
   return [
     jobs ? plural(jobs, "job") : "",
     host ? plural(host, "host item") : "",
+    ...doing,
     services ? plural(services, "service") : "",
     standing ? `${plural(standing, "VM")} standing by for GitHub jobs` : "",
     stopping ? `stopping ${plural(stopping, "VM")} that stood by for GitHub jobs` : "",

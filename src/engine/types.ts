@@ -127,6 +127,7 @@ export interface Item extends ItemSpec {
   // Set on entering Ending: where cleanup leads, and why.
   ending?: { to: "done" | "failed" | "cancelled"; reason: string };
   reason?: string; // the final state's reason ("exit 1", "interrupted", "denied by X", "by X")
+  doing?: string; // while Starting: what it is doing now, shown in place of a reason
 }
 
 // A runner VM waiting for GitHub to hand it a job: holds capacity, is not an item.
@@ -324,13 +325,15 @@ export type Fact =
   | { type: "removal-done" }
   | { type: "agent-started"; version: string; alive: string[] }
   | { type: "item-up"; id: string }
-  | { type: "item-start-failed"; id: string; reason: "prestart" | "vm" | "runner" }
+  // why: what happened and what to do, in words; it stands as the item's reason when given.
+  | { type: "item-start-failed"; id: string; reason: "prestart" | "vm" | "runner"; why?: string }
   | { type: "item-no-room"; id: string }
   | { type: "item-finished"; id: string; result: string }
   | { type: "item-over-limit"; id: string; reason: "memory" | "disk" }
   // Its VM, runner or process ended by itself while it ran: it fails at once as "lost: <reason>".
   | { type: "item-lost"; id: string; reason: "vm" | "runner" | "process" }
-  | { type: "item-beat"; id: string; until: number }
+  // doing: while Starting, what it is doing now ("Downloading the Linux image: 94% of 3.1 GB").
+  | { type: "item-beat"; id: string; until: number; doing?: string }
   | { type: "cleaned-up"; id: string }
   // A service's facts: live once an outside check passed, then each later check; or it failed or ended.
   | { type: "service-live"; id: string; url: string }

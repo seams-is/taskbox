@@ -491,6 +491,7 @@ export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github"
 }
 const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
   const it = item(c);
+  delete it.doing;
   it.ending = { to: to === "closed" ? "cancelled" : to, reason };
   it.lease = c.now + ENDING_MS;
   c.out.push({ do: "clean-up", id: it.id });
@@ -570,6 +571,7 @@ const itemRows: Row[] = [
     run: (c) => {
       const it = item(c);
       it.reason = "a VM outside taskbox is using a slot";
+      delete it.doing;
       delete it.lease;
       delete it.vm;
       delete it.startedAt;
@@ -580,13 +582,14 @@ const itemRows: Row[] = [
     run: (c) => {
       const it = item(c);
       it.ran = true;
+      delete it.doing;
       it.lease = c.now + RUN_LEASE_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
       if (it.wholeMac && it.from !== c.m.self.name)
         c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: Pause now in Taskbox's menu, or taskbox job end ${it.id} on this Mac.` });
     },
   },
-  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).reason) },
+  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).why ?? E<"item-start-failed">(c).reason) },
   { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
@@ -666,7 +669,11 @@ const itemRows: Row[] = [
     id: "W.beat", dim: "item", on: ["item-beat"], from: ["starting", "running"], to: KEEP,
     guard: (c) => (E<"item-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
     run: (c) => {
-      item(c).lease = Math.max(item(c).lease ?? 0, E<"item-beat">(c).until);
+      const it = item(c);
+      const { until, doing } = E<"item-beat">(c);
+      it.lease = Math.max(it.lease ?? 0, until);
+      if (doing && it.state === "starting") it.doing = doing;
+      else if (doing !== undefined) delete it.doing;
     },
   },
 ];

@@ -218,7 +218,7 @@ describe("VM work", () => {
     r.orders.set("j2", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
     r.mac.tartFails.set("clone", "no such image");
     await r.work.handle({ do: "start-item", id: "j2", vm: "tb-j2" });
-    expect(of(r, "item-start-failed")).toEqual([{ type: "item-start-failed", id: "j2", reason: "vm" }]);
+    expect(of(r, "item-start-failed")).toEqual([{ type: "item-start-failed", id: "j2", reason: "vm", why: expect.stringMatching(/^the Linux image \(ghcr.io\/cirruslabs\/ubuntu:latest\) is on this Mac but couldn't be copied into a VM: Tart ended with exit 1: no such image\. Check the Mac has free space/) }]);
     await r.work.handle({ do: "clean-up", id: "j2" });
     expect(types(r).at(-1)).toBe("cleaned-up");
   });
