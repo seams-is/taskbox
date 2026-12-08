@@ -3,9 +3,10 @@
 import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
-import type { Facts, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
+import type { Facts, Item, Model, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, SETUP_STEPS } from "./types.ts";
 import { BUG } from "./report.ts";
+import { canStart } from "./tables.ts";
 
 export interface Headline {
   word: Word;
@@ -16,12 +17,25 @@ export interface Headline {
   grey?: boolean;
 }
 
+// What a waiting item waits for, worked out now: why it can't start, and for whole-Mac work, what holds the Mac.
+export function waitingFor(m: Model, it: Item, now: number): string | undefined {
+  if (it.state !== "waiting") return it.reason;
+  const why = canStart(m, it, now);
+  if (!why) return "starting at the next turn";
+  if (!it.wholeMac) return why;
+  const s = status(m, now, false);
+  const held = running({ ...s, items: s.items.filter((i) => i.id !== it.id) });
+  return held.length ? `${why}: ${held.join("; ")}` : why;
+}
+
 // The answer to status --json: what this box tells its paired Macs.
-export function status(m: Model, now: number): StatusAnswer {
+export function status(m: Model, now: number, reasons = true): StatusAnswer {
   const steps = SETUP_STEPS.slice(1);
   const at = steps.findIndex((s) => !["done", "skipped"].includes(m.install.setup[s].state));
   const step = at < 0 ? undefined : m.install.setup[steps[at]!];
   const c = capacity(m);
+  const warm = Object.values(m.warm);
+  const stopping = warm.filter((w) => w.ending).length;
   return {
     name: m.self.name,
     account: m.install.account?.name ?? "",
@@ -40,13 +54,36 @@ export function status(m: Model, now: number): StatusAnswer {
     capacity: c.state,
     fullKinds: c.full,
     outsideVms: load(m).outside.length,
-    items: Object.values(m.items).map((i) => ({ id: i.id, state: i.state, from: i.from, kind: i.kind, ...(i.reason ? { reason: i.reason } : {}) })),
+    ...(warm.length ? { warm: warm.length } : {}),
+    ...(stopping ? { warmStopping: stopping } : {}),
+    items: Object.values(m.items).map((i) => {
+      const reason = reasons ? waitingFor(m, i, now) : i.reason;
+      return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}) };
+    }),
     services: Object.values(m.services).map((v) => ({ id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...((v.reason ?? v.ending?.reason) ? { reason: v.reason ?? v.ending!.reason } : {}) })),
   };
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const KIND_WORD = { macos: "macOS", linux: "Linux", host: "host" } as const;
+
+// What holds a box's room, in words: its work, services, VMs standing by for GitHub, and VMs outside taskbox.
+function running(s: StatusAnswer): string[] {
+  const active = s.items.filter((i) => isActive(i.state));
+  const jobs = active.filter((i) => i.kind !== "host").length;
+  const host = active.length - jobs;
+  const services = (s.services ?? []).filter((v) => isOpenService(v.state)).length;
+  const stopping = s.warmStopping ?? 0;
+  const standing = (s.warm ?? 0) - stopping;
+  return [
+    jobs ? plural(jobs, "job") : "",
+    host ? plural(host, "host item") : "",
+    services ? plural(services, "service") : "",
+    standing ? `${plural(standing, "VM")} standing by for GitHub jobs` : "",
+    stopping ? `stopping ${plural(stopping, "VM")} that stood by for GitHub jobs` : "",
+    s.outsideVms ? plural(s.outsideVms, "VM") + " outside taskbox" : "",
+  ].filter(Boolean);
+}
 
 // Rows 5 to 12 of the headline: a box by its own status.
 export function headline(s: StatusAnswer): Headline {
@@ -62,13 +99,7 @@ export function headline(s: StatusAnswer): Headline {
     return { word: "Needs you", detail: c?.text ?? "a check failed", ...(c?.fix ? { action: c.fix } : {}) };
   }
   if (s.admission === "paused") return { word: "Paused", detail: `by ${s.pausedBy}${active.length ? `; ${active.length} finishing` : ""}`, since: s.pausedSince, ...(active.length ? {} : { action: "Resume" }) };
-  if (s.capacity !== "idle") {
-    const jobs = active.filter((i) => i.kind !== "host").length;
-    const host = active.length - jobs;
-    const services = (s.services ?? []).filter((v) => isOpenService(v.state)).length;
-    const parts = [jobs ? plural(jobs, "job") : "", host ? plural(host, "host item") : "", services ? plural(services, "service") : "", s.outsideVms ? plural(s.outsideVms, "VM") + " outside taskbox" : "", ...s.fullKinds.map((k) => `${KIND_WORD[k]} full`)];
-    return { word: "Running", detail: parts.filter(Boolean).join("; ") };
-  }
+  if (s.capacity !== "idle") return { word: "Running", detail: [...running(s), ...s.fullKinds.map((k) => `${KIND_WORD[k]} full`)].join("; ") };
   return { word: "Ready", detail: "waiting for work" };
 }
 

@@ -202,8 +202,10 @@ struct MacRow: View {
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
       }
       ForEach(items.filter(\.live)) { i in
-        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")")
-          .font(.caption).foregroundStyle(.secondary)
+        // A waiting item says what it waits for.
+        let why = i.state == "waiting" ? i.reason.map { ": \($0)" } ?? "" : ""
+        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
       ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : name, act: act) }
     }
