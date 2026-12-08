@@ -66,7 +66,7 @@ await here.cli(["pair", `127.0.0.1:${box.port}`]);
 const mine = ((await ask(here.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "box")!.code;
 await box.confirm("mac-a", mine);
 box.agent.shell.addresses["mac-a"] = `127.0.0.1:${here.port}`; // one loopback: the two differ by port
-console.log("Confirm the pairing in the app's menu: type the code box shows, then Touch ID or the password.");
+console.log("Approve the pairing in the window the app opens: check its code matches box's, then Touch ID or the password.");
 while (here.agent.view().peers[0]?.reach !== "fresh") await Bun.sleep(500);
 await here.cli(["run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "build-1", "--on", "box", "--detach", "--", "long"]);
 await here.cli(["run", "--kind", "host", "--memory", "16", "--whole-mac", "--id", "render-1", "--on", "box", "--", "long"]);

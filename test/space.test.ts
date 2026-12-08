@@ -87,7 +87,7 @@ describe("a Mac short on space", () => {
   test("space running low later: new VM work waits, nothing is uninstalled or unpaired", () => {
     const b = installed();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: "key-b-1" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "123456" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
     b.ok({ type: "facts", facts: low });
     expect(b.m.install.state).toBe("installed");
     expect(b.m.peers[MAC_B]!.pairing).toBe("paired");

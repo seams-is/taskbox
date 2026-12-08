@@ -25,7 +25,7 @@ describe("services never hold the Mac's setup", () => {
     expect(b.m.admission.state).toBe("open");
     expect(rows(b.m)).toEqual({ vm: "waiting-for-setup", host: "active", github: "waiting-for-setup" });
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: "key-b-1" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "123456" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
     expect(b.m.peers[MAC_B]!.pairing).toBe("paired");
   });
 

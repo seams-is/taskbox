@@ -22,6 +22,11 @@ enum Quitter {
     // Not answering, or a background process from before Quit stopped it: launchd's SIGTERM stops it the way a
     // logout does, and it exits 0, so it stays stopped. Whatever ran is put right at its next start.
     if !r.ok { Background.stop() }
+    // Loaded as it was before Quit existed, launchd would start it again: once it has finished and closed its
+    // socket (at most 60 s), it's taken out of launchd. Next login, or opening Taskbox, loads it as it is now.
+    if Background.alwaysRestarts() {
+      await Task.detached { Background.unloadOnceGone() }.value
+    }
     NSApp.terminate(nil)
   }
 }

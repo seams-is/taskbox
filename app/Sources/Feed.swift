@@ -47,6 +47,7 @@ final class Feed {
     skew = Skew.check(s)
     at = Date()
     Notifier.post(s)
+    PairPopups.update(s)
   }
 
   private func lost(_ p: Problem) {
@@ -107,15 +108,35 @@ enum Background {
 
   // launchctl on the background process: kickstart starts it if it isn't running (after Quit), kill TERM stops
   // it as a logout does. Neither changes how it's registered, so the next login starts it as ever.
-  nonisolated static func launchctl(_ args: [String]) -> Bool {
+  @discardableResult nonisolated static func launchctl(_ args: [String], out: UnsafeMutablePointer<String>? = nil) -> Bool {
     let p = Process()
+    let pipe = Pipe()
     p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
     p.arguments = args
-    p.standardOutput = FileHandle.nullDevice
+    p.standardOutput = pipe
     p.standardError = FileHandle.nullDevice
     do { try p.run() } catch { return false }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
+    out?.pointee = String(decoding: data, as: UTF8.self)
     return p.terminationStatus == 0
+  }
+
+  // A Mac updated from v4.0.0-rc.4 or earlier still has the agent loaded as it was then, restarted however it
+  // exits (KeepAlive true), until it next logs in. Quit then takes it out of launchd (bootout); opening Taskbox
+  // registers it again (ensure), from the plist in the app now, so it's fixed from then on.
+  nonisolated static func alwaysRestarts() -> Bool {
+    var text = ""
+    guard Agent.override == nil, launchctl(["print", "gui/\(getuid())/\(label)"], out: &text) else { return false }
+    return text.split(separator: "\n").contains { $0.contains("properties = ") && $0.contains("keepalive") }
+  }
+  nonisolated static func unloadOnceGone() {
+    for _ in 0..<120 {
+      guard let fd = try? Agent.connect(timeout: 1) else { break }
+      close(fd)
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    launchctl(["bootout", "gui/\(getuid())/\(label)"])
   }
   nonisolated static func start() -> Bool { launchctl(["kickstart", "gui/\(getuid())/\(label)"]) }
   @discardableResult nonisolated static func stop() -> Bool {
@@ -143,6 +164,8 @@ enum Background {
       if !outage.started {
         outage.started = true
         if start() { return .init(text: "Starting taskbox…", action: nil) }
+        // Registered but not in launchd (Quit took out one loaded as it was before Quit): register it again now.
+        outage.since = .distantPast
       }
       // macOS can say it's on while launchd can't start it (its app was deleted): register it again, once.
       let ownCopy = Identity.dev || Bundle.main.bundleURL.resolvingSymlinksInPath().path == Placement.installed

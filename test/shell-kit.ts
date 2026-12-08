@@ -103,7 +103,9 @@ export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer } {
 export class FakeHost implements Host {
   bootId = "boot-1";
   f: Partial<Facts> & { addresses?: Record<string, boolean> } = { ramGB: 64, failing: [], sleeps: false, tailnet: { selfOnline: true, peers: {} }, addresses: {} };
+  reads = 0;
   async facts() {
+    this.reads++;
     return structuredClone(this.f);
   }
   async boot() {
@@ -131,6 +133,11 @@ export class FakeExecutor implements Executor {
   }
   async alive() {
     return [...this.running];
+  }
+  halted = 0;
+  async halt() {
+    this.halted++;
+    this.running.clear();
   }
 }
 

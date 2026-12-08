@@ -3,7 +3,7 @@
 import { BUG } from "../src/engine/report.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
-  CAPACITY_TRANSITIONS, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
+  CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
   type Model, view,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
@@ -73,6 +73,15 @@ describe("Install", () => {
     b.ok({ type: "update-now", by: b.from(MAC_B), version: "4.1.0", verified: true });
     expect(b.m.install.updating).toMatchObject({ phase: "waiting-for-work", to: "4.1.0", from: "4.0.0" });
     b.no({ type: "update-now", by: b.me(), version: "4.2.0", verified: true }, /updating already/);
+  });
+
+  test("versions order as semver does: rc.10 after rc.9, a candidate before its release", () => {
+    const sorted = ["4.0.0", "4.0.0-rc.10", "3.0.0-rc.10", "4.0.0-rc.9", "4.0.1", "4.0.0-rc.2", "4.10.0", "4.9.0"].sort(cmpVersion);
+    expect(sorted).toEqual(["3.0.0-rc.10", "4.0.0-rc.2", "4.0.0-rc.9", "4.0.0-rc.10", "4.0.0", "4.0.1", "4.9.0", "4.10.0"]);
+    expect(cmpVersion("v4.0.0-rc.4", "4.0.0-rc.4")).toBe(0);
+    const b = installed();
+    b.m.install.version = "4.0.0-rc.9";
+    expect(b.ok({ type: "update-downloaded", version: "4.0.0-rc.10", verified: true }).fired).toContain("I4");
   });
 
   test("I4: a downloaded update starts at the first idle moment, or after 24 h of waiting for one", () => {
@@ -175,6 +184,44 @@ describe("Install", () => {
     expect(b.item("j1").state).toBe("failed");
     b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26, kept: true });
     expect(b.m.install.state).toBe("installed");
+  });
+
+  test("I10: the app put in the Trash with a service open, or while setting up or waiting to update, still ends everything it held", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.submit({ id: "j1" });
+    b.tick();
+    b.serve({ id: "s1" });
+    b.serve({ id: "s2" });
+    b.ok({ type: "close", by: b.me(), id: "s2" });
+    expect(b.service("s2").state).toBe("closing");
+    b.ok({ type: "app-trashed" });
+    expect(b.m.install.state).toBe("not-installed");
+    expect(b.service("s1")).toMatchObject({ state: "failed", reason: "interrupted: taskbox was put in the Trash" });
+    expect(b.service("s2")).toMatchObject({ state: "failed" });
+    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: taskbox was put in the Trash" });
+    // Waiting for an idle moment to update, with work running.
+    const u = installed();
+    u.submit({ id: "j2" });
+    u.tick();
+    u.ok({ type: "update-now", by: u.me(), version: "4.1.0", verified: true });
+    expect(u.m.install.state).toBe("updating");
+    u.ok({ type: "app-trashed" });
+    expect(u.m.install.state).toBe("not-installed");
+    expect(u.item("j2").state).toBe("failed");
+    // Still setting up.
+    const s = new Box();
+    s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
+    s.ok({ type: "app-trashed" });
+    expect(s.m.install.state).toBe("not-installed");
+  });
+
+  test("a refused fact says what it was refused from, as a bug", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    const r = b.no({ type: "item-finished", id: "j1", result: "exit 0" });
+    expect(r.refused).toMatchObject({ bug: true, from: "item j1 starting" });
+    const t = b.no({ type: "removal-done" });
+    expect(t.refused?.from).toBe("install installed");
   });
 
   test("I11: the bound account was removed; the user now at the Mac sets the box up again", () => {
@@ -469,7 +516,7 @@ describe("Item", () => {
     b.ok({ type: "cleaned-up", id: "d" });
     b.ok({ type: "cleaned-up", id: "f" });
     expect([b.item("d").state, b.item("f").state]).toEqual(["done", "failed"]);
-    b.no({ type: "cleaned-up", id: "d" }, /done/);
+    expect(b.no({ type: "cleaned-up", id: "d" }).refused?.from).toBe("item d done");
     const r = b.tick(16 * M);
     expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by taskbox-1" });
     expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-c" });
@@ -521,33 +568,45 @@ describe("Item", () => {
 });
 
 describe("Pairing", () => {
-  test("P1 to P2: a code on both screens, confirmed by a person here, pins the key", () => {
+  test("P1 to P2: a code on both screens, compared and approved by a person here, pins the key", () => {
     const b = installed();
     b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /person at this Mac/);
     let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
-    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913" }]);
-    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, theirCode: "482913" }, /Touch ID/);
-    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913", asked: false }]);
+    expect(b.m.peers[MAC_B]?.asked).toBeUndefined();
+    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, code: "482913" }, /approve the pairing in Taskbox on this Mac \(Touch ID/);
+    r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B });
     expect(r.effects).toEqual([{ do: "pin-key", peer: MAC_B, key: KEY_B }]);
+    // Asked from the other Mac: this one says so ("MAC wants to pair"), and its person approves just the same.
     const asked = installed();
-    asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
-    expect(asked.m.peers[MAC_C]?.pairing).toBe("pairing");
+    r = asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
+    expect(r.effects).toEqual([{ do: "show-code", peer: MAC_C, code: "111111", asked: true }]);
+    expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "pairing", asked: true });
+    asked.ok({ type: "confirm-code", by: asked.me(), peer: MAC_C, code: "111111" });
+    expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "paired", key: KEY_C });
+    expect(asked.m.peers[MAC_C]?.asked).toBeUndefined();
     new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up taskbox first/);
   });
 
-  test("P3: a mismatch, a cancel or 5 minutes ends pairing with nothing kept", () => {
+  test("P3: approving a code that isn't this pairing's, a deny or 5 minutes ends pairing with nothing kept", () => {
     const b = installed();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "222222" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "222222" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "not-paired" });
     expect(b.m.peers[MAC_B]?.key).toBeUndefined();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
     b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_B });
+    expect(b.m.peers[MAC_B]?.code).toBeUndefined();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
-    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "111111" }, /expired/);
+    b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "111111" }, /expired/);
     b.tick();
     expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
+    // Denied on the Mac that was asked: nothing kept, not even who asked.
+    b.ok({ type: "pair-asked", peer: MAC_C, code: "444444", key: KEY_C });
+    b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_C });
+    expect(b.m.peers[MAC_C]).toMatchObject({ pairing: "not-paired" });
+    expect([b.m.peers[MAC_C]?.asked, b.m.peers[MAC_C]?.askedKey]).toEqual([undefined, undefined]);
   });
 
   test("P4: Unpair, or the peer's removed notice, forgets the key; its requests are then refused", () => {
@@ -566,7 +625,7 @@ describe("Pairing", () => {
     b.no({ type: "pause", by: b.from(MAC_B, KEY_B) }, /doesn't trust/);
     b.no({ type: "pause", by: b.from(MAC_B, "key-b-2") }, /doesn't trust/);
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "333333", key: "key-b-2" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "333333" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "333333" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: "key-b-2" });
     answer(b, MAC_B, {}, "key-b-3");
     b.ok({ type: "forget", by: b.me(), peer: MAC_B });
@@ -895,7 +954,7 @@ describe("security review fixes", () => {
     b.ok({ type: "pair-asked", peer: MAC_B, code: "482913", key: KEY_B, person: "person-b" });
     // Another Mac asking under the same name while this pairing is open is refused: the first ask stands.
     b.no({ type: "pair-asked", peer: MAC_B, code: "482913", key: "key-evil" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, theirCode: "482913" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B, personKey: "person-b" });
     expect(b.m.peers[MAC_B]?.askedKey).toBeUndefined();
     // A paired Mac's name can't be asked for again from the tailnet.
