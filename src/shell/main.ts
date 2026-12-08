@@ -188,7 +188,8 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   const [cmd, ...rest] = words;
   const fail = (why: string) => (io.out(why), 1);
   const answer = (r: Record<string, unknown>, what: string): number => (r.ok ? (io.out(what), 0) : fail(whyOf(r)));
-  // What the person reads is read fresh: GitHub is asked again first (an agent too old for it says no; that's fine).
+  // The person looks: GitHub is read again in the background; what shows now is the last read, with its time
+  // (an agent too old for it says no; that's fine).
   const look = () => io.call({ op: "recheck" }).catch(() => undefined);
   const view = async () => {
     const v = await io.call({ op: "view" });
@@ -392,10 +393,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!org) return fail("No organisation given, so nothing was made.");
       const ok = await io.connectGithub(org, String(v.name));
       await look();
-      if (!ok) return 1;
-      const row = ((await view()).view as View).offered?.find((o) => o.type === "github");
-      if (row) io.out(offeredLine(row));
-      return 0;
+      return ok ? 0 : 1;
     }
     case "remove":
       return fail("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");

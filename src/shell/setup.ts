@@ -8,7 +8,6 @@ import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
 import type { Binding } from "./setup/binding.ts";
 import { BUG } from "./report.ts";
-import { type Clock, within } from "./clock.ts";
 
 export { type Binding, fileBinding, MACHINE_BINDING } from "./setup/binding.ts";
 
@@ -156,7 +155,7 @@ export const steps = (a: Agent): StepView[] => SETUP_STEPS.map((s) => ({ step: s
 // setup goes on, and GitHub ticks off once it's connected. One judging of each at a time; one waiting on the
 // person is judged again every 15 s, a failed one each minute. GitHub is read again each minute once met too, as
 // nothing else tells taskbox its installation changed (repositories, uninstalled, suspended); force reads it now,
-// when the person looks (recheckNeeds). Each judging is recorded with its time, even when nothing changed.
+// when the person looks (the recheck op). Each judging is recorded with its time, even when nothing changed.
 const AGAIN_MS: Record<Need, Partial<Record<NeedState, number>>> = {
   tools: { "waiting-on-you": 15_000, failed: 60_000, done: Infinity },
   github: { "waiting-on-you": 15_000, failed: 60_000, done: 60_000 },
@@ -185,11 +184,4 @@ export async function resumeNeeds(a: Agent, h: SetupHost, now: number, force: re
       return run;
     }),
   );
-}
-
-// The person looks (taskbox status or check, the app's menu, taskbox connect github): GitHub is read now. What is
-// shown waits for the read at most a few seconds; a slower one lands when it's done.
-export const RECHECK_WAIT_MS = 5_000;
-export async function recheckNeeds(a: Agent, h: SetupHost, now: number, clock: Pick<Clock, "sleep">): Promise<void> {
-  await within(clock, resumeNeeds(a, h, now, ["github"]), RECHECK_WAIT_MS);
 }

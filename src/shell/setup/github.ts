@@ -56,9 +56,9 @@ export async function proveGithub(sys: GithubSys, support: string): Promise<Gith
   const got = readGithub(support);
   if (!got) return { state: "waiting-on-you", detail: "GitHub isn't connected yet" };
   const { org, slug } = got.rec;
-  const offline: GithubRead = { state: "failed", detail: "GitHub couldn't be reached: check this Mac's internet connection. taskbox tries again each minute." };
-  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: `GitHub answered ${status} for ${slug}'s ${what}. taskbox tries again each minute.` });
-  const refused: GithubRead = { state: "waiting-on-you", detail: `GitHub refuses ${slug} (deleted, or its key revoked). Reconnect GitHub: taskbox connect github ${org}`, remake: true };
+  const offline: GithubRead = { state: "failed", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute" };
+  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: `GitHub answered ${status} for ${slug}'s ${what}: retrying each minute` });
+  const refused: GithubRead = { state: "waiting-on-you", detail: `GitHub refuses ${slug} (deleted, or its key revoked): reconnect GitHub`, remake: true };
   const app = new AppClient(sys, quiet, got.rec.appId, got.pem);
   const r = await app.installations().catch(() => undefined);
   if (!r) return offline;

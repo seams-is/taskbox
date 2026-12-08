@@ -17,7 +17,7 @@ import { unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
-import { type Binding, fileBinding, recheckNeeds, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
+import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import { EMBEDDED } from "./embedded.ts";
@@ -113,9 +113,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
         return end();
       }
-      // The person looks: GitHub is read again now, rather than at the next minute's read.
+      // The person looks: GitHub is read again now, rather than at the next minute's read. Nothing waits for it:
+      // what's shown is the last read, with its time, and watch (the app's menu) shows the new one when it lands.
       case "recheck":
-        await recheckNeeds(a, h, a.now, a.d.clock).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
+        void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
         write({ ok: true });
         return end();
       case "setup":

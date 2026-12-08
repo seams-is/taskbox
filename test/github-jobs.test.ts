@@ -169,7 +169,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     expect(keepWarm(b.agent.model, b.hub)).toEqual([]); // not asked again every turn
     b.clock.t += WARM_AGAIN_MS;
     expect(keepWarm(b.agent.model, b.hub).length).toBe(2);
-    expect(b.logs.join("\n")).toMatch(/Reconnect GitHub with taskbox connect github acme/);
+    expect(b.logs.join("\n")).toMatch(/GitHub refuses acme-box-runners-0a1b's key: reconnect GitHub/);
     b.gh.refuseKey = false;
     await b.hub.probe();
     expect(b.hub.failing()).toEqual(["github"]); // asked again only after 5 min

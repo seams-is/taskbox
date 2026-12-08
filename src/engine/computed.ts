@@ -125,7 +125,7 @@ export interface OfferRow {
   action: string; // "" when taskbox does it by itself
   since?: number;
   checked?: number; // GitHub jobs: when GitHub was last read, which the detail says
-  needsYou: boolean; // a person must act: a need waits on them or failed
+  needsYou: boolean; // a person must act: a need waits on them (a failed one taskbox retries by itself)
 }
 
 // Each service this Mac offers, in one of four states. A service waiting for setup never holds the Mac or another.
@@ -144,7 +144,7 @@ export function offerRows(m: Model): OfferRow[] {
     if (!need) return { type, state: "active", detail: type === "github" ? (gh.detail ?? "") : "", action: "", needsYou: false, ...read };
     const n = m.settings.needs[need];
     const action = n.state === "failed" ? "" : NEED_INFO[need].action; // failed: taskbox tries again by itself
-    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "failed" || n.state === "waiting-on-you", ...read };
+    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "waiting-on-you", ...read };
   });
 }
 

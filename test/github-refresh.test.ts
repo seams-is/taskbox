@@ -11,7 +11,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeNeeds } from "../src/shell/setup.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { connectGithub, proveGithub } from "../src/shell/setup/github.ts";
-import { ACCOUNT, FakeClock, installed, mac } from "./shell-kit.ts";
+import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
 const PEM = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey;
 const RIGHTS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" };
@@ -25,7 +25,9 @@ class FakeGithub {
   repos = 2;
   reachable = true;
   reads = 0;
+  gate?: Promise<void>; // GitHub slow to answer, until the test lets it
   fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    await this.gate;
     if (!this.reachable) throw new TypeError("offline");
     const path = new URL(url).pathname;
     if (path === "/app/installations") {
@@ -95,11 +97,19 @@ describe("GitHub's installation, read again", () => {
     expect(x.need().state).toBe("waiting-on-you");
     // What to change and where: the installation's own settings page.
     expect(x.row().detail).toBe(`the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}`);
-    // The person changes it on GitHub and looks: no restart, no wait for a turn.
+    // The person changes it on GitHub and looks: no restart, no wait for a turn. status answers at once with the
+    // last read and its time, while GitHub (slow here) is read again; what it says shows once it lands.
     x.gh.selection = "selected";
+    let open = () => {};
+    x.gh.gate = new Promise((r) => (open = r));
+    const at = new Date(x.clock.now()).toTimeString().slice(0, 5);
     expect(await x.go("status")).toBe(0);
+    expect(x.out.find((l) => l.includes("GitHub jobs"))).toBe(`  GitHub jobs: Waiting for setup, the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}, checked ${at}  [taskbox connect github]`);
+    open();
+    await settle();
     expect(x.need().state).toBe("done");
-    expect(x.out.find((l) => l.includes("GitHub jobs"))).toBe(`  GitHub jobs: Active, the-app on an-org, 2 repositories, checked ${new Date(x.clock.now()).toTimeString().slice(0, 5)}`);
+    expect(await x.go("status")).toBe(0);
+    expect(x.out.filter((l) => l.includes("GitHub jobs")).at(-1)).toBe(`  GitHub jobs: Active, the-app on an-org, 2 repositories, checked ${at}`);
   });
 
   test("changed to selected: Active on the agent's own turn, without a restart", async () => {
@@ -137,8 +147,10 @@ describe("GitHub's installation, read again", () => {
     x.gh.reachable = false;
     x.clock.t += 60_000;
     await resumeNeeds(x.a.agent, x.h, x.clock.now());
-    expect(x.row()).toMatchObject({ state: "error", detail: "GitHub couldn't be reached: check this Mac's internet connection. taskbox tries again each minute.", action: "", checked: x.clock.now() });
+    // taskbox retries it by itself: Error, saying so, and not under Needs you, where nothing could be done.
+    expect(x.row()).toMatchObject({ state: "error", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute", action: "", needsYou: false, checked: x.clock.now() });
     expect(x.need().state).toBe("failed");
+    expect(x.a.agent.view().needsYou).toEqual([]);
   });
 
   test("met while the runners download: the read shows at once, not the answer before it", async () => {
@@ -167,7 +179,10 @@ describe("GitHub's installation, read again", () => {
     expect(x.gh.reads).toBe(n);
     x.gh.selection = "all";
     expect(await x.go("check")).toBe(0);
+    expect(x.out.at(-1)).toBe("box: every check passes."); // the last read, at once
+    await settle();
     expect(x.gh.reads).toBe(n + 1);
+    expect(await x.go("check")).toBe(0);
     expect(x.out.at(-1)).toBe(`box: GitHub jobs: the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}. Fix: taskbox connect github`);
   });
 });
@@ -189,6 +204,28 @@ describe("taskbox connect github, run again", () => {
   test("GitHub refuses the App's key: only then is a new App made", async () => {
     const support = connected();
     const sys = { now: () => 0, sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 401 }) };
-    expect(await proveGithub(sys, support)).toMatchObject({ state: "waiting-on-you", remake: true });
+    const r = await proveGithub(sys, support);
+    expect(r).toMatchObject({ state: "waiting-on-you", remake: true, detail: "GitHub refuses the-app (deleted, or its key revoked): reconnect GitHub" });
+  });
+});
+
+describe("what taskbox says about GitHub", () => {
+  test("is words for people: no detail names a command, the action carries it", async () => {
+    const x = await box();
+    const said: string[] = [];
+    const look = async () => {
+      await resumeNeeds(x.a.agent, x.h, x.clock.now(), ["github"]);
+      said.push(x.row().detail, ...x.a.agent.view().needsYou.map((n) => n.text));
+    };
+    x.gh.selection = "all";
+    await look();
+    x.gh.selection = "selected";
+    x.gh.suspended = true;
+    await look();
+    x.gh.installed = false;
+    await look();
+    x.gh.reachable = false;
+    await look();
+    expect(said.filter((t) => /taskbox [a-z]/.test(t))).toEqual([]);
   });
 });
