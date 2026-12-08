@@ -55,8 +55,10 @@ export interface RunnerHub {
 export const GUEST_UP_TRIES = 90;
 // A clone from an image already on this Mac: a copy-on-write copy, seconds. Downloads are pull.ts's, untimed.
 export const CLONE_MS = 15 * 60_000;
-// A download's progress reaches the engine (and every Mac's status) at most this often.
+// A download's progress reaches the engine (and every Mac's status) at most this often, and the job's log at
+// each 5% or, moving slower, every NOTE_MS.
 export const PROGRESS_MS = 15_000;
+export const NOTE_MS = 30_000;
 
 export interface VmRun {
   vm: string;
@@ -67,7 +69,8 @@ export interface VmRun {
   tunnel?: Child; // a service's way out, beside its server (cmd)
   f?: Folder;
   pulling?: () => void; // waiting for its image's download (pull.ts): stopping the VM stops the waiting
-  shown?: { at: number; tenth: number }; // the download's progress last told
+  download?: PullProgress; // its image's download, while it waits for it
+  shown?: { at: number; noted: number; percent: number }; // the download's progress last told: status, log
   clone?: Child; // its image's clone, while it runs: stopping the VM ends it
   boot?: Child;
   cmd?: Child;
@@ -163,13 +166,13 @@ export class VmExecutor implements Executor {
     return Guard.facts(r);
   }
 
-  // Every VM of taskbox's: those this agent is cloning, starting, running or stopping, then the rest Tart
+  // Every VM of taskbox's: those this agent is downloading for, cloning, starting, running or stopping, then the rest Tart
   // lists or that run (a leaked one, a stopped clone). Nobody else's.
   async vms(): Promise<VmSeen[]> {
     const seen = new Map<string, VmSeen>();
     for (const r of this.runs.values()) {
       const pid = (r.clone ?? r.boot)?.pid;
-      seen.set(r.vm, { name: r.vm, state: r.cleaning ? "stopping" : r.ended ? "stopped" : r.clone || r.pulling ? "cloning" : r.booted ? "running" : "starting", ...(pid ? { pid } : {}) });
+      seen.set(r.vm, { name: r.vm, state: r.cleaning ? "stopping" : r.ended ? "stopped" : r.pulling ? "downloading" : r.clone ? "cloning" : r.booted ? "running" : "starting", ...(r.pulling && r.download ? { progress: progressText(r.download) } : {}), ...(pid ? { pid } : {}) });
     }
     for (const v of (await this.d.guard.vms()) ?? []) if (v.taskbox && !seen.has(v.name)) seen.set(v.name, { name: v.name, state: "running", pid: v.pid });
     for (const v of (await this.d.tart.list()) ?? []) if (v.Source === "local" && OWN_VM.test(v.Name) && !seen.has(v.Name)) seen.set(v.Name, { name: v.Name, state: v.Running ? "running" : "stopped" });
@@ -270,6 +273,7 @@ export class VmExecutor implements Executor {
     run.pulling = w.leave;
     const pulled = await w.done;
     run.pulling = undefined;
+    run.download = undefined;
     if (run.cleaning) return undefined;
     if (pulled === null) return "it was stopped while its image downloaded";
     if (pulled) return `${what} (${image}) couldn't be downloaded: ${pulled}. Check this Mac's internet connection, then try again: the download starts over.`;
@@ -321,19 +325,26 @@ export class VmExecutor implements Executor {
     return undefined;
   }
 
-  // A download's progress: in the log at each tenth, and as what the item or service is doing (its row in status,
-  // on every Mac) at most every PROGRESS_MS. Each report renews its start lease: a moving download never times out.
+  // A download's progress: in the job's log at each 5%, or every NOTE_MS while it moves slower; and as what the
+  // item or service is doing (its row in status, on every Mac) at most every PROGRESS_MS. Each report renews its
+  // start lease: a moving download never times out.
   private progress(run: VmRun, what: string, p: PullProgress): void {
+    run.download = p;
     const text = `Downloading ${what}${p.percent === undefined ? "" : `: ${progressText(p)}`}`;
     const now = this.d.procs.now();
-    const tenth = Math.floor((p.percent ?? 0) / 10);
-    const last = run.shown;
-    if (!last || tenth > last.tenth) this.note(run, text);
-    if ((run.id || run.service) && (!last || now - last.at >= PROGRESS_MS)) {
+    const percent = p.percent ?? 0;
+    const last = run.shown ?? { at: -Infinity, noted: -Infinity, percent: -Infinity };
+    const shown = { ...last };
+    if (percent >= last.percent + 5 || (percent !== last.percent && now - last.noted >= NOTE_MS)) {
+      this.note(run, text);
+      Object.assign(shown, { noted: now, percent });
+    }
+    if ((run.id || run.service) && now - last.at >= PROGRESS_MS) {
       // A moving download's lease reaches past the stall limit, so only a stall (pull.ts) ends it.
       this.beat(run, text, START_MS);
-      run.shown = { at: now, tenth };
-    } else run.shown = { at: last?.at ?? now, tenth: Math.max(tenth, last?.tenth ?? 0) };
+      shown.at = now;
+    }
+    run.shown = shown;
   }
 
   private beat(run: VmRun, doing: string, ms: number): void {
@@ -369,12 +380,12 @@ export class VmExecutor implements Executor {
   }
 
   private async fetchOutputs(run: VmRun, paths: string[]): Promise<void> {
-    // Only the paths the job made go into the archive; the rest are named in the log.
+    // Only the paths the job made go into the archive; the rest are left out quietly (folder.ts packOutputs).
     const script = [
       'cd "$1" || exit 1',
       "shift",
       "n=$#",
-      'while [ "$n" -gt 0 ]; do p=$1; shift; if [ -e "$p" ]; then set -- "$@" "$p"; else echo "not made: $p" >&2; fi; n=$((n - 1)); done',
+      'while [ "$n" -gt 0 ]; do p=$1; shift; if [ -e "$p" ]; then set -- "$@" "$p"; fi; n=$((n - 1)); done',
       '[ "$#" -gt 0 ] || exit 0',
       'exec tar -cf - -- "$@"',
     ].join("\n");
@@ -399,7 +410,8 @@ export class VmExecutor implements Executor {
 
   async remove(vm: string, ctx: ExecutorCtx): Promise<void> {
     const r = await this.d.tart.delete(vm);
-    if (!r.ok && !/does not exist|not found/i.test(r.stderr)) ctx.log(`${vm}: tart delete: ${r.stderr.trim().slice(0, 200)}`);
+    if (r.ok) ctx.log(`${vm}: deleted`);
+    else if (!/does not exist|not found/i.test(r.stderr)) ctx.log(`${vm}: tart delete: ${r.stderr.trim().slice(0, 200)}`);
   }
 
   // --- Warm runner VMs for GitHub ---

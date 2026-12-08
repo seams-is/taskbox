@@ -52,12 +52,11 @@ export async function unpack(p: Procs, archive: string, into: string): Promise<s
   return r.ok ? undefined : `the code couldn't be unpacked: ${r.stderr.trim().slice(0, 200)}`;
 }
 
-// The outputs, as one archive. A path the work didn't make is left out, and said so in the log.
+// The outputs, as one archive. A path the work didn't make is left out quietly: every job may leave outputs, few
+// do, and only someone asking for them (taskbox job outputs, run --out) hears that there are none.
 export async function packOutputs(p: Procs, f: Folder, paths: string[]): Promise<string | undefined> {
   const there = paths.filter((x) => existsSync(join(f.src, x)));
-  const missing = paths.filter((x) => !there.includes(x));
-  if (!there.length) return missing.length ? `no outputs: ${missing.join(", ")} not made` : undefined;
+  if (!there.length) return undefined;
   const r = await p.run({ argv: ["/usr/bin/tar", "-cf", f.outputs, "-C", f.src, "--", ...there], env: SYS_ENV, timeoutMs: 30 * 60_000 });
-  if (!r.ok) return `the outputs couldn't be packed: ${r.stderr.trim().slice(0, 200)}`;
-  return missing.length ? `outputs not made: ${missing.join(", ")}` : undefined;
+  return r.ok ? undefined : `the outputs couldn't be packed: ${r.stderr.trim().slice(0, 200)}`;
 }

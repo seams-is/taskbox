@@ -5,11 +5,17 @@ import { readFileSync } from "node:fs";
 import { H, installed, M } from "./engine-kit.ts";
 import { SERVICE_START_MS, status } from "../src/engine/index.ts";
 import { headline } from "../src/engine/view.ts";
-import { STALL_MS } from "../src/shell/work/pull.ts";
+import { vmLines } from "../src/shell/diagnose.ts";
+import { progressText, STALL_MS } from "../src/shell/work/pull.ts";
+import { lines } from "../src/shell/work/proc.ts";
 import { PROGRESS_MS } from "../src/shell/work/vm.ts";
 import { type FakeChild, item, of, rig, TART, type Rig } from "./work-fake.ts";
 
 const UBUNTU = "ghcr.io/cirruslabs/ubuntu:latest";
+
+// Tart's progress as a pipe gets it (Tart's InteractiveConsoleLogger, unless CI is set): each new percent
+// rewrites the last line with ESC[1A, CR, ESC[J, as proc.ts splits it at the CR.
+const says = (c: FakeChild, pc: number) => (c.line("\x1b[1A"), c.line(`\x1b[J${pc}%`));
 
 // tart pull that says what Tart says, and then waits for the test.
 function slowPulls(r: Rig): FakeChild[] {
@@ -39,17 +45,17 @@ describe("downloading an image", () => {
     await r.mac.advance(0);
     for (let pc = 1; pc <= 94; pc++) {
       await r.mac.advance(90_000); // 1% every 90 s: 2 h 20 min to 94%, far past any old limit
-      pulls[0]!.line(`${pc}%`);
+      says(pulls[0]!, pc);
     }
     await r.mac.advance(0);
     expect(pulls[0]!.killed).toEqual([]);
     expect(beats(r, "j1").at(-1)!.doing).toBe("Downloading the Linux image: 94% of 3.1 GB");
     // Each report renews the start lease past now, so the engine never times a moving download out.
     expect(beats(r, "j1").at(-1)!.until).toBeGreaterThan(r.mac.now() + 30 * M);
-    // The person following the job sees it in tenths, not every percent.
+    // The person following the job sees each percent as it comes, since each took more than 30 s.
     const log = readFileSync(r.work.logOf("j1"), "utf8");
-    expect(log).toContain("taskbox: Downloading the Linux image: 90% of 3.1 GB\n");
-    expect(log).not.toContain("91% of");
+    expect(log).toContain("taskbox: Downloading the Linux image: 1% of 3.1 GB\n");
+    expect(log).toContain("taskbox: Downloading the Linux image: 94% of 3.1 GB\n");
     finish(r, pulls[0]!);
     await r.mac.advance(10_000);
     await started;
@@ -57,6 +63,43 @@ describe("downloading an image", () => {
     expect(r.mac.tartArgvs("pull")).toEqual([[TART, "pull", UBUNTU]]);
     expect(r.mac.tartArgvs("clone")).toEqual([[TART, "clone", UBUNTU, "tb-j1"]]);
     expect(of(r, "item-up").map((e) => e.id)).toEqual(["j1"]);
+  });
+
+  test("a fast download is told in the job's log at each 5%, and its status every 15 s, never every percent", async () => {
+    const r = rig();
+    const pulls = slowPulls(r);
+    const started = job(r, "j1");
+    await r.mac.advance(0);
+    for (let pc = 1; pc <= 100; pc++) {
+      await r.mac.advance(2_000); // 1% every 2 s
+      says(pulls[0]!, pc);
+    }
+    const told = readFileSync(r.work.logOf("j1"), "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("taskbox: Downloading"))
+      .map((l) => /(\d+)% of/.exec(l)![1]);
+    expect(told).toEqual(["0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95", "100"]);
+    expect(beats(r, "j1").length).toBeLessThanOrEqual(200_000 / PROGRESS_MS + 2);
+    finish(r, pulls[0]!);
+    await r.mac.advance(10_000);
+    await started;
+  });
+
+  test("a slow download is told every 30 s while it moves, and not while it doesn't", async () => {
+    const r = rig();
+    const pulls = slowPulls(r);
+    void job(r, "j1");
+    await r.mac.advance(0);
+    for (const pc of [1, 2, 3]) {
+      await r.mac.advance(9_000);
+      says(pulls[0]!, pc);
+    }
+    await r.mac.advance(25_000);
+    says(pulls[0]!, 4); // 30 s and more since 0% was told
+    await r.mac.advance(5 * M); // nothing moves: nothing said
+    const told = readFileSync(r.work.logOf("j1"), "utf8").split("\n").filter((l) => l.startsWith("taskbox: Downloading"));
+    expect(told).toEqual(["taskbox: Downloading the Linux image: 0% of 3.1 GB", "taskbox: Downloading the Linux image: 4% of 3.1 GB"]);
+    await r.work.vm.halt();
   });
 
   test("an image already here is not downloaded again", async () => {
@@ -72,8 +115,14 @@ describe("downloading an image", () => {
     const pulls = slowPulls(r);
     const started = job(r, "j1");
     await r.mac.advance(0);
-    pulls[0]!.line("94%");
-    await r.mac.advance(STALL_MS - 1_000);
+    says(pulls[0]!, 94);
+    // Tart talking without the percent moving (its retries, the same percent again) is not progress.
+    for (let t = 0; t < 4; t++) {
+      await r.mac.advance(STALL_MS / 5);
+      pulls[0]!.line("Error: The request timed out., attempting to re-try...");
+      says(pulls[0]!, 94);
+    }
+    await r.mac.advance(STALL_MS / 5 - 1_000);
     expect(pulls[0]!.killed).toEqual([]);
     await r.mac.advance(1_000);
     await started;
@@ -106,7 +155,7 @@ describe("downloading an image", () => {
     r.hub.image = () => UBUNTU;
     const a = job(r, "a");
     await r.mac.advance(0);
-    pulls[0]!.line("40%");
+    says(pulls[0]!, 40);
     const b = job(r, "b");
     const warm = r.work.handle({ do: "start-warm", vm: "tb-warm-1", kind: "linux" });
     await r.mac.advance(0);
@@ -118,7 +167,7 @@ describe("downloading an image", () => {
     await r.mac.advance(0);
     await Promise.all([a, c]);
     expect(pulls[0]!.killed).toEqual([]);
-    pulls[0]!.line("41%");
+    says(pulls[0]!, 41);
     finish(r, pulls[0]!);
     await r.mac.advance(10_000);
     await Promise.all([b, warm]);
@@ -128,12 +177,17 @@ describe("downloading an image", () => {
     expect(r.mac.vms.has("tb-a")).toBe(false);
   });
 
-  test("a job waiting on a download lists its VM as cloning, and stopping it ends the wait, not the download", async () => {
+  test("a job waiting on a download lists its VM as downloading, how far, and stopping it ends the wait, not the download", async () => {
     const r = rig();
     const pulls = slowPulls(r);
     const s = job(r, "j1");
     await r.mac.advance(0);
-    expect(await r.work.vm.vms()).toEqual([{ name: "tb-j1", state: "cloning" }]);
+    expect(await r.work.vm.vms()).toEqual([{ name: "tb-j1", state: "downloading", progress: "0% of 3.1 GB" }]);
+    says(pulls[0]!, 42);
+    expect(await r.work.vm.vms()).toEqual([{ name: "tb-j1", state: "downloading", progress: "42% of 3.1 GB" }]);
+    expect(vmLines("box", [{ name: "tb-j1", state: "downloading", progress: "42% of 3.1 GB", for: "job j1 (linux, from mac-a, starting)" }])).toEqual([
+      "tb-j1   downloading its image, 42% of 3.1 GB job j1 (linux, from mac-a, starting)",
+    ]);
     await r.work.handle({ do: "force-stop", vm: "tb-j1" });
     await s;
     expect(pulls[0]!.killed).toEqual([]);
@@ -189,7 +243,7 @@ describe("a service whose image needs downloading", () => {
     await r.mac.advance(0);
     for (let pc = 1; pc <= 30; pc++) {
       await r.mac.advance(PROGRESS_MS);
-      pulls[0]!.line(`${pc}%`);
+      says(pulls[0]!, pc);
     }
     await r.mac.advance(0);
     expect(r.mac.tartArgvs("pull").length).toBe(1);
@@ -205,4 +259,17 @@ describe("a service whose image needs downloading", () => {
     await r.mac.advance(10_000);
     await Promise.all([j, sv]);
   });
+});
+
+// Tart 2.41.1's own bytes on a pipe: "0%", then that line rewritten for each new percent. Split as proc.ts splits
+// a child's output, they move the percent; before this, every rewrite was missed and it stayed at 0%.
+test("Tart's real progress bytes move the percent", async () => {
+  const r = rig();
+  const bytes = "pulling manifest...\npulling disk (3.1 GB compressed)...\n0%\n\x1b[1A\r\x1b[J7%\n\x1b[1A\r\x1b[J42%\n";
+  r.mac.pullDoes = (_a, c) => void lines(new Response(bytes).body!, (l) => c.line(l)).then(() => (r.mac.images.add(UBUNTU), c.exit({ code: 0 })));
+  const heard: string[] = [];
+  const w = r.work.vm.pulls.get(UBUNTU, (p) => heard.push(progressText(p)));
+  await r.mac.advance(0);
+  expect(await w.done).toBeUndefined();
+  expect(heard).toEqual(["0% of 3.1 GB", "7% of 3.1 GB", "42% of 3.1 GB"]);
 });

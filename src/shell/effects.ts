@@ -55,10 +55,12 @@ export interface Executor {
   vms?(): Promise<VmSeen[]>;
 }
 
-// One of taskbox's VMs as the executor sees it: its image being cloned, starting, running, being stopped, or a
-// stopped clone. pid: the clone's or the VM's process.
+// One of taskbox's VMs as the executor sees it: waiting for its image's download, its image being cloned,
+// starting, running, being stopped, or a stopped clone. progress: how far the download is ("42% of 3.1 GB").
+// pid: the clone's or the VM's process.
 export interface VmSeen {
   name: string;
-  state: "cloning" | "starting" | "running" | "stopping" | "stopped";
+  state: "downloading" | "cloning" | "starting" | "running" | "stopping" | "stopped";
+  progress?: string;
   pid?: number;
 }
