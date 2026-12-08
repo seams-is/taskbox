@@ -80,7 +80,8 @@ export class Tart {
     }
   }
 
-  clone = (image: string, vm: string) => this.run(["clone", image, vm], 15 * 60_000);
+  // A clone may pull its image first, for many minutes: started, so whoever stops the VM can end it.
+  cloning = (image: string, vm: string, onLine: (l: string) => void): Child => this.p.start({ argv: [this.c.bin, "clone", image, vm], env: this.env, onLine });
   set = (vm: string, memoryMB: number, cpus?: number) => this.run(["set", vm, "--memory", String(memoryMB), ...(cpus ? ["--cpu", String(cpus)] : [])], 30_000);
 
   boot(vm: string, onLine: (l: string) => void): Child {

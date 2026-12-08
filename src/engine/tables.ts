@@ -140,7 +140,7 @@ export const freshNeeds = (): Model["settings"]["needs"] => Object.fromEntries(N
 const startUpdate = (c: Ctx, to: string, rollback: boolean) => {
   c.m.install.updating = { phase: "waiting-for-work", to, from: c.m.install.version, since: c.now, phaseSince: c.now, rollback };
   delete c.m.install.pending;
-  for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "updating" });
+  stopWarm(c, "updating");
 };
 const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
@@ -296,7 +296,7 @@ const installRows: Row[] = [
     },
     run: (c) => {
       endAll(c, "cancel", `taskbox removed by ${who(c)}`);
-      for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "removing" });
+      stopWarm(c, "removing");
       c.out.push({ do: "run-removal" });
     },
   },
@@ -358,6 +358,8 @@ const installRows: Row[] = [
       if (u?.phase === "proving") c.out.push({ do: "run-proof" });
       if (u?.phase === "swapping-back" && E<"agent-started">(c).version !== u.from) c.out.push({ do: "swap-back", to: u.from });
       if (c.m.install.state === "removing") c.out.push({ do: "run-removal" });
+      // A pkg installed over a running taskbox: the version that starts is the one installed.
+      if (!u) c.m.install.version = E<"agent-started">(c).version;
       for (const w of Object.keys(c.m.warm)) if (!E<"agent-started">(c).alive.includes(w)) c.go("WV2", w);
       c.out.push({ do: "delete-stale-runners" });
       sweep(c);
@@ -407,13 +409,21 @@ const setupRows: Row[] = [
       c.m.settings.needs[e.need].at = c.now;
     },
   },
+  // GitHub's side can change while taskbox isn't running (the App uninstalled, its key revoked), and a state
+  // saved by an earlier version may carry a "connected" it never proved: each start proves it again before
+  // any warm VM starts. Tart is on this Mac, and is checked where it's used.
+  {
+    id: "RQ2", dim: "need", on: ["agent-started"], from: ["done"], to: "doing",
+    guard: (c) => (c.key === "github" ? undefined : "only GitHub's connection changes away from this Mac"),
+    run: (c) => void (c.m.settings.needs.github.detail = "checking the GitHub connection"),
+  },
 ];
 
 // --- Admission -------------------------------------------------------------------------------------------
 
 const pause = (c: Ctx) => {
   c.m.admission = { ...c.m.admission, generation: c.m.admission.generation + 1, since: c.now, by: who(c) };
-  for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "paused" });
+  stopWarm(c, "paused");
 };
 const pausable = (c: Ctx) => (takesWork(c.m) ? undefined : "taskbox isn't set up on this Mac");
 // Pause cancels only what runs: waiting items stay queued while paused.
@@ -770,14 +780,31 @@ const serviceRows: Row[] = [
 
 // --- Warm VMs (they hold capacity; GitHub turns one into an item, W16) ------------------------------------
 
+// Why no warm VM should be there now, if none should: one there is stopped (WV3), and none is started (WV1).
+export function warmUnwanted(m: Model): string | undefined {
+  if (!m.settings.offers.github) return "GitHub jobs aren't offered";
+  if (m.settings.needs.github.state !== "done") return `GitHub jobs is waiting for setup: ${needText(m, "github")}`;
+  if (m.facts.failing.includes("github")) return "GitHub stopped answering";
+  // Whole-Mac work runs alone, and a warm VM is only ever standing by: it gives the Mac up.
+  if (Object.values(m.items).some((i) => i.wholeMac && (i.state === "waiting" || ACTIVE.includes(i.state)))) return "whole-Mac work needs the Mac";
+  return undefined;
+}
+// Each warm VM not stopping yet is asked to stop, once.
+const stopWarm = (c: Ctx, why: string) => {
+  for (const w of Object.values(c.m.warm))
+    if (!w.ending) {
+      w.ending = why;
+      c.out.push({ do: "stop-vm", vm: w.vm, why });
+    }
+};
+
 const warmRows: Row[] = [
   {
     id: "WV1", dim: "warm", on: ["warm-wanted"], from: ["none"], to: "warm",
     guard: (c) => {
       const e = E<"warm-wanted">(c);
-      if (!c.m.settings.offers.github) return "GitHub jobs aren't offered";
       if (!ID.test(e.vm)) return "bad VM name";
-      return canStart(c.m, { kind: e.kind, memoryGB: e.memoryGB, github: true }, c.now);
+      return warmUnwanted(c.m) ?? canStart(c.m, { kind: e.kind, memoryGB: e.memoryGB, github: true }, c.now);
     },
     run: (c) => {
       const e = E<"warm-wanted">(c);
@@ -786,6 +813,16 @@ const warmRows: Row[] = [
     },
   },
   { id: "WV2", dim: "warm", on: ["warm-gone", "cascade"], from: ["warm"], to: "none" },
+  // GitHub turned off, no longer connected or not answering, or whole-Mac work waiting: warm VMs stop.
+  {
+    id: "WV3", dim: "warm", on: ["tick"], from: ["warm"], to: KEEP,
+    guard: (c) => (c.m.warm[c.key]!.ending ? "stopping already" : warmUnwanted(c.m) ? undefined : "still wanted"),
+    run: (c) => {
+      const w = c.m.warm[c.key]!;
+      w.ending = warmUnwanted(c.m)!;
+      c.out.push({ do: "stop-vm", vm: w.vm, why: w.ending });
+    },
+  },
 ];
 
 // --- Pairing ---------------------------------------------------------------------------------------------
@@ -911,7 +948,6 @@ const boxRows: Row[] = [
       c.m.settings.offers = { ...E<"set-offers">(c).offers };
       const caps = E<"set-offers">(c).caps;
       if (caps) c.m.settings.caps = { ...caps };
-      if (!c.m.settings.offers.github) for (const w of Object.keys(c.m.warm)) c.out.push({ do: "stop-vm", vm: w, why: "GitHub jobs turned off" });
       // A token never stays on a box that now takes no secrets: its services close.
       if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
     },

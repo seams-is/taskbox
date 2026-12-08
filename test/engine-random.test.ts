@@ -131,12 +131,21 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     if (res.refused) refused++;
     else (taken++, (stepped = now));
     m = res.model;
+    // Each start proves GitHub again (RQ2), and the shell answers: connected, or not.
+    if (e.type === "agent-started" && m.settings.needs.github.state === "doing") {
+      const proved = step(m, { type: "requirement", need: "github", state: r() < 0.9 ? "done" : "waiting-on-you" }, now);
+      if (proved.refused?.why.startsWith("would break")) throw new Error(`seed ${seed}, step ${i}, proving GitHub: ${proved.refused.why}`);
+      for (const f of proved.fired) fired.add(f.replace(/\(.*\)$/, ""));
+      m = proved.model;
+    }
     // Removed or trashed: a person installs it again, as a set-up box, so the walk spends its steps on work.
     if (m.install.state === "not-installed" && r() < 0.2) (m = start.m), (stepped = now);
     // As of its last step: a refused event changes nothing, and the next turn's tick catches up with the time.
     expect(checkInvariants(m, { prev: m, now: stepped, event: { type: "tick" }, effects: [] })).toEqual([]);
     const v = view(m, now);
     expect(WORDS).toContain(v.self.word);
+    // Running always says what runs.
+    if (v.self.word === "Running") expect(v.self.detail).not.toBe("");
     for (const p of v.peers) if (p.headline) expect(WORDS).toContain(p.headline.word);
   }
   return { taken, refused };
