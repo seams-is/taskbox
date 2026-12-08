@@ -8,10 +8,13 @@ import type { Clock } from "./clock.ts";
 import {
   type By, type Command, create, isFinal, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
-import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
+import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
+import { type About, type MacPart, UNREAD } from "./about.ts";
+import { scrub } from "./secrets.ts";
+import { OWN_VM } from "./work/guard.ts";
 import type { DeviceKey } from "./keys.ts";
 import { skKeyProblem } from "./sshsig.ts";
-import { writeMarker } from "./update/marker.ts";
+import { readMarker, writeMarker } from "./update/marker.ts";
 import { freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
@@ -24,6 +27,11 @@ export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeo
 export const BEAT_MS = 60_000; // the agent's own heartbeat reaches this far; a stalled loop reads Failing after it plus grace
 export const READ_TIMEOUT_MS = 20_000; // a peer read gives up after this (peers.ts)
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
+// What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
+// asking one that lacks it says which version it runs rather than showing a misleading refusal.
+export const OPS = ["about", "vm-list", "vm-stop"] as const;
+export type Op = (typeof OPS)[number];
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM" };
 const PLACE_EVERY_MS = 5_000;
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
@@ -67,6 +75,19 @@ export interface AgentDeps {
   log(line: string): void;
   // Judges a command before the engine sees it, from here or a paired Mac (the updater: what "verified" means).
   vet?(c: Command): Command | string;
+  // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
+  about?(): Promise<MacPart>;
+}
+
+// A VM of taskbox's, and what it is for, as taskbox vm list shows it.
+export interface VmRow {
+  name: string;
+  state: VmSeen["state"] | "expected";
+  pid?: number;
+  for: string;
+  item?: string;
+  service?: string;
+  since?: number;
 }
 
 export type CommandBody = Command extends infer C ? (C extends { by: By } ? Omit<C, "by"> : never) : never;
@@ -103,6 +124,10 @@ export class Agent {
   // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
   // fails the service as interrupted anyway). Dropped once the service ends.
   private tokens = new Map<string, string>();
+  // When and why this process started: boot, a restart after a crash, an update.
+  started = { at: 0, why: "" };
+  // What each paired Mac said it answers, at its last status read (OPS); undefined: it didn't say, so it's older.
+  private peerOps = new Map<string, readonly string[] | undefined>();
 
   constructor(readonly d: AgentDeps) {}
 
@@ -118,7 +143,13 @@ export class Agent {
     this.model = got?.model ?? create(this.d.self, this.d.version);
     this.shell = got?.shell ?? freshShell();
     const boot = await this.d.host.boot().catch(() => "");
-    if (this.shell.running && boot && this.shell.boot === boot) this.shell.starts.push(this.now);
+    const crashed = this.shell.running && !!boot && this.shell.boot === boot;
+    const mark = readMarker(this.d.paths.marker);
+    this.started = {
+      at: this.now,
+      why: mark?.to === this.d.version ? `updated from ${mark.from}` : mark?.back ? `went back from ${mark.to}` : !got ? "first start" : crashed ? "restarted after it stopped unexpectedly" : boot && this.shell.boot !== boot ? "the Mac started up" : "restarted",
+    };
+    if (crashed) this.shell.starts.push(this.now);
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);
     this.shell.running = true;
     this.shell.boot = boot;
@@ -237,7 +268,93 @@ export class Agent {
       return { ok: false, why: r.refused.why };
     }
     if (c.type === "serve" && token) this.tokens.set(c.service.id, token);
+    if (fresh && c.type === "submit" && c.item.kind === "host") this.ran(c.by.mac, c.item.id, payload);
     return { ok: true, fired: r.fired, status: status(this.model, this.now) };
+  }
+
+  // Host work is a command on this Mac as its account: each one is in the log, and one from another Mac is
+  // also shown in the menu, so the person here sees what paired Macs run.
+  private ran(from: string, id: string, payload?: Payload): void {
+    const cmd = Array.isArray(payload?.command) ? (payload.command as unknown[]).map(String).join(" ") : "";
+    const what = cmd ? (cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd) : "a workspace";
+    const asking = this.model.items[id]?.state === "asking"; // its Needs you entry shows it until a person answers
+    const line = `${from === this.model.self.name ? "this Mac" : from} ${asking ? "asks to run" : "ran"}: ${what} (${id})`;
+    if (from === this.model.self.name || asking) return this.d.log(line);
+    this.notice(line);
+  }
+
+  // --- Diagnostics: about, VMs ---
+
+  async about(): Promise<About> {
+    const i = this.model.install;
+    const mac = this.d.about ? await this.d.about().catch(() => UNREAD) : UNREAD;
+    const about: About = {
+      name: this.model.self.name,
+      version: this.d.version,
+      pid: process.pid,
+      started: this.started,
+      install: { state: i.state, version: i.version, ...(i.previous ? { previous: i.previous } : {}), ...(i.pending ? { pending: i.pending.version } : {}), ...(i.updating ? { updating: `${i.updating.from} to ${i.updating.to}, ${i.updating.phase}` } : {}) },
+      ...mac,
+    };
+    return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
+  }
+
+  // Every VM of taskbox's here, and what it is for: a job, a service, a runner standing by for GitHub, or
+  // nothing (leaked: taskbox deletes it). Ones the model expects but no executor sees yet show as expected.
+  async vms(): Promise<VmRow[]> {
+    const seen = new Map<string, VmSeen>();
+    for (const x of this.d.executors) for (const v of (await x.vms?.().catch(() => [])) ?? []) if (!seen.has(v.name)) seen.set(v.name, v);
+    const m = this.model;
+    const owners = new Map<string, Omit<VmRow, "name" | "state">>();
+    for (const i of Object.values(m.items)) if (i.vm && !isFinal(i.state)) owners.set(i.vm, { for: `${i.shape} ${i.id} (${i.kind}, from ${i.from}, ${i.state})`, item: i.id, since: i.startedAt ?? i.since });
+    for (const v of Object.values(m.services)) if (v.vm && !owners.has(v.vm) && ["starting", "live", "closing"].includes(v.state)) owners.set(v.vm, { for: `service ${v.id} (from ${v.from}, ${v.state})`, service: v.id });
+    for (const w of Object.values(m.warm)) if (!owners.has(w.vm)) owners.set(w.vm, { for: `a ${w.kind === "macos" ? "macOS" : "Linux"} runner standing by for GitHub jobs`, since: w.since });
+    const names = new Set([...seen.keys(), ...owners.keys()]);
+    return [...names].sort().map((name) => {
+      const v = seen.get(name);
+      return { name, state: v?.state ?? "expected", ...(v?.pid ? { pid: v.pid } : {}), ...(owners.get(name) ?? { for: "nothing: no work owns it, so taskbox deletes it" }) };
+    });
+  }
+
+  // taskbox vm stop: the VM goes the way its owner ends, so the engine's model stays true. A job's VM: the job
+  // is cancelled; a service's: it closes; a runner standing by, or one nothing owns: stopped and deleted, a clone
+  // in progress included. Logged here, and shown to this Mac's person.
+  async stopVm(vm: string, by: string): Promise<{ ok: true; said: string } | { ok: false; why: string }> {
+    const me = this.model.self.name;
+    if (!OWN_VM.test(vm)) return { ok: false, why: `${vm} isn't one of taskbox's VMs (theirs are named tb-…); taskbox never touches any other` };
+    const row = (await this.vms()).find((r) => r.name === vm);
+    if (!row) return { ok: false, why: `${me} has no VM ${vm}: taskbox vm list${by === me ? "" : ` ${me}`} shows them` };
+    const who = by === me ? "this Mac" : by;
+    let said: string;
+    if (row.item) {
+      const a = this.local({ type: "cancel", id: row.item });
+      if (!a.ok) return { ok: false, why: `${vm} runs ${row.item}, which can't be cancelled now: ${a.why}` };
+      said = `${vm} runs ${row.item}: cancelled it, and its VM is deleted as it ends`;
+    } else if (row.service) {
+      const a = this.local({ type: "close", id: row.service });
+      if (!a.ok) return { ok: false, why: `${vm} holds the service ${row.service}, which can't be closed now: ${a.why}` };
+      said = `${vm} holds the service ${row.service}: closing it, and its VM is deleted as it closes`;
+    } else {
+      void this.run({ do: "stop-vm", vm, why: `stopped by ${who}` });
+      said = `stopping and deleting ${vm} (${row.for})`;
+    }
+    this.notice(`${who} stopped ${vm}: ${row.for}`);
+    return { ok: true, said };
+  }
+
+  // One diagnostic op on a paired Mac. A Mac whose version lacks it says so, with its version, rather than the
+  // refusal an older Mac gives a message it doesn't know.
+  async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string }> {
+    const p = this.model.peers[peer];
+    if (p?.pairing !== "paired") return { ok: false, why: `${this.model.self.name} isn't paired with ${peer}: taskbox pair ${peer}` };
+    const older = () => {
+      const v = p.read?.status.version;
+      return { ok: false as const, why: `${peer} runs ${v ? `taskbox ${v}` : "an older taskbox"}, which can't ${DOES[op]}. Update it: taskbox update, on ${peer} (or Update… in Taskbox's menu there).` };
+    };
+    if (p.read && this.peerOps.has(peer) && !this.peerOps.get(peer)?.includes(op)) return older();
+    const a = await this.send(peer, op, body);
+    if (!a.ok) return /not a taskbox message for this Mac|isn't something .* takes/.test(a.why) ? older() : { ok: false, why: a.why };
+    return { ok: true, body: a.body };
   }
 
   // --- Each turn ---------------------------------------------------------------------------------------
@@ -456,9 +573,9 @@ export class Agent {
     return { ok: false, why: `${id} made no outputs: a job's outputs are what it leaves in its out/ folder` };
   }
 
-  // This Mac's log, its last lines.
+  // This Mac's log, its last lines, with any secret cut out.
   logTail(lines = 100): string {
-    return tailOf(this.d.paths.log, lines);
+    return scrub(tailOf(this.d.paths.log, lines), this.tokens.values());
   }
 
   // A paired Mac's item log, or its own log when id is undefined.
@@ -564,6 +681,7 @@ export class Agent {
     }
     const s = a.body.status as ReturnType<typeof status> | undefined;
     const protocol = typeof a.body.protocol === "number" ? a.body.protocol : 0;
+    this.peerOps.set(peer, Array.isArray(a.body.ops) ? (a.body.ops as unknown[]).filter((x): x is string => typeof x === "string") : undefined);
     if (!s || typeof s !== "object" || s.name !== peer) return this.d.log(`${peer} answered a status taskbox can't read`);
     this.apply({ type: "peer-answered", peer, key: a.key, protocol, status: s });
   }
@@ -593,7 +711,7 @@ export class Agent {
   // What an unpaired Mac may read: enough to add this one (setup's step), nothing about its work.
   hello(): Record<string, unknown> {
     const s = status(this.model, this.now);
-    return { taskbox: 1, name: this.model.self.name, protocol: PROTOCOL, version: this.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}) };
+    return { taskbox: 1, name: this.model.self.name, protocol: PROTOCOL, ops: OPS, version: this.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}) };
   }
 
   async receive(raw: unknown, from: string): Promise<Envelope> {
@@ -663,7 +781,7 @@ export class Agent {
     const o = { key };
     switch (m.kind) {
       case "status":
-        return reply({ protocol: PROTOCOL, status: status(this.model, this.now) });
+        return reply({ protocol: PROTOCOL, ops: OPS, status: status(this.model, this.now) });
       case "command": {
         const ev = m.body.event as CommandBody | undefined;
         if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return reply({ refused: "not a command" });
@@ -675,10 +793,29 @@ export class Agent {
       case "read-log": {
         // A paired Mac manages this one: it may read its log, and the log of each item it placed here.
         if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
-        if (m.body.id === undefined) return reply({ tail: this.logTail() });
+        if (m.body.id === undefined) {
+          this.d.log(`${m.from} read this Mac's log`);
+          return reply({ tail: this.logTail() });
+        }
         if (typeof m.body.id !== "string") return reply({ refused: "not a log request" });
         const c = this.logOf(m.body.id, Number(m.body.offset ?? 0), m.from);
         return reply(c.ok ? { ...c } : { refused: c.why });
+      }
+      // A paired Mac manages this one (pairing is the consent): it may read about it and its VMs, and stop one.
+      case "about":
+      case "vm-list":
+      case "vm-stop": {
+        if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
+        if (m.kind === "about") {
+          this.d.log(`${m.from} read about this Mac`);
+          return reply({ about: await this.about() });
+        }
+        if (m.kind === "vm-list") {
+          this.d.log(`${m.from} listed this Mac's VMs`);
+          return reply({ vms: await this.vms() });
+        }
+        const r = await this.stopVm(String(m.body.vm ?? ""), m.from);
+        return reply(r.ok ? { said: r.said } : { refused: r.why });
       }
       case "announce":
         if (m.body.what === "removed") this.apply({ type: "peer-removed", peer: m.from });

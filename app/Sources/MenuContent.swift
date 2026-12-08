@@ -52,10 +52,10 @@ struct MenuContent: View {
 
   @ViewBuilder private func content(_ s: Snapshot) -> some View {
     if let banner = s.view.banner { Label(banner, systemImage: "wifi.slash").foregroundStyle(.orange) }
-    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act)
+    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
     ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
-      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act)
+      MacRow(name: p.name, here: false, headline: p.headline, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
     }
     if !s.view.needsYou.isEmpty {
       Divider()
@@ -126,6 +126,19 @@ struct MenuContent: View {
       if let none = r.none { note = "Nothing to update: \(none)." } else if let v = r.version {
         note = "Updating to v\(v): it waits for running work to finish, then replaces the app and checks the new version. If that fails, the old one comes back."
       }
+    }
+  }
+
+  // taskbox about for one Mac, here or paired: which taskbox runs there, since when, and the Mac under it.
+  private func about(_ name: String, on: String?) {
+    note = "Reading about \(name)…"
+    noteIsSteps = true
+    Task { @MainActor in
+      var req: [String: Any] = ["op": "about"]
+      if let on { req["on"] = on }
+      let r = await Agent.ask(req)
+      note = r.ok ? (r.lines ?? []).joined(separator: "\n") : (r.why ?? "taskbox refused, without a reason: \(Report.bug)")
+      noteIsSteps = r.ok
     }
   }
 
@@ -214,6 +227,7 @@ struct MacRow: View {
   let services: [ServiceRow]
   let generation: Int?
   let act: (@escaping @MainActor () async -> Reply) -> Void
+  let about: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
@@ -223,7 +237,7 @@ struct MacRow: View {
         if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
         Spacer()
         control
-        RowActions(name: name, here: here, headline: headline, items: items, services: services, act: act)
+        RowActions(name: name, here: here, headline: headline, items: items, services: services, act: act, about: about)
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
@@ -250,8 +264,8 @@ struct MacRow: View {
   }
 }
 
-// A Mac row's other actions, in one small menu: Pause now (when something runs) and, for a paired Mac,
-// Unpair. Each asks first, naming what it ends. Neither needs a person's yes (docs/engine.md rule 1).
+// A Mac row's other actions, in one small menu: About this Mac, Pause now (when something runs) and, for a
+// paired Mac, Unpair. The last two ask first, naming what they end; neither needs a person's yes (docs/engine.md rule 1).
 struct RowActions: View {
   let name: String
   let here: Bool
@@ -259,6 +273,7 @@ struct RowActions: View {
   let items: [ItemRow]
   let services: [ServiceRow]
   let act: (@escaping @MainActor () async -> Reply) -> Void
+  let about: () -> Void
   @State private var asking: Ask?
 
   enum Ask: Identifiable { case pauseNow, unpair; var id: Self { self } }
@@ -279,25 +294,24 @@ struct RowActions: View {
 
   var body: some View {
     let live = headline.map { $0.grey != true } ?? false
-    if (live && !running.isEmpty) || !here {
-      Menu {
-        if live && !running.isEmpty { Button("Pause now…") { asking = .pauseNow } }
-        if !here { Button("Unpair…") { asking = .unpair } }
-      } label: { Image(systemName: "ellipsis.circle") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .confirmationDialog(asking == .unpair ? "Unpair \(name)?" : "Pause \(name) now?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
-          switch a {
-          case .pauseNow: Button("Pause now", role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
-          case .unpair: Button("Unpair", role: .destructive) { act { await unpair() } }
-          }
-        } message: { a in
-          switch a {
-          case .pauseNow: Text("This cancels \(running.joined(separator: ", ")). Work waiting stays queued; Resume starts it again.")
-          // The same words as taskbox unpair (unpairEnds in src/engine/view.ts).
-          case .unpair: Text("Neither Mac can run work on the other or pause it any more, and \(name) forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.")
-          }
+    Menu {
+      Button("About this Mac") { about() }
+      if live && !running.isEmpty { Button("Pause now…") { asking = .pauseNow } }
+      if !here { Button("Unpair…") { asking = .unpair } }
+    } label: { Image(systemName: "ellipsis.circle") }
+      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      .confirmationDialog(asking == .unpair ? "Unpair \(name)?" : "Pause \(name) now?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+        switch a {
+        case .pauseNow: Button("Pause now", role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
+        case .unpair: Button("Unpair", role: .destructive) { act { await unpair() } }
         }
-    }
+      } message: { a in
+        switch a {
+        case .pauseNow: Text("This cancels \(running.joined(separator: ", ")). Work waiting stays queued; Resume starts it again.")
+        // The same words as taskbox unpair (unpairEnds in src/engine/view.ts).
+        case .unpair: Text("Neither Mac can run work on the other or pause it any more, and \(name) forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.")
+        }
+      }
   }
 }
 

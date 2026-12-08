@@ -65,7 +65,7 @@ taskbox serve ./site 8080 --for 2h
 
 That gives a public URL for a server in its own Linux VM, closed after `--for`. The menu shows each service's URL and time left, with Extend and Close.
 
-`taskbox help` lists every command.
+`taskbox help` lists every command. To find out what a Mac is doing, from any paired Mac: [docs/diagnose.md](docs/diagnose.md).
 
 ## Remove
 

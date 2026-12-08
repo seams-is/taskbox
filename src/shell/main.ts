@@ -39,8 +39,16 @@ the Mac named as its last word.
 
   taskbox status [MAC] [--json]          what each Mac is doing
   taskbox watch --json                   the same, a line each time it changes
-  taskbox check [MAC]                    what needs fixing, and how
-  taskbox log [MAC]                      the last lines of taskbox's own log
+  taskbox check [MAC] [--json]           what needs fixing, and how
+  taskbox log [MAC] [--json]             the last lines of taskbox's own log
+  taskbox about [MAC] [--json]           which taskbox runs there, since when and why, and the Mac under it
+  taskbox vm list [MAC] [--json]         taskbox's VMs there, clones in progress included, and what each is for
+  taskbox vm stop VM [MAC]               stop and delete one (a job's VM: the job is cancelled)
+  taskbox exec [MAC] [--timeout 10m] [--json] -- COMMAND...
+                                         one command on that Mac as its taskbox account, no code sent: its
+                                         output here, and its exit status. It's host work: that Mac must offer
+                                         it, and with Ask first a person there approves it. Diagnosing a Mac:
+                                         docs/diagnose.md
   taskbox setup [--offer LIST] [--yes] [--later]
                                          set this Mac up; LIST: vm,host,github,no-secrets,ask or none.
                                          --later: finish without Tailscale, and set it up before pairing
@@ -87,7 +95,7 @@ the Mac named as its last word.
   taskbox version                        (or taskbox --version)`;
 
 type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "from", "source", "out"]);
+const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "from", "source", "out", "timeout"]);
 export function parse(argv: string[]): Args {
   const words: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -322,6 +330,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!on) await look();
       const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
+      if (flags.json) return io.out(JSON.stringify(r)), 0;
       // A service's own check is said once, on the service it holds.
       const failing = ((r.failing as string[] | undefined) ?? []).filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
       const waiting = ((r.offered as OfferRow[] | undefined) ?? []).filter((o) => o.needsYou);
@@ -337,8 +346,44 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const { on } = await macOf(rest);
       const r = await io.call({ op: "log", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
+      if (flags.json) return io.out(JSON.stringify(r)), 0;
       io.out(String(r.tail ?? "") || "taskbox's log is empty.");
       return 0;
+    }
+    case "about": {
+      const { on, ws } = await macOf(rest);
+      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
+      const r = await io.call({ op: "about", ...(on ? { on } : {}) });
+      if (!r.ok) return fail(whyOf(r));
+      if (flags.json) return io.out(JSON.stringify(r.about)), 0;
+      for (const l of (r.lines as string[] | undefined) ?? []) io.out(l);
+      return 0;
+    }
+    case "vm": {
+      const [sub, ...more] = rest;
+      const { v, on, ws } = await macOf(more);
+      if (sub === "list") {
+        if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
+        const r = await io.call({ op: "vms", ...(on ? { on } : {}) });
+        if (!r.ok) return fail(whyOf(r));
+        if (flags.json) return io.out(JSON.stringify(r)), 0;
+        const vms = (r.vms as { name: string; state: string; for: string; since?: number }[]) ?? [];
+        if (!vms.length) return io.out(`No taskbox VMs on ${r.name}.`), 0;
+        const w = Math.max(...vms.map((x) => x.name.length)) + 2;
+        for (const x of vms) io.out(`${x.name.padEnd(w)} ${x.state.padEnd(9)} ${x.since ? `since ${hhmm(x.since)}  ` : ""}${x.for}`);
+        return 0;
+      }
+      if (sub === "stop") {
+        if (!ws[0]) return fail("taskbox vm stop VM [MAC]: taskbox vm list names them");
+        const r = await io.call({ op: "vm-stop", vm: ws[0], ...(on ? { on } : {}) });
+        return r.ok ? (io.out(`${on ?? v.name}: ${r.said}`), 0) : fail(whyOf(r));
+      }
+      return fail("taskbox vm list [MAC], or taskbox vm stop VM [MAC]");
+    }
+    case "exec": {
+      const { on, ws } = await macOf(rest);
+      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with. taskbox exec [MAC] -- COMMAND...`);
+      return exec(io, now, flags, send, on);
     }
     case "job": {
       const [sub, ...more] = rest;
@@ -447,6 +492,44 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   }
 }
 
+// EXEC_MS: how long taskbox exec waits, approval included, before it cancels the command.
+export const EXEC_MS = 10 * 60_000;
+export const TIMED_OUT = 124; // as timeout(1) exits
+
+// taskbox exec: the command as a host job with no code and no outputs, followed to its end. It exits as the
+// command did; past --timeout it is cancelled there and this exits 124.
+async function exec(io: Io, now: () => number, flags: Record<string, string | true>, send: (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>, on?: string): Promise<number> {
+  const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
+  const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
+  if (!command.length) return fail("taskbox exec [MAC] -- COMMAND...: the command to run");
+  const limit = flags.timeout === undefined ? EXEC_MS : typeof flags.timeout === "string" ? durationOf(flags.timeout) : undefined;
+  if (!limit) return fail(`--timeout ${flags.timeout === true ? "" : flags.timeout} isn't a time: use 90s, 10m or 1h`);
+  const id = `exec-${randomBytes(4).toString("hex")}`;
+  const where = on ?? "this Mac";
+  const item: ItemSpec = { id, kind: "host", memoryGB: 0, shape: "job" };
+  const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
+  if (!r.ok) return fail(`${where} didn't take it: ${whyOf(r)}`);
+  const t0 = now();
+  const output: string[] = [];
+  const end = await follow(flags.json ? { ...io, out: (l) => void output.push(l) } : io, id, on, () => now() - t0 > limit);
+  if (!end) return flags.json ? fail(output.join("\n")) : 1;
+  let code: number;
+  let state = end.state;
+  let reason = end.reason;
+  if (end.state === "timeout") {
+    const c = await send({ type: "cancel", id }, on);
+    state = "cancelled";
+    reason = `ran past --timeout ${typeof flags.timeout === "string" ? flags.timeout : "10m"}${c.ok ? "" : `, and cancelling it failed: ${whyOf(c)}`}`;
+    if (!flags.json) io.out(`taskbox: ${id} ${reason}${c.ok ? ": cancelled" : ""}`);
+    code = TIMED_OUT;
+  } else {
+    const exit = /^exit (\d+)$/.exec(end.reason ?? "");
+    code = end.state !== "done" ? 1 : exit ? Number(exit[1]) : 0;
+  }
+  if (flags.json) io.out(JSON.stringify({ ok: true, mac: where, id, state, ...(reason ? { reason } : {}), exit: code, output: output.join("\n") }));
+  return code;
+}
+
 const whyOf = (r: Record<string, unknown>): string => (typeof r.why === "string" && r.why ? r.why : `taskbox's background process answered without a reason: ${BUG}`);
 
 // Memory a job gets when it names none: a Linux VM, a macOS VM, the box itself (no declared limit).
@@ -513,10 +596,11 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
 }
 
 // An item's log, followed until it ends: its final state and reason, or undefined when it can't be read.
-async function follow(io: Io, id: string, on?: string): Promise<{ state: string; reason?: string } | undefined> {
+async function follow(io: Io, id: string, on?: string, over?: () => boolean): Promise<{ state: string; reason?: string } | undefined> {
   let offset = 0;
   let said = "";
   for (;;) {
+    if (over?.()) return { state: "timeout" };
     const r = await io.call({ op: "logs", id, offset, ...(on ? { on } : {}) });
     if (!r.ok) {
       io.out(`${whyOf(r)}${on ? `. taskbox job logs ${id} ${on} follows it again.` : ""}`);
