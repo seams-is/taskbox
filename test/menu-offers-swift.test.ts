@@ -60,6 +60,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45
     var rep = draw(view, nil)
     let scale = Double(rep.pixelsWide) / view.bounds.width
     let knobs = bands(rep, scale, white).filter { $0.y1 - $0.y0 >= 8 } // not the disclosure chevron
+    print("drawn \\(rep.pixelsWide)x\\(rep.pixelsHigh) at \\(view.bounds.size), middle \\(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.description ?? "none")")
     print("before " + json(knobs))
     for i in knobs.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
@@ -98,14 +99,15 @@ describe.skipIf(!swiftc)("the menu's offer switches", () => {
       end();
     }, () => {});
     const run = Bun.spawn([bin, process.env.MENU_PNG ?? ""], { env: { ...process.env, TASKBOX_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
-    const out = await new Response(run.stdout).text();
-    await run.exited;
+    const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
+    expect({ code: await run.exited, err }).toMatchObject({ code: 0 });
     server.stop(true);
     const got = Object.fromEntries(out.trim().split("\n").filter((l) => /^(before|after|red) /.test(l)).map((l) => [l.split(" ")[0], JSON.parse(l.slice(l.indexOf(" ") + 1)) as number[][]]));
 
     // Four switches, one under another, each knob at the same x, inside the menu's 14-point margin.
     const before = got.before!;
-    expect(before).toHaveLength(4);
+    expect({ before, out }).toMatchObject({ before: expect.any(Array) });
+    if (before.length !== 4) throw new Error(`the harness saw ${before.length} switches, not 4:\n${out}\n${err}`);
     for (const k of before) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
     expect(before[0]![3]!).toBeLessThanOrEqual(360 - 14);
 
