@@ -134,8 +134,9 @@ let stepNames = [
 ]
 
 // Adding a Mac: pick it from the Macs on this tailnet (Tailscale's own list, refreshed while this is open) or
-// type its tailnet name; wait for taskbox's setup on it, then pair: both Macs show one code, typed on each to confirm.
-// Either Mac can add the other: once paired, the two are equal peers.
+// type its tailnet name; wait for taskbox's setup on it, then pair. Once the pairing starts this closes, and both
+// Macs pop up with one code to compare and approve (Pairing.swift). Either Mac can add the other: once paired,
+// the two are equal peers.
 struct AddMacView: View {
   let feed: Feed
   @State var host: String
@@ -143,12 +144,11 @@ struct AddMacView: View {
   @State private var phase = Phase.pick
   @State private var status = ""
   @State private var why: String?
-  @State private var theirs = ""
   @State private var waiting: Task<Void, Never>?
   @State private var list: Reply?
   @State private var chosen: String?
 
-  enum Phase: Equatable { case pick, waiting(name: String), code(peer: String, mine: String), done(peer: String, mine: String) }
+  enum Phase: Equatable { case pick, waiting(name: String) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -160,23 +160,13 @@ struct AddMacView: View {
           ProgressView().controlSize(.small)
           Text("\(name): \(status)")
         }
-      case let .code(peer, mine):
-        Text("Pairing with \(peer)")
-        Text(spacedCode(mine)).font(.system(size: 34, weight: .semibold, design: .monospaced))
-        Text("The same code shows on \(peer). Type it to confirm.").fixedSize(horizontal: false, vertical: true)
-        if let g = feed.snapshot?.pairing?.first(where: { $0.peer == peer })?.grants { Text(g).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-        TextField("Code", text: $theirs).textFieldStyle(.roundedBorder).onSubmit { if ready { confirm(peer, mine) } }
-      case let .done(peer, mine):
-        Text("Confirmed here. To finish, type the same code in Taskbox's menu on \(peer): \(spacedCode(mine)).").fixedSize(horizontal: false, vertical: true)
       }
       if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
       HStack {
-        if case .done = phase {} else { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction) }
+        Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
         Spacer()
         switch phase {
         case .pick: Button("Pair", action: pairChosen).keyboardShortcut(.defaultAction).disabled(target == nil)
-        case let .code(peer, mine): Button("Confirm") { confirm(peer, mine) }.keyboardShortcut(.defaultAction).disabled(!ready)
-        case .done: Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
         case .waiting: EmptyView()
         }
       }
@@ -216,8 +206,6 @@ struct AddMacView: View {
       .onSubmit(pairChosen)
   }
 
-  private var ready: Bool { theirs.filter(\.isNumber).count == 6 }
-
   // What Pair goes to: the row picked (its tailnet address), else the name typed.
   private var target: (address: String, name: String)? {
     if let c = chosen, let m = list?.macs?.first(where: { $0.id == c && $0.pickable }), let a = m.address { return (a, m.name) }
@@ -246,7 +234,8 @@ struct AddMacView: View {
         switch (r.ok, h?.install) {
         case (true, "installed"):
           let p = await Agent.ask(["op": "pair", "address": address])
-          if p.ok, let peer = p.peer, let code = p.code { phase = .code(peer: peer, mine: code) } else { why = p.why; phase = .pick }
+          // Started: the pop-up on each Mac takes it from here.
+          if p.ok { dismiss() } else { why = p.why; phase = .pick }
           return
         case (true, "setting-up"):
           let s = h?.setup
@@ -259,18 +248,8 @@ struct AddMacView: View {
     }
   }
 
-  private func confirm(_ peer: String, _ mine: String) {
-    let code = theirs.filter(\.isNumber)
-    Task { @MainActor in
-      guard let me = feed.snapshot?.name else { why = "taskbox isn't answering on this Mac yet: try again in a moment."; return }
-      let r = await Person.ask(["op": "confirm", "peer": peer, "code": code], me: me, on: me, action: "confirm-code", id: peer)
-      if r.ok { why = nil; phase = .done(peer: peer, mine: mine) } else { why = r.why }
-    }
-  }
-
   private func cancel() {
     waiting?.cancel()
-    if case let .code(peer, _) = phase { Task { _ = await Agent.send(["type": "cancel-pairing", "peer": peer]) } }
     dismiss()
   }
 

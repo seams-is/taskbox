@@ -831,11 +831,13 @@ const warmRows: Row[] = [
 const local = here("pairing is done by a person at this Mac");
 const pairable = (c: Ctx) => (c.key === c.m.self.name ? "a Mac can't pair with itself" : takesWork(c.m) ? undefined : "set up taskbox first");
 // The keys the code was computed over are kept with it: confirming pins those, never a key named later.
-const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }) => {
+// asked: the other Mac asked, so this one shows "MAC wants to pair"; both show the code and each person approves.
+const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }, asked: boolean) => {
   const p = c.m.peers[c.key] ?? { name: c.key, pairing: "not-paired" as const, watchingSince: c.now, pendingCancels: [] };
-  c.m.peers[c.key] = { ...p, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}) };
+  c.m.peers[c.key] = { ...p, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}), ...(asked ? { asked } : {}) };
   if (!e.person) delete c.m.peers[c.key]!.askedPerson;
-  c.out.push({ do: "show-code", peer: c.key, code: e.code });
+  if (!asked) delete c.m.peers[c.key]!.asked;
+  c.out.push({ do: "show-code", peer: c.key, code: e.code, asked });
 };
 const unpaired = (c: Ctx) => {
   const p = c.m.peers[c.key];
@@ -847,19 +849,21 @@ const unpaired = (c: Ctx) => {
   delete p.codeSince;
   delete p.askedKey;
   delete p.askedPerson;
+  delete p.asked;
   delete p.read;
 };
 const pairingRows: Row[] = [
-  { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c)) },
-  { id: "P1", dim: "pairing", on: ["pair-asked"], from: ["not-paired"], to: "pairing", guard: pairable, run: (c) => startPairing(c, E<"pair-asked">(c)) },
+  { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c), false) },
+  { id: "P1", dim: "pairing", on: ["pair-asked"], from: ["not-paired"], to: "pairing", guard: pairable, run: (c) => startPairing(c, E<"pair-asked">(c), true) },
   {
     id: "P2", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "paired",
     guard: (c) => {
       const p = c.m.peers[c.key]!;
-      if (!E<"confirm-code">(c).by.person) return "confirm the code in Taskbox's menu (Touch ID or the Mac's password)";
+      if (!E<"confirm-code">(c).by.person) return "approve the pairing in Taskbox on this Mac (Touch ID or the Mac's password)";
       if (c.now - (p.codeSince ?? 0) > CODE_MS) return "the code expired";
       if (!p.askedKey) return "no key came with this pairing: start again";
-      return E<"confirm-code">(c).theirCode === p.code ? (local(c) ?? undefined) : "the codes don't match";
+      // The code the person compared and said yes to must be this pairing's: one shown earlier was another's.
+      return E<"confirm-code">(c).code === p.code ? (local(c) ?? undefined) : "the code approved isn't this pairing's";
     },
     run: (c) => {
       const p = c.m.peers[c.key]!;
@@ -871,11 +875,12 @@ const pairingRows: Row[] = [
       delete p.codeSince;
       delete p.askedKey;
       delete p.askedPerson;
+      delete p.asked;
       delete p.newKey;
       c.out.push({ do: "pin-key", peer: c.key, key: p.key });
     },
   },
-  { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).theirCode !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
+  { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).code !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
   { id: "P3", dim: "pairing", on: ["cancel-pairing"], from: ["pairing"], to: "not-paired", run: unpaired },
   { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code current"), run: unpaired },
   // A paired Mac may unpair itself, never a third Mac.
@@ -898,7 +903,7 @@ const pairingRows: Row[] = [
       for (const id of p.pendingCancels) c.out.push({ do: "send-cancel", peer: c.key, id });
     },
   },
-  { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c)) },
+  { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c), false) },
   { id: "P7", dim: "pairing", on: ["forget"], from: ["key-changed"], to: "not-paired", guard: local, run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
   {
     // Run again elsewhere: the cancel for the lost box waits here and is sent when it answers.

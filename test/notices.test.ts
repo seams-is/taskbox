@@ -26,7 +26,7 @@ test("notices and approval requests show in watch, a line each time; only the la
   if (!r.ok) throw new Error(r.why);
   await settle();
   const last = () => lines.at(-1)!.notices as { id: string; at: number; text: string }[];
-  expect(last().map((n) => n.text)).toContainEqual(expect.stringMatching(/^Pairing with taskbox-1: the code is \d{6}/));
+  expect(last().map((n) => n.text)).toContainEqual(expect.stringMatching(/^Pairing with taskbox-1\. Code \d{3} \d{3}: if taskbox-1 shows the same, approve in Taskbox on both Macs\.$/));
   expect(a.notices.some((n) => n.startsWith("Pairing with taskbox-1"))).toBe(true);
   await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code);
   await confirm(b, "mac-a", r.code);

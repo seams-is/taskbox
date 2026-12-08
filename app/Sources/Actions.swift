@@ -6,11 +6,12 @@ import ServiceManagement
 enum Person {
   // A person's proof for the engine (src/shell/person.ts): Touch ID or the Mac's password, then this Mac's person
   // key (PersonKey.swift) signs what the person said yes to, here.
-  static func proof(me: String, on: String, action: String, id: String) async -> Result<[String: Any], PersonKey.Failure> {
+  // reason: what macOS's Touch ID or password sheet says is being approved, when not the action and id alone.
+  static func proof(me: String, on: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
     let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
     let verb = ["approve": "approve", "deny": "deny", "confirm-code": "pair with", "set-up-again": "set up again", "remove": "remove taskbox from"][action] ?? action
-    let reason = action == "approve" || action == "deny" ? "\(verb) \(id) on \(on)" : action == "confirm-code" ? "pair with \(id)" : "\(verb) \(on)"
+    let reason = reason ?? (action == "approve" || action == "deny" ? "\(verb) \(id) on \(on)" : action == "confirm-code" ? "pair with \(id)" : "\(verb) \(on)")
     let signed = await Task.detached { () -> Result<String, PersonKey.Failure> in
       do { return .success(try PersonKey.sign(text, reason: reason)) } catch let f as PersonKey.Failure { return .failure(f) } catch {
         return .failure(PersonKey.Failure(why: error.localizedDescription))
@@ -20,9 +21,9 @@ enum Person {
   }
 
   // A request that needs a person: with this Mac's proof added, or why not.
-  @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String) async -> Reply {
+  @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String, reason: String? = nil) async -> Reply {
     var req = request
-    switch await proof(me: me, on: on, action: action, id: id) {
+    switch await proof(me: me, on: on, action: action, id: id, reason: reason) {
     case let .success(p): req["proof"] = p
     case let .failure(f): return Reply(why: f.why)
     }
