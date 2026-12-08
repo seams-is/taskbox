@@ -74,6 +74,14 @@ if [ -e "$SN/softnet" ] || [ -L "$SN/softnet" ]; then
     /bin/chmod -h 700 "$SN"
   fi
 fi
+# Over a taskbox already running: the old app quits, so the new one opens below. Its background process is
+# left running: it restarts on the new version by itself once no job or service runs (the new app restarts one
+# from before it could), so the install never cuts running work.
+if [ "$VOLUME" = "" ] && /usr/bin/pkill -U "$uid" -x Taskbox; then
+  n=0
+  while /usr/bin/pgrep -U "$uid" -x Taskbox >/dev/null && [ "$n" -lt 50 ]; do /bin/sleep 0.1; n=$((n + 1)); done
+  say "quit the Taskbox that was running, so the new one opens; taskbox restarts on the new version once no work runs"
+fi
 # Open the app for the person at the screen: it registers taskbox's background process and opens setup.
 if [ "$VOLUME" = "" ] && [ "$(/usr/bin/stat -f %Su /dev/console)" = "$user" ]; then
   /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/open "$APP" || say "open Taskbox from Applications to finish setting up"

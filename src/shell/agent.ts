@@ -95,10 +95,9 @@ export class Agent {
   shell!: ShellRecord;
   private seen = new Seen();
   private pending = new Map<string, Pending>(); // pairing under way, by the other Mac's name
-  private watchers = new Set<(v: View) => void>();
+  private watchers = new Set<() => void>(); // told of each change; each sends what it shows, if that changed
   private stops: (() => void)[] = [];
   private turning = false;
-  private shown = ""; // the last view sent to watchers: they hear only of changes
   readonly notices: Notice[] = []; // the latest, in memory only: a notice is news, not state
   private noticed = 0;
   // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
@@ -167,12 +166,7 @@ export class Agent {
   }
 
   private tellWatchers(): void {
-    if (!this.watchers.size) return;
-    const v = this.view();
-    const text = JSON.stringify([v, this.notices.at(-1)?.id]);
-    if (text === this.shown) return;
-    this.shown = text;
-    for (const w of this.watchers) w(v);
+    for (const w of this.watchers) w();
   }
 
   // A notice for the person: kept for the watch view (the latest NOTICES_KEPT), and logged.
@@ -191,8 +185,7 @@ export class Agent {
     return view(this.model, this.now);
   }
 
-  watch(f: (v: View) => void): () => void {
-    this.shown = "";
+  watch(f: () => void): () => void {
     this.watchers.add(f);
     return () => this.watchers.delete(f);
   }

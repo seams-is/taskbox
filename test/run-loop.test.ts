@@ -65,7 +65,7 @@ describe("the code", () => {
       const file = join(dir, "code.tar");
       writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 7));
       const h = await hashFile(file);
-      expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true });
+      expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true, agent: "4.0.0" });
       expect(readFileSync(join(a.dir, "state", "uploads", "mac-a", `${h.sha256}.tar`)).length).toBe(h.size);
       expect(await send(sock, { op: "upload", size: h.size, sha256: "0".repeat(64) }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/sha256/) });
       expect(await send(sock, { op: "upload", size: SOURCE_MAX + 1, sha256: h.sha256 }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/over taskbox's 2 GB/) });
