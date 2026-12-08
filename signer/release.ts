@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTar } from "../src/release/unpack.ts";
 import { gitTreeSha } from "../src/release/tree.ts";
-import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, signerPrints, STATEMENT, statementText, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
+import { compareVersions, describeStatement, parseVersion, NAMESPACE, parseStatement, pkgName, SIGNATURE, signerPrints, STATEMENT, statementText, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
 import { listOf, REVOKES } from "../src/release/revokes.ts";
 import { TEAM } from "../src/shell/update/app.ts";
 
@@ -66,6 +66,20 @@ async function tagCommit(d: Deps, tag: string): Promise<string | undefined> {
   for (let i = 0; o.type === "tag" && i < 3; i++) o = (await api(d, `repos/${d.repo}/git/tags/${o.sha}`, "read the tag")).object;
   if (o.type !== "commit") throw new Stop(`${tag} doesn't point at a commit. Delete the tag in GitHub, then run this again.`);
   return o.sha;
+}
+
+// The highest published release below this version, pre-releases too (GitHub's releases/latest skips them), or
+// undefined when there is none. Ordered by version, not by date. A listing that fails stops the release: the
+// revoke check must not be skipped for want of an answer.
+async function previousRelease(d: Deps, version: string): Promise<{ tag_name: string; assets: { name: string }[] } | undefined> {
+  const pages = JSON.parse(await gh(d, ["api", `repos/${d.repo}/releases?per_page=100`, "--paginate", "--slurp"], "list the releases")) as unknown;
+  if (!Array.isArray(pages)) throw new Stop("GitHub's list of releases isn't one this signer reads. Run this again, or report this as a bug.");
+  let best: { tag_name: string; assets: { name: string }[] } | undefined;
+  for (const r of pages.flat() as { tag_name?: string; draft?: boolean; assets?: { name: string }[] }[]) {
+    if (r.draft || !r.tag_name || !parseVersion(r.tag_name) || compareVersions(r.tag_name, version) >= 0) continue;
+    if (!best || compareVersions(r.tag_name, best.tag_name) > 0) best = { tag_name: r.tag_name, assets: r.assets ?? [] };
+  }
+  return best;
 }
 
 async function draftOf(d: Deps, tag: string): Promise<{ isDraft: boolean; url: string; assets: { name: string }[] } | undefined> {
@@ -139,16 +153,14 @@ async function check(d: Deps, tag: string, dir: string, names: string[]) {
   for (const [n, h] of Object.entries(s.assets)) if (n !== pkg && sha(file(n)) !== h) throw new Stop(`the draft's ${clean(n)} isn't the one its statement names. Delete the draft and re-run the release run.`);
   const list = listOf(s, s.assets[REVOKES] === undefined ? undefined : file(REVOKES));
   if (typeof list === "string") throw new Stop(`the draft's revoke list: ${list}`);
-  const latest = await d.gh(["api", `repos/${d.repo}/releases/latest`]);
-  if (latest.code !== 0 && !/HTTP 404/.test(latest.stderr)) throw new Stop(`GitHub didn't show the latest release: ${clean(latest.stderr)}. Run this again.`);
-  const prev = latest.code === 0 ? (JSON.parse(latest.stdout) as { tag_name: string; assets: { name: string }[] }) : undefined;
+  const prev = await previousRelease(d, s.version);
   if (prev?.assets.some((a) => a.name === REVOKES)) {
     const at = join(dir, "latest");
     mkdirSync(at);
-    await gh(d, ["release", "download", prev.tag_name, "--repo", d.repo, "--dir", at, "--pattern", STATEMENT, "--pattern", REVOKES], "download the latest release's revoke list");
+    await gh(d, ["release", "download", prev.tag_name, "--repo", d.repo, "--dir", at, "--pattern", STATEMENT, "--pattern", REVOKES], "download the previous release's revoke list");
     const ps = parseStatement(readFileSync(join(at, STATEMENT), "utf8"));
     const had = ps ? listOf(ps, new Uint8Array(readFileSync(join(at, REVOKES)))) : "its statement doesn't read";
-    if (typeof had === "string") throw new Stop(`the latest release ${clean(prev.tag_name)}'s revoke list: ${had}`);
+    if (typeof had === "string") throw new Stop(`the previous release ${clean(prev.tag_name)}'s revoke list: ${had}`);
     if (had.transitions.some((t) => !list.transitions.includes(t))) throw new Stop(`the draft's revoke list drops a revoke ${clean(prev.tag_name)} holds. Delete the draft and re-run the release run.`);
   }
   if ((await tagCommit(d, tag)) !== s.commit) throw new Stop(`${tag} doesn't point at the statement's commit ${s.commit.slice(0, 7)}. Delete the draft and the tag, then run this again.`);
