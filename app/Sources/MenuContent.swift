@@ -197,6 +197,7 @@ struct MacRow: View {
         if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
         Spacer()
         control
+        RowActions(name: name, here: here, headline: headline, items: items, services: services, act: act)
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
@@ -219,6 +220,57 @@ struct MacRow: View {
       } else if ["Ready", "Running", "Needs you"].contains(h.word) {
         Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
       }
+    }
+  }
+}
+
+// A Mac row's other actions, in one small menu: Pause now (when something runs) and, for a paired Mac,
+// Unpair. Each asks first, naming what it ends. Neither needs a person's yes (docs/engine.md rule 1).
+struct RowActions: View {
+  let name: String
+  let here: Bool
+  let headline: Headline?
+  let items: [ItemRow]
+  let services: [ServiceRow]
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+  @State private var asking: Ask?
+
+  enum Ask: Identifiable { case pauseNow, unpair; var id: Self { self } }
+
+  // What Pause now cancels (A2/A3: starting and running items, open services); waiting work stays queued.
+  private var running: [String] {
+    items.filter { $0.state == "starting" || $0.state == "running" }.map { "\($0.shape == "workspace" ? "workspace" : "job") \($0.id)\($0.from == name ? "" : " from \($0.from)")" }
+      + services.filter(\.open).map { "service \($0.id)" }
+  }
+
+  // As taskbox unpair: a Mac whose key changed can't be told, so it is forgotten here instead.
+  private func unpair() async -> Reply {
+    let r = await Agent.send(["type": "unpair", "peer": name])
+    if r.ok { return r }
+    let f = await Agent.send(["type": "forget", "peer": name])
+    return f.ok ? f : r
+  }
+
+  var body: some View {
+    let live = headline.map { $0.grey != true } ?? false
+    if (live && !running.isEmpty) || !here {
+      Menu {
+        if live && !running.isEmpty { Button("Pause now…") { asking = .pauseNow } }
+        if !here { Button("Unpair…") { asking = .unpair } }
+      } label: { Image(systemName: "ellipsis.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .confirmationDialog(asking == .unpair ? "Unpair \(name)?" : "Pause \(name) now?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+          switch a {
+          case .pauseNow: Button("Pause now", role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
+          case .unpair: Button("Unpair", role: .destructive) { act { await unpair() } }
+          }
+        } message: { a in
+          switch a {
+          case .pauseNow: Text("This cancels \(running.joined(separator: ", ")). Work waiting stays queued; Resume starts it again.")
+          // The same words as taskbox unpair (unpairEnds in src/engine/view.ts).
+          case .unpair: Text("Neither Mac can run work on the other or pause it any more, and \(name) forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.")
+          }
+        }
     }
   }
 }
@@ -282,6 +334,7 @@ struct PairingRow: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("Pairing with \(pairing.peer) · Code \(spacedCode(pairing.code))").font(.callout)
       Text("The same code shows on \(pairing.peer). Type it to confirm.").font(.caption).foregroundStyle(.secondary)
+      if let g = pairing.grants { Text(g).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       HStack {
         TextField("Code", text: $theirs).textFieldStyle(.roundedBorder)
         Button("Confirm") {

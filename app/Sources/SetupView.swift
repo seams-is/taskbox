@@ -169,6 +169,7 @@ struct AddMacView: View {
         Text("Pairing with \(peer)")
         Text(spacedCode(mine)).font(.system(size: 34, weight: .semibold, design: .monospaced))
         Text("The same code shows on \(peer). Type it to confirm.").fixedSize(horizontal: false, vertical: true)
+        if let g = feed.snapshot?.pairing?.first(where: { $0.peer == peer })?.grants { Text(g).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         TextField("Code", text: $theirs).textFieldStyle(.roundedBorder).onSubmit { if ready { confirm(peer, mine) } }
       case let .done(peer, mine):
         Text("Confirmed here. To finish, type the same code in Taskbox's menu on \(peer): \(spacedCode(mine)).").fixedSize(horizontal: false, vertical: true)

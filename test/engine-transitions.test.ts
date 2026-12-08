@@ -265,7 +265,7 @@ describe("Item", () => {
     b.ok({ type: "cleaned-up", id: "h" });
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
     expect(b.item("whole").state).toBe("starting");
-    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*taskbox job end whole/) });
+    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*Pause now in Taskbox.s menu.*taskbox job end whole/) });
     // Still refused: an unpaired Mac, host work not offered, and nothing starts while paused.
     b.no({ type: "submit", by: b.from(MAC_C, "key-c-1"), item: { id: "u", kind: "host", shape: "job", memoryGB: 1 } }, /isn't paired/);
     const off = paired(installed({ ...ALL_OFFERS, host: false }));

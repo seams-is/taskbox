@@ -4,14 +4,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Account, Offers } from "../src/engine/index.ts";
+import { type Account, type Offers, pairingGrant } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { BUG } from "../src/shell/report.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, settle } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
@@ -206,6 +206,10 @@ describe("commands", () => {
     const ca = cli(a.agent, { answers: [] });
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
+    // Both Macs say what pairing lets the other do there, from their own offers.
+    expect(r.grants).toBe(pairingGrant(OFFERS, "mac-b"));
+    await ca.go("status");
+    expect(ca.out.join("\n")).toContain(`Type it in Taskbox's menu on each Mac to confirm (Touch ID or the Mac's password).\n  ${pairingGrant(OFFERS, "mac-b")}`);
     // The CLI can't confirm: a person does, in the app.
     expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(1);
     expect(ca.out.at(-1)).toMatch(/needs a person.*Taskbox's menu/);

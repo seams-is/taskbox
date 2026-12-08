@@ -96,6 +96,7 @@ struct Notice: Decodable, Identifiable {
 struct PairingCode: Decodable, Identifiable {
   let peer: String
   let code: String
+  let grants: String? // what pairing lets peer do on this Mac (pairingGrant in src/engine/view.ts)
   var id: String { peer }
 }
 
