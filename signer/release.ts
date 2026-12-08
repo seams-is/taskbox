@@ -14,6 +14,7 @@ import { readTar } from "../src/release/unpack.ts";
 import { gitTreeSha } from "../src/release/tree.ts";
 import { compareVersions, describeStatement, parseVersion, NAMESPACE, parseStatement, pkgName, SIGNATURE, signerPrints, STATEMENT, statementText, tagOf, VERSION, type VerifyDeps, verifySigned } from "../src/release.ts";
 import { listOf, REVOKES } from "../src/release/revokes.ts";
+import { parseSshsig } from "../src/shell/sshsig.ts";
 import { TEAM } from "../src/shell/update/app.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
@@ -240,8 +241,16 @@ async function signAndPublish(d: Deps, tag: string, dir: string, c: Awaited<Retu
     d.out(waiting(`for Touch ID to sign the statement above with ${fp}. Cancel it to stop.`));
     const r = await d.keygen(["-Y", "sign", "-n", NAMESPACE, "-f", d.key, file]);
     if (r.code !== 0) throw new Stop(`ssh-keygen didn't sign: ${clean(r.stderr) || `exit ${r.code}`}. If you cancelled Touch ID, run this again when ready.`);
-    const v = await verifySigned(d.verify, { message, signature: new Uint8Array(readFileSync(`${file}.sig`)), pinned: c.pinned, workRoot: d.work });
-    if (!v.ok) throw new Stop(`the new signature doesn't verify as boxes check it: ${v.why}. Nothing was uploaded. Report this as a bug.`);
+    const signature = existsSync(`${file}.sig`) ? new Uint8Array(readFileSync(`${file}.sig`)) : new Uint8Array();
+    const v = await verifySigned(d.verify, { message, signature, pinned: c.pinned, workRoot: d.work });
+    if (!v.ok) {
+      // Kept outside the work folder, which goes when the signer stops, so the next one can be looked at.
+      const kept = mkdtempSync(join(tmpdir(), "taskbox-signature-"));
+      writeFileSync(join(kept, STATEMENT), b.text);
+      writeFileSync(join(kept, SIGNATURE), signature);
+      const said = clean(`${v.detail ?? ""} ${r.stderr}`);
+      throw new Stop(`${notSigned(signature, c.pinned, v)} Nothing was uploaded. The statement and the signature are kept in ${kept}${said ? `; ssh-keygen said: ${said}` : ""}.`);
+    }
     if ((await tagCommit(d, tag)) !== c.s.commit) throw new Stop(`${tag} moved while you read. Nothing was uploaded. Run this again to read it afresh.`);
     await gh(d, ["release", "upload", tag, "--repo", d.repo, b.pkg, file, `${file}.sig`, "--clobber"], `take ${c.pkg} and the signed statement`);
     done(d, `signed statement.json with ${fp}, and put it on the draft with ${c.pkg}`);
@@ -249,6 +258,21 @@ async function signAndPublish(d: Deps, tag: string, dir: string, c: Awaited<Retu
   if ((await tagCommit(d, tag)) !== c.s.commit) throw new Stop(`${tag} moved. Nothing was published. Delete the draft and the tag, then run this again.`);
   await gh(d, ["release", "edit", tag, "--repo", d.repo, "--draft=false", `--prerelease=${c.s.channel === "beta"}`, `--latest=${c.s.channel === "stable"}`], "publish the release");
   done(d, `published ${tag}${c.s.channel === "beta" ? " as a pre-release" : ""}: https://github.com/${d.repo}/releases/tag/${tag}`);
+}
+
+// What a signature ssh-keygen -Y sign just wrote says about why it doesn't verify. ssh-keygen signs with
+// whatever the Secure Enclave gives it, and a Touch ID prompt dismissed or timed out can still leave a file.
+export function notSigned(signature: Uint8Array, pinned: string, v: { why: string; detail?: string }): string {
+  const again = "Run this again and confirm Touch ID when it asks.";
+  const sig = parseSshsig(signature);
+  if (!sig) return `Touch ID wasn't confirmed: ssh-keygen wrote no signature taskbox reads. ${again}`;
+  const fp = `SHA256:${createHash("sha256").update(sig.blob).digest("base64").replace(/=+$/, "")}`;
+  const flags = `flags 0x${sig.flags.toString(16).padStart(2, "0")}`;
+  const pins = signerPrints(pinned);
+  if (!pins.includes(fp)) return `the new signature is by ${fp}, and the release pins ${pins.join(", ") || "none"}, so the Secure Enclave answered with another key. Check the key at ${KEY} is the pinned one (bun signer/release.ts fingerprint), then run this again.`;
+  if ((sig.flags & 0x01) === 0) return `Touch ID wasn't confirmed: the new signature by ${fp} doesn't show you were present (${flags}). ${again}`;
+  if (v.detail !== undefined) return `Touch ID most likely wasn't confirmed: the new signature names the pinned key ${fp} (${flags}) but doesn't verify over the statement, as when the prompt is dismissed or times out. ${again} If it fails the same way with Touch ID confirmed, report it as a bug with the files below.`;
+  return `the new signature by ${fp} (${flags}) doesn't pass as boxes check it: ${v.why}. ${again}`;
 }
 
 export async function release(d: Deps, version: string): Promise<number> {

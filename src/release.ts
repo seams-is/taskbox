@@ -243,7 +243,8 @@ const no = (code: VerifyCode, why: string): Verdict => ({ ok: false, code, why }
 
 // ssh-keygen reads the pin and signature from a folder of its own, written from these bytes, so
 // nothing on disk can stand in for them. Its own failure to run throws.
-export async function verifySigned(d: VerifyDeps, o: { message: Uint8Array; signature: Uint8Array; pinned: string; workRoot: string }): Promise<{ ok: true; signer?: string } | { ok: false; why: string }> {
+// detail: what ssh-keygen said when it refused, for the release signer to show.
+export async function verifySigned(d: VerifyDeps, o: { message: Uint8Array; signature: Uint8Array; pinned: string; workRoot: string }): Promise<{ ok: true; signer?: string } | { ok: false; why: string; detail?: string }> {
   const pinWhy = signersProblem(o.pinned);
   if (pinWhy) return { ok: false, why: pinWhy };
   let ran = false;
@@ -257,7 +258,7 @@ export async function verifySigned(d: VerifyDeps, o: { message: Uint8Array; sign
     if (ran) throw e;
     return { ok: false, why: words.verifyNoWrite };
   }
-  if (r.code !== 0) return { ok: false, why: words.verifyNotSigned };
+  if (r.code !== 0) return { ok: false, why: words.verifyNotSigned, detail: `${r.stdout}${r.stderr}`.trim() };
   const sig = parseSshsig(o.signature);
   if (!sig || (sig.flags & 0x01) === 0) return { ok: false, why: words.verifyNotPresent };
   if (needsPin(sig.blob) && (sig.flags & 0x04) === 0) return { ok: false, why: words.verifyNoPin };
