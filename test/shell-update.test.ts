@@ -301,7 +301,7 @@ describe("the marker and the account record", () => {
     const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
     const { linkSync, readFileSync } = require("node:fs") as typeof import("node:fs");
     const text = readFileSync(join(import.meta.dir, "..", "src/shell/setup/postinstall"), "utf8");
-    const step = text.slice(text.indexOf("fi\n", text.indexOf("gave Taskbox.app")) + 3, text.indexOf("# Open the app"));
+    const step = text.slice(text.indexOf("fi\n", text.indexOf("gave Taskbox.app")) + 3, text.indexOf("# Over a taskbox already running"));
     const run = (plant: (sn: string) => void) => {
       const d = mkdtempSync(join(tmpdir(), "postinstall-"));
       mkdirSync(join(d, "softnet"));
@@ -322,6 +322,37 @@ describe("the marker and the account record", () => {
       expect(r.out).toContain("is a link, not the file taskbox installed");
       expect(r.calls).toMatch(/^chown -h root:wheel .*\/softnet$/m); // the folder taken back while it's checked
     }
+  });
+
+  // Its restart step, run on its own with launchctl, pkill, pgrep and sleep as recording stand-ins: never the real ones.
+  test("the postinstall restarts a running background process from the new app, and quits the old app", () => {
+    const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const text = readFileSync(join(import.meta.dir, "..", "src/shell/setup/postinstall"), "utf8");
+    const step = text.slice(text.indexOf("# Over a taskbox already running"), text.indexOf("# Open the app"));
+    const run = (o: { volume?: string; loaded: boolean; app: boolean }) => {
+      const d = mkdtempSync(join(tmpdir(), "postinstall-"));
+      const log = join(d, "calls.log");
+      const stub = (n: string, body: string) => writeFileSync(join(d, n), `#!/bin/sh\necho "${n} $*" >> "${log}"\n${body}\n`, { mode: 0o755 });
+      stub("launchctl", `[ "$1" = print ] && exit ${o.loaded ? 0 : 113}; exit 0`);
+      stub("pkill", `exit ${o.app ? 0 : 1}`);
+      stub("pgrep", "exit 1");
+      stub("sleep", "");
+      const body = step.replaceAll("/bin/launchctl", join(d, "launchctl")).replaceAll("/usr/bin/pkill", join(d, "pkill")).replaceAll("/usr/bin/pgrep", join(d, "pgrep")).replaceAll("/bin/sleep", join(d, "sleep"));
+      for (const real of ["/bin/launchctl", "/usr/bin/pkill", "/usr/bin/pgrep", "/bin/sleep"]) expect(body).not.toContain(real);
+      const r = spawnSync("/bin/sh", ["-c", `VOLUME='${o.volume ?? ""}' uid=501\nsay() { echo "$*"; }\n${body}`], { encoding: "utf8" });
+      return { out: r.stdout, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
+    };
+    const over = run({ loaded: true, app: true });
+    expect(over.calls).toEqual(["launchctl print gui/501/is.seams.taskbox.agent", "launchctl kickstart -k gui/501/is.seams.taskbox.agent", "pkill -U 501 -x Taskbox", "pgrep -U 501 -x Taskbox"]);
+    expect(over.out).toContain("restarted taskbox's background process on the version just installed");
+    expect(over.out).toContain("quit the Taskbox that was running");
+    // A first install: nothing runs, so nothing restarts.
+    const fresh = run({ loaded: false, app: false });
+    expect(fresh.calls).toEqual(["launchctl print gui/501/is.seams.taskbox.agent", "pkill -U 501 -x Taskbox"]);
+    expect(fresh.out).toBe("");
+    // Onto another volume: that Mac's processes aren't this one's.
+    expect(run({ volume: "/Volumes/Other", loaded: true, app: true }).calls).toEqual([]);
   });
 });
 

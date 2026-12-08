@@ -1,0 +1,130 @@
+// The menu's offer switches (app/Sources/MenuContent.swift SettingsSection), drawn by SwiftUI at the menu's
+// real width: each switch at the same place on the right, whatever the length of its help; a click on each
+// sends set-offers with that one offer changed, through the agent's local socket; and a refusal shows under
+// its switch, in red, with the switch back where the engine holds it.
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { listen } from "../src/shell/socket.ts";
+
+const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
+const dir = mkdtempSync("/tmp/tb-menu-"); // short: the socket's path has a length limit
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+// The section as the menu draws it (MenuContent: padding 14, width 360), opened, in dark mode, where each
+// switch's knob is the only pure white. It prints the knobs' boxes, clicks each, and prints them again with
+// the bands of red text.
+const harness = `import AppKit
+import SwiftUI
+
+typealias Box = (y0: Int, y1: Int, x0: Int, x1: Int)
+func bands(_ rep: NSBitmapImageRep, _ scale: Double, _ hit: (NSColor) -> Bool) -> [Box] {
+  var out: [Box] = []
+  var cur: Box? = nil
+  for y in 0..<rep.pixelsHigh {
+    var lo = Int.max, hi = -1
+    for x in 0..<rep.pixelsWide {
+      if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.98, hit(c) { lo = min(lo, x); hi = max(hi, x) }
+    }
+    if hi >= 0 { cur = cur.map { ($0.y0, y, min($0.x0, lo), max($0.x1, hi)) } ?? (y, y, lo, hi) }
+    else if let c = cur { out.append(c); cur = nil }
+  }
+  if let c = cur { out.append(c) }
+  return out.map { (Int(Double($0.y0) / scale), Int(Double($0.y1) / scale), Int(Double($0.x0) / scale), Int(Double($0.x1) / scale)) }
+}
+func json(_ bs: [Box]) -> String { "[" + bs.map { "[\\($0.y0),\\($0.y1),\\($0.x0),\\($0.x1)]" }.joined(separator: ",") + "]" }
+func white(_ c: NSColor) -> Bool { c.redComponent > 0.98 && c.greenComponent > 0.98 && c.blueComponent > 0.98 }
+func red(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.45 && c.blueComponent < 0.45 }
+
+@MainActor func draw(_ view: NSView, _ png: String?) -> NSBitmapImageRep {
+  view.frame.size = view.fittingSize
+  view.layoutSubtreeIfNeeded()
+  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+  view.cacheDisplay(in: view.bounds, to: rep)
+  if let png { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png)) }
+  return rep
+}
+
+@main struct Harness {
+  @MainActor static func main() {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let offers = ["vm": false, "host": false, "github": false, "noSecrets": false]
+    let root = VStack(alignment: .leading) { SettingsSection(offers: offers, open: true) }.padding(14).frame(width: 360)
+    let view = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
+    view.frame.size = view.fittingSize
+    let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.contentView = view
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000)) // on no screen: drawn and clicked, never seen
+    window.orderFrontRegardless()
+    var rep = draw(view, nil)
+    let scale = Double(rep.pixelsWide) / view.bounds.width
+    let knobs = bands(rep, scale, white).filter { $0.y1 - $0.y0 >= 8 } // not the disclosure chevron
+    print("before " + json(knobs))
+    for i in knobs.indices {
+      // Measured again before each click: a refusal's line moves the rows under it down.
+      let k = bands(draw(view, nil), scale, white).filter { $0.y1 - $0.y0 >= 8 }[i]
+      let p = NSPoint(x: CGFloat(k.x0 + k.x1) / 2, y: view.bounds.height - CGFloat(k.y0 + k.y1) / 2)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    rep = draw(view, CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil)
+    print("after " + json(bands(rep, scale, white).filter { $0.y1 - $0.y0 >= 8 }))
+    print("red " + json(bands(rep, scale, red)))
+  }
+}
+`;
+
+describe.skipIf(!swiftc)("the menu's offer switches", () => {
+  test("line up on the right, each sends its one change, and a refusal shows under its switch, which goes back", async () => {
+    const app = join(import.meta.dir, "..", "app", "Sources");
+    const sources = readdirSync(app).filter((f) => f.endsWith(".swift") && f !== "App.swift").map((f) => join(app, f));
+    writeFileSync(join(dir, "main.swift"), harness);
+    const bin = join(dir, "menu");
+    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, ...sources, join(dir, "main.swift")]);
+    expect(built.stderr.toString()).not.toContain("error:");
+    expect(built.exitCode).toBe(0);
+
+    // The agent's socket: Host jobs refused with a reason, the rest taken.
+    const asked: Record<string, unknown>[] = [];
+    const socket = join(dir, "s", "agent.sock");
+    const server = listen(socket, process.getuid!(), async (req, write, end) => {
+      asked.push(req);
+      const offers = (req.event as { offers: Record<string, boolean> }).offers;
+      write(offers.host ? { ok: false, why: "host jobs refused here for this test" } : { ok: true });
+      end();
+    }, () => {});
+    const run = Bun.spawn([bin, process.env.MENU_PNG ?? ""], { env: { ...process.env, TASKBOX_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
+    const out = await new Response(run.stdout).text();
+    await run.exited;
+    server.stop(true);
+    const got = Object.fromEntries(out.trim().split("\n").filter((l) => /^(before|after|red) /.test(l)).map((l) => [l.split(" ")[0], JSON.parse(l.slice(l.indexOf(" ") + 1)) as number[][]]));
+
+    // Four switches, one under another, each knob at the same x, inside the menu's 14-point margin.
+    const before = got.before!;
+    expect(before).toHaveLength(4);
+    for (const k of before) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
+    expect(before[0]![3]!).toBeLessThanOrEqual(360 - 14);
+
+    // A click on each sends set-offers with only that offer turned on.
+    const sent = asked.map((r) => (r.event as { type: string; offers: Record<string, boolean> }));
+    expect(sent.map((e) => e.type)).toEqual(["set-offers", "set-offers", "set-offers", "set-offers"]);
+    expect(sent.map((e) => Object.keys(e.offers).filter((k) => e.offers[k]))).toEqual([["vm"], ["host"], ["github"], ["noSecrets"]]);
+    expect(asked.every((r) => r.op === "command" && r.on === undefined)).toBe(true);
+
+    // The refusal: red text between Host jobs and GitHub jobs, and every switch back off (the engine holds
+    // them off here), so the knobs are where they were, in the same column.
+    const after = got.after!;
+    expect(after).toHaveLength(4);
+    for (const k of after) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
+    const red = got.red!;
+    expect(red.length).toBeGreaterThan(0);
+    for (const b of red) {
+      expect(b[0]!).toBeGreaterThan(after[1]![1]!);
+      expect(b[1]!).toBeLessThan(after[2]![0]!);
+    }
+  }, 300_000);
+});

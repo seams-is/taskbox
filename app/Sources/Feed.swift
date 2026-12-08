@@ -12,6 +12,8 @@ final class Feed {
 
   private(set) var snapshot: Snapshot?
   private(set) var problem: Problem?
+  // The background process is another version than this app: what the person should know.
+  private(set) var skew: String?
   // When the last answer came, for "as of" on a stale read.
   private(set) var at = Date()
 
@@ -31,6 +33,7 @@ final class Feed {
   private func show(_ s: Snapshot) {
     snapshot = s
     problem = nil
+    skew = Skew.check(s.agent)
     at = Date()
     Notifier.post(s)
   }
@@ -91,6 +94,37 @@ enum Background {
     @unknown default:
       return .init(text: "macOS can't find taskbox's background process in this app. Install taskbox again; if it lasts, this is \(Report.bug).", action: nil)
     }
+  }
+}
+
+// The background process answering is another version than this app: an install replaced the app but left one
+// of the two running from before. The old one restarts, once: this app if the one on disk is newer, else the
+// background process, which launchd starts again from this app. If that doesn't do it, the person is told what to do.
+@MainActor
+enum Skew {
+  static let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+  private static var tried = false
+
+  static func check(_ agent: String?) -> String? {
+    guard !mine.isEmpty, agent != mine else { return nil }
+    let text = "taskbox's background process is \(agent.map { "still \($0)" } ?? "an older version"), but this app is \(mine). Quit Taskbox and open it again: it restarts the background process on \(mine)."
+    guard Agent.override == nil, !tried else { return text }
+    tried = true
+    let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+    let onDisk = NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String
+    if let onDisk, onDisk != mine {
+      let config = NSWorkspace.OpenConfiguration()
+      config.createsNewApplicationInstance = true
+      NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+      }
+      return "Opening Taskbox \(onDisk), just installed…"
+    }
+    let restart = Process()
+    restart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    restart.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Background.plist.replacingOccurrences(of: ".plist", with: ""))"]
+    do { try restart.run() } catch { return text }
+    return "Restarting taskbox's background process on \(mine)…"
   }
 }
 

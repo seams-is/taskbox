@@ -226,6 +226,63 @@ describe("commands", () => {
     expect(b.agent.model.admission.state).toBe("open");
   });
 
+  test("every change of what this Mac offers reaches the watch, No secrets too, though it changes no row", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent, { vm: true, host: false, github: false, noSecrets: false });
+    const c = cli(a.agent);
+    const lines: Record<string, unknown>[] = [];
+    void c.io.stream({ op: "watch" }, (v) => void lines.push(v)); // never ends: read as it goes
+    for (const [list, offers] of [
+      ["vm,host", { vm: true, host: true, github: false, noSecrets: false }],
+      ["vm,host,no-secrets", { vm: true, host: true, github: false, noSecrets: true }],
+      ["vm,host", { vm: true, host: true, github: false, noSecrets: false }],
+    ] as const) {
+      expect(await c.go("offer", list)).toBe(0);
+      await settle();
+      expect(lines.at(-1)!.offers).toEqual(offers);
+    }
+  });
+
+  test("a refused change of offers says why, the same in the CLI as to the app", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false }); // not set up
+    const c = cli(a.agent);
+    const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false } } });
+    expect(app).toMatchObject({ ok: false, why: "taskbox isn't set up on this Mac" });
+    expect(await c.go("offer", "host")).toBe(1);
+    expect(c.out.at(-1)).toBe(app.why as string);
+    expect(a.agent.model.settings.offers.host).toBe(false);
+  });
+
+  test("an answer from another version of the background process says so once, with what to do", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const same = cli(a.agent);
+    same.io.version = "4.0.0";
+    await same.go("status");
+    expect(same.out.join("\n")).not.toMatch(/background process/);
+    const newer = cli(a.agent);
+    newer.io.version = "4.0.1";
+    expect(await newer.go("pause")).toBe(0); // two answers: the view, then the pause's
+    expect(newer.out.filter((l) => l.includes("background process"))).toEqual([
+      "taskbox's background process is still 4.0.0, but this CLI is 4.0.1. Quit Taskbox and open it again: it restarts the background process on 4.0.1.",
+    ]);
+    // One from before agents said their version.
+    const old = cli(a.agent);
+    old.io.version = "4.0.1";
+    const call = old.io.call;
+    old.io.call = async (req) => {
+      const { agent: _, ...r } = await call(req);
+      return r;
+    };
+    await old.go("status");
+    expect(old.out[0]).toMatch(/^taskbox's background process is an older version, but this CLI is 4\.0\.1\./);
+  });
+
   test("watch streams the view as JSON", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });

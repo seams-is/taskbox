@@ -113,6 +113,7 @@ struct Snapshot: Decodable {
   let steps: [Step]?
   let notices: [Notice]?
   let offers: [String: Bool]? // what this Mac offers: vm, host, github, noSecrets
+  let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
 }
 
 // Any other answer: a command's, setup's, hello's or pairing's.

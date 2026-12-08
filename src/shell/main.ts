@@ -166,7 +166,27 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
 
 class Stop extends Error {}
 
+// When the background process answering isn't this version: after an install that didn't restart it.
+export const agentSkew = (agent: unknown, mine: string, who: string): string =>
+  `taskbox's background process is ${typeof agent === "string" ? `still ${agent}` : "an older version"}, but ${who} is ${mine}. Quit Taskbox and open it again: it restarts the background process on ${mine}.`;
+
 export async function main(argv: string[], io: Io, now: () => number): Promise<number> {
+  // Said once, the first time an answer comes from another version (not in --json, whose lines are JSON only).
+  const mine = io.version;
+  if (mine && !argv.includes("--json")) {
+    let said = false;
+    const check = (r: Record<string, unknown>) => {
+      if (said || (r.ok !== true && !("agent" in r)) || r.agent === mine) return;
+      said = true;
+      io.out(agentSkew(r.agent, mine, "this CLI"));
+    };
+    const { call, stream } = io;
+    io = { ...io, call: async (req) => {
+      const r = await call(req);
+      check(r);
+      return r;
+    }, stream: (req, f) => stream(req, (v) => (check(v), f(v))) };
+  }
   try {
     return await run(argv, io, now);
   } catch (e) {

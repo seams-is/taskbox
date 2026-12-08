@@ -74,6 +74,23 @@ if [ -e "$SN/softnet" ] || [ -L "$SN/softnet" ]; then
     /bin/chmod -h 700 "$SN"
   fi
 fi
+# Over a taskbox already running: its background process starts again from the new app now, and the old app
+# quits, so nothing keeps answering from the version replaced. launchd knows the process only while the
+# account is logged in; then the new app opens below, or at the account's next login.
+if [ "$VOLUME" = "" ]; then
+  if /bin/launchctl print "gui/$uid/is.seams.taskbox.agent" >/dev/null 2>&1; then
+    if /bin/launchctl kickstart -k "gui/$uid/is.seams.taskbox.agent"; then
+      say "restarted taskbox's background process on the version just installed"
+    else
+      say "taskbox's background process didn't restart: quit Taskbox and open it again"
+    fi
+  fi
+  if /usr/bin/pkill -U "$uid" -x Taskbox; then
+    n=0
+    while /usr/bin/pgrep -U "$uid" -x Taskbox >/dev/null && [ "$n" -lt 50 ]; do /bin/sleep 0.1; n=$((n + 1)); done
+    say "quit the Taskbox that was running, so the new one opens"
+  fi
+fi
 # Open the app for the person at the screen: it registers taskbox's background process and opens setup.
 if [ "$VOLUME" = "" ] && [ "$(/usr/bin/stat -f %Su /dev/console)" = "$user" ]; then
   /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/open "$APP" || say "open Taskbox from Applications to finish setting up"

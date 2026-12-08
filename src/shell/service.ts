@@ -48,7 +48,9 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     notices: a.notices,
     offers: a.model.settings.offers,
   });
-  return async (req, write, end, take) => {
+  return async (req, said, end, take) => {
+    // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
+    const write = (v: unknown) => said(v && typeof v === "object" && !Array.isArray(v) ? { ...v, agent: version } : v);
     // A person's yes is a proof made by Taskbox.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.
     const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
@@ -56,8 +58,16 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(viewOf());
         return end();
       case "watch": {
-        write(viewOf());
-        return a.watch(() => write(viewOf()));
+        // A line each time what it shows changes: all of it, not only the engine's view, so a setting such as
+        // No secrets, which changes no row, still reaches the menu.
+        let shown = "";
+        const send = () => {
+          const v = viewOf();
+          const text = JSON.stringify(v);
+          if (text !== shown) write(v), (shown = text);
+        };
+        send();
+        return a.watch(send);
       }
       case "command": {
         const event = req.event as CommandBody;
