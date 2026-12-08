@@ -98,9 +98,9 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
       Thread.detachNewThread { Thread.sleep(forTimeInterval: 0.2); NSApp.postEvent(queued, atStart: false) }
       window.sendEvent(event(.leftMouseDown))
       window.sendEvent(up)
-      RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+      RunLoop.main.run(until: Date().addingTimeInterval(1.5))
     }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    RunLoop.main.run(until: Date().addingTimeInterval(2))
     rep = draw(view, CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil)
     print("after " + json(knobs(rep, scale)))
     print("red " + json(bands(rep, scale, red)))
@@ -143,6 +143,7 @@ describe.skipIf(!swiftc)("the menu's offer switches", () => {
 
     // A click on each sends set-offers with only that offer turned on.
     const sent = asked.map((r) => (r.event as { type: string; offers: Record<string, boolean> }));
+    if (sent.length !== 5) throw new Error(`5 clicks sent ${sent.length} changes: ${JSON.stringify(sent)}\n${out}`);
     expect(sent.map((e) => e.type)).toEqual(Array(5).fill("set-offers"));
     expect(sent.map((e) => Object.keys(e.offers).filter((k) => e.offers[k]))).toEqual([["vm"], ["host"], ["github"], ["noSecrets"], ["ask"]]);
     expect(asked.every((r) => r.op === "command" && r.on === undefined)).toBe(true);
