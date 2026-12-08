@@ -181,6 +181,19 @@ describe("commands", () => {
     await c.go("job", "list");
     expect(c.out.at(-1)).toMatch(/^j1 +running +linux +from box$/);
     expect(await c.go("job", "show", "nope")).toBe(1);
+    // The job says how far it has got: job list shows its open step and percentage, job show its checklist.
+    a.agent.fact({ type: "item-progress", id: "j1", progress: { steps: [{ name: "Build", state: "done", at: clock.now() - 9 * 60_000, end: clock.now() - 60_000 }, { name: "Test", state: "doing", at: clock.now() - 60_000 }], percent: 62, text: "Frame 248 of 400" } });
+    await c.go("job", "list");
+    expect(c.out.at(-1)).toMatch(/^j1 +running +linux +from box: step 2, Test, 62%, Frame 248 of 400$/);
+    const n = c.out.length;
+    expect(await c.go("job", "show", "j1")).toBe(0);
+    expect(c.out.slice(n)).toEqual([
+      "j1 on box: running for 9 min, linux, from box: step 2, Test, 62%, Frame 248 of 400",
+      "  ✓ Build  8 min",
+      "  ▸ Test   1 min so far",
+      "  62%, Frame 248 of 400",
+      "  The steps are what the job reports. taskbox job logs j1 follows its log.",
+    ]);
   });
 
   test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {

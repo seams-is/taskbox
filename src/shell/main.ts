@@ -1,7 +1,7 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { type Headline, type ItemSpec, OFFER_NAMES, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
+import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
 import { resolve } from "node:path";
@@ -405,9 +405,10 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "job": {
       const [sub, ...more] = rest;
       const { v, on, ws } = await macOf(more);
-      type Row = { id: string; state: string; kind: string; from: string; reason?: string };
+      type Row = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string };
       const items: Row[] = on ? ((v.peerItems as Record<string, Row[]>)[on] ?? []) : (v.items as Row[]);
-      const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${i.reason ? `: ${i.reason}` : ""}`;
+      const said = (i: Row) => progressText(i) ?? i.reason;
+      const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${said(i) ? `: ${said(i)}` : ""}`;
       if (sub === "list") {
         if (!items.length) io.out(`Nothing on ${on ?? v.name}.`);
         for (const i of items) io.out(row(i));
@@ -417,7 +418,17 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!id) return fail(`taskbox job ${sub ?? "show"} ID`);
       if (sub === "show") {
         const i = items.find((x) => x.id === id);
-        return i ? (io.out(row(i)), 0) : fail(`No ${id} on ${on ?? v.name}.`);
+        if (!i) return fail(`No ${id} on ${on ?? v.name}.`);
+        // The checklist comes with its log, which only the Mac that sent it and the box may read. END: none of
+        // the log's text, only where it stands.
+        const r = await io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });
+        const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
+        const first = p?.steps[0]?.at;
+        io.out(`${id} on ${on ?? v.name}: ${i.state}${first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` for ${took(now() - first)}` : ""}, ${i.kind}, from ${i.from}${said(i) ? `: ${said(i)}` : ""}`);
+        if (!p?.steps.length) return 0;
+        for (const l of checklist(p, now())) io.out(`  ${l}`);
+        io.out(`  The steps are what the job reports. taskbox job logs ${id}${on ? ` ${on}` : ""} ${r.final === true ? "prints" : "follows"} its log.`);
+        return 0;
       }
       if (sub === "logs") return (await follow(io, id, on)) ? 0 : 1;
       if (sub === "outputs") {
@@ -678,6 +689,30 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (end.state !== "done") return 1;
   const exit = /^exit (\d+)$/.exec(end.reason ?? "");
   return exit ? Number(exit[1]) : 0;
+}
+
+// Past any log's end: a log read that brings none of its text, only where the job stands and its checklist.
+const END = Number.MAX_SAFE_INTEGER;
+
+// How long, said short: "40 s", "12 min", "2 h 5 min".
+export const took = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+};
+
+const MARKS = { done: "✓", failed: "✗", skipped: "-", stopped: "■", doing: "▸" } as const;
+// A job's checklist, a line a step: taskbox's own setup steps, then the job's, each with how long it took.
+export function checklist(p: JobProgress, now: number): string[] {
+  const width = Math.max(...p.steps.map((s) => s.name.length));
+  const out = p.steps.map((s) => {
+    const how = s.state === "doing" ? `${took(now - s.at)} so far` : s.state === "skipped" ? "skipped" : `${took((s.end ?? now) - s.at)}${s.state === "stopped" ? ", stopped" : s.state === "failed" ? ", failed" : ""}`;
+    return `${MARKS[s.state] ?? "?"} ${s.name.padEnd(width)}  ${how}`;
+  });
+  if (p.more) out.push(`… and ${p.more.toLocaleString("en")} more step${p.more === 1 ? "" : "s"}, in its log`);
+  if (p.percent !== undefined) out.push(`${p.percent}%${p.text ? `, ${p.text}` : ""}`);
+  return out;
 }
 
 // An item's log, followed until it ends: its final state and reason, or undefined when it can't be read.

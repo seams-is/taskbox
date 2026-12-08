@@ -68,7 +68,20 @@ struct ItemRow: Decodable, Identifiable {
   let from: String
   let shape: String?
   let reason: String?
+  // Its checklist, as the box tells it (engine/view.ts progressOf): the open step's name and number, a percentage.
+  let step: String?
+  let n: Int?
+  let percent: Int?
+  let text: String?
   var live: Bool { !["done", "failed", "cancelled", "denied"].contains(state) }
+  // ". Step 3: Test, 62%": what it reports of itself while it runs. A starting item's reason says what it does.
+  var progress: String {
+    guard state == "running" else { return "" }
+    let step = n.map { n in "Step \(n)\(self.step.map { ": \($0)" } ?? "")" }
+    let percent = percent.map { "\($0)%\(text.map { ", \($0)" } ?? "")" }
+    let said = [step, percent].compactMap { $0 }.joined(separator: ", ")
+    return said.isEmpty ? "" : ". \(said)"
+  }
 }
 
 // A short-lived server with a public URL. until: when it closes, in ms since 1970.

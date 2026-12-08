@@ -349,5 +349,6 @@ export function item(id: string, over: Partial<Item> = {}): Item {
   return { id, kind, shape: "job", memoryGB: 8, state: "starting", holder: "taskbox-1", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `tb-${id}` } : {}), ...over };
 }
 
-export const types = (r: Rig) => r.events.map((e) => e.type);
+// What the executors reported, but each job's checklist, which test/progress.test.ts follows on its own.
+export const types = (r: Rig) => r.events.filter((e) => e.type !== "item-progress").map((e) => e.type);
 export const of = <T extends Fact["type"]>(r: Rig, t: T) => r.events.filter((e): e is Extract<Fact, { type: T }> => e.type === t);

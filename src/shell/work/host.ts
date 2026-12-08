@@ -10,6 +10,7 @@ import { appendLog, dropSource, ERR, NOTE, type Folder, folderIn, freshFolder, p
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
+import { Steps } from "./progress.ts";
 
 // A host job that declares no memory may use up to 24 GB before it is ended.
 export const HOST_DEFAULT_LIMIT_GB = 24;
@@ -27,6 +28,7 @@ interface HostRun {
   cleaning: boolean;
   starting?: Promise<void>;
   stops: (() => void)[];
+  steps?: Steps; // its checklist (progress.ts)
 }
 
 export class HostExecutor implements Executor {
@@ -71,6 +73,7 @@ export class HostExecutor implements Executor {
 
   private failed(run: HostRun, why: string): void {
     this.note(run, why);
+    run.steps?.finish(false);
     run.ctx.report({ type: "item-start-failed", id: run.id, reason: "prestart" });
   }
 
@@ -96,7 +99,9 @@ export class HostExecutor implements Executor {
     }
     try {
       run.f = freshFolder(run.f.dir);
+      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f, `${NOTE}${l}`));
       if (o.source) {
+        run.steps.setup("Unpack the code");
         const a = await sourceIn(ctx.dir(id), o.source);
         if (typeof a === "string") return this.failed(run, a);
         const why = await unpack(this.d.procs, a.file, run.f.src);
@@ -106,6 +111,7 @@ export class HostExecutor implements Executor {
       if (run.cleaning) return;
       if (!o.command.length) {
         run.live = true;
+        run.steps.ready();
         return this.up(run, o.maxMinutes);
       }
       const me = userInfo();
@@ -121,8 +127,10 @@ export class HostExecutor implements Executor {
           if (!started && l === STARTED) {
             started = true;
             run.live = true;
+            run.steps?.ready();
             return this.up(run, o.maxMinutes, it.memoryGB || HOST_DEFAULT_LIMIT_GB);
           }
+          if (started && from === "out" && run.steps?.line(l)) return;
           appendLog(run.f, from === "err" ? `${ERR}${l}` : l);
           this.d.onLine?.(id, l);
         },
@@ -137,6 +145,7 @@ export class HostExecutor implements Executor {
         if (run.cleaning) return;
         if (!started) return this.failed(run, `the command didn't start (${exitText(exit)})`);
         // Ended by a signal taskbox didn't send (the person, macOS's memory killer): lost, never Done.
+        run.steps?.finish("code" in exit && exit.code === 0);
         if ("signal" in exit) {
           this.note(run, `ended by a signal from outside taskbox (${exitText(exit)})`);
           return ctx.report({ type: "item-lost", id, reason: "process" });
@@ -177,6 +186,7 @@ export class HostExecutor implements Executor {
     const run = this.runs.get(id) ?? { id, ctx, f: folderIn(ctx.dir(id)), live: false, cleaning: false, stops: [] };
     run.cleaning = true;
     for (const s of run.stops.splice(0)) s();
+    run.steps?.stop();
     await run.starting;
     if (run.child && !run.ended) {
       run.child.kill("TERM");

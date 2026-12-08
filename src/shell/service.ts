@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock, within } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { type OfferRow, offerRows, type Offers, QUIT_SAYS, quitEnds, status, waitingFor } from "../engine/index.ts";
+import { type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -53,7 +53,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     pairing: a.pairing(),
     items: Object.values(a.model.items).map((i) => {
       const reason = waitingFor(a.model, i, a.now);
-      return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}) };
+      return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i) };
     }),
     peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
     services: status(a.model, a.now).services ?? [],

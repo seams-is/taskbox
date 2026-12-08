@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -56,7 +56,8 @@ export interface Transport {
 // How long bytes may take between Macs: a minute, and a second per 4 MB.
 export const bytesMs = (size: number) => 60_000 + Math.ceil(size / (4 * 1024 ** 2)) * 1000;
 // An item's log or outputs, as the box answers for them.
-export type LogChunk = { ok: true; text: string; offset: number; state: string; reason?: string; final: boolean } | { ok: false; why: string };
+// progress: its checklist, which only those who may read its log see in full.
+export type LogChunk = { ok: true; text: string; offset: number; state: string; reason?: string; final: boolean; progress?: JobProgress } | { ok: false; why: string };
 
 // The install's own effects: the updater, the installer's removal and the app's windows. See lifecycle.ts.
 export interface Lifecycle {
@@ -485,6 +486,11 @@ export class Agent {
 
   private report(f: WorkFact): void {
     if (!(WORK_FACTS as readonly string[]).includes(f.type)) return this.d.log(`bug: an executor reported ${f.type}, which isn't a work fact`);
+    // A job's step names are its own text: any key or token in them is cut out before anyone sees them.
+    if (f.type === "item-progress") {
+      const p = f.progress;
+      f = { ...f, progress: { ...p, steps: p.steps.map((s) => ({ ...s, name: this.secretless(s.name).slice(0, STEP_NAME_MAX) })), ...(p.text ? { text: this.secretless(p.text).slice(0, STEP_NAME_MAX) } : {}) } };
+    }
     this.apply(f);
   }
 
@@ -624,7 +630,7 @@ export class Agent {
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
     const c = chunkOf(folderIn(this.itemDir(id)).log, Number.isSafeInteger(offset) && offset >= 0 ? offset : 0);
-    return { ok: true, text: streams ? c.text : plainLog(c.text), offset: c.offset, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state) };
+    return { ok: true, text: streams ? c.text : plainLog(c.text), offset: c.offset, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state), ...(it.progress ? { progress: it.progress } : {}) };
   }
 
   // The item's outputs archive here, or why there is none.
@@ -664,7 +670,9 @@ export class Agent {
     if (!a.ok) return { ok: false, why: a.why };
     const b = a.body;
     if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: `${peer} answered a log taskbox can't read` };
-    return { ok: true, text: b.text, offset: b.offset, state: b.state, ...(typeof b.reason === "string" ? { reason: b.reason } : {}), final: b.final === true };
+    // A checklist taskbox can't read is left out: an older Mac sends none.
+    const progress = b.progress && typeof b.progress === "object" && !progressProblem(b.progress as JobProgress) ? { progress: b.progress as JobProgress } : {};
+    return { ok: true, text: b.text, offset: b.offset, state: b.state, ...(typeof b.reason === "string" ? { reason: b.reason } : {}), final: b.final === true, ...progress };
   }
 
   // A paired Mac's item outputs, fetched into this Mac's folder and checked against the size and hash it signed.

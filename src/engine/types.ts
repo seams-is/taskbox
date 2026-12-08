@@ -65,6 +65,26 @@ export const WORK_KINDS: readonly WorkKind[] = ["macos", "linux", "host"];
 export const FAIL_REASONS = ["timed-out", "prestart", "vm", "runner", "interrupted", "memory", "disk"] as const;
 export type FailReason = (typeof FAIL_REASONS)[number];
 
+// A job's checklist: taskbox's own setup steps first (its image's download, its VM, its code), then the steps the
+// job reports (::taskbox-step:: lines, work/progress.ts), and a percentage. Observed, never stored: a restart
+// interrupts the job anyway. "stopped": it was open when the job ended another way (cancelled, timed out).
+export const JOB_STEP_STATES = ["doing", "done", "failed", "skipped", "stopped"] as const;
+export type JobStepState = (typeof JOB_STEP_STATES)[number];
+export interface JobStep {
+  name: string;
+  state: JobStepState;
+  at: number; // when it started
+  end?: number;
+}
+export interface JobProgress {
+  steps: JobStep[]; // at most STEPS_MAX
+  more?: number; // steps past STEPS_MAX, only counted: the last of them is the current one
+  percent?: number; // 0 to 100, the job's own
+  text?: string;
+}
+export const STEPS_MAX = 100;
+export const STEP_NAME_MAX = 80;
+
 export interface ItemSpec {
   id: string;
   kind: WorkKind;
@@ -130,6 +150,7 @@ export interface Item extends ItemSpec {
   ending?: { to: "done" | "failed" | "cancelled"; reason: string };
   reason?: string; // the final state's reason ("exit 1", "interrupted", "denied by X", "by X")
   doing?: string; // while Starting: what it is doing now, shown in place of a reason
+  progress?: JobProgress; // observed, never stored (stored() leaves it out)
 }
 
 // A runner VM waiting for GitHub to hand it a job: holds capacity, is not an item.
@@ -198,7 +219,8 @@ export interface StatusAnswer {
   // VMs standing by for GitHub jobs, and those of them stopping. Older Macs leave them out.
   warm?: number;
   warmStopping?: number;
-  items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string }[];
+  // step: the current step's name; n: its number; percent and text: the job's own. Older Macs leave them out.
+  items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string; step?: string; n?: number; percent?: number; text?: string }[];
   // Sent once, as the Mac quits (an announce): taskbox isn't running there until it's opened again.
   stopped?: boolean;
   // Older Macs leave it out.
@@ -336,6 +358,8 @@ export type Fact =
   | { type: "item-lost"; id: string; reason: "vm" | "runner" | "process" }
   // doing: while Starting, what it is doing now ("Downloading the Linux image: 94% of 3.1 GB").
   | { type: "item-beat"; id: string; until: number; doing?: string }
+  // The job's checklist as it stands now (work/progress.ts): it changes no state, and is never stored.
+  | { type: "item-progress"; id: string; progress: JobProgress }
   | { type: "cleaned-up"; id: string }
   // A service's facts: live once an outside check passed, then each later check; or it failed or ended.
   | { type: "service-live"; id: string; url: string }

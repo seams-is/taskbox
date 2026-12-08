@@ -37,8 +37,12 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   expect(fm.vms.size).toBe(0); // the clone is deleted
   await until(fm, "the result to show here", () => here.logs.some((l) => l.includes("box: e2e-1: exit 0")));
   await until(fm, "this Mac's read of the box", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-1" && i.state === "done") === true);
+  // Its checklist, taskbox's own setup steps first, came back with its log: shown in run, and by job show.
+  expect(here.out).toContain("taskbox: step 1: Make the VM");
+  const n = here.out.length;
   expect(await here.cli(["job", "show", "e2e-1", "box"])).toBe(0);
-  expect(here.out.at(-1)).toMatch(/^e2e-1 +done +linux +from mac-a: exit 0$/);
+  expect(here.out.slice(n, n + 3)).toEqual(["e2e-1 on box: done, linux, from mac-a: exit 0", expect.stringMatching(/^  ✓ Make the VM +\d+ s$/), expect.stringMatching(/^  ✓ Start the VM +\d+ s$/)]);
+  expect(here.out.at(-1)).toBe("  The steps are what the job reports. taskbox job logs e2e-1 box prints its log.");
 
   // A long job runs; then the box stops answering. Here, after 3 min, its job shows lost contact, never Done.
   fm.commands.set("long", (_a, c) => c.line(STARTED));
