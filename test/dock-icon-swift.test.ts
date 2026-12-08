@@ -41,7 +41,8 @@ const harness = `import AppKit
         ("menu", { menu.orderFrontRegardless() }),
         ("window", { menu.orderOut(nil); w.makeKeyAndOrderFront(nil) }),
         ("minimised", { w.miniaturize(nil) }),
-        ("closed", { w.deminiaturize(nil); w.close() }),
+        ("restored", { w.deminiaturize(nil) }),
+        ("closed", { w.close() }),
       ])
     }
     app.run()
@@ -56,6 +57,6 @@ describe.skipIf(!swiftc)("Taskbox's Dock icon", () => {
     const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, join(import.meta.dir, "..", "app", "Sources", "DockIcon.swift"), join(dir, "main.swift")]);
     expect(built.stderr.toString()).not.toContain("error:");
     const run = Bun.spawnSync([bin], { timeout: 90_000 });
-    expect(run.stdout.toString().trim().split("\n")).toEqual(["start accessory", "menu accessory", "window regular", "minimised regular", "closed accessory"]);
+    expect(run.stdout.toString().trim().split("\n")).toEqual(["start accessory", "menu accessory", "window regular", "minimised regular", "restored regular", "closed accessory"]);
   }, 120_000);
 });

@@ -13,8 +13,10 @@ enum DockIcon {
     for name in names {
       // A window shown but not made key (macOS may keep another app in front) still changes its occlusion. After
       // the change lands: a window that will close is still visible while it's told.
-      watching.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-        DispatchQueue.main.async { MainActor.assumeIsolated { update() } }
+      watching.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { n in
+        // The window closing never counts, whatever it still says of itself.
+        let closing = name == NSWindow.willCloseNotification ? (n.object as? NSWindow).map(ObjectIdentifier.init) : nil
+        DispatchQueue.main.async { MainActor.assumeIsolated { update(closing: closing) } }
       })
     }
     update()
@@ -25,8 +27,8 @@ enum DockIcon {
     (w.isVisible || w.isMiniaturized) && w.styleMask.contains(.titled) && !w.styleMask.contains(.nonactivatingPanel)
   }
 
-  static func update() {
-    let open = NSApplication.shared.windows.filter(counts)
+  static func update(closing: ObjectIdentifier? = nil) {
+    let open = NSApplication.shared.windows.filter { counts($0) && ObjectIdentifier($0) != closing }
     let want: NSApplication.ActivationPolicy = open.isEmpty ? .accessory : .regular
     guard NSApplication.shared.activationPolicy() != want else { return }
     NSApplication.shared.setActivationPolicy(want)
