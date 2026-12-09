@@ -4,7 +4,7 @@ import { BUG } from "./report.ts";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { type Clock, realClock, within } from "./clock.ts";
+import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
 import { history, historyQuery, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
@@ -20,11 +20,10 @@ import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
-import { EMBEDDED } from "./embedded.ts";
-import { APP, copies, TEAM } from "./update/app.ts";
+import { APP } from "./update/app.ts";
 import { DEV } from "./dev.ts";
 import { bundleOf, vanished } from "./placement.ts";
-import { checkOnSchedule, rescue, Updater } from "./update/updater.ts";
+import { checkNow, dropOldUpdater, Restarter } from "./update/restart.ts";
 import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
 import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
 import { checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
@@ -41,7 +40,7 @@ export const SHELL_VERSION = "4.0.0-rc.5";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
-export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater, quit: () => void = () => undefined): Handler {
+export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   const viewOf = () => {
     const shown = shownItems(a.model, a.now);
     return {
@@ -130,19 +129,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         }
         return end();
       case "update": {
-        // On a paired Mac: it checks and installs there (updateHere), asked over the mesh.
+        // Here, or on a paired Mac asked over the mesh: Taskbox's Sparkle checks now (updateHere).
         const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
-        const check = req.check === true;
-        if (!on) write(await updateHere(a, u, { ...(typeof req.from === "string" ? { from: req.from } : {}), check }));
+        if (!on) write(await a.d.update!());
         else {
-          const r = await a.remoteOp(on, "update", { check });
+          const r = await a.remoteOp(on, "update", {});
           write(r.ok ? { ...r.body, ok: true } : r);
         }
-        return end();
-      }
-      case "rollback": {
-        const prev = a.model.install.previous;
-        write(prev ? { ...a.local({ type: "update-now", version: prev, verified: true, rollback: true }), version: prev } : { ok: false, why: "no earlier version is kept on this Mac to go back to" });
         return end();
       }
       // Quit: with work running, the person confirms first (force: the app's second button, or --yes).
@@ -170,23 +163,6 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     }
   };
 }
-
-// taskbox update, here or asked by a paired Mac: the newest release on this Mac's channel (or the release
-// folder given) checked and staged, then installed once no work runs. Set up, the engine installs it (I4);
-// partway through setup the updater swaps it in itself (Updater.replaced).
-export async function updateHere(a: Agent, u: Updater | undefined, o: { from?: string; check?: boolean } = {}): Promise<Record<string, unknown>> {
-  if (!u) return { ok: false, why: `taskbox on ${a.model.self.name} isn't running from its installed app, so it doesn't update itself. Install it from its pkg` };
-  const s = o.from ? await u.stage(o.from) : await u.check();
-  if (!s.ok) return s;
-  if ("none" in s) return { ok: true, none: s.none };
-  if (o.check) return { ok: true, ready: s.version };
-  if (a.model.install.state === "setting-up") return u.soon(s.version), { ok: true, version: s.version, setup: true };
-  return { ...a.local({ type: "update-now", version: s.version, verified: true }), version: s.version };
-}
-
-// A paired Mac's taskbox update waits this long for the answer, under the 20 s a request to another Mac has: a
-// download that takes longer goes on, and says how it ended in this Mac's notices.
-export const UPDATE_ANSWER_MS = 15_000;
 
 // The run loop's reads and bytes: code sent ahead of a job, an item's log and outputs, the checks and this Mac's
 // log. Each acts here, or on the paired Mac named in on.
@@ -338,10 +314,11 @@ export interface ShellParts {
   peerPort?: number;
   allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
   version?: string;
-  updater?: Updater;
+  restarter?: Restarter; // the installed app's agent: it restarts once the app here holds a new version
+  update?(): Promise<Record<string, unknown>>; // taskbox update here: Taskbox's Sparkle checks now
   about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
   restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
-  made?(a: Agent): void; // the agent, before it starts: the updater reads its model from the first act
+  made?(a: Agent): void; // the agent, before it starts: the restarter reads its model from it
   // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
   exit?(): void;
 }
@@ -350,28 +327,20 @@ export interface ShellParts {
 export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPort(): number | undefined; stop(): void }> {
   const notify = (t: string) => p.log(`notice: ${t}`);
   const version = p.version ?? SHELL_VERSION;
-  const u = p.updater;
+  const u = p.restarter;
   let made: Agent | undefined;
   const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
     paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), host: p.host, transport: p.transport, executors: p.executors,
-    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, ...(u ? { updater: u } : {}) }), notify, log: p.log,
-    ...(u ? { vet: (c) => u.vet(c) } : {}),
+    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
-    update: async (o) => {
-      const go = updateHere(made!, u, o).catch((e: Error) => ({ ok: false, why: `${e.message}. This is ${BUG}` }));
-      const r = await within(p.clock, go, UPDATE_ANSWER_MS);
-      if (r) return r;
-      void go.then((x) => !x.ok && made!.notice(`taskbox update, asked from another Mac: ${String(x.why)}`));
-      return { ok: true, checking: true };
-    },
+    update: p.update ?? (async () => ({ ok: false, why: `taskbox on ${await p.host.name()} isn't running from its installed app, so it doesn't update itself. Install it from its pkg` })),
   });
   made = agent;
   p.made?.(agent);
   await u?.init();
   await agent.start();
-  u?.afterStart();
   let quitting = false;
   const quit = () => {
     if (quitting) return;
@@ -401,8 +370,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
 }
 
 // The LaunchAgent's process, put together from this Mac's real parts.
-// exe: the engine's own file, as bin.ts read it. A dev build updates nothing: the updater and its rescue act on
-// the installed app.
+// exe: the engine's own file, as bin.ts read it. A dev build updates nothing: Sparkle and the restart act on the
+// installed app.
 export async function runAgent(exe: string): Promise<never> {
   const home = homedir();
   const paths = pathsFor(home);
@@ -424,11 +393,8 @@ export async function runAgent(exe: string): Promise<never> {
   void watchBundle();
   realClock.every(10_000, () => void watchBundle());
   const store = join(paths.dir, "app");
-  // The first act, before the state is read: a new version that keeps failing to start puts the old one back.
-  if (!DEV && (await rescue({ run: realRun, app: APP, store, marker: paths.marker, version: SHELL_VERSION, now: realClock.now() })) === "restart") {
-    log(`v${SHELL_VERSION} didn't prove itself after several starts: the previous version is back in place`);
-    process.exit(RESTART_EXIT);
-  }
+  // What taskbox's own updater kept, up to v4.0.0-rc.5: Sparkle updates the app now.
+  if (!DEV) dropOldUpdater(store, paths.marker);
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
   const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
@@ -450,10 +416,9 @@ export async function runAgent(exe: string): Promise<never> {
   };
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
-  let updater: Updater | undefined;
   const host = { ...base, facts: async () => {
     const f = await base.facts();
-    return { ...f, failing: [...(f.failing ?? []), ...(updater?.failing() ?? []), ...hub.failing()] };
+    return { ...f, failing: [...(f.failing ?? []), ...hub.failing()] };
   } };
   const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
@@ -475,30 +440,18 @@ export async function runAgent(exe: string): Promise<never> {
     shell?.stop();
     process.exit(RESTART_EXIT);
   };
-  if (!DEV) updater = new Updater({
-    run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], team: TEAM,
-    log, notify: (t) => (agent ? agent.notice(t) : log(`notice: ${t}`)), restart,
-    probe: async () => {
-      await base.facts();
-      const o = offers();
-      if (!(o.vm || o.github)) return undefined;
-      const t = await tools.tart();
-      return !t.ok ? `Tart: ${t.why}` : softnetReady() ? undefined : "Softnet isn't in place";
-    },
-    model: () => agent!.model,
-    fact: (f) => void agent?.fact(f),
-  });
+  const restarter = DEV ? undefined : new Restarter({ run: realRun, app: APP, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, updater, made: (a) => void (agent = a), exit: () => process.exit(0),
+      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).
       about: () =>
         readMac({
           run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app: DEV ? bundleOf(exe) ?? "" : APP, cli: DEV ? exe : CLI_LINK,
-          ...(DEV ? {} : { pkgId: "is.seams.taskbox", kept: async () => (await copies(realRun, store)).map((c) => c.version) }),
+          ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
           tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => base.tailnetAddress(),
         }),
     });
@@ -509,8 +462,7 @@ export async function runAgent(exe: string): Promise<never> {
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
   realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
-  if (updater) realClock.every(TURN_MS, () => void updater!.replaced().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
-  if (updater) checkOnSchedule(updater, realClock, log);
+  if (restarter) realClock.every(TURN_MS, () => void restarter.turn().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
   const stop = () => {
     shell!.stop();
     process.exit(0);

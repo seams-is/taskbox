@@ -45,12 +45,11 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     sleeps: m.facts.sleeps,
     ...(m.facts.fileVault !== undefined ? { fileVault: m.facts.fileVault } : {}),
     install: m.install.state,
-    ...(m.install.updating ? { phase: m.install.updating.phase, updateTo: m.install.updating.to } : {}),
     ...(m.install.state === "setting-up" ? { setup: { n: at < 0 ? steps.length : at + 1, of: steps.length, ...(step?.state === "waiting-on-you" ? { waiting: step.detail ?? steps[at]! } : {}) } } : {}),
     admission: m.admission.state,
     generation: m.admission.generation,
     ...(m.admission.state === "paused" ? { pausedBy: m.admission.by, pausedSince: m.admission.since } : {}),
-    health: m.install.state === "installed" || m.install.state === "updating" ? health(m, now) : "ok",
+    health: m.install.state === "installed" ? health(m, now) : "ok",
     failing: [...m.facts.failing],
     capacity: c.state,
     fullKinds: c.full,
@@ -174,8 +173,8 @@ export function headline(s: StatusAnswer): Headline {
   const active = s.items.filter((i) => isActive(i.state));
   if (s.install === "not-installed") return { word: "Setting up", detail: "taskbox isn't set up on this Mac yet", action: "Set up" };
   if (s.install === "setting-up") return { word: "Setting up", detail: `step ${s.setup?.n ?? 1} of ${s.setup?.of ?? SETUP_STEPS.length - 1}${s.setup?.waiting ? `: waiting for ${s.setup.waiting}` : ""}` };
-  if (s.install === "updating")
-    return { word: "Updating", detail: `to v${s.updateTo}: ${s.phase === "waiting-for-work" ? `waiting for ${plural(active.length, "job")}` : s.phase === "swapping-back" ? "going back" : s.phase === "proving" ? "proving" : "replacing"}` };
+  // A Mac on v4.0.0-rc.5 or earlier, mid-way through its own updater's swap.
+  if (s.install === "updating") return { word: "Updating", detail: s.updateTo ? `to v${s.updateTo}` : "" };
   if (s.install === "removing") return { word: "Removing", detail: "" };
   if (s.health === "failing") return { word: "Needs you", detail: `taskbox stopped moving: ${BUG}`, action: "Report a bug" };
   if (s.health === "needs-you") {
@@ -306,6 +305,5 @@ export function quitEnds(m: Model): string[] {
     for (const i of p.read?.status.items ?? [])
       if (i.from === me && !isFinal(i.state)) out.push(`leaves ${i.id} running on ${p.name}: its log and outputs reach this Mac again when taskbox starts`);
   if (m.install.state === "setting-up") out.push("pauses setup: it carries on when taskbox starts again");
-  if (m.install.state === "updating") out.push(`pauses the update to v${m.install.updating?.to ?? "?"}: it carries on when taskbox starts again`);
   return out;
 }

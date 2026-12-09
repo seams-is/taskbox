@@ -2,8 +2,7 @@
 // Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. The spec is state-machine.md (taskbox v3 notes).
 
 // Stored: written by this Mac only, through declared transitions.
-export const INSTALL = ["not-installed", "setting-up", "installed", "updating", "removing"] as const;
-export const UPDATE_PHASES = ["waiting-for-work", "replacing", "proving", "swapping-back"] as const;
+export const INSTALL = ["not-installed", "setting-up", "installed", "removing"] as const;
 export const ADMISSION = ["open", "paused"] as const;
 export const ITEM = ["asking", "waiting", "starting", "running", "ending", "done", "failed", "cancelled", "denied"] as const;
 export const PAIRING = ["not-paired", "pairing", "paired", "key-changed"] as const;
@@ -16,7 +15,6 @@ export const HEALTH = ["ok", "needs-you", "failing"] as const;
 export const REACH = ["fresh", "stale", "not-answering", "offline", "version-mismatch"] as const;
 
 export type InstallState = (typeof INSTALL)[number];
-export type UpdatePhase = (typeof UPDATE_PHASES)[number];
 export type AdmissionState = (typeof ADMISSION)[number];
 export type ItemState = (typeof ITEM)[number];
 export type PairingState = (typeof PAIRING)[number];
@@ -175,24 +173,11 @@ export interface Account {
   name: string;
 }
 
-export interface Updating {
-  phase: UpdatePhase;
-  to: string;
-  from: string;
-  since: number;
-  phaseSince: number;
-  rollback: boolean;
-}
-
 export interface InstallRec {
   state: InstallState;
   version: string;
   account?: Account;
   setup: Record<SetupStep, { state: StepState; detail?: string }>;
-  updating?: Updating;
-  pending?: { version: string; at: number }; // a verified release, downloaded, waiting for an idle moment
-  bad: string[]; // versions that failed their proof
-  previous?: string; // the copy kept for a swap back
 }
 
 export interface AdmissionRec {
@@ -210,8 +195,8 @@ export interface StatusAnswer {
   sleeps: boolean;
   // FileVault is on: once quiet, the box may be at its unlock screen, which no network reaches. Older Macs leave it out.
   fileVault?: boolean;
-  install: InstallState;
-  phase?: UpdatePhase;
+  // "updating": a Mac on v4.0.0-rc.5 or earlier, swapping in a new version with taskbox's own updater.
+  install: InstallState | "updating";
   updateTo?: string;
   setup?: { n: number; of: number; waiting?: string };
   admission: AdmissionState;
@@ -277,7 +262,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "admin", "updates"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
@@ -321,8 +306,6 @@ export type Command =
   | { type: "pause"; by: By }
   | { type: "pause-now"; by: By }
   | { type: "resume"; by: By; generation: number }
-  | { type: "update-now"; by: By; version: string; verified: boolean; rollback?: boolean }
-  | { type: "cancel-update"; by: By }
   | { type: "remove"; by: By; now?: boolean }
   | { type: "cancel-setup"; by: By }
   | { type: "set-up-again"; by: By; account: Account; boundAccountGone: boolean }
@@ -354,11 +337,6 @@ export type Fact =
   | { type: "requirement"; need: Need; state: NeedState; detail?: string }
   | { type: "account-read"; account: Account }
   | { type: "app-trashed" }
-  | { type: "update-downloaded"; version: string; verified: boolean }
-  | { type: "swapped"; version: string }
-  | { type: "proof-passed" }
-  | { type: "proof-failed" }
-  | { type: "swapped-back" }
   | { type: "removal-done" }
   | { type: "agent-started"; version: string; alive: string[] }
   | { type: "item-up"; id: string }
@@ -401,8 +379,6 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   pause: "paired",
   "pause-now": "paired",
   resume: "paired",
-  "update-now": "paired", // only a release kept and checked here (the updater's vet)
-  "cancel-update": "here",
   remove: "here",
   "cancel-setup": "here",
   "set-up-again": "here",
@@ -436,14 +412,7 @@ export type Effect =
   | { do: "announce"; what: "installed" | "version" | "removed" }
   | { do: "unregister-agent" }
   | { do: "delete-own-files" }
-  | { do: "write-marker"; to: string; from: string; since: number }
-  | { do: "delete-marker" }
-  | { do: "swap-app"; to: string }
-  | { do: "swap-back"; to: string }
-  | { do: "run-proof" }
-  | { do: "prune-copies"; keep: string }
   | { do: "run-removal" }
-  | { do: "trash-app" }
   | { do: "ask-keep-images" }
   | { do: "notify"; text: string }
   | { do: "ask-approval"; id: string }
@@ -464,7 +433,7 @@ export type Effect =
   | { do: "log-bug"; text: string };
 
 export const EFFECTS: readonly Effect["do"][] = [
-  "open-setup", "announce", "unregister-agent", "delete-own-files", "write-marker", "delete-marker", "swap-app", "swap-back", "run-proof", "prune-copies",
-  "run-removal", "trash-app", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
+  "open-setup", "announce", "unregister-agent", "delete-own-files",
+  "run-removal", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
   "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "send-cancel", "log", "log-bug",
 ];

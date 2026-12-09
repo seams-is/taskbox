@@ -7,10 +7,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareVersions, NAMESPACE, parseVersion, RELEASE_APP } from "../src/release.ts";
+import { compareVersions, NAMESPACE, parseVersion, pkgName, RELEASE_APP } from "../src/release.ts";
 import { keyPair, sshsig } from "../test/sshsig.ts";
 import { signRelease } from "./appkit.ts";
-import { pkgName } from "../src/shell/update/release.ts";
 
 export type Key = ReturnType<typeof keyPair>;
 export const newKey = (): Key => keyPair({ app: RELEASE_APP });

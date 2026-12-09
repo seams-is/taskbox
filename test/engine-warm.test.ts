@@ -112,33 +112,6 @@ describe("the version a Mac reports", () => {
     b.ok({ type: "agent-started", version: "4.0.1", alive: [] });
     expect(status(b.m, b.now).version).toBe("4.0.1");
   });
-
-  // Installer replaced the app, so no copy of what ran before is kept: nothing to go back to, until the next
-  // update keeps the version that ran just before it.
-  test("a pkg installed over an updated Mac: going back never names a version older than the one that ran before", () => {
-    const b = installed();
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    b.ok({ type: "swapped", version: "4.1.0" });
-    b.ok({ type: "proof-passed" });
-    expect(b.m.install).toMatchObject({ version: "4.1.0", previous: "4.0.0" });
-    b.ok({ type: "agent-started", version: "4.2.0", alive: [] });
-    expect(b.m.install.version).toBe("4.2.0");
-    expect(b.m.install.previous).toBeUndefined();
-    const r = b.ok({ type: "update-now", by: b.me(), version: "4.3.0", verified: true });
-    expect(r.effects.find((e) => e.do === "write-marker")).toMatchObject({ to: "4.3.0", from: "4.2.0" });
-    b.ok({ type: "swapped", version: "4.3.0" });
-    expect(b.ok({ type: "proof-passed" }).effects).toContainEqual({ do: "prune-copies", keep: "4.2.0" });
-    expect(b.m.install).toMatchObject({ version: "4.3.0", previous: "4.2.0" });
-  });
-
-  test("a plain restart keeps the version kept for going back", () => {
-    const b = installed();
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    b.ok({ type: "swapped", version: "4.1.0" });
-    b.ok({ type: "proof-passed" });
-    b.ok({ type: "agent-started", version: "4.1.0", alive: [] });
-    expect(b.m.install.previous).toBe("4.0.0");
-  });
 });
 
 test("every need is declared", () => expect([...NEEDS]).toEqual(["tools", "github"]));

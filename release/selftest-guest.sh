@@ -4,8 +4,8 @@
 # the VM's screen, which needs sudo without a password. sudo installer stands in for the person who opens the
 # pkg and approves it in Installer.app; nothing after that uses sudo.
 #   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment, 7 Remove
-#   upgrade: the app release below the candidate installed from its pkg and set up, then 2 the update to the
-#            candidate's app with no admin, 4 commands, 3 rollback
+#   upgrade: the app release below the candidate installed from its pkg and set up, then 2 the candidate's pkg
+#            over it, the agent restarting on the new app by itself, 4 commands
 #   move:    taskbox v3 (the last good release) installed with its install.sh, then 5 the candidate's pkg
 #            removes v3's root parts, says what it removed, and leaves a person's things alone
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
@@ -200,9 +200,9 @@ app_commands() {
   [ "$("$TB" version)" = "$want" ] || { echo "FAILED: taskbox version isn't $want"; ok=1; }
   return $ok
 }
-# What a rollback must put back: the app's owner and version, the CLI link, the account record, the agent.
+# What an upgrade keeps: the app's owner, the CLI link, the account record, the agent.
 app_snapshot() {
-  echo "app $(/usr/bin/stat -f '%Su:%Sg' "$APP") v$(app_version)"
+  echo "app $(/usr/bin/stat -f '%Su:%Sg' "$APP")"
   echo "link $(/usr/bin/readlink /usr/local/bin/taskbox)"
   b="$SUPPORT/binding.json"
   echo "binding $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b") $(/usr/bin/shasum -a 256 "$b" | /usr/bin/cut -c1-64)"
@@ -211,18 +211,14 @@ app_snapshot() {
 app_install() {
   pkg_install "$(/bin/ls "$KIT"/app/lastgood/Taskbox-v*.pkg)" && agent_answers && set_up && wait_for "$APPFROM"
 }
+# The candidate's pkg over the running release: the agent restarts on the new app by itself.
 app_update() {
-  "$TB" update --from "$KIT/app/candidate" || return 1
+  pkg_install "$CAND_PKG" || return 1
   wait_for "$CANDIDATE" || return 1
   /usr/bin/codesign --verify --deep --strict "$APP" || { echo "after the update $APP's signature doesn't hold"; return 1; }
-  [ ! -e "$HOME/Library/Application Support/taskbox/updating.json" ] || { echo "the update marker is still there after the update was proved"; return 1; }
-}
-app_rollback() {
-  "$TB" rollback || return 1
-  wait_for "$APPFROM" || return 1
   app_snapshot > "$LOGS/app.after"
-  /usr/bin/diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the rollback didn't put these back as they were (< before, > after)"; return 1; }
-  echo "the app, its owner, the CLI link, the account record and the agent are as before the update"
+  /usr/bin/diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the upgrade changed these (< before, > after)"; return 1; }
+  echo "the app's owner, the CLI link, the account record and the agent are as before the upgrade"
 }
 # Scenario 7: Remove's last part, as the engine opens it (the app with --remove), with sudo standing in for
 # macOS's admin prompt. Afterwards nothing taskbox placed is left, and the report says what went.
@@ -301,16 +297,14 @@ fresh)
   fi ;;
 upgrade)
   say "selftest upgrade: candidate v$CANDIDATE, from the app v$APPFROM"
-  say "scenario 2: an update from v$APPFROM, with no admin"
+  say "scenario 2: the candidate's pkg over v$APPFROM"
   if step install-app "v$APPFROM's pkg didn't install and set up in this VM: check the base image (its user must be logged in, with sudo without a password)." app_install; then
     app_snapshot > "$LOGS/app.before"
     if step update "$FIX_BUG" app_update; then
       say "scenario 4: the basic commands, after the update"
       step commands "$FIX_BUG" app_commands "$CANDIDATE"
-      say "scenario 3: a rollback to v$APPFROM"
-      step rollback "$FIX_BUG The rollback must put back the app as it was." app_rollback
     else
-      say "scenario 3: not run, since the update failed"
+      say "scenario 4: not run, since the update failed"
     fi
   fi ;;
 move)

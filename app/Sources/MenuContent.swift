@@ -116,16 +116,15 @@ struct MenuContent: View {
     noteIsSteps = text != nil
   }
 
-  // taskbox update: it checks for a newer release and, if there is one, installs it once no work runs.
+  // taskbox update: Sparkle checks now, and installs a newer release at once (Updates.swift). The background
+  // process restarts on it once no work runs.
   private func update() {
     note = "Looking for a newer release…"
     noteIsSteps = true
     Task { @MainActor in
       let r = await Agent.ask(["op": "update"])
       if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false; return }
-      if let none = r.none { note = "Nothing to update: \(none)." } else if let v = r.version {
-        note = "Updating to v\(v): it waits for running work to finish, then replaces the app and checks the new version. If that fails, the old one comes back."
-      }
+      note = "Looking for a newer release. A newer one installs by itself, and taskbox restarts on it once no work runs."
     }
   }
 

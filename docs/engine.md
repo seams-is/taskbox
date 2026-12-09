@@ -6,7 +6,7 @@
 
 One Mac's model holds nine dimensions:
 
-- **Stored**, written by this Mac only: Install (with Updating's four phases and setup's seven steps), Admission, each Item, each Service, and Pairing with each Mac.
+- **Stored**, written by this Mac only: Install (with setup's seven steps; Sparkle updates the app, and the agent restarts on it once no work runs), Admission, each Item, each Service, and Pairing with each Mac.
 - **Observed**: Session (macOS's) and Reach (this Mac's view of each paired Mac).
 - **Computed** fresh from the model, never stored: Capacity and Health, and each offered service's state.
 
@@ -23,7 +23,7 @@ Setup is the Mac's own steps: installer, offers, account, checks (only what the 
 1. A command (a person's or a peer's request) must come from this Mac, or from a paired Mac with its pinned key, signed within 5 min. `SENDERS` (types.ts) lists each command and who may send it: some only this Mac, the rest a paired Mac too. Anything else is a fact, which only this Mac's own observers and executors report: the engine refuses one sent over the socket or from another Mac. No Mac pairs under a name taskbox uses for its own senders (`github`, `taskbox`). An engine running as another user than the box's takes nothing. Approve, deny, approving a pairing, setting up again and removing also need a person's yes: a signature by the Mac's person key, which Taskbox.app makes in the Secure Enclave on every Mac and uses only after Touch ID or the Mac's login password. The shell checks it (src/shell/person.ts) and alone sets `by.person`; no socket or flag stands in for it.
 2. The event fires the first declared row in `tables.ts` that leaves the current state and whose guard passes. A row may fire other declared rows (Pause now cancels what runs through W9 and W10).
 3. Every row with a `tick` trigger whose guard passes then fires, so automatic moves follow at once: a start when there is room, a timeout, an update at the first idle moment.
-4. The 18 invariants are checked on the result. A step that would break one is refused, and the model is left as it was.
+4. The invariants (1 to 18; 5 and 13 went with taskbox's own updater) are checked on the result. A step that would break one is refused, and the model is left as it was.
 
 A refused step returns the reason. A person's request that doesn't apply now ("already paused by mac-b") is logged. A fact the table doesn't declare is logged as a bug.
 
@@ -31,11 +31,11 @@ Time is always passed in. Staleness (40 s), lost contact (3 min), leases, the 3-
 
 ## Showing it
 
-`view(model, now)` gives this Mac's headline, each paired Mac's headline, what needs a person, and the alarms. Each headline is one of ten words: Setting up, Ready, Running, Paused, Updating, Removing, Needs you, Waiting for login, Offline, Stopped (a paired Mac that said it quit, until it answers again). `status(model, now)` is the answer a box gives its peers; each peer derives its headline from it.
+`view(model, now)` gives this Mac's headline, each paired Mac's headline, what needs a person, and the alarms. Each headline is one of ten words: Setting up, Ready, Running, Paused, Updating (a paired Mac on v4.0.0-rc.5 or earlier, mid-way through its own updater), Removing, Needs you, Waiting for login, Offline, Stopped (a paired Mac that said it quit, until it answers again). `status(model, now)` is the answer a box gives its peers; each peer derives its headline from it.
 
 ## Tests
 
-`test/engine-*.test.ts`: every transition and guard, every invariant (and attempts to break it), the failure walks (crash, power cut, network split, full disk, an update failing midway, a VM leak, two Macs deciding at once, the account renamed, demoted or removed), and random events checked against the invariants after each one.
+`test/engine-*.test.ts`: every transition and guard, every invariant (and attempts to break it), the failure walks (crash, power cut, network split, full disk, a VM leak, two Macs deciding at once, the account renamed, demoted or removed), and random events checked against the invariants after each one.
 
 ## The shell
 

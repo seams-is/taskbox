@@ -12,7 +12,7 @@ export interface Paths {
   socket: string;
   items: string; // each item's payload and outputs
   key: string; // this Mac's device key handle (the Secure Enclave holds the key itself)
-  marker: string; // the update marker, read first at start
+  marker: string; // taskbox's own updater's marker, up to v4.0.0-rc.5: removed at start
   binding: string; // the account binding's stand-in, until the pkg writes the machine-wide one
   log: string;
 }
@@ -84,7 +84,7 @@ export function load(path: string, self: { name: string; uid: number }, version:
     throw new Unreadable(`${path} isn't JSON`);
   }
   const m = v?.model;
-  if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !INSTALL.includes(m.install?.state) || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(`${path} isn't a taskbox state this version reads`);
+  if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !(INSTALL.includes(m.install?.state) || (m.install?.state as string) === "updating") || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(`${path} isn't a taskbox state this version reads`);
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs). A state
   // saved by an earlier version is brought up to this one's (the engine's migrate).
   const model: Model = { ...migrate(m as Parameters<typeof migrate>[0], create(self, version)), self: { name: m.self.name, uid: self.uid } };

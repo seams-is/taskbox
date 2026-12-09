@@ -11,13 +11,12 @@ export interface AgentPart {
   version: string; // the running process's own version
   pid: number;
   started: { at: number; why: string };
-  install: { state: string; version: string; previous?: string; pending?: string; updating?: string };
+  install: { state: string; version: string };
 }
 
 export interface MacPart {
   identity?: "dev" | "release"; // a dev build (app/build.sh KIND dev) is its own app, apart from the installed one
   path?: string; // the executable the agent runs from
-  kept?: string[]; // the versions whose copy of the app is kept here, for going back or staged
   launchd: { label: string; state: string; pid?: number; lastExit?: string } | { label: string; state: "not loaded" };
   app: { path: string; version?: string };
   cli: { path: string; target?: string; version?: string };
@@ -36,7 +35,6 @@ export interface AboutReads {
   run: Runner;
   uid: number;
   exe?: string; // the file the agent runs from, as it read it at start (bin.ts)
-  kept?(): Promise<string[]>; // the versions of the app's copies kept here (update/app.ts); a dev build has none
   label: string; // is.seams.taskbox.agent, or a dev build's is.seams.taskbox.dev.agent
   identity: "dev" | "release";
   app: string; // /Applications/Taskbox.app, or the dev build's own app
@@ -88,8 +86,7 @@ const PRESSURE = { 1: "normal", 2: "high", 4: "very high" } as const;
 
 export async function readMac(r: AboutReads): Promise<MacPart> {
   const run = r.run;
-  const [kept, launchd, appVersion, cliVersion, pkg, macos, finder, memsize, vmstat, pressure, tailscale] = await Promise.all([
-    r.kept ? r.kept().catch(() => undefined) : Promise.resolve(undefined),
+  const [launchd, appVersion, cliVersion, pkg, macos, finder, memsize, vmstat, pressure, tailscale] = await Promise.all([
     out(run, ["/bin/launchctl", "print", `gui/${r.uid}/${r.label}`]),
     out(run, ["/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${r.app}/Contents/Info.plist`]),
     existsSync(r.cli) ? out(run, [r.cli, "--version"]) : Promise.resolve(undefined),
@@ -117,7 +114,6 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
   return {
     identity: r.identity,
     ...(r.exe?.startsWith("/") ? { path: r.exe } : {}),
-    ...(kept ? { kept } : {}),
     launchd: launchdOf(r.label, launchd),
     app: { path: r.app, ...(appVersion && VERSION.test(appVersion) ? { version: appVersion } : {}) },
     cli: { path: r.cli, ...(target && target !== r.cli ? { target } : {}), ...(cliVersion && VERSION.test(cliVersion) ? { version: cliVersion } : {}) },
@@ -152,10 +148,6 @@ export function aboutLines(a: About): string[] {
   const install = a.install;
   const ins = [
     a.pkg ? `pkg ${a.pkg.version} installed ${when(a.pkg.at)}` : a.identity === "dev" ? "a dev build, built with app/build.sh" : "no pkg receipt",
-    // Only a version whose copy is here: a pkg installed over an update leaves none (Installer replaced the app).
-    install.previous && (!a.kept || a.kept.includes(install.previous)) ? `kept for going back: ${install.previous}` : a.kept ? "nothing kept for going back" : "",
-    install.updating ? `updating: ${install.updating}` : "",
-    install.pending ? `${install.pending} downloaded, waiting for no work` : "",
   ].filter(Boolean);
   return [
     `${a.name}: taskbox ${a.version}${a.identity === "dev" ? " (dev build)" : ""}, ${install.state}`,

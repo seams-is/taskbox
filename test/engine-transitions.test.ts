@@ -1,6 +1,5 @@
 // Every declared transition of the engine fires, and every guard refuses what it should, leaving the model
 // as it was. The last check: each row of the table fired in at least one test.
-import { BUG } from "../src/engine/report.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
@@ -63,99 +62,17 @@ describe("Install", () => {
     expect(r.effects).toEqual([{ do: "unregister-agent" }, { do: "delete-own-files" }]);
   });
 
-  test("I4: Update now takes only a verified, newer release; Rollback only an older one; one update at a time", () => {
-    const b = paired(installed());
-    b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: false }, /signature/);
-    b.no({ type: "update-now", by: b.me(), version: "3.9.0", verified: true }, /Rollback/);
-    b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: true, rollback: true }, /newer/);
-    b.no({ type: "update-now", by: b.me(), version: "4.0.0", verified: true }, /already on/);
-    b.submit({ id: "j1" });
-    b.ok({ type: "update-now", by: b.from(MAC_B), version: "4.1.0", verified: true });
-    expect(b.m.install.updating).toMatchObject({ phase: "waiting-for-work", to: "4.1.0", from: "4.0.0" });
-    b.no({ type: "update-now", by: b.me(), version: "4.2.0", verified: true }, /updating already/);
-  });
-
   test("versions order as semver does: rc.10 after rc.9, a candidate before its release", () => {
     const sorted = ["4.0.0", "4.0.0-rc.10", "3.0.0-rc.10", "4.0.0-rc.9", "4.0.1", "4.0.0-rc.2", "4.10.0", "4.9.0"].sort(cmpVersion);
     expect(sorted).toEqual(["3.0.0-rc.10", "4.0.0-rc.2", "4.0.0-rc.9", "4.0.0-rc.10", "4.0.0", "4.0.1", "4.9.0", "4.10.0"]);
     expect(cmpVersion("v4.0.0-rc.4", "4.0.0-rc.4")).toBe(0);
-    const b = installed();
-    b.m.install.version = "4.0.0-rc.9";
-    expect(b.ok({ type: "update-downloaded", version: "4.0.0-rc.10", verified: true }).fired).toContain("I4");
   });
 
-  test("I4: a downloaded update starts at the first idle moment, or after 24 h of waiting for one", () => {
+  test("REC: the app updated (Sparkle) or a pkg put in, the version that starts is the one installed", () => {
     const b = installed();
     b.submit({ id: "j1" });
-    b.ok({ type: "item-up", id: "j1" });
-    b.ok({ type: "item-beat", id: "j1", until: b.now + 48 * H });
-    b.ok({ type: "update-downloaded", version: "4.1.0", verified: true });
-    expect(b.m.install.state).toBe("installed");
-    b.tick(23 * H);
-    expect(b.m.install.state).toBe("installed");
-    b.no({ type: "update-downloaded", version: "3.0.0", verified: true }, /isn't newer/);
-    b.no({ type: "update-downloaded", version: "4.2.0", verified: false }, /signature/);
-    const r = b.tick(H);
-    expect(r.fired).toContain("I4");
-    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
-    const idle = installed();
-    expect(idle.ok({ type: "update-downloaded", version: "4.1.0", verified: true }).fired).toEqual(["I4.x", "I4", "U1"]);
-  });
-
-  test("U1 to I5: waits for work, swaps, proves, keeps one copy", () => {
-    const b = installed();
-    b.submit({ id: "j1" });
-    b.ok({ type: "item-up", id: "j1" });
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    b.submit({ id: "j2" });
-    expect(b.item("j2").state).toBe("waiting"); // new starts stop
-    b.ok({ type: "item-finished", id: "j1", result: "exit 0" });
-    let r = b.ok({ type: "cleaned-up", id: "j1" });
-    expect(r.fired).toEqual(["W11(j1)", "U1"]);
-    expect(r.effects).toContainEqual({ do: "swap-app", to: "4.1.0" });
-    expect(r.effects.find((e) => e.do === "write-marker")).toMatchObject({ to: "4.1.0", from: "4.0.0" });
-    b.no({ type: "swapped", version: "4.2.0" }, /running v4.2.0/);
-    r = b.ok({ type: "swapped", version: "4.1.0" });
-    expect(r.fired).toEqual(["U2"]);
-    expect(r.effects).toEqual([{ do: "run-proof" }]);
-    r = b.ok({ type: "proof-passed" });
-    expect(b.m.install).toMatchObject({ state: "installed", version: "4.1.0", previous: "4.0.0" });
-    expect(r.effects).toContainEqual({ do: "prune-copies", keep: "4.0.0" });
-    expect(r.fired).toContain("W6(j2)");
-  });
-
-  test("U3 and I7: a failed proof, or 3 min without one, swaps back and marks the version bad", () => {
-    for (const fail of ["proof-failed", "timeout"] as const) {
-      const b = installed();
-      b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-      b.ok({ type: "swapped", version: "4.1.0" });
-      if (fail === "proof-failed") b.ok({ type: "proof-failed" });
-      else {
-        b.tick(2 * M);
-        expect(b.m.install.updating?.phase).toBe("proving");
-        b.tick(M);
-      }
-      expect(b.m.install.updating?.phase).toBe("swapping-back");
-      const r = b.ok({ type: "swapped-back" });
-      expect(b.m.install).toMatchObject({ state: "installed", version: "4.0.0", bad: ["4.1.0"] });
-      expect(r.effects.find((e) => e.do === "notify")).toMatchObject({ text: expect.stringContaining(BUG) });
-      b.no({ type: "update-now", by: b.me(), version: "4.1.0", verified: true }, /failed its check here before/);
-    }
-  });
-
-  test("I6: cancel while waiting for work; it is offered again in an hour, and not once replacing", () => {
-    const b = installed();
-    b.submit({ id: "j1" });
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    b.ok({ type: "cancel-update", by: b.me() });
-    expect(b.m.install.state).toBe("installed");
-    b.ok({ type: "item-up", id: "j1" });
-    b.ok({ type: "item-finished", id: "j1", result: "exit 0" });
-    b.ok({ type: "cleaned-up", id: "j1" });
-    expect(b.m.install.state).toBe("installed");
-    b.tick(H);
-    expect(b.m.install.updating?.phase).toBe("replacing");
-    b.no({ type: "cancel-update", by: b.me() }, /can't cancel-update while updating, replacing/);
+    b.ok({ type: "agent-started", version: "4.1.0", alive: [] });
+    expect(b.m.install).toMatchObject({ state: "installed", version: "4.1.0" });
   });
 
   test("I8 and I9: Remove refuses running work unless Remove now; waiting work is cancelled and its Mac told", () => {
@@ -199,15 +116,6 @@ describe("Install", () => {
     expect(b.service("s1")).toMatchObject({ state: "failed", reason: "interrupted: taskbox was put in the Trash" });
     expect(b.service("s2")).toMatchObject({ state: "failed" });
     expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: taskbox was put in the Trash" });
-    // Waiting for an idle moment to update, with work running.
-    const u = installed();
-    u.submit({ id: "j2" });
-    u.tick();
-    u.ok({ type: "update-now", by: u.me(), version: "4.1.0", verified: true });
-    expect(u.m.install.state).toBe("updating");
-    u.ok({ type: "app-trashed" });
-    expect(u.m.install.state).toBe("not-installed");
-    expect(u.item("j2").state).toBe("failed");
     // Still setting up.
     const s = new Box();
     s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
@@ -956,7 +864,7 @@ describe("Service", () => {
     expect(b.service("c").state).toBe("starting");
   });
 
-  test("a service is a Linux VM to the one memory guard, shows on every Mac with its URL, and an update waits for it", () => {
+  test("a service is a Linux VM to the one memory guard, and shows on every Mac with its URL", () => {
     const b = paired(installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 }));
     live(b);
     expect(capacity(b.m).full).toContain("linux");
@@ -968,14 +876,6 @@ describe("Service", () => {
     const read = peer.m.peers[BOX]!.read!.status;
     expect(read.services).toEqual([{ id: "web", state: "live", from: BOX, until: b.service("web").until, url: URL }]);
     expect(headline(read)).toMatchObject({ word: "Running", detail: "1 service; Linux full" });
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    checked(b, 10 * M);
-    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
-    b.ok({ type: "close", by: b.me(), id: "web" });
-    b.ok({ type: "service-closed", id: "web" });
-    b.ok({ type: "cancel", by: b.me(), id: "j" });
-    b.tick();
-    expect(b.m.install.updating?.phase).toBe("replacing");
   });
 });
 
@@ -992,11 +892,10 @@ describe("security review fixes", () => {
     b.no({ type: "pair-asked", peer: MAC_B, code: "000000", key: "key-evil" });
   });
 
-  test("M2: offers, removal and rollback are set at the Mac itself, never by a paired Mac", () => {
+  test("M2: offers and removal are set at the Mac itself, never by a paired Mac", () => {
     const b = paired(installed());
     b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /another Mac can't ask for it/);
     b.no({ type: "remove", by: b.from(MAC_B), now: true }, /another Mac can't ask for it/);
-    b.no({ type: "update-now", by: b.from(MAC_B), version: "3.9.0", verified: true, rollback: true }, /at the Mac itself/);
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
   });
 

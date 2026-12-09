@@ -24,7 +24,7 @@ export interface Result {
 export function create(self: { name: string; uid: number }, version = "0.0.0"): Model {
   return {
     self,
-    install: { state: "not-installed", version, setup: freshSetup(), bad: [] },
+    install: { state: "not-installed", version, setup: freshSetup() },
     admission: { state: "open", generation: 0, since: 0, by: "" },
     items: {},
     services: {},
@@ -75,7 +75,6 @@ function authorize(m: Model, e: Event, now: number): Refusal | undefined {
 function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): string {
   if (e.type === "pause" || (e.type === "pause-now" && cur === "paused")) return `already paused by ${m.admission.by}`;
   if (e.type === "resume") return "not paused";
-  if (e.type === "update-now" && cur.startsWith("updating")) return "updating already";
   if (dim === "item") {
     const it = m.items[key];
     if (!it) return `no item ${key} on ${m.self.name}`;

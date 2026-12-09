@@ -1,7 +1,7 @@
 // The failure walks of state-machine.md, end to end: the box's engine and a peer's engine side by side, the
 // peer reading the box's status as it would over the tailnet. Then the headlines the combined states give.
 import { describe, expect, test } from "bun:test";
-import { view, WORDS, type Model } from "../src/engine/index.ts";
+import { headline, status, view, WORDS, type Model } from "../src/engine/index.ts";
 import { ALL_OFFERS, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
 const BOX_KEY = "key-box-1";
@@ -132,30 +132,6 @@ describe("failure walks", () => {
     expect(word(box.m, box.now)?.word).toBe("Running");
   });
 
-  test("an update failing midway: a power cut mid-proof swaps back at the next start; mid-swap is asked again", () => {
-    const { box, b } = pair2();
-    box.ok({ type: "update-now", by: box.from(MAC_B), version: "4.1.0", verified: true });
-    expect(box.m.install.updating?.phase).toBe("replacing");
-    relay(box, b, BOX_KEY);
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Updating", detail: "to v4.1.0: replacing" });
-    // Power cut mid-swap: the old app starts, and is asked to swap again.
-    let r = box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
-    expect(r.effects).toContainEqual({ do: "swap-app", to: "4.1.0" });
-    expect(box.m.install.updating?.phase).toBe("replacing");
-    r = box.ok({ type: "agent-started", version: "4.1.0", alive: [] });
-    expect(r.fired).toContain("U2");
-    // Within the window a restart proves again; after it, the marker says swap back.
-    r = box.at(M).ok({ type: "agent-started", version: "4.1.0", alive: [] });
-    expect(r.effects).toContainEqual({ do: "run-proof" });
-    r = box.at(10 * M).ok({ type: "agent-started", version: "4.1.0", alive: [] });
-    expect(r.fired).toContain("U3");
-    expect(r.effects).toContainEqual({ do: "swap-back", to: "4.0.0" });
-    r = box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
-    expect(r.fired).toContain("I7");
-    expect(box.m.install).toMatchObject({ state: "installed", version: "4.0.0", bad: ["4.1.0"] });
-    expect(r.effects).toContainEqual(expect.objectContaining({ do: "notify" }));
-  });
-
   test("VM leak: leaked VMs are swept each turn and counted until gone; one that won't stop needs a person", () => {
     const { box } = pair2();
     const leaked = [1, 2].map((n) => ({ name: `tb-gone-${n}`, os: "macos" as const, taskbox: true, memoryGB: 8 }));
@@ -164,13 +140,13 @@ describe("failure walks", () => {
     box.submit({ id: "mac", kind: "macos" });
     expect(box.item("mac").state).toBe("waiting");
     expect(word(box.m, box.now)).toMatchObject({ word: "Running", detail: "2 VMs outside taskbox; macOS full" });
-    box.ok({ type: "facts", facts: { failing: ["admin"] } });
-    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", action: "Ask an admin" });
+    box.ok({ type: "facts", facts: { failing: ["clock"] } });
+    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", action: "Open Date & Time" });
     box.ok({ type: "facts", facts: { failing: [], vms: [] } });
     expect(box.item("mac").state).toBe("starting");
   });
 
-  test("two Macs deciding at once: pause wins, the first approval wins, one update at a time, ids are idempotent", () => {
+  test("two Macs deciding at once: pause wins, the first approval wins, ids are idempotent", () => {
     const box = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
     box.ok({ type: "pause", by: box.from(MAC_B) });
     const seenByB = box.m.admission.generation;
@@ -181,8 +157,6 @@ describe("failure walks", () => {
     box.ok({ type: "approve", by: box.from(MAC_C), id: "h" });
     box.no({ type: "approve", by: box.from(MAC_B), id: "h" }, /already approved by mac-c/);
     box.submit({ id: "late", rank: 1 }, box.from(MAC_C));
-    box.ok({ type: "update-now", by: box.from(MAC_B), version: "4.1.0", verified: true });
-    box.no({ type: "update-now", by: box.from(MAC_C), version: "4.1.0", verified: true }, /updating already/);
     // A lost reply: mac-b sends the same id again and gets the same item back.
     box.submit({ id: "r" }, box.from(MAC_B));
     expect(box.submit({ id: "r" }, box.from(MAC_B)).fired).toEqual(["W2.x(r)"]);
@@ -203,12 +177,9 @@ describe("failure walks", () => {
     box.ok({ type: "account-read", account: { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "newname" } });
     relay(box, b, BOX_KEY);
     expect(b.m.peers[BOX]?.read?.status.account).toBe("newname");
-    // Demoted to standard: nothing changes; something only an admin can do is Needs you, and work still runs.
-    box.ok({ type: "facts", facts: { failing: ["admin"] } });
+    // Demoted to standard: nothing changes, and work still runs.
     box.submit({ id: "j" }, box.from(MAC_B));
     expect(box.item("j").state).toBe("starting");
-    expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", detail: "an admin must approve the installer", action: "Ask an admin" });
-    box.ok({ type: "facts", facts: { failing: [] } });
     box.ok({ type: "item-up", id: "j" });
     relay(box, b, BOX_KEY);
     // Removed: the agent goes with it. Peers see Offline and lost contact, never a rerun.
@@ -245,9 +216,8 @@ describe("headlines of the combined states (section 6)", () => {
     expect(self().word).toBe("Paused"); // memory pressure is a reason, not Needs you
     box.ok({ type: "resume", by: box.me(), generation: box.m.admission.generation });
     box.ok({ type: "facts", facts: { failing: [] } });
-    box.submit({ id: "b" });
-    box.ok({ type: "update-now", by: box.me(), version: "4.1.0", verified: true });
-    expect(self()).toEqual({ word: "Updating", detail: "to v4.1.0: waiting for 1 job" });
+    // A paired Mac on v4.0.0-rc.5 or earlier, mid-way through its own updater's swap.
+    expect(headline({ ...status(box.m, box.now), install: "updating", updateTo: "4.1.0" })).toEqual({ word: "Updating", detail: "to v4.1.0" });
     const r = paired(installed());
     r.ok({ type: "remove", by: r.me() });
     expect(view(r.m, r.now).self.word).toBe("Removing");
