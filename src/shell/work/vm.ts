@@ -16,6 +16,7 @@ import { type Child, exitText } from "./proc.ts";
 import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Steps } from "./progress.ts";
 import { Services } from "./serve.ts";
+import { WORKER_EVERY_MS, WORKER_GREP, WORKER_LINES_MAX, WorkerLog } from "./worker-log.ts";
 
 type Os = "macos" | "linux";
 
@@ -85,6 +86,9 @@ export interface VmRun {
   gone?: boolean; // a warm VM already ended and reported
   refused?: boolean; // GitHub gave it a job this box doesn't take: the VM goes, no item
   steps?: Steps; // a job's checklist (progress.ts), taskbox's own setup steps first
+  worker?: WorkerLog; // a GitHub job's steps, from its runner's log (worker-log.ts)
+  reading?: Promise<void>; // a read of that log, one at a time
+  lastRead?: Promise<void>; // the read after the job's result, which cleanup waits for
 }
 
 export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
@@ -380,6 +384,7 @@ export class VmExecutor implements Executor {
     run.ctx = ctx;
     run.cleaning = true;
     for (const s of run.stops.splice(0)) s();
+    await run.lastRead;
     run.steps?.stop();
     run.pulling?.();
     run.clone?.kill("KILL");
@@ -512,6 +517,8 @@ export class VmExecutor implements Executor {
       run.result = r;
       for (const s of run.stops.splice(0)) s();
       run.ctx.report({ type: "item-finished", id: run.id!, result: r });
+      // The steps' last lines are in the log by now: one more read, then the checklist goes as it ends.
+      if (run.worker) run.lastRead = (run.reading ?? Promise.resolve()).then(() => this.readWorker(run, true)).then(() => run.steps?.finish(r === "cancelled" ? undefined : r === "passed"));
     }
   }
 
@@ -519,7 +526,24 @@ export class VmExecutor implements Executor {
     if (run.cleaning || run.ended) return;
     run.refused = secrets;
     run.ctx.report({ type: "warm-took-job", vm: run.vm, item, ...(secrets ? { repoUsesSecrets: true } : {}) });
-    if (!secrets) run.stops.push(keepLease(this.d, run.ctx, item.id));
+    if (secrets) return;
+    run.stops.push(keepLease(this.d, run.ctx, item.id));
+    run.steps = new Steps(item.id, run.ctx, this.d.procs, (l) => appendLog(run.f!, `${NOTE}${l}`));
+    run.worker = new WorkerLog(run.steps);
+    run.stops.push(this.d.procs.every(WORKER_EVERY_MS, () => void this.readWorker(run)));
+  }
+
+  // The step lines of the worker's own log not read yet, for the job's steps. all: the job has ended, so its
+  // last line is whole. Never fails the job: a read that fails waits for the next.
+  private readWorker(run: VmRun, all = false): Promise<void> {
+    const w = run.worker;
+    if (!w || run.ended) return Promise.resolve();
+    const script = 'grep -h -E "$2" "$1"/Worker_*.log | tail -n "+$3" | head -n "$4"';
+    const argv = ["/bin/sh", "-c", script, "sh", `${GUEST[run.kind].home}/runner/_diag`, WORKER_GREP, String(w.seen + 1), String(WORKER_LINES_MAX)];
+    return (run.reading ??= this.d.tart
+      .execRun(run.vm, argv, 15_000)
+      .then((r) => void (r.ok && w.read(r.stdout, all)), () => {})
+      .finally(() => (run.reading = undefined)));
   }
 
   // The worker's own log, which holds the job message GitHub sent (jobHasSecrets, below), read for up to 30 s.
