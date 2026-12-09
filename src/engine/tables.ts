@@ -3,14 +3,13 @@
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
 import { blockedBy, failingNow, load, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
-import { reach } from "./observed.ts";
 import {
-  ASK_MS, CODE_MS, ENDING_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
+  ASK_MS, CODE_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
+import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
 
-export type Trigger = EventType | "cascade";
+type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
 export interface Cascade {
   to: "done" | "failed" | "cancelled" | "closed";
@@ -130,7 +129,7 @@ export const freshNeeds = (): Model["settings"]["needs"] => Object.fromEntries(N
 // No item and no service runs: what a restart onto a new version of the app waits for.
 export const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
-export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
+function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
   for (const it of Object.values(c.m.items)) {
     const via: Record<string, string | undefined> =
       cause === "cancel" ? { asking: "W5", waiting: "W7", starting: "W9", running: "W10" } : { asking: "W5", waiting: "W7", starting: "W14a", running: "W14b", ending: "W14c" };
@@ -143,7 +142,7 @@ export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): v
     for (const sv of Object.values(c.m.services)) if (["starting", "live", "closing"].includes(sv.state)) c.go("SV15", sv.id, { to: "failed", reason });
 }
 // Closes every service that is starting or live, through its own declared row (SV13).
-export function closeServices(c: Ctx, to: "closed" | "failed", reason: string, only: (s: Service) => boolean = () => true): void {
+function closeServices(c: Ctx, to: "closed" | "failed", reason: string, only: (s: Service) => boolean = () => true): void {
   for (const sv of Object.values(c.m.services)) if ((sv.state === "starting" || sv.state === "live") && only(sv)) c.go("SV13", sv.id, { to, reason });
 }
 
@@ -594,7 +593,19 @@ const itemRows: Row[] = [
     guard: (c) => progressProblem(E<"item-progress">(c).progress),
     run: (c) => void (item(c).progress = structuredClone(E<"item-progress">(c).progress)),
   },
+  {
+    // A finished job's folder (its code, log and outputs) goes 7 days after it ended, a private job's after 24 h;
+    // its record stays (B.prune). The shell deletes the folder; a read after that says why it's gone.
+    id: "W.files", dim: "item", on: ["tick"], from: FINAL, to: KEEP,
+    guard: (c) => (!item(c).filesGone && c.now - item(c).since > filesKeptMs(item(c)) ? undefined : "files kept"),
+    run: (c) => {
+      item(c).filesGone = true;
+      c.out.push({ do: "remove-folder", id: c.key });
+    },
+  },
 ];
+
+export const filesKeptMs = (it: Item) => (it.private ? PRIVATE_FILES_KEPT_MS : FILES_KEPT_MS);
 
 // Why a checklist isn't one the engine takes: the shell cuts it to these limits (work/progress.ts) first.
 export function progressProblem(p: JobProgress): string | undefined {
@@ -825,7 +836,7 @@ const pairable = (c: Ctx) => {
 // The keys the code was computed over are kept with it: confirming pins those, never a key named later.
 // asked: the other Mac asked, so this one shows "MAC wants to pair"; both show the code and each person approves.
 const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }, asked: boolean) => {
-  const p = c.m.peers[c.key] ?? { name: c.key, pairing: "not-paired" as const, watchingSince: c.now, pendingCancels: [] };
+  const p = c.m.peers[c.key] ?? { name: c.key, pairing: "not-paired" as const, watchingSince: c.now };
   c.m.peers[c.key] = { ...p, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}), ...(asked ? { asked } : {}) };
   if (!e.person) delete c.m.peers[c.key]!.askedPerson;
   if (!asked) delete c.m.peers[c.key]!.asked;
@@ -890,29 +901,11 @@ const pairingRows: Row[] = [
     id: "P.read", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "paired",
     run: (c) => {
       const e = E<"peer-answered">(c);
-      const p = c.m.peers[c.key]!;
-      p.read = { at: c.now, protocol: e.protocol, status: e.status };
-      for (const id of p.pendingCancels) c.out.push({ do: "send-cancel", peer: c.key, id });
+      c.m.peers[c.key]!.read = { at: c.now, protocol: e.protocol, status: e.status };
     },
   },
   { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c), false) },
   { id: "P7", dim: "pairing", on: ["forget"], from: ["key-changed"], to: "not-paired", guard: local, run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
-  {
-    // Run again elsewhere: the cancel for the lost box waits here and is sent when it answers.
-    id: "P.cancel", dim: "pairing", on: ["run-elsewhere"], from: ["paired"], to: "paired",
-    guard: (c) => (reach(c.m.peers[c.key]!, c.m.facts, c.now) === "fresh" ? `${c.key} is answering: cancel or move the item there` : undefined),
-    run: (c) => {
-      const p = c.m.peers[c.key]!;
-      p.pendingCancels = [...new Set([...p.pendingCancels, E<"run-elsewhere">(c).id])];
-    },
-  },
-  {
-    id: "P.delivered", dim: "pairing", on: ["cancel-delivered"], from: ["paired"], to: "paired",
-    run: (c) => {
-      const p = c.m.peers[c.key]!;
-      p.pendingCancels = p.pendingCancels.filter((i) => i !== E<"cancel-delivered">(c).id);
-    },
-  },
 ];
 
 // --- Session (macOS's; checked, never changed by taskbox) ------------------------------------------------
@@ -929,6 +922,20 @@ const sessionRows: Row[] = (
 ).map(([id, from, to]) => ({ id, dim: "session" as const, on: ["session"] as const, from: [from], to, guard: (c: Ctx) => (E<"session">(c).to === to ? undefined : "another change") }));
 
 // --- The box's settings and observed facts ---------------------------------------------------------------
+
+// What B.prune drops: every finished item and service whose record is older than KEPT_MS, and the oldest
+// finished items past the newest KEPT_MAX. Oldest first: by when it ended, then by id.
+function prunable(m: Model, now: number): { items: string[]; services: string[] } {
+  const done = Object.values(m.items).filter((i) => isFinal(i.state));
+  const old = done.filter((i) => now - i.since > KEPT_MS);
+  const over = done.length - old.length - KEPT_MAX;
+  const extra = over > 0 ? done.filter((i) => now - i.since <= KEPT_MS).sort(oldestFirst).slice(0, over) : [];
+  return {
+    items: [...old, ...extra].map((i) => i.id),
+    services: Object.values(m.services).filter((s) => !isOpenService(s.state) && now - s.since > KEPT_MS).map((s) => s.id),
+  };
+}
+export const oldestFirst = (a: { since: number; id: string }, b: { since: number; id: string }) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 const QUITTING = "taskbox is quitting on this Mac";
 const SLEEPS_KEPT = 8;
@@ -983,6 +990,21 @@ const boxRows: Row[] = [
     run: (c) => {
       c.m.facts = { ...c.m.facts, ...E<"facts">(c).facts };
       sweep(c);
+    },
+  },
+  {
+    // Finished work is kept 30 days, and at most 5,000 finished jobs: older records go, with their folders. The only
+    // way an item or service leaves the model (invariant 2).
+    id: "B.prune", dim: "box", on: ["tick"], from: ["box"], to: "box",
+    guard: (c) => {
+      const p = prunable(c.m, c.now);
+      return p.items.length || p.services.length ? undefined : "nothing to prune";
+    },
+    run: (c) => {
+      const p = prunable(c.m, c.now);
+      for (const id of [...p.items.filter((i) => !c.m.items[i]!.filesGone), ...p.services]) c.out.push({ do: "remove-folder", id });
+      for (const id of p.items) delete c.m.items[id];
+      for (const id of p.services) delete c.m.services[id];
     },
   },
 ];

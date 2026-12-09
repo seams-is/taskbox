@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
-  type Model, RUN_LEASE_MS, SERVICE_START_MS, status, view,
+  type Model, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
@@ -540,15 +540,12 @@ describe("Pairing", () => {
     expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
   });
 
-  test("P.read, P.cancel, P.delivered: a run elsewhere leaves a cancel that goes when the lost Mac answers", () => {
+  test("P.read: a paired Mac's answer is kept as its latest read, and asks for nothing", () => {
     const b = paired(installed());
-    answer(b, MAC_B, { items: [{ id: "j9", state: "running", from: BOX, kind: "linux" }] });
-    b.no({ type: "run-elsewhere", by: b.me(), peer: MAC_B, id: "j9" }, /is answering/);
-    b.at(4 * M).ok({ type: "run-elsewhere", by: b.me(), peer: MAC_B, id: "j9" });
-    const r = answer(b, MAC_B);
-    expect(r.effects).toEqual([{ do: "send-cancel", peer: MAC_B, id: "j9" }]);
-    b.ok({ type: "cancel-delivered", peer: MAC_B, id: "j9" });
-    expect(b.m.peers[MAC_B]?.pendingCancels).toEqual([]);
+    const r = answer(b, MAC_B, { items: [{ id: "j9", state: "running", from: BOX, kind: "linux" }] });
+    expect(r.fired).toEqual(["P.read(mac-b)"]);
+    expect(r.effects).toEqual([]);
+    expect(b.m.peers[MAC_B]?.read?.status.items).toEqual([{ id: "j9", state: "running", from: BOX, kind: "linux" }]);
   });
 });
 
@@ -1086,5 +1083,82 @@ describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
     b.ok({ type: "pair", by: b.me(), peer: MAC_C, code: "111111", key: KEY_C });
     sleep(b, 10 * M);
     expect(b.m.peers[MAC_C]!.pairing).toBe("not-paired");
+  });
+});
+
+describe("Retention: W.files, B.prune", () => {
+  const D = 24 * H;
+  const finished = (b: Box, id: string, extra = {}) => {
+    b.submit({ id, ...extra });
+    b.ok({ type: "item-up", id });
+    b.ok({ type: "item-finished", id, result: "exit 0" });
+    b.ok({ type: "cleaned-up", id });
+  };
+
+  test("W.files: a finished job's folder goes 7 days after it ended, a private one's after 24 h, each once; its record stays", () => {
+    const b = installed();
+    finished(b, "j");
+    finished(b, "p", { private: true });
+    b.submit({ id: "open", kind: "macos", memoryGB: 100 }); // waits: too big to start
+    expect(b.tick(PRIVATE_FILES_KEPT_MS).effects).toEqual([]);
+    let r = b.tick(1);
+    expect(r.fired).toEqual(["W.files(p)"]);
+    expect(r.effects).toEqual([{ do: "remove-folder", id: "p" }]);
+    expect(b.item("p")).toMatchObject({ state: "done", reason: "exit 0", filesGone: true });
+    b.at(FILES_KEPT_MS - PRIVATE_FILES_KEPT_MS - 1);
+    expect(b.tick().effects).toEqual([]);
+    r = b.tick(1);
+    expect(r.effects).toEqual([{ do: "remove-folder", id: "j" }]);
+    expect(b.tick(D).effects).toEqual([]);
+    expect(b.item("j")).toMatchObject({ state: "done", filesGone: true });
+    expect(b.item("open").filesGone).toBeUndefined();
+  });
+
+  test("B.prune: a finished job's record and a closed service's go 30 days after they ended; open work never goes", () => {
+    const b = installed();
+    finished(b, "j");
+    b.serve({ id: "web" });
+    b.ok({ type: "service-start-failed", id: "web", reason: "no" });
+    b.ok({ type: "service-closed", id: "web" });
+    b.submit({ id: "w", kind: "macos", memoryGB: 100 }); // waits: too big to start
+    b.tick(KEPT_MS);
+    expect(Object.keys(b.m.items).sort()).toEqual(["j", "w"]);
+    const r = b.tick(1);
+    expect(r.fired).toContain("B.prune");
+    expect(Object.keys(b.m.items)).toEqual(["w"]);
+    expect(b.m.services).toEqual({});
+    // The job's folder went at 7 days (W.files): only the service's is left to delete.
+    expect(r.effects).toEqual([{ do: "remove-folder", id: "web" }]);
+    // Its id is free again: the same id is a new job, not a retry of the old one.
+    expect(b.submit({ id: "j" }).fired).toContain("W2(j)");
+  });
+
+  test("B.prune: at most 5,000 finished jobs are kept; the oldest go first, with their folders", () => {
+    const b = installed();
+    finished(b, "seed");
+    const seed = b.item("seed");
+    delete b.m.items.seed;
+    for (let i = 0; i < KEPT_MAX + 2; i++) {
+      const id = `job-${String(i).padStart(5, "0")}`;
+      b.m.items[id] = { ...structuredClone(seed), id, since: b.now - (KEPT_MAX + 2 - i) * S };
+    }
+    const r = b.tick();
+    expect(r.fired).toEqual(["B.prune"]);
+    expect(r.effects).toEqual([{ do: "remove-folder", id: "job-00000" }, { do: "remove-folder", id: "job-00001" }]);
+    expect(Object.keys(b.m.items)).toHaveLength(KEPT_MAX);
+    expect(b.m.items["job-00002"]).toBeDefined();
+  });
+
+  test("migrate: a paired Mac's held cancels are dropped, and finished work older than taskbox keeps goes at the first tick", () => {
+    const b = paired(installed());
+    finished(b, "old");
+    const saved = JSON.parse(JSON.stringify(b.m));
+    saved.peers[MAC_B].pendingCancels = ["x"];
+    const m = migrate(saved, create(b.m.self, "4.0.0"));
+    expect(m.peers[MAC_B]).not.toHaveProperty("pendingCancels");
+    const r = step(m, { type: "tick" }, b.now + KEPT_MS + 1);
+    expect(r.refused).toBeUndefined();
+    expect(r.model.items).toEqual({});
+    expect(r.effects).toEqual([{ do: "remove-folder", id: "old" }]);
   });
 });

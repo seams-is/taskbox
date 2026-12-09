@@ -620,7 +620,7 @@ async function exec(io: Io, now: () => number, flags: Record<string, string | tr
   if (!command.length) return fail("taskbox exec [MAC] -- COMMAND...: the command to run");
   const limit = flags.timeout === undefined ? EXEC_MS : typeof flags.timeout === "string" ? durationOf(flags.timeout) : undefined;
   if (!limit) return fail(`--timeout ${flags.timeout === true ? "" : flags.timeout} isn't a time: use 90s, 10m or 1h`);
-  const id = `exec-${randomBytes(4).toString("hex")}`;
+  const id = `exec-${randomBytes(8).toString("hex")}`;
   const where = on ?? "this Mac";
   const item: ItemSpec = { id, kind: "host", memoryGB: 0, shape: "job" };
   const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
@@ -675,7 +675,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   const priv = flags.private === true;
   // A private job's id is random: a name chosen for it could say what it is about.
   if (priv && flags.id !== undefined) return fail("--private gives the job a random id, so its name says nothing about it: leave out --id");
-  const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(4).toString("hex")}`;
+  const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(8).toString("hex")}`;
   const on = typeof flags.on === "string" ? flags.on : undefined;
   const where = on ?? "this Mac";
 

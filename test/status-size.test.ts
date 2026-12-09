@@ -2,14 +2,15 @@
 // the items op pages through the rest. Before, every finished item went in, and at about 2,600 the signed
 // answer passed BODY_MAX: paired Macs then lost the Mac altogether.
 import { describe, expect, test } from "bun:test";
-import { history, type Item, PAGE_MAX, RECENT_MAX, RECENT_MS, status } from "../src/engine/index.ts";
+import { history, type Item, KEPT_MAX, PAGE_MAX, RECENT_MAX, RECENT_MS, status } from "../src/engine/index.ts";
 import { OPS } from "../src/shell/agent.ts";
 import { BODY_MAX, seal } from "../src/shell/wire.ts";
 import { H, installed as box, M, T0 } from "./engine-kit.ts";
 import { cliFor } from "./cli-kit.ts";
 import { confirm, FakeClock, installed, mac, Net, settle, testKey } from "./shell-kit.ts";
 
-const MANY = 10_000;
+// As many finished jobs as a Mac keeps (B.prune).
+const MANY = KEPT_MAX;
 
 // n finished jobs, one a minute back from now, each with a reason as long as a real failure's.
 function finished(n: number, now: number, from = "mac-b"): Record<string, Item> {
@@ -78,7 +79,7 @@ describe("status with many finished items", () => {
   });
 
   test("history finds one item by id, however old", () => {
-    expect(history(b.m, b.now, { id: "job-09999" }).items).toMatchObject([{ id: "job-09999", state: "failed", since: b.now - 9_999 * M }]);
+    expect(history(b.m, b.now, { id: "job-04998" }).items).toMatchObject([{ id: "job-04998", state: "failed", since: b.now - 4_998 * M }]);
     expect(history(b.m, b.now, { id: "job-nope" }).items).toEqual([]);
   });
 });
@@ -116,8 +117,8 @@ describe("a paired Mac and a box with many finished items", () => {
     expect(c.out[0]).toMatch(/^job-00000 +failed +linux +from mac-a: exit 1/);
 
     c.out.length = 0;
-    expect(await c.go("job", "show", "job-09999", "the-box")).toBe(0);
-    expect(c.out[0]).toBe("job-09999 on the-box: failed, linux, from mac-a: exit 1: the build's tests failed");
+    expect(await c.go("job", "show", "job-04998", "the-box")).toBe(0);
+    expect(c.out[0]).toBe("job-04998 on the-box: failed, linux, from mac-a: exit 1: the build's tests failed");
   }, 30_000);
 
   test("an older box that can't list them says so, and how to update it", async () => {

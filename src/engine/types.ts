@@ -9,28 +9,26 @@ export const PAIRING = ["not-paired", "pairing", "paired", "key-changed"] as con
 // A service: a short-lived server in its own Linux VM, reached from outside through a tunnel.
 export const SERVICE = ["starting", "live", "closing", "closed", "failed"] as const;
 // Observed (macOS's) and computed fresh each turn: never stored.
-export const SESSION = ["down", "logged-out", "logged-in"] as const;
-export const CAPACITY = ["idle", "busy", "full"] as const;
-export const HEALTH = ["ok", "needs-you", "failing"] as const;
-export const REACH = ["fresh", "stale", "not-answering", "offline", "version-mismatch"] as const;
+const SESSION = ["down", "logged-out", "logged-in"] as const;
+const CAPACITY = ["idle", "busy", "full"] as const;
+const HEALTH = ["ok", "needs-you", "failing"] as const;
+const REACH = ["fresh", "stale", "not-answering", "offline", "version-mismatch"] as const;
 
-export type InstallState = (typeof INSTALL)[number];
-export type AdmissionState = (typeof ADMISSION)[number];
+type InstallState = (typeof INSTALL)[number];
+type AdmissionState = (typeof ADMISSION)[number];
 export type ItemState = (typeof ITEM)[number];
-export type PairingState = (typeof PAIRING)[number];
+type PairingState = (typeof PAIRING)[number];
 export type ServiceState = (typeof SERVICE)[number];
 export type SessionState = (typeof SESSION)[number];
 export type CapacityState = (typeof CAPACITY)[number];
 export type HealthState = (typeof HEALTH)[number];
 export type ReachState = (typeof REACH)[number];
 
-export type Dim = "install" | "admission" | "item" | "service" | "pairing" | "session" | "capacity" | "health" | "reach";
-
 export const FINAL: readonly ItemState[] = ["done", "failed", "cancelled", "denied"];
 export const ACTIVE: readonly ItemState[] = ["starting", "running", "ending"];
 export const isFinal = (s: ItemState) => FINAL.includes(s);
 export const isActive = (s: ItemState) => ACTIVE.includes(s);
-export const SERVICE_FINAL: readonly ServiceState[] = ["closed", "failed"];
+const SERVICE_FINAL: readonly ServiceState[] = ["closed", "failed"];
 export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 
 // The ten words every Mac shows for a box.
@@ -41,7 +39,7 @@ export type Word = (typeof WORDS)[number];
 export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 // "pending" is a step not reached yet: the app lists every step from the start.
-export const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
+const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
 export type StepState = (typeof STEP_STATES)[number];
 
 // What a service needs beyond the Mac's setup, judged on its own and never holding the Mac's setup or another
@@ -60,8 +58,6 @@ export type OfferState = (typeof OFFER_STATES)[number];
 // Work: a macOS or Linux VM, or the box itself (host work; a whole-Mac workspace holds everything).
 export type WorkKind = "macos" | "linux" | "host";
 export const WORK_KINDS: readonly WorkKind[] = ["macos", "linux", "host"];
-export const FAIL_REASONS = ["timed-out", "prestart", "vm", "runner", "interrupted", "memory", "disk"] as const;
-export type FailReason = (typeof FAIL_REASONS)[number];
 
 // A job's checklist: taskbox's own setup steps first (its image's download, its VM, its code), then the steps the
 // job reports (::taskbox-step:: lines, work/progress.ts), and a percentage. Observed, never stored: a restart
@@ -84,8 +80,8 @@ export const STEPS_MAX = 100;
 export const STEP_NAME_MAX = 80;
 
 // The id taskbox gives a job sent without --id: it says nothing about the job. A box that makes every job
-// private takes only these, as run --private gives only these.
-export const RANDOM_ID = /^(job|exec)-[0-9a-f]{8}$/;
+// private takes only these, as run --private gives only these. 8 random bytes; ids from before v4.0.0-rc.6 had 4.
+export const RANDOM_ID = /^(job|exec)-([0-9a-f]{16}|[0-9a-f]{8})$/;
 
 export interface ItemSpec {
   id: string;
@@ -156,6 +152,7 @@ export interface Item extends ItemSpec {
   reason?: string; // the final state's reason ("exit 1", "interrupted", "denied by X", "by X")
   doing?: string; // while Starting: what it is doing now, shown in place of a reason
   progress?: JobProgress; // observed, never stored (stored() leaves it out)
+  filesGone?: true; // its folder (code, log, outputs) was deleted, FILES_KEPT_MS after it ended (W.files)
 }
 
 // A runner VM waiting for GitHub to hand it a job: holds capacity, is not an item.
@@ -173,14 +170,14 @@ export interface Account {
   name: string;
 }
 
-export interface InstallRec {
+interface InstallRec {
   state: InstallState;
   version: string;
   account?: Account;
   setup: Record<SetupStep, { state: StepState; detail?: string }>;
 }
 
-export interface AdmissionRec {
+interface AdmissionRec {
   state: AdmissionState;
   generation: number;
   since: number;
@@ -240,7 +237,6 @@ export interface Peer {
   asked?: boolean; // the other Mac asked: its person started this pairing there
   watchingSince: number;
   read?: { at: number; protocol: number; status: StatusAnswer }; // observed: never stored
-  pendingCancels: string[]; // cancels to send when it answers again (Run again elsewhere)
 }
 
 export interface Offers {
@@ -321,7 +317,6 @@ export type Command =
   | { type: "serve"; by: By; service: ServiceSpec }
   | { type: "close"; by: By; id: string }
   | { type: "extend"; by: By; id: string; forMs: number }
-  | { type: "run-elsewhere"; by: By; peer: string; id: string }
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
   | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
   | { type: "confirm-code"; by: By; peer: string; code: string } // code: the one this Mac showed the person, who compared it and said yes
@@ -371,15 +366,14 @@ export type Fact =
   | { type: "warm-took-job"; vm: string; item: ItemSpec; repoUsesSecrets?: boolean }
   | { type: "pair-asked"; peer: string; code: string; key: string; person?: string }
   | { type: "peer-answered"; peer: string; key: string; protocol: number; status: StatusAnswer }
-  | { type: "peer-removed"; peer: string }
-  | { type: "cancel-delivered"; peer: string; id: string };
+  | { type: "peer-removed"; peer: string };
 
 // Who may send each command: the one list the engine checks (engine.ts authorize). "here": only this Mac, from
 // its person, app or CLI. "paired": this Mac or a Mac paired with it, which may send work, end its own, and
 // manage this Mac the ways pairing consents to. Each row may narrow it further (an item's own Mac, a person's yes).
 // Anything not listed is a fact: only this Mac's own observers and executors report one, and the engine takes
 // none that anyone sent.
-export type Sender = "here" | "paired";
+type Sender = "here" | "paired";
 export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   pause: "paired",
   "pause-now": "paired",
@@ -396,7 +390,6 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   serve: "paired",
   close: "paired",
   extend: "paired",
-  "run-elsewhere": "here",
   "set-offers": "here",
   pair: "here",
   "confirm-code": "here",
@@ -433,12 +426,13 @@ export type Effect =
   | { do: "show-code"; peer: string; code: string; asked: boolean }
   | { do: "pin-key"; peer: string; key: string }
   | { do: "forget-key"; peer: string }
-  | { do: "send-cancel"; peer: string; id: string }
+  // An item's or service's folder (items/ID: its order, code, log and outputs) is deleted (W.files, B.prune).
+  | { do: "remove-folder"; id: string }
   | { do: "log"; text: string }
   | { do: "log-bug"; text: string };
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files",
   "run-removal", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
-  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "send-cancel", "log", "log-bug",
+  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "log", "log-bug",
 ];
