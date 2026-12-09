@@ -4,7 +4,7 @@
 // The engine's proof then keeps it (I5) or swaps it back (U3, I7). Anything the release would place outside
 // the app is root's, so the update waits as "Needs you: an admin must approve" and opens its pkg instead.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Clock, hhmm } from "../clock.ts";
@@ -13,7 +13,8 @@ import type { Runner } from "../run.ts";
 import { type CheckId, cmpVersion, type Command, type Effect, type Fact, idle, type Model } from "../../engine/index.ts";
 import { copies, KEPT, signatureProblem, versionIn } from "./app.ts";
 import { firstAct, type Marker, readMarker, writeMarker } from "./marker.ts";
-import { checkRelease, download, pkgName } from "./release.ts";
+import { CHANGE_WAIT_MS } from "../../release/signers.ts";
+import { checkRelease, fetchRelease, pkgName, releases, signedHere } from "./release.ts";
 import { swapFolders } from "./swap.ts";
 import { BUG } from "../report.ts";
 
@@ -29,6 +30,18 @@ export const CHECK_GAP_MS = 5 * 60_000;
 // set forward reads the same, which only means one more check.
 export const TICK_MS = 60_000;
 export const WOKE_MS = 3 * TICK_MS;
+// Checks that fail this long in a row, with no newer release taken, raise "updates are stuck". Twice the wait for
+// a change of the release keys, so a rightful change never raises it, and long enough that a GitHub outage, a
+// release pulled and published again, or a week away from the network don't; short enough that a Mac doesn't run
+// old code unseen for long.
+export const STUCK_MS = 2 * CHANGE_WAIT_MS;
+// What the updater keeps across restarts, in its store: since when checks have failed in a row, and when this
+// Mac first saw each change of the release keys (by SHA-256), the start of that change's wait.
+const STATE = ".updates.json";
+interface State {
+  failingSince?: number;
+  changes: Record<string, number>;
+}
 
 export interface UpdaterDeps {
   run: Runner;
@@ -51,7 +64,7 @@ export interface UpdaterDeps {
   fact(f: Fact): void;
 }
 
-export type Staged = { ok: true; version: string } | { ok: false; why: string; admin?: true };
+export type Staged = { ok: true; version: string } | { ok: false; why: string; admin?: true; waitMs?: number };
 
 export class Updater {
   private proving = false;
@@ -63,6 +76,8 @@ export class Updater {
   private checking?: Promise<Staged | { ok: true; none: string }>;
   private asked = -Infinity; // when this Mac last asked GitHub for its releases
   private waitUntil = 0; // GitHub limits this network's requests until then
+  private waits = new Map<string, number>(); // a version whose key change waits, and until when: not fetched before
+  private st?: State;
 
   constructor(readonly d: UpdaterDeps) {}
 
@@ -108,15 +123,63 @@ export class Updater {
     return this.due;
   }
 
-  // Health: an update that needs an admin.
+  // Health: an update that needs an admin, and checks that have failed for STUCK_MS.
   failing(): CheckId[] {
-    return this.admin ? ["admin"] : [];
+    const failing: CheckId[] = this.admin ? ["admin"] : [];
+    const since = this.state().failingSince;
+    if (since !== undefined && this.d.clock.now() - since >= STUCK_MS) failing.push("updates");
+    return failing;
+  }
+
+  private state(): State {
+    if (this.st) return this.st;
+    try {
+      const v = JSON.parse(readFileSync(join(this.d.store, STATE), "utf8")) as State;
+      const ok = (n: unknown) => Number.isSafeInteger(n);
+      if (v && typeof v.changes === "object" && Object.values(v.changes).every(ok) && (v.failingSince === undefined || ok(v.failingSince))) return (this.st = v);
+    } catch {}
+    return (this.st = { changes: {} });
+  }
+
+  private save(change: (s: State) => void): void {
+    const s = this.state();
+    change(s);
+    try {
+      mkdirSync(this.d.store, { recursive: true, mode: 0o700 });
+      const tmp = join(this.d.store, `${STATE}.${randomBytes(4).toString("hex")}`);
+      writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
+      renameSync(tmp, join(this.d.store, STATE));
+    } catch (e) {
+      this.d.log(`bug: the updater's state can't be kept: ${(e as Error).message}`);
+    }
+  }
+
+  // A change of the release keys waits CHANGE_WAIT_MS from when this Mac first saw it. A clock set back starts it again.
+  private changeWait(sha: string): number {
+    const now = this.d.clock.now();
+    const seen = this.state().changes[sha];
+    if (seen === undefined || seen > now) {
+      this.save((s) => {
+        s.changes[sha] = now;
+        const keep = Object.entries(s.changes).sort((a, b) => b[1] - a[1]).slice(0, 8);
+        s.changes = Object.fromEntries(keep);
+      });
+      return CHANGE_WAIT_MS;
+    }
+    return Math.max(0, seen + CHANGE_WAIT_MS - now);
+  }
+
+  // A check that found the newest release here, or took a newer one, ends a run of failed ones.
+  private checked(good: boolean): void {
+    const since = this.state().failingSince;
+    if (good && since !== undefined) this.save((s) => delete s.failingSince);
+    if (!good && since === undefined) this.save((s) => void (s.failingSince = this.d.clock.now()));
   }
 
   // A release folder (statement.json, its signature, the revoke list, Taskbox-vX.pkg) checked and kept beside the app.
   async stage(folder: string): Promise<Staged> {
     if (!existsSync(join(this.d.app, "Contents"))) return { ok: false, why: `taskbox isn't installed at ${this.d.app}, so it can't update itself. Install it from its pkg.` };
-    const c = await checkRelease({ run: this.d.run, pinned: this.d.pinned, team: this.d.team, work: this.d.store, ...(this.d.root ? { root: this.d.root } : {}) }, folder, this.d.version);
+    const c = await checkRelease({ run: this.d.run, pinned: this.d.pinned, team: this.d.team, work: this.d.store, ...(this.d.root ? { root: this.d.root } : {}), changeWait: (sha) => this.changeWait(sha) }, folder, this.d.version);
     if (!c.ok) return c;
     try {
       if (c.system.length) {
@@ -160,28 +223,64 @@ export class Updater {
     return now - this.asked >= CHECK_GAP_MS && now >= this.waitUntil;
   }
 
+  // Newest first, and on to the next newer release when one can't be taken, so one bad release (unsigned, broken,
+  // or a key change still waiting) never holds back a good one. A release that fails its signature costs no pkg download.
   private async checkNow(o: { want?: string }): Promise<Staged | { ok: true; none: string }> {
     const m = this.d.model();
     if (!updatable(m) && !o.want) return { ok: true, none: m.install.state === "updating" ? "an update is already running" : "taskbox isn't set up yet" };
     if (this.d.clock.now() < this.waitUntil) return { ok: false, why: this.waitText() };
     this.asked = this.d.clock.now();
-    const got = await download({ fetch: this.d.fetch, work: this.d.store, installed: this.d.version, now: this.d.clock.now, ...(o.want ? { want: o.want } : {}), ...(this.d.repo ? { repo: this.d.repo } : {}) });
-    if (!got.ok && got.limited) {
-      this.waitUntil = got.limited;
+    const l = await releases({ fetch: this.d.fetch, installed: this.d.version, now: this.d.clock.now, ...(o.want ? { want: o.want } : {}), ...(this.d.repo ? { repo: this.d.repo } : {}) });
+    if (!l.ok && l.limited) {
+      this.waitUntil = l.limited;
       return { ok: false, why: this.waitText() };
     }
-    if (!got.ok) return got.none ? { ok: true, none: got.why } : { ok: false, why: got.why };
-    try {
-      const back = readMarker(this.d.marker);
-      if (m.install.bad.includes(got.version) || (back?.back && back.to === got.version)) return { ok: true, none: `v${got.version} failed its check here before` };
-      const s = await this.stage(got.folder);
+    if (!l.ok) {
+      if (!o.want) this.checked(!!l.none);
+      return l.none ? { ok: true, none: l.why } : { ok: false, why: l.why };
+    }
+    const back = readMarker(this.d.marker);
+    const vet = (version: string) => (folder: string) => signedHere({ run: this.d.run, pinned: this.d.pinned, work: this.d.store }, folder, version);
+    const missed: string[] = [];
+    let tried = false; // a release other than one that failed here before
+    for (const r of l.list) {
+      if (m.install.bad.includes(r.version) || (back?.back && back.to === r.version)) {
+        missed.push(`v${r.version} failed its check here before`);
+        continue;
+      }
+      tried = true;
+      const until = this.waits.get(r.version);
+      if (until !== undefined && this.d.clock.now() < until) {
+        missed.push(`v${r.version} changes taskbox's release keys, and this Mac takes that change after ${new Date(until).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+        continue;
+      }
+      const got = await fetchRelease({ fetch: this.d.fetch, work: this.d.store, vet: vet(r.version) }, r);
+      if (!got.ok) {
+        missed.push(got.why);
+        continue;
+      }
+      let s: Staged;
+      try {
+        s = await this.stage(got.folder);
+      } finally {
+        rmSync(got.folder, { recursive: true, force: true });
+      }
+      if (!s.ok && !s.admin) {
+        if (s.waitMs) this.waits.set(r.version, this.d.clock.now() + s.waitMs);
+        missed.push(s.why);
+        continue;
+      }
+      for (const why of missed) this.d.log(`update check: skipped: ${why}`);
+      if (!o.want) this.checked(true);
       if (s.ok && m.install.state === "setting-up") this.soon(s.version);
       else if (s.ok) this.d.fact({ type: "update-downloaded", version: s.version, verified: true });
-      else if (s.admin) this.d.notify(`Needs you: an admin must approve. ${s.why}`);
+      else this.d.notify(`Needs you: an admin must approve. ${s.why}`);
       return s;
-    } finally {
-      rmSync(got.folder, { recursive: true, force: true });
     }
+    // Nothing newer could be taken. Only releases that failed here before: nothing to do but wait for a newer one.
+    if (!o.want) this.checked(false);
+    for (const why of missed.slice(1)) this.d.log(`update check: skipped: ${why}`);
+    return tried ? { ok: false, why: missed[0]! } : { ok: true, none: missed[0]! };
   }
 
   private waitText(): string {

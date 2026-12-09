@@ -1,6 +1,7 @@
-# The release key that signs taskbox v3's public releases, pinned here, in the private repo, by a PR
-# the owner merges. v2.6.1 verifies the hop to v3 against this file alone (src/hop.ts), never against
-# a file inside the release it verifies. One or two lines, each in this form:
+# The release keys that sign taskbox's public releases, pinned here by a PR the owner merges: one or two lines,
+# the owner's Secure Enclave key and a second key kept offline (docs/release.md). A release signed by either is
+# taken. A change of these keys needs a signature by each, in signers/transition.json.sig, and each Mac takes it
+# 7 days after it first sees it. Each line in this form:
 # taskbox-release namespaces="taskbox-release" sk-ecdsa-sha2-nistp256@openssh.com AAAA... a note
 #
 # The owner's Secure Enclave key, made 24 Nov 2026 (SHA256:6svEoyQYx/wAnyJMe9gNoIup7oa5Oq9DDOJz1MOVrGw).

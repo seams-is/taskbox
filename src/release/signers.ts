@@ -1,6 +1,7 @@
-// The box never takes a new signer set from a release itself, only through a transition signed by a
-// key it pins. An added key waits 7 days, then for a read of the revoke list that finds none; a removed
-// key waits for confirm at the box, never for time alone. No change may leave no key pinned.
+// The release keys a box pins change only through a transition carried in a release: signed by every key the
+// box pins now, not revoked, and seen by the box for CHANGE_WAIT_MS before it is taken (src/shell/update/).
+// A box pins one or two keys; a release signed by any of them is taken. So one key, or one signature, can sign
+// releases but never change the keys, and a change made in secret is seen in time to revoke it.
 import { createHash } from "node:crypto";
 import { compareVersions, signerFingerprint, signerLines, signersProblem, VERSION } from "../release.ts";
 
@@ -10,28 +11,9 @@ const words = {
   signerChangeFromLater: (version: string) => `it applies from ${version}, after this release`,
   signerChangeNoKey: "it leaves no key pinned",
   signerChangeNothing: "it changes nothing",
-  signerMeetNotRead: "its signer transition isn't one taskbox reads",
-  signerMeetRevoked: "it carries a signer transition that was revoked",
-  signerMeetRefused: "it carries a signer transition an admin refused at the box",
-  signerMeetWaitingFull: (max: number) => `${max} signer changes wait at this box already: taskbox confirm there answers them`,
-  signerMeetCannotApply: (why: string) => `its signer transition can't apply: ${why}`,
-  signerChangeAdds: (adds: string) => `adds ${adds} (waits 7 days, then for a read of the revoke list)`,
-  signerChangeRemoves: (removes: string) => `removes ${removes} (waits for taskbox confirm at the box)`,
-  signerChangeLine: (parts: string) => `release signers change: ${parts}`,
-  noSignerChangeWaits: "no signer change waits with that transition",
-  signerRevokeNotKept: "the revoke isn't signed by a key the change keeps",
-  signerRevokeApplied: "the change applied already",
-  signerChangeRevoked: "the signer change was revoked",
-  signerSettledRemoved: (removed: string) => `removed the release key ${removed}`,
-  signerSettledPinned: (added: string) => `pinned the release key ${added}`,
-  signerSettledDropped: (count: number, plural: string) => `dropped ${count} other signer change${plural} made against the pin before`,
-  signerRemovalShows: (removed: string) => `The release signers change removes ${removed}.`,
-  signerRemovalKept: (kept: string, added: string) => `Kept: ${kept}; added after its 7 days: ${added}.`,
-  signerRemovalNone: "none",
-  signerRemovalAsk: "Confirm only if you made this change. Refuse a change you didn't make.",
 } as const;
 
-export const ADD_WAIT_MS = 7 * 86_400_000;
+export const CHANGE_WAIT_MS = 7 * 86_400_000;
 export const TRANSITION = "signers/transition.json";
 export const TRANSITION_SIG = "signers/transition.json.sig";
 export const REVOKE = "signers-revoke.json"; // a release asset, with its .sig
@@ -84,7 +66,7 @@ const prints = (lines: string[]) => lines.map((l) => signerFingerprint(l)!).sort
 export interface Change {
   adds: string[];
   removes: string[];
-  kept: string[]; // in both old and new: the keys whose revoke counts
+  kept: string[]; // in both old and new
   newText: string;
 }
 
@@ -101,160 +83,6 @@ export function changeOf(pinned: string, t: Transition, version: string): Change
   return { adds, removes, kept: now.filter((f) => next.includes(f)), newText: `${t.new.join("\n")}\n` };
 }
 
-// Several changes may wait at once: a thief's removal and the rightful recovery both wait at the box,
-// and the admin refuses one and confirms the other. Once one moves the pin, every other one goes.
-export const WAITING_MAX = 4;
-export interface Pending {
-  sha: string;
-  text: string;
-  newText: string;
-  adds: string[];
-  removes: string[];
-  kept: string[];
-  seenAt: number;
-  // The add's wait is counted on the monotonic clock too, across restarts, so a clock step can't
-  // end it early.
-  elapsedMs?: number;
-  boot?: string;
-  monoAt?: number;
-  version?: string; // where a revoke is published
-  confirmed?: number;
-  revokeReadAt?: number; // the last read of the revoke list that found no revoke of this change
-  addsDone?: true;
-  removesDone?: true;
-}
-export interface SignerState {
-  v: 1;
-  pinned: string;
-  waiting?: Pending[];
-  pending?: Pending; // read as waiting[0]
-  revoked?: string[]; // every one is kept, so none is taken again
-  revokeProblem?: string; // kept until a good read
-  refused?: string[];
-}
-export interface Clock {
-  wall: number;
-  mono?: number;
-  boot?: string;
-}
-
-function pendingOk(p: Pending): boolean {
-  return !!p && typeof p.sha === "string" && typeof p.text === "string" && typeof p.newText === "string" && Number.isSafeInteger(p.seenAt) && Array.isArray(p.adds) && Array.isArray(p.removes) && Array.isArray(p.kept) && (p.elapsedMs === undefined || Number.isSafeInteger(p.elapsedMs)) && (p.monoAt === undefined || Number.isSafeInteger(p.monoAt)) && (p.boot === undefined || typeof p.boot === "string") && (p.revokeReadAt === undefined || Number.isSafeInteger(p.revokeReadAt));
-}
-export function parseSignerState(v: unknown): SignerState | undefined {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
-  const s = v as SignerState;
-  if (s.v !== 1 || typeof s.pinned !== "string" || signersProblem(s.pinned)) return undefined;
-  for (const l of [s.revoked, s.refused]) if (l !== undefined && !(Array.isArray(l) && l.every((x) => typeof x === "string"))) return undefined;
-  if (s.revokeProblem !== undefined && typeof s.revokeProblem !== "string") return undefined;
-  if (s.pending !== undefined && !pendingOk(s.pending)) return undefined;
-  if (s.waiting !== undefined && !(Array.isArray(s.waiting) && s.waiting.length <= WAITING_MAX && s.waiting.every(pendingOk))) return undefined;
-  const { pending, ...rest } = s;
-  const waiting = [...(s.waiting ?? []), ...(pending && !(s.waiting ?? []).some((w) => w.sha === pending.sha) ? [pending] : [])];
-  return { ...rest, ...(waiting.length ? { waiting } : {}) };
-}
-export const waitingOf = (s: SignerState): Pending[] => s.waiting ?? [];
-const withWaiting = (s: SignerState, waiting: Pending[]): SignerState => {
-  const { waiting: _, pending: __, ...rest } = s;
-  return waiting.length ? { ...rest, waiting } : rest;
-};
-
-export function meet(s: SignerState, text: string, version: string, at: Clock): { state: SignerState; said: string } | { why: string } {
-  const t = parseTransition(text);
-  if (!t) return { why: words.signerMeetNotRead };
-  const sha = shaOf(text);
-  if (s.revoked?.includes(sha)) return { why: words.signerMeetRevoked };
-  if (s.refused?.includes(sha)) return { why: words.signerMeetRefused };
-  const w = waitingOf(s);
-  if (w.some((p) => p.sha === sha)) return { state: s, said: "" };
-  if (w.length >= WAITING_MAX) return { why: words.signerMeetWaitingFull(WAITING_MAX) };
-  const c = changeOf(s.pinned, t, version);
-  if (typeof c === "string") return { why: words.signerMeetCannotApply(c) };
-  const pending: Pending = { sha, text, newText: c.newText, adds: c.adds, removes: c.removes, kept: c.kept, seenAt: at.wall, elapsedMs: 0, ...(at.boot !== undefined && at.mono !== undefined ? { boot: at.boot, monoAt: at.mono } : {}), version, ...(c.adds.length ? {} : { addsDone: true as const }), ...(c.removes.length ? {} : { removesDone: true as const }) };
-  return { state: withWaiting(s, [...w, pending]), said: changeLine(pending) };
-}
-
-export function changeLine(p: Pending): string {
-  const parts = [...(p.adds.length && !p.addsDone ? [words.signerChangeAdds(p.adds.join(", "))] : []), ...(p.removes.length && !p.removesDone ? [words.signerChangeRemoves(p.removes.join(", "))] : [])];
-  return words.signerChangeLine(parts.join("; "));
-}
-
-// It counts only when `by` is a key the transition keeps, so a thief's add can be revoked by the
-// rightful key, never the other way.
-export function revoke(s: SignerState, r: Revoke, by: string): { state: SignerState; said: string } | { why: string } {
-  const w = waitingOf(s);
-  const p = w.find((x) => x.sha === r.transition);
-  if (!p) return { why: words.noSignerChangeWaits };
-  if (!p.kept.includes(by)) return { why: words.signerRevokeNotKept };
-  if (p.addsDone || p.confirmed !== undefined) return { why: words.signerRevokeApplied };
-  return { state: { ...withWaiting(s, w.filter((x) => x !== p)), revoked: [...new Set([...(s.revoked ?? []), p.sha])] }, said: words.signerChangeRevoked };
-}
-
-export function confirm(s: SignerState, sha: string, now: number): SignerState | string {
-  const w = waitingOf(s);
-  if (!w.some((p) => p.sha === sha)) return words.noSignerChangeWaits;
-  return withWaiting(s, w.map((p) => (p.sha === sha ? { ...p, confirmed: now } : p)));
-}
-
-// The change is never taken again, so it blocks nothing.
-export function refuse(s: SignerState, sha: string): SignerState | string {
-  const w = waitingOf(s);
-  if (!w.some((p) => p.sha === sha)) return words.noSignerChangeWaits;
-  return { ...withWaiting(s, w.filter((p) => p.sha !== sha)), refused: [...(s.refused ?? []), sha].slice(-50) };
-}
-
-// Without a monotonic clock now, nothing is counted.
-const COUNT_EVERY_MS = 60_000;
-function counted(p: Pending, at: Clock): Pending {
-  if (at.mono === undefined || at.boot === undefined) return p;
-  if (p.boot !== at.boot || p.monoAt === undefined) return { ...p, boot: at.boot, monoAt: at.mono, elapsedMs: p.elapsedMs ?? 0 };
-  const step = at.mono - p.monoAt;
-  if (step < COUNT_EVERY_MS) return p;
-  return { ...p, monoAt: at.mono, elapsedMs: (p.elapsedMs ?? 0) + Math.max(0, step) };
-}
-const waited = (p: Pending, at: Clock) => at.wall - p.seenAt >= ADD_WAIT_MS && (p.elapsedMs ?? 0) + (at.mono !== undefined && p.boot === at.boot && p.monoAt !== undefined ? Math.max(0, at.mono - p.monoAt) : 0) >= ADD_WAIT_MS;
-
-// An add applies past 7 days on both clocks, once a later read of the revoke list found none and no
-// read since has failed. The pin moves one step at a time; once it moves, every other change goes.
-export function settle(s: SignerState, at: Clock): { state: SignerState; said: string[]; changed: boolean } {
-  const before = waitingOf(s);
-  if (!before.length) return { state: s, said: [], changed: false };
-  const w = before.map((p) => counted(p, at));
-  let changed = w.some((p, i) => p !== before[i]);
-  let lines = signerLines(s.pinned);
-  const said: string[] = [];
-  for (let i = 0; i < w.length; i++) {
-    const p = w[i]!;
-    const target = signerLines(p.newText);
-    let next: Pending = { ...p };
-    const addReady = !p.addsDone && waited(p, at) && (p.revokeReadAt ?? -Infinity) >= p.seenAt + ADD_WAIT_MS && s.revokeProblem === undefined;
-    if (!p.removesDone && p.confirmed !== undefined) {
-      const left = lines.filter((l) => !p.removes.includes(signerFingerprint(l)!));
-      if (left.length || addReady) {
-        lines = left;
-        next = { ...next, removesDone: true };
-        said.push(words.signerSettledRemoved(p.removes.join(", ")));
-      }
-    }
-    // Never a third key while a removal waits for its confirm.
-    if (addReady) {
-      const added = [...lines, ...target.filter((l) => p.adds.includes(signerFingerprint(l)!) && !lines.some((x) => signerFingerprint(x) === signerFingerprint(l)))];
-      if (added.length <= 2) {
-        lines = added;
-        next = { ...next, addsDone: true };
-        said.push(words.signerSettledPinned(p.adds.join(", ")));
-      }
-    }
-    if (!said.length) continue;
-    const others = w.filter((x) => x !== p);
-    if (others.length) said.push(words.signerSettledDropped(others.length, others.length === 1 ? "" : "s"));
-    const pinned = `${lines.join("\n")}\n`;
-    const keep = next.addsDone && next.removesDone ? [] : [next];
-    return { state: { ...withWaiting(s, keep), pinned }, said, changed: true };
-  }
-  return { state: changed ? withWaiting(s, w) : s, said, changed };
-}
-
-export function removalShows(p: Pending): string[] {
-  return [words.signerRemovalShows(p.removes.join(", ")), words.signerRemovalKept(p.kept.join(", ") || words.signerRemovalNone, p.adds.join(", ") || words.signerRemovalNone), words.signerRemovalAsk];
-}
+// The signatures of a transition, one per key that signs it, as ssh-keygen -Y sign writes each, one after another.
+const ARMOUR = /-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+?-----END SSH SIGNATURE-----\n?/g;
+export const signaturesIn = (text: string): string[] => (text.match(ARMOUR) ?? []).slice(0, 4);
