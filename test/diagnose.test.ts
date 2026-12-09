@@ -68,28 +68,20 @@ describe("taskbox about", () => {
 });
 
 describe("taskbox update MAC", () => {
-  e2e("a paired Mac has it check and install there, audited there; one that doesn't update itself, or is older, says so", async (fm) => {
+  e2e("a paired Mac has its Sparkle check there, audited there; one that doesn't update itself, or is older, says so", async (fm) => {
     const { here, box } = await twoMacs(fm);
     // The box here runs outside an installed app: it says so, by name.
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
     expect(here.out.at(-1)).toContain("taskbox on box isn't running from its installed app, so it doesn't update itself");
     expect(box.logs).toContain("mac-a asked this Mac to update");
-    // An updater there: what it says comes back, and the box shows who asked.
-    const asked: unknown[] = [];
-    (box.agent.d as { update?: (o: { check: boolean }) => Promise<Record<string, unknown>> }).update = async (o) => (asked.push(o), o.check ? { ok: true, ready: "9.9.9" } : { ok: true, version: "9.9.9" });
+    // Installed there: its Sparkle checks now, and the box shows who asked.
+    let asked = 0;
+    (box.agent.d as { update?: () => Promise<Record<string, unknown>> }).update = async () => (asked++, { ok: true, checking: true });
     here.out.length = 0;
     expect(await cli(fm, here, ["update", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: Updating to v9.9.9: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).");
+    expect(here.out.at(-1)).toBe("box: Taskbox is checking for the newest release. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about box shows its version.");
     expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked taskbox here to update");
-    expect(await cli(fm, here, ["update", "box", "--check"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: v9.9.9 is downloaded and checked. taskbox update box installs it once no work runs.");
-    expect(asked).toEqual([{ check: false }, { check: true }]);
-    (box.agent.d as { update?: unknown }).update = async () => ({ ok: true, checking: true });
-    expect(await cli(fm, here, ["update", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: checking for the newest release, and installing it once no work runs. taskbox about box shows its version.");
-    // A release folder is this Mac's: it isn't sent.
-    expect(await cli(fm, here, ["update", "box", "--from", "/tmp"])).toBe(1);
-    expect(here.out.at(-1)).toContain("--from takes a release folder on this Mac");
+    expect(asked).toBe(1);
     // A box older than taskbox update MAC.
     (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
@@ -254,19 +246,6 @@ describe("what about reads", () => {
     expect(m.path).toBe(exe);
     const lines = aboutLines({ name: "mac-a", version: "4.0.0", pid: 1, started: { at: 0, why: "first start" }, install: { state: "installed", version: "4.0.0" }, ...m });
     expect(lines).toContain(`  runs from  ${exe}`);
-  });
-
-  // The version named for going back is one whose copy is kept here, or none: never one rollback can't reach.
-  test("kept for going back: only a version whose copy is kept", async () => {
-    const base = { name: "mac-a", version: "4.0.0-rc.4", pid: 1, started: { at: 0, why: "updated from 4.0.0-rc.3" } };
-    const mac = { launchd: { label: "l", state: "running" as const }, app: { path: "" }, cli: { path: "" }, tart: { path: "", present: false, version: "" }, softnet: false, disk: {}, memory: {}, tailscale: { state: "up" } };
-    const line = (previous: string | undefined, kept: string[] | undefined) =>
-      aboutLines({ ...base, install: { state: "installed", version: "4.0.0-rc.4", ...(previous ? { previous } : {}) }, ...mac, ...(kept ? { kept } : {}) }).find((l) => l.includes("installed  "))!;
-    expect(line("4.0.0-rc.3", ["4.0.0-rc.3"])).toContain("kept for going back: 4.0.0-rc.3");
-    expect(line("4.0.0-rc.2", [])).toContain("nothing kept for going back");
-    expect(line("4.0.0-rc.2", [])).not.toContain("4.0.0-rc.2");
-    expect(line(undefined, [])).toContain("nothing kept for going back");
-    expect(line("4.0.0-rc.3", undefined)).toContain("kept for going back: 4.0.0-rc.3");
   });
 
   test("a dev build reads its own app and agent, and no pkg receipt, and says it's a dev build", async () => {

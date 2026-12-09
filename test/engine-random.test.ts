@@ -57,7 +57,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     const open = Object.values(m.items).filter((i) => states.includes(i.state));
     return open.length && r() < 0.8 ? pick(open).id : pick(ids);
   };
-  const version = () => (r() < 0.6 && m.install.updating ? pick([m.install.updating.to, m.install.updating.from]) : pick(["3.9.0", "4.0.0", "4.1.0", "4.2.0"]));
+  const version = () => pick(["3.9.0", "4.0.0", "4.1.0", "4.2.0"]);
   const events: (() => Event)[] = [
     () => ({ type: "tick" }),
     () => ({ type: "tick" }),
@@ -66,18 +66,14 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "setup-step", step: pick(SETUP_STEPS), state: pick(["doing", "waiting-on-you", "failed", "done", "done", "skipped"] as StepState[]) }),
     () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3, ask: r() < 0.8 } }),
     () => (r() < 0.2 ? { type: "cancel-setup", by: by() } : { type: "tick" }),
-    () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "admin", "tailscale", "macos"] as const)] } }),
+    () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "tailscale", "macos"] as const)] } }),
     () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
     () => ({ type: "facts", facts: { beat: { until: now + (r() < 0.2 ? -10 * M : 24 * 60 * M) }, tailnet: { selfOnline: r() < 0.9, peers: { [MAC_B]: r() < 0.5, [MAC_C]: r() < 0.5 } } } }),
     () => ({ type: "session", to: pick(["down", "logged-out", "logged-in", "logged-in"] as const) }),
     () => (r() < 0.5 ? { type: "pause", by: by() } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "pause-now", by: by() } : { type: "tick" }),
     () => ({ type: "resume", by: by(), generation: m.admission.generation - (r() < 0.2 ? 1 : 0) }),
-    () => ({ type: "update-now", by: by(), version: version(), verified: r() < 0.9, rollback: r() < 0.2 }),
-    () => ({ type: "update-downloaded", version: version(), verified: r() < 0.9 }),
-    () => ({ type: "cancel-update", by: by() }),
-    () => ({ type: "swapped", version: version() }),
-    () => ({ type: pick(["proof-passed", "proof-failed", "swapped-back", "removal-done", "proof-passed", "proof-failed", "swapped-back", "removal-done", "app-trashed"] as const) }),
+    () => ({ type: pick(["removal-done", "removal-done", "app-trashed"] as const) }),
     () => ({ type: "agent-started", version: version(), alive: ids.filter(() => r() < 0.5) }),
     () => (r() < 0.3 ? { type: "app-trashed" } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "remove", by: by(), now: r() < 0.5 } : { type: "tick" }),

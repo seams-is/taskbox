@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { channelOf, NAMESPACE, type Statement, statementText } from "../src/release.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { TRANSITION, TRANSITION_SIG } from "../src/release/signers.ts";
-import { pkgName, SIGNERS } from "../src/shell/update/release.ts";
+import { pkgName } from "../src/release.ts";
+const SIGNERS = "signers/allowed_signers";
 import { keyPair, sshsig } from "../test/sshsig.ts";
 
 const REPO = join(import.meta.dir, "..");
