@@ -119,7 +119,7 @@ describe("failure walks", () => {
     expect(view(b.m, b.now).alarms).toEqual([]);
   });
 
-  test("network split: each side carries on; run elsewhere warns it may run twice; the cancel goes when the split heals", () => {
+  test("network split: each side carries on; the same job placed elsewhere warns it may run twice; the box's result comes back when the split heals", () => {
     const { box, b, tick } = pair2();
     const c = paired(installed(ALL_OFFERS, MANY, MAC_C), [[MAC_B, KEY_B]]);
     paired(b, [[MAC_C, "key-c-1"]]);
@@ -130,19 +130,16 @@ describe("failure walks", () => {
     tick(4 * M);
     expect(box.item("j").state).toBe("running"); // the box holds it and keeps running it
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j" }));
-    b.ok({ type: "run-elsewhere", by: b.me(), peer: BOX, id: "j" });
     c.submit({ id: "j" }, c.from(MAC_B));
     relay(c, b, "key-c-1");
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: taskbox job cancel j MAC$/) }));
-    // Meanwhile the box finishes it. The split heals; the waiting cancel goes, and is told it came too late.
+    // Meanwhile the box finishes it. The split heals; a cancel sent now is told it came too late.
     box.ok({ type: "item-finished", id: "j", result: "exit 0" });
     box.ok({ type: "cleaned-up", id: "j" });
-    const r = relay(box, b, BOX_KEY);
-    expect(r.effects).toEqual([{ do: "send-cancel", peer: BOX, id: "j" }]);
+    relay(box, b, BOX_KEY);
+    expect(b.m.peers[BOX]?.read?.status.items).toContainEqual(expect.objectContaining({ id: "j", state: "done" }));
     const late = box.no({ type: "cancel", by: box.from(MAC_B), id: "j" }, /j is done \(exit 0\)/);
     expect(late.refused?.bug).toBe(false);
-    b.ok({ type: "cancel-delivered", peer: BOX, id: "j" });
-    expect(b.m.peers[BOX]?.pendingCancels).toEqual([]);
   });
 
   test("full disk: VM work waits for space (the Mac's headline unchanged), Needs you at the hard floor with the newest work ended, then work resumes", () => {

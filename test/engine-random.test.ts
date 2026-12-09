@@ -123,11 +123,11 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: pick(["cancel-pairing", "unpair", "forget"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
-    () => ({ type: "run-elsewhere", by: by(), peer: pick([MAC_B, MAC_C]), id: pick(ids) }),
-    () => ({ type: "cancel-delivered", peer: pick([MAC_B, MAC_C]), id: pick(ids) }),
   ];
   for (let i = 0; i < steps; i++) {
-    now += pick([0, 0, S, S, 15 * S, 15 * S, 41 * S, M, 2 * M, 4 * M, 20 * M]);
+    // Now and then the clock leaps days on (a Mac asleep or off for a week or a month): finished work and its
+    // folders go (W.files, B.prune), and an id pruned may be used again.
+    now += r() < 0.01 ? pick([8 * 24 * H, 31 * 24 * H]) : pick([0, 0, S, S, 15 * S, 15 * S, 41 * S, M, 2 * M, 4 * M, 20 * M]);
     const e = pick(events)();
     const res = step(m, e, now);
     if (res.refused?.why.startsWith("would break")) throw new Error(`seed ${seed}, step ${i}, ${JSON.stringify(e)}: ${res.refused.why}`);

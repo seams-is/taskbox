@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { FakeClock, FakeExecutor, installed, mac, settle, yes } from "./shell-kit.ts";
 import { DAMAGED_KEPT_MS, prevOf } from "../src/shell/store.ts";
 import { TURN_MS, WOKE_MS } from "../src/shell/agent.ts";
+import { FILES_KEPT_MS, KEPT_MS } from "../src/engine/index.ts";
 
 const job = (id: string, memoryGB = 4) => ({ type: "submit" as const, item: { id, kind: "linux" as const, shape: "job" as const, memoryGB } });
 
@@ -185,6 +186,32 @@ describe("the agent", () => {
     // A short gap is no sleep.
     await clock.advance(WOKE_MS);
     expect(a.agent.model.facts.slept).toHaveLength(1);
+  });
+
+  test("a finished job's folder goes 7 days after it ends, and its record 30 days after; asking for its log or outputs in between says why they're gone", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local(job("j1"), undefined, { command: ["make"] });
+    await settle();
+    const dir = a.exec.ctx!.dir("j1");
+    writeFileSync(join(dir, "log"), "built\n");
+    a.exec.ctx!.report({ type: "item-finished", id: "j1", result: "exit 0" });
+    await settle();
+    expect(a.agent.logOf("j1", 0)).toMatchObject({ ok: true, text: "built\n" });
+    clock.t += FILES_KEPT_MS + 1;
+    await a.agent.turn();
+    await settle();
+    expect(existsSync(dir)).toBe(false);
+    expect(a.agent.model.items.j1).toMatchObject({ state: "done", filesGone: true });
+    const why = "j1 ended more than 7 days ago, so its log and outputs were deleted: taskbox keeps them 7 days after a job ends. Run the job again to get them.";
+    expect(a.agent.logOf("j1", 0)).toEqual({ ok: false, why });
+    expect(a.agent.outputsOf("j1")).toEqual({ ok: false, why });
+    clock.t += KEPT_MS;
+    await a.agent.turn();
+    expect(a.agent.model.items.j1).toBeUndefined();
+    expect(JSON.parse(readFileSync(a.agent.d.paths.state, "utf8")).model.items).toEqual({});
   });
 
   test("an agent driven by hand (no turns) never takes a gap for a sleep", async () => {

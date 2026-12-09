@@ -218,7 +218,7 @@ describe("commands", () => {
     expect(c.out.at(-1)).toBe("--private gives the job a random id, so its name says nothing about it: leave out --id");
     expect(await c.go("run", "--kind", "linux", "--private", "--detach", "--", "make")).toBe(0);
     const id = Object.keys(a.agent.model.items)[0]!;
-    expect(id).toMatch(/^job-[0-9a-f]{8}$/);
+    expect(id).toMatch(/^job-[0-9a-f]{16}$/);
     expect(c.out).toContain(`${id} placed on this Mac, private: only this Mac sees its steps, log and outputs.`);
     a.agent.fact({ type: "item-progress", id, progress: { steps: [{ name: "Build client-x", state: "doing", at: clock.now() }], percent: 15 } });
     await c.go("job", "list");
@@ -240,7 +240,7 @@ describe("commands", () => {
     expect(a.agent.model.items["client-x-build"]).toBeUndefined();
     expect(await c.go("run", "--kind", "linux", "--detach", "--", "make")).toBe(0);
     const [id] = Object.keys(a.agent.model.items);
-    expect(id).toMatch(/^job-[0-9a-f]{8}$/);
+    expect(id).toMatch(/^job-[0-9a-f]{16}$/);
     expect(a.agent.model.items[id!]!.private).toBe(true);
   });
 
