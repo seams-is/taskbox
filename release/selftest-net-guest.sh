@@ -24,7 +24,7 @@ limit() {
   k=$!
   wait "$p"
   c=$?
-  kill "$k" 2> /dev/null
+  { kill "$k" && wait "$k"; } 2> /dev/null
   return $c
 }
 
