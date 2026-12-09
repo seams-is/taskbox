@@ -228,6 +228,9 @@ export interface StatusAnswer {
   warmStopping?: number;
   // step: the current step's name; n: its number; percent and text: the job's own. Older Macs leave them out.
   items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean }[];
+  // Open items, and those finished in the last day (view.ts shownItems); older: how many finished ones it left out,
+  // which the items op reads on demand. Older Macs send every item and leave it out.
+  older?: number;
   // Sent once, as the Mac quits (an announce): taskbox isn't running there until it's opened again.
   stopped?: boolean;
   // Older Macs leave it out.

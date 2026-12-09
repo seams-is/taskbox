@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock, within } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, status, waitingFor } from "../engine/index.ts";
+import { history, historyQuery, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -42,29 +42,36 @@ export const SHELL_VERSION = "4.0.0-rc.5";
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Updater, quit: () => void = () => undefined): Handler {
-  const viewOf = () => ({
-    ok: true,
-    name: a.model.self.name,
-    view: a.view(),
-    install: a.model.install.state,
-    version: a.model.install.version,
-    generation: a.model.admission.generation,
-    generations: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.generation]] : []))),
-    pairing: a.pairing(),
-    items: Object.values(a.model.items).map((i) => {
-      const reason = waitingFor(a.model, i, a.now);
-      return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
-    }),
-    peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
-    services: status(a.model, a.now).services ?? [],
-    peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
-    ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
-    notices: a.notices,
-    offers: a.model.settings.offers,
-    // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
-    ...(a.model.facts.quitting ? { quitting: true } : {}),
-    ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
-  });
+  const viewOf = () => {
+    const shown = shownItems(a.model, a.now);
+    return {
+      ok: true,
+      name: a.model.self.name,
+      view: a.view(),
+      install: a.model.install.state,
+      version: a.model.install.version,
+      generation: a.model.admission.generation,
+      generations: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.generation]] : []))),
+      pairing: a.pairing(),
+      // Open items and the last day's finished ones, as status sends paired Macs; older: how many it left out,
+      // which the items op (taskbox job list --all) reads.
+      items: shown.items.map((i) => {
+        const reason = waitingFor(a.model, i, a.now);
+        return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
+      }),
+      ...(shown.older ? { older: shown.older } : {}),
+      peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
+      peerOlder: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read?.status.older ? [[p.name, p.read.status.older]] : []))),
+      services: status(a.model, a.now).services ?? [],
+      peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
+      ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
+      notices: a.notices,
+      offers: a.model.settings.offers,
+      // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
+      ...(a.model.facts.quitting ? { quitting: true } : {}),
+      ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
+    };
+  };
   return async (req, said, end, take) => {
     // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
     // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
@@ -247,6 +254,15 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         const about = r.body.about as About | undefined;
         if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: `${on} answered an about taskbox can't read` });
         done({ ok: true, about, lines: aboutLines(about) });
+      })();
+    // Jobs older than status carries, here or on the paired Mac named: a page at a time, or the one id asks for.
+    case "items":
+      return (async () => {
+        const q = historyQuery(req);
+        const r = on ? await a.remoteOp(on, "items", { ...q }) : { ok: true as const, body: history(a.model, a.now, q) };
+        if (!r.ok) return done(r);
+        const next = r.body.next as { since?: unknown; id?: unknown } | undefined;
+        done({ ok: true, name: on ?? a.model.self.name, items: Array.isArray(r.body.items) ? r.body.items : [], ...(next && typeof next.since === "number" && typeof next.id === "string" ? { next } : {}) });
       })();
     case "vms":
       return (async () => {
