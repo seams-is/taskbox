@@ -5,8 +5,9 @@
 import { checkInvariants } from "./invariants.ts";
 import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
-import type { Command, Effect, Event, EventType, Model } from "./types.ts";
-import { isCommand, NEEDS, SETUP_STEPS } from "./types.ts";
+import { BUG } from "./report.ts";
+import type { Effect, Event, EventType, Model } from "./types.ts";
+import { isCommand, isCommandType, NEEDS, SENDERS, SETUP_STEPS } from "./types.ts";
 
 export interface Refusal {
   why: string;
@@ -50,15 +51,18 @@ class Stop extends Error {
   }
 }
 
-const LOCAL_ONLY: readonly Command["type"][] = ["pair", "confirm-code", "cancel-pairing", "forget", "set-up-again", "quit"];
-
 // Invariants 9 and 11: every change comes from this Mac or a paired key, signed within 5 min; and the engine
-// takes nothing at all while it runs as another user than the box's.
+// takes nothing at all while it runs as another user than the box's. Commands are commands: whatever was sent
+// (from a paired Mac, or over this Mac's socket) must be one SENDERS lists for its sender, and a fact, which
+// only this Mac's own observers report, is never taken from anyone.
 function authorize(m: Model, e: Event, now: number): Refusal | undefined {
   const a = m.install.account;
   if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: `taskbox on this Mac runs as ${a.name}. Log in as ${a.name} to use it.`, bug: false };
-  if (!isCommand(e) || e.by.mac === m.self.name) return undefined;
-  if (LOCAL_ONLY.includes(e.type)) return { why: "this is done by a person at this Mac", bug: false };
+  if (!isCommand(e)) return undefined;
+  const sender = e.by.mac === m.self.name ? "this Mac" : e.by.mac;
+  if (!isCommandType(e.type)) return { why: `${sender} sent "${String(e.type)}", which isn't a request taskbox takes: ${m.self.name} works that out for itself. This is ${BUG}.`, bug: true };
+  if (e.by.mac === m.self.name) return undefined;
+  if (SENDERS[e.type] === "here") return { why: `${e.type} is done at ${m.self.name} itself, in Taskbox or with taskbox there: another Mac can't ask for it`, bug: false };
   const p = m.peers[e.by.mac];
   if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: `${e.by.mac} isn't paired with ${m.self.name}: pair again`, bug: false };
   if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: `${e.by.mac} signed with a key ${m.self.name} doesn't trust: pair again`, bug: false };

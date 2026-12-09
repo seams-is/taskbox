@@ -306,7 +306,7 @@ describe("Admission", () => {
     b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
     b.submit({ id: "a" });
     b.ok({ type: "item-up", id: "a" });
-    b.no({ type: "quit", by: b.from(MAC_B) }, /done by a person at this Mac/);
+    b.no({ type: "quit", by: b.from(MAC_B) }, /another Mac can't ask for it/);
     const r = b.ok({ type: "quit", by: b.me() });
     expect(r.fired).toContain("B.quit");
     expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "taskbox was quit on taskbox-1" });
@@ -570,7 +570,7 @@ describe("Item", () => {
 describe("Pairing", () => {
   test("P1 to P2: a code on both screens, compared and approved by a person here, pins the key", () => {
     const b = installed();
-    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /person at this Mac/);
+    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /another Mac can't ask for it/);
     let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
     expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913", asked: false }]);
     expect(b.m.peers[MAC_B]?.asked).toBeUndefined();
@@ -830,15 +830,28 @@ describe("Service", () => {
     expect(b.service("web").lease).toBeUndefined();
   });
 
-  test("SV4: extend from any paired Mac, never past 24 h from now", () => {
+  test("SV4: extend from the Mac that asked for it, never past 24 h from now", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
-    live(b);
+    b.serve({ id: "web" }, b.from());
+    b.ok({ type: "service-live", id: "web", url: URL });
     const until = b.service("web").until;
     b.ok({ type: "extend", by: b.from(), id: "web", forMs: 30 * M });
     expect(b.service("web").until).toBe(until + 30 * M);
     b.no({ type: "extend", by: b.from(), id: "web", forMs: 23 * H }, /within 24 hours/);
     b.no({ type: "extend", by: b.from(), id: "web", forMs: -1 }, /some minutes/);
     b.no({ type: "extend", by: b.from(MAC_C, "key-c-1"), id: "web", forMs: M }, /isn't paired/);
+  });
+
+  test("SV4, SV5: only the Mac that asked for a service, or the box, extends or closes it", () => {
+    const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.serve({ id: "web" }, b.from());
+    b.ok({ type: "service-live", id: "web", url: URL });
+    b.no({ type: "extend", by: b.from(MAC_C), id: "web", forMs: M }, "web was started by mac-b: only mac-b or taskbox-1 can extend it, so extend it there");
+    b.no({ type: "close", by: b.from(MAC_C), id: "web" }, "web was started by mac-b: only mac-b or taskbox-1 can close it, so close it there");
+    b.ok({ type: "extend", by: b.me(), id: "web", forMs: M });
+    b.ok({ type: "close", by: b.me(), id: "web" });
+    live(b, "own");
+    b.no({ type: "close", by: b.from(), id: "own" }, "own was started by taskbox-1: only taskbox-1 can close it, so close it there");
   });
 
   test("SV5, SV11: closed from another Mac; the VM goes, and that Mac is told", () => {
@@ -981,8 +994,8 @@ describe("security review fixes", () => {
 
   test("M2: offers, removal and rollback are set at the Mac itself, never by a paired Mac", () => {
     const b = paired(installed());
-    b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /set at that Mac/);
-    b.no({ type: "remove", by: b.from(MAC_B), now: true }, /at the Mac itself/);
+    b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /another Mac can't ask for it/);
+    b.no({ type: "remove", by: b.from(MAC_B), now: true }, /another Mac can't ask for it/);
     b.no({ type: "update-now", by: b.from(MAC_B), version: "3.9.0", verified: true, rollback: true }, /at the Mac itself/);
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
   });
@@ -1036,7 +1049,7 @@ describe("security review fixes", () => {
     expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
     const d = paired(installed());
     d.ok({ type: "pair", by: d.me(), peer: MAC_C, code: "111111", key: KEY_C });
-    d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /a person at this Mac/);
+    d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /another Mac can't ask for it/);
     expect(d.m.peers[MAC_C]?.pairing).toBe("pairing");
     d.ok({ type: "cancel-pairing", by: d.me(), peer: MAC_C });
     expect(d.m.peers[MAC_C]?.pairing).toBe("not-paired");

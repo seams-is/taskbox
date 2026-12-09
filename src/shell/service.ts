@@ -257,7 +257,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
     case "vm-stop":
       return (async () => {
         const vm = String(req.vm ?? "");
-        const r = on ? await a.remoteOp(on, "vm-stop", { vm }) : await a.stopVm(vm, a.model.self.name);
+        const r = on ? await a.remoteOp(on, "vm-stop", { vm }) : await a.stopVm(vm);
         if (!r.ok) return done(r);
         done({ ok: true, said: "said" in r ? r.said : String(r.body.said ?? "") });
       })();

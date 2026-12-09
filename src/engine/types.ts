@@ -388,6 +388,41 @@ export type Fact =
   | { type: "peer-removed"; peer: string }
   | { type: "cancel-delivered"; peer: string; id: string };
 
+// Who may send each command: the one list the engine checks (engine.ts authorize). "here": only this Mac, from
+// its person, app or CLI. "paired": this Mac or a Mac paired with it, which may send work, end its own, and
+// manage this Mac the ways pairing consents to. Each row may narrow it further (an item's own Mac, a person's yes).
+// Anything not listed is a fact: only this Mac's own observers and executors report one, and the engine takes
+// none that anyone sent.
+export type Sender = "here" | "paired";
+export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
+  pause: "paired",
+  "pause-now": "paired",
+  resume: "paired",
+  "update-now": "paired", // only a release kept and checked here (the updater's vet)
+  "cancel-update": "here",
+  remove: "here",
+  "cancel-setup": "here",
+  "set-up-again": "here",
+  submit: "paired",
+  approve: "paired", // with a person's yes on the Mac that sends it
+  deny: "paired",
+  cancel: "paired", // its own items only
+  move: "paired",
+  end: "paired",
+  serve: "paired",
+  close: "paired",
+  extend: "paired",
+  "run-elsewhere": "here",
+  "set-offers": "here",
+  pair: "here",
+  "confirm-code": "here",
+  "cancel-pairing": "here",
+  unpair: "paired", // itself only
+  forget: "here",
+  quit: "here",
+};
+export const isCommandType = (t: unknown): t is Command["type"] => typeof t === "string" && Object.hasOwn(SENDERS, t);
+
 export type Event = Command | Fact;
 export type EventType = Event["type"];
 export const isCommand = (e: Event): e is Command => "by" in e;
