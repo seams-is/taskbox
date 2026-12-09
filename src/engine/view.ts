@@ -58,13 +58,13 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(stopping ? { warmStopping: stopping } : {}),
     items: Object.values(m.items).map((i) => {
       const reason = i.state === "starting" && i.doing ? i.doing : reasons ? waitingFor(m, i, now) : i.reason;
-      return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}), ...progressOf(i) };
+      return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
     }),
     services: Object.values(m.services).map((v) => {
       const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
       return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
     }),
-    ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets }),
+    ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets, ...(m.settings.offers.private ? { private: true } : {}) }),
   };
 }
 
@@ -73,9 +73,10 @@ export function progressOf(i: Item): { step?: string; n?: number; percent?: numb
   const p = i.progress;
   if (!p || !isActive(i.state)) return {};
   const last = p.steps.at(-1);
-  // Past the list's limit the open step is only counted, so it has a number and no name.
-  const open = p.more ? { n: p.steps.length + p.more } : last?.state === "doing" ? { step: last.name, n: p.steps.length } : {};
-  return { ...open, ...(p.percent !== undefined ? { percent: p.percent } : {}), ...(p.percent !== undefined && p.text ? { text: p.text } : {}) };
+  // Past the list's limit the open step is only counted, so it has a number and no name. A private job's
+  // step names and text are the job's own words: every Mac sees only how far it has got.
+  const open = p.more || (i.private && last?.state === "doing") ? { n: p.steps.length + (p.more ?? 0) } : last?.state === "doing" ? { step: last.name, n: p.steps.length } : {};
+  return { ...open, ...(p.percent !== undefined ? { percent: p.percent } : {}), ...(p.percent !== undefined && p.text && !i.private ? { text: p.text } : {}) };
 }
 
 // An item's progress in words, as job list, the menu and status say it: "step 3, Test", "62%, Frame 248 of 400";
@@ -93,7 +94,7 @@ export function peerOffers(s: StatusAnswer | undefined): string | undefined {
   if (!s || !Array.isArray(s.offered)) return undefined;
   const rows = s.offered.filter((o) => OFFER_TYPES.includes(o?.type) && OFFER_STATES.includes(o?.state));
   const words = rows.map((o) => (o.state === "active" || o.state === "paused" ? OFFER_NAMES[o.type] : `${OFFER_NAMES[o.type]} (${OFFER_WORDS[o.state]})`));
-  return `${words.length ? `Offers: ${words.join(", ")}` : "Offers no work"}${s.noSecrets === true ? "; No secrets" : ""}`;
+  return `${words.length ? `Offers: ${words.join(", ")}` : "Offers no work"}${s.noSecrets === true ? "; No secrets" : ""}${s.private === true ? "; Private" : ""}`;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;

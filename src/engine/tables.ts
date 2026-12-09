@@ -478,6 +478,9 @@ function accepts(m: Model, s: ItemSpec): string | undefined {
 const needsPerson = (m: Model, s: ItemSpec, from: string) => m.settings.offers.ask && s.kind === "host" && from !== m.self.name;
 const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   const it: Item = { ...s, state: "waiting", holder: c.m.self.name, from, queuedAt: c.now, since: c.now, ran: false };
+  // A box that makes every job private makes this one so; a job the sender made private stays so either way.
+  if (s.private || c.m.settings.offers.private) it.private = true;
+  else delete it.private;
   c.m.items[s.id] = it;
   return it;
 };
@@ -596,7 +599,8 @@ const itemRows: Row[] = [
         c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: Pause now in Taskbox's menu, or taskbox job end ${it.id} on this Mac.` });
     },
   },
-  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-start-failed">(c).why ?? E<"item-start-failed">(c).reason) },
+  // A private job's reason is the plain word: the executor's own words (its image, its code) stay in its log.
+  { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", (!item(c).private && E<"item-start-failed">(c).why) || E<"item-start-failed">(c).reason) },
   { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },

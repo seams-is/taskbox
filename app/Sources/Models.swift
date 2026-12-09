@@ -73,6 +73,7 @@ struct ItemRow: Decodable, Identifiable {
   let n: Int?
   let percent: Int?
   let text: String?
+  let `private`: Bool? // only the Mac that sent it sees its steps, log and outputs
   var live: Bool { !["done", "failed", "cancelled", "denied"].contains(state) }
   // ". Step 3: Test, 62%": what it reports of itself while it runs. A starting item's reason says what it does.
   var progress: String {

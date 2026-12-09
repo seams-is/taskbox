@@ -55,6 +55,15 @@ taskbox run --kind linux --no-secrets -- make test
 
 The first sets it for the Mac you type it on, the second for one job.
 
+## Private jobs
+
+```
+taskbox run --kind linux --private -- make test
+taskbox offer vm,host,private
+```
+
+A private job gets a random id, and only the Mac that sent it sees its steps, log and outputs; they're deleted once fetched, or 24 h after it ends. Every Mac still sees that it runs, its size and who sent it. It isn't a sandbox: the box's own person could still look at its files while it runs. `private` in a Mac's offers makes every job it takes private, its GitHub jobs included.
+
 ## GitHub jobs
 
 `taskbox setup --offer vm,github` and then `taskbox connect github` make this Mac's own GitHub App: it asks for the organisation, and the browser does the rest. Its VMs then take jobs as one-job runners labelled `self-hosted, taskbox` (or `taskbox-no-secrets` on a Mac that takes none).
