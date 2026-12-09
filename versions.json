@@ -23,5 +23,19 @@
     "version": "2.338.2",
     "url": "https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-arm64-2.338.2.tar.gz",
     "sha256": "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945"
+  },
+  "images": {
+    "linux": {
+      "tag": "ghcr.io/cirruslabs/ubuntu:latest",
+      "image": "ghcr.io/cirruslabs/ubuntu@sha256:9e9d40768b0ebc54a2f63077bfd248c69c9f9bf0246539aa3d8668f5d0b35723"
+    },
+    "macos": {
+      "tag": "ghcr.io/cirruslabs/macos-tahoe-base:latest",
+      "image": "ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a"
+    },
+    "macosXcode": {
+      "tag": "ghcr.io/cirruslabs/macos-tahoe-xcode:latest",
+      "image": "ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:f8315a2f627daf64ab2c4e11d29a4d267953902a16151ee28fcdd7185927c317"
+    }
   }
 }

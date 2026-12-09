@@ -11,6 +11,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { BUG } from "../src/shell/report.ts";
+import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
 import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, settle } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
@@ -194,6 +195,17 @@ describe("commands", () => {
       "  62%, Frame 248 of 400",
       "  The steps are what the job reports. taskbox job logs j1 follows its log.",
     ]);
+  });
+
+  test("run with no --image sends the kind's default, pinned by digest", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    expect(await c.go("run", "--kind", "linux", "--memory", "4", "--id", "j0", "--detach", "--", "make")).toBe(0);
+    await settle();
+    expect(a.exec.ctx!.payload("j0")).toMatchObject({ image: DEFAULT_IMAGES.linux });
+    expect(DEFAULT_IMAGES.linux).toMatch(/@sha256:[0-9a-f]{64}$/);
   });
 
   test("run --private: a random id, never --id; every Mac's list says private and shows only how far it has got", async () => {

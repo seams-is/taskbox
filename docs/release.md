@@ -16,6 +16,14 @@ The build leaves the engine and the pkg and nothing else: the app is built in a 
 
 The app's updater downloads `statement.json`, `statement.json.sig` and `Taskbox-vVERSION.pkg` from the newest release on its channel (a candidate takes candidates and the final release; a final release only final ones), set up or partway through setup. A release it can't take (unsigned, broken, or a key change still waiting) is skipped for the next newer one, and checks that fail 14 days in a row show "updates are stuck". `taskbox update MAC` has a paired Mac do it now.
 
+## VM images
+
+Jobs, services and GitHub runners run Cirrus Labs' images, pinned by digest in `versions.json` (`images`), so every Mac runs the image the release was tested with. To take a newer one, read the tag's current digest without pulling:
+
+`r=ubuntu; t=$(curl -fsS "https://ghcr.io/token?scope=repository:cirruslabs/$r:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/'); curl -fsSI -H "Authorization: Bearer $t" -H "Accept: application/vnd.oci.image.manifest.v1+json" https://ghcr.io/v2/cirruslabs/$r/manifests/latest | grep -i docker-content-digest`
+
+Put it in `versions.json` in a PR, and run a real job on it before the release.
+
 ## Signing releases (maintainers only)
 
 Only the person publishing taskbox releases signs them, with `bun signer/release.ts VERSION`, a maintainer tool apart from the app and the CLI. People who install and use taskbox never sign anything and need none of its tooling.

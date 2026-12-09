@@ -79,6 +79,8 @@ export class Pulls {
     }
   }
 
+  // An image already here is used as it is. For taskbox's own images that is exact: they are named by digest
+  // (order.ts), so a new digest is a new name and comes down fresh. A tag a person gave is used as first pulled.
   private async pull(image: string, p: Pull): Promise<string | undefined> {
     if ((await this.tart.list())?.some((v) => v.Source?.toLowerCase() === "oci" && v.Name === image)) return undefined;
     if (p.halted) return "taskbox was stopping";
