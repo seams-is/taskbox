@@ -804,7 +804,7 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const id = typeof flags.id === "string" ? flags.id : `svc-${randomBytes(3).toString("hex")}`;
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   const service: ServiceSpec = { id, port, memoryGB, forMs, exit, ...(domain ? { domain, token: true } : {}) };
-  const payload = { image: typeof flags.image === "string" ? flags.image : "ghcr.io/cirruslabs/ubuntu:latest", ...(dir ? { source: { dir } } : { source: repo }), ...(command.length ? { command } : {}) };
+  const payload = { image: typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES.linux, ...(dir ? { source: { dir } } : { source: repo }), ...(command.length ? { command } : {}) };
   const t0 = now();
   const r = await io.call({ op: "command", event: { type: "serve", service }, payload, ...(on ? { on } : {}), ...(token ? { token } : {}) });
   if (!r.ok) return fail(whyOf(r));

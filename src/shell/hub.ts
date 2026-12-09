@@ -11,12 +11,14 @@ import { type Fetch, get } from "./fetch.ts";
 import { AppClient, apiCall, bodyOf, type GithubSys, installationProblem, installationsOf } from "./setup/github-app.ts";
 import { readGithub, ROLE } from "./setup/github.ts";
 import { type Pin, toolsDir } from "./setup/tart.ts";
+import { IMAGES } from "./work/order.ts";
 import { type RunnerHub, warmName } from "./work/vm.ts";
 
 type Os = "macos" | "linux";
 
-// Cirrus Labs' public images (the same family the VM jobs use), and what each warm VM holds while it waits.
-export const RUNNER_IMAGE: Record<Os, string> = { linux: "ghcr.io/cirruslabs/ubuntu:latest", macos: "ghcr.io/cirruslabs/macos-tahoe-xcode:latest" };
+// Cirrus Labs' public images (the same family the VM jobs use), pinned by digest (order.ts), and what each warm
+// VM holds while it waits. A runner VM holds the job's secrets, so it never runs a moving tag.
+export const RUNNER_IMAGE: Record<Os, string> = { linux: IMAGES.linux.image, macos: IMAGES.macosXcode.image };
 export const RUNNER_MEMORY_GB: Record<Os, number> = { linux: 4, macos: 8 };
 // Workflows pick taskbox's runners by label. A box set to take no secrets registers under its own label, so a
 // workflow that holds secrets and asks for "taskbox" never lands there.

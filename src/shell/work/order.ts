@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import type { Payload } from "../effects.ts";
+import { EMBEDDED } from "../embedded.ts";
 
 // The code's archive: the submitting Mac streams its bytes to the box beside a signed message naming their size
 // and sha256 (upload.ts), and the box keeps them in the item's own folder under this name. A job never names a
@@ -23,8 +24,13 @@ export async function hashFile(file: string): Promise<{ size: number; sha256: st
   return { size, sha256: h.digest("hex") };
 }
 
+// taskbox's own images, pinned by digest in versions.json: a VM runs exactly the image this release was tested
+// with, never whatever a tag points at today. tag says where the digest was read; a newer one comes in by a
+// versions.json change in a PR (docs/release.md). A person's own --image runs as they gave it.
+export type ImagePin = { tag: string; image: string };
+export const IMAGES = (JSON.parse(EMBEDDED["versions.json"]) as { images: Record<"linux" | "macos" | "macosXcode", ImagePin> }).images;
 // What a VM job runs in when it names no image: one place, so the CLI and the executors agree.
-export const DEFAULT_IMAGES = { linux: "ghcr.io/cirruslabs/ubuntu:latest", macos: "ghcr.io/cirruslabs/macos-tahoe-base:latest" } as const;
+export const DEFAULT_IMAGES = { linux: IMAGES.linux.image, macos: IMAGES.macos.image } as const;
 // The folder in the work folder whose contents come back as the job's outputs (taskbox run --out).
 export const OUT_DIR = "out";
 

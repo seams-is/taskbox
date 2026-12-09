@@ -12,7 +12,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { pack } from "../src/shell/source.ts";
 import { realRun } from "../src/shell/run.ts";
-import { hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
+import { DEFAULT_IMAGES, hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
 import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
 import { show, USAGE } from "../src/shell/main.ts";
 import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
@@ -104,12 +104,12 @@ describe("taskbox run", () => {
     expect(c.out).toContain("running make test");
     expect(c.out).toContain("taskbox: j1 done: exit 0");
     expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("j1 ran\n");
-    expect(a.exec.ctx!.payload("j1")).toMatchObject({ image: "ghcr.io/cirruslabs/ubuntu:latest", outputs: ["out"], source: { size: expect.any(Number), sha256: expect.any(String) } });
+    expect(a.exec.ctx!.payload("j1")).toMatchObject({ image: DEFAULT_IMAGES.linux, outputs: ["out"], source: { size: expect.any(Number), sha256: expect.any(String) } });
     expect(a.agent.model.items.j1).toMatchObject({ memoryGB: 4 });
     expect(readFileSync(join(a.dir, "state", "items", "j1", SOURCE_FILE)).length).toBeGreaterThan(0);
     // The job's own status is the CLI's.
     expect(await c.go("run", "--kind", "macos", "--id", "j2", "--", "exit-3")).toBe(3);
-    expect(a.exec.ctx!.payload("j2")).toMatchObject({ image: "ghcr.io/cirruslabs/macos-tahoe-base:latest" });
+    expect(a.exec.ctx!.payload("j2")).toMatchObject({ image: DEFAULT_IMAGES.macos });
     expect(a.agent.model.items.j2).toMatchObject({ memoryGB: 8 });
   });
 

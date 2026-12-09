@@ -28,5 +28,19 @@
     "version": "2.10.1",
     "url": "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz",
     "sha256": "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
+  },
+  "images": {
+    "linux": {
+      "tag": "ghcr.io/cirruslabs/ubuntu:latest",
+      "image": "ghcr.io/cirruslabs/ubuntu@sha256:9e9d40768b0ebc54a2f63077bfd248c69c9f9bf0246539aa3d8668f5d0b35723"
+    },
+    "macos": {
+      "tag": "ghcr.io/cirruslabs/macos-tahoe-base:latest",
+      "image": "ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a"
+    },
+    "macosXcode": {
+      "tag": "ghcr.io/cirruslabs/macos-tahoe-xcode:latest",
+      "image": "ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:f8315a2f627daf64ab2c4e11d29a4d267953902a16151ee28fcdd7185927c317"
+    }
   }
 }

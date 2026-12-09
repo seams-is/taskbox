@@ -19,6 +19,14 @@ The pkg is for a first install only: its one admin approval links `/usr/local/bi
 3. From [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1): `./bin/generate_keys` (it prints the public key), then `./bin/generate_keys -x sparkle-key`. The public key goes in `app/Info.plist` as `SUPublicEDKey`, by PR.
 4. In Terminal, from a clone: `bash release/setup-github.sh`. It stores the secrets in the `release` environment without showing them and sets the repo: your approval for every release run, no admin bypass, runs from `v*` tags only, Pages published by the run, and `main` changed only by PR with CI passing. Then delete the three files, or keep them offline.
 
+## VM images
+
+Jobs, services and GitHub runners run Cirrus Labs' images, pinned by digest in `versions.json` (`images`), so every Mac runs the image the release was tested with. To take a newer one, read the tag's current digest without pulling:
+
+`r=ubuntu; t=$(curl -fsS "https://ghcr.io/token?scope=repository:cirruslabs/$r:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/'); curl -fsSI -H "Authorization: Bearer $t" -H "Accept: application/vnd.oci.image.manifest.v1+json" https://ghcr.io/v2/cirruslabs/$r/manifests/latest | grep -i docker-content-digest`
+
+Put it in `versions.json` in a PR, and run a real job on it before the release.
+
 ## v4.0.0-rc.6 only: the bridge from taskbox's own updater
 
 Macs on rc.5 still update with taskbox's own updater, which takes a release only with a statement signed by the release key in `signers/allowed_signers`. While that file is in the tree, the run leaves the release as a draft with that statement unsigned. Run `bun release/bridge.ts 4.0.0-rc.6` in Terminal: it shows the statement, signs it with Touch ID, checks the signature as rc.5 will, uploads it and publishes. Then merge the PR that removes `signers/`; every later release publishes from the run alone.
