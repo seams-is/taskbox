@@ -8,8 +8,8 @@
 # Signing, from the keychain, only if set:
 #   IDENTITY   a "Developer ID Application" identity (name or SHA-1): signs Softnet. Else ad hoc.
 #   INSTALLER  a "Developer ID Installer" identity: signs the pkg. Else it is left unsigned.
-# --notarize sends the signed pkg to Apple with the keychain profile NOTARY_PROFILE (default taskbox-notary),
-# staples the ticket and prints Gatekeeper's verdict. SOFTNET_DIR: a folder holding softnet and its LICENSE,
+# --notarize sends the signed pkg to Apple with the App Store Connect API key in NOTARY_KEY_FILE, NOTARY_KEY_ID and
+# NOTARY_ISSUER, staples the ticket and prints Gatekeeper's verdict. SOFTNET_DIR: a folder holding softnet and its LICENSE,
 # instead of the pinned download (tests).
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -110,8 +110,8 @@ echo "built $PKG (v$VERSION)"
 
 if [ "$NOTARIZE" = --notarize ]; then
   [ -n "${INSTALLER:-}" ] && [ -n "${IDENTITY:-}" ] || { echo "failed: --notarize needs IDENTITY and INSTALLER"; exit 1; }
-  xcrun notarytool submit "$PKG" --keychain-profile "${NOTARY_PROFILE:-taskbox-notary}" --wait | tee "$WORK/notary.txt"
-  grep -q "status: Accepted" "$WORK/notary.txt" || { echo "failed: notarization wasn't accepted (above); xcrun notarytool log ID --keychain-profile ${NOTARY_PROFILE:-taskbox-notary} says why"; exit 1; }
+  xcrun notarytool submit "$PKG" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait | tee "$WORK/notary.txt"
+  grep -q "status: Accepted" "$WORK/notary.txt" || { echo "failed: Apple didn't accept the pkg for notarization (above); xcrun notarytool log ID says why"; exit 1; }
   xcrun stapler staple "$PKG"
   xcrun stapler validate "$PKG"
   spctl -a -vv -t install "$PKG"

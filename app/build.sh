@@ -1,13 +1,13 @@
 #!/bin/bash
 # Builds Taskbox.app in BUILD (default app/build.noindex, which Spotlight doesn't index): the Swift menu-bar app, the bun-compiled engine (the CLI and the background
-# process) in Contents/Helpers, and the LaunchAgent that SMAppService registers. With IDENTITY (a Developer ID
-# Application SHA-1 from the keychain) it signs with the hardened runtime and a secure timestamp, else ad hoc.
-# --notarize then submits it with the keychain profile taskbox-notary and staples the ticket. A dev build without
-# IDENTITY is signed with an Apple Development certificate if the keychain has one, else ad hoc (see below).
-# KIND=release builds the app as it ships (is.seams.taskbox); KIND=dev, the default without IDENTITY, builds a
-# separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts), so a dev build never
-# registers over the installed app or is found in its place.
-# Usage: [IDENTITY=SHA1] [KIND=release|dev] [BUN=path] [BUILD=dir] app/build.sh [--notarize]
+# process) in Contents/Helpers, Sparkle (pinned in versions.json) in Contents/Frameworks, and the LaunchAgent that SMAppService
+# registers. With IDENTITY (a Developer ID Application identity in the keychain) it signs with the hardened runtime and a
+# secure timestamp, else ad hoc. A dev build without IDENTITY is signed with an Apple Development certificate if the
+# keychain has one, else ad hoc (see below). Notarizing is release/build.sh's.
+# KIND=release builds the app as it ships (is.seams.taskbox, updated by Sparkle); KIND=dev, the default without IDENTITY,
+# builds a separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts) with no update feed, so a dev
+# build never registers over the installed app, is found in its place, or updates itself to a release.
+# Usage: [IDENTITY=SHA1] [KIND=release|dev] [BUN=path] [BUILD=dir] app/build.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
@@ -17,6 +17,24 @@ bun=${BUN:-bun}
 version=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' "$repo/src/shell/service.ts")
 pin=$(sed -n 's|.*bun-v\([0-9.]*\)/bun-darwin-aarch64.zip.*|\1|p' "$repo/versions.json")
 [ "$("$bun" --version)" = "$pin" ] || echo "note: bun $("$bun" --version) builds this engine; releases use the pinned bun $pin" >&2
+# Sparkle compares CFBundleVersion and reads nothing after a "-", so it is numeric: X.Y.Z.N for X.Y.Z-rc.N, and
+# X.Y.Z.10000 for the release X.Y.Z, after every one of its candidates.
+bundle_version=$(printf '%s\n' "$version" | sed -E -e 's/^([0-9]+\.[0-9]+\.[0-9]+)-rc\.([0-9]+)$/\1.\2/' -e 's/^([0-9]+\.[0-9]+\.[0-9]+)$/\1.10000/')
+[[ "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "SHELL_VERSION $version isn't X.Y.Z or X.Y.Z-rc.N" >&2; exit 2; }
+
+# Sparkle at its pin in versions.json, checked by hash, kept in a cache between builds.
+sparkle_url=$(/usr/bin/plutil -extract sparkle.url raw -o - "$repo/versions.json")
+sparkle_sha=$(/usr/bin/plutil -extract sparkle.sha256 raw -o - "$repo/versions.json")
+sparkle="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build/sparkle-$sparkle_sha"
+if [ ! -d "$sparkle/Sparkle.framework" ]; then
+  echo "downloading Sparkle from $sparkle_url ..." >&2
+  mkdir -p "$sparkle.part"
+  /usr/bin/curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$sparkle.part/sparkle.tar.xz" "$sparkle_url"
+  [ "$(/usr/bin/shasum -a 256 "$sparkle.part/sparkle.tar.xz" | cut -c1-64)" = "$sparkle_sha" ] || { rm -rf "$sparkle.part"; echo "failed: the Sparkle download doesn't match its pin in versions.json" >&2; exit 1; }
+  /usr/bin/tar -xf "$sparkle.part/sparkle.tar.xz" -C "$sparkle.part" Sparkle.framework bin/sign_update LICENSE
+  rm -f "$sparkle.part/sparkle.tar.xz"
+  rm -rf "$sparkle" && mv "$sparkle.part" "$sparkle"
+fi
 
 if [ -n "${IDENTITY:-}" ]; then kind=${KIND:-release}; else kind=${KIND:-dev}; fi
 case "$kind" in
@@ -26,12 +44,18 @@ case "$kind" in
 esac
 
 rm -rf "$out"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents" "$app/Contents/Frameworks"
 (cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null)
+# Sparkle without its XPC services: taskbox isn't sandboxed, and they are only for sandboxed apps.
+/usr/bin/ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
 /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 \
+  -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   -o "$app/Contents/MacOS/Taskbox" "$here"/Sources/*.swift
-sed -e "s/VERSION/$version/g" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
+sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$version</<string>$bundle_version</" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
   "$here/Info.plist" > "$app/Contents/Info.plist"
+# A dev build has no feed: Updates.swift starts Sparkle only in an app that names one.
+[ "$kind" = release ] || /usr/bin/plutil -remove SUFeedURL "$app/Contents/Info.plist"
 sed -e "s/is\.seams\.taskbox\.agent/$id.agent/" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
   "$here/is.seams.taskbox.agent.plist" > "$app/Contents/Library/LaunchAgents/$id.agent.plist"
 # The release keys the engine pins, and a change of them signed by the keys before, for the updater to check.
@@ -51,19 +75,18 @@ if [ -z "${IDENTITY:-}" ] && [ "$kind" = dev ]; then
   [ -n "$dev_identity" ] || echo "note: no Apple Development certificate in the keychain, so this dev build is signed ad hoc; after a rebuild macOS may stop its background process until Taskbox Dev registers it again" >&2
 fi
 
-# Inside out: the engine with its one entitlement, then the app around it.
+# Inside out, never --deep: Sparkle's helpers and the framework, the engine with its one entitlement, then the app
+# around them (Sparkle's sandboxing guide). The hardened runtime's library validation takes only a framework signed by
+# the app's own team, so an ad hoc build's app runs without it.
 if [ -n "${IDENTITY:-}" ]; then sign=(--timestamp --sign "$IDENTITY")
 elif [ -n "${dev_identity:-}" ]; then sign=(--sign "$dev_identity")
 else sign=(--sign -); fi
+fw="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do
+  /usr/bin/codesign --force --options runtime "${sign[@]}" "$f"
+done
 /usr/bin/codesign --force --options runtime "${sign[@]}" --entitlements "$here/engine.entitlements" "$app/Contents/Helpers/taskbox"
-/usr/bin/codesign --force --options runtime "${sign[@]}" "$app"
+if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"
+else /usr/bin/codesign --force --options runtime "${sign[@]}" "$app"; fi
 /usr/bin/codesign --verify --deep --strict "$app"
-
-if [ "${1:-}" = --notarize ]; then
-  /usr/bin/ditto -c -k --keepParent "$app" "$out/Taskbox.zip"
-  /usr/bin/xcrun notarytool submit "$out/Taskbox.zip" --keychain-profile taskbox-notary --wait | tee "$out/notary.txt"
-  grep -q "status: Accepted" "$out/notary.txt" || { echo "notarization wasn't accepted: see above" >&2; exit 1; }
-  /usr/bin/xcrun stapler staple "$app"
-  rm "$out/Taskbox.zip" "$out/notary.txt"
-fi
 echo "built $app ($version, $kind: $id)"
