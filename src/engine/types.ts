@@ -85,6 +85,10 @@ export interface JobProgress {
 export const STEPS_MAX = 100;
 export const STEP_NAME_MAX = 80;
 
+// The id taskbox gives a job sent without --id: it says nothing about the job. A box that makes every job
+// private takes only these, as run --private gives only these.
+export const RANDOM_ID = /^(job|exec)-[0-9a-f]{8}$/;
+
 export interface ItemSpec {
   id: string;
   kind: WorkKind;

@@ -32,9 +32,9 @@ export const QUIT_TELL_MS = 5_000; // and this long for paired Macs to hear it s
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
-export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since"] as const;
+export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since", "outputs-got"] as const;
 export type Op = (typeof OPS)[number];
-const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it" };
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived" };
 const PLACE_EVERY_MS = 5_000;
 export const PRIVATE_KEPT_MS = 24 * 3600_000; // a private item's log and outputs, at most this long after it ends
 const sizeOf = (f: string) => {
@@ -656,14 +656,16 @@ export class Agent {
     return { ok: true, text: streams ? c.text : plainLog(c.text), offset: c.offset, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state), ...(it.progress ? { progress: it.progress } : {}) };
   }
 
-  // The item's outputs archive here, or why there is none.
-  outputsOf(id: string, asker = this.model.self.name): { ok: true; file: string } | { ok: false; why: string } {
+  // The item's outputs archive here, or why there is none. private: the sender says once they have arrived
+  // (outputsGot), and they go.
+  outputsOf(id: string, asker = this.model.self.name): { ok: true; file: string; private?: true } | { ok: false; why: string } {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
     const file = folderIn(this.itemDir(id)).outputs;
-    if (existsSync(file)) return { ok: true, file };
+    if (existsSync(file)) return { ok: true, file, ...(it.private ? { private: true as const } : {}) };
     if (!isFinal(it.state)) return { ok: false, why: `${id} is ${it.state}: its outputs come back once it ends` };
+    if (it.private) return { ok: false, why: `${id}'s outputs aren't on ${this.model.self.name}: it is private, so they went once they were fetched, or 24 h after it ended. If it left nothing in out/, there were none` };
     return { ok: false, why: `${id} left nothing in its out/ folder, so there are no outputs to bring back: a job's outputs are the files its command writes into out/` };
   }
 
@@ -698,8 +700,18 @@ export class Agent {
     return { ok: true, text: b.text, offset: b.offset, state: b.state, ...(typeof b.reason === "string" ? { reason: b.reason } : {}), final: b.final === true, ...progress };
   }
 
+  // The sender has a private job's outputs where it asked for them: they leave this Mac. Only once they have
+  // arrived, so a fetch that broke off, or didn't unpack, can be tried again (until 24 h after it ended).
+  outputsGot(id: string, asker = this.model.self.name): { ok: true } | { ok: false; why: string } {
+    const no = this.readable(id, asker);
+    if (no) return { ok: false, why: no };
+    const it = this.model.items[id]!;
+    if (it.private && isFinal(it.state)) rmSync(folderIn(this.itemDir(id)).outputs, { force: true });
+    return { ok: true };
+  }
+
   // A paired Mac's item outputs, fetched into this Mac's folder and checked against the size and hash it signed.
-  async fetchOutputs(peer: string, id: string): Promise<{ ok: true; file: string } | { ok: false; why: string }> {
+  async fetchOutputs(peer: string, id: string): Promise<{ ok: true; file: string; private?: true } | { ok: false; why: string }> {
     const address = this.shell.addresses[peer];
     if (!address || this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `${this.model.self.name} isn't paired with ${peer}: taskbox pair ${peer}` };
     const dir = join(this.d.paths.dir, "fetched");
@@ -718,7 +730,7 @@ export class Agent {
     if (!a.ok) return rmSync(file, { force: true }), a;
     const got = await hashFile(file).catch(() => undefined);
     if (!got || got.size !== a.body.size || got.sha256 !== a.body.sha256) return rmSync(file, { force: true }), { ok: false, why: `${id}'s outputs from ${peer} don't match the size and sha256 it signed: try again` };
-    return { ok: true, file };
+    return { ok: true, file, ...(a.body.private === true ? { private: true as const } : {}) };
   }
 
   // Once the work runs, or ends without running, its secrets have been delivered or never will be: they leave the
@@ -864,15 +876,15 @@ export class Agent {
   }
 
   // A paired Mac asks for an item's outputs: the file to send, and the signed reply naming its size and sha256.
-  async receiveDownload(raw: unknown): Promise<{ reply: Envelope; file?: string; drop?: boolean }> {
+  async receiveDownload(raw: unknown): Promise<{ reply: Envelope; file?: string }> {
     const r = await this.opened(raw);
     if ("reply" in r) return { reply: r.reply };
     if (r.m.kind !== "outputs" || typeof r.m.body.id !== "string") return { reply: await r.say({ refused: "not a request for outputs" }) };
     const o = this.outputsOf(r.m.body.id, r.m.from);
     if (!o.ok) return { reply: await r.say({ refused: o.why }) };
     const h = await hashFile(o.file);
-    // A private job's outputs go once they have been sent to the Mac that placed it.
-    return { reply: await r.say({ size: h.size, sha256: h.sha256 }), file: o.file, ...(this.model.items[r.m.body.id]?.private ? { drop: true } : {}) };
+    // A private job's stay until the Mac that placed it says they arrived (outputs-got).
+    return { reply: await r.say({ size: h.size, sha256: h.sha256, ...(o.private ? { private: true } : {}) }), file: o.file };
   }
 
   // An envelope opened, checked fresh, and from a Mac this one has paired with; or the refusal to send back.
@@ -929,6 +941,11 @@ export class Agent {
         if (typeof m.body.id !== "string") return reply({ refused: "not a log request" });
         const c = this.logOf(m.body.id, Number(m.body.offset ?? 0), m.from, m.body.streams === true);
         return reply(c.ok ? { ...c } : { refused: c.why });
+      }
+      case "outputs-got": {
+        if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
+        const r = this.outputsGot(String(m.body.id ?? ""), m.from);
+        return reply(r.ok ? {} : { refused: r.why });
       }
       // A paired Mac manages this one (pairing is the consent): it may read about it and its VMs, and stop one.
       case "restart":

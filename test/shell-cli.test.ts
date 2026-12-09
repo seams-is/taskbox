@@ -1,7 +1,7 @@
 // The CLI as a thin client of the background process, and setup as the engine's setup machine: checks shown
 // and never changed, the account bound by UID and GeneratedUID, then announced to peers.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Account, type Offers, pairingGrant, peerOffers, status } from "../src/engine/index.ts";
@@ -214,6 +214,46 @@ describe("commands", () => {
     // This Mac sent it, so it sees its checklist.
     expect(await c.go("job", "show", id)).toBe(0);
     expect(c.out).toContain("  ▸ Build client-x  0 s so far");
+  });
+
+  test("a box that makes every job private refuses a chosen id, and gives the job a random one", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    expect(await c.go("offer", "vm,private")).toBe(0);
+    expect(await c.go("run", "--kind", "linux", "--id", "client-x-build", "--detach", "--", "make")).toBe(1);
+    expect(c.out.at(-1)).toBe("box makes every job private, so it takes only a random id: leave out --id and taskbox picks one");
+    expect(a.agent.model.items["client-x-build"]).toBeUndefined();
+    expect(await c.go("run", "--kind", "linux", "--detach", "--", "make")).toBe(0);
+    const [id] = Object.keys(a.agent.model.items);
+    expect(id).toMatch(/^job-[0-9a-f]{8}$/);
+    expect(a.agent.model.items[id!]!.private).toBe(true);
+  });
+
+  test("a private job's outputs leave this Mac once they are unpacked where asked; one that didn't unpack keeps them", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    expect(await c.go("run", "--kind", "linux", "--private", "--detach", "--", "make")).toBe(0);
+    const id = Object.keys(a.agent.model.items)[0]!;
+    a.agent.local({ type: "cancel", id });
+    await settle();
+    const kept = join(a.agent.d.paths.items, id, "outputs.tar");
+    writeFileSync(kept, "tar");
+    const into = join(c.dir, "out");
+    c.io.unpack = async () => `the outputs couldn't be unpacked into ${into}: No space left on device`;
+    expect(await c.go("job", "outputs", id, into)).toBe(1);
+    expect(existsSync(kept)).toBe(true);
+    c.io.unpack = async () => undefined;
+    expect(await c.go("job", "outputs", id, into)).toBe(0);
+    expect(c.out.at(-1)).toBe(`${id}'s outputs are in ${into}`);
+    expect(existsSync(kept)).toBe(false);
+    expect(await c.go("job", "outputs", id, into)).toBe(1);
+    expect(c.out.at(-1)).toBe(`${id}'s outputs aren't on box: it is private, so they went once they were fetched, or 24 h after it ended. If it left nothing in out/, there were none`);
   });
 
   test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {

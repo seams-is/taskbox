@@ -144,7 +144,7 @@ test.serial("a job's code streams to the box over HTTP, and its log and outputs 
     const got = await a.agent.fetchOutputs("mac-b", "j");
     if (!got.ok) throw new Error(got.why);
     expect((await Bun.file(got.file).bytes()).length).toBeGreaterThan(0);
-    // A private job's outputs leave the box once they have been sent to the Mac that placed it.
+    // A private job's outputs leave the box once the Mac that placed it says they arrived, not as they are sent.
     expect((await a.agent.remote("mac-b", { type: "submit", item: { id: "p", kind: "linux", shape: "job", memoryGB: 2, private: true } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], outputs: ["out"] })).ok).toBe(true);
     await settle();
     await new Promise((r) => setTimeout(r, 200));
@@ -152,7 +152,10 @@ test.serial("a job's code streams to the box over HTTP, and its log and outputs 
     expect(existsSync(kept)).toBe(true);
     const mine = await a.agent.fetchOutputs("mac-b", "p");
     if (!mine.ok) throw new Error(mine.why);
+    expect(mine.private).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
+    expect(existsSync(kept)).toBe(true);
+    expect(await a.agent.remoteOp("mac-b", "outputs-got", { id: "p" })).toEqual({ ok: true, body: {} });
     expect(existsSync(kept)).toBe(false);
     // A plain message over its limit is refused before it is read whole.
     const big = await fetch(`http://${at}/v1`, { method: "POST", body: "x".repeat(300 * 1024) });

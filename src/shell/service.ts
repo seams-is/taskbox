@@ -214,6 +214,11 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       const id = String(req.id);
       return (on ? a.fetchOutputs(on, id) : Promise.resolve(a.outputsOf(id))).then(done);
     }
+    // They arrived where the person asked: a private job's leave the Mac that ran it.
+    case "outputs-got": {
+      const id = String(req.id);
+      return (on ? a.remoteOp(on, "outputs-got", { id }) : Promise.resolve(a.outputsGot(id))).then((r) => done(r.ok ? { ok: true } : r));
+    }
     case "checks":
       return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered) } : r));
     // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow).
