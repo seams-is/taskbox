@@ -1,7 +1,8 @@
 // Where the background process keeps its files, and the one state file: the engine's stored model plus the
 // shell's own small records, written whole and atomically (a temp file, fsync, rename, fsync the folder), so a
-// crash or power cut leaves the old file or the new one, never half of either.
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+// crash or power cut leaves the old file or the new one, never half of either. The copy before each save stays
+// beside it (state.prev.json), so a state file damaged on disk is recovered from it, losing only the last change.
+import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
 import { checkInvariants, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
@@ -47,6 +48,31 @@ export const freshShell = (): ShellRecord => ({ addresses: {}, starts: [], runni
 
 export class Unreadable extends Error {}
 
+// The copy saved just before the latest: a hard link to the old file, so keeping it costs no write.
+export const prevOf = (path: string) => path.replace(/\.json$/, ".prev.json");
+// A state file taskbox couldn't read, kept beside the state for a bug report, then deleted by taskbox after
+// DAMAGED_KEPT_MS, as long as a finished job's record is kept.
+const DAMAGED = /^state\.damaged-.+\.json$/;
+export const DAMAGED_KEPT_MS = 30 * 24 * 3600_000;
+// Deletes the kept files older than DAMAGED_KEPT_MS (their time is when they were kept). Returns those deleted.
+export function dropDamaged(dir: string, now: number): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((f) => DAMAGED.test(f));
+  } catch {
+    return [];
+  }
+  return names.map((f) => join(dir, f)).filter((f) => {
+    try {
+      if (now - statSync(f).mtimeMs < DAMAGED_KEPT_MS) return false;
+      rmSync(f, { force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function save(path: string, model: Model, shell: ShellRecord): void {
   const text = `${JSON.stringify({ v: 1, model: stored(model), shell } satisfies Saved)}\n`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -58,6 +84,7 @@ export function save(path: string, model: Model, shell: ShellRecord): void {
   } finally {
     closeSync(fd);
   }
+  keepPrevious(path);
   renameSync(tmp, path);
   const d = openSync(dirname(path), "r");
   try {
@@ -67,9 +94,61 @@ export function save(path: string, model: Model, shell: ShellRecord): void {
   }
 }
 
-// Undefined when there is no state yet. A file that is there but can't be read is never taken for none:
-// starting fresh over it would forget the items it holds.
-export function load(path: string, self: { name: string; uid: number }, version: string, now: number): { model: Model; shell: ShellRecord } | undefined {
+// The state file as it stands becomes the previous copy, replacing the last one in one rename. Never in the way
+// of a save: with no state file (none yet, or one just kept aside) the last copy stays.
+function keepPrevious(path: string): void {
+  const prev = prevOf(path);
+  const tmp = `${prev}.tmp-${process.pid}`;
+  try {
+    rmSync(tmp, { force: true });
+    linkSync(path, tmp);
+    renameSync(tmp, prev);
+  } catch {
+    rmSync(tmp, { force: true });
+  }
+}
+
+// What load recovered from, when the state file couldn't be read: the copy before it, or nothing (fresh). kept:
+// where the files it couldn't read now are. why: what was wrong, for the log.
+export interface Damaged {
+  from: "previous" | "fresh";
+  kept: string[];
+  why: string;
+}
+type Self = { name: string; uid: number };
+
+// Undefined when there is no state yet. A file that is there but can't be read is never taken for none, nor
+// left in place: it is kept aside as state.damaged-TIME.json, and the state comes from the copy before it, or,
+// when that can't be read either (kept aside too), starts afresh. damaged says which, so the person is told.
+export function load(path: string, self: Self, version: string, now: number): { model: Model; shell: ShellRecord; damaged?: Damaged } | undefined {
+  let why: string;
+  try {
+    return read(path, self, version, now);
+  } catch (e) {
+    if (!(e instanceof Unreadable)) throw e;
+    why = e.message;
+  }
+  const kept = [keepAside(path, now)];
+  const prev = prevOf(path);
+  try {
+    const got = read(prev, self, version, now);
+    if (got) return { ...got, damaged: { from: "previous", kept, why } };
+  } catch (e) {
+    if (!(e instanceof Unreadable)) throw e;
+    kept.push(keepAside(prev, now, "-previous"));
+    why = `${why}; ${e.message}`;
+  }
+  return { model: create(self, version), shell: freshShell(), damaged: { from: "fresh", kept, why } };
+}
+
+function keepAside(file: string, now: number, tag = ""): string {
+  const to = join(dirname(file), `state.damaged-${new Date(now).toISOString().replace(/[:.]/g, "-")}${tag}.json`);
+  renameSync(file, to);
+  utimesSync(to, now / 1000, now / 1000); // kept now: its 30 days start here
+  return to;
+}
+
+function read(path: string, self: Self, version: string, now: number): { model: Model; shell: ShellRecord } | undefined {
   let text: string;
   try {
     text = readFileSync(path, "utf8");

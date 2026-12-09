@@ -1,8 +1,8 @@
-// The invariants (state-machine.md section 5: the 14, and the services' 15 to 17), as checks. The engine runs them on every step's result and
+// The invariants (state-machine.md section 5: the 14, the services' 15 to 17, and 18 and 19), as checks. The engine runs them on every step's result and
 // refuses a step that would break one; the tests also try to break each. Invariant 8 is about the tables
 // themselves, so it is checked once, here, when the module loads.
 import { load } from "./computed.ts";
-import { reach } from "./observed.ts";
+import { awakeSince, reach } from "./observed.ts";
 import { ROWS } from "./tables.ts";
 import { MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
@@ -168,10 +168,11 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
+    // Time the Mac slept isn't counted: no check could reach it then (SV.woke).
     n: 17, name: "Live needs a passing check",
     check: (m, c) => {
-      const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || c.now - s.checkedAt > SERVICE_CHECK_MS));
-      return bad ? `${bad.id} is live with no passing check in the last 2 min` : undefined;
+      const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || awakeSince(m.facts, s.checkedAt, c.now) > SERVICE_CHECK_MS));
+      return bad ? `${bad.id} is live with no passing check in the last 2 min it was awake` : undefined;
     },
   },
   {
@@ -186,6 +187,18 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const e = c.event;
       const it = e.type === "item-start-failed" ? m.items[e.id] : undefined;
       return it?.private && e.type === "item-start-failed" && e.why && e.why !== e.reason && it.ending?.reason === e.why ? `${it.id} is private but its reason is its executor's words` : undefined;
+    },
+  },
+  {
+    // Each deadline runs on time the Mac was awake: a wake moves every lease still running on by the sleep, so
+    // nothing times out for it. Work that really died fails at once with its true reason (item-lost).
+    n: 19, name: "Nothing times out for time the Mac slept",
+    check: (m, c) => {
+      const e = c.event;
+      if (e.type !== "woke") return undefined;
+      const short = (p: Item | Service, n?: Item | Service) => p.lease !== undefined && n?.state === p.state && (n.lease ?? 0) < p.lease + e.slept;
+      const bad = Object.values(c.prev.items).find((p) => short(p, m.items[p.id])) ?? Object.values(c.prev.services).find((p) => short(p, m.services[p.id]));
+      return bad ? `${bad.id} is ${bad.state} and its lease didn't move on by the sleep` : undefined;
     },
   },
 ];

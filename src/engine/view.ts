@@ -1,7 +1,7 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
 import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
-import { reach } from "./observed.ts";
+import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
@@ -233,9 +233,10 @@ export interface View {
   banner?: string;
 }
 
-// The items a peer held at its last read that are still open, once that read is 3 min old: "lost contact".
-export function lostContact(p: Peer, now: number): string[] {
-  if (p.pairing !== "paired" || !p.read || now - p.read.at < LOST_MS) return [];
+// The items a peer held at its last read that are still open, once that read is 3 min old in time this Mac
+// was awake: "lost contact".
+export function lostContact(p: Peer, f: Facts, now: number): string[] {
+  if (p.pairing !== "paired" || !p.read || awakeSince(f, p.read.at, now) < LOST_MS) return [];
   return p.read.status.items.filter((i) => !isFinal(i.state)).map((i) => i.id);
 }
 
@@ -244,7 +245,7 @@ export function view(m: Model, now: number): View {
   const self = headline(mine);
   const peers = Object.values(m.peers).map((p) => {
     const offers = p.pairing === "paired" ? peerOffers(p.read?.status) : undefined;
-    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, now), ...(offers ? { offers } : {}) };
+    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now), ...(offers ? { offers } : {}) };
   });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];

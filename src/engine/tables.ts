@@ -405,6 +405,8 @@ const by = (c: Ctx) => `by ${who(c)}`;
 const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : `only ${item(c).from}, which placed ${c.key}, or ${c.m.self.name} can ${c.e.type} it`);
 const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "not this outcome");
 const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease current");
+// The Mac slept: a sleep is some time. Each deadline that was running moves on by it (W.woke, SV.woke).
+const asleep = (c: Ctx) => (Number.isFinite(E<"woke">(c).slept) && E<"woke">(c).slept > 0 ? undefined : "a sleep is some time");
 const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state === "running").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
 
 const itemRows: Row[] = [
@@ -547,7 +549,9 @@ const itemRows: Row[] = [
       const e = E<"warm-took-job">(c);
       const w = c.m.warm[e.vm]!;
       delete c.m.warm[e.vm];
-      const it = create(c, { ...e.item, kind: w.kind, github: true, memoryGB: w.memoryGB }, "github");
+      // A GitHub job runs in the warm VM that took it: its kind and size are the VM's, and it is never whole-Mac.
+      const { wholeMac: _, ...spec } = e.item;
+      const it = create(c, { ...spec, kind: w.kind, github: true, memoryGB: w.memoryGB }, "github");
       it.vm = e.vm;
       it.ran = true;
       it.startedAt = c.now;
@@ -574,6 +578,14 @@ const itemRows: Row[] = [
       if (doing && it.state === "starting") it.doing = doing;
       else if (doing !== undefined) delete it.doing;
     },
+  },
+  {
+    // The Mac slept, and its VMs with it: no item times out for time the Mac slept. One that really ended
+    // while it slept fails with its true reason when its executor says so (item-lost), not as timed out.
+    // Asking moves on too: nobody could answer this Mac while it slept.
+    id: "W.woke", dim: "item", on: ["woke"], from: ["asking", "starting", "running", "ending"], to: KEEP,
+    guard: (c) => asleep(c) ?? (item(c).lease === undefined ? "no lease" : undefined),
+    run: (c) => void (item(c).lease! += E<"woke">(c).slept),
   },
   {
     // The job's checklist: shown, never stored, and it moves nothing. What a job says about itself changes only
@@ -713,6 +725,9 @@ const serviceRows: Row[] = [
       else if (doing !== undefined) delete sv.doing;
     },
   },
+  // The Mac slept: its outside checks and deadlines move on by the sleep. Its lifetime doesn't: a service closes
+  // at its time and never later (invariant 15), so one whose time passed while the Mac slept closes now (SV6).
+  { id: "SV.woke", dim: "service", on: ["woke"], from: ["starting", "live", "closing"], to: KEEP, guard: (c) => asleep(c) ?? (svc(c).lease === undefined ? "no lease" : undefined), run: (c) => void (svc(c).lease! += E<"woke">(c).slept) },
   { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
   { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
   {
@@ -916,6 +931,7 @@ const sessionRows: Row[] = (
 // --- The box's settings and observed facts ---------------------------------------------------------------
 
 const QUITTING = "taskbox is quitting on this Mac";
+const SLEEPS_KEPT = 8;
 const boxRows: Row[] = [
   // Quit: what runs here ends now, open services close and warm VMs stop; nothing new starts while they do.
   // Queued and asking work waits for the next start. Facts aren't stored, so that start clears quitting.
@@ -946,6 +962,16 @@ const boxRows: Row[] = [
       if (caps) c.m.settings.caps = { ...caps };
       // A token never stays on a box that now takes no secrets: its services close.
       if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
+    },
+  },
+  {
+    // The Mac slept: its own heartbeat didn't stall, and a paired Mac's silence while it slept isn't held against
+    // it. The latest few sleeps are kept (facts, never stored); a pairing code's 5 min stay wall-clock time.
+    id: "B.woke", dim: "box", on: ["woke"], from: ["box"], to: "box", guard: asleep,
+    run: (c) => {
+      const ms = E<"woke">(c).slept;
+      const f = c.m.facts;
+      c.m.facts = { ...f, slept: [...(f.slept ?? []), { at: c.now, ms }].slice(-SLEEPS_KEPT), ...(f.beat ? { beat: { until: f.beat.until + ms } } : {}) };
     },
   },
   {

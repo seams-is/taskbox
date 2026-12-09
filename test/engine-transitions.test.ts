@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
-  type Model, SERVICE_START_MS, status, view,
+  type Model, RUN_LEASE_MS, SERVICE_START_MS, status, view,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
@@ -667,9 +667,9 @@ describe("the computed and observed dimensions", () => {
     expect(SESSION_TRANSITIONS.map((t) => `${t.from}>${t.to}`).sort()).toEqual(["down>logged-in", "down>logged-out", "logged-in>down", "logged-in>logged-out", "logged-out>down", "logged-out>logged-in"]);
   });
 
-  test("each event type is taken by one dimension, so a step names exactly one instance", () => {
+  test("each event type is taken by one dimension, so a step names exactly one instance (a start and a wake act on every one)", () => {
     const dims = new Map<string, Set<string>>();
-    for (const r of ROWS) for (const t of r.on) if (t !== "tick" && t !== "cascade" && t !== "agent-started") dims.set(t, new Set([...(dims.get(t) ?? []), r.dim]));
+    for (const r of ROWS) for (const t of r.on) if (t !== "tick" && t !== "cascade" && t !== "agent-started" && t !== "woke") dims.set(t, new Set([...(dims.get(t) ?? []), r.dim]));
     expect([...dims].filter(([, d]) => d.size > 1)).toEqual([]);
     expect(step(create({ name: BOX, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
   });
@@ -972,5 +972,119 @@ describe("SV.beat: a service downloading its image", () => {
     expect(b.service("web").state).toBe("closing");
     expect(b.service("web").doing).toBeUndefined();
     expect(b.service("web").ending!.reason).toMatch(/not live within 5 min/);
+  });
+});
+
+describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
+  const URL = "https://quiet-river-1234.trycloudflare.com";
+  // The Mac sleeps for ms: the clock moves on and nothing runs, then the shell says so before anything else.
+  const sleep = (b: Box, ms: number) => b.at(ms).ok({ type: "woke", slept: ms });
+
+  test("W.woke: every lease of an asking, starting, running or ending item moves on by the sleep, so none times out for it", () => {
+    const b = installed({ ...ALL_OFFERS, ask: true }, MANY);
+    paired(b);
+    b.submit({ id: "ask", kind: "host" }, b.from(MAC_B, KEY_B, false));
+    b.submit({ id: "start" });
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    b.submit({ id: "end" });
+    b.ok({ type: "item-up", id: "end" });
+    b.ok({ type: "item-finished", id: "end", result: "exit 0" });
+    expect(["ask", "start", "run", "end"].map((id) => b.item(id).state)).toEqual(["asking", "starting", "running", "ending"]);
+    const leases = ["ask", "start", "run", "end"].map((id) => b.item(id).lease!);
+    const r = sleep(b, 30 * H);
+    expect(r.fired).toEqual(expect.arrayContaining(["W.woke(ask)", "W.woke(start)", "W.woke(run)", "W.woke(end)", "B.woke"]));
+    expect(["ask", "start", "run", "end"].map((id) => b.item(id).lease)).toEqual(leases.map((l) => l + 30 * H));
+    expect(["ask", "start", "run", "end"].map((id) => b.item(id).state)).toEqual(["asking", "starting", "running", "ending"]);
+    // Its lease still runs on time awake: a job that stops beating times out 3 min after the wake, not before.
+    b.tick(RUN_LEASE_MS - S);
+    expect(b.item("run").state).toBe("running");
+    b.tick(2 * S);
+    expect(b.item("run")).toMatchObject({ state: "ending", ending: { to: "failed", reason: "timed-out" } });
+  });
+
+  test("without the wake, the same sleep would time the work out: the row is what saves it", () => {
+    const b = installed();
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    b.tick(2 * H);
+    expect(b.item("run").ending).toEqual({ to: "failed", reason: "timed-out" });
+  });
+
+  test("a job that really ended while the Mac slept fails with its true reason, not as timed out", () => {
+    const b = installed();
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    sleep(b, 2 * H);
+    b.tick();
+    b.ok({ type: "item-lost", id: "run", reason: "vm" });
+    b.ok({ type: "cleaned-up", id: "run" });
+    expect(b.item("run")).toMatchObject({ state: "failed", reason: "lost: vm" });
+  });
+
+  test("W.woke, SV.woke, B.woke: a sleep that is no time moves nothing", () => {
+    const b = installed();
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    const before = structuredClone(b.m);
+    for (const slept of [0, -M, Number.NaN]) {
+      const r = b.ok({ type: "woke", slept });
+      expect(r.fired).toEqual([]);
+      expect(b.m).toEqual(before);
+    }
+  });
+
+  test("SV.woke: a service's checks and deadlines move on by the sleep; its lifetime doesn't, so one whose time passed closes", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.serve({ id: "web", forMs: 3 * H });
+    b.ok({ type: "service-live", id: "web", url: URL });
+    b.serve({ id: "short", forMs: H });
+    b.ok({ type: "service-live", id: "short", url: URL });
+    b.serve({ id: "boot" });
+    b.serve({ id: "bye" });
+    b.ok({ type: "close", by: b.me(), id: "bye" });
+    const leases = ["web", "boot", "bye"].map((id) => b.service(id).lease!);
+    const until = b.service("web").until;
+    const r = sleep(b, 2 * H);
+    expect(r.fired).toEqual(expect.arrayContaining(["SV.woke(web)", "SV.woke(boot)", "SV.woke(bye)", "SV6(short)"]));
+    expect(b.service("web")).toMatchObject({ state: "live", lease: leases[0]! + 2 * H, until });
+    expect(b.service("boot")).toMatchObject({ state: "starting", lease: leases[1]! + 2 * H });
+    expect(b.service("bye")).toMatchObject({ state: "closing", lease: leases[2]! + 2 * H });
+    expect(b.service("short")).toMatchObject({ state: "closing", ending: { to: "closed", reason: "its time ran out" } });
+  });
+
+  test("B.woke: the heartbeat's deadline moves on, so a sleep never reads as taskbox stalling; the last sleeps are kept", () => {
+    const b = installed();
+    b.ok({ type: "facts", facts: { beat: { until: b.now + M } } });
+    sleep(b, 2 * H);
+    expect(b.m.facts.beat!.until).toBe(b.now + M);
+    expect(view(b.m, b.now).self.word).toBe("Ready");
+    for (let i = 0; i < 10; i++) sleep(b.at(M), H);
+    expect(b.m.facts.slept).toHaveLength(8);
+    expect(b.m.facts.slept!.at(-1)).toEqual({ at: b.now, ms: H });
+  });
+
+  test("a paired Mac read before the sleep shows Stale with its age, not Offline or lost contact, until this Mac has been awake 3 min", () => {
+    const b = paired(installed());
+    answer(b, MAC_B, { items: [{ id: "theirs", state: "running", from: BOX, kind: "linux" }] });
+    const read = b.now;
+    sleep(b, 2 * H);
+    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("stale");
+    expect(view(b.m, b.now).peers[0]!.headline).toMatchObject({ grey: true, asOf: read });
+    expect(view(b.m, b.now).alarms.filter((a) => a.kind === "lost-contact")).toEqual([]);
+    b.tick(3 * M + S);
+    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("offline");
+    expect(view(b.m, b.now).alarms.map((a) => a.kind)).toContain("lost-contact");
+    // A read after the wake is judged by the clock again: the sleep before it isn't counted.
+    answer(b, MAC_B);
+    b.tick(3 * M + S);
+    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("offline");
+  });
+
+  test("a pairing code stays wall-clock time: 5 min, sleep or no sleep", () => {
+    const b = installed();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_C, code: "111111", key: KEY_C });
+    sleep(b, 10 * M);
+    expect(b.m.peers[MAC_C]!.pairing).toBe("not-paired");
   });
 });

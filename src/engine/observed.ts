@@ -16,8 +16,8 @@ export const sessionTransition = (from: SessionState, to: SessionState) => SESSI
 export const REACH_TRANSITIONS = [
   { id: "R1", from: "fresh", to: "stale", trigger: "no answer for 40 s" },
   { id: "R2", from: "stale", to: "fresh", trigger: "answer" },
-  { id: "R3", from: "stale", to: "offline", trigger: "3 min, Tailscale says peer offline" },
-  { id: "R4", from: "stale", to: "not-answering", trigger: "3 min, Tailscale says peer online" },
+  { id: "R3", from: "stale", to: "offline", trigger: "3 min of this Mac awake, Tailscale says peer offline" },
+  { id: "R4", from: "stale", to: "not-answering", trigger: "3 min of this Mac awake, Tailscale says peer online" },
   { id: "R5", from: "offline", to: "fresh", trigger: "answer" },
   { id: "R6", from: "not-answering", to: "fresh", trigger: "answer" },
   { id: "R7", from: "offline", to: "not-answering", trigger: "Tailscale sees it come online" },
@@ -27,12 +27,17 @@ export const REACH_TRANSITIONS = [
   { id: "R11", from: "version-mismatch", to: "stale", trigger: "no answer for 40 s" },
 ] as const;
 
+// How long this Mac was awake since t: a paired Mac couldn't answer one that slept (B.woke).
+export const awakeSince = (f: Facts, t: number, now: number) => now - t - (f.slept ?? []).reduce((n, s) => n + (s.at > t ? s.ms : 0), 0);
+
 // Reach exists only for a paired Mac. While this Mac is itself offline every peer stays Stale, never Offline.
+// Fresh is judged by the clock, so a read from before a sleep is shown greyed with its age; lost by the time
+// this Mac was awake, so waking never makes a paired Mac look Offline before it had a chance to answer.
 export function reach(p: Peer, f: Facts, now: number): ReachState | undefined {
   if (p.pairing !== "paired") return undefined;
   if (!f.tailnet.selfOnline) return "stale";
-  const age = now - (p.read?.at ?? p.watchingSince);
-  if (age < STALE_MS && p.read) return compatible(p.read.protocol, PROTOCOL) ? "fresh" : "version-mismatch";
-  if (age < LOST_MS) return "stale";
+  const since = p.read?.at ?? p.watchingSince;
+  if (now - since < STALE_MS && p.read) return compatible(p.read.protocol, PROTOCOL) ? "fresh" : "version-mismatch";
+  if (awakeSince(f, since, now) < LOST_MS) return "stale";
   return f.tailnet.peers[p.name] ? "not-answering" : "offline";
 }

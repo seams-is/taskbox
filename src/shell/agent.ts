@@ -15,7 +15,7 @@ import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
 import type { DeviceKey } from "./keys.ts";
 import { skKeyProblem } from "./sshsig.ts";
-import { freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
+import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
@@ -25,6 +25,9 @@ import { randomBytes } from "node:crypto";
 import { say } from "../copy/copy.ts";
 
 export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeouts and starts
+// No step for this long while the turns run means the Mac slept (or its clock jumped): the engine is told, so
+// nothing times out for it (W.woke). A turn is at most TURN_MS late while the Mac is awake.
+export const WOKE_MS = 3 * TURN_MS;
 export const BEAT_MS = 60_000; // the agent's own heartbeat reaches this far; a stalled loop reads Failing after it plus grace
 export const READ_TIMEOUT_MS = 20_000; // a peer read gives up after this (peers.ts)
 export const QUIT_WAIT_MS = 30_000; // Quit waits this long for cancelled work to clean up
@@ -145,6 +148,8 @@ export class Agent {
   private peerOps = new Map<string, readonly string[] | undefined>();
   // A restart asked for while work runs: who asked. It happens at the first turn with none.
   private restartFor?: string;
+  // When the engine last took a step, while the turns run: a gap past WOKE_MS is a sleep. 0: not watching.
+  private stepped = 0;
 
   constructor(readonly d: AgentDeps) {}
 
@@ -161,10 +166,14 @@ export class Agent {
     this.shell = got?.shell ?? freshShell();
     const boot = await this.d.host.boot().catch(() => "");
     const crashed = this.shell.running && !!boot && this.shell.boot === boot;
+    const damaged = got?.damaged;
     this.started = {
       at: this.now,
-      why: !got ? "first start" : got.model.install.version !== this.d.version ? `updated from ${got.model.install.version}` : crashed ? "restarted after it stopped unexpectedly" : boot && this.shell.boot !== boot ? "the Mac started up" : "restarted",
+      why: damaged
+        ? damaged.from === "previous" ? "its saved state was damaged: recovered from the copy before it" : "its saved state was damaged: started afresh"
+        : !got ? "first start" : got.model.install.version !== this.d.version ? `updated from ${got.model.install.version}` : crashed ? "restarted after it stopped unexpectedly" : boot && this.shell.boot !== boot ? "the Mac started up" : "restarted",
     };
+    if (damaged) this.damaged(damaged);
     if (crashed) this.shell.starts.push(this.now);
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);
     this.shell.running = true;
@@ -175,6 +184,7 @@ export class Agent {
     const alive = (await Promise.all(this.d.executors.map((x) => x.alive(this.ctx).catch(() => [] as string[])))).flat();
     this.apply({ type: "agent-started", version: this.d.version, alive });
     if (o.loop !== false) {
+      this.stepped = this.now;
       this.stops.push(this.d.clock.every(TURN_MS, () => void this.turn()));
       this.stops.push(this.d.clock.every(READ_EVERY_MS, () => void this.readPeers()));
     }
@@ -217,9 +227,18 @@ export class Agent {
     await Promise.all(this.d.executors.map((x) => x.halt?.().catch((e) => this.d.log(`bug: ${x.name} couldn't stop its work: ${(e as Error).message}`))));
   }
 
+  // What the person is told, once, in the activity feed, when the state file couldn't be read: what happened,
+  // what it means, what to do, and where the kept copy is. taskbox deletes that copy itself after 30 days.
+  private damaged(d: Damaged): void {
+    const files = d.kept.join(" and ");
+    this.d.log(`its saved state couldn't be read (${d.why}); kept as ${files}; ${d.from === "previous" ? "recovered from the copy before it" : "started afresh"}`);
+    this.notice(d.from === "previous" ? say("state.damaged-previous", { files }) : say("state.damaged-fresh", { files }));
+  }
+
   // The only way the model changes. Saved before any effect runs, so a crash between the two re-asks
   // for the effect at the next start rather than losing the change.
   apply(e: Event): Result {
+    this.wake();
     const r = step(this.model, e, this.now);
     if (r.refused) {
       if (r.refused.bug) this.d.log(`bug: ${e.type} refused${r.refused.from ? ` from ${r.refused.from}` : ""}: ${r.refused.why}`);
@@ -240,6 +259,20 @@ export class Agent {
     for (const f of r.effects) queueMicrotask(() => void this.run(f));
     this.tellWatchers();
     return r;
+  }
+
+  // The turns run every TURN_MS while the Mac is awake: a longer gap since the last step is a sleep (or a clock
+  // jump), so the engine hears of it before any other event, which might otherwise time out work that only
+  // slept. Paired Macs are read again at once: none could answer while this Mac slept.
+  private wake(): void {
+    if (!this.stepped) return;
+    const gap = this.now - this.stepped;
+    this.stepped = this.now;
+    if (gap <= WOKE_MS) return;
+    const slept = gap - TURN_MS;
+    this.d.log(`this Mac slept or its clock jumped: ${Math.round(slept / 1000)} s without a turn; every lease moves on by that`);
+    this.apply({ type: "woke", slept });
+    queueMicrotask(() => void this.readPeers());
   }
 
   private tellWatchers(): void {
@@ -450,6 +483,7 @@ export class Agent {
       if (this.restartFor && idle(this.model)) this.restart(this.restartFor, true);
       for (const id of this.tokens.keys()) if (!["starting", "live"].includes(this.model.services[id]?.state ?? "")) this.tokens.delete(id);
       this.dropPrivate();
+      for (const f of dropDamaged(this.d.paths.dir, this.now)) this.d.log(`deleted ${f}: a damaged state file is kept 30 days`);
     } finally {
       this.turning = false;
     }
