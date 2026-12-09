@@ -12,6 +12,8 @@
 `release/selftest-upgrade.sh` installs the candidate's pkg over a running older taskbox in fresh Tart VMs (a host job running; a Mac left mid-setup): the job isn't cut and the background process restarts on the new version. With `--self-update DIR|VERSION` (a signed release) the old install also updates itself to it with no pkg: `--old 4.0.0-rc.N --self-update 4.0.0-rc.N+1` needs no build.
 Run it before every release on the box, or any Mac that runs VMs and isn't one; `--dry-run` prints its plan. One runs at a time; all it says is also kept in `output.log` in its log folder.
 
+`release/selftest-net.sh MAC` runs a probe as a Linux and a macOS job on MAC and checks what its VMs can reach: the internet over IPv4, and not MAC, its LAN, the tailnet, link-local or any IPv6. DNS must answer from a public resolver, never from MAC's. Run it on the box after each update.
+
 The build leaves the engine and the pkg and nothing else: the app is built in a temp folder and deleted. A release runs only from `/Applications/Taskbox.app`. A copy anywhere else does nothing: the app offers to move it there or open the installed one, and its engine refuses to run. A build signed ad hoc runs anywhere.
 
 The app's updater downloads `statement.json`, `statement.json.sig` and `Taskbox-vVERSION.pkg` from the newest release on its channel (a candidate takes candidates and the final release; a final release only final ones), set up or partway through setup. A release it can't take (unsigned, broken, or a key change still waiting) is skipped for the next newer one, and checks that fail 14 days in a row show "updates are stuck". `taskbox update MAC` has a paired Mac do it now.

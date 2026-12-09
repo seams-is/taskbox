@@ -71,7 +71,7 @@ describe("the kit", () => {
 });
 
 describe("the scripts", () => {
-  for (const f of ["selftest.sh", "selftest-box.sh", "selftest-guest.sh"]) {
+  for (const f of ["selftest.sh", "selftest-box.sh", "selftest-guest.sh", "selftest-net.sh", "selftest-net-guest.sh"]) {
     test(`${f} parses`, () => {
       expect(spawnSync("/bin/sh", ["-n", join(REPO, "release", f)]).status).toBe(0);
     });
@@ -88,6 +88,14 @@ describe("the scripts", () => {
     const r = sh("selftest.sh", "not-a-version");
     expect(r.status).toBe(2);
     expect(r.stdout + r.stderr).toContain("release/selftest.sh VERSION");
+  });
+
+  test("the network self-test needs a Mac's name, and one kind at most", () => {
+    for (const args of [[], ["--kind", "linux"], ["the-box", "--kind", "windows"], ["the-box", "extra"]]) {
+      const r = sh("selftest-net.sh", ...args);
+      expect(r.status).toBe(2);
+      expect(r.stdout).toContain("release/selftest-net.sh MAC");
+    }
   });
 
   test.serial("the terminal types each answer only once its prompt shows, and every key arrives", () => {

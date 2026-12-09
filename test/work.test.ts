@@ -13,7 +13,10 @@ import { STARTED } from "../src/shell/work/launch.ts";
 import { WORK_EFFECTS, type WorkEffect } from "../src/shell/effects.ts";
 import { orderProblem, sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { tartRun } from "../src/shell/work/guard.ts";
-import { netArgs } from "../src/shell/work/tart.ts";
+import { netArgs, PUBLIC_DNS } from "../src/shell/work/tart.ts";
+import { LINUX_DNS, MACOS_DNS } from "../src/shell/work/vm.ts";
+import { spawnSync } from "node:child_process";
+import { chmodSync } from "node:fs";
 import { FakeVm, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
 
 // The code's archive as the submitting Mac sent it: in the item's own folder, with its size and hash.
@@ -217,6 +220,7 @@ describe("VM work", () => {
     const boot = r.mac.children.find((c) => c.o.argv[1] === "run")!;
     expect(boot.o.env.PATH!.split(":")[0]).toBe("/Library/Application Support/Taskbox/softnet");
     expect(r.mac.tartArgvs("exec").some((a) => a.includes("/usr/sbin/chpasswd"))).toBe(true);
+    expect(r.mac.tartArgvs("exec").some((a) => a.includes(LINUX_DNS) && a.slice(-PUBLIC_DNS.length).join() === PUBLIC_DNS.join())).toBe(true);
     await r.work.handle({ do: "clean-up", id: "j1" });
     expect(types(r).at(-1)).toBe("cleaned-up");
     expect(r.work.outputs("j1")).toBeDefined();
@@ -484,8 +488,52 @@ describe("pieces", () => {
     expect(tartRun("/bin/zsh -c tart run x")).toBeUndefined();
   });
 
-  test("Softnet: the box's addresses and the tailnet blocked, the box itself blocked both ways, DNS let through", () => {
+  test("Softnet: the box's addresses, the tailnet and the box itself blocked, its DNS included; nothing let through", () => {
     const a = netArgs({ bin: TART, home: "/h", softnet: SOFTNET }, ["192.168.1.20/32"]);
-    expect(a).toEqual(["--net-softnet", "--net-softnet-block=192.168.1.20/32,100.64.0.0/10,@host", "--net-softnet-allow=out proto udp @host port 53,out proto tcp @host port 53"]);
+    expect(a).toEqual(["--net-softnet", "--net-softnet-block=192.168.1.20/32,100.64.0.0/10,@host"]);
+    expect(netArgs({ bin: TART, home: "/h", softnet: null })).toEqual([]);
+  });
+
+  // The guest's DNS steps, run here with their system paths moved into a temp folder and the system tools stubbed.
+  const guestSh = (script: string, moves: Record<string, string>, path: string) => {
+    for (const [from, to] of Object.entries(moves)) script = script.replaceAll(from, to);
+    return spawnSync("/bin/sh", ["-c", script.replace("PATH=/usr/sbin:/usr/bin:/sbin:/bin", `PATH=${path}:/usr/bin:/bin`), "sh", ...PUBLIC_DNS], { encoding: "utf8" });
+  };
+  const stub = (dir: string, name: string, body: string) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  };
+
+  test("a macOS guest: every network service, a disabled one too, asks the public resolvers", () => {
+    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    stub(d, "networksetup", `if [ "$1" = -listallnetworkservices ]; then printf 'An asterisk (*) denotes that a network service is disabled.\\nEthernet\\n*Wi-Fi\\n'; else echo "$@" >> ${d}/set; fi`);
+    const r = guestSh(MACOS_DNS, { "/usr/sbin/networksetup": join(d, "networksetup") }, d);
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(d, "set"), "utf8")).toBe(`-setdnsservers Ethernet ${PUBLIC_DNS.join(" ")}\n-setdnsservers Wi-Fi ${PUBLIC_DNS.join(" ")}\n`);
+  });
+
+  test("a macOS guest that can't set a service's DNS fails its seal", () => {
+    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    stub(d, "networksetup", `if [ "$1" = -listallnetworkservices ]; then printf 'header\\nEthernet\\n'; else exit 4; fi`);
+    expect(guestSh(MACOS_DNS, { "/usr/sbin/networksetup": join(d, "networksetup") }, d).status).not.toBe(0);
+  });
+
+  test("a Linux guest: systemd-resolved asks the public resolvers for every name, and restarts", () => {
+    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    mkdirSync(join(d, "run/systemd/resolve"), { recursive: true });
+    stub(d, "systemctl", `echo "$@" >> ${d}/systemctl.log`);
+    const r = guestSh(LINUX_DNS, { "/run/": `${d}/run/`, "/etc/": `${d}/etc/` }, d);
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(d, "etc/systemd/resolved.conf.d/taskbox.conf"), "utf8")).toBe(`[Resolve]\nDNS=${PUBLIC_DNS.join(" ")}\nDomains=~.\n`);
+    expect(readFileSync(join(d, "systemctl.log"), "utf8")).toBe("restart systemd-resolved\n");
+  });
+
+  test("a Linux guest without systemd-resolved gets a plain resolv.conf", () => {
+    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    mkdirSync(join(d, "etc"));
+    writeFileSync(join(d, "etc/resolv.conf"), "nameserver 192.168.64.1\n");
+    const r = guestSh(LINUX_DNS, { "/run/": `${d}/run/`, "/etc/": `${d}/etc/` }, d);
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(d, "etc/resolv.conf"), "utf8")).toBe(PUBLIC_DNS.map((s) => `nameserver ${s}\n`).join(""));
   });
 });
