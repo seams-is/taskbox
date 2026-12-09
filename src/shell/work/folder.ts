@@ -2,6 +2,7 @@
 // outputs.tar once it ends. The log and outputs stay until fetched; the code goes when the item ends.
 import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { plain } from "../plain.ts";
 import type { Procs } from "./proc.ts";
 
 const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
@@ -30,9 +31,10 @@ export const ERR = "\u0002";
 export const NOTE = "\u0003";
 export const plainLog = (text: string) => text.replace(/^[\u0002\u0003]/gm, "");
 
-export function appendLog(f: Folder, line: string): void {
+// A line goes in made plain (plain.ts), so the job can't forge a mark or put escapes in front of whoever reads it.
+export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeof NOTE = ""): void {
   try {
-    appendFileSync(f.log, `${line}\n`, { mode: 0o600 });
+    appendFileSync(f.log, `${mark}${plain(line)}\n`, { mode: 0o600 });
   } catch {
     // The folder went (removed by hand): the line still reached the stream.
   }

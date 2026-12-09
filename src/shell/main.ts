@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG, LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
+import { plain } from "./plain.ts";
 import { checkLines, commandFor, hhmm, vmLines } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
@@ -217,6 +218,9 @@ export const agentSkew = (r: Record<string, unknown>, mine: string, who: string)
 };
 
 export async function main(argv: string[], io: Io, now: () => number): Promise<number> {
+  // Every line printed is made plain (plain.ts): a job's log and the words of other Macs reach the terminal as text.
+  const { out, err } = io;
+  io = { ...io, out: (l) => out(plain(l)), ...(err ? { err: (l: string) => err(plain(l)) } : {}) };
   // Said once, the first time an answer comes from another version (not in --json, whose lines are JSON only).
   const mine = io.version;
   if (mine && !argv.includes("--json")) {

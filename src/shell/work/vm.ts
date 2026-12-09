@@ -249,7 +249,7 @@ export class VmExecutor implements Executor {
     }
     try {
       run.f = freshFolder(run.f!.dir);
-      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, `${NOTE}${l}`));
+      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
       const why = await this.bootVm(run, o.image!, it.memoryGB, o.cpus);
       if (why) return this.failed(run, "vm", why);
       if (run.cleaning) return;
@@ -550,7 +550,7 @@ export class VmExecutor implements Executor {
     run.ctx.report({ type: "warm-took-job", vm: run.vm, item, ...(secrets ? { repoUsesSecrets: true } : {}) });
     if (secrets) return;
     run.stops.push(keepLease(this.d, run.ctx, item.id));
-    run.steps = new Steps(item.id, run.ctx, this.d.procs, (l) => appendLog(run.f!, `${NOTE}${l}`));
+    run.steps = new Steps(item.id, run.ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
     run.worker = new WorkerLog(run.steps);
     run.stops.push(this.d.procs.every(WORKER_EVERY_MS, () => void this.readWorker(run)));
   }

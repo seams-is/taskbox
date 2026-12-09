@@ -67,13 +67,13 @@ describe("the line protocol", () => {
     expect(t.notes).toEqual(["taskbox: 40%, Frame 160 of 400"]);
   });
 
-  test("names lose control characters and are cut to 80 characters", () => {
+  test("names are made plain and cut to 80 characters", () => {
     const t = steps();
     t.s.line(`::taskbox-step::\u001b[31mred\u001b[0m\tand ${"x".repeat(200)}`);
     t.s.finish(true);
     const name = t.last().steps[0]!.name;
     expect(name.length).toBe(80);
-    expect(name.startsWith("[31mred [0m and xx")).toBe(true);
+    expect(name.startsWith("red and xx")).toBe(true);
     expect(/[\u0000-\u001f]/.test(name)).toBe(false);
   });
 
