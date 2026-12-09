@@ -5,11 +5,10 @@
 import { blockedBy, failingNow, load, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
 import { reach } from "./observed.ts";
 import {
-  ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS, cmpVersion,
+  ASK_MS, CODE_MS, ENDING_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
 import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
-import { BUG } from "./report.ts";
 
 export type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -40,24 +39,24 @@ type Of<T extends EventType> = Extract<Event, { type: T }>;
 const E = <T extends EventType>(c: Ctx) => c.e as Of<T>;
 const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.mac : "taskbox");
 const item = (c: Ctx) => c.m.items[c.key]!;
-// Only from this Mac itself, never from a paired Mac: what it offers, removal, rollback and pairing.
+// Only from this Mac itself, never from a paired Mac: what it offers, removal and pairing.
 const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : why);
 // A row whose "to" is KEEP leaves the state as it is and changes data only.
 export const KEEP = "=";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-const ALL_INSTALL = ["not-installed", "setting-up", "installed", "updating:waiting-for-work", "updating:replacing", "updating:proving", "updating:swapping-back", "removing"];
+const ALL_INSTALL = ["not-installed", "setting-up", "installed", "removing"];
 const ALL_ITEM: readonly ItemState[] = ITEM;
-const takesWork = (m: Model) => m.install.state === "installed" || m.install.state === "updating";
+const takesWork = (m: Model) => m.install.state === "installed";
 const activeItems = (m: Model) => Object.values(m.items).filter((i) => ACTIVE.includes(i.state));
 export const openServices = (m: Model) => Object.values(m.services).filter((s) => isOpenService(s.state));
-// What runs: an update waits for it, and removal ends it first.
+// What runs: an agent restart waits for it, and removal ends it first.
 const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
 
 export function stateOf(m: Model, dim: RowDim, key: string): string {
   switch (dim) {
     case "install":
-      return m.install.state === "updating" ? `updating:${m.install.updating?.phase}` : m.install.state;
+      return m.install.state;
     case "setup":
       return m.install.setup[key as SetupStep]?.state ?? "none";
     case "need":
@@ -82,16 +81,7 @@ export function stateOf(m: Model, dim: RowDim, key: string): string {
 export function setState(m: Model, dim: RowDim, key: string, to: string, now: number): void {
   switch (dim) {
     case "install":
-      if (to.startsWith("updating:")) {
-        const u = m.install.updating!;
-        const phase = to.slice("updating:".length) as typeof u.phase;
-        if (u.phase !== phase || m.install.state !== "updating") u.phaseSince = now;
-        u.phase = phase;
-        m.install.state = "updating";
-      } else {
-        m.install.state = to as Model["install"]["state"];
-        delete m.install.updating;
-      }
+      m.install.state = to as Model["install"]["state"];
       return;
     case "setup":
       m.install.setup[key as SetupStep].state = to as StepState;
@@ -137,12 +127,7 @@ export const freshNeeds = (): Model["settings"]["needs"] => Object.fromEntries(N
 
 // --- Install ---------------------------------------------------------------------------------------------
 
-const startUpdate = (c: Ctx, to: string, rollback: boolean) => {
-  c.m.install.updating = { phase: "waiting-for-work", to, from: c.m.install.version, since: c.now, phaseSince: c.now, rollback };
-  delete c.m.install.pending;
-  stopWarm(c, "updating");
-};
-// No item and no service runs: what an update waits for (U1), and a restart after an install.
+// No item and no service runs: what a restart onto a new version of the app waits for.
 export const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
 export function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
@@ -200,96 +185,6 @@ const installRows: Row[] = [
     },
   },
   {
-    id: "I4", dim: "install", on: ["update-now"], from: ["installed"], to: "updating:waiting-for-work",
-    guard: (c) => {
-      const e = E<"update-now">(c);
-      if (e.rollback && e.by.mac !== c.m.self.name) return "rollback is done at the Mac itself";
-      if (!e.verified) return `v${e.version} failed its signature or notarization check, so it won't be installed. This is ${BUG}.`;
-      if (c.m.install.bad.includes(e.version) && !e.rollback) return `v${e.version} failed its check here before. Update to a newer release.`;
-      const d = cmpVersion(e.version, c.m.install.version);
-      if (d === 0) return `already on v${e.version}`;
-      if (d < 0 && !e.rollback) return `v${e.version} is older than v${c.m.install.version}: use Rollback to go back.`;
-      if (d > 0 && e.rollback) return `v${e.version} is newer: use Update, not Rollback.`;
-      return undefined;
-    },
-    run: (c) => startUpdate(c, E<"update-now">(c).version, !!E<"update-now">(c).rollback),
-  },
-  {
-    id: "I4", dim: "install", on: ["tick"], from: ["installed"], to: "updating:waiting-for-work",
-    guard: (c) => {
-      const p = c.m.install.pending;
-      if (!p || c.now < p.at) return "nothing to install yet";
-      return idle(c.m) || c.now - p.at >= IDLE_WAIT_MS ? undefined : "waiting for an idle moment";
-    },
-    run: (c) => startUpdate(c, c.m.install.pending!.version, false),
-  },
-  {
-    id: "I4.x", dim: "install", on: ["update-downloaded"], from: ["installed", "updating:waiting-for-work", "updating:replacing", "updating:proving", "updating:swapping-back"], to: KEEP,
-    guard: (c) => {
-      const e = E<"update-downloaded">(c);
-      if (!e.verified) return `v${e.version} failed its signature check`;
-      if (c.m.install.bad.includes(e.version)) return `v${e.version} failed its check here before`;
-      return cmpVersion(e.version, c.m.install.version) > 0 ? undefined : `v${e.version} isn't newer`;
-    },
-    run: (c) => {
-      c.m.install.pending = { version: E<"update-downloaded">(c).version, at: c.now };
-    },
-  },
-  {
-    id: "U1", dim: "install", on: ["tick"], from: ["updating:waiting-for-work"], to: "updating:replacing",
-    guard: (c) => (idle(c.m) ? undefined : "waiting for work to finish"),
-    run: (c) => {
-      const u = c.m.install.updating!;
-      c.out.push({ do: "write-marker", to: u.to, from: u.from, since: c.now }, { do: "swap-app", to: u.to });
-    },
-  },
-  {
-    id: "U2", dim: "install", on: ["swapped", "agent-started"], from: ["updating:replacing"], to: "updating:proving",
-    guard: (c) => {
-      const v = c.e.type === "swapped" ? c.e.version : c.e.type === "agent-started" ? c.e.version : "";
-      return v === c.m.install.updating!.to ? undefined : `running v${v}, not v${c.m.install.updating!.to}`;
-    },
-    run: (c) => {
-      c.m.install.previous = c.m.install.updating!.from;
-      c.out.push({ do: "run-proof" });
-    },
-  },
-  {
-    id: "U3", dim: "install", on: ["proof-failed", "tick", "agent-started"], from: ["updating:proving"], to: "updating:swapping-back",
-    guard: (c) => (c.e.type === "proof-failed" || c.now - c.m.install.updating!.phaseSince >= PROOF_MS ? undefined : "still proving"),
-    run: (c) => {
-      c.out.push({ do: "swap-back", to: c.m.install.updating!.from });
-    },
-  },
-  {
-    id: "I5", dim: "install", on: ["proof-passed"], from: ["updating:proving"], to: "installed",
-    run: (c) => {
-      const u = c.m.install.updating!;
-      c.m.install.version = u.to;
-      c.m.install.previous = u.from;
-      if (c.m.install.pending && cmpVersion(c.m.install.pending.version, u.to) <= 0) delete c.m.install.pending;
-      c.out.push({ do: "delete-marker" }, { do: "announce", what: "version" }, { do: "prune-copies", keep: u.from });
-    },
-  },
-  {
-    id: "I6", dim: "install", on: ["cancel-update"], from: ["updating:waiting-for-work"], to: "installed",
-    run: (c) => {
-      // Offered again in an hour.
-      c.m.install.pending = { version: c.m.install.updating!.to, at: c.now + 3600_000 };
-    },
-  },
-  {
-    id: "I7", dim: "install", on: ["swapped-back", "agent-started"], from: ["updating:swapping-back"], to: "installed",
-    guard: (c) => (c.e.type === "agent-started" && c.e.version !== c.m.install.updating!.from ? "the swap back hasn't happened yet" : undefined),
-    run: (c) => {
-      const u = c.m.install.updating!;
-      c.m.install.version = u.from;
-      c.m.install.bad = [...new Set([...c.m.install.bad, u.to])];
-      if (c.m.install.pending?.version === u.to) delete c.m.install.pending;
-      c.out.push({ do: "delete-marker" }, { do: "notify", text: `v${u.to} failed its check; back on v${u.from}. This is ${BUG}.` });
-    },
-  },
-  {
     id: "I8", dim: "install", on: ["remove"], from: ["installed"], to: "removing",
     guard: (c) => {
       const e = E<"remove">(c);
@@ -317,12 +212,12 @@ const installRows: Row[] = [
     },
   },
   {
-    id: "I10", dim: "install", on: ["app-trashed"], from: ["setting-up", "installed", "updating:waiting-for-work"], to: "not-installed",
+    id: "I10", dim: "install", on: ["app-trashed"], from: ["setting-up", "installed"], to: "not-installed",
     // The binding and kept state stay, so a later pkg install returns to Installed (I1).
     run: (c) => endAll(c, "interrupt", "interrupted: taskbox was put in the Trash"),
   },
   {
-    id: "I11", dim: "install", on: ["set-up-again"], from: ["installed", "updating:waiting-for-work"], to: "setting-up",
+    id: "I11", dim: "install", on: ["set-up-again"], from: ["installed"], to: "setting-up",
     guard: (c) => {
       const e = E<"set-up-again">(c);
       if (e.by.mac !== c.m.self.name || !e.by.person) return "set up again needs a person at this Mac";
@@ -340,7 +235,7 @@ const installRows: Row[] = [
     },
   },
   {
-    id: "I.account", dim: "install", on: ["account-read"], from: ["setting-up", "installed", "updating:waiting-for-work", "updating:proving"], to: KEEP,
+    id: "I.account", dim: "install", on: ["account-read"], from: ["setting-up", "installed"], to: KEEP,
     guard: (c) => {
       const a = E<"account-read">(c).account;
       const b = c.m.install.account;
@@ -354,21 +249,12 @@ const installRows: Row[] = [
   },
   {
     id: "REC", dim: "install", on: ["agent-started"], from: ALL_INSTALL, to: KEEP,
-    // Recovery at every agent start. The marker rows (U2, U3, I7) and W14 fire beside it; this re-asks the
-    // shell for the idempotent step the stored state is part way through, and sweeps.
+    // Recovery at every agent start. W14 fires beside it; this re-asks the shell for the idempotent step the
+    // stored state is part way through, and sweeps. An update (Sparkle) or a pkg replaced the app: the version
+    // that starts is the one installed.
     run: (c) => {
-      const u = c.m.install.updating;
-      if (u?.phase === "replacing" && E<"agent-started">(c).version !== u.to) c.out.push({ do: "swap-app", to: u.to });
-      if (u?.phase === "proving") c.out.push({ do: "run-proof" });
-      if (u?.phase === "swapping-back" && E<"agent-started">(c).version !== u.from) c.out.push({ do: "swap-back", to: u.from });
       if (c.m.install.state === "removing") c.out.push({ do: "run-removal" });
-      // A pkg installed over a running taskbox: the version that starts is the one installed. Installer
-      // replaced the app, so no copy of the version that ran before is kept: nothing to go back to until the
-      // next update keeps one (I5). An older copy kept from an earlier update is never what going back means.
-      if (!u && c.m.install.version !== E<"agent-started">(c).version) {
-        c.m.install.version = E<"agent-started">(c).version;
-        delete c.m.install.previous;
-      }
+      c.m.install.version = E<"agent-started">(c).version;
       for (const w of Object.keys(c.m.warm)) if (!E<"agent-started">(c).alive.includes(w)) c.go("WV2", w);
       c.out.push({ do: "delete-stale-runners" });
       sweep(c);
@@ -487,7 +373,7 @@ const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   return it;
 };
 export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
-  if (m.install.state !== "installed") return m.install.state === "updating" ? "updating" : "not installed";
+  if (m.install.state !== "installed") return "not installed";
   if (m.facts.session !== "logged-in") return "the box's user isn't logged in";
   if (m.facts.quitting) return QUITTING;
   if (m.admission.state === "paused") return "paused";
@@ -652,7 +538,7 @@ const itemRows: Row[] = [
     guard: (c) => {
       const e = E<"warm-took-job">(c);
       if (!c.m.warm[e.vm]) return `${e.vm} isn't a warm VM of this box`;
-      if (c.m.install.state !== "installed" || c.m.facts.session !== "logged-in") return "not taking work while updating, removing or logged out";
+      if (c.m.install.state !== "installed" || c.m.facts.session !== "logged-in") return "not taking work while removing or logged out";
       if (c.m.admission.state === "paused") return "paused";
       if (c.m.settings.offers.noSecrets && e.repoUsesSecrets) return "this box takes no jobs from repos that use secrets";
       return ID.test(e.item.id) ? undefined : "bad item id";

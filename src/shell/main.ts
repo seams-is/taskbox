@@ -110,10 +110,8 @@ the Mac named as its last word.
                                          after a confirmation (--yes skips it); it stays stopped until you
                                          open Taskbox, run taskbox start, or log in again
   taskbox start                          start it again
-  taskbox update [MAC] [--check] [--from DIR]
-                                         install the newest release once no work runs, here or on a paired
-                                         Mac (DIR: a downloaded release, on this Mac)
-  taskbox rollback                       go back to the version kept from the last update
+  taskbox update [MAC]                   check for the newest release now and install it, here or on a
+                                         paired Mac (Taskbox also checks every hour by itself)
   taskbox connect github                 connect GitHub for GitHub jobs: asks for the organisation, then
                                          GitHub makes and installs this Mac's App in the browser; run
                                          again, it reads GitHub again and opens what needs fixing
@@ -503,19 +501,9 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "update": {
       const { on, ws } = await macOf(rest);
       if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-      if (on && typeof flags.from === "string") return fail(`--from takes a release folder on this Mac. Copy it to ${on} and run taskbox update --from DIR there, or run taskbox update ${on} to have it download the newest release.`);
-      const r = await io.call({ op: "update", ...(on ? { on } : {}), ...(typeof flags.from === "string" ? { from: resolve(flags.from) } : {}), ...(flags.check ? { check: true } : {}) });
+      const r = await io.call({ op: "update", ...(on ? { on } : {}) });
       if (!r.ok) return fail(whyOf(r));
-      const at = on ? `${on}: ` : "";
-      if (r.checking === true) return io.out(`${at}checking for the newest release, and installing it once no work runs. taskbox about ${on} shows its version.`), 0;
-      if (typeof r.none === "string") return io.out(`${at}Nothing to update: ${r.none}.`), 0;
-      if (typeof r.ready === "string") return io.out(`${at}v${r.ready} is downloaded and checked. taskbox update${on ? ` ${on}` : ""} installs it once no work runs.`), 0;
-      if (r.setup === true) return io.out(`${at}Updating to v${r.version}: the app is swapped and taskbox restarts on it once no setup step is running; setup carries on where it was.`), 0;
-      return io.out(`${at}Updating to v${r.version}: it waits for running work to finish, then swaps the app and proves the new version (taskbox status shows each step).`), 0;
-    }
-    case "rollback": {
-      const r = await io.call({ op: "rollback" });
-      return answer(r, `Going back to v${r.version}: once no work runs. taskbox status shows it.`);
+      return io.out(`${on ? `${on}: ` : ""}Taskbox is checking for the newest release. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about${on ? ` ${on}` : ""} shows its version.`), 0;
     }
     case "connect": {
       if (rest[0] !== "github") return fail("taskbox connects only GitHub: taskbox connect github");

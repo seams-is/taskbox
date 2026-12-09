@@ -51,11 +51,6 @@ const FACTS: { [T in Fact["type"]]: Extract<Fact, { type: T }> } = {
   requirement: { type: "requirement", need: "tools", state: "failed" },
   "account-read": { type: "account-read", account: { uid: 502, guid: "g", name: "other" } },
   "app-trashed": { type: "app-trashed" },
-  "update-downloaded": { type: "update-downloaded", version: "9.0.0", verified: true },
-  swapped: { type: "swapped", version: "9.0.0" },
-  "proof-passed": { type: "proof-passed" },
-  "proof-failed": { type: "proof-failed" },
-  "swapped-back": { type: "swapped-back" },
   "removal-done": { type: "removal-done" },
   "agent-started": { type: "agent-started", version: "4.0.0", alive: [] },
   "item-up": { type: "item-up", id: "job-a1" },
@@ -104,7 +99,7 @@ describe("a paired Mac sends only commands", () => {
   test("a command done only at the box itself is refused from a paired Mac, and says where to do it", async () => {
     const { b, c } = await three();
     const here = (Object.keys(SENDERS) as Command["type"][]).filter((t) => SENDERS[t] === "here");
-    expect(here.sort()).toEqual(["cancel-pairing", "cancel-setup", "cancel-update", "confirm-code", "forget", "pair", "quit", "remove", "run-elsewhere", "set-offers", "set-up-again"]);
+    expect(here.sort()).toEqual(["cancel-pairing", "cancel-setup", "confirm-code", "forget", "pair", "quit", "remove", "run-elsewhere", "set-offers", "set-up-again"]);
     for (const type of here) {
       const before = state(b);
       const r = await c.agent.remote("taskbox-1", { type, peer: "mac-a", id: "job-a1", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);

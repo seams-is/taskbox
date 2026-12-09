@@ -164,7 +164,7 @@ const AGAIN_MS: Record<Need, Partial<Record<NeedState, number>>> = {
 const judging = new WeakMap<Agent, { busy: Map<Need, Promise<void>>; tried: Partial<Record<Need, number>> }>();
 export async function resumeNeeds(a: Agent, h: SetupHost, now: number, force: readonly Need[] = []): Promise<void> {
   const m = a.model;
-  if (!m.install.account || !["setting-up", "installed", "updating"].includes(m.install.state)) return;
+  if (!m.install.account || !["setting-up", "installed"].includes(m.install.state)) return;
   const o = m.settings.offers;
   const j = judging.get(a) ?? { busy: new Map<Need, Promise<void>>(), tried: {} };
   judging.set(a, j);

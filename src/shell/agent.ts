@@ -15,7 +15,6 @@ import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
 import type { DeviceKey } from "./keys.ts";
 import { skKeyProblem } from "./sshsig.ts";
-import { readMarker, writeMarker } from "./update/marker.ts";
 import { freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
@@ -85,10 +84,8 @@ export interface AgentDeps {
   lifecycle: Lifecycle;
   notify(text: string): void;
   log(line: string): void;
-  // Judges a command before the engine sees it, from here or a paired Mac (the updater: what "verified" means).
-  vet?(c: Command): Command | string;
-  // taskbox update here, asked by a paired Mac (service.ts updateHere): its answer, or that it goes on.
-  update?(o: { check: boolean }): Promise<Record<string, unknown>>;
+  // taskbox update here, or asked by a paired Mac: Taskbox's Sparkle checks now (update/restart.ts).
+  update?(): Promise<Record<string, unknown>>;
   // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
   about?(): Promise<MacPart>;
   // Ends this process cleanly; launchd starts it again. Without it (a test, a checkout), it can't restart itself.
@@ -154,8 +151,8 @@ export class Agent {
     return this.d.clock.now();
   }
 
-  // Load or create, then recovery: the update marker's phase is in the model, so agent-started lets the engine
-  // fail what was interrupted (W14), sweep leaked VMs and re-ask for the step an update or removal was in.
+  // Load or create, then recovery: agent-started lets the engine fail what was interrupted (W14), sweep leaked
+  // VMs, re-ask for the step removal was in, and take the version that started as the one installed.
   async start(o: { loop?: boolean } = {}): Promise<void> {
     mkdirSync(this.d.paths.dir, { recursive: true, mode: 0o700 });
     const got = load(this.d.paths.state, this.d.self, this.d.version, this.now);
@@ -163,10 +160,9 @@ export class Agent {
     this.shell = got?.shell ?? freshShell();
     const boot = await this.d.host.boot().catch(() => "");
     const crashed = this.shell.running && !!boot && this.shell.boot === boot;
-    const mark = readMarker(this.d.paths.marker);
     this.started = {
       at: this.now,
-      why: mark?.to === this.d.version ? `updated from ${mark.from}` : mark?.back ? `went back from ${mark.to}` : !got ? "first start" : crashed ? "restarted after it stopped unexpectedly" : boot && this.shell.boot !== boot ? "the Mac started up" : "restarted",
+      why: !got ? "first start" : got.model.install.version !== this.d.version ? `updated from ${got.model.install.version}` : crashed ? "restarted after it stopped unexpectedly" : boot && this.shell.boot !== boot ? "the Mac started up" : "restarted",
     };
     if (crashed) this.shell.starts.push(this.now);
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);
@@ -295,9 +291,7 @@ export class Agent {
   }
 
   private command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
-    const v = this.d.vet ? this.d.vet(cmd) : cmd;
-    if (typeof v === "string") return { ok: false, why: v };
-    let c = v;
+    let c = cmd;
     if (needsPerson(c)) {
       const why = this.person(c, proof);
       if (why) return { ok: false, why };
@@ -344,7 +338,7 @@ export class Agent {
       version: this.d.version,
       pid: process.pid,
       started: this.started,
-      install: { state: i.state, version: i.version, ...(i.previous ? { previous: i.previous } : {}), ...(i.pending ? { pending: i.pending.version } : {}), ...(i.updating ? { updating: `${i.updating.from} to ${i.updating.to}, ${i.updating.phase}` } : {}) },
+      install: { state: i.state, version: i.version },
       ...mac,
     };
     return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
@@ -543,10 +537,6 @@ export class Agent {
           if (a.ok || /cancelled|done|failed|denied|no item/.test(a.why)) this.apply({ type: "cancel-delivered", peer: e.peer, id: e.id });
           return;
         }
-        case "write-marker":
-          return writeMarker(this.d.paths.marker, { to: e.to, from: e.from, since: e.since });
-        case "delete-marker":
-          return rmSync(this.d.paths.marker, { force: true });
         default:
           return await this.d.lifecycle.handle(e, (f) => queueMicrotask(() => this.apply(f)));
       }
@@ -981,12 +971,12 @@ export class Agent {
         const r = await this.stopVm(String(m.body.vm ?? ""), { mac: m.from, key: o.key, at: m.at });
         return reply(r.ok ? { said: r.said } : { refused: r.why });
       }
-      // A paired Mac may have this one check for the newest release and install it once no work runs.
+      // A paired Mac may have this one's Sparkle check for the newest release now, and install it.
       case "update": {
         if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
         this.d.log(`${m.from} asked this Mac to update`);
-        const r = this.d.update ? await this.d.update({ check: m.body.check === true }) : { ok: false, why: `taskbox on ${me} doesn't update itself` };
-        if (r.ok && !m.body.check) this.notice(`${m.from} asked taskbox here to update`);
+        const r = this.d.update ? await this.d.update() : { ok: false, why: `taskbox on ${me} doesn't update itself` };
+        if (r.ok) this.notice(`${m.from} asked taskbox here to update`);
         return reply(r.ok ? r : { refused: String(r.why) });
       }
       case "announce": {

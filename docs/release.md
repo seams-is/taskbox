@@ -10,7 +10,7 @@ Every Mac's Taskbox.app reads that appcast with [Sparkle](https://sparkle-projec
 
 The pkg is for a first install only: its one admin approval links `/usr/local/bin/taskbox` into the app, installs Softnet and records the Mac's account. An admin account updates with no prompt; a standard account is asked for an admin's password by Sparkle.
 
-`release/selftest-person.sh` and `release/selftest-upgrade.sh` check approvals and an install over a running taskbox in fresh Tart VMs; run them on a candidate before approving its release run.
+`release/selftest.sh` and `release/selftest-person.sh` check a fresh install, the candidate's pkg over the last release, and approvals in fresh Tart VMs; run them on a candidate before approving its release run.
 
 ## Setting up the release run (once)
 

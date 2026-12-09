@@ -14,8 +14,10 @@ const mutate = (m: Model, f: (x: Model) => void) => {
 };
 const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
 
-test("there are 17, numbered as the spec numbers them: the 14, then the services' three", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+// 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
+// the app, and the agent restarts on it once no work runs.
+test("numbered as the spec numbers them: the 14 less the updater's two, then the services'", () => {
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18]);
 });
 
 describe("1. One writer per fact", () => {
@@ -101,24 +103,6 @@ describe("4. Only Installed admits", () => {
     const s = new Box();
     s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     s.no({ type: "submit", by: s.me(), item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't set up/);
-  });
-});
-
-describe("5. Updating waits for work", () => {
-  test("replacing the app under running work is caught", () => {
-    const b = installed();
-    b.submit({ id: "j" });
-    expect(broken(b.m, mutate(b.m, (x) => (x.install = { ...x.install, state: "updating", updating: { phase: "replacing", to: "4.1.0", from: "4.0.0", since: 0, phaseSince: 0, rollback: false } })))).toEqual([5]);
-  });
-  test("an update with work running waits, however many turns pass, until the work ends", () => {
-    const b = installed();
-    b.submit({ id: "j" });
-    b.ok({ type: "item-up", id: "j" });
-    b.ok({ type: "item-beat", id: "j", until: b.now + 30 * H });
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    for (let i = 0; i < 10; i++) b.tick(H);
-    expect(b.m.install.updating?.phase).toBe("waiting-for-work");
-    b.no({ type: "swapped", version: "4.1.0" });
   });
 });
 
@@ -247,18 +231,6 @@ describe("12. taskbox changes no macOS settings", () => {
     const b = installed();
     expect(broken(b.m, b.m, tick, [{ do: "set-sleep" }])).toEqual([12]);
     expect(broken(b.m, b.m, tick, [{ do: "notify" }])).toEqual([]);
-  });
-});
-
-describe("13. There is always an app that starts", () => {
-  test("the kept copy pruned before the new one proves itself is caught", () => {
-    const b = installed();
-    b.ok({ type: "update-now", by: b.me(), version: "4.1.0", verified: true });
-    b.ok({ type: "swapped", version: "4.1.0" });
-    expect(broken(b.m, b.m, tick, [{ do: "prune-copies" }])).toEqual([13]);
-    expect(broken(b.m, mutate(b.m, (x) => (x.install.updating!.from = "")))).toEqual([13]);
-    const r = b.ok({ type: "proof-passed" });
-    expect(r.effects).toContainEqual({ do: "prune-copies", keep: "4.0.0" });
   });
 });
 

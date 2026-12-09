@@ -3,7 +3,7 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHECK_INFO, OFFER_NAMES, type OfferRow } from "../engine/index.ts";
-import { RELEASES_REPO } from "./update/release.ts";
+const RELEASES_REPO = "seams-is/taskbox";
 
 export const LOG_MAX = 64 * 1024; // the most of the log one answer carries: it crosses to a paired Mac whole
 const SCAN_MAX = 4 * 1024 ** 2; // how far back --since looks

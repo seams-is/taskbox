@@ -6,7 +6,7 @@ import { reach } from "./observed.ts";
 import { ROWS } from "./tables.ts";
 import { MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
-import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE, UPDATE_PHASES } from "./types.ts";
+import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
 
 export interface StepContext {
@@ -77,13 +77,6 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
-    n: 5, name: "Updating waits for work",
-    check: (m) =>
-      m.install.state === "updating" && m.install.updating?.phase !== "waiting-for-work" && (Object.values(m.items).some((i) => ACTIVE.includes(i.state)) || openServices(m).length)
-        ? "the app is being replaced under running work"
-        : undefined,
-  },
-  {
     n: 6, name: "Capacity is never exceeded",
     check: (m, c) => {
       const l = load(m);
@@ -143,15 +136,6 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
   {
     n: 12, name: "taskbox changes no macOS settings",
     check: (_m, c) => c.effects.find((e) => !EFFECTS.includes(e.do))?.do,
-  },
-  {
-    n: 13, name: "There is always an app that starts",
-    check: (m, c) => {
-      const u = m.install.updating;
-      if (m.install.state === "updating" && (!u || !u.from)) return "updating with no previous copy to go back to";
-      const prune = c.effects.some((e) => e.do === "prune-copies");
-      return prune && !(c.prev.install.updating?.phase === "proving" && m.install.state === "installed") ? "the kept copy pruned before the new one proved itself" : undefined;
-    },
   },
   {
     n: 14, name: "Every state is visible on every paired Mac",
@@ -217,7 +201,7 @@ export function checkInvariants(m: Model, c: StepContext): Broken[] {
 // final item states, which are records. And every row names states its dimension has.
 export function checkTables(): string[] {
   const states: Record<string, readonly string[]> = {
-    install: [...INSTALL.filter((s) => s !== "updating"), ...UPDATE_PHASES.map((p) => `updating:${p}`)],
+    install: INSTALL,
     admission: ADMISSION,
     item: ITEM,
     service: SERVICE,

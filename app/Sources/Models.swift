@@ -148,10 +148,6 @@ struct Reply: Decodable {
   var code: String?
   var hello: Hello?
   var macs: [TailnetMac]? // the tailnet's Macs, for Add a Mac (src/shell/macs.ts)
-  // update's answers: nothing newer, a release downloaded and checked, or the version it's updating to.
-  var none: String?
-  var ready: String?
-  var version: String?
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
   var confirm: Bool?
   var ends: [String]?
