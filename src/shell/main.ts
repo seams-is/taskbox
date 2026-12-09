@@ -754,13 +754,17 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
   }
 }
 
-// The item's out/ folder, into dir here.
+// The item's out/ folder, into dir here. A private job's leave the Mac that ran it only once they are here.
 async function outputs(io: Io, id: string, dir: string, on?: string): Promise<boolean> {
   const r = await io.call({ op: "outputs", id, ...(on ? { on } : {}) });
   if (!r.ok) return io.out(whyOf(r)), false;
   const why = await io.unpack!(String(r.file), resolve(dir));
   if (why) return io.out(why), false;
   io.out(`${id}'s outputs are in ${resolve(dir)}`);
+  if (r.private === true) {
+    const got = await io.call({ op: "outputs-got", id, ...(on ? { on } : {}) });
+    if (!got.ok) io.out(`${on ?? "This Mac"} keeps a copy until 24 h after ${id} ended, as it couldn't be told they arrived: ${whyOf(got)}`);
+  }
   return true;
 }
 

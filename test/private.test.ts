@@ -30,16 +30,26 @@ describe("the engine", () => {
 
   test("a box that offers private makes every job it takes private, GitHub's too; a job's private never changes", () => {
     const b = installed({ ...ALL_OFFERS, private: true });
-    b.submit({ id: "j1" });
-    expect(b.m.items.j1!.private).toBe(true);
+    b.submit({ id: "job-0000000a" });
+    expect(b.m.items["job-0000000a"]!.private).toBe(true);
     b.ok({ type: "warm-wanted", vm: "tb-warm-1", kind: "linux", memoryGB: 4 });
     b.ok({ type: "warm-took-job", vm: "tb-warm-1", item: { id: "gh-warm-1", kind: "linux", shape: "job", memoryGB: 4, github: true } });
     expect(b.m.items["gh-warm-1"]!.private).toBe(true);
     // Turning it off later changes no job it already took.
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS } });
-    expect(b.m.items.j1!.private).toBe(true);
+    expect(b.m.items["job-0000000a"]!.private).toBe(true);
     b.submit({ id: "j2" });
     expect(b.m.items.j2!.private).toBeUndefined();
+  });
+
+  test("a box that makes every job private takes only taskbox's random ids: a chosen one could say what the job is about", () => {
+    const b = paired(installed({ ...ALL_OFFERS, private: true }));
+    for (const id of ["client-x-build", "job-1234", "gh-warm-1"]) {
+      const r = step(b.m, { type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 4 } }, b.now);
+      expect(r.refused?.why).toBe(`${b.m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`);
+    }
+    for (const id of ["job-9f2c01ab", "exec-00ff00ff"]) b.submit({ id, kind: "host", memoryGB: 0 }, b.from(MAC_B));
+    expect(Object.values(b.m.items).map((i) => [i.id, i.private])).toEqual([["job-9f2c01ab", true], ["exec-00ff00ff", true]]);
   });
 
   test("a private job that fails to start gives the plain reason: the executor's words stay in its log", () => {
@@ -156,5 +166,37 @@ describe("the agent", () => {
     await clock.advance(2 * H);
     await box.agent.turn();
     expect(existsSync(f.dir)).toBe(false);
+  });
+
+  test("its outputs stay through a fetch that fails, and go once the sender says they arrived", async () => {
+    const { a, box } = await pair();
+    expect((await a.agent.remote("box", { type: "submit", item: { id: "p", kind: "host", shape: "job", memoryGB: 0, private: true } }, undefined, { command: ["x"] })).ok).toBe(true);
+    await settle();
+    const f = folderIn(join(box.agent.d.paths.items, "p"));
+    writeFileSync(f.outputs, "tar");
+    // Before it ends, being told changes nothing: more may come.
+    expect(await a.agent.remoteOp("box", "outputs-got", { id: "p" })).toMatchObject({ ok: true });
+    expect(existsSync(f.outputs)).toBe(true);
+    box.agent.local({ type: "end", id: "p" });
+    await settle();
+    // A fetch whose bytes don't match what was signed fails, and the box still has them.
+    const real = await Bun.file(f.outputs).bytes();
+    const unsent = box.agent.receiveDownload.bind(box.agent);
+    box.agent.receiveDownload = async (raw) => {
+      const d = await unsent(raw);
+      writeFileSync(f.outputs, "ta"); // cut short on the way
+      return d;
+    };
+    expect(await a.agent.fetchOutputs("box", "p")).toMatchObject({ ok: false, why: expect.stringMatching(/don't match the size and sha256/) });
+    box.agent.receiveDownload = unsent;
+    writeFileSync(f.outputs, real);
+    const got = await a.agent.fetchOutputs("box", "p");
+    expect(got).toMatchObject({ ok: true, private: true });
+    expect(existsSync(f.outputs)).toBe(true);
+    // Only the sender can say so, and the box itself can't read them.
+    expect(box.agent.outputsGot("p")).toMatchObject({ ok: false, why: expect.stringMatching(/is private: only macbook/) });
+    expect(existsSync(f.outputs)).toBe(true);
+    expect(await a.agent.remoteOp("box", "outputs-got", { id: "p" })).toEqual({ ok: true, body: {} });
+    expect(existsSync(f.outputs)).toBe(false);
   });
 });

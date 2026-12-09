@@ -62,7 +62,7 @@ taskbox run --kind linux --private -- make test
 taskbox offer vm,host,private
 ```
 
-A private job gets a random id, and only the Mac that sent it sees its steps, log and outputs; they're deleted once fetched, or 24 h after it ends. Every Mac still sees that it runs, its size and who sent it. It isn't a sandbox: the box's own person could still look at its files while it runs. `private` in a Mac's offers makes every job it takes private, its GitHub jobs included.
+A private job gets a random id, and only the Mac that sent it sees its steps, log and outputs; they're deleted once they have arrived, or 24 h after it ends. Every Mac still sees that it runs, its size and who sent it. It isn't a sandbox: the box's own person could still look at its files while it runs. `private` in a Mac's offers makes every job it takes private, its GitHub jobs included, and refuses one sent with `--id`.
 
 ## GitHub jobs
 

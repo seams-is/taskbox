@@ -8,7 +8,7 @@ import {
   ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS, cmpVersion,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
+import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
 import { BUG } from "./report.ts";
 
 export type Trigger = EventType | "cascade";
@@ -472,6 +472,8 @@ function accepts(m: Model, s: ItemSpec): string | undefined {
   if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
   if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
   if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
+  // A chosen id could say what the job is about, and every Mac sees it.
+  if (o.private && !RANDOM_ID.test(s.id)) return `${m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`;
   return undefined;
 }
 // Host work, the whole Mac included, from a paired Mac waits for a person here only when this Mac asks first.
