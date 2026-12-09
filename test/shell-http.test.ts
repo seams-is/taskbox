@@ -1,5 +1,7 @@
 // Two agents over real HTTP on this Mac's loopback: hello, pairing, a signed read and a signed change.
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { realClock } from "../src/shell/clock.ts";
 import { httpTransport, peerListener, serve } from "../src/shell/net.ts";
 import { confirm, FakeClock, installed, mac, settle } from "./shell-kit.ts";
@@ -79,7 +81,6 @@ test("the listener follows the tailnet address: none while Tailscale is down, th
 
 test("the CLI over the real local socket: setup, status and a job", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
-  const { join } = await import("node:path");
   const { listen, ask, request } = await import("../src/shell/socket.ts");
   const { localHandler } = await import("../src/shell/service.ts");
   const { fileBinding } = await import("../src/shell/setup.ts");
@@ -143,6 +144,16 @@ test.serial("a job's code streams to the box over HTTP, and its log and outputs 
     const got = await a.agent.fetchOutputs("mac-b", "j");
     if (!got.ok) throw new Error(got.why);
     expect((await Bun.file(got.file).bytes()).length).toBeGreaterThan(0);
+    // A private job's outputs leave the box once they have been sent to the Mac that placed it.
+    expect((await a.agent.remote("mac-b", { type: "submit", item: { id: "p", kind: "linux", shape: "job", memoryGB: 2, private: true } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], outputs: ["out"] })).ok).toBe(true);
+    await settle();
+    await new Promise((r) => setTimeout(r, 200));
+    const kept = join(b.agent.d.paths.items, "p", "outputs.tar");
+    expect(existsSync(kept)).toBe(true);
+    const mine = await a.agent.fetchOutputs("mac-b", "p");
+    if (!mine.ok) throw new Error(mine.why);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(existsSync(kept)).toBe(false);
     // A plain message over its limit is refused before it is read whole.
     const big = await fetch(`http://${at}/v1`, { method: "POST", body: "x".repeat(300 * 1024) });
     expect(big.status).toBe(413);

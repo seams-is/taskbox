@@ -95,6 +95,9 @@ export interface ItemSpec {
   // It carries secret values; noSecrets: it must never receive any.
   secrets?: boolean;
   noSecrets?: boolean;
+  // Private: only the Mac that sent it sees what it is about (its steps, log and outputs); every Mac still sees
+  // that it runs, its size and who sent it. Set by the sender or by the box's offer, and never changed after.
+  private?: boolean;
   // Priority class, from classes.ts: lower rank goes first, then age.
   rank?: number;
   className?: string;
@@ -220,7 +223,7 @@ export interface StatusAnswer {
   warm?: number;
   warmStopping?: number;
   // step: the current step's name; n: its number; percent and text: the job's own. Older Macs leave them out.
-  items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string; step?: string; n?: number; percent?: number; text?: string }[];
+  items: { id: string; state: ItemState; from: string; kind: WorkKind; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean }[];
   // Sent once, as the Mac quits (an announce): taskbox isn't running there until it's opened again.
   stopped?: boolean;
   // Older Macs leave it out.
@@ -228,6 +231,7 @@ export interface StatusAnswer {
   // What it offers its paired Macs, each in its state, and No secrets. Older Macs leave them out.
   offered?: { type: OfferType; state: OfferState }[];
   noSecrets?: boolean;
+  private?: boolean; // every job it takes is private
 }
 
 export interface Peer {
@@ -255,6 +259,8 @@ export interface Offers {
   // Ask first: a person here approves each host job or whole-Mac workspace from another Mac. Off (the
   // default): pairing is the consent, and that work starts like any other.
   ask: boolean;
+  // Every job this box takes is private, its GitHub jobs included. Older states and apps leave it out: off.
+  private?: boolean;
 }
 
 export interface Settings {
