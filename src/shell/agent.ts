@@ -15,7 +15,7 @@ import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
 import type { DeviceKey } from "./keys.ts";
 import { skKeyProblem } from "./sshsig.ts";
-import { damagedKept, type Damaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
+import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { BUG } from "./report.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
@@ -227,15 +227,15 @@ export class Agent {
     await Promise.all(this.d.executors.map((x) => x.halt?.().catch((e) => this.d.log(`bug: ${x.name} couldn't stop its work: ${(e as Error).message}`))));
   }
 
-  // What the person is told when the state file couldn't be read: what happened, what it means, what to do.
-  // The engine's damaged-state check holds while a kept file is there (observe).
+  // What the person is told, once, in the activity feed, when the state file couldn't be read: what happened,
+  // what it means, what to do, and where the kept copy is. taskbox deletes that copy itself after 30 days.
   private damaged(d: Damaged): void {
     const files = d.kept.join(" and ");
     this.d.log(`its saved state couldn't be read (${d.why}); kept as ${files}; ${d.from === "previous" ? "recovered from the copy before it" : "started afresh"}`);
     this.notice(
       d.from === "previous"
-        ? `taskbox's saved state on this Mac was damaged, so it went back to the copy saved just before: the latest change may be missing, so check your jobs. It kept the damaged file at ${files}. This is ${BUG}; then delete that file.`
-        : `taskbox's saved state on this Mac was damaged, and so was the copy before it, so taskbox started afresh: the jobs it held are gone, and this Mac needs setting up and pairing again in Taskbox. It kept the damaged files at ${files}. This is ${BUG}; then delete those files.`,
+        ? `taskbox's saved state on this Mac was damaged, so it went back to the copy saved just before: the latest change may be missing, so check your jobs. The damaged file is kept for 30 days at ${files}. This is ${BUG}.`
+        : `taskbox's saved state on this Mac was damaged, and so was the copy before it, so taskbox started afresh: the jobs it held are gone, and this Mac needs setting up and pairing again in Taskbox. The damaged files are kept for 30 days at ${files}. This is ${BUG}.`,
     );
   }
 
@@ -485,6 +485,7 @@ export class Agent {
       if (this.restartFor && idle(this.model)) this.restart(this.restartFor, true);
       for (const id of this.tokens.keys()) if (!["starting", "live"].includes(this.model.services[id]?.state ?? "")) this.tokens.delete(id);
       this.dropPrivate();
+      for (const f of dropDamaged(this.d.paths.dir, this.now)) this.d.log(`deleted ${f}: a damaged state file is kept 30 days`);
     } finally {
       this.turning = false;
     }
@@ -509,11 +510,6 @@ export class Agent {
       }
     }
     const { addresses, ...facts } = f;
-    if (facts.failing) {
-      const failing = [...facts.failing];
-      if (damagedKept(this.d.paths.dir).length) failing.push("damaged-state");
-      facts.failing = failing;
-    }
     // The tailnet is read by address; the engine wants each paired Mac's name.
     if (facts.tailnet && addresses) facts.tailnet = { ...facts.tailnet, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
     const r = this.shell.starts;

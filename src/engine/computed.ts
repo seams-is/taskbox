@@ -96,11 +96,7 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   memory: { blocks: "all", fix: "", needsYou: false, text: "memory is short: new work waits" },
   macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: "needs macOS 26 or later", row: "waiting-for-setup" },
   clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: "the clock is more than 5 min off" },
-  // Raised while a state file taskbox couldn't read is kept beside its state (store.ts): it blocks nothing.
-  "damaged-state": {
-    blocks: "none", fix: "Report a bug", needsYou: true,
-    text: "taskbox's saved state was damaged, so it recovered what it could: check your jobs and paired Macs, report this, then delete the kept state.damaged file in ~/Library/Application Support/taskbox",
-  },
+
 };
 
 const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github">) =>

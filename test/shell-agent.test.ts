@@ -1,12 +1,11 @@
 // The background process: it owns the model, saves each change before acting on it, runs effects through
 // executors and takes their facts back, and recovers after a crash, power cut or reboot as the spec says.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeClock, FakeExecutor, installed, mac, settle, yes } from "./shell-kit.ts";
-import { prevOf } from "../src/shell/store.ts";
+import { DAMAGED_KEPT_MS, prevOf } from "../src/shell/store.ts";
 import { TURN_MS, WOKE_MS } from "../src/shell/agent.ts";
-import { CHECK_INFO } from "../src/engine/index.ts";
 
 const job = (id: string, memoryGB = 4) => ({ type: "submit" as const, item: { id, kind: "linux" as const, shape: "job" as const, memoryGB } });
 
@@ -93,7 +92,7 @@ describe("the agent", () => {
     expect(b.agent.view().self.action).toBe("Report a bug");
   });
 
-  test("a damaged state file is kept aside and the state comes from the copy saved before it; the person is told, and Needs you holds until the kept file is gone", async () => {
+  test("a damaged state file is kept aside and the state comes from the copy saved before it; the person is told once, nothing needs them, and taskbox deletes the copy after 30 days", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
@@ -115,16 +114,22 @@ describe("the agent", () => {
     expect(b.notices[0]).toContain(join(dir, kept[0]!));
     expect(b.notices[0]).toContain("a bug to report at");
     expect(b.logs.join("\n")).toContain("isn't JSON");
-    await b.agent.turn();
-    expect(b.agent.model.facts.failing).toEqual(["damaged-state"]);
-    expect(b.agent.view().self).toMatchObject({ word: "Needs you", detail: CHECK_INFO["damaged-state"].text, action: "Report a bug" });
-    expect(b.agent.view().needsYou).toHaveLength(1);
-    // Nothing it offers waits on it: the check blocks no work.
-    expect(b.agent.view().offered.every((o) => o.state === "active")).toBe(true);
-    rmSync(join(dir, kept[0]!));
+    expect(b.notices).toHaveLength(1);
+    expect(b.notices[0]).toContain("kept for 30 days");
+    expect(b.notices[0]).not.toContain("delete");
+    expect(b.agent.notices.map((n) => n.text)).toEqual([b.notices[0]!]);
     await b.agent.turn();
     expect(b.agent.model.facts.failing).toEqual([]);
     expect(b.agent.view().self.word).toBe("Ready");
+    expect(b.agent.view().needsYou).toEqual([]);
+    // Kept 30 days from when it was kept, then taskbox deletes it by itself.
+    clock.t += DAMAGED_KEPT_MS - 1000;
+    await b.agent.turn();
+    expect(existsSync(join(dir, kept[0]!))).toBe(true);
+    clock.t += 2000;
+    await b.agent.turn();
+    expect(existsSync(join(dir, kept[0]!))).toBe(false);
+    expect(b.logs.join("\n")).toContain("a damaged state file is kept 30 days");
   });
 
   test("when the copy before it is damaged too, taskbox starts afresh, keeps both, and says to set up and pair again", async () => {

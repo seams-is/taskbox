@@ -262,7 +262,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "damaged-state"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
