@@ -12,8 +12,8 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
 const ID = /^[0-9a-f]{32}$/;
 // upload: a job's code streams beside it (net.ts /v1/upload); outputs: its outputs come back beside the reply.
 // about, vm-list, vm-stop, update, restart: diagnostics and updates; outputs-got: a private job's outputs arrived, so they
-// go (agent.ts OPS). A Mac older than them refuses them as unknown.
-const KINDS = ["status", "command", "announce", "tell", "pair-ask", "pair-reveal", "reply", "read-log", "upload", "outputs", "about", "vm-list", "vm-stop", "update", "restart", "outputs-got"] as const;
+// go; items: its older jobs, a page at a time (agent.ts OPS). A Mac older than them refuses them as unknown.
+const KINDS = ["status", "command", "announce", "tell", "pair-ask", "pair-reveal", "reply", "read-log", "upload", "outputs", "about", "vm-list", "vm-stop", "update", "restart", "outputs-got", "items"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export interface Message {
