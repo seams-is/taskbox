@@ -120,7 +120,7 @@ if [ "$OS" = Darwin ]; then
 else
   name=$(getent ahostsv4 example.com 2> /dev/null | awk '{ print $1; exit }')
 fi
-if [ -n "$name" ]; then ok "names resolve (example.com is $name), so DNS answers from a public resolver"; else bad "example.com doesn't resolve; the VM's DNS must use a public resolver"; fi
+if [ -n "$name" ]; then ok "names resolve (example.com is $name)"; else bad "example.com doesn't resolve; the VM's DNS must use a public resolver"; fi
 
 if [ $FAILED -eq 0 ]; then say "network self-test: passed"; exit 0; fi
 say "network self-test: failed"
