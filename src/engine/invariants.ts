@@ -7,7 +7,7 @@ import { ROWS } from "./tables.ts";
 import { MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
 import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE, UPDATE_PHASES } from "./types.ts";
-import { peerHeadline } from "./view.ts";
+import { peerHeadline, status } from "./view.ts";
 
 export interface StepContext {
   prev: Model;
@@ -188,6 +188,20 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     check: (m, c) => {
       const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || c.now - s.checkedAt > SERVICE_CHECK_MS));
       return bad ? `${bad.id} is live with no passing check in the last 2 min` : undefined;
+    },
+  },
+  {
+    // What every Mac is told of a private job: that it runs, its size, who sent it, how far it has got. Never
+    // its step names, its text, or a reason in its executor's own words.
+    n: 18, name: "A private job shows no content",
+    check: (m, c) => {
+      const lost = Object.values(c.prev.items).find((i) => i.private && m.items[i.id] && !m.items[i.id]!.private);
+      if (lost) return `${lost.id} stopped being private`;
+      const shown = status(m, c.now, false).items.find((i) => i.private && (i.step !== undefined || i.text !== undefined));
+      if (shown) return `${shown.id} is private but its status names its step or text`;
+      const e = c.event;
+      const it = e.type === "item-start-failed" ? m.items[e.id] : undefined;
+      return it?.private && e.type === "item-start-failed" && e.why && e.why !== e.reason && it.ending?.reason === e.why ? `${it.id} is private but its reason is its executor's words` : undefined;
     },
   },
 ];

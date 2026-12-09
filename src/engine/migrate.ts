@@ -19,7 +19,7 @@ type Saved = Omit<Model, "facts" | "settings" | "install"> & {
 export function migrate(m: Saved, fresh: Model): Model {
   const old = m.install.setup ?? {};
   const setup = Object.fromEntries(SETUP_STEPS.map((s) => [s, old[s] ?? fresh.install.setup[s]])) as Model["install"]["setup"];
-  const { vm, host, github, noSecrets, ask } = { ...fresh.settings.offers, ...m.settings?.offers };
+  const { vm, host, github, noSecrets, ask, private: priv } = { ...fresh.settings.offers, ...m.settings?.offers };
   // An old step's state carries over; its words don't (they named a placeholder): the shell judges it again.
   const needs = m.settings?.needs ?? freshNeeds();
   if (!m.settings?.needs)
@@ -34,7 +34,7 @@ export function migrate(m: Saved, fresh: Model): Model {
     if (setup.agent.state !== "done") setup.agent = { state: "done", detail: "taskbox runs in the background" };
     if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: "pair with another Mac any time" };
   }
-  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask }, needs };
+  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask, ...(priv ? { private: true } : {}) }, needs };
   delete settings.hostPolicy;
   return { ...m, install: { ...m.install, setup }, settings, services: m.services ?? {}, facts: fresh.facts } as Model;
 }

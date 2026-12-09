@@ -168,6 +168,8 @@ struct SettingsSection: View {
     ("github", "GitHub jobs", "GitHub Actions jobs, each in a fresh VM"),
     ("noSecrets", "No secrets", "never take work that holds secrets: for untrusted code, such as pull requests from forks"),
     ask,
+    // The same words as run --private's (USAGE in src/shell/main.ts).
+    ("private", "Private", "only the Mac that sent a job sees its steps, log and outputs; every Mac still sees that it runs, its size and who sent it. Not a sandbox: you could still look at its files here"),
   ]
   // The same words as the CLI's (ASK_HELP in src/shell/main.ts) and setup's.
   static let ask = (key: "ask", title: "Ask first", help: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent")
@@ -239,7 +241,7 @@ struct MacRow: View {
       ForEach(items.filter(\.live)) { i in
         // A waiting item says what it waits for; a starting one, what it is doing (its image's download).
         let why = i.state == "waiting" || i.state == "starting" ? i.reason.map { ": \($0)" } ?? "" : ""
-        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)\(i.progress)")
+        Text("\(i.private == true ? "Private " : "")\(i.shape == "workspace" ? (i.private == true ? "workspace" : "Workspace") : (i.private == true ? "job" : "Job")) \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)\(i.progress)")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         // A thin bar when the job says how far it is.
         if i.state == "running", let p = i.percent { ProgressView(value: Double(min(max(p, 0), 100)), total: 100).controlSize(.mini) }

@@ -77,8 +77,9 @@ export class HostExecutor implements Executor {
     run.ctx.report({ type: "item-start-failed", id: run.id, reason: "prestart" });
   }
 
+  // A private item's notes (its commit, what failed) go to its own log only, never the Mac's.
   private note(run: HostRun, line: string): void {
-    run.ctx.log(`${run.id}: ${line}`);
+    if (!run.ctx.item(run.id)?.private) run.ctx.log(`${run.id}: ${line}`);
     appendLog(run.f, `${NOTE}taskbox: ${line}`);
   }
 

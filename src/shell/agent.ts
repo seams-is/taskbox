@@ -36,6 +36,14 @@ export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-sin
 export type Op = (typeof OPS)[number];
 const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it" };
 const PLACE_EVERY_MS = 5_000;
+export const PRIVATE_KEPT_MS = 24 * 3600_000; // a private item's log and outputs, at most this long after it ends
+const sizeOf = (f: string) => {
+  try {
+    return statSync(f).size;
+  } catch {
+    return 0;
+  }
+};
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
 export interface Host {
@@ -317,8 +325,10 @@ export class Agent {
   // also shown in the menu, so the person here sees what paired Macs run.
   private ran(from: string, id: string, payload?: Payload): void {
     const cmd = Array.isArray(payload?.command) ? (payload.command as unknown[]).map(String).join(" ") : "";
-    const what = cmd ? (cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd) : "a workspace";
-    const asking = this.model.items[id]?.state === "asking"; // its Needs you entry shows it until a person answers
+    const it = this.model.items[id];
+    // A private item's command is said nowhere: only that it runs.
+    const what = it?.private ? `a private ${it.shape}` : cmd ? (cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd) : "a workspace";
+    const asking = it?.state === "asking"; // its Needs you entry shows it until a person answers
     const line = `${from === this.model.self.name ? "this Mac" : from} ${asking ? "asks to run" : "ran"}: ${what} (${id})`;
     if (from === this.model.self.name || asking) return this.d.log(line);
     this.notice(line);
@@ -431,6 +441,7 @@ export class Agent {
       this.apply({ type: "tick" });
       if (this.restartFor && idle(this.model)) this.restart(this.restartFor, true);
       for (const id of this.tokens.keys()) if (!["starting", "live"].includes(this.model.services[id]?.state ?? "")) this.tokens.delete(id);
+      this.dropPrivate();
     } finally {
       this.turning = false;
     }
@@ -616,10 +627,16 @@ export class Agent {
     return { ok: true, body: o.m.body };
   }
 
-  // Who may read an item's log and outputs: the Mac that placed it, and this box itself.
+  // Who may read an item's log and outputs: the Mac that placed it, and this box itself; a private item's, only
+  // the Mac that placed it (a private GitHub job's stay on GitHub).
   private readable(id: string, asker: string): string | undefined {
     const it = this.model.items[id];
-    if (!it || (asker !== this.model.self.name && it.from !== asker)) return `${this.model.self.name} holds no ${id} from ${asker}`;
+    const me = this.model.self.name;
+    if (!it || (asker !== me && it.from !== asker)) return `${me} holds no ${id} from ${asker}`;
+    if (it.private && it.from !== asker) {
+      const stop = isFinal(it.state) ? "" : ` To stop it: taskbox job cancel ${id}`;
+      return it.from === "github" ? `${id} is private: its log stays on GitHub.${stop}` : `${id} is private: only ${it.from}, which sent it, can read its log and outputs.${stop}`;
+    }
     return undefined;
   }
 
@@ -629,7 +646,13 @@ export class Agent {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
-    const c = chunkOf(folderIn(this.itemDir(id)).log, Number.isSafeInteger(offset) && offset >= 0 ? offset : 0);
+    const log = folderIn(this.itemDir(id)).log;
+    const from = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+    const size = sizeOf(log);
+    const c = chunkOf(log, from);
+    // A private job's log goes once the Mac that sent it has read it to its end, after the job ended. A read that
+    // starts past the end (job show's) brings none of it, so it isn't one.
+    if (it.private && isFinal(it.state) && from <= size && c.offset >= size) rmSync(log, { force: true });
     return { ok: true, text: streams ? c.text : plainLog(c.text), offset: c.offset, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state), ...(it.progress ? { progress: it.progress } : {}) };
   }
 
@@ -698,16 +721,25 @@ export class Agent {
     return { ok: true, file };
   }
 
-  // Once the work runs, or ends without running, its secrets have been delivered or never will be: they leave the disk.
+  // Once the work runs, or ends without running, its secrets have been delivered or never will be: they leave the
+  // disk. A private item's command and variables go with them: what it runs is kept nowhere.
   private dropSecrets(id: string): void {
     const p = this.readPayload(id);
-    if (!p || p.secrets === undefined) return;
-    const { secrets: _, ...rest } = p;
+    const priv = this.model.items[id]?.private === true;
+    if (!p || (p.secrets === undefined && !(priv && ((Array.isArray(p.command) && p.command.length) || p.env !== undefined)))) return;
+    const { secrets: _, ...kept } = p;
+    const rest = priv ? { ...kept, command: [], env: undefined } : kept;
     try {
       writeFileSync(join(this.itemDir(id), "payload.json"), JSON.stringify(rest), { mode: 0o600 });
     } catch (x) {
       this.d.log(`bug: ${id}'s secrets couldn't be removed from its order: ${(x as Error).message}`);
     }
+  }
+
+  // A private item's folder, its log and outputs with it, goes 24 h after it ended, fetched or not.
+  private dropPrivate(): void {
+    for (const it of Object.values(this.model.items))
+      if (it.private && isFinal(it.state) && this.now - it.since > PRIVATE_KEPT_MS && existsSync(this.itemDir(it.id))) rmSync(this.itemDir(it.id), { recursive: true, force: true });
   }
 
   private readPayload(id: string): Payload | undefined {
@@ -832,14 +864,15 @@ export class Agent {
   }
 
   // A paired Mac asks for an item's outputs: the file to send, and the signed reply naming its size and sha256.
-  async receiveDownload(raw: unknown): Promise<{ reply: Envelope; file?: string }> {
+  async receiveDownload(raw: unknown): Promise<{ reply: Envelope; file?: string; drop?: boolean }> {
     const r = await this.opened(raw);
     if ("reply" in r) return { reply: r.reply };
     if (r.m.kind !== "outputs" || typeof r.m.body.id !== "string") return { reply: await r.say({ refused: "not a request for outputs" }) };
     const o = this.outputsOf(r.m.body.id, r.m.from);
     if (!o.ok) return { reply: await r.say({ refused: o.why }) };
     const h = await hashFile(o.file);
-    return { reply: await r.say({ size: h.size, sha256: h.sha256 }), file: o.file };
+    // A private job's outputs go once they have been sent to the Mac that placed it.
+    return { reply: await r.say({ size: h.size, sha256: h.sha256 }), file: o.file, ...(this.model.items[r.m.body.id]?.private ? { drop: true } : {}) };
   }
 
   // An envelope opened, checked fresh, and from a Mac this one has paired with; or the refusal to send back.

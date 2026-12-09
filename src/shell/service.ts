@@ -53,7 +53,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     pairing: a.pairing(),
     items: Object.values(a.model.items).map((i) => {
       const reason = waitingFor(a.model, i, a.now);
-      return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i) };
+      return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
     }),
     peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
     services: status(a.model, a.now).services ?? [],

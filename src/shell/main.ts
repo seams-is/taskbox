@@ -64,10 +64,11 @@ the Mac named as its last word.
                                          it, and with Ask first a person there approves it. Diagnosing a Mac:
                                          docs/diagnose.md
   taskbox setup [--offer LIST] [--yes] [--later]
-                                         set this Mac up; LIST: vm,host,github,no-secrets,ask or none.
+                                         set this Mac up; LIST: vm,host,github,no-secrets,ask,private or none.
                                          --later: finish without Tailscale, and set it up before pairing
   taskbox offer [LIST]                   what this Mac offers, or change it; no-secrets: it never takes secrets;
-                                         ask: ${ASK_HELP.replace("; ", ";\n                                         ")}
+                                         ask: ${ASK_HELP.replace("; ", ";\n                                         ")};
+                                         private: every job it takes is private (as run --private)
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
 
@@ -78,6 +79,10 @@ the Mac named as its last word.
                                          --image IMAGE (a registry reference) replaces the kind's default;
                                          --no-secrets: it never gets secrets; --detach: place it and return;
                                          --id ID names it.
+                                         --private: only this Mac sees its steps, log and outputs (deleted
+                                         once fetched, or 24 h after it ends); every Mac still sees that
+                                         it runs, its size and who sent it. Not a sandbox: the box's own
+                                         person could still look at its files while it runs.
   taskbox run --whole-mac --on MAC [-- COMMAND...]
                                          hold a whole Mac for GPU- or memory-heavy apps, as its logged-in
                                          user
@@ -142,7 +147,8 @@ export function offersOf(list: string): Offers | string {
     else if (w === "github") o.github = true;
     else if (w === "no-secrets") o.noSecrets = true;
     else if (w === "ask") o.ask = true;
-    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets, ask or none`;
+    else if (w === "private") o.private = true;
+    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets, ask, private or none`;
   }
   return o;
 }
@@ -321,9 +327,9 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (!ws[0]) {
         // No list: what this Mac offers now, as a list the command takes, and how to change it.
         const now = (v.offers as Offers | undefined) ?? (offersOf("none") as Offers);
-        const words = (["vm", "host", "github", "noSecrets", "ask"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
+        const words = (["vm", "host", "github", "noSecrets", "ask", "private"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
         io.out(`${v.name} offers ${words.join(",") || "none"}`);
-        io.out("To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets and ask, comma-separated, or none");
+        io.out("To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none");
         return 0;
       }
       const o = offersOf(ws[0]);
@@ -405,10 +411,10 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     case "job": {
       const [sub, ...more] = rest;
       const { v, on, ws } = await macOf(more);
-      type Row = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string };
+      type Row = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean };
       const items: Row[] = on ? ((v.peerItems as Record<string, Row[]>)[on] ?? []) : (v.items as Row[]);
       const said = (i: Row) => progressText(i) ?? i.reason;
-      const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${said(i) ? `: ${said(i)}` : ""}`;
+      const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${i.private ? " (private)" : ""}${said(i) ? `: ${said(i)}` : ""}`;
       if (sub === "list") {
         if (!items.length) io.out(`Nothing on ${on ?? v.name}.`);
         for (const i of items) io.out(row(i));
@@ -424,7 +430,9 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
         const r = await io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });
         const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
         const first = p?.steps[0]?.at;
-        io.out(`${id} on ${on ?? v.name}: ${i.state}${first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` for ${took(now() - first)}` : ""}, ${i.kind}, from ${i.from}${said(i) ? `: ${said(i)}` : ""}`);
+        io.out(`${id} on ${on ?? v.name}: ${i.state}${first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` for ${took(now() - first)}` : ""}, ${i.kind}, from ${i.from}${i.private ? " (private)" : ""}${said(i) ? `: ${said(i)}` : ""}`);
+        // Private, and this isn't the Mac that sent it: the box says why there's no checklist.
+        if (!r.ok && i.private) io.out(`  ${whyOf(r)}`);
         if (!p?.steps.length) return 0;
         for (const l of checklist(p, now())) io.out(`  ${l}`);
         io.out(`  The steps are what the job reports. taskbox job logs ${id}${on ? ` ${on}` : ""} ${r.final === true ? "prints" : "follows"} its log.`);
@@ -648,6 +656,9 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (image !== undefined && imageProblem(image)) return fail(`--image ${image}: ${imageProblem(image)}`);
   if (flags.out !== undefined && (typeof flags.out !== "string" || !flags.out)) return fail("--out DIR: the folder its outputs go into");
   if (flags.out && (workspace || flags.detach)) return fail("--out waits for the job's end: leave out --detach, or fetch them later with taskbox job outputs ID DIR");
+  const priv = flags.private === true;
+  // A private job's id is random: a name chosen for it could say what it is about.
+  if (priv && flags.id !== undefined) return fail("--private gives the job a random id, so its name says nothing about it: leave out --id");
   const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(4).toString("hex")}`;
   const on = typeof flags.on === "string" ? flags.on : undefined;
   const where = on ?? "this Mac";
@@ -668,13 +679,13 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
       source = { size: p.size, sha256: p.sha256, ...(p.commit ? { commit: p.commit } : {}) };
     }
   }
-  const item: ItemSpec = { id, kind, memoryGB, shape: workspace ? "workspace" : "job", ...(whole ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}) };
+  const item: ItemSpec = { id, kind, memoryGB, shape: workspace ? "workspace" : "job", ...(whole ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}), ...(priv ? { private: true } : {}) };
   const payload = { command, ...(image ? { image } : {}), ...(source ? { source } : {}), ...(workspace ? {} : { outputs: [OUT_DIR] }) };
   const r = await send({ type: "submit", item }, on, { payload });
   if (!r.ok) return fail(whyOf(r));
   const state = ((r.status as StatusAnswer | undefined)?.items ?? []).find((i) => i.id === id)?.state;
   const later = on ? ` ${on}` : "";
-  io.out(`${id} placed on ${where}${state === "asking" ? `: waiting for a person to approve it in Taskbox's menu on ${where}` : ""}.`);
+  io.out(`${id} placed on ${where}${priv ? ", private: only this Mac sees its steps, log and outputs" : ""}${state === "asking" ? `: waiting for a person to approve it in Taskbox's menu on ${where}` : ""}.`);
   if (workspace) {
     // The address taskbox reached it on: a bare name may resolve to another tailnet node.
     const at = on && typeof r.address === "string" ? r.address : undefined;
