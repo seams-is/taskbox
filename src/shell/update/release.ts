@@ -1,8 +1,8 @@
 // A release of the app, checked before anything in it is used: the statement's signature against the release
 // key this engine carries (src/release.ts, the code every box verifies with), the pkg's and the revoke list's
 // hashes in that statement, the pkg's and the app's signatures by the Developer ID team this engine pins, the
-// app's own version, and the release keys the app pins: these, or a change every one of these signed that isn't
-// revoked and that this Mac first saw CHANGE_WAIT_MS ago.
+// app's own version, its root key (this engine's, never another), and the release keys the app pins: these, or
+// a change the root key signed that isn't revoked and that this Mac first saw CHANGE_WAIT_MS ago.
 // Then what the pkg would place outside the app is compared with what is installed: any difference is root's
 // to place, so it needs an admin and the updater doesn't touch it.
 import { createHash, randomBytes } from "node:crypto";
@@ -12,9 +12,10 @@ import { realClock } from "../clock.ts";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 
-import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, signerFingerprint, signerLines, signersProblem, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
+import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, signerLines, signersProblem, SSH_KEYGEN, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
 import { listOf, REVOKES, REVOKES_MAX, type RevokeList } from "../../release/revokes.ts";
-import { CHANGE_WAIT_MS, changeOf, parseTransition, shaOf, signaturesIn, TRANSITION, TRANSITION_SIG } from "../../release/signers.ts";
+import { CHANGE_WAIT_MS, changeOf, parseTransition, ROOT, ROOT_KEY, rootKeyOf, rootOf, shaOf, TRANSITION, TRANSITION_SIG } from "../../release/signers.ts";
+import { inVerifyFolder } from "../../release/verifyfolder.ts";
 import { CODESIGN, PKGUTIL, pkgSignedBy, signatureProblem, versionIn } from "./app.ts";
 import { BUG } from "../report.ts";
 
@@ -27,6 +28,7 @@ export const RELEASES_REPO = "seams-is/taskbox";
 export interface CheckDeps {
   run: Runner;
   pinned: string; // the release key this engine carries
+  rootKey?: string; // the root key file this engine carries ("" or none: no root key, so no change of the release key)
   team: string; // the Developer ID team this engine pins ("" in a build that isn't a release)
   work: string; // a folder of the user's own, on the app's volume
   root?: string; // "/", or a test's folder standing in for it
@@ -106,25 +108,33 @@ async function sameCode(run: Runner, a: string, b: string): Promise<boolean> {
 export const SIGNERS = "signers/allowed_signers";
 const same = (a: string, b: string) => signerLines(a).sort().join("\n") === signerLines(b).sort().join("\n");
 
-// Why the release keys the new app pins can't be taken: they must be this engine's, or a change that every key
-// this engine pins signed, that the release's revoke list doesn't name, and whose wait here is over (waitMs).
+// Whether the root key signed message: ssh-keygen with the root key as its only allowed signer, in its namespace.
+async function rootSigned(d: CheckDeps, root: string, message: string, signature: string): Promise<boolean> {
+  const r = await inVerifyFolder(d.work, { signers: `${root}\n`, signature }, (f) => d.run([SSH_KEYGEN, "-Y", "verify", "-f", f.signers, "-I", ROOT, "-n", ROOT, "-s", f.signature], { limitMs: 20_000, maxBytes: 64_000, stdin: new TextEncoder().encode(message) }));
+  return r.code === 0;
+}
+
+// Why the keys the new app pins can't be taken. Its root key must be this engine's (the first one pinned is
+// taken). Its release keys must be this engine's, or a change the root key signed that the release's revoke list
+// doesn't name and whose wait here is over (waitMs). A release key's signature never changes a key.
 async function pinProblem(d: CheckDeps, app: string, version: string, list: RevokeList): Promise<{ why: string; waitMs?: number } | undefined> {
   const at = join(app, "Contents", "Resources");
   const read = (f: string) => {
     const b = small(join(at, f), 16_384);
     return b && new TextDecoder().decode(b);
   };
+  const root = rootOf(d.rootKey ?? "") ?? "";
+  const carriedRoot = rootOf(read(ROOT_KEY) ?? "");
+  if (carriedRoot === undefined) return { why: "doesn't carry a root key taskbox reads" };
+  if (root && rootKeyOf(carriedRoot) !== rootKeyOf(root)) return { why: "pins another root key, and the root key never changes by an update" };
   const carried = read(SIGNERS);
   if (!carried || signersProblem(carried)) return { why: "doesn't carry release keys taskbox reads" };
   if (same(carried, d.pinned)) return undefined;
   const text = read(TRANSITION);
-  const sigs = signaturesIn(read(TRANSITION_SIG) ?? "");
-  if (!text || !sigs.length) return { why: "changes taskbox's release keys without a change signed by the keys this version pins" };
-  for (const key of signerLines(d.pinned)) {
-    let signed = false;
-    for (const sig of sigs) if (!signed) signed = (await verifySigned(keygen(d.run), { message: new TextEncoder().encode(text), signature: new TextEncoder().encode(sig), pinned: `${key}\n`, workRoot: d.work })).ok;
-    if (!signed) return { why: `changes taskbox's release keys, and the change isn't signed by every key this version pins (not by ${signerFingerprint(key)})` };
-  }
+  const sig = read(TRANSITION_SIG);
+  if (!root) return { why: "changes taskbox's release keys, and this version pins no root key to sign such a change" };
+  if (!text || !sig) return { why: "changes taskbox's release keys without a change signed by the root key" };
+  if (!(await rootSigned(d, root, text, sig))) return { why: "changes taskbox's release keys, and the change isn't signed by the root key this version pins" };
   if (list.transitions.includes(shaOf(text))) return { why: "changes taskbox's release keys with a change that was revoked" };
   const t = parseTransition(text);
   const c = t ? changeOf(d.pinned, t, version) : "it isn't one taskbox reads";
@@ -173,7 +183,7 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: stri
   if (pin?.waitMs) {
     const days = Math.ceil(pin.waitMs / 86_400_000);
     rmSync(incoming, { recursive: true, force: true });
-    return { ok: false, why: `v${s.version} changes taskbox's release keys, signed by every key this version pins. Each Mac takes such a change ${CHANGE_WAIT_MS / 86_400_000} days after it first sees it, so one made in secret can be revoked in time: ${days === 1 ? "1 day" : `${days} days`} to go here.`, waitMs: pin.waitMs };
+    return { ok: false, why: `v${s.version} changes taskbox's release keys, signed by the root key. Each Mac takes such a change ${CHANGE_WAIT_MS / 86_400_000} days after it first sees it, so one made in secret can be revoked in time: ${days === 1 ? "1 day" : `${days} days`} to go here.`, waitMs: pin.waitMs };
   }
   if (pin) return fail(`the app in ${name} ${pin.why}, so nothing was installed. This is ${BUG}.`);
   const root = d.root ?? "/";

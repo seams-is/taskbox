@@ -460,7 +460,7 @@ export async function runAgent(exe: string): Promise<never> {
     process.exit(RESTART_EXIT);
   };
   if (!DEV) updater = new Updater({
-    run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], team: TEAM,
+    run: realRun, fetch: (u, i) => fetch(u, i), clock: realClock, app: APP, store, marker: paths.marker, version: SHELL_VERSION, pinned: EMBEDDED["signers/allowed_signers"], rootKey: EMBEDDED["signers/root_key"], team: TEAM,
     log, notify: (t) => (agent ? agent.notice(t) : log(`notice: ${t}`)), restart,
     probe: async () => {
       await base.facts();

@@ -22,14 +22,13 @@ Only the person publishing taskbox releases signs them, with `bun signer/release
 
 The release key lives in the Secure Enclave. Apple's `/usr/bin/ssh-keygen` signs with it through `/usr/lib/ssh-keychain.dylib`. Homebrew OpenSSH is not needed. If it is installed and first on PATH, it breaks Apple's `UseKeychain` option in `~/.ssh/config`; taskbox does not need it, and `brew uninstall openssh` restores Apple's ssh. Hardware security keys such as YubiKeys are not supported for signing.
 
-## The second release key (once, before rc.6 is signed)
+## The root key
 
-A Mac pins two release keys: the Secure Enclave key above, and a second one kept offline. A release signed by either is taken. A change of the keys must be signed by both, and each Mac takes it 7 days after it first sees it, so it can be revoked (by publishing a newer release whose revoke list names it) in time. If one key is lost, the other still signs releases, but the keys can't change any more.
+Two keys with separate roles. The release key (Touch ID, above) signs releases and nothing else. The root key, an offline ed25519 key, signs a change of the release key and nothing else; each Mac takes such a change 7 days after it first sees it, so one made in secret can be revoked in time (a newer release whose revoke list names it). The root key never changes by an update. A release key that may be stolen is replaced with the root key, in a release the old key still signs; a lost root key leaves the keys as they are, and releases go on.
 
-1. On a second Mac you keep offline (none to hand: this Mac, as a second key), in Terminal:
-   `mkdir -m 700 -p ~/.ssh/taskbox-release-offline && SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib /usr/bin/ssh-keygen -t ecdsa-sk -O resident -N "" -C taskbox-release-offline -f ~/.ssh/taskbox-release-offline/key`
-2. Copy `~/.ssh/taskbox-release-offline/key.pub` (public, safe to copy) to the signing Mac. In a clone there: `bun release/addkey.ts 4.0.0-rc.6 PATH/key.pub`. It pins the key and writes `signers/transition.json`.
-3. Sign that with the current key (Touch ID), as it prints: `SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib /usr/bin/ssh-keygen -Y sign -n taskbox-release -f ~/.ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release signers/transition.json`
-4. Commit `signers/allowed_signers`, `signers/transition.json` and `signers/transition.json.sig` in the rc.6 release PR.
+Make and pin it once, before rc.6 is signed, in your own Terminal:
+1. `/usr/bin/ssh-keygen -t ed25519 -a 100 -C taskbox-root -f ~/taskbox-root` (choose a strong passphrase when asked).
+2. In a clone: `bun release/addkey.ts root ~/taskbox-root.pub`, and commit `signers/root_key` in the rc.6 release PR.
+3. Save `~/taskbox-root` and its passphrase in your password manager, then `/bin/rm ~/taskbox-root ~/taskbox-root.pub`.
 
-A later change of the keys is signed with both keys, the two `.sig` files joined into `signers/transition.json.sig`.
+To replace the release key (rare): make the new Secure Enclave key, run `bun release/addkey.ts release VERSION NEW.pub`, put the root key file back from the password manager as `~/taskbox-root`, run `/usr/bin/ssh-keygen -Y sign -n taskbox-root -f ~/taskbox-root signers/transition.json`, then `/bin/rm ~/taskbox-root`. Commit `signers/allowed_signers`, `signers/transition.json` and its `.sig` in that release's PR.

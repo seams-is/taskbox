@@ -52,6 +52,7 @@ export interface UpdaterDeps {
   marker: string;
   version: string; // the running engine's
   pinned: string; // the release key this engine carries
+  rootKey?: string; // the root key file this engine carries
   team: string; // the Developer ID team this engine pins (TEAM), "" in a build that isn't a release
   root?: string; // "/", or a test's stand-in
   repo?: string;
@@ -179,7 +180,7 @@ export class Updater {
   // A release folder (statement.json, its signature, the revoke list, Taskbox-vX.pkg) checked and kept beside the app.
   async stage(folder: string): Promise<Staged> {
     if (!existsSync(join(this.d.app, "Contents"))) return { ok: false, why: `taskbox isn't installed at ${this.d.app}, so it can't update itself. Install it from its pkg.` };
-    const c = await checkRelease({ run: this.d.run, pinned: this.d.pinned, team: this.d.team, work: this.d.store, ...(this.d.root ? { root: this.d.root } : {}), changeWait: (sha) => this.changeWait(sha) }, folder, this.d.version);
+    const c = await checkRelease({ run: this.d.run, pinned: this.d.pinned, rootKey: this.d.rootKey ?? "", team: this.d.team, work: this.d.store, ...(this.d.root ? { root: this.d.root } : {}), changeWait: (sha) => this.changeWait(sha) }, folder, this.d.version);
     if (!c.ok) return c;
     try {
       if (c.system.length) {

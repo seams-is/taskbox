@@ -34,9 +34,9 @@ sed -e "s/VERSION/$version/g" -e "s/<string>is\.seams\.taskbox</<string>$id</" -
   "$here/Info.plist" > "$app/Contents/Info.plist"
 sed -e "s/is\.seams\.taskbox\.agent/$id.agent/" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
   "$here/is.seams.taskbox.agent.plist" > "$app/Contents/Library/LaunchAgents/$id.agent.plist"
-# The release keys the engine pins, and a change of them signed by the keys before, for the updater to check.
+# The release keys and the root key the engine pins, and a change of the release keys the root key signed, for the updater to check.
 mkdir -p "$app/Contents/Resources/signers"
-for f in allowed_signers transition.json transition.json.sig; do
+for f in allowed_signers root_key transition.json transition.json.sig; do
   [ ! -f "$repo/signers/$f" ] || cp "$repo/signers/$f" "$app/Contents/Resources/signers/"
 done
 # Remove's one admin step, sealed by the app's signature: it takes away what the pkg placed as root.

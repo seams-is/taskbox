@@ -1,0 +1,3 @@
+# The root key: an offline ed25519 key, kept in the owner's password manager, that signs a change of the release
+# key and nothing else (docs/release.md). It never changes by an update. One line, in this form:
+# taskbox-root namespaces="taskbox-root" ssh-ed25519 AAAA... a note

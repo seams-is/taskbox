@@ -1,7 +1,7 @@
-// The release keys a box pins change only through a transition carried in a release: signed by every key the
-// box pins now, not revoked, and seen by the box for CHANGE_WAIT_MS before it is taken (src/shell/update/).
-// A box pins one or two keys; a release signed by any of them is taken. So one key, or one signature, can sign
-// releases but never change the keys, and a change made in secret is seen in time to revoke it.
+// Two keys with separate roles. The release key (signers/allowed_signers, Touch ID) signs releases and nothing
+// else. The root key (signers/root_key, an offline ed25519 key) signs a change of the release key and nothing
+// else: a transition carried in a release, which each Mac takes CHANGE_WAIT_MS after it first sees it
+// (src/shell/update/). The root key itself never changes by an update.
 import { createHash } from "node:crypto";
 import { compareVersions, signerFingerprint, signerLines, signersProblem, VERSION } from "../release.ts";
 
@@ -14,6 +14,8 @@ const words = {
 } as const;
 
 export const CHANGE_WAIT_MS = 7 * 86_400_000;
+export const ROOT_KEY = "signers/root_key";
+export const ROOT = "taskbox-root"; // the root key's principal and namespace
 export const TRANSITION = "signers/transition.json";
 export const TRANSITION_SIG = "signers/transition.json.sig";
 export const REVOKE = "signers-revoke.json"; // a release asset, with its .sig
@@ -83,6 +85,13 @@ export function changeOf(pinned: string, t: Transition, version: string): Change
   return { adds, removes, kept: now.filter((f) => next.includes(f)), newText: `${t.new.join("\n")}\n` };
 }
 
-// The signatures of a transition, one per key that signs it, as ssh-keygen -Y sign writes each, one after another.
-const ARMOUR = /-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+?-----END SSH SIGNATURE-----\n?/g;
-export const signaturesIn = (text: string): string[] => (text.match(ARMOUR) ?? []).slice(0, 4);
+// The root key's one line in signers/root_key: taskbox-root namespaces="taskbox-root" ssh-ed25519 AAAA... a note.
+const ROOT_LINE = /^taskbox-root namespaces="taskbox-root" ssh-ed25519 ([A-Za-z0-9+/]+={0,2})( [\x20-\x7e]{0,80})?$/;
+// The root key a root_key file pins: its line, "" for none, or undefined for a file taskbox doesn't read.
+export function rootOf(text: string): string | undefined {
+  const lines = signerLines(text);
+  if (lines.length > 1 || lines.some((l) => !ROOT_LINE.test(l))) return undefined;
+  return lines[0] ?? "";
+}
+// The key itself, so two lines with different notes pin the same key.
+export const rootKeyOf = (line: string) => ROOT_LINE.exec(line)?.[1] ?? "";
