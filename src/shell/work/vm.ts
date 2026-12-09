@@ -17,7 +17,7 @@ import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Steps } from "./progress.ts";
 import { Services } from "./serve.ts";
 import { PUBLIC_DNS } from "./tart.ts";
-import { WORKER_EVERY_MS, WORKER_GREP, WORKER_LINES_MAX, WorkerLog } from "./worker-log.ts";
+import { WORKER_BYTES_MAX, WORKER_EVERY_MS, WORKER_GREP, WORKER_READ, WorkerLog } from "./worker-log.ts";
 
 type Os = "macos" | "linux";
 
@@ -82,6 +82,8 @@ export const CLONE_MS = 15 * 60_000;
 // each 5% or, moving slower, every NOTE_MS.
 export const PROGRESS_MS = 15_000;
 export const NOTE_MS = 30_000;
+// Stopped clones nothing owns are looked for this often (a tart list costs about a second), not every turn.
+export const CLONES_EVERY_MS = 60_000;
 
 export interface VmRun {
   vm: string;
@@ -177,18 +179,23 @@ export class VmExecutor implements Executor {
 
   // Each turn: every running Tart VM, by its real process, the person's own and leaked ones included. A
   // taskbox clone that is stopped and that nothing here is starting holds only disk, and goes.
+  private sweptAt?: number;
   async observe(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>> {
-    const r = await this.d.guard.read();
+    const r = await this.d.guard.seen();
     for (const v of r.vms ?? []) {
       const key = `${v.name}:${v.pid}`;
       if (this.told.has(key) || this.runs.has(v.name)) continue;
       this.told.add(key);
       ctx.log(v.taskbox ? `${v.name}: a taskbox VM no running work owns` : `${v.name}: a VM outside taskbox, counted and never touched`);
     }
-    for (const v of (await this.d.tart.list()) ?? []) {
-      if (v.Source !== "local" || v.Running || !OWN_VM.test(v.Name) || this.runs.has(v.Name)) continue;
-      ctx.log(`${v.Name}: deleting a stopped taskbox clone nothing owns`);
-      await this.d.tart.delete(v.Name);
+    // A stopped clone nothing owns holds only disk: looked for once a minute, not every turn.
+    if (this.sweptAt === undefined || r.at - this.sweptAt >= CLONES_EVERY_MS) {
+      this.sweptAt = r.at;
+      for (const v of (await this.d.tart.list()) ?? []) {
+        if (v.Source !== "local" || v.Running || !OWN_VM.test(v.Name) || this.runs.has(v.Name)) continue;
+        ctx.log(`${v.Name}: deleting a stopped taskbox clone nothing owns`);
+        await this.d.tart.delete(v.Name);
+      }
     }
     return Guard.facts(r);
   }
@@ -249,7 +256,7 @@ export class VmExecutor implements Executor {
     }
     try {
       run.f = freshFolder(run.f!.dir);
-      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, `${NOTE}${l}`));
+      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
       const why = await this.bootVm(run, o.image!, it.memoryGB, o.cpus);
       if (why) return this.failed(run, "vm", why);
       if (run.cleaning) return;
@@ -550,7 +557,7 @@ export class VmExecutor implements Executor {
     run.ctx.report({ type: "warm-took-job", vm: run.vm, item, ...(secrets ? { repoUsesSecrets: true } : {}) });
     if (secrets) return;
     run.stops.push(keepLease(this.d, run.ctx, item.id));
-    run.steps = new Steps(item.id, run.ctx, this.d.procs, (l) => appendLog(run.f!, `${NOTE}${l}`));
+    run.steps = new Steps(item.id, run.ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
     run.worker = new WorkerLog(run.steps);
     run.stops.push(this.d.procs.every(WORKER_EVERY_MS, () => void this.readWorker(run)));
   }
@@ -560,11 +567,10 @@ export class VmExecutor implements Executor {
   private readWorker(run: VmRun, all = false): Promise<void> {
     const w = run.worker;
     if (!w || run.ended) return Promise.resolve();
-    const script = 'grep -h -E "$2" "$1"/Worker_*.log | tail -n "+$3" | head -n "$4"';
-    const argv = ["/bin/sh", "-c", script, "sh", `${GUEST[run.kind].home}/runner/_diag`, WORKER_GREP, String(w.seen + 1), String(WORKER_LINES_MAX)];
+    const argv = ["/bin/sh", "-c", WORKER_READ, "sh", `${GUEST[run.kind].home}/runner/_diag`, WORKER_GREP, String(w.bytes + 1), String(WORKER_BYTES_MAX), all ? "all" : ""];
     return (run.reading ??= this.d.tart
       .execRun(run.vm, argv, 15_000)
-      .then((r) => void (r.ok && w.read(r.stdout, all)), () => {})
+      .then((r) => void (r.ok && w.take(r.stdout)), () => {})
       .finally(() => (run.reading = undefined)));
   }
 

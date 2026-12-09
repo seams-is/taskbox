@@ -46,7 +46,7 @@ class FakeGithub {
     const auth = r.headers.get("authorization");
     if (path === "/app/installations") {
       if (this.refuseKey || !this.jwtOk(auth)) return Response.json({ message: "Bad credentials" }, { status: 401 });
-      return Response.json([{ id: 9, account: { login: ORG, type: "Organization" }, target_type: "Organization", repository_selection: "selected", permissions: PERMISSIONS.runner }]);
+      return Response.json([{ id: 9, account: { login: ORG, type: "Organization" }, target_type: "Organization", repository_selection: "selected", permissions: PERMISSIONS }]);
     }
     if (path === "/app/installations/9/access_tokens") {
       if (!this.jwtOk(auth)) return Response.json({}, { status: 401 });
@@ -141,7 +141,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
     const id = `gh-${linux.replace(/^tb-/, "")}`;
     const log = readFileSync(join(import.meta.dir, "fixtures", "github", "worker-2.338.2-cancelled.log"), "utf8");
-    const at = log.indexOf("Processing step: DisplayName='Skipped step'");
+    const at = log.lastIndexOf("\n", log.indexOf("Step result: Canceled")) + 1; // up to the third step's end
     b.mac.diag = log.slice(0, at); // the job is in its third step
     b.runner(linux)!.line("2026-12-09 11:20:48Z: Running job: steps");
     await b.settle();

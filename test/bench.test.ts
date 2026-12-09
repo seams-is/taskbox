@@ -74,8 +74,9 @@ test("time: save() of 1,000 items takes at most 50 ms, and load() reads it back"
 
 // A turn's process spawns: the host's facts and the work executors' observe, run twice so what is cached
 // for minutes (sntp, fdesetup, the disk) is out of the second. Counted here, plus Tailscale's status where
-// the app is (a CI Mac has none). The goal is 3 (plan): lower the budget when that lands.
-test("count: an idle turn spawns at most 10 processes", async () => {
+// the app is (a CI Mac has none). Today 2 here: Tailscale's status and the one ps for running VMs; the rest
+// (macOS version, RAM, sleep, pressure, tart list, vm_stat, plutil) is cached or read only when needed.
+test("count: an idle turn spawns at most 3 processes", async () => {
   let spawns = 0;
   const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
   const run: Runner = async (argv) => {
@@ -98,9 +99,9 @@ test("count: an idle turn spawns at most 10 processes", async () => {
   const before = spawns + r.mac.argvs.length;
   await turn();
   const per = spawns + r.mac.argvs.length - before;
-  console.log(`bench: ${per} spawns in an idle turn (plus 1 for Tailscale)`);
+  console.log(`bench: ${per} spawns in an idle turn`);
   expect(per).toBeGreaterThan(0);
-  expect(per + 1).toBeLessThanOrEqual(10);
+  expect(per).toBeLessThanOrEqual(3);
 });
 
 // Today about 75 MB for 5,000 items and three peers.

@@ -172,4 +172,3 @@ function read(path: string, self: Self, version: string, now: number): { model: 
   return { model, shell: { ...freshShell(), ...v.shell } };
 }
 
-export const removeTemp = (path: string) => rmSync(`${path}.tmp-${process.pid}`, { force: true });

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { parseSshsig } from "./shell/sshsig.ts";
 import { inVerifyFolder } from "./release/verifyfolder.ts";
 import { EMBEDDED } from "./shell/embedded.ts";
+import { sha256 } from "./shell/work/order.ts";
 type RunResult = { code: number; stdout: string; stderr: string };
 
 // The words this module prints.
@@ -299,7 +300,7 @@ export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verd
     if (parseVersion(s.version)!.major - parseVersion(inst)!.major > MAX_MAJOR_JUMP) return no("jump", words.releaseMajorJump(s.version, inst));
     if (compareVersions(s.minFrom, inst) > 0) return no("min-from", words.releaseNeedsFirst(s.version, s.minFrom));
   }
-  const tsha = o.tarball ? createHash("sha256").update(o.tarball).digest("hex") : o.tarballSha256;
+  const tsha = o.tarball ? sha256(o.tarball) : o.tarballSha256;
   if (tsha !== s.sha256) return no("hash", words.tarballNotSigned);
   for (const [name, sha] of Object.entries(o.assets ?? {})) {
     if (s.assets[name] === undefined) return no("hash", words.releaseCarries(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 60)));

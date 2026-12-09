@@ -80,7 +80,7 @@ export class HostExecutor implements Executor {
   // A private item's notes (its commit, what failed) go to its own log only, never the Mac's.
   private note(run: HostRun, line: string): void {
     if (!run.ctx.item(run.id)?.private) run.ctx.log(`${run.id}: ${line}`);
-    appendLog(run.f, `${NOTE}taskbox: ${line}`);
+    appendLog(run.f, `taskbox: ${line}`, NOTE);
   }
 
   private async begin(run: HostRun): Promise<void> {
@@ -100,7 +100,7 @@ export class HostExecutor implements Executor {
     }
     try {
       run.f = freshFolder(run.f.dir);
-      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f, `${NOTE}${l}`));
+      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f, l, NOTE));
       if (o.source) {
         run.steps.setup("Unpack the code");
         const a = await sourceIn(ctx.dir(id), o.source);
@@ -132,7 +132,7 @@ export class HostExecutor implements Executor {
             return this.up(run, o.maxMinutes, it.memoryGB || HOST_DEFAULT_LIMIT_GB);
           }
           if (started && from === "out" && run.steps?.line(l)) return;
-          appendLog(run.f, from === "err" ? `${ERR}${l}` : l);
+          appendLog(run.f, l, from === "err" ? ERR : "");
           this.d.onLine?.(id, l);
         },
       });

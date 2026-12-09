@@ -31,8 +31,6 @@ export const realClock: Clock = {
   timeout: (ms) => AbortSignal.timeout(ms),
 };
 
-export const monotonicMs = (): number => performance.now();
-
 export async function within<T>(c: Pick<Clock, "sleep">, p: Promise<T>, ms: number): Promise<T | undefined> {
   const stop = new AbortController();
   try {
@@ -40,11 +38,6 @@ export async function within<T>(c: Pick<Clock, "sleep">, p: Promise<T>, ms: numb
   } finally {
     stop.abort();
   }
-}
-
-// For code that must stay synchronous, such as a child taking its lease (a child).
-export function waitSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 export const hhmm = (ms: number): string => new Date(ms).toTimeString().slice(0, 5);

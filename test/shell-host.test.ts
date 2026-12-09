@@ -107,3 +107,22 @@ test("FileVault is read from fdesetup once an hour and announced; an unreadable 
   expect((await host.facts()).fileVault).toBe(false);
   expect(fileVaultOf("garbage")).toBeUndefined();
 });
+
+test("what can't change in a run, and what changes slowly, isn't read every turn", async () => {
+  const counts: Record<string, number> = {};
+  const run: Runner = async (argv) => {
+    counts[argv[0]!] = (counts[argv[0]!] ?? 0) + 1;
+    const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
+    if (argv[2] === "hw.memsize") return out(String(64 * 1024 ** 3));
+    if (argv[0] === "/usr/bin/sw_vers") return out("26.1");
+    if (argv[0] === "/usr/bin/pmset") return out(" sleep 0\n");
+    return out("1");
+  };
+  let now = 0;
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => now, () => true);
+  for (let i = 0; i < 6; i++, now += 5000) expect((await host.facts()).ramGB).toBe(64);
+  expect([counts["/usr/bin/sw_vers"], counts["/usr/bin/pmset"], counts[SYSCTL]]).toEqual([1, 1, 2]); // memsize once, pressure once
+  now += 60_000;
+  await host.facts();
+  expect([counts["/usr/bin/sw_vers"], counts["/usr/bin/pmset"], counts[SYSCTL]]).toEqual([1, 2, 3]);
+});

@@ -2,7 +2,6 @@
 // box pins now, not revoked, and seen by the box for CHANGE_WAIT_MS before it is taken (src/shell/update/).
 // A box pins one or two keys; a release signed by any of them is taken. So one key, or one signature, can sign
 // releases but never change the keys, and a change made in secret is seen in time to revoke it.
-import { createHash } from "node:crypto";
 import { compareVersions, signerFingerprint, signerLines, signersProblem, VERSION } from "../release.ts";
 
 // The words this module prints.
@@ -60,7 +59,6 @@ export function parseRevoke(text: string): Revoke | undefined {
   }
 }
 
-export const shaOf = (text: string) => createHash("sha256").update(text).digest("hex");
 const prints = (lines: string[]) => lines.map((l) => signerFingerprint(l)!).sort();
 
 export interface Change {

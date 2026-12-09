@@ -1,5 +1,5 @@
 # Bun for a job: fetched from its release by version, checked against its SHA-256, put on the path.
-# The macOS pin is the one versions.json pins for the box (test/install.test.ts checks they match).
+# The macOS pin is the one versions.json pins for the box (test/release-workflow.test.ts checks they match).
 name: bun
 description: Fetch bun by version, check its SHA-256, and put it on the path
 runs:

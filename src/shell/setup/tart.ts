@@ -1,13 +1,14 @@
 // What VM work needs: Tart, downloaded from its own release, checked against the hash this engine carries
 // (versions.json, embedded), and kept in the user's own taskbox folder. taskbox runs only this copy, by its
 // full path: never one found on PATH or in Homebrew's folders.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 import { EMBEDDED } from "../embedded.ts";
 import { BUG } from "../report.ts";
+import { sha256 } from "../work/order.ts";
 
 export const TAR = "/usr/bin/tar";
 export interface Pin {
@@ -43,7 +44,7 @@ export async function ensureTart(d: TartDeps): Promise<{ ok: true; path: string;
   mkdirSync(tools, { recursive: true, mode: 0o700 });
   const g = await get(d.fetch, pin.url, TART_MAX, 900_000);
   if (!g.ok) return { ok: false, why: `Tart ${pin.version} couldn't be downloaded (${g.why}; is this Mac online?): retrying each minute` };
-  if (createHash("sha256").update(g.value).digest("hex") !== pin.sha256) return { ok: false, why: `the Tart ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
+  if (sha256(g.value) !== pin.sha256) return { ok: false, why: `the Tart ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
   const tmp = join(tools, `.tart-${randomBytes(6).toString("hex")}`);
   try {
     mkdirSync(tmp, { mode: 0o700 });
