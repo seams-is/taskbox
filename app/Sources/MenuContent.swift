@@ -347,7 +347,7 @@ struct ServiceLine: View {
           .help("Keep it open one hour longer")
         Button("Close") { act { await Agent.send(["type": "close", "id": service.id], on: on) } }.controlSize(.small)
       }
-      if let u = service.url, let url = URL(string: u) {
+      if let u = service.url, let url = URL(string: u), url.scheme == "https" {
         Link(u, destination: url).font(.caption)
       } else {
         Text(service.reason.map { "Starting: \($0)" } ?? "Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)

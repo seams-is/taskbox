@@ -12,14 +12,15 @@
 import { type JobProgress, type JobStep, type JobStepState, STEP_NAME_MAX, STEPS_MAX } from "../../engine/index.ts";
 import type { ExecutorCtx } from "../effects.ts";
 import type { Clock } from "../clock.ts";
+import { plain } from "../plain.ts";
 
 export const PROGRESS_EVERY_MS = 2_000;
 const MARK = /^::(taskbox-step|taskbox-step-end|taskbox-progress|group|endgroup)::(.*)$/;
 const ENDS = ["done", "failed", "skipped"] as const;
 export type StepEnd = Exclude<JobStepState, "doing">;
 
-// Control characters out, spaces folded, and cut to the limit.
-export const clean = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, STEP_NAME_MAX).trim();
+// Made plain (plain.ts), spaces folded, and cut to the limit.
+export const clean = (t: string) => plain(t).replace(/\s+/g, " ").trim().slice(0, STEP_NAME_MAX).trim();
 
 export class Steps {
   private p: JobProgress = { steps: [] };

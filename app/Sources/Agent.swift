@@ -39,7 +39,8 @@ enum Agent {
     return fd
   }
 
-  // Sends one request; hands each answer line to `line` until it returns false or the agent closes.
+  // Sends one request; hands each answer line, made plain (Plain.swift), to `line` until it returns false or the
+  // agent closes.
   static func exchange(_ request: Data, timeout: Int = 0, line: (Data) -> Bool) throws {
     let fd = try connect(timeout: timeout)
     defer { close(fd) }
@@ -63,7 +64,7 @@ enum Agent {
       while let nl = buf.firstIndex(of: 0x0A) {
         let one = buf[buf.startIndex..<nl]
         buf.removeSubrange(buf.startIndex...nl)
-        if !line(Data(one)) { return }
+        if !line(Plain.line(Data(one))) { return }
       }
     }
   }
