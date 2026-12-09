@@ -5,6 +5,7 @@ import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { progressText, status } from "../src/engine/index.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { ensureRunners, GithubHub, keepWarm, LABEL, NO_SECRETS_LABEL, PROBE_EVERY_MS, runnerTarball, WARM_AGAIN_MS } from "../src/shell/hub.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
@@ -131,6 +132,34 @@ describe("GitHub jobs against a fake GitHub", () => {
     const runnerId = Number(String(r.o.stdin).slice(4));
     expect(b.gh.calls).toContainEqual({ method: "DELETE", path: `/orgs/${ORG}/actions/runners/${runnerId}` });
     expect(b.gh.runners.has(runnerId)).toBe(false);
+    expect(b.mac.vms.has(linux)).toBe(false);
+  });
+
+  test("a job's steps come from its runner's Worker log while it runs, and the last of them as it ends", async () => {
+    const b = await box();
+    await b.warm();
+    const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
+    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    const log = readFileSync(join(import.meta.dir, "fixtures", "github", "worker-2.338.2-cancelled.log"), "utf8");
+    const at = log.indexOf("Processing step: DisplayName='Skipped step'");
+    b.mac.diag = log.slice(0, at); // the job is in its third step
+    b.runner(linux)!.line("2026-12-09 11:20:48Z: Running job: steps");
+    await b.settle();
+    expect(b.agent.model.items[id]?.progress).toBeUndefined();
+    await b.mac.advance(5_000); // the first read
+    await b.settle();
+    await b.mac.advance(2_000); // at most one report every 2 s
+    await b.settle();
+    const shown = () => b.agent.model.items[id]!.progress!.steps.map((s) => `${s.name}: ${s.state}`);
+    expect(shown()).toEqual(["Passing step: done", "Grouped output: done", "Slow step: doing"]);
+    const it = status(b.agent.model, b.clock.now()).items.find((i) => i.id === id)!;
+    expect(progressText(it)).toBe("step 3, Slow step");
+    b.mac.diag = log;
+    b.runner(linux)!.line("2026-12-09 11:21:29Z: Job steps completed with result: Canceled");
+    b.runner(linux)!.exit({ code: 0 });
+    await b.settle();
+    expect(b.agent.model.items[id]).toMatchObject({ state: "done", reason: "cancelled" });
+    expect(shown()).toEqual(["Passing step: done", "Grouped output: done", "Slow step: stopped", "Skipped step: skipped", "Allowed to fail: skipped", "Failing last step: skipped"]);
     expect(b.mac.vms.has(linux)).toBe(false);
   });
 

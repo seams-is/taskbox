@@ -9,13 +9,14 @@
 //
 // The result always comes from the exit code, never from the steps. Limits: names cut to 80 characters and
 // cleaned, at most 100 steps listed (the rest counted), and at most one report every 2 s.
-import { type JobProgress, type JobStep, STEP_NAME_MAX, STEPS_MAX } from "../../engine/index.ts";
+import { type JobProgress, type JobStep, type JobStepState, STEP_NAME_MAX, STEPS_MAX } from "../../engine/index.ts";
 import type { ExecutorCtx } from "../effects.ts";
 import type { Clock } from "../clock.ts";
 
 export const PROGRESS_EVERY_MS = 2_000;
 const MARK = /^::(taskbox-step|taskbox-step-end|taskbox-progress|group|endgroup)::(.*)$/;
 const ENDS = ["done", "failed", "skipped"] as const;
+export type StepEnd = Exclude<JobStepState, "doing">;
 
 // Control characters out, spaces folded, and cut to the limit.
 export const clean = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, STEP_NAME_MAX).trim();
@@ -34,7 +35,7 @@ export class Steps {
     private note: (line: string) => void, // to the job's own log, as taskbox's words
   ) {}
 
-  // One of taskbox's own steps: the one before it is done.
+  // A step starts, one of taskbox's own or a GitHub job's (worker-log.ts): the one before it is done.
   setup(name: string): void {
     this.start(name);
   }
@@ -70,9 +71,10 @@ export class Steps {
     return true;
   }
 
-  // The job's setup or command ended: the open step ends with it, and the checklist goes now.
-  finish(ok: boolean): void {
-    this.end(ok ? "done" : "failed");
+  // The job's setup or command ended: the open step ends with it, and the checklist goes now. undefined: the
+  // job ended another way (cancelled), so an open step stays open and the engine shows it as stopped.
+  finish(ok: boolean | undefined): void {
+    if (ok !== undefined) this.end(ok ? "done" : "failed");
     this.flush();
   }
 
@@ -103,8 +105,8 @@ export class Steps {
     this.send();
   }
 
-  // quiet: a step ended by the next one starting says nothing of its own.
-  private end(state: (typeof ENDS)[number], quiet = false): void {
+  // The current step ends. quiet: a step ended by the next one starting says nothing of its own.
+  end(state: StepEnd, quiet = false): void {
     const s = this.current();
     if (s) Object.assign(s, { state, end: this.clock.now() });
     else if (this.open) this.open = false;

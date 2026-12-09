@@ -1,0 +1,2727 @@
+[2026-12-09 11:20:48Z INFO HostContext] No proxy settings were found based on environmental variables (http_proxy/https_proxy/HTTP_PROXY/HTTPS_PROXY)
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'Credentials': '/Users/runner/actions-runner/.credentials'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'Runner': '/Users/runner/actions-runner/.runner'
+[2026-12-09 11:20:48Z INFO Worker] Version: 2.338.2
+[2026-12-09 11:20:48Z INFO Worker] Commit: 100001
+[2026-12-09 11:20:48Z INFO Worker] Culture: en-GB
+[2026-12-09 11:20:48Z INFO Worker] UI Culture: en-GB
+[2026-12-09 11:20:48Z INFO Worker] Waiting to receive the job message from the channel.
+[2026-12-09 11:20:48Z INFO ProcessChannel] Receiving message of length 23553, with hash '0000000000000000000000000000000000000000000000000000000000000000'
+[2026-12-09 11:20:48Z INFO Worker] Message received.
+[2026-12-09 11:20:48Z INFO Worker] Job message:
+ {
+  "fileTable": [
+    ".github/workflows/steps.yml"
+  ],
+  "mask": [
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    },
+    {
+      "type": "regex",
+      "value": "***"
+    }
+  ],
+  "steps": [
+    {
+      "type": "action",
+      "reference": {
+        "type": "script"
+      },
+      "displayNameToken": {
+        "type": 0,
+        "file": 1,
+        "line": 12,
+        "col": 15,
+        "lit": "Passing step"
+      },
+      "contextName": "__run",
+      "inputs": {
+        "type": 2,
+        "map": [
+          {
+            "key": "script",
+            "value": {
+              "type": 0,
+              "file": 1,
+              "line": 13,
+              "col": 14,
+              "lit": "echo \"hello from a passing step\""
+            }
+          }
+        ]
+      },
+      "condition": "success()",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "__run"
+    },
+    {
+      "type": "action",
+      "reference": {
+        "type": "script"
+      },
+      "displayNameToken": {
+        "type": 0,
+        "file": 1,
+        "line": 14,
+        "col": 15,
+        "lit": "Grouped output"
+      },
+      "contextName": "__run_2",
+      "inputs": {
+        "type": 2,
+        "map": [
+          {
+            "key": "script",
+            "value": {
+              "type": 0,
+              "file": 1,
+              "line": 15,
+              "col": 14,
+              "lit": "echo \"::group::A\"\necho \"inside group A\"\necho \"::endgroup::\"\necho \"::group::B\"\necho \"inside group B\"\necho \"::endgroup::\"\n"
+            }
+          }
+        ]
+      },
+      "condition": "success()",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "__run_2"
+    },
+    {
+      "type": "action",
+      "reference": {
+        "type": "script"
+      },
+      "displayNameToken": {
+        "type": 0,
+        "file": 1,
+        "line": 22,
+        "col": 15,
+        "lit": "Slow step"
+      },
+      "contextName": "__run_3",
+      "inputs": {
+        "type": 2,
+        "map": [
+          {
+            "key": "script",
+            "value": {
+              "type": 3,
+              "file": 1,
+              "line": 23,
+              "col": 14,
+              "expr": "format('for i in $(seq 1 {0}); do echo \"tick $i\"; sleep 1; done\n', inputs.long)"
+            }
+          }
+        ]
+      },
+      "condition": "success()",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "__run_3"
+    },
+    {
+      "type": "action",
+      "reference": {
+        "type": "script"
+      },
+      "displayNameToken": {
+        "type": 0,
+        "file": 1,
+        "line": 25,
+        "col": 15,
+        "lit": "Skipped step"
+      },
+      "contextName": "__run_4",
+      "inputs": {
+        "type": 2,
+        "map": [
+          {
+            "key": "script",
+            "value": {
+              "type": 0,
+              "file": 1,
+              "line": 27,
+              "col": 14,
+              "lit": "echo \"never\""
+            }
+          }
+        ]
+      },
+      "condition": "success() && (false)",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "__run_4"
+    },
+    {
+      "type": "action",
+      "reference": {
+        "type": "script"
+      },
+      "displayNameToken": {
+        "type": 0,
+        "file": 1,
+        "line": 28,
+        "col": 15,
+        "lit": "Allowed to fail"
+      },
+      "contextName": "__run_5",
+      "inputs": {
+        "type": 2,
+        "map": [
+          {
+            "key": "script",
+            "value": {
+              "type": 0,
+              "file": 1,
+              "line": 30,
+              "col": 14,
+              "lit": "echo \"this one fails but the job goes on\"\nexit 3\n"
+            }
+          }
+        ]
+      },
+      "condition": "success()",
+      "continueOnError": {
+        "type": 5,
+        "file": 1,
+        "line": 29,
+        "col": 28,
+        "bool": true
+      },
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "__run_5"
+    },
+    {
+      "type": "action",
+      "reference": {
+        "type": "script"
+      },
+      "displayNameToken": {
+        "type": 0,
+        "file": 1,
+        "line": 33,
+        "col": 15,
+        "lit": "Failing last step"
+      },
+      "contextName": "__run_6",
+      "inputs": {
+        "type": 2,
+        "map": [
+          {
+            "key": "script",
+            "value": {
+              "type": 0,
+              "file": 1,
+              "line": 34,
+              "col": 14,
+              "lit": "echo \"this one fails the job\"\nexit 1\n"
+            }
+          }
+        ]
+      },
+      "condition": "success()",
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "__run_6"
+    }
+  ],
+  "variables": {
+    "Actions.EnableHttpRedirects": {
+      "value": "true"
+    },
+    "DistributedTask.AddWarningToNode12Action": {
+      "value": "true"
+    },
+    "DistributedTask.AddWarningToNode16Action": {
+      "value": "true"
+    },
+    "DistributedTask.AllowRunnerContainerHooks": {
+      "value": "true"
+    },
+    "DistributedTask.DeprecateStepOutputCommands": {
+      "value": "true"
+    },
+    "DistributedTask.DetailUntarFailure": {
+      "value": "true"
+    },
+    "DistributedTask.EnableCompositeActions": {
+      "value": "true"
+    },
+    "DistributedTask.EnableJobServerQueueTelemetry": {
+      "value": "true"
+    },
+    "DistributedTask.EnhancedAnnotations": {
+      "value": "true"
+    },
+    "DistributedTask.ForceGithubJavascriptActionsToNode16": {
+      "value": "true"
+    },
+    "DistributedTask.ForceGithubJavascriptActionsToNode20": {
+      "value": "true"
+    },
+    "DistributedTask.LogTemplateErrorsAsDebugMessages": {
+      "value": "true"
+    },
+    "DistributedTask.MarkJobAsFailedOnWorkerCrash": {
+      "value": "true"
+    },
+    "DistributedTask.NewActionMetadata": {
+      "value": "true"
+    },
+    "DistributedTask.UploadStepSummary": {
+      "value": "true"
+    },
+    "DistributedTask.UseActionArchiveCache": {
+      "value": "true"
+    },
+    "DistributedTask.UseWhich2": {
+      "value": "true"
+    },
+    "RunService.FixEmbeddedIssues": {
+      "value": "true"
+    },
+    "actions.runner.requirenode24": {
+      "value": "true"
+    },
+    "actions.runner.usenode24bydefault": {
+      "value": "true"
+    },
+    "actions.runner.warnonnode20": {
+      "value": "true"
+    },
+    "actions_add_check_run_id_to_job_context": {
+      "value": "true"
+    },
+    "actions_batch_action_resolution": {
+      "value": "true"
+    },
+    "actions_cache_mode": {
+      "value": "write"
+    },
+    "actions_container_action_runner_temp": {
+      "value": "true"
+    },
+    "actions_display_helpful_actions_download_errors": {
+      "value": "true"
+    },
+    "actions_runner_allow_artifacts_file": {
+      "value": "true"
+    },
+    "actions_runner_compare_workflow_parser": {
+      "value": "false"
+    },
+    "actions_runner_deprecate_linux_arm32": {
+      "value": "true"
+    },
+    "actions_runner_emit_composite_markers": {
+      "value": "true"
+    },
+    "actions_runner_kill_linux_arm32": {
+      "value": "true"
+    },
+    "actions_runner_node20_removal_date": {
+      "value": "September 23rd, 2026"
+    },
+    "actions_runner_node24_default_date": {
+      "value": "June 16th, 2026"
+    },
+    "actions_self_repository": {
+      "value": "true"
+    },
+    "actions_service_container_command": {
+      "value": "true"
+    },
+    "actions_set_orchestration_id_env_for_actions": {
+      "value": "true"
+    },
+    "actions_skip_retry_complete_job_upon_known_errors": {
+      "value": "true"
+    },
+    "actions_snapshot_preflight_hosted_runner_check": {
+      "value": "false"
+    },
+    "actions_snapshot_preflight_image_gen_pool_check": {
+      "value": "false"
+    },
+    "actions_use_bearer_token_for_codeload": {
+      "value": "false"
+    },
+    "actions_uses_cache_service_v2": {
+      "value": "true"
+    },
+    "github_token": {
+      "value": "***",
+      "isSecret": true
+    },
+    "system.from_run_service": {
+      "value": "true"
+    },
+    "system.github.job": {
+      "value": "steps"
+    },
+    "system.github.launch_endpoint": {
+      "value": "https://launch.actions.githubusercontent.com"
+    },
+    "system.github.results_endpoint": {
+      "value": "https://results-receiver.actions.githubusercontent.com/"
+    },
+    "system.github.results_upload_with_sdk": {
+      "value": "true"
+    },
+    "system.github.token": {
+      "value": "***",
+      "isSecret": true
+    },
+    "system.github.token.permissions": {
+      "value": "{\"Contents\":\"read\",\"Metadata\":\"read\",\"Packages\":\"read\"}"
+    },
+    "system.orchestrationId": {
+      "value": "00000000-0000-4000-8000-000000000007.steps.__default"
+    },
+    "system.phaseDisplayName": {
+      "value": "steps"
+    },
+    "system.runner.brokerwebsocketprobeurl": {
+      "value": "wss://broker.actions.githubusercontent.com/_ws/ping.sock"
+    },
+    "system.runner.lowdiskspacethreshold": {
+      "value": "100"
+    },
+    "system.runnerEnvironment": {
+      "value": "self-hosted"
+    },
+    "system.runnerGroupName": {
+      "value": "Default"
+    }
+  },
+  "messageType": "RunnerJobRequest",
+  "plan": {
+    "scopeIdentifier": "00000000-0000-4000-8000-000000000008",
+    "planType": "actions",
+    "version": 0,
+    "planId": "00000000-0000-4000-8000-000000000007",
+    "planGroup": null,
+    "artifactUri": null,
+    "artifactLocation": null,
+    "definition": null,
+    "owner": null
+  },
+  "timeline": {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "changeId": 0,
+    "location": null
+  },
+  "jobId": "00000000-0000-4000-8000-000000000009",
+  "jobDisplayName": "steps",
+  "jobName": "__default",
+  "requestId": 0,
+  "lockedUntil": "0001-01-01T00:00:00",
+  "resources": {
+    "endpoints": [
+      {
+        "data": {
+          "ServerId": "",
+          "ServerName": "",
+          "CacheServerUrl": "https://artifactcache.actions.githubusercontent.com/EXAMPLE_TENANT/",
+          "FeedStreamUrl": "wss://results-receiver.actions.githubusercontent.com/_ws/ingest.sock",
+          "ResultsServiceUrl": "https://results-receiver.actions.githubusercontent.com/",
+          "PipelinesServiceUrl": "https://pipelinesghubeus5.actions.githubusercontent.com/EXAMPLE_TENANT/",
+          "GenerateIdTokenUrl": "",
+          "ConnectivityChecks": "[\"https://broker.actions.githubusercontent.com/health\",\"https://token.actions.githubusercontent.com/ready\",\"https://run.actions.githubusercontent.com/health\"]",
+          "ConnectivityAndDNSChecks": ""
+        },
+        "name": "SystemVssConnection",
+        "url": "https://run-actions-3-azure-eastus.actions.githubusercontent.com/100/",
+        "authorization": {
+          "parameters": {
+            "AccessToken": "***"
+          },
+          "scheme": "OAuth"
+        },
+        "isShared": false,
+        "isReady": true
+      }
+    ]
+  },
+  "contextData": {
+    "github": {
+      "t": 2,
+      "d": [
+        {
+          "k": "ref",
+          "v": "refs/heads/main"
+        },
+        {
+          "k": "sha",
+          "v": "100002"
+        },
+        {
+          "k": "repository",
+          "v": "example-org/example-repo"
+        },
+        {
+          "k": "repository_owner",
+          "v": "example-org"
+        },
+        {
+          "k": "repository_owner_id",
+          "v": "100003"
+        },
+        {
+          "k": "repositoryUrl",
+          "v": "git://github.com/example-org/example-repo.git"
+        },
+        {
+          "k": "run_id",
+          "v": "100004"
+        },
+        {
+          "k": "run_number",
+          "v": "2"
+        },
+        {
+          "k": "retention_days",
+          "v": "90"
+        },
+        {
+          "k": "run_attempt",
+          "v": "1"
+        },
+        {
+          "k": "artifact_cache_size_limit",
+          "v": "10"
+        },
+        {
+          "k": "repository_visibility",
+          "v": "private"
+        },
+        {
+          "k": "actor_id",
+          "v": "100005"
+        },
+        {
+          "k": "actor",
+          "v": "example-user"
+        },
+        {
+          "k": "workflow",
+          "v": "steps"
+        },
+        {
+          "k": "head_ref",
+          "v": ""
+        },
+        {
+          "k": "base_ref",
+          "v": ""
+        },
+        {
+          "k": "event_name",
+          "v": "workflow_dispatch"
+        },
+        {
+          "k": "server_url",
+          "v": "https://github.com"
+        },
+        {
+          "k": "api_url",
+          "v": "https://api.github.com"
+        },
+        {
+          "k": "graphql_url",
+          "v": "https://api.github.com/graphql"
+        },
+        {
+          "k": "ref_name",
+          "v": "main"
+        },
+        {
+          "k": "ref_protected",
+          "v": false
+        },
+        {
+          "k": "ref_type",
+          "v": "branch"
+        },
+        {
+          "k": "secret_source",
+          "v": "Actions"
+        },
+        {
+          "k": "event",
+          "v": {
+            "t": 2,
+            "d": [
+              {
+                "k": "enterprise",
+                "v": {
+                  "t": 2,
+                  "d": [
+                    {
+                      "k": "id",
+                      "v": 100006.0
+                    },
+                    {
+                      "k": "slug",
+                      "v": "example-enterprise"
+                    },
+                    {
+                      "k": "name",
+                      "v": "example-enterprise"
+                    },
+                    {
+                      "k": "node_id",
+                      "v": "NODE_ID_1"
+                    },
+                    {
+                      "k": "avatar_url",
+                      "v": "https://avatars.githubusercontent.com/b/100006?v=4"
+                    },
+                    {
+                      "k": "description",
+                      "v": null
+                    },
+                    {
+                      "k": "website_url",
+                      "v": null
+                    },
+                    {
+                      "k": "html_url",
+                      "v": "https://github.com/enterprises/example-enterprise"
+                    },
+                    {
+                      "k": "created_at",
+                      "v": "2026-10-23T23:46:27Z"
+                    },
+                    {
+                      "k": "updated_at",
+                      "v": "2026-12-02T00:17:10Z"
+                    }
+                  ]
+                }
+              },
+              {
+                "k": "inputs",
+                "v": {
+                  "t": 2,
+                  "d": [
+                    {
+                      "k": "long",
+                      "v": "90"
+                    }
+                  ]
+                }
+              },
+              {
+                "k": "organization",
+                "v": {
+                  "t": 2,
+                  "d": [
+                    {
+                      "k": "login",
+                      "v": "example-org"
+                    },
+                    {
+                      "k": "id",
+                      "v": 100003.0
+                    },
+                    {
+                      "k": "node_id",
+                      "v": "NODE_ID_2"
+                    },
+                    {
+                      "k": "url",
+                      "v": "https://api.github.com/orgs/example-org"
+                    },
+                    {
+                      "k": "repos_url",
+                      "v": "https://api.github.com/orgs/example-org/repos"
+                    },
+                    {
+                      "k": "events_url",
+                      "v": "https://api.github.com/orgs/example-org/events"
+                    },
+                    {
+                      "k": "hooks_url",
+                      "v": "https://api.github.com/orgs/example-org/hooks"
+                    },
+                    {
+                      "k": "issues_url",
+                      "v": "https://api.github.com/orgs/example-org/issues"
+                    },
+                    {
+                      "k": "members_url",
+                      "v": "https://api.github.com/orgs/example-org/members{/member}"
+                    },
+                    {
+                      "k": "public_members_url",
+                      "v": "https://api.github.com/orgs/example-org/public_members{/member}"
+                    },
+                    {
+                      "k": "avatar_url",
+                      "v": "https://avatars.githubusercontent.com/u/100003?v=4"
+                    },
+                    {
+                      "k": "description",
+                      "v": ""
+                    }
+                  ]
+                }
+              },
+              {
+                "k": "ref",
+                "v": "refs/heads/main"
+              },
+              {
+                "k": "repository",
+                "v": {
+                  "t": 2,
+                  "d": [
+                    {
+                      "k": "id",
+                      "v": 100007.0
+                    },
+                    {
+                      "k": "node_id",
+                      "v": "NODE_ID_3"
+                    },
+                    {
+                      "k": "name",
+                      "v": "example-label"
+                    },
+                    {
+                      "k": "full_name",
+                      "v": "example-org/example-repo"
+                    },
+                    {
+                      "k": "private",
+                      "v": true
+                    },
+                    {
+                      "k": "owner",
+                      "v": {
+                        "t": 2,
+                        "d": [
+                          {
+                            "k": "login",
+                            "v": "example-org"
+                          },
+                          {
+                            "k": "id",
+                            "v": 100003.0
+                          },
+                          {
+                            "k": "node_id",
+                            "v": "NODE_ID_2"
+                          },
+                          {
+                            "k": "avatar_url",
+                            "v": "https://avatars.githubusercontent.com/u/100003?v=4"
+                          },
+                          {
+                            "k": "gravatar_id",
+                            "v": ""
+                          },
+                          {
+                            "k": "url",
+                            "v": "https://api.github.com/users/example-org"
+                          },
+                          {
+                            "k": "html_url",
+                            "v": "https://github.com/example-org"
+                          },
+                          {
+                            "k": "followers_url",
+                            "v": "https://api.github.com/users/example-org/followers"
+                          },
+                          {
+                            "k": "following_url",
+                            "v": "https://api.github.com/users/example-org/following{/other_user}"
+                          },
+                          {
+                            "k": "gists_url",
+                            "v": "https://api.github.com/users/example-org/gists{/gist_id}"
+                          },
+                          {
+                            "k": "starred_url",
+                            "v": "https://api.github.com/users/example-org/starred{/owner}{/repo}"
+                          },
+                          {
+                            "k": "subscriptions_url",
+                            "v": "https://api.github.com/users/example-org/subscriptions"
+                          },
+                          {
+                            "k": "organizations_url",
+                            "v": "https://api.github.com/users/example-org/orgs"
+                          },
+                          {
+                            "k": "repos_url",
+                            "v": "https://api.github.com/users/example-org/repos"
+                          },
+                          {
+                            "k": "events_url",
+                            "v": "https://api.github.com/users/example-org/events{/privacy}"
+                          },
+                          {
+                            "k": "received_events_url",
+                            "v": "https://api.github.com/users/example-org/received_events"
+                          },
+                          {
+                            "k": "type",
+                            "v": "Organization"
+                          },
+                          {
+                            "k": "user_view_type",
+                            "v": "public"
+                          },
+                          {
+                            "k": "site_admin",
+                            "v": false
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "k": "html_url",
+                      "v": "https://github.com/example-org/example-repo"
+                    },
+                    {
+                      "k": "description",
+                      "v": "Throwaway: recording a self-hosted runner Worker log for taskbox tests. Safe to delete."
+                    },
+                    {
+                      "k": "fork",
+                      "v": false
+                    },
+                    {
+                      "k": "url",
+                      "v": "https://api.github.com/repos/example-org/example-repo"
+                    },
+                    {
+                      "k": "forks_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/forks"
+                    },
+                    {
+                      "k": "keys_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/keys{/key_id}"
+                    },
+                    {
+                      "k": "collaborators_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/collaborators{/collaborator}"
+                    },
+                    {
+                      "k": "teams_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/teams"
+                    },
+                    {
+                      "k": "hooks_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/hooks"
+                    },
+                    {
+                      "k": "issue_events_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/issues/events{/number}"
+                    },
+                    {
+                      "k": "events_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/events"
+                    },
+                    {
+                      "k": "assignees_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/assignees{/user}"
+                    },
+                    {
+                      "k": "branches_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/branches{/branch}"
+                    },
+                    {
+                      "k": "tags_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/tags"
+                    },
+                    {
+                      "k": "blobs_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/git/blobs{/sha}"
+                    },
+                    {
+                      "k": "git_tags_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/git/tags{/sha}"
+                    },
+                    {
+                      "k": "git_refs_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/git/refs{/sha}"
+                    },
+                    {
+                      "k": "trees_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/git/trees{/sha}"
+                    },
+                    {
+                      "k": "statuses_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/statuses/{sha}"
+                    },
+                    {
+                      "k": "languages_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/languages"
+                    },
+                    {
+                      "k": "stargazers_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/stargazers"
+                    },
+                    {
+                      "k": "contributors_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/contributors"
+                    },
+                    {
+                      "k": "subscribers_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/subscribers"
+                    },
+                    {
+                      "k": "subscription_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/subscription"
+                    },
+                    {
+                      "k": "commits_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/commits{/sha}"
+                    },
+                    {
+                      "k": "git_commits_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/git/commits{/sha}"
+                    },
+                    {
+                      "k": "comments_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/comments{/number}"
+                    },
+                    {
+                      "k": "issue_comment_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/issues/comments{/number}"
+                    },
+                    {
+                      "k": "contents_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/contents/{+path}"
+                    },
+                    {
+                      "k": "compare_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/compare/{base}...{head}"
+                    },
+                    {
+                      "k": "merges_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/merges"
+                    },
+                    {
+                      "k": "archive_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/{archive_format}{/ref}"
+                    },
+                    {
+                      "k": "downloads_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/downloads"
+                    },
+                    {
+                      "k": "issues_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/issues{/number}"
+                    },
+                    {
+                      "k": "pulls_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/pulls{/number}"
+                    },
+                    {
+                      "k": "milestones_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/milestones{/number}"
+                    },
+                    {
+                      "k": "notifications_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/notifications{?since,all,participating}"
+                    },
+                    {
+                      "k": "labels_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/labels{/name}"
+                    },
+                    {
+                      "k": "releases_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/releases{/id}"
+                    },
+                    {
+                      "k": "deployments_url",
+                      "v": "https://api.github.com/repos/example-org/example-repo/deployments"
+                    },
+                    {
+                      "k": "created_at",
+                      "v": "2026-12-09T00:35:09Z"
+                    },
+                    {
+                      "k": "updated_at",
+                      "v": "2026-12-09T00:35:11Z"
+                    },
+                    {
+                      "k": "pushed_at",
+                      "v": "2026-12-09T00:35:33Z"
+                    },
+                    {
+                      "k": "git_url",
+                      "v": "git://github.com/example-org/example-repo.git"
+                    },
+                    {
+                      "k": "ssh_url",
+                      "v": "ssh://github.com/example-org/example-repo.git"
+                    },
+                    {
+                      "k": "clone_url",
+                      "v": "https://github.com/example-org/example-repo.git"
+                    },
+                    {
+                      "k": "svn_url",
+                      "v": "https://github.com/example-org/example-repo"
+                    },
+                    {
+                      "k": "homepage",
+                      "v": null
+                    },
+                    {
+                      "k": "size",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "stargazers_count",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "watchers_count",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "language",
+                      "v": null
+                    },
+                    {
+                      "k": "has_issues",
+                      "v": true
+                    },
+                    {
+                      "k": "has_projects",
+                      "v": true
+                    },
+                    {
+                      "k": "has_downloads",
+                      "v": false
+                    },
+                    {
+                      "k": "has_wiki",
+                      "v": true
+                    },
+                    {
+                      "k": "has_pages",
+                      "v": false
+                    },
+                    {
+                      "k": "has_discussions",
+                      "v": false
+                    },
+                    {
+                      "k": "forks_count",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "mirror_url",
+                      "v": null
+                    },
+                    {
+                      "k": "archived",
+                      "v": false
+                    },
+                    {
+                      "k": "disabled",
+                      "v": false
+                    },
+                    {
+                      "k": "open_issues_count",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "license",
+                      "v": null
+                    },
+                    {
+                      "k": "allow_forking",
+                      "v": false
+                    },
+                    {
+                      "k": "is_template",
+                      "v": false
+                    },
+                    {
+                      "k": "web_commit_signoff_required",
+                      "v": false
+                    },
+                    {
+                      "k": "has_pull_requests",
+                      "v": true
+                    },
+                    {
+                      "k": "pull_request_creation_policy",
+                      "v": "all"
+                    },
+                    {
+                      "k": "topics",
+                      "v": {
+                        "t": 1
+                      }
+                    },
+                    {
+                      "k": "visibility",
+                      "v": "private"
+                    },
+                    {
+                      "k": "forks",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "open_issues",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "watchers",
+                      "v": 0.0
+                    },
+                    {
+                      "k": "default_branch",
+                      "v": "main"
+                    },
+                    {
+                      "k": "custom_properties",
+                      "v": {
+                        "t": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "k": "sender",
+                "v": {
+                  "t": 2,
+                  "d": [
+                    {
+                      "k": "login",
+                      "v": "example-user"
+                    },
+                    {
+                      "k": "id",
+                      "v": 100005.0
+                    },
+                    {
+                      "k": "node_id",
+                      "v": "NODE_ID_4"
+                    },
+                    {
+                      "k": "avatar_url",
+                      "v": "https://avatars.githubusercontent.com/u/100005?v=4"
+                    },
+                    {
+                      "k": "gravatar_id",
+                      "v": ""
+                    },
+                    {
+                      "k": "url",
+                      "v": "https://api.github.com/users/example-user"
+                    },
+                    {
+                      "k": "html_url",
+                      "v": "https://github.com/example-user"
+                    },
+                    {
+                      "k": "followers_url",
+                      "v": "https://api.github.com/users/example-user/followers"
+                    },
+                    {
+                      "k": "following_url",
+                      "v": "https://api.github.com/users/example-user/following{/other_user}"
+                    },
+                    {
+                      "k": "gists_url",
+                      "v": "https://api.github.com/users/example-user/gists{/gist_id}"
+                    },
+                    {
+                      "k": "starred_url",
+                      "v": "https://api.github.com/users/example-user/starred{/owner}{/repo}"
+                    },
+                    {
+                      "k": "subscriptions_url",
+                      "v": "https://api.github.com/users/example-user/subscriptions"
+                    },
+                    {
+                      "k": "organizations_url",
+                      "v": "https://api.github.com/users/example-user/orgs"
+                    },
+                    {
+                      "k": "repos_url",
+                      "v": "https://api.github.com/users/example-user/repos"
+                    },
+                    {
+                      "k": "events_url",
+                      "v": "https://api.github.com/users/example-user/events{/privacy}"
+                    },
+                    {
+                      "k": "received_events_url",
+                      "v": "https://api.github.com/users/example-user/received_events"
+                    },
+                    {
+                      "k": "type",
+                      "v": "User"
+                    },
+                    {
+                      "k": "user_view_type",
+                      "v": "public"
+                    },
+                    {
+                      "k": "site_admin",
+                      "v": false
+                    }
+                  ]
+                }
+              },
+              {
+                "k": "workflow",
+                "v": ".github/workflows/steps.yml"
+              }
+            ]
+          }
+        },
+        {
+          "k": "workflow_ref",
+          "v": "example-org/example-repo/.github/workflows/steps.yml@refs/heads/main"
+        },
+        {
+          "k": "workflow_sha",
+          "v": "100002"
+        },
+        {
+          "k": "repository_id",
+          "v": "100007"
+        },
+        {
+          "k": "triggering_actor",
+          "v": "example-user"
+        }
+      ]
+    },
+    "inputs": {
+      "t": 2,
+      "d": [
+        {
+          "k": "long",
+          "v": "90"
+        }
+      ]
+    },
+    "job": {
+      "t": 2,
+      "d": [
+        {
+          "k": "check_run_id",
+          "v": 100008.0
+        },
+        {
+          "k": "workflow_ref",
+          "v": "example-org/example-repo/.github/workflows/steps.yml@refs/heads/main"
+        },
+        {
+          "k": "workflow_sha",
+          "v": "100002"
+        },
+        {
+          "k": "workflow_repository",
+          "v": "example-org/example-repo"
+        },
+        {
+          "k": "workflow_file_path",
+          "v": ".github/workflows/steps.yml"
+        }
+      ]
+    },
+    "matrix": null,
+    "needs": {
+      "t": 2
+    },
+    "strategy": {
+      "t": 2,
+      "d": [
+        {
+          "k": "fail-fast",
+          "v": true
+        },
+        {
+          "k": "job-index",
+          "v": 0.0
+        },
+        {
+          "k": "job-total",
+          "v": 1.0
+        },
+        {
+          "k": "max-parallel",
+          "v": 1.0
+        }
+      ]
+    },
+    "vars": {
+      "t": 2
+    }
+  },
+  "billingOwnerId": "NODE_ID_1"
+}
+[2026-12-09 11:20:48Z INFO JobRunner] Job ID 00000000-0000-4000-8000-000000000009
+[2026-12-09 11:20:48Z INFO ConfigurationStore] currentAssemblyLocation: /Users/runner/actions-runner/bin/Runner.Worker.dll
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] binPath: /Users/runner/actions-runner/bin
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] RootFolder: /Users/runner/actions-runner
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'Runner': '/Users/runner/actions-runner/.runner'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] ConfigFilePath: /Users/runner/actions-runner/.runner
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'MigratedRunner': '/Users/runner/actions-runner/.runner_migrated'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] MigratedConfigFilePath: /Users/runner/actions-runner/.runner_migrated
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'Credentials': '/Users/runner/actions-runner/.credentials'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] CredFilePath: /Users/runner/actions-runner/.credentials
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'MigratedCredentials': '/Users/runner/actions-runner/.credentials_migrated'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] MigratedCredFilePath: /Users/runner/actions-runner/.credentials_migrated
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known config file 'Service': '/Users/runner/actions-runner/.service'
+[2026-12-09 11:20:48Z INFO ConfigurationStore] ServiceConfigFilePath: /Users/runner/actions-runner/.service
+[2026-12-09 11:20:48Z INFO ConfigurationStore] Read setting file: 422 chars
+[2026-12-09 11:20:48Z INFO JobRunner] Initializing launch client
+[2026-12-09 11:20:48Z INFO JobServerQueue] Initializing results client
+[2026-12-09 11:20:48Z INFO ResultServer] Creating websocket client ...wss://results-receiver.actions.githubusercontent.com/_ws/ingest.sock
+[2026-12-09 11:20:48Z INFO ResultServer] Attempting to start websocket client with delay 00:00:00.
+[2026-12-09 11:20:48Z INFO JobServerQueue] Start process web console line queue.
+[2026-12-09 11:20:48Z INFO JobServerQueue] Start process file upload queue.
+[2026-12-09 11:20:48Z INFO JobServerQueue] Start results file upload queue.
+[2026-12-09 11:20:48Z INFO JobServerQueue] Starting results-based upload queue...
+[2026-12-09 11:20:48Z INFO JobServerQueue] Start process timeline update queue.
+[2026-12-09 11:20:48Z INFO ExecutionContext] Initializing Job context
+[2026-12-09 11:20:48Z INFO ExecutionContext] Initialize GitHub context
+[2026-12-09 11:20:48Z INFO ExecutionContext] Initialize Env context
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:48Z INFO JobRunner] Starting the job execution context.
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:48Z INFO JobRunner] Validating directory permissions for: '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Tools': '/Users/runner/actions-runner/_work/_tool'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:48Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO JobRunner] Getting job extension.
+[2026-12-09 11:20:49Z INFO JobRunner] Initialize job. Getting all job steps.
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known config file 'Credentials': '/Users/runner/actions-runner/.credentials'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known config file 'SetupInfo': '/Users/runner/actions-runner/.setup_info'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO PipelineDirectoryManager] Loading tracking config if exists: /Users/runner/actions-runner/_work/_PipelineMapping/example-org/example-repo/PipelineFolder.json
+[2026-12-09 11:20:49Z INFO PipelineDirectoryManager] Updating job run properties.
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO JobExtension] Downloading actions
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Actions': '/Users/runner/actions-runner/_work/_actions'
+[2026-12-09 11:20:49Z INFO JobExtension] Adding .
+[2026-12-09 11:20:49Z INFO JobExtension] Adding .
+[2026-12-09 11:20:49Z INFO JobExtension] Adding .
+[2026-12-09 11:20:49Z INFO JobExtension] Adding .
+[2026-12-09 11:20:49Z INFO JobExtension] Adding .
+[2026-12-09 11:20:49Z INFO JobExtension] Adding .
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:20:49Z INFO JobExtension] Total accessible running process: 595.
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO JobExtension] Start checking server connectivity.
+[2026-12-09 11:20:49Z INFO JobExtension] Check server connectivity for https://broker.actions.githubusercontent.com/health.
+[2026-12-09 11:20:49Z INFO JobExtension] Check server connectivity for https://token.actions.githubusercontent.com/ready.
+[2026-12-09 11:20:49Z INFO JobExtension] Check server connectivity for https://run.actions.githubusercontent.com/health.
+[2026-12-09 11:20:49Z INFO JobExtension] Start checking service connectivity in background.
+[2026-12-09 11:20:49Z INFO JobExtension] Start checking runner websocket connectivity in background.
+[2026-12-09 11:20:49Z INFO BrokerServer] Attempting to start runner websocket client.
+[2026-12-09 11:20:49Z INFO ExecutionContext] Publish step telemetry for current step {
+  "action": "setup_job",
+  "type": "runner",
+  "stage": "Pre",
+  "stepId": "00000000-0000-4000-8000-000000000010",
+  "result": "succeeded",
+  "errorMessages": [],
+  "executionTimeInSeconds": 1,
+  "startTime": "2026-12-09T11:20:49.008183Z",
+  "finishTime": "2026-12-09T11:20:49.07054Z"
+}.
+[2026-12-09 11:20:49Z INFO JobRunner] Total job steps: 6.
+[2026-12-09 11:20:49Z INFO JobRunner] Run all job steps.
+[2026-12-09 11:20:49Z INFO DapDebugger] DapDebugger initialized
+[2026-12-09 11:20:49Z INFO StepsRunner] Processing step: DisplayName='Passing step'
+[2026-12-09 11:20:49Z INFO StepsRunner] Evaluating: success()
+[2026-12-09 11:20:49Z INFO StepsRunner] Result: true
+[2026-12-09 11:20:49Z INFO StepsRunner] Starting the step.
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ExecutionContext] Write event payload to /Users/runner/actions-runner/_work/_temp/_github_workflow/event.json
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Getting extensions for interface: 'GitHub.Runner.Worker.IFileCommandExtension'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.AddPathFileCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.SetEnvFileCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.CreateStepSummaryCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.SaveStateFileCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.SetOutputFileCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.CreateArtifactsFileCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.ArtifactsListFileCommand, Runner.Worker
+[2026-12-09 11:20:49Z INFO ArtifactsListFileCommand] Wrote $GITHUB_ARTIFACTS_LIST with 0 subject(s) to '/Users/runner/actions-runner/_work/_temp/_runner_file_commands/artifacts_list_00000000-0000-4000-8000-000000000011'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Getting extensions for interface: 'GitHub.Runner.Worker.IActionCommandExtension'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.InternalPluginSetRepoPathCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.SetEnvCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.SetOutputCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.SaveStateCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.AddPathCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.AddMaskCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.AddMatcherCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.RemoveMatcherCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.WarningCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.ErrorCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.NoticeCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.DebugCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.GroupCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.EndGroupCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ExtensionManager] Creating instance: GitHub.Runner.Worker.EchoCommandExtension, Runner.Worker
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command internal-set-repo-path
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command set-env
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command set-output
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command save-state
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-path
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-mask
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-matcher
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command remove-matcher
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command warning
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command error
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command notice
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command debug
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command group
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command endgroup
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command echo
+[2026-12-09 11:20:49Z INFO ScriptHandler] Which2: 'bash'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Location: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Which2: 'bash'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Location: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   File name: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Arguments: '-e /Users/runner/actions-runner/_work/_temp/00000000-0000-4000-8000-000000000012.sh'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner/_work/example-label/example-label'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Process started with process id 33102, waiting for process exit.
+[2026-12-09 11:20:49Z INFO Worker] Listening for cancel message from the channel.
+[2026-12-09 11:20:49Z INFO Worker] Waiting for the job to complete or for a cancel message from the channel.
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Finished process 33102 with exit code 0, and elapsed time 00:00:00.0329294.
+[2026-12-09 11:20:49Z INFO CreateStepSummaryCommand] Step Summary file (/Users/runner/actions-runner/_work/_temp/_runner_file_commands/step_summary_00000000-0000-4000-8000-000000000011) is empty; skipping attachment upload
+[2026-12-09 11:20:49Z INFO CreateArtifactsFileCommand] Processing $GITHUB_ARTIFACTS file '/Users/runner/actions-runner/_work/_temp/_runner_file_commands/artifacts_00000000-0000-4000-8000-000000000011'
+[2026-12-09 11:20:49Z INFO CreateArtifactsFileCommand] $GITHUB_ARTIFACTS file is empty; nothing to process.
+[2026-12-09 11:20:49Z INFO StepsRunner] Step result: 
+[2026-12-09 11:20:49Z INFO ExecutionContext] Publish step telemetry for current step {
+  "action": "sh",
+  "type": "run",
+  "stage": "Main",
+  "stepId": "00000000-0000-4000-8000-000000000001",
+  "stepContextName": "__run",
+  "result": "succeeded",
+  "errorMessages": [],
+  "executionTimeInSeconds": 1,
+  "startTime": "2026-12-09T11:20:49.076285Z",
+  "finishTime": "2026-12-09T11:20:49.14274Z"
+}.
+[2026-12-09 11:20:49Z INFO StepsRunner] No need for updating job result with current step result 'Succeeded'.
+[2026-12-09 11:20:49Z INFO StepsRunner] Current state: job state = ''
+[2026-12-09 11:20:49Z INFO StepsRunner] Processing step: DisplayName='Grouped output'
+[2026-12-09 11:20:49Z INFO StepsRunner] Evaluating: success()
+[2026-12-09 11:20:49Z INFO StepsRunner] Result: true
+[2026-12-09 11:20:49Z INFO StepsRunner] Starting the step.
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ExecutionContext] Write event payload to /Users/runner/actions-runner/_work/_temp/_github_workflow/event.json
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Getting extensions for interface: 'GitHub.Runner.Worker.IFileCommandExtension'
+[2026-12-09 11:20:49Z INFO ArtifactsListFileCommand] Wrote $GITHUB_ARTIFACTS_LIST with 0 subject(s) to '/Users/runner/actions-runner/_work/_temp/_runner_file_commands/artifacts_list_00000000-0000-4000-8000-000000000013'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Getting extensions for interface: 'GitHub.Runner.Worker.IActionCommandExtension'
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command internal-set-repo-path
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command set-env
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command set-output
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command save-state
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-path
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-mask
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-matcher
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command remove-matcher
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command warning
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command error
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command notice
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command debug
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command group
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command endgroup
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command echo
+[2026-12-09 11:20:49Z INFO ScriptHandler] Which2: 'bash'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Location: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Which2: 'bash'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Location: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   File name: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Arguments: '-e /Users/runner/actions-runner/_work/_temp/00000000-0000-4000-8000-000000000014.sh'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner/_work/example-label/example-label'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Process started with process id 33103, waiting for process exit.
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Finished process 33103 with exit code 0, and elapsed time 00:00:00.0288102.
+[2026-12-09 11:20:49Z INFO CreateStepSummaryCommand] Step Summary file (/Users/runner/actions-runner/_work/_temp/_runner_file_commands/step_summary_00000000-0000-4000-8000-000000000013) is empty; skipping attachment upload
+[2026-12-09 11:20:49Z INFO CreateArtifactsFileCommand] Processing $GITHUB_ARTIFACTS file '/Users/runner/actions-runner/_work/_temp/_runner_file_commands/artifacts_00000000-0000-4000-8000-000000000013'
+[2026-12-09 11:20:49Z INFO CreateArtifactsFileCommand] $GITHUB_ARTIFACTS file is empty; nothing to process.
+[2026-12-09 11:20:49Z INFO StepsRunner] Step result: 
+[2026-12-09 11:20:49Z INFO ExecutionContext] Publish step telemetry for current step {
+  "action": "sh",
+  "type": "run",
+  "stage": "Main",
+  "stepId": "00000000-0000-4000-8000-000000000002",
+  "stepContextName": "__run_2",
+  "result": "succeeded",
+  "errorMessages": [],
+  "executionTimeInSeconds": 1,
+  "startTime": "2026-12-09T11:20:49.143603Z",
+  "finishTime": "2026-12-09T11:20:49.184066Z"
+}.
+[2026-12-09 11:20:49Z INFO StepsRunner] No need for updating job result with current step result 'Succeeded'.
+[2026-12-09 11:20:49Z INFO StepsRunner] Current state: job state = ''
+[2026-12-09 11:20:49Z INFO StepsRunner] Processing step: DisplayName='Slow step'
+[2026-12-09 11:20:49Z INFO StepsRunner] Evaluating: success()
+[2026-12-09 11:20:49Z INFO StepsRunner] Result: true
+[2026-12-09 11:20:49Z INFO StepsRunner] Starting the step.
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ExecutionContext] Write event payload to /Users/runner/actions-runner/_work/_temp/_github_workflow/event.json
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Getting extensions for interface: 'GitHub.Runner.Worker.IFileCommandExtension'
+[2026-12-09 11:20:49Z INFO ArtifactsListFileCommand] Wrote $GITHUB_ARTIFACTS_LIST with 0 subject(s) to '/Users/runner/actions-runner/_work/_temp/_runner_file_commands/artifacts_list_00000000-0000-4000-8000-000000000015'
+[2026-12-09 11:20:49Z INFO ExtensionManager] Getting extensions for interface: 'GitHub.Runner.Worker.IActionCommandExtension'
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command internal-set-repo-path
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command set-env
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command set-output
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command save-state
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-path
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-mask
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command add-matcher
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command remove-matcher
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command warning
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command error
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command notice
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command debug
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command group
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command endgroup
+[2026-12-09 11:20:49Z INFO ActionCommandManager] Register action command extension for command echo
+[2026-12-09 11:20:49Z INFO ScriptHandler] Which2: 'bash'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Location: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:49Z INFO HostContext] Well known directory 'Temp': '/Users/runner/actions-runner/_work/_temp'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Which2: 'bash'
+[2026-12-09 11:20:49Z INFO ScriptHandler] Location: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   File name: '/opt/homebrew/bin/bash'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Arguments: '-e /Users/runner/actions-runner/_work/_temp/00000000-0000-4000-8000-000000000016.sh'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner/_work/example-label/example-label'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:20:49Z INFO ProcessInvokerWrapper] Process started with process id 33104, waiting for process exit.
+[2026-12-09 11:20:49Z INFO ResultServer] Successfully started websocket client.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000010', success rate: 1/1.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000001', success rate: 1/1.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000002', success rate: 1/1.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:49Z ERR  GitHubActionsService] GET request to wss://broker.actions.githubusercontent.com/_ws/ping.sock failed. HTTP Status: SwitchingProtocols
+[2026-12-09 11:20:49Z INFO BrokerServer] Successfully started runner websocket client.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Job timeline record has been updated for the first time.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Got a step log file to send to results service.
+[2026-12-09 11:20:49Z INFO JobServerQueue] Starting upload of step log file to results service ResultsLog, /Users/runner/actions-runner/_diag/blocks/00000000-0000-4000-8000-000000000007_00000000-0000-4000-8000-000000000010.1
+[2026-12-09 11:20:49Z INFO JobServerQueue] Try to upload 3 log files or attachments, success rate: 3/3.
+[2026-12-09 11:20:50Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:50Z INFO JobServerQueue] Got a step log file to send to results service.
+[2026-12-09 11:20:50Z INFO JobServerQueue] Starting upload of step log file to results service ResultsLog, /Users/runner/actions-runner/_diag/blocks/00000000-0000-4000-8000-000000000007_00000000-0000-4000-8000-000000000001.1
+[2026-12-09 11:20:51Z INFO JobServerQueue] Got a step log file to send to results service.
+[2026-12-09 11:20:51Z INFO JobServerQueue] Starting upload of step log file to results service ResultsLog, /Users/runner/actions-runner/_diag/blocks/00000000-0000-4000-8000-000000000007_00000000-0000-4000-8000-000000000002.1
+[2026-12-09 11:20:51Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:51Z INFO JobServerQueue] Tried to upload 3 file(s) to results, success rate: 3/3.
+[2026-12-09 11:20:52Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:53Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:54Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:55Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:56Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:57Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:58Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:20:59Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:20:59Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:20:59Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:20:59Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:00Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:01Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:02Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:03Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:04Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:05Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:06Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:07Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:08Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:09Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:09Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:09Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:21:09Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:10Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:11Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:12Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:13Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:14Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:15Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:16Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:17Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:17Z INFO ProcessChannel] Receiving message of length 0, with hash '0000000000000000000000000000000000000000000000000000000000000000'
+[2026-12-09 11:21:17Z INFO Worker] Cancellation/Shutdown message received.
+[2026-12-09 11:21:17Z INFO StepsRunner] Evaluating: success()
+[2026-12-09 11:21:17Z INFO StepsRunner] Result: false
+[2026-12-09 11:21:17Z INFO StepsRunner] Cancel current running step.
+[2026-12-09 11:21:17Z INFO ProcessInvokerWrapper] Sending SIGINT to process 33104.
+[2026-12-09 11:21:17Z INFO ProcessInvokerWrapper] Successfully send SIGINT to process 33104.
+[2026-12-09 11:21:17Z INFO ProcessInvokerWrapper] Waiting for process exit or 7.5 seconds after SIGINT signal fired.
+[2026-12-09 11:21:18Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:19Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:19Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:19Z INFO HostContext] Well known directory 'Work': '/Users/runner/actions-runner/_work'
+[2026-12-09 11:21:19Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:20Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:21Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:22Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:23Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:24Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process did not honor SIGINT signal within 7.5 seconds.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Sending SIGTERM to process 33104.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Successfully send SIGTERM to process 33104.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Waiting for process exit or 2.5 seconds after SIGTERM signal fired.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process exit successfully.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process terminate successfully through Ctrl+Break/SIGTERM.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process Cancellation finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 33104 with exit code 143, and elapsed time 00:00:36.4577309.
+[2026-12-09 11:21:25Z INFO CreateStepSummaryCommand] Step Summary file (/Users/runner/actions-runner/_work/_temp/_runner_file_commands/step_summary_00000000-0000-4000-8000-000000000015) is empty; skipping attachment upload
+[2026-12-09 11:21:25Z INFO CreateArtifactsFileCommand] Processing $GITHUB_ARTIFACTS file '/Users/runner/actions-runner/_work/_temp/_runner_file_commands/artifacts_00000000-0000-4000-8000-000000000015'
+[2026-12-09 11:21:25Z INFO CreateArtifactsFileCommand] $GITHUB_ARTIFACTS file is empty; nothing to process.
+[2026-12-09 11:21:25Z ERR  StepsRunner] Caught cancellation exception from step: System.OperationCanceledException: The operation was canceled.
+   at System.Threading.CancellationToken.ThrowOperationCanceledException()
+   at System.Threading.CancellationToken.ThrowIfCancellationRequested()
+   at GitHub.Runner.Sdk.ProcessInvoker.ExecuteAsync(String workingDirectory, String fileName, String arguments, IDictionary`2 environment, Boolean requireExitCodeZero, Encoding outputEncoding, Boolean killProcessOnCancel, Channel`1 redirectStandardIn, Boolean inheritConsoleHandler, Boolean keepStandardInOpen, Boolean highPriorityProcess, CancellationToken cancellationToken)
+   at GitHub.Runner.Common.ProcessInvokerWrapper.ExecuteAsync(String workingDirectory, String fileName, String arguments, IDictionary`2 environment, Boolean requireExitCodeZero, Encoding outputEncoding, Boolean killProcessOnCancel, Channel`1 redirectStandardIn, Boolean inheritConsoleHandler, Boolean keepStandardInOpen, Boolean highPriorityProcess, CancellationToken cancellationToken)
+   at GitHub.Runner.Worker.Handlers.DefaultStepHost.ExecuteAsync(IExecutionContext context, String workingDirectory, String fileName, String arguments, IDictionary`2 environment, Boolean requireExitCodeZero, Encoding outputEncoding, Boolean killProcessOnCancel, Boolean inheritConsoleHandler, String standardInInput, CancellationToken cancellationToken)
+   at GitHub.Runner.Worker.Handlers.ScriptHandler.RunAsync(ActionRunStage stage)
+   at GitHub.Runner.Worker.ActionRunner.RunAsync()
+   at GitHub.Runner.Worker.StepsRunner.RunStepAsync(IStep step, CancellationToken jobCancellationToken)
+[2026-12-09 11:21:25Z INFO StepsRunner] Step result: Canceled
+[2026-12-09 11:21:25Z INFO ExecutionContext] Publish step telemetry for current step {
+  "action": "sh",
+  "type": "run",
+  "stage": "Main",
+  "stepId": "00000000-0000-4000-8000-000000000003",
+  "stepContextName": "__run_3",
+  "result": "canceled",
+  "errorMessages": [
+    "The operation was canceled."
+  ],
+  "executionTimeInSeconds": 37,
+  "startTime": "2026-12-09T11:20:49.184751Z",
+  "finishTime": "2026-12-09T11:21:25.668745Z"
+}.
+[2026-12-09 11:21:25Z INFO StepsRunner] No need for updating job result with current step result 'Canceled'.
+[2026-12-09 11:21:25Z INFO StepsRunner] Current state: job state = 'Canceled'
+[2026-12-09 11:21:25Z INFO StepsRunner] Processing step: DisplayName='Skipped step'
+[2026-12-09 11:21:25Z INFO StepsRunner] Evaluating: (success() && false)
+[2026-12-09 11:21:25Z INFO StepsRunner] Expanded: (false && false)
+[2026-12-09 11:21:25Z INFO StepsRunner] Result: false
+[2026-12-09 11:21:25Z INFO StepsRunner] Skipping step due to condition evaluation.
+[2026-12-09 11:21:25Z INFO StepsRunner] No need for updating job result with current step result 'Skipped'.
+[2026-12-09 11:21:25Z INFO StepsRunner] Current state: job state = 'Canceled'
+[2026-12-09 11:21:25Z INFO StepsRunner] Processing step: DisplayName='Allowed to fail'
+[2026-12-09 11:21:25Z INFO StepsRunner] Evaluating: success()
+[2026-12-09 11:21:25Z INFO StepsRunner] Result: false
+[2026-12-09 11:21:25Z INFO StepsRunner] Skipping step due to condition evaluation.
+[2026-12-09 11:21:25Z INFO StepsRunner] No need for updating job result with current step result 'Skipped'.
+[2026-12-09 11:21:25Z INFO StepsRunner] Current state: job state = 'Canceled'
+[2026-12-09 11:21:25Z INFO StepsRunner] Processing step: DisplayName='Failing last step'
+[2026-12-09 11:21:25Z INFO StepsRunner] Evaluating: success()
+[2026-12-09 11:21:25Z INFO StepsRunner] Result: false
+[2026-12-09 11:21:25Z INFO StepsRunner] Skipping step due to condition evaluation.
+[2026-12-09 11:21:25Z INFO StepsRunner] No need for updating job result with current step result 'Skipped'.
+[2026-12-09 11:21:25Z INFO StepsRunner] Current state: job state = 'Canceled'
+[2026-12-09 11:21:25Z INFO JobRunner] Finalize job.
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:21:25Z INFO JobExtension] Initialize Env context
+[2026-12-09 11:21:25Z INFO JobExtension] Initialize steps context
+[2026-12-09 11:21:25Z INFO JobExtension] Total accessible running process: 626.
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34336 (uv)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34336 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34336 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000003', success rate: 1/1.
+[2026-12-09 11:21:25Z INFO JobServerQueue] Try to append 1 batches web console lines for record '00000000-0000-4000-8000-000000000017', success rate: 1/1.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34338, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34338 with exit code 0, and elapsed time 00:00:00.0395424.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34336
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34335 (uv)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34335 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34335 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34341, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34341 with exit code 0, and elapsed time 00:00:00.0320072.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34335
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34334 (uv)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34334 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34334 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO JobServerQueue] Got a step log file to send to results service.
+[2026-12-09 11:21:25Z INFO JobServerQueue] Starting upload of step log file to results service ResultsLog, /Users/runner/actions-runner/_diag/blocks/00000000-0000-4000-8000-000000000007_00000000-0000-4000-8000-000000000003.1
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34344, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34344 with exit code 0, and elapsed time 00:00:00.0333775.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34334
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34332 (node)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34332 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34332 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34348, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34348 with exit code 0, and elapsed time 00:00:00.0284325.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34332
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34333 (bun)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34333 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34333 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34350, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34350 with exit code 0, and elapsed time 00:00:00.0308338.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34333
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34330 (bun)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34330 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34330 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34351, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34351 with exit code 0, and elapsed time 00:00:00.0719599.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34330
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34329 (bun)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34329 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34329 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Process started with process id 34356, waiting for process exit.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Finished process 34356 with exit code 0, and elapsed time 00:00:00.0375182.
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34329
+[2026-12-09 11:21:25Z INFO JobExtension] Inspecting process environment variables. PID: 34331 (bun)
+[2026-12-09 11:21:25Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34331 -o command`
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:25Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34331 -o command'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:25Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34370, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34370 with exit code 0, and elapsed time 00:00:00.0550487.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34331
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34328 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34328 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34328 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO JobServerQueue] Try to upload 1 log files or attachments, success rate: 1/1.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34380, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34380 with exit code 0, and elapsed time 00:00:00.0509501.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34328
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34325 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34325 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34325 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34387, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34387 with exit code 0, and elapsed time 00:00:00.0537658.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34325
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34327 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34327 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34327 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34392, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34392 with exit code 0, and elapsed time 00:00:00.0428490.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34327
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34326 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34326 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34326 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34393, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34393 with exit code 0, and elapsed time 00:00:00.0283912.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34326
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34324 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34324 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34324 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO JobServerQueue] Tried to upload 1 file(s) to results, success rate: 1/1.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34394, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34394 with exit code 0, and elapsed time 00:00:00.0323625.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34324
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34323 (bun)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34323 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34323 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34395, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34395 with exit code 1, and elapsed time 00:00:00.0445545.
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34322 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34322 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34322 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34396, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34396 with exit code 1, and elapsed time 00:00:00.0314008.
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34269 (tart)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34269 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34269 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34397, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34397 with exit code 0, and elapsed time 00:00:00.0530425.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34269
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34256 (bun)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34256 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34256 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34399, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34399 with exit code 0, and elapsed time 00:00:00.0393152.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34256
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34255 (bun)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34255 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34255 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34403, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34403 with exit code 0, and elapsed time 00:00:00.0364921.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34255
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34242 (zsh)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34242 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34242 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34405, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34405 with exit code 0, and elapsed time 00:00:00.0445830.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34242
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34240 (mdworker_shared)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34240 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34240 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34408, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34408 with exit code 0, and elapsed time 00:00:00.0375257.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34240
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34239 (perl)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34239 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34239 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34410, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34410 with exit code 0, and elapsed time 00:00:00.0383707.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34239
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34219 (mdworker_shared)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34219 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34219 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34411, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34411 with exit code 0, and elapsed time 00:00:00.0415777.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34219
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34130 (node)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34130 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34130 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34413, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34413 with exit code 0, and elapsed time 00:00:00.0348363.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34130
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34128 (bun)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34128 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34128 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34416, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34416 with exit code 0, and elapsed time 00:00:00.0333141.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34128
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34123 (bash)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34123 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34123 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34417, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34417 with exit code 0, and elapsed time 00:00:00.0455746.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34123
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34053 (mdworker_shared)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34053 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34053 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34418, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34418 with exit code 0, and elapsed time 00:00:00.0345154.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34053
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34018 (mdworker_shared)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34018 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34018 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34421, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34421 with exit code 0, and elapsed time 00:00:00.0580855.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34018
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 34017 (mdworker_shared)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 34017 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 34017 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Process started with process id 34423, waiting for process exit.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Finished process 34423 with exit code 0, and elapsed time 00:00:00.0832096.
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Successfully dump environment variables for 34017
+[2026-12-09 11:21:26Z INFO JobExtension] Inspecting process environment variables. PID: 33999 (mdworker_shared)
+[2026-12-09 11:21:26Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33999 -o command`
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:26Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33999 -o command'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:26Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34424, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34424 with exit code 0, and elapsed time 00:00:00.0917034.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33999
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33899 (mdworker_shared)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33899 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33899 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34425, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34425 with exit code 0, and elapsed time 00:00:00.0686547.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33899
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33898 (mdworker_shared)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33898 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33898 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34426, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34426 with exit code 0, and elapsed time 00:00:00.0640490.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33898
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33897 (mdworker_shared)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33897 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33897 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34427, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34427 with exit code 0, and elapsed time 00:00:00.0354646.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33897
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33427 (python3.12)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33427 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33427 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34428, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34428 with exit code 0, and elapsed time 00:00:00.0565810.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33427
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33422 (uv)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33422 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33422 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34429, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34429 with exit code 0, and elapsed time 00:00:00.0645184.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33422
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33419 (bun)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33419 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33419 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34430, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34430 with exit code 0, and elapsed time 00:00:00.0588265.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33419
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33415 (bash)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33415 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33415 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34431, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34431 with exit code 0, and elapsed time 00:00:00.0747935.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33415
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33407 (bun)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33407 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33407 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34432, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34432 with exit code 0, and elapsed time 00:00:00.0591835.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33407
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33406 (bun)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33406 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33406 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34435, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34435 with exit code 0, and elapsed time 00:00:00.0364137.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33406
+[2026-12-09 11:21:27Z INFO JobExtension] Inspecting process environment variables. PID: 33398 (zsh)
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Read env from output of `ps e -p 33398 -o command`
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:27Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   File name: 'ps'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Arguments: 'e -p 33398 -o command'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Working directory: '/Users/runner/actions-runner'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Require exit code zero: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Encoding web name:  ; code page: ''
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Force kill process on cancellation: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Redirected STDIN: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Persist current code page: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   Keep redirected STDIN open: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper]   High priority process: 'False'
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Process started with process id 34436, waiting for process exit.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] STDOUT/STDERR stream read finished.
+[2026-12-09 11:21:27Z INFO ProcessInvokerWrapper] Finished process 34436 with exit code 0, and elapsed time 00:00:00.0328653.
+[2026-12-09 11:21:27Z INFO LinuxProcessExtensions] Successfully dump environment variables for 33398
+[2026-12-09 11:21:27Z INFO JobExtension] Wait for all connectivity checks to finish.
+[2026-12-09 11:21:27Z INFO JobExtension] Connectivity check result: {
+  "endpointUrl": "https://broker.actions.githubusercontent.com/health",
+  "endpointIPs": null,
+  "startTime": "2026-12-09T11:20:49.056177Z",
+  "statusCode": "http_OK",
+  "requestId": "0000:000000:0000000:0000000:00000000",
+  "httpRequestDurationInMs": 388,
+  "dnsResolutionDurationInMs": 0,
+  "dnsError": null
+}
+[2026-12-09 11:21:27Z INFO JobExtension] Connectivity check result: {
+  "endpointUrl": "https://token.actions.githubusercontent.com/ready",
+  "endpointIPs": null,
+  "startTime": "2026-12-09T11:20:49.0587Z",
+  "statusCode": "http_NoContent",
+  "requestId": "0000:000000:0000000:0000000:00000000",
+  "httpRequestDurationInMs": 480,
+  "dnsResolutionDurationInMs": 0,
+  "dnsError": null
+}
+[2026-12-09 11:21:27Z INFO JobExtension] Connectivity check result: {
+  "endpointUrl": "https://run.actions.githubusercontent.com/health",
+  "endpointIPs": null,
+  "startTime": "2026-12-09T11:20:49.058801Z",
+  "statusCode": "http_OK",
+  "requestId": "0000:000000:0000000:0000000:00000000",
+  "httpRequestDurationInMs": 395,
+  "dnsResolutionDurationInMs": 0,
+  "dnsError": null
+}
+[2026-12-09 11:21:27Z INFO JobExtension] Runner websocket probe result: {"connected":true,"connectCount":1,"lastCloseReason":"job_completed","totalDurationMs":38602,"errors":[]}
+[2026-12-09 11:21:27Z INFO ExecutionContext] Publish step telemetry for current step {
+  "action": "complete_job",
+  "type": "runner",
+  "stage": "Post",
+  "stepId": "00000000-0000-4000-8000-000000000017",
+  "result": "succeeded",
+  "errorMessages": [],
+  "executionTimeInSeconds": 2,
+  "startTime": "2026-12-09T11:21:25.679773Z",
+  "finishTime": "2026-12-09T11:21:27.665276Z"
+}.
+[2026-12-09 11:21:27Z INFO JobRunner] Job result after all job steps finish: Canceled
+[2026-12-09 11:21:27Z INFO JobRunner] Completing the job execution context.
+[2026-12-09 11:21:27Z INFO JobRunner] Shutting down the job server queue.
+[2026-12-09 11:21:27Z INFO JobServerQueue] Fire signal to shutdown all queues.
+[2026-12-09 11:21:28Z INFO JobServerQueue] All queue process task stopped.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Web console line queue drained.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Uploading 2 files in one shot.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Try to upload 2 log files or attachments, success rate: 2/2.
+[2026-12-09 11:21:28Z INFO JobServerQueue] File upload queue drained.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Starting results-based upload queue...
+[2026-12-09 11:21:28Z INFO JobServerQueue] Uploading 2 file(s) in one shot through results service.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Got a step log file to send to results service.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Starting upload of step log file to results service ResultsLog, /Users/runner/actions-runner/_diag/blocks/00000000-0000-4000-8000-000000000007_00000000-0000-4000-8000-000000000017.1
+[2026-12-09 11:21:28Z INFO JobServerQueue] Got a job log file to send to results service.
+[2026-12-09 11:21:28Z INFO JobServerQueue] Starting upload of job log file to results service ResultsLog, /Users/runner/actions-runner/_diag/blocks/00000000-0000-4000-8000-000000000007_00000000-0000-4000-8000-000000000009.1
+[2026-12-09 11:21:29Z INFO JobServerQueue] Tried to upload 2 file(s) to results, success rate: 2/2.
+[2026-12-09 11:21:29Z INFO JobServerQueue] Results upload queue drained.
+[2026-12-09 11:21:29Z INFO JobServerQueue] Timeline update queue drained.
+[2026-12-09 11:21:29Z INFO JobServerQueue] Disposing job server ...
+[2026-12-09 11:21:29Z INFO JobServerQueue] Disposing results server ...
+[2026-12-09 11:21:29Z INFO JobServerQueue] All queue process tasks have been stopped, and all queues are drained.
+[2026-12-09 11:21:29Z INFO TempDirectoryManager] Cleaning runner temp folder: /Users/runner/actions-runner/_work/_temp
+[2026-12-09 11:21:29Z INFO HostContext] Well known directory 'Bin': '/Users/runner/actions-runner/bin'
+[2026-12-09 11:21:29Z INFO HostContext] Well known directory 'Root': '/Users/runner/actions-runner'
+[2026-12-09 11:21:29Z INFO HostContext] Well known directory 'Diag': '/Users/runner/actions-runner/_diag'
+[2026-12-09 11:21:29Z INFO HostContext] Well known config file 'Telemetry': '/Users/runner/actions-runner/_diag/.telemetry'
+[2026-12-09 11:21:29Z INFO JobRunner] Raising job completed against run service

@@ -224,7 +224,11 @@ export class FakeMac implements Procs {
         if (g[0] === "/usr/bin/sudo" && g.includes("--")) g = g.slice(g.indexOf("--") + 1); // as another guest user
         if (g[0] === "/usr/bin/true") return c.exit({ code: this.guestTries++ < this.guestAnswersAfter ? 1 : 0 });
         if (g[0] === "/bin/sh" && g[2]?.includes("Worker_")) {
-          if (this.diag) c.line(this.diag);
+          // grep "$2" | tail -n "+$3" | head -n "$4" (vm.ts readWorker), or the whole log (jobSecrets).
+          if (g[2].startsWith("grep")) {
+            const ls = (this.diag ?? "").split("\n").filter((l) => new RegExp(g[5]!).test(l));
+            for (const l of ls.slice(Number(g[6]) - 1, Number(g[6]) - 1 + Number(g[7]))) c.line(l);
+          } else if (this.diag) c.line(this.diag);
           return c.exit();
         }
         if (g[0] === "/bin/sh" && c.o.stdout) writeFileSync(c.o.stdout.file, "tar");
