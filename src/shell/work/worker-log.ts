@@ -1,6 +1,6 @@
 // A GitHub job's steps, from the log its runner's worker keeps in the VM (_diag/Worker_*.log), which vm.ts reads
 // every 5 s while the job runs. Only these lines count, as runner 2.338.2 writes them
-// (test/fixtures/github/worker-2.338.2-*.log):
+// (test/fixtures/github/worker-2.338.2-*.log; test/worker-log.test.ts fails until a newly pinned runner's are recorded):
 //
 //   [… INFO StepsRunner] Processing step: DisplayName='Run tests'       a step starts
 //   [… INFO StepsRunner] Skipping step due to condition evaluation.     it is skipped
