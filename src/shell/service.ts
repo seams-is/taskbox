@@ -1,12 +1,13 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { BUG } from "./report.ts";
+import { say } from "../copy/copy.ts";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { history, historyQuery, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
+import { type Code, history, historyQuery, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -259,9 +260,9 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
 }
 
 // taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
-async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[] } | { ok: false; why: string }> {
+async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[] } | { ok: false; why: string; code?: Code }> {
   if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model) };
-  if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: `${a.model.self.name} isn't paired with ${on}: taskbox pair ${on}` };
+  if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: on }), code: "not-paired" };
   const why = await a.readPeer(on);
   const read = a.model.peers[on]?.read;
   if (why || !read) return { ok: false, why: `${on} didn't answer just now: ${why ?? "no reply"}. taskbox status shows when it last did` };

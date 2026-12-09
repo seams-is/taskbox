@@ -94,7 +94,7 @@ struct PairPrompt: View {
     Task { @MainActor in
       let r = await send()
       busy = false
-      if !r.ok { why = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; return }
+      if !r.ok { why = r.why ?? Copy.appRefusedNoReason; return }
       if close { PairPopups.close(peer) } else { approved = true }
     }
   }

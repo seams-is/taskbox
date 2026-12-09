@@ -5,12 +5,19 @@
 import { checkInvariants } from "./invariants.ts";
 import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
-import { BUG } from "./report.ts";
+import { say } from "../copy/copy.ts";
 import type { Effect, Event, EventType, Model } from "./types.ts";
 import { isCommand, isCommandType, NEEDS, SENDERS, SETUP_STEPS } from "./types.ts";
 
+// What a refusal or error is, for callers and the app to act on: stable, unlike its words (why), which may be
+// rewritten at any time. Never match on why; add a code here instead. Older Macs send none.
+export const CODES = ["not-taskbox", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key", "replayed", "still-pairing", "wrong-account", "here-only", "unknown-request", "bad-request", "pairing-busy", "no-approval-key"] as const;
+export type Code = (typeof CODES)[number];
+export const isCode = (v: unknown): v is Code => typeof v === "string" && (CODES as readonly string[]).includes(v);
+
 export interface Refusal {
   why: string;
+  code?: Code;
   bug: boolean; // a person's request that doesn't apply now is not a bug; a fact that breaks the model is
   from?: string; // the state the event met, as "item j1 running": what a bug line says it was refused from
 }
@@ -57,17 +64,17 @@ class Stop extends Error {
 // only this Mac's own observers report, is never taken from anyone.
 function authorize(m: Model, e: Event, now: number): Refusal | undefined {
   const a = m.install.account;
-  if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: `taskbox on this Mac runs as ${a.name}. Log in as ${a.name} to use it.`, bug: false };
+  if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: `taskbox on this Mac runs as ${a.name}. Log in as ${a.name} to use it.`, code: "wrong-account", bug: false };
   if (!isCommand(e)) return undefined;
   const sender = e.by.mac === m.self.name ? "this Mac" : e.by.mac;
-  if (!isCommandType(e.type)) return { why: `${sender} sent "${String(e.type)}", which isn't a request taskbox takes: ${m.self.name} works that out for itself. This is ${BUG}.`, bug: true };
+  if (!isCommandType(e.type)) return { why: say("engine.unknown-request", { sender, type: String(e.type), me: m.self.name }), code: "unknown-request", bug: true };
   if (e.by.mac === m.self.name) return undefined;
-  if (SENDERS[e.type] === "here") return { why: `${e.type} is done at ${m.self.name} itself, in Taskbox or with taskbox there: another Mac can't ask for it`, bug: false };
+  if (SENDERS[e.type] === "here") return { why: `${e.type} is done at ${m.self.name} itself, in Taskbox or with taskbox there: another Mac can't ask for it`, code: "here-only", bug: false };
   const p = m.peers[e.by.mac];
-  if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: `${e.by.mac} isn't paired with ${m.self.name}: pair again`, bug: false };
-  if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: `${e.by.mac} signed with a key ${m.self.name} doesn't trust: pair again`, bug: false };
-  if (m.facts.failing.includes("clock")) return { why: `${m.self.name}'s clock is off, so it takes no signed requests. Open Date & Time on it.`, bug: false };
-  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: "the request is more than 5 min old or ahead: check both Macs' clocks", bug: false };
+  if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: say("peer.not-paired", { peer: e.by.mac, me: m.self.name }), code: "not-paired", bug: false };
+  if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: `${e.by.mac} signed with a key ${m.self.name} doesn't trust: pair again`, code: "untrusted-key", bug: false };
+  if (m.facts.failing.includes("clock")) return { why: `${m.self.name}'s clock is off, so it takes no signed requests. Open Date & Time on it.`, code: "clock", bug: false };
+  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: "the request is more than 5 min old or ahead: check both Macs' clocks", code: "clock", bug: false };
   return undefined;
 }
 

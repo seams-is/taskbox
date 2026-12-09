@@ -1,0 +1,47 @@
+// Every user-facing line taskbox says, as plain text with {slots}, one entry per id. say() is how TS prints one;
+// scripts/copy.ts writes the entries marked `app` into app/Sources/Copy.swift, so the app says the same words.
+// Kinds: label (a name or title), progress (what is happening), fix (what happened and the exact thing to do),
+// bug (what happened, and {BUG}: where to report it). {BUG} is filled in by say(); every other slot by the caller.
+// Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
+import { BUG } from "../engine/report.ts";
+
+export type Kind = "label" | "progress" | "fix" | "bug";
+export interface Entry {
+  kind: Kind;
+  text: string;
+  app?: true; // the app shows it itself (with the agent down too), so it goes into Copy.swift
+}
+
+export const COPY = {
+  // Between Macs: a message or request one Mac can't take from another.
+  "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
+  "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
+  "wire.not-taskbox": { kind: "fix", text: "not a taskbox message" },
+  "wire.too-big": { kind: "fix", text: "too big" },
+  "wire.not-for-here": { kind: "fix", text: "not a taskbox message for this Mac" },
+  "wire.clock": { kind: "fix", text: "the message is more than 5 min old or ahead: check both Macs' clocks" },
+  "wire.bad-signature": { kind: "fix", text: "{peer}'s signature doesn't check" },
+  "engine.unknown-request": { kind: "bug", text: "{sender} sent \"{type}\", which isn't a request taskbox takes: {me} works that out for itself. This is {BUG}." },
+  // The app, when the agent answers no without saying why.
+  "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
+} as const satisfies Record<string, Entry>;
+
+export type Id = keyof typeof COPY;
+
+// The slots a text names, {BUG} aside: "{a} and {b}" gives "a" | "b".
+type SlotsOf<S extends string> = S extends `${string}{${infer K}}${infer R}` ? (K extends "BUG" ? never : K) | SlotsOf<R> : never;
+export type Slots<I extends Id> = SlotsOf<(typeof COPY)[I]["text"]>;
+type Args<I extends Id> = [Slots<I>] extends [never] ? [] : [Record<Slots<I>, string | number>];
+
+const SLOT = /\{([A-Za-z]+)\}/g;
+
+// An entry's words with its slots filled in.
+export function say<I extends Id>(id: I, ...args: Args<I>): string {
+  const slots = (args[0] ?? {}) as Record<string, string | number>;
+  return COPY[id].text.replace(SLOT, (_, k: string) => (k === "BUG" ? BUG : String(slots[k])));
+}
+
+// The slot names an entry's text uses, {BUG} included, in order of first use.
+export function slotsOf(text: string): string[] {
+  return [...new Set([...text.matchAll(SLOT)].map((m) => m[1]!))];
+}

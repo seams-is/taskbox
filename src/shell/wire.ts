@@ -3,7 +3,8 @@
 // fresh id, and works once: a copy replayed, sent to another Mac, or older than 5 min is refused.
 import { createHash, randomBytes } from "node:crypto";
 import { signatureKey, SK } from "./sshsig.ts";
-import { SKEW_MS } from "../engine/index.ts";
+import { type Code, SKEW_MS } from "../engine/index.ts";
+import { say } from "../copy/copy.ts";
 import { type DeviceKey, verify } from "./keys.ts";
 
 export const PEER_PORT = 47_821;
@@ -41,26 +42,26 @@ export async function seal(k: DeviceKey, m: Omit<Message, "v" | "id"> & { id?: s
   return { m: text, s: await k.sign(text) };
 }
 
-export type Opened = { ok: true; m: Message; key: string } | { ok: false; why: string };
+export type Opened = { ok: true; m: Message; key: string } | { ok: false; why: string; code: Code };
 
 // Reads an envelope sent to `me`: well formed, in time, and signed by the key keyOf names for its sender
 // (the pinned key), or for a pair-ask by the key it carries. keyOf gets the message so a reply can be
 // checked against the key that answered, which P5 then compares with the pinned one.
 export function open(raw: unknown, me: string, now: number, keyOf: (m: Message) => string | undefined): Opened {
-  if (!raw || typeof raw !== "object" || typeof (raw as Envelope).m !== "string" || typeof (raw as Envelope).s !== "string") return { ok: false, why: "not a taskbox message" };
+  if (!raw || typeof raw !== "object" || typeof (raw as Envelope).m !== "string" || typeof (raw as Envelope).s !== "string") return { ok: false, why: say("wire.not-taskbox"), code: "not-taskbox" };
   const e = raw as Envelope;
-  if (e.m.length > BODY_MAX || e.s.length > 4000) return { ok: false, why: "too big" };
+  if (e.m.length > BODY_MAX || e.s.length > 4000) return { ok: false, why: say("wire.too-big"), code: "too-big" };
   let m: Message;
   try {
     m = JSON.parse(e.m) as Message;
   } catch {
-    return { ok: false, why: "not a taskbox message" };
+    return { ok: false, why: say("wire.not-taskbox"), code: "not-taskbox" };
   }
-  if (m?.v !== 1 || !KINDS.includes(m.kind) || !isName(m.from) || m.to !== me || !Number.isFinite(m.at) || !ID.test(m.id) || typeof m.body !== "object" || m.body === null) return { ok: false, why: "not a taskbox message for this Mac" };
-  if (Math.abs(now - m.at) > SKEW_MS) return { ok: false, why: "the message is more than 5 min old or ahead: check both Macs' clocks" };
+  if (m?.v !== 1 || !KINDS.includes(m.kind) || !isName(m.from) || m.to !== me || !Number.isFinite(m.at) || !ID.test(m.id) || typeof m.body !== "object" || m.body === null) return { ok: false, why: say("wire.not-for-here"), code: "not-for-here" };
+  if (Math.abs(now - m.at) > SKEW_MS) return { ok: false, why: say("wire.clock"), code: "clock" };
   const key = keyOf(m);
-  if (!key) return { ok: false, why: `${m.from} isn't paired with ${me}: pair again` };
-  if (!verify(key, e.m, e.s)) return { ok: false, why: `${m.from}'s signature doesn't check` };
+  if (!key) return { ok: false, why: say("peer.not-paired", { peer: m.from, me }), code: "not-paired" };
+  if (!verify(key, e.m, e.s)) return { ok: false, why: say("wire.bad-signature", { peer: m.from }), code: "untrusted-key" };
   return { ok: true, m, key };
 }
 

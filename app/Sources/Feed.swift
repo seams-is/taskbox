@@ -329,7 +329,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate, Sen
     let action = response.actionIdentifier
     guard let mac = info["mac"] as? String, let item = info["item"] as? String, action == "approve" || action == "deny" else { return }
     let r = await Approvals.answer(item, on: mac, yes: action == "approve")
-    if !r.ok { await Notifier.send([.init(id: "answer|\(item)|\(Date().timeIntervalSince1970)", body: r.why ?? "taskbox refused, without a reason: \(Report.bug)")]) }
+    if !r.ok { await Notifier.send([.init(id: "answer|\(item)|\(Date().timeIntervalSince1970)", body: r.why ?? Copy.appRefusedNoReason)]) }
   }
 }
 

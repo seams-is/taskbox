@@ -123,7 +123,7 @@ struct MenuContent: View {
     noteIsSteps = true
     Task { @MainActor in
       let r = await Agent.ask(["op": "update"])
-      if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false; return }
+      if !r.ok { note = r.why ?? Copy.appRefusedNoReason; noteIsSteps = false; return }
       note = "Looking for a newer release. A newer one installs by itself, and taskbox restarts on it once no work runs."
     }
   }
@@ -141,7 +141,7 @@ struct MenuContent: View {
     note = nil
     Task { @MainActor in
       let r = await send()
-      if !r.ok { note = r.why ?? "taskbox refused, without a reason: \(Report.bug)"; noteIsSteps = false }
+      if !r.ok { note = r.why ?? Copy.appRefusedNoReason; noteIsSteps = false }
     }
   }
 
@@ -207,7 +207,7 @@ struct SettingsSection: View {
     Task { @MainActor in
       let r = await Agent.send(["type": "set-offers", "offers": next])
       asked[key] = nil
-      if !r.ok { refused[key] = r.why ?? "taskbox refused, without a reason: \(Report.bug)" }
+      if !r.ok { refused[key] = r.why ?? Copy.appRefusedNoReason }
     }
   }
 }
