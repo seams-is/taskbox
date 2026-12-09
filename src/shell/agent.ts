@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, stored, view, type View,
+  type By, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, history, historyQuery, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -31,9 +31,9 @@ export const QUIT_TELL_MS = 5_000; // and this long for paired Macs to hear it s
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
-export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since", "outputs-got"] as const;
+export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since", "outputs-got", "items"] as const;
 export type Op = (typeof OPS)[number];
-const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived" };
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived", items: "list jobs that finished more than a day ago" };
 const PLACE_EVERY_MS = 5_000;
 export const PRIVATE_KEPT_MS = 24 * 3600_000; // a private item's log and outputs, at most this long after it ends
 const sizeOf = (f: string) => {
@@ -944,6 +944,10 @@ export class Agent {
         const c = this.logOf(m.body.id, Number(m.body.offset ?? 0), m.from, m.body.streams === true);
         return reply(c.ok ? { ...c } : { refused: c.why });
       }
+      // Its jobs, older ones included, a page at a time: status carries only the open ones and the last day's.
+      case "items":
+        if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
+        return reply({ ...history(this.model, this.now, historyQuery(m.body)) });
       case "outputs-got": {
         if (this.model.peers[m.from]?.pairing !== "paired") return reply({ refused: `${m.from} isn't paired with ${me}: pair again` });
         const r = this.outputsGot(String(m.body.id ?? ""), m.from);

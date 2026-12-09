@@ -36,6 +36,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
   const c = capacity(m);
   const warm = Object.values(m.warm);
   const stopping = warm.filter((w) => w.ending).length;
+  const shown = shownItems(m, now);
   return {
     name: m.self.name,
     account: m.install.account?.name ?? "",
@@ -55,16 +56,60 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     outsideVms: load(m).outside.length,
     ...(warm.length ? { warm: warm.length } : {}),
     ...(stopping ? { warmStopping: stopping } : {}),
-    items: Object.values(m.items).map((i) => {
-      const reason = i.state === "starting" && i.doing ? i.doing : reasons ? waitingFor(m, i, now) : i.reason;
-      return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
-    }),
+    items: shown.items.map((i) => itemRow(m, i, now, reasons)),
+    ...(shown.older ? { older: shown.older } : {}),
     services: Object.values(m.services).map((v) => {
       const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
       return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
     }),
     ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets, ...(m.settings.offers.private ? { private: true } : {}) }),
   };
+}
+
+// What status and the watch line carry of finished work: the last day's, newest first, at most RECENT_MAX, so
+// the answer stays far under a message's limit however long a Mac has run. Every open item is always there.
+// older: the finished items left out, which the items op (history) pages through on demand.
+export const RECENT_MS = 24 * 60 * 60_000;
+export const RECENT_MAX = 200;
+export function shownItems(m: Model, now: number): { items: Item[]; older: number } {
+  const all = Object.values(m.items);
+  const finished = all.filter((i) => isFinal(i.state)).sort(newest);
+  const recent = new Set(finished.filter((i) => now - i.since < RECENT_MS).slice(0, RECENT_MAX).map((i) => i.id));
+  return { items: all.filter((i) => !isFinal(i.state) || recent.has(i.id)), older: finished.length - recent.size };
+}
+
+const newest = (a: Item, b: Item) => b.since - a.since || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+// One item as every Mac is told of it. reasons: a waiting item's reason worked out now (waitingFor).
+function itemRow(m: Model, i: Item, now: number, reasons: boolean): StatusAnswer["items"][number] {
+  const reason = i.state === "starting" && i.doing ? i.doing : reasons ? waitingFor(m, i, now) : i.reason;
+  return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
+}
+
+// The items op: every item this Mac holds, open and finished, newest first, a page at a time (taskbox job list
+// --all), or the one asked for by id (taskbox job show, once it has left status). next: where the next page starts.
+export const PAGE_MAX = 200;
+export type HistoryRow = StatusAnswer["items"][number] & { since: number };
+export interface HistoryQuery {
+  id?: string;
+  before?: { since: number; id: string };
+}
+export function historyQuery(raw: Record<string, unknown>): HistoryQuery {
+  const b = raw.before as { since?: unknown; id?: unknown } | undefined;
+  return {
+    ...(typeof raw.id === "string" ? { id: raw.id } : {}),
+    ...(b && typeof b === "object" && typeof b.since === "number" && typeof b.id === "string" ? { before: { since: b.since, id: b.id } } : {}),
+  };
+}
+export function history(m: Model, now: number, q: HistoryQuery = {}): { items: HistoryRow[]; next?: { since: number; id: string } } {
+  const row = (i: Item): HistoryRow => ({ ...itemRow(m, i, now, true), since: i.since });
+  if (q.id !== undefined) return { items: m.items[q.id] ? [row(m.items[q.id]!)] : [] };
+  const b = q.before;
+  const after = (i: Item) => !b || i.since < b.since || (i.since === b.since && i.id < b.id);
+  const rest = Object.values(m.items).filter(after).sort(newest);
+  const page = rest.slice(0, PAGE_MAX);
+  const last = page.at(-1);
+  return { items: page.map(row), ...(rest.length > page.length && last ? { next: { since: last.since, id: last.id } } : {}) };
 }
 
 // What every Mac is told of an open item's checklist: its open step's name and number, and its percentage.
