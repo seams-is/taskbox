@@ -10,7 +10,7 @@ export type WorkEffect = Extract<Effect, { do: WorkEffectName }>;
 
 // The facts an executor may report. Anything else it sends is refused by the shell as a bug.
 export const WORK_FACTS = [
-  "item-up", "item-start-failed", "item-no-room", "item-finished", "item-over-limit", "item-lost", "item-beat", "cleaned-up", "warm-wanted", "warm-gone", "warm-took-job",
+  "item-up", "item-start-failed", "item-no-room", "item-finished", "item-over-limit", "item-lost", "item-beat", "item-progress", "cleaned-up", "warm-wanted", "warm-gone", "warm-took-job",
   "service-live", "service-check", "service-start-failed", "service-beat", "service-lost", "service-closed",
 ] as const;
 export type WorkFact = Extract<Fact, { type: (typeof WORK_FACTS)[number] }>;

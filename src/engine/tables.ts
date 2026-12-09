@@ -7,8 +7,8 @@ import { reach } from "./observed.ts";
 import {
   ASK_MS, CODE_MS, ENDING_MS, IDLE_WAIT_MS, PROOF_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS, cmpVersion,
 } from "./time.ts";
-import type { Effect, Event, EventType, Item, ItemSpec, ItemState, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, NEEDS, SERVICE_EXITS, SETUP_STEPS, WORK_KINDS } from "./types.ts";
+import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
+import { ACTIVE, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
 import { BUG } from "./report.ts";
 
 export type Trigger = EventType | "cascade";
@@ -504,6 +504,8 @@ const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
 const finish = (c: Ctx, reason: string) => {
   const it = item(c);
   it.reason = reason;
+  // A step still open as the job ends another way (cancelled, timed out, lost) is shown as stopped there.
+  for (const s of it.progress?.steps ?? []) if (s.state === "doing") Object.assign(s, { state: "stopped", end: c.now });
   delete it.ending;
   if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
 };
@@ -681,7 +683,26 @@ const itemRows: Row[] = [
       else if (doing !== undefined) delete it.doing;
     },
   },
+  {
+    // The job's checklist: shown, never stored, and it moves nothing. What a job says about itself changes only
+    // what it shows, never its result or its lease.
+    id: "W.progress", dim: "item", on: ["item-progress"], from: ["starting", "running", "ending"], to: KEEP,
+    guard: (c) => progressProblem(E<"item-progress">(c).progress),
+    run: (c) => void (item(c).progress = structuredClone(E<"item-progress">(c).progress)),
+  },
 ];
+
+// Why a checklist isn't one the engine takes: the shell cuts it to these limits (work/progress.ts) first.
+export function progressProblem(p: JobProgress): string | undefined {
+  if (!p || !Array.isArray(p.steps) || p.steps.length > STEPS_MAX) return `a checklist is at most ${STEPS_MAX} steps`;
+  for (const s of p.steps)
+    if (typeof s?.name !== "string" || !s.name || s.name.length > STEP_NAME_MAX || !JOB_STEP_STATES.includes(s.state) || !Number.isFinite(s.at) || (s.end !== undefined && !Number.isFinite(s.end)))
+      return `a step is a name of 1 to ${STEP_NAME_MAX} characters, its state and its times`;
+  if (p.more !== undefined && !(Number.isInteger(p.more) && p.more > 0)) return "the steps past the list are a count";
+  if (p.percent !== undefined && !(Number.isInteger(p.percent) && p.percent >= 0 && p.percent <= 100)) return "a percentage is a whole number from 0 to 100";
+  if (p.text !== undefined && (typeof p.text !== "string" || p.text.length > STEP_NAME_MAX)) return `a progress text is at most ${STEP_NAME_MAX} characters`;
+  return undefined;
+}
 
 // --- Services (a server in its own Linux VM, reached from outside for a set time) ------------------------
 

@@ -58,7 +58,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(stopping ? { warmStopping: stopping } : {}),
     items: Object.values(m.items).map((i) => {
       const reason = i.state === "starting" && i.doing ? i.doing : reasons ? waitingFor(m, i, now) : i.reason;
-      return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}) };
+      return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}), ...progressOf(i) };
     }),
     services: Object.values(m.services).map((v) => {
       const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
@@ -66,6 +66,25 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     }),
     ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets }),
   };
+}
+
+// What every Mac is told of an open item's checklist: its open step's name and number, and its percentage.
+export function progressOf(i: Item): { step?: string; n?: number; percent?: number; text?: string } {
+  const p = i.progress;
+  if (!p || !isActive(i.state)) return {};
+  const last = p.steps.at(-1);
+  // Past the list's limit the open step is only counted, so it has a number and no name.
+  const open = p.more ? { n: p.steps.length + p.more } : last?.state === "doing" ? { step: last.name, n: p.steps.length } : {};
+  return { ...open, ...(p.percent !== undefined ? { percent: p.percent } : {}), ...(p.percent !== undefined && p.text ? { text: p.text } : {}) };
+}
+
+// An item's progress in words, as job list, the menu and status say it: "step 3, Test", "62%, Frame 248 of 400";
+// a starting item's step says what it is doing (its image's download). undefined: it reports none.
+export function progressText(i: { state: string; reason?: string; step?: string; n?: number; percent?: number; text?: string }): string | undefined {
+  const what = i.state === "starting" && i.reason ? i.reason : i.step;
+  const step = typeof i.n === "number" ? `step ${i.n}${what ? `, ${what}` : ""}` : "";
+  const percent = typeof i.percent === "number" ? `${i.percent}%${i.text ? `, ${i.text}` : ""}` : "";
+  return [step, percent].filter(Boolean).join(", ") || undefined;
 }
 
 // What a paired Mac offers, in words, from its last read: "Offers: VM work, GitHub jobs (Waiting for setup); No
@@ -88,8 +107,11 @@ function running(s: StatusAnswer): string[] {
   const services = (s.services ?? []).filter((v) => isOpenService(v.state)).length;
   const stopping = s.warmStopping ?? 0;
   const standing = (s.warm ?? 0) - stopping;
-  // What a starting item is doing, when it says: its image's download, mostly.
-  const doing = active.filter((i) => i.state === "starting" && i.reason).map((i) => `${i.id}: ${i.reason}`);
+  // What a starting item is doing, when it says (its image's download, mostly), and how far a running one has got.
+  const doing = active.flatMap((i) => {
+    const said = i.state === "starting" ? i.reason : i.state === "running" ? progressText(i) : undefined;
+    return said ? [`${i.id}: ${said}`] : [];
+  });
   return [
     jobs ? plural(jobs, "job") : "",
     host ? plural(host, "host item") : "",

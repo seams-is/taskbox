@@ -99,6 +99,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "item-over-limit", id: idIn("running"), reason: pick(["memory", "disk"] as const) }),
     () => ({ type: "item-lost", id: idIn("running"), reason: pick(["vm", "runner", "process"] as const) }),
     () => ({ type: "item-beat", id: idIn("starting", "running"), until: now + pick([M, 10 * M]) }),
+    () => ({ type: "item-progress", id: idIn("starting", "running"), progress: { steps: [{ name: pick(["Build", "Test"]), state: pick(["doing", "done"] as const), at: now }], ...(pick([true, false]) ? { percent: pick([0, 40, 100]) } : {}) } }),
     () => ({ type: "cleaned-up", id: idIn("ending") }),
     () => ({ type: "serve", by: by(), service: serviceSpec() }),
     () => ({ type: "serve", by: by(), service: serviceSpec() }),

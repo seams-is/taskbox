@@ -239,8 +239,10 @@ struct MacRow: View {
       ForEach(items.filter(\.live)) { i in
         // A waiting item says what it waits for; a starting one, what it is doing (its image's download).
         let why = i.state == "waiting" || i.state == "starting" ? i.reason.map { ": \($0)" } ?? "" : ""
-        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)")
+        Text("\(i.shape == "workspace" ? "Workspace" : "Job") \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)\(i.progress)")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        // A thin bar when the job says how far it is.
+        if i.state == "running", let p = i.percent { ProgressView(value: Double(min(max(p, 0), 100)), total: 100).controlSize(.mini) }
       }
       ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : name, act: act) }
     }

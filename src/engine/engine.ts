@@ -37,7 +37,8 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
 // What the shell writes to disk: the stored dimensions only. Facts, reads and everything computed are left out.
 export function stored(m: Model): Omit<Model, "facts"> {
   const peers = Object.fromEntries(Object.entries(m.peers).map(([k, p]) => [k, { ...p, read: undefined }]));
-  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items: m.items, services: m.services, warm: m.warm, peers, settings: m.settings });
+  const items = Object.fromEntries(Object.entries(m.items).map(([k, i]) => [k, { ...i, progress: undefined }]));
+  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items, services: m.services, warm: m.warm, peers, settings: m.settings });
 }
 
 class Stop extends Error {

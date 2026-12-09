@@ -8,12 +8,13 @@ import { join } from "node:path";
 import { BUG, type Facts, type ItemSpec, SERVICE_START_MS, START_MS } from "../../engine/index.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
-import { appendLog, type Folder, folderIn, freshFolder } from "./folder.ts";
+import { appendLog, type Folder, folderIn, freshFolder, NOTE } from "./folder.ts";
 import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
 import { progressText, type PullProgress, Pulls } from "./pull.ts";
+import { Steps } from "./progress.ts";
 import { Services } from "./serve.ts";
 
 type Os = "macos" | "linux";
@@ -83,6 +84,7 @@ export interface VmRun {
   result?: string; // a runner's job result
   gone?: boolean; // a warm VM already ended and reported
   refused?: boolean; // GitHub gave it a job this box doesn't take: the VM goes, no item
+  steps?: Steps; // a job's checklist (progress.ts), taskbox's own setup steps first
 }
 
 export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
@@ -189,6 +191,7 @@ export class VmExecutor implements Executor {
   // why becomes the item's reason, so the Mac that sent it reads what happened, never a bare "vm".
   private failed(run: VmRun, reason: "prestart" | "vm" | "runner", why: string): void {
     this.note(run, why);
+    run.steps?.finish(false);
     if (run.id) run.ctx.report({ type: "item-start-failed", id: run.id, reason, why: why || reason });
   }
 
@@ -220,12 +223,14 @@ export class VmExecutor implements Executor {
     }
     try {
       run.f = freshFolder(run.f!.dir);
+      run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, `${NOTE}${l}`));
       const why = await this.bootVm(run, o.image!, it.memoryGB, o.cpus);
       if (why) return this.failed(run, "vm", why);
       if (run.cleaning) return;
       const g = GUEST[run.kind];
       const work = `${g.home}/work`;
       if (o.source) {
+        run.steps.setup("Send the code in");
         const a = await sourceIn(ctx.dir(id), o.source);
         if (typeof a === "string") return this.failed(run, "prestart", a);
         const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", work], 10 * 60_000, { stdin: { file: a.file } });
@@ -233,7 +238,7 @@ export class VmExecutor implements Executor {
         this.note(run, sourceText(o.source));
       }
       if (run.cleaning) return;
-      if (!o.command.length) return this.up(run, o.maxMinutes);
+      if (!o.command.length) return run.steps.ready(), this.up(run, o.maxMinutes);
       const vars = varsOf(this.d, it, o, work);
       let started = false;
       run.cmd = this.d.tart.exec(run.vm, launchArgv(g.login, o.command), {
@@ -241,8 +246,10 @@ export class VmExecutor implements Executor {
         onLine: (l) => {
           if (!started && l === STARTED) {
             started = true;
+            run.steps?.ready();
             return this.up(run, o.maxMinutes);
           }
+          if (started && run.steps?.line(l)) return;
           appendLog(run.f!, l);
           this.d.onLine?.(id, l);
         },
@@ -251,6 +258,7 @@ export class VmExecutor implements Executor {
         if (run.cleaning || run.ended) return;
         if (!started) return this.failed(run, "prestart", `the command didn't start (${exitText(exit)})`);
         for (const s of run.stops.splice(0)) s();
+        run.steps?.finish("code" in exit && exit.code === 0);
         this.note(run, `finished: ${exitText(exit)}`);
         ctx.report({ type: "item-finished", id, result: exitText(exit) });
       });
@@ -279,6 +287,7 @@ export class VmExecutor implements Executor {
     if (pulled) return `${what} (${image}) couldn't be downloaded: ${pulled}. Check this Mac's internet connection, then try again: the download starts over.`;
     // Its image is here: a service's 5 minutes to go live count from now, as its VM starts.
     if (run.shown) this.beat(run, "starting its VM", run.service ? SERVICE_START_MS : START_MS);
+    run.steps?.setup("Make the VM");
     const said: string[] = [];
     const clone = t.cloning(image, run.vm, (l) => said.push(l));
     run.clone = clone;
@@ -293,6 +302,7 @@ export class VmExecutor implements Executor {
       if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
     }
     if (run.cleaning) return undefined;
+    run.steps?.setup("Start the VM");
     const boot = t.boot(run.vm, (l) => run.ctx.log(`${run.vm}: tart: ${l}`));
     run.boot = boot;
     run.booted = true;
@@ -329,6 +339,7 @@ export class VmExecutor implements Executor {
   // item or service is doing (its row in status, on every Mac) at most every PROGRESS_MS. Each report renews its
   // start lease: a moving download never times out.
   private progress(run: VmRun, what: string, p: PullProgress): void {
+    if (!run.download) run.steps?.setup(`Download ${what}`);
     run.download = p;
     const text = `Downloading ${what}${p.percent === undefined ? "" : `: ${progressText(p)}`}`;
     const now = this.d.procs.now();
@@ -369,6 +380,7 @@ export class VmExecutor implements Executor {
     run.ctx = ctx;
     run.cleaning = true;
     for (const s of run.stops.splice(0)) s();
+    run.steps?.stop();
     run.pulling?.();
     run.clone?.kill("KILL");
     await run.starting;
