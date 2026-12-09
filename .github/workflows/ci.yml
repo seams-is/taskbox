@@ -50,6 +50,25 @@ jobs:
           set -euo pipefail
           bun build --compile src/shell/bin.ts --outfile "$RUNNER_TEMP/taskbox"
           cd / && "$RUNNER_TEMP/taskbox" help < /dev/null
+      # Budgets (test/bench.test.ts has the rest): the binary at most 100 MB (63-89 MB today), and
+      # `taskbox help` at most 150 ms (33 ms today), the best of 5 so one slow start doesn't fail it.
+      - name: Binary size and cold start
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/taskbox"
+          mb=$(( $(stat -f %z "$bin") / 1000000 ))
+          best=999999
+          for _ in 1 2 3 4 5; do
+            s=$(perl -MTime::HiRes=time -e 'print time')
+            (cd / && "$bin" help < /dev/null > /dev/null)
+            e=$(perl -MTime::HiRes=time -e 'print time')
+            ms=$(perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000' "$s" "$e")
+            [ "$ms" -lt "$best" ] && best=$ms
+          done
+          echo "bench: binary ${mb} MB, help cold start ${best} ms"
+          [ "$mb" -le 100 ] || { echo "::error::the binary is ${mb} MB; the budget is 100 MB. Find what made it grow."; exit 1; }
+          [ "$best" -le 150 ] || { echo "::error::taskbox help took ${best} ms; the budget is 150 ms. Find what it loads at start."; exit 1; }
 
   # The release build, unsigned (release/build.sh, as the release run makes it): Taskbox.app, signed ad
   # hoc, with the engine inside it, in the installer pkg.
