@@ -145,7 +145,8 @@ export function step(m: Model, e: Event, now: number): Result {
     return n;
   };
   try {
-    if (e.type === "agent-started") all(e.type);
+    // A start and a wake act on every instance their rows declare; any other event names one.
+    if (e.type === "agent-started" || e.type === "woke") all(e.type);
     else if (e.type !== "tick") one(draft, e, ctx, fire);
     let rounds = 0;
     while (all("tick") > 0) if (++rounds > 20) throw new Stop("the automatic rows did not settle", true);

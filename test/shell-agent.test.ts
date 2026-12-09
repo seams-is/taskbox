@@ -1,10 +1,12 @@
 // The background process: it owns the model, saves each change before acting on it, runs effects through
 // executors and takes their facts back, and recovers after a crash, power cut or reboot as the spec says.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeClock, FakeExecutor, installed, mac, settle, yes } from "./shell-kit.ts";
-import { Unreadable } from "../src/shell/store.ts";
+import { prevOf } from "../src/shell/store.ts";
+import { TURN_MS, WOKE_MS } from "../src/shell/agent.ts";
+import { CHECK_INFO } from "../src/engine/index.ts";
 
 const job = (id: string, memoryGB = 4) => ({ type: "submit" as const, item: { id, kind: "linux" as const, shape: "job" as const, memoryGB } });
 
@@ -91,16 +93,107 @@ describe("the agent", () => {
     expect(b.agent.view().self.action).toBe("Report a bug");
   });
 
-  test("a state file it can't read is never taken for none", async () => {
+  test("a damaged state file is kept aside and the state comes from the copy saved before it; the person is told, and Needs you holds until the kept file is gone", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local(job("j1"));
+    await settle();
+    a.agent.stop();
+    const dir = a.agent.d.paths.dir;
+    writeFileSync(a.agent.d.paths.state, '{"v":1,"model":');
+    const b = mac("box", { clock, dir: a.dir, key: a.key });
+    await b.agent.start({ loop: false });
+    expect(b.agent.model.install.state).toBe("installed");
+    expect(b.agent.model.items.j1!.state).toBe("failed"); // recovered, then interrupted at start, as after any crash
+    const kept = readdirSync(dir).filter((f) => f.startsWith("state.damaged-"));
+    expect(kept).toEqual([`state.damaged-${new Date(clock.now()).toISOString().replace(/[:.]/g, "-")}.json`]);
+    expect(readFileSync(join(dir, kept[0]!), "utf8")).toBe('{"v":1,"model":');
+    expect(b.agent.started.why).toBe("its saved state was damaged: recovered from the copy before it");
+    expect(b.notices[0]).toStartWith("taskbox's saved state on this Mac was damaged, so it went back to the copy saved just before");
+    expect(b.notices[0]).toContain(join(dir, kept[0]!));
+    expect(b.notices[0]).toContain("a bug to report at");
+    expect(b.logs.join("\n")).toContain("isn't JSON");
+    await b.agent.turn();
+    expect(b.agent.model.facts.failing).toEqual(["damaged-state"]);
+    expect(b.agent.view().self).toMatchObject({ word: "Needs you", detail: CHECK_INFO["damaged-state"].text, action: "Report a bug" });
+    expect(b.agent.view().needsYou).toHaveLength(1);
+    // Nothing it offers waits on it: the check blocks no work.
+    expect(b.agent.view().offered.every((o) => o.state === "active")).toBe(true);
+    rmSync(join(dir, kept[0]!));
+    await b.agent.turn();
+    expect(b.agent.model.facts.failing).toEqual([]);
+    expect(b.agent.view().self.word).toBe("Ready");
+  });
+
+  test("when the copy before it is damaged too, taskbox starts afresh, keeps both, and says to set up and pair again", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
     a.agent.stop();
-    writeFileSync(a.agent.d.paths.state, '{"v":1,"model":');
+    const { state, dir } = a.agent.d.paths;
+    writeFileSync(state, "\0\0\0");
+    writeFileSync(prevOf(state), '{"v":1,"model":{}}');
     const b = mac("box", { clock, dir: a.dir, key: a.key });
-    expect(b.agent.start({ loop: false })).rejects.toBeInstanceOf(Unreadable);
-    expect(readFileSync(a.agent.d.paths.state, "utf8")).toBe('{"v":1,"model":');
+    await b.agent.start({ loop: false });
+    expect(b.agent.model.install.state).toBe("not-installed");
+    expect(readdirSync(dir).filter((f) => f.startsWith("state.damaged-")).sort()).toHaveLength(2);
+    expect(b.agent.started.why).toBe("its saved state was damaged: started afresh");
+    expect(b.notices[0]).toContain("so taskbox started afresh: the jobs it held are gone, and this Mac needs setting up and pairing again in Taskbox");
+    // It runs, and saves again: the next start reads it.
+    b.agent.stop();
+    const c = mac("box", { clock, dir: a.dir, key: a.key });
+    await c.agent.start({ loop: false });
+    expect(c.agent.started.why).toBe("restarted");
+  });
+
+  test("each save keeps the one before it beside the state", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    const { state } = a.agent.d.paths;
+    const before = readFileSync(state, "utf8");
+    installed(a.agent);
+    const last = readFileSync(state, "utf8");
+    a.agent.local(job("j1"));
+    expect(readFileSync(prevOf(state), "utf8")).toBe(last);
+    expect(readFileSync(prevOf(state), "utf8")).not.toBe(before);
+  });
+
+  test("the Mac sleeps mid-job: the first step after waking tells the engine, so the job runs on, and paired Macs are read again", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start();
+    installed(a.agent);
+    a.agent.local(job("j1"));
+    await settle();
+    await clock.advance(30_000);
+    expect(a.agent.model.items.j1!.state).toBe("running");
+    clock.sleepFor(2 * 3600_000);
+    await clock.advance(TURN_MS);
+    expect(a.agent.model.items.j1!.state).toBe("running");
+    expect(a.agent.model.facts.slept).toEqual([{ at: clock.now(), ms: 2 * 3600_000 }]);
+    expect(a.logs.join("\n")).toContain("this Mac slept or its clock jumped: 7200 s without a turn");
+    expect(a.agent.view().self.word).toBe("Running");
+    // A short gap is no sleep.
+    await clock.advance(WOKE_MS);
+    expect(a.agent.model.facts.slept).toHaveLength(1);
+  });
+
+  test("an agent driven by hand (no turns) never takes a gap for a sleep", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local(job("j1"));
+    await settle();
+    clock.t += 3600_000;
+    await a.agent.turn();
+    await settle();
+    expect(a.agent.model.facts.slept).toBeUndefined();
+    expect(a.agent.model.items.j1).toMatchObject({ state: "failed", reason: "timed-out" });
   });
 
   test("a state from an earlier candidate loads without the setup step and offer since cut", async () => {

@@ -75,6 +75,12 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "resume", by: by(), generation: m.admission.generation - (r() < 0.2 ? 1 : 0) }),
     () => ({ type: pick(["removal-done", "removal-done", "app-trashed"] as const) }),
     () => ({ type: "agent-started", version: version(), alive: ids.filter(() => r() < 0.5) }),
+    // The Mac sleeps: the clock jumps, then the shell says how long (sometimes a sleep that is no time).
+    () => {
+      const slept = pick([0, 20 * S, 10 * M, 2 * H, 30 * H]);
+      now += slept;
+      return { type: "woke", slept: r() < 0.1 ? -slept : slept };
+    },
     () => (r() < 0.3 ? { type: "app-trashed" } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "remove", by: by(), now: r() < 0.5 } : { type: "tick" }),
     () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),

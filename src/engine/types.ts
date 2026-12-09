@@ -262,7 +262,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "damaged-state"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
@@ -279,6 +279,9 @@ export interface Facts {
   disk?: { free: number; need: number }; // GB free, and what VM work needs: set while VM work or GitHub jobs are offered
   // Quit: taskbox is stopping here, so nothing starts while what ran ends. Never stored: the next start clears it.
   quitting?: boolean;
+  // This Mac's recent sleeps, newest last (B.woke): when it woke and how long it slept. A paired Mac's silence
+  // while this one slept isn't held against it (observed.ts reach).
+  slept?: { at: number; ms: number }[];
 }
 
 export interface Model {
@@ -339,6 +342,8 @@ export type Fact =
   | { type: "app-trashed" }
   | { type: "removal-done" }
   | { type: "agent-started"; version: string; alive: string[] }
+  // The Mac slept (or the clock jumped) for ms: the shell saw no turn for that long. Every lease moves on by it.
+  | { type: "woke"; slept: number }
   | { type: "item-up"; id: string }
   // why: what happened and what to do, in words; it stands as the item's reason when given.
   | { type: "item-start-failed"; id: string; reason: "prestart" | "vm" | "runner"; why?: string }
