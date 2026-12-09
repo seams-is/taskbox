@@ -86,7 +86,7 @@ the Mac named as its last word.
   taskbox run --whole-mac --on MAC [-- COMMAND...]
                                          hold a whole Mac for GPU- or memory-heavy apps, as its logged-in
                                          user
-  taskbox job list [MAC]
+  taskbox job list [--all] [MAC]         open jobs and the last day's; --all: every job it still holds
   taskbox job show|logs ID [MAC]         one job; logs follows it until it ends
   taskbox job outputs ID DIR [MAC]       what it left in out/, into DIR
   taskbox job cancel ID [MAC]            stop a job; taskbox job end ID [MAC] ends a workspace
@@ -415,16 +415,40 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       const items: Row[] = on ? ((v.peerItems as Record<string, Row[]>)[on] ?? []) : (v.items as Row[]);
       const said = (i: Row) => progressText(i) ?? i.reason;
       const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${i.private ? " (private)" : ""}${said(i) ? `: ${said(i)}` : ""}`;
+      // Jobs that finished more than a day ago aren't in status: the items op reads them, a page at a time.
+      const older = async (q: Record<string, unknown>): Promise<{ ok: true; items: Row[]; next?: unknown } | { ok: false; why: string }> => {
+        const r = await io.call({ op: "items", ...q, ...(on ? { on } : {}) });
+        return r.ok ? { ok: true, items: Array.isArray(r.items) ? (r.items as Row[]) : [], ...(r.next ? { next: r.next } : {}) } : { ok: false, why: whyOf(r) };
+      };
       if (sub === "list") {
+        if (flags.all) {
+          let n = 0;
+          for (let before: unknown; ; ) {
+            const r = await older(before ? { before } : {});
+            if (!r.ok) return fail(r.why);
+            for (const i of r.items) io.out(row(i)), n++;
+            if (!r.next) break;
+            before = r.next;
+          }
+          if (!n) io.out(`Nothing on ${on ?? v.name}.`);
+          return 0;
+        }
         if (!items.length) io.out(`Nothing on ${on ?? v.name}.`);
         for (const i of items) io.out(row(i));
+        const left = Number((on ? (v.peerOlder as Record<string, number> | undefined)?.[on] : v.older) ?? 0);
+        if (left) io.out(`${left} finished more than a day ago: taskbox job list --all${on ? ` ${on}` : ""} lists them.`);
         return 0;
       }
       const id = ws[0];
       if (!id) return fail(`taskbox job ${sub ?? "show"} ID`);
       if (sub === "show") {
-        const i = items.find((x) => x.id === id);
-        if (!i) return fail(`No ${id} on ${on ?? v.name}.`);
+        let i = items.find((x) => x.id === id);
+        if (!i) {
+          const r = await older({ id });
+          if (!r.ok) return fail(r.why);
+          i = r.items.find((x) => x.id === id);
+        }
+        if (!i) return fail(`No ${id} on ${on ?? v.name}: taskbox job list --all${on ? ` ${on}` : ""} lists every job it holds.`);
         // The checklist comes with its log, which only the Mac that sent it and the box may read. END: none of
         // the log's text, only where it stands.
         const r = await io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });

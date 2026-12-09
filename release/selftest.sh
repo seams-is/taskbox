@@ -1,6 +1,6 @@
 #!/bin/sh
 # The VM self-test of a release candidate: release/selftest.sh VERSION, from a checkout holding the tag
-# vVERSION. The release signer runs it before it signs; exit 0 means the candidate passed.
+# vVERSION. Run it before approving the release run; exit 0 means the candidate passed.
 # It builds the candidate and the last published release, signed by a key made for this run
 # (selftest-kit.ts), sends them over ssh to the box with selftest-box.sh, which runs them in fresh macOS
 # VMs from the pinned image (selftest-guest.sh) and always deletes the VMs. Nothing is installed on the box.

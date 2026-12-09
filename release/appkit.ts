@@ -2,7 +2,7 @@
 // Taskbox.app (the engine at Contents/Helpers/taskbox, signed ad hoc, as a build that never saw a Developer ID,
 // and the release keys it pins in Contents/Resources/signers, as app/build.sh puts them), its pkg (pkgbuild, with
 // taskbox's postinstall), and the release folder: statement.json naming the pkg and the revoke list, signed by a
-// key made for the run, beside them. The real release's app and pkg are signed by the signer.
+// key made for the run, beside them. The real release's app and pkg are signed by the release run.
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";

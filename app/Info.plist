@@ -11,5 +11,16 @@
   <key>CFBundleVersion</key><string>VERSION</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
+  <!-- Sparkle (Updates.swift): the feed release.yml publishes, and the EdDSA public key whose private half only the
+       release environment holds. Checked hourly, downloaded and installed with no prompt; the archive's signature is
+       checked before it is unpacked. A dev build has no SUFeedURL (app/build.sh), so it never updates itself. -->
+  <key>SUFeedURL</key><string>https://seams-is.github.io/taskbox/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>SPARKLE_PUBLIC_KEY</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><true/>
+  <key>SUAllowsAutomaticUpdates</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>3600</integer>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUEnableSystemProfiling</key><false/>
 </dict>
 </plist>

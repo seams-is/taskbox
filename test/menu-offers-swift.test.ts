@@ -116,7 +116,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
 describe.skipIf(!swiftc)("the menu's offer switches", () => {
   test("line up on the right, each sends its one change, and a refusal shows under its switch, which goes back", async () => {
     const app = join(import.meta.dir, "..", "app", "Sources");
-    const sources = readdirSync(app).filter((f) => f.endsWith(".swift") && f !== "App.swift").map((f) => join(app, f));
+    const sources = readdirSync(app).filter((f) => f.endsWith(".swift") && f !== "App.swift" && f !== "Updates.swift").map((f) => join(app, f));
     writeFileSync(join(dir, "main.swift"), harness);
     const bin = join(dir, "menu");
     const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, ...sources, join(dir, "main.swift")]);
