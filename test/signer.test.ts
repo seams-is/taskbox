@@ -41,14 +41,19 @@ function world(pin?: string) {
 
   const clone = { head: COMMIT, status: "" };
   const git = async (a: string[]): Promise<Run> => ok(a[0] === "rev-parse" ? `${clone.head}\n` : clone.status);
-  const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, listFails: false, releases: [] as Record<string, unknown>[], older: new Map<string, { statement: string; revokes: string }>(), touches: 0, tags: 0, builds: 0, built: ENGINE, sign: (m: Uint8Array): string | Uint8Array => sshsig(key, m, { namespace: NAMESPACE }) };
+  const g = { tag: undefined as string | undefined, polls: 0, draft: undefined as Map<string, Uint8Array> | undefined, published: false, failEdits: 0, listFails: false, releases: [] as Record<string, unknown>[], older: new Map<string, { statement: string; revokes: string }>(), touches: 0, tags: 0, builds: 0, built: ENGINE, events: [] as string[], answer: "3.0.1" as string | undefined, compare: undefined as unknown, pulls: {} as Record<string, unknown[]>, sign: (m: Uint8Array): string | Uint8Array => sshsig(key, m, { namespace: NAMESPACE }) };
   const said: string[] = [];
   const gh = async (a: string[]): Promise<Run> => {
     const path = a[0] === "api" ? a[1]! : "";
     if (path.endsWith("/git/ref/tags/v3.0.1")) return g.tag ? ok({ object: { type: "commit", sha: g.tag } }) : no("gh: Not Found (HTTP 404)");
     if (path.endsWith("/commits/main")) return ok({ sha: COMMIT });
-    if (path.endsWith(`/commits/${COMMIT}/pulls`)) return ok([{ number: 61, merged_at: s.mergedAt, base: { ref: "main" }, merge_commit_sha: COMMIT, title: "Release 3.0.1" }]);
-    if (path.endsWith("/git/refs")) return g.tags++, (g.tag = COMMIT), ok({});
+    if (path.endsWith(`/commits/${COMMIT}/pulls`)) return ok([{ number: 61, merged_at: s.mergedAt, base: { ref: "main" }, merge_commit_sha: COMMIT, title: "Release 3.0.1", user: { login: "pat" } }]);
+    if (/\/commits\/[0-9a-f]{40}\/pulls$/.test(path)) return ok(g.pulls[path.split("/").at(-2)!] ?? []);
+    if (path.includes("/compare/v")) {
+      expect(a.slice(2)).toEqual(["--paginate", "--slurp"]);
+      return ok(g.compare ?? [{ total_commits: 1, commits: [{ sha: COMMIT, parents: [{ sha: "0".repeat(40) }] }], files: [] }]);
+    }
+    if (path.endsWith("/git/refs")) return g.events.push("tag"), g.tags++, (g.tag = COMMIT), ok({});
     if (path.includes("/actions/workflows/release.yml/runs")) {
       // None yet, then waiting for approval, then done with a draft.
       const n = g.polls++;
@@ -92,6 +97,7 @@ function world(pin?: string) {
     // The exact call taskbox sign made, so the signature is the kind boxes take.
     expect(a.slice(0, 5)).toEqual(["-Y", "sign", "-n", NAMESPACE, "-f"]);
     expect(a[5]).toBe(keyFile);
+    g.events.push("sign");
     g.touches++;
     writeFileSync(`${a[6]}.sig`, g.sign(new Uint8Array(readFileSync(a[6]!))));
     return ok();
@@ -99,11 +105,12 @@ function world(pin?: string) {
   // release/build.sh OUT --notarize: the engine, and the signed, notarized pkg.
   const build = async (out: string) => {
     g.builds++;
+    g.events.push("build");
     writeFileSync(join(out, "engine"), g.built);
     writeFileSync(join(out, PKG), `notarized pkg ${g.builds}`);
     return 0;
   };
-  const d = { repo: REPO, key: keyFile, work: dir, gh, keygen, git, build, verify: realKeygen, out: (l: string) => void said.push(l), sleep: async () => {} };
+  const d = { repo: REPO, key: keyFile, work: dir, gh, keygen, git, build, verify: realKeygen, out: (l: string) => void said.push(l), ask: async (q: string) => (g.events.push("ask"), said.push(q), g.answer), sleep: async () => {} };
   return { d, g, said, s, tgz, clone, key };
 }
 
@@ -138,8 +145,11 @@ test("signs only from a clean clone at the release's commit", async () => {
   const w = world();
   w.clone.head = "e".repeat(40);
   expect(await release(w.d, "3.0.1")).toBe(1);
-  expect(w.said.at(-1)).toBe("failed   this clone is at eeeeeee, and the release is ddddddd. Run git switch main && git pull, then run this again.");
-  expect(w.g.tags).toBe(0);
+  expect(w.said.at(-1)).toBe("failed   this clone is at eeeeeee, and the release is ddddddd. The signer runs only from the commit it releases, so nothing was tagged, built or signed. If the release above is what you want, bring this clone to exactly that commit (git fetch origin, then git merge --ff-only ddddddd), then run this again.");
+  // What the release holds is shown first, by the code the clone has now; nothing is asked, tagged or pulled.
+  expect(w.said).toContain(`         Commit   ${COMMIT}`);
+  expect(w.said.some((l) => /git pull/.test(l))).toBe(false);
+  expect(w.g.events).toEqual([]);
   w.clone.head = COMMIT;
   w.clone.status = "?? signer/extra.ts\n";
   w.g.tag = COMMIT;
@@ -270,4 +280,99 @@ test("a real Secure Enclave signature by the pinned key, over other bytes, fails
   const w = world(pin);
   w.g.sign = () => fx("message.txt.sig");
   expect(await badSignature(w)).toStartWith(`failed   Touch ID most likely wasn't confirmed: the new signature names the pinned key ${signerFingerprint(pin)} (flags 0x`);
+}, 30_000);
+
+// What the owner sees before saying yes: the PRs since the previous release, and what to read closely.
+function since(w: ReturnType<typeof world>, files: string[]) {
+  const c = (sha: string, parent: string, message: string, login?: string) => ({ sha, parents: [{ sha: parent }], commit: { message, author: { name: "Sam Example" } }, author: login ? { login } : null });
+  const [a, b, x] = ["a".repeat(40), "b".repeat(40), "f".repeat(40)];
+  w.g.releases = [{ tag_name: "v3.0.0", draft: false, assets: [] }];
+  w.g.pulls[a] = [{ number: 60, merged_at: "2026-12-01T00:00:00Z", base: { ref: "main" }, merge_commit_sha: a, title: "Faster \u001b[31mpairing", user: { login: "sam" } }];
+  // Oldest first, as GitHub lists them; b is pushed straight to main; x is a commit inside PR 60.
+  w.g.compare = [{ total_commits: 4, commits: [c(x, "0".repeat(40), "wip"), c(a, "0".repeat(40), "Merge pull request #60"), c(b, a, "quick fix", "sam"), c(COMMIT, b, "Merge pull request #61")], files: files.map((filename) => ({ filename, status: "modified" })) }];
+}
+
+test("shows the release and asks for the version before it tags, builds or signs anything", async () => {
+  const w = world();
+  since(w, ["src/shell/view.ts"]);
+  expect(await release(w.d, "3.0.1")).toBe(0);
+  expect(w.g.events).toEqual(["ask", "tag", "build", "sign"]);
+  const shown = w.said.slice(0, w.said.findIndex((l) => l.startsWith("Type 3.0.1")) + 1);
+  expect(shown).toEqual([
+    "",
+    "         v3.0.1 of example-org/taskbox, not tagged yet",
+    `         Commit   ${COMMIT}`,
+    "         Since    v3.0.0: 2 PRs, 4 commits, 1 file",
+    "           #61  Release 3.0.1, by pat",
+    "           bbbbbbb  quick fix, by sam, not from a PR",
+    "           #60  Faster  [31mpairing, by sam",
+    "         All changes: https://github.com/example-org/taskbox/compare/v3.0.0...ddddddd",
+    "         Read these closely:",
+    "           bbbbbbb was pushed straight to main, not merged from a PR",
+    "",
+    "Type 3.0.1 and press Return to tag, build, sign and publish it. Anything else stops: ",
+  ]);
+}, 30_000);
+
+test("files that decide how taskbox is built, signed or trusted are called out", async () => {
+  const w = world();
+  const files = ["signers/allowed_signers", "signer/release.ts", ".github/workflows/release.yml", "release/build.sh", "versions.json", "src/shell/setup/postinstall", "src/shell/update/updater.ts", "src/release.ts", "bun.lock", "src/shell/view.ts", "docs/release.md"];
+  since(w, files);
+  w.g.answer = "no";
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  const closer = w.said.slice(w.said.indexOf("         Read these closely:") + 1).filter((l) => l.startsWith("           ")).map((l) => l.trim().split(/\s{2,}/));
+  expect(closer).toEqual([
+    ["bbbbbbb was pushed straight to main, not merged from a PR"],
+    ["signers/allowed_signers", "the release keys every Mac trusts"],
+    ["signer/release.ts", "this signer, the code that is running now"],
+    [".github/workflows/release.yml", "GitHub workflows, which make the release"],
+    ["release/build.sh", "the build, which runs with your Developer ID"],
+    ["versions.json", "the pinned tools and their hashes"],
+    ["src/shell/setup/postinstall", "runs as root when taskbox installs"],
+    ["src/shell/update/updater.ts", "how Macs check and take updates"],
+    ["src/release.ts", "how Macs check and take updates"],
+    ["bun.lock", "the build's dependencies"],
+  ]);
+}, 30_000);
+
+test("with nothing to read closely it says so", async () => {
+  const w = world();
+  since(w, ["src/shell/view.ts"]);
+  w.g.pulls["b".repeat(40)] = [{ number: 59, merged_at: "2026-12-01T00:00:00Z", base: { ref: "main" }, merge_commit_sha: "b".repeat(40), title: "Copy", user: { login: "pat" } }];
+  w.g.answer = "";
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said).toContain("         Nothing changes the signer, the build, the release keys, the workflows, install scripts, the updater or pinned tools.");
+}, 30_000);
+
+test("anything but the version stops cleanly: nothing tagged, built or signed", async () => {
+  for (const [answer, last] of [
+    ["yes", `stopped  nothing was tagged, built or signed: you typed "yes", not 3.0.1. Run this again when you want to release v3.0.1.`],
+    ["", "stopped  nothing was tagged, built or signed. Run this again when you want to release v3.0.1."],
+    [undefined, "failed   the signer asks you to type the version before it builds or signs, and there's no terminal here to ask in. Nothing was tagged, built or signed. Run it in the Terminal app: bun signer/release.ts 3.0.1"],
+  ] as const) {
+    const w = world();
+    w.g.answer = answer;
+    expect(await release(w.d, "3.0.1")).toBe(1);
+    expect(w.said.at(-1)).toBe(last);
+    expect([w.g.events, w.g.tags, w.g.builds, w.g.touches, w.g.published]).toEqual([["ask"], 0, 0, 0, false]);
+  }
+  // v3.0.1 is the same version.
+  const w = world();
+  w.g.answer = " v3.0.1\n";
+  expect(await release(w.d, "3.0.1")).toBe(0);
+}, 30_000);
+
+test("a run again with the draft there asks again before it builds or signs", async () => {
+  const w = world();
+  w.g.answer = "3.0.0";
+  w.g.tag = COMMIT;
+  w.g.polls = 2;
+  await w.d.gh(["api", "repos/example-org/taskbox/actions/workflows/release.yml/runs"]);
+  expect(await release(w.d, "3.0.1")).toBe(1);
+  expect(w.said).toContain("         v3.0.1 of example-org/taskbox");
+  expect(w.said).toContain("Type 3.0.1 and press Return to build, sign and publish it. Anything else stops: ");
+  expect([w.g.events, w.g.builds, w.g.touches]).toEqual([["ask"], 0, 0]);
+  w.g.answer = "3.0.1";
+  expect(await release(w.d, "3.0.1")).toBe(0);
+  expect(w.g.events).toEqual(["ask", "ask", "build", "sign"]);
 }, 30_000);

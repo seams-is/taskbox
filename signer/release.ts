@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
-// The release signer, for the maintainer only: bun signer/release.ts VERSION tags main's merge commit,
-// waits for the release run, checks the draft against GitHub, builds the release here (release/build.sh)
+// The release signer, for the maintainer only: bun signer/release.ts VERSION first shows what the release
+// holds (the commit, the PRs since the previous release, and the files that decide how taskbox is built, signed
+// or trusted) and asks you to type the version. Only then does it tag main's merge commit, wait for the release run, checks the draft against GitHub, builds the release here (release/build.sh)
 // and checks its engine is byte for byte the release run's, signs the app and the pkg with the keychain's
 // Developer ID identities and notarizes the pkg (keychain profile taskbox-notary), adds the pkg to the
 // statement, signs statement.json with the Secure Enclave key and publishes. Each step looks at GitHub
@@ -42,14 +43,21 @@ export interface Deps {
   build(out: string): Promise<number>;
   verify: VerifyDeps;
   out(line: string): void;
+  // A line typed in the terminal, or undefined when there is no terminal to ask in.
+  ask(question: string): Promise<string | undefined>;
   sleep(ms: number): Promise<void>;
 }
 
-class Stop extends Error {}
+class Stop extends Error {
+  constructor(message: string, readonly word = "failed") {
+    super(message);
+  }
+}
 const clean = (t: unknown) => String(t ?? "").replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 200);
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const done = (d: Deps, what: string) => d.out(`done     ${what}`);
 const waiting = (what: string) => `waiting  ${what}`;
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 async function gh(d: Deps, args: string[], what: string): Promise<string> {
   const r = await d.gh(args);
@@ -90,27 +98,105 @@ async function draftOf(d: Deps, tag: string): Promise<{ isDraft: boolean; url: s
   return JSON.parse(r.stdout);
 }
 
-// Step 1: the tag, on main's latest commit when that is a PR's merge, which is all the release run takes.
 // No root-owned copy guards the signer, so it runs only as the commit it releases: this clone's HEAD is
-// that commit, which GitHub shows is on main, and nothing the release is built from differs from it.
+// that commit, and nothing the release is built from differs from it. It never moves the clone itself: new code
+// runs only after you have seen what it holds.
 async function cloneMatches(d: Deps, commit: string): Promise<void> {
   const head = (await d.git(["rev-parse", "HEAD"])).stdout.trim();
-  if (head !== commit) throw new Stop(`this clone is at ${clean(head).slice(0, 7) || "no commit"}, and the release is ${commit.slice(0, 7)}. Run git switch main && git pull, then run this again.`);
+  const at = clean(head).slice(0, 7) || "no commit";
+  if (head !== commit) throw new Stop(`this clone is at ${at}, and the release is ${commit.slice(0, 7)}. The signer runs only from the commit it releases, so nothing was tagged, built or signed. If the release above is what you want, bring this clone to exactly that commit (git fetch origin, then git merge --ff-only ${commit.slice(0, 7)}), then run this again.`);
   const st = await d.git(["status", "--porcelain", "--untracked-files=all", "--", ...BUILT_FROM]);
   if (st.code !== 0 || st.stdout.trim()) throw new Stop(`this clone has changes in what the release is built from (${BUILT_FROM.join(", ")}; git status shows them), so it isn't the code being released. Commit or remove them, then run this again.`);
 }
 
-async function tagMain(d: Deps, tag: string): Promise<string> {
+const prOf = async (d: Deps, commit: string) =>
+  (JSON.parse(await gh(d, ["api", `repos/${d.repo}/commits/${commit}/pulls`], "list a commit's PRs")) as Record<string, any>[]).find((p) => p.merged_at && p.base?.ref === MAIN && p.merge_commit_sha === commit);
+
+// Step 1: the commit to release. The tag's when it's there; otherwise main's latest commit, when that is a PR's
+// merge, which is all the release run takes.
+async function releaseCommit(d: Deps, tag: string, hasDraft: boolean): Promise<{ commit: string; tagged: boolean }> {
   const had = await tagCommit(d, tag);
-  if (had) return done(d, `${tag} is tagged at ${had.slice(0, 7)}`), had;
+  if (had) return { commit: had, tagged: true };
+  if (hasDraft) throw new Stop(`GitHub has a ${tag} draft but no ${tag} tag. Delete the draft in GitHub, then run this again.`);
   const head = (await api(d, `repos/${d.repo}/commits/${MAIN}`, `read ${MAIN}`)).sha as string;
-  await cloneMatches(d, head);
-  const pulls = JSON.parse(await gh(d, ["api", `repos/${d.repo}/commits/${head}/pulls`], "list the commit's PRs")) as Record<string, any>[];
-  const pr = pulls.find((p) => p.merged_at && p.base?.ref === MAIN && p.merge_commit_sha === head);
-  if (!pr) throw new Stop(`${MAIN}'s latest commit ${head.slice(0, 7)} isn't a PR's merge, and the release run takes only that. Merge the release PR, then run this again.`);
-  await gh(d, ["api", `repos/${d.repo}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${head}`], `make the tag ${tag}`);
-  done(d, `tagged ${tag} at ${head.slice(0, 7)}, the merge of #${pr.number} "${clean(pr.title)}"`);
-  return head;
+  if (!(await prOf(d, head))) throw new Stop(`${MAIN}'s latest commit ${clean(head).slice(0, 7)} isn't a PR's merge, and the release run takes only that. Merge the release PR, then run this again.`);
+  return { commit: head, tagged: false };
+}
+
+async function makeTag(d: Deps, tag: string, commit: string): Promise<void> {
+  await gh(d, ["api", `repos/${d.repo}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${commit}`], `make the tag ${tag}`);
+  done(d, `tagged ${tag} at ${commit.slice(0, 7)}`);
+}
+
+// What a release can change that decides how taskbox is built, signed or trusted: shown first, to read closely.
+const CLOSER: [RegExp, string][] = [
+  [/^signers\//, "the release keys every Mac trusts"],
+  [/^signer\//, "this signer, the code that is running now"],
+  [/^release\//, "the build, which runs with your Developer ID"],
+  [/^\.github\//, "GitHub workflows, which make the release"],
+  [/(^|\/)(pre|post)install$/, "runs as root when taskbox installs"],
+  [/^src\/release(\.ts$|\/)|^src\/shell\/update\//, "how Macs check and take updates"],
+  [/^versions\.json$/, "the pinned tools and their hashes"],
+  [/^(package\.json|bun\.lock)$/, "the build's dependencies"],
+];
+export const readCloser = (file: string) => CLOSER.find(([re]) => re.test(file))?.[1];
+
+type Commit = { sha: string; parents?: { sha: string }[]; commit?: { message?: string; author?: { name?: string } }; author?: { login?: string } | null };
+
+// Step 1, shown: the release's commit, the PRs merged since the previous release, and what to read closely. It
+// reads only GitHub; nothing is tagged, built or signed yet.
+async function review(d: Deps, v: string, tag: string, commit: string, tagged: boolean): Promise<void> {
+  const prev = await previousRelease(d, v);
+  const closer: string[] = [];
+  d.out("");
+  d.out(`         ${tag} of ${d.repo}${tagged ? "" : ", not tagged yet"}`);
+  d.out(`         Commit   ${clean(commit)}`);
+  if (!prev) {
+    d.out(`         Since    no earlier release`);
+    closer.push(`GitHub shows no earlier release, so there is nothing to compare with. Read the commit in GitHub.`);
+  } else {
+    const pages = JSON.parse(await gh(d, ["api", `repos/${d.repo}/compare/${prev.tag_name}...${commit}?per_page=100`, "--paginate", "--slurp"], `compare ${tag} with ${prev.tag_name}`)) as unknown;
+    if (!Array.isArray(pages) || !pages.length) throw new Stop("GitHub's comparison isn't one this signer reads. Run this again, or report this as a bug.");
+    const all = new Map<string, Commit>();
+    for (const p of pages) for (const c of (p?.commits ?? []) as Commit[]) all.set(c.sha, c);
+    // main's own history: each step a PR's merge, or a commit pushed straight to main.
+    const line: Commit[] = [];
+    for (let at = all.get(commit); at && line.length < all.size; at = all.get(at.parents?.[0]?.sha ?? "")) line.push(at);
+    const prs: (Record<string, any> | undefined)[] = [];
+    for (let i = 0; i < line.length; i += 8) prs.push(...(await Promise.all(line.slice(i, i + 8).map((c) => prOf(d, c.sha)))));
+    const changed = (pages[0]?.files ?? []) as { filename: string; previous_filename?: string }[];
+    const files = changed.flatMap((f) => [f.filename, f.previous_filename ?? ""]).filter(Boolean);
+    const total = Number(pages[0]?.total_commits ?? all.size);
+    d.out(`         Since    ${prev.tag_name}: ${count(prs.filter(Boolean).length, "PR")}, ${count(total, "commit")}, ${count(changed.length, "file")}`);
+    line.forEach((c, i) => {
+      const pr = prs[i];
+      if (pr) return d.out(`           #${pr.number}  ${clean(pr.title)}, by ${clean(pr.user?.login) || "unknown"}`);
+      const who = clean(c.author?.login) || clean(c.commit?.author?.name) || "unknown";
+      d.out(`           ${c.sha.slice(0, 7)}  ${clean(c.commit?.message?.split("\n")[0])}, by ${who}, not from a PR`);
+      closer.push(`${c.sha.slice(0, 7)} was pushed straight to ${MAIN}, not merged from a PR`);
+    });
+    if (total === 0) closer.push(`${clean(commit).slice(0, 7)} holds nothing new since ${prev.tag_name}`);
+    if (all.size < total) closer.push(`GitHub listed ${all.size} of ${total} commits; see the rest in GitHub`);
+    if (changed.length >= 300) closer.push(`GitHub lists at most 300 changed files; see the rest in GitHub`);
+    const width = Math.min(40, Math.max(0, ...files.map((f) => f.length)));
+    for (const f of new Set(files)) {
+      const why = readCloser(f);
+      if (why) closer.push(`${clean(f).padEnd(width)}  ${why}`);
+    }
+    d.out(`         All changes: https://github.com/${d.repo}/compare/${prev.tag_name}...${clean(commit).slice(0, 7)}`);
+  }
+  if (closer.length) {
+    d.out(`         Read these closely:`);
+    for (const l of closer) d.out(`           ${l}`);
+  } else d.out(`         Nothing changes the signer, the build, the release keys, the workflows, install scripts, the updater or pinned tools.`);
+  d.out("");
+}
+
+// Step 1, asked: you type the version, or nothing is tagged, built or signed.
+async function confirm(d: Deps, v: string, tag: string, tagged: boolean): Promise<void> {
+  const said = await d.ask(`Type ${v} and press Return to ${tagged ? "" : "tag, "}build, sign and publish it. Anything else stops: `);
+  if (said === undefined) throw new Stop(`the signer asks you to type the version before it builds or signs, and there's no terminal here to ask in. Nothing was tagged, built or signed. Run it in the Terminal app: bun signer/release.ts ${v}`);
+  if (said.trim().replace(/^v/, "") !== v) throw new Stop(`nothing was tagged, built or signed${said.trim() ? `: you typed "${clean(said)}", not ${v}` : ""}. Run this again when you want to release ${tag}.`, "stopped");
 }
 
 const runsOf = async (d: Deps, tag: string, commit: string) =>
@@ -284,17 +370,24 @@ export async function release(d: Deps, version: string): Promise<number> {
     await fingerprint(d);
     let rel = await draftOf(d, tag);
     if (rel && !rel.isDraft) return done(d, `${tag} is already published: ${clean(rel.url)}`), 0;
+    const { commit, tagged } = await releaseCommit(d, tag, !!rel);
+    await review(d, v, tag, commit, tagged);
+    await cloneMatches(d, commit);
+    await confirm(d, v, tag, tagged);
+    if (!tagged) await makeTag(d, tag, commit);
     if (!rel) {
-      await waitRun(d, tag, await tagMain(d, tag));
+      await waitRun(d, tag, commit);
       rel = await draftOf(d, tag);
       if (!rel) throw new Stop(`the release run finished but GitHub shows no ${tag} draft. Re-run the release run, then run this again.`);
     } else done(d, `${tag}'s draft is there`);
     const names = rel.assets.map((a) => a.name);
-    await signAndPublish(d, tag, dir, await check(d, tag, dir, names), names.includes(SIGNATURE));
+    const c = await check(d, tag, dir, names);
+    if (c.s.commit !== commit) throw new Stop(`the draft is for ${c.s.commit.slice(0, 7)}, and you said yes to ${commit.slice(0, 7)}. Nothing was built or signed. Delete the draft and the tag, then run this again.`);
+    await signAndPublish(d, tag, dir, c, names.includes(SIGNATURE));
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
-    d.out(`failed   ${e.message}`);
+    d.out(`${e.word.padEnd(9)}${e.message}`);
     return 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -344,7 +437,7 @@ if (import.meta.main) {
     process.exit(0);
   }
   if (!arg || arg.startsWith("-")) {
-    say("Usage: bun signer/release.ts VERSION     tag, wait, check, build, sign, notarize and publish VERSION");
+    say("Usage: bun signer/release.ts VERSION     show what VERSION holds; once you type it, tag, wait, check, build, sign, notarize and publish it");
     say("       bun signer/release.ts fingerprint the release key's fingerprint, and the pinned ones");
     process.exit(2);
   }
@@ -369,7 +462,7 @@ if (import.meta.main) {
     const p = Bun.spawn(["/bin/sh", join(import.meta.dir, "..", "release", "build.sh"), out, "--notarize"], { env: { ...env, HOME: homedir(), IDENTITY: ids.app, INSTALLER: ids.installer }, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     return await p.exited;
   };
-  const code = await release({ repo, key: KEY, work, gh: (a) => spawn([ghPath, ...a], process.env), keygen, git: (a) => spawn(["/usr/bin/git", "-C", import.meta.dir, ...a], env), build, verify, out: say, sleep: (ms) => Bun.sleep(ms) }, arg);
+  const code = await release({ repo, key: KEY, work, gh: (a) => spawn([ghPath, ...a], process.env), keygen, git: (a) => spawn(["/usr/bin/git", "-C", import.meta.dir, ...a], env), build, verify, out: say, ask: async (q) => (process.stdin.isTTY ? (prompt(q) ?? "") : undefined), sleep: (ms) => Bun.sleep(ms) }, arg);
   rmSync(work, { recursive: true, force: true });
   process.exit(code);
 }
