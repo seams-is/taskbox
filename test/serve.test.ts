@@ -238,7 +238,7 @@ describe("the CLI", () => {
     expect(repoOf("example/site@-x")).toBeUndefined();
   });
 
-  test("serve prints the URL once live, services lists it on every Mac, close and extend work from either", async () => {
+  test("serve prints the URL once live, services lists it on every Mac; only the Mac that asked, or the box, closes or extends it", async () => {
     const clock = new FakeClock();
     const net = new Net();
     const box = mac("taskbox-1", { clock, net });
@@ -260,14 +260,23 @@ describe("the CLI", () => {
     await b.agent.readPeers();
     expect(await there.go("services")).toBe(0);
     expect(there.out.at(-1)).toMatch(/^taskbox-1\s+web\s+live\s+https:\/\/web\.trycloudflare\.com {2}closes/);
-    expect(await there.go("extend", "web", "1h")).toBe(0);
+    // web is the box's own: mac-b neither extends nor closes it.
+    for (const what of ["extend", "close"]) {
+      expect(await there.go(what, "web", ...(what === "extend" ? ["1h"] : []))).toBe(1);
+      expect(there.out.at(-1)).toContain(`web was started by taskbox-1: only taskbox-1 can ${what} it, so ${what} it there`);
+    }
+    expect(box.agent.model.services.web).toMatchObject({ state: "live", until: clock.now() + 30 * 60_000 });
+    expect(await here.go("extend", "web", "1h")).toBe(0);
     expect(box.agent.model.services.web!.until).toBe(clock.now() + 90 * 60_000);
-    expect(await there.go("close", "web")).toBe(0);
+    expect(await here.go("close", "web")).toBe(0);
     expect(box.agent.model.services.web!.state).toBe("closed");
-    expect(await there.go("close", "web")).toBe(1);
-    // From mac-b, onto the box: a repo at a commit, never mac-b's folder.
+    expect(await here.go("close", "web")).toBe(1);
+    // From mac-b, onto the box: a repo at a commit, never mac-b's folder. mac-b and the box both manage it.
     expect(await there.go("serve", "example/site@abc1234", "3000", "--on", "taskbox-1", "--id", "repo")).toBe(0);
     expect(box.agent.model.services.repo).toMatchObject({ state: "live", from: "mac-b", port: 3000 });
+    expect(await there.go("extend", "repo", "1h")).toBe(0);
+    expect(await there.go("close", "repo")).toBe(0);
+    expect(box.agent.model.services.repo!.state).toBe("closed");
     const folderThere = cli(b.agent, {}, ["/Users/builder/site"]);
     expect(await folderThere.go("serve", "/Users/builder/site", "8000", "--on", "taskbox-1")).toBe(1);
     expect(folderThere.out.at(-1)).toMatch(/A folder is served from this Mac only/);

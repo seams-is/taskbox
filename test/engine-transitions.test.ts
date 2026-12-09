@@ -830,15 +830,28 @@ describe("Service", () => {
     expect(b.service("web").lease).toBeUndefined();
   });
 
-  test("SV4: extend from any paired Mac, never past 24 h from now", () => {
+  test("SV4: extend from the Mac that asked for it, never past 24 h from now", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
-    live(b);
+    b.serve({ id: "web" }, b.from());
+    b.ok({ type: "service-live", id: "web", url: URL });
     const until = b.service("web").until;
     b.ok({ type: "extend", by: b.from(), id: "web", forMs: 30 * M });
     expect(b.service("web").until).toBe(until + 30 * M);
     b.no({ type: "extend", by: b.from(), id: "web", forMs: 23 * H }, /within 24 hours/);
     b.no({ type: "extend", by: b.from(), id: "web", forMs: -1 }, /some minutes/);
     b.no({ type: "extend", by: b.from(MAC_C, "key-c-1"), id: "web", forMs: M }, /isn't paired/);
+  });
+
+  test("SV4, SV5: only the Mac that asked for a service, or the box, extends or closes it", () => {
+    const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    b.serve({ id: "web" }, b.from());
+    b.ok({ type: "service-live", id: "web", url: URL });
+    b.no({ type: "extend", by: b.from(MAC_C), id: "web", forMs: M }, "web was started by mac-b: only mac-b or taskbox-1 can extend it, so extend it there");
+    b.no({ type: "close", by: b.from(MAC_C), id: "web" }, "web was started by mac-b: only mac-b or taskbox-1 can close it, so close it there");
+    b.ok({ type: "extend", by: b.me(), id: "web", forMs: M });
+    b.ok({ type: "close", by: b.me(), id: "web" });
+    live(b, "own");
+    b.no({ type: "close", by: b.from(), id: "own" }, "own was started by taskbox-1: only taskbox-1 can close it, so close it there");
   });
 
   test("SV5, SV11: closed from another Mac; the VM goes, and that Mac is told", () => {

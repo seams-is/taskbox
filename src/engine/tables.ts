@@ -748,6 +748,13 @@ const credit = (c: Ctx) => {
 };
 const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease current");
 const OPEN: readonly ServiceState[] = ["starting", "live"];
+// A service is extended or closed only by the Mac that asked for it, or by the box that runs it.
+const mayClose = (c: Ctx) => {
+  const from = svc(c).from;
+  const me = c.m.self.name;
+  if (who(c) === from || who(c) === me) return undefined;
+  return `${c.key} was started by ${from}: only ${from === me ? me : `${from} or ${me}`} can ${c.e.type} it, so ${c.e.type} it there`;
+};
 
 const serviceRows: Row[] = [
   {
@@ -794,6 +801,8 @@ const serviceRows: Row[] = [
   {
     id: "SV4", dim: "service", on: ["extend"], from: OPEN, to: KEEP,
     guard: (c) => {
+      const no = mayClose(c);
+      if (no) return no;
       const ms = E<"extend">(c).forMs;
       if (!Number.isFinite(ms) || ms <= 0) return "extend by some minutes or hours";
       return svc(c).until + ms - c.now > SERVICE_MAX_MS ? "a service closes within 24 hours of now: extend it by less" : undefined;
@@ -802,7 +811,7 @@ const serviceRows: Row[] = [
       svc(c).until += E<"extend">(c).forMs;
     },
   },
-  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
+  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", guard: mayClose, run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
   { id: "SV.wait", dim: "service", on: ["tick"], from: ["starting"], to: KEEP, guard: (c) => (c.now > (svc(c).counted ?? svc(c).startedAt) ? undefined : "counted to now"), run: credit },
   { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
   { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
