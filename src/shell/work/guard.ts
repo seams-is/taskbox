@@ -79,6 +79,12 @@ export class Guard {
     return this.last;
   }
 
+  // Each turn's look at the host: only the running VMs (one ps). Free memory is read when a start needs it (room).
+  async seen(): Promise<Reading> {
+    const vms = await this.vms();
+    return { at: this.d.procs.now(), ...(vms ? { vms } : {}) };
+  }
+
   // What the engine is told: every running VM.
   static facts(r: Reading): Pick<Facts, "vms"> | Record<string, never> {
     return r.vms ? { vms: r.vms.map(({ name, os, taskbox, memoryGB }) => ({ name, os, taskbox, memoryGB })) } : {};
