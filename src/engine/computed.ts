@@ -97,6 +97,7 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: "needs macOS 26 or later", row: "waiting-for-setup" },
   clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: "the clock is more than 5 min off" },
   admin: { blocks: "none", fix: "Ask an admin", needsYou: true, text: "an admin must approve the installer" },
+  updates: { blocks: "none", fix: "Report a bug", needsYou: true, text: "updates are stuck: no newer release has passed taskbox's checks here for 14 days (taskbox update says why)" },
 };
 
 const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github">) =>

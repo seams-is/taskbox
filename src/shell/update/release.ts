@@ -1,7 +1,8 @@
 // A release of the app, checked before anything in it is used: the statement's signature against the release
 // key this engine carries (src/release.ts, the code every box verifies with), the pkg's and the revoke list's
 // hashes in that statement, the pkg's and the app's signatures by the Developer ID team this engine pins, the
-// app's own version, and the release keys the app pins: these, or a change these signed that isn't revoked.
+// app's own version, and the release keys the app pins: these, or a change every one of these signed that isn't
+// revoked and that this Mac first saw CHANGE_WAIT_MS ago.
 // Then what the pkg would place outside the app is compared with what is installed: any difference is root's
 // to place, so it needs an admin and the updater doesn't touch it.
 import { createHash, randomBytes } from "node:crypto";
@@ -11,9 +12,9 @@ import { realClock } from "../clock.ts";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
 
-import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, signerLines, signersProblem, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
+import { bare, channelOf, compareVersions, MAX_MAJOR_JUMP, onChannel, parseStatement, parseVersion, pkgName, RELEASE_TAG, SIGNATURE, signerFingerprint, signerLines, signersProblem, STATEMENT, type Statement, statementVersion, type VerifyDeps, verifySigned } from "../../release.ts";
 import { listOf, REVOKES, REVOKES_MAX, type RevokeList } from "../../release/revokes.ts";
-import { changeOf, parseTransition, shaOf, TRANSITION, TRANSITION_SIG } from "../../release/signers.ts";
+import { CHANGE_WAIT_MS, changeOf, parseTransition, shaOf, signaturesIn, TRANSITION, TRANSITION_SIG } from "../../release/signers.ts";
 import { CODESIGN, PKGUTIL, pkgSignedBy, signatureProblem, versionIn } from "./app.ts";
 import { BUG } from "../report.ts";
 
@@ -29,11 +30,14 @@ export interface CheckDeps {
   team: string; // the Developer ID team this engine pins ("" in a build that isn't a release)
   work: string; // a folder of the user's own, on the app's volume
   root?: string; // "/", or a test's folder standing in for it
+  // How long a change of the release keys, by its SHA-256, still waits here: the first call starts its wait.
+  // Without it every change waits.
+  changeWait?(sha: string): number;
 }
 
 export type Checked =
   | { ok: true; version: string; contents: string; incoming: string; system: string[] }
-  | { ok: false; why: string };
+  | { ok: false; why: string; waitMs?: number };
 
 const keygen = (run: Runner): VerifyDeps => ({
   run: async (cmd, args, o) => {
@@ -102,27 +106,32 @@ async function sameCode(run: Runner, a: string, b: string): Promise<boolean> {
 export const SIGNERS = "signers/allowed_signers";
 const same = (a: string, b: string) => signerLines(a).sort().join("\n") === signerLines(b).sort().join("\n");
 
-// Why the release keys the new app pins can't be taken: they must be this engine's, or a change this engine's
-// keys signed that the release's revoke list doesn't name.
-async function pinProblem(d: CheckDeps, app: string, version: string, list: RevokeList): Promise<string | undefined> {
+// Why the release keys the new app pins can't be taken: they must be this engine's, or a change that every key
+// this engine pins signed, that the release's revoke list doesn't name, and whose wait here is over (waitMs).
+async function pinProblem(d: CheckDeps, app: string, version: string, list: RevokeList): Promise<{ why: string; waitMs?: number } | undefined> {
   const at = join(app, "Contents", "Resources");
   const read = (f: string) => {
     const b = small(join(at, f), 16_384);
     return b && new TextDecoder().decode(b);
   };
   const carried = read(SIGNERS);
-  if (!carried || signersProblem(carried)) return "doesn't carry release keys taskbox reads";
+  if (!carried || signersProblem(carried)) return { why: "doesn't carry release keys taskbox reads" };
   if (same(carried, d.pinned)) return undefined;
   const text = read(TRANSITION);
-  const sig = small(join(at, TRANSITION_SIG), 16_384);
-  if (!text || !sig) return "changes taskbox's release keys without a change signed by the keys this version pins";
-  const v = await verifySigned(keygen(d.run), { message: new TextEncoder().encode(text), signature: sig, pinned: d.pinned, workRoot: d.work });
-  if (!v.ok) return `changes taskbox's release keys, and the change isn't signed by the keys this version pins (${v.why})`;
-  if (list.transitions.includes(shaOf(text))) return "changes taskbox's release keys with a change that was revoked";
+  const sigs = signaturesIn(read(TRANSITION_SIG) ?? "");
+  if (!text || !sigs.length) return { why: "changes taskbox's release keys without a change signed by the keys this version pins" };
+  for (const key of signerLines(d.pinned)) {
+    let signed = false;
+    for (const sig of sigs) if (!signed) signed = (await verifySigned(keygen(d.run), { message: new TextEncoder().encode(text), signature: new TextEncoder().encode(sig), pinned: `${key}\n`, workRoot: d.work })).ok;
+    if (!signed) return { why: `changes taskbox's release keys, and the change isn't signed by every key this version pins (not by ${signerFingerprint(key)})` };
+  }
+  if (list.transitions.includes(shaOf(text))) return { why: "changes taskbox's release keys with a change that was revoked" };
   const t = parseTransition(text);
   const c = t ? changeOf(d.pinned, t, version) : "it isn't one taskbox reads";
-  if (typeof c === "string") return `changes taskbox's release keys with a change that can't apply here: ${c}`;
-  return same(c.newText, carried) ? undefined : "pins release keys other than the ones its signed change names";
+  if (typeof c === "string") return { why: `changes taskbox's release keys with a change that can't apply here: ${c}` };
+  if (!same(c.newText, carried)) return { why: "pins release keys other than the ones its signed change names" };
+  const waitMs = d.changeWait?.(shaOf(text)) ?? CHANGE_WAIT_MS;
+  return waitMs > 0 ? { why: "", waitMs } : undefined;
 }
 
 // A release folder: statement.json, its signature, the revoke list and Taskbox-vX.pkg. installed: the running version.
@@ -161,18 +170,29 @@ export async function checkRelease(d: CheckDeps, folder: string, installed: stri
   const bad = await signatureProblem(d.run, app, d.team);
   if (bad) return fail(`the app in ${name} isn't taskbox's: ${bad}. Nothing was installed. This is ${BUG}.`);
   const pin = await pinProblem(d, app, s.version, list);
-  if (pin) return fail(`the app in ${name} ${pin}, so nothing was installed. This is ${BUG}.`);
+  if (pin?.waitMs) {
+    const days = Math.ceil(pin.waitMs / 86_400_000);
+    rmSync(incoming, { recursive: true, force: true });
+    return { ok: false, why: `v${s.version} changes taskbox's release keys, signed by every key this version pins. Each Mac takes such a change ${CHANGE_WAIT_MS / 86_400_000} days after it first sees it, so one made in secret can be revoked in time: ${days === 1 ? "1 day" : `${days} days`} to go here.`, waitMs: pin.waitMs };
+  }
+  if (pin) return fail(`the app in ${name} ${pin.why}, so nothing was installed. This is ${BUG}.`);
   const root = d.root ?? "/";
   const system: string[] = [];
   for (const p of systemChanges(payload, root)) if (!(await sameCode(d.run, join(payload, p), join(root, p)))) system.push(p);
   return { ok: true, version: s.version, contents: join(app, "Contents"), incoming, system };
 }
 
-// The newest published release on this Mac's channel (or the one named), downloaded to a new folder in work.
-// Untrusted until checkRelease has read it.
-// GitHub answering that it limits this network's requests (403 or 429 with no requests left, or a Retry-After)
-// gives the time it may be asked again: no check runs before then (limited).
-export async function download(o: { fetch: Fetch; work: string; installed: string; want?: string; repo?: string; now?: () => number }): Promise<{ ok: true; folder: string; version: string } | { ok: false; why: string; none?: true; limited?: number }> {
+// A release on GitHub newer than the one installed, on this Mac's channel (or the one named), with its files' links.
+export interface Listed {
+  version: string;
+  links: Map<string, string>;
+}
+type Missed = { ok: false; why: string; none?: true; limited?: number };
+
+// The newer published releases on this Mac's channel (or the one named), newest first. Untrusted until
+// checkRelease has read one. GitHub answering that it limits this network's requests (403 or 429 with no
+// requests left, or a Retry-After) gives the time it may be asked again: no check runs before then (limited).
+export async function releases(o: { fetch: Fetch; installed: string; want?: string; repo?: string; now?: () => number }): Promise<{ ok: true; list: Listed[] } | Missed> {
   const repo = o.repo ?? RELEASES_REPO;
   const channel = channelOf(o.installed);
   const now = o.now ?? realClock.now;
@@ -182,39 +202,70 @@ export async function download(o: { fetch: Fetch; work: string; installed: strin
     limited = rateLimited(r, now());
     return r;
   };
-  const list = await get(watched, `https://api.github.com/repos/${repo}/releases?per_page=50`, 8_000_000, 30_000);
+  const got = await get(watched, `https://api.github.com/repos/${repo}/releases?per_page=50`, 8_000_000, 30_000);
   if (limited) return { ok: false, limited, why: "GitHub is limiting requests from this network" };
-  if (!list.ok) return { ok: false, why: `GitHub's list of releases couldn't be read (${list.why}): taskbox tries again in an hour` };
+  if (!got.ok) return { ok: false, why: `GitHub's list of releases couldn't be read (${got.why}): taskbox tries again in an hour` };
   let rels: Record<string, unknown>[];
   try {
-    rels = JSON.parse(new TextDecoder().decode(list.value)) as Record<string, unknown>[];
+    rels = JSON.parse(new TextDecoder().decode(got.value)) as Record<string, unknown>[];
   } catch {
     return { ok: false, why: "GitHub's list of releases isn't JSON: taskbox tries again in an hour" };
   }
   const fits = (r: Record<string, unknown>) =>
     typeof r?.tag_name === "string" && RELEASE_TAG.test(r.tag_name) && r.draft === false && r.prerelease === (channelOf(r.tag_name) === "beta") && onChannel(r.tag_name, channel) && (!o.want || bare(r.tag_name) === bare(o.want));
-  const best = (Array.isArray(rels) ? rels : []).filter(fits).sort((a, b) => compareVersions(b.tag_name as string, a.tag_name as string))[0];
-  if (!best) return { ok: false, none: true, why: o.want ? `there's no published v${bare(o.want)}` : "no release is published yet" };
-  const version = bare(best.tag_name as string);
-  if (!o.want && compareVersions(version, o.installed) <= 0) return { ok: false, none: true, why: `v${o.installed} is the newest` };
-  const tag = `v${version}`;
-  const names = [STATEMENT, SIGNATURE, REVOKES, pkgName(version)];
-  const links = new Map<string, string>();
-  for (const a of Array.isArray(best.assets) ? (best.assets as Record<string, unknown>[]) : []) {
-    if (typeof a?.name === "string" && names.includes(a.name) && a.browser_download_url === `https://github.com/${repo}/releases/download/${tag}/${a.name}`) links.set(a.name, a.browser_download_url);
-  }
-  if (names.some((n) => !links.has(n))) return { ok: false, why: `v${version} on GitHub has no ${names.filter((n) => !links.has(n)).join(" or ")}: it isn't an app release` };
+  const all = (Array.isArray(rels) ? rels : []).filter(fits).sort((a, b) => compareVersions(b.tag_name as string, a.tag_name as string));
+  if (!all.length) return { ok: false, none: true, why: o.want ? `there's no published v${bare(o.want)}` : "no release is published yet" };
+  const newer = o.want ? all.slice(0, 1) : all.filter((r) => compareVersions(r.tag_name as string, o.installed) > 0);
+  if (!newer.length) return { ok: false, none: true, why: `v${o.installed} is the newest` };
+  return {
+    ok: true,
+    list: newer.map((r) => {
+      const version = bare(r.tag_name as string);
+      const links = new Map<string, string>();
+      for (const a of Array.isArray(r.assets) ? (r.assets as Record<string, unknown>[]) : []) {
+        const url = `https://github.com/${repo}/releases/download/v${version}/${a?.name}`;
+        if (typeof a?.name === "string" && filesOf(version).includes(a.name) && a.browser_download_url === url) links.set(a.name, url);
+      }
+      return { version, links };
+    }),
+  };
+}
+
+const filesOf = (version: string) => [STATEMENT, SIGNATURE, REVOKES, pkgName(version)];
+
+// A listed release's files, downloaded to a new folder in work. The statement and its signature come first:
+// vet reads them, and a release it refuses costs no pkg download.
+export async function fetchRelease(o: { fetch: Fetch; work: string; vet?: (folder: string) => Promise<string | undefined> }, r: Listed): Promise<{ ok: true; folder: string; version: string } | { ok: false; why: string }> {
+  const names = filesOf(r.version);
+  const missing = names.filter((n) => !r.links.has(n));
+  if (missing.length) return { ok: false, why: `v${r.version} on GitHub has no ${missing.join(" or ")}: it isn't an app release` };
   const folder = join(o.work, `.download-${randomBytes(6).toString("hex")}`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const no = (why: string) => (rmSync(folder, { recursive: true, force: true }), { ok: false as const, why });
   for (const n of names) {
-    const g = await get(o.fetch, links.get(n)!, n.endsWith(".pkg") ? PKG_MAX : n === REVOKES ? REVOKES_MAX : 16_384, 600_000);
-    if (!g.ok) {
-      rmSync(folder, { recursive: true, force: true });
-      return { ok: false, why: `${n} of v${version} couldn't be downloaded (${g.why}): taskbox tries again in an hour` };
-    }
+    const g = await get(o.fetch, r.links.get(n)!, n.endsWith(".pkg") ? PKG_MAX : n === REVOKES ? REVOKES_MAX : 16_384, 600_000);
+    if (!g.ok) return no(`${n} of v${r.version} couldn't be downloaded (${g.why}): taskbox tries again in an hour`);
     writeFileSync(join(folder, n), g.value, { mode: 0o600 });
+    const why = n === SIGNATURE && o.vet ? await o.vet(folder) : undefined;
+    if (why) return no(why);
   }
-  return { ok: true, folder, version };
+  return { ok: true, folder, version: r.version };
+}
+
+// The newest newer release on this Mac's channel (or the one named), downloaded, as the upgrade self-test takes it.
+export async function download(o: { fetch: Fetch; work: string; installed: string; want?: string; repo?: string; now?: () => number }): Promise<{ ok: true; folder: string; version: string } | Missed> {
+  const l = await releases(o);
+  return l.ok ? fetchRelease(o, l.list[0]!) : l;
+}
+
+// Whether a downloaded release's statement is signed by a key this engine pins: checked before its pkg is fetched.
+export async function signedHere(d: Pick<CheckDeps, "run" | "pinned" | "work">, folder: string, version: string): Promise<string | undefined> {
+  const message = small(join(folder, STATEMENT), 16_384);
+  const signature = small(join(folder, SIGNATURE), 16_384);
+  if (!message || !signature) return `v${version} on GitHub has no readable ${STATEMENT} and ${SIGNATURE}: it isn't a taskbox release`;
+  mkdirSync(d.work, { recursive: true, mode: 0o700 });
+  const v = await verifySigned(keygen(d.run), { message, signature, pinned: d.pinned, workRoot: d.work });
+  return v.ok ? undefined : `v${version} on GitHub isn't signed by taskbox's release key (${v.why}), so it was skipped`;
 }
 
 // When GitHub's answer says it limits requests, the time it may be asked again; otherwise undefined.

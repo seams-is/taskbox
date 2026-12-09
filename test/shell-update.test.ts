@@ -11,7 +11,7 @@ import { appRelease, buildApp, type Pin, signRelease } from "../release/appkit.t
 import { type Runner, realRun } from "../src/shell/run.ts";
 import { NAMESPACE, RELEASE_APP, signerFingerprint, signerLines } from "../src/release.ts";
 import { REVOKES } from "../src/release/revokes.ts";
-import { shaOf } from "../src/release/signers.ts";
+import { CHANGE_WAIT_MS, shaOf } from "../src/release/signers.ts";
 import { download, pkgName, rateLimited, RELEASES_REPO } from "../src/shell/update/release.ts";
 import type { Fetch } from "../src/shell/fetch.ts";
 import { SIGNATURE, STATEMENT } from "../src/release.ts";
@@ -382,7 +382,7 @@ describe("the updater", () => {
     expect(agent.model.install.bad).toContain("4.1.0");
   }, 60_000);
 
-  test.serial("the revoke list is required, and the release keys change only by a change the pinned keys signed that isn't revoked", async () => {
+  test.serial("the revoke list is required, and the release keys change only by a change every pinned key signed that isn't revoked", async () => {
     const w = world();
     const { agent, u } = await w.start("4.0.0");
     installed(agent);
@@ -404,10 +404,14 @@ describe("the updater", () => {
     const transition = `${JSON.stringify({ v: 1, type: "signers", old: [signerFingerprint(w.key.line)], new: signerLines(signers), fromVersion: "4.1.0" })}\n`;
     const sign = (k: typeof key2) => sshsig(k, new TextEncoder().encode(transition), { namespace: NAMESPACE, flags: 0x05 });
     expect(await why(w.release("4.1.0", { name: "bare", pin: { signers: key2.line } }))).toContain("changes taskbox's release keys without a change signed by the keys this version pins");
-    expect(await why(w.release("4.1.0", { name: "thief", pin: { signers, transition, sig: sign(key2) } }))).toContain("the change isn't signed by the keys this version pins");
+    expect(await why(w.release("4.1.0", { name: "thief", pin: { signers, transition, sig: sign(key2) } }))).toContain("the change isn't signed by every key this version pins");
     expect(await why(w.release("4.1.0", { name: "revoked", pin: { signers, transition, sig: sign(w.key) }, revokes: [shaOf(transition)] }))).toContain("changes taskbox's release keys with a change that was revoked");
     expect(await why(w.release("4.1.0", { name: "mismatch", pin: { signers: key2.line, transition, sig: sign(w.key) } }))).toContain("pins release keys other than the ones its signed change names");
-    expect(await u.stage(w.release("4.1.0", { name: "signed", pin: { signers, transition, sig: sign(w.key) } }))).toEqual({ ok: true, version: "4.1.0" });
+    // Signed and not revoked: taken 7 days after this Mac first saw it (test/security-updates.test.ts).
+    const signed = w.release("4.1.0", { name: "signed", pin: { signers, transition, sig: sign(w.key) } });
+    expect(await why(signed)).toContain("7 days to go here");
+    w.clock.t += CHANGE_WAIT_MS;
+    expect(await u.stage(signed)).toEqual({ ok: true, version: "4.1.0" });
   }, 120_000);
 });
 
