@@ -164,14 +164,17 @@ placed_right() {
   b="$SUPPORT/binding.json"
   [ "$(/usr/bin/stat -f '%Su:%Sg %Lp' "$b")" = "root:wheel 644" ] || { echo "$b is $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b" 2>&1), not root:wheel 644"; ok=1; }
   [ "$(/usr/bin/jq -r .uid "$b")" = "$(/usr/bin/id -u)" ] || { echo "$b names uid $(/usr/bin/jq -r .uid "$b"), not this user's"; ok=1; }
-  sn="$SUPPORT/softnet/softnet"
+  sn="$SUPPORT/network/softnet"
   [ "$(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Mp%Lp' "$sn")" = "root:wheel 4755" ] || { echo "$sn is $(/usr/bin/sudo -n /usr/bin/stat -f '%Su:%Sg %Mp%Lp' "$sn" 2>&1), not root:wheel 4755"; ok=1; }
-  [ "$(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/softnet")" = "$me 700" ] || { echo "$SUPPORT/softnet is $(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/softnet"), not $me's at 700"; ok=1; }
+  [ "$(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/network")" = "root 700" ] || { echo "$SUPPORT/network is $(/usr/bin/stat -f '%Su %Lp' "$SUPPORT/network"), not root's at 700"; ok=1; }
+  /bin/ls -led "$SUPPORT/network" | /usr/bin/grep -q " user:$me allow search\$" || { echo "$SUPPORT/network doesn't let $me (alone) open it: $(/bin/ls -led "$SUPPORT/network")"; ok=1; }
+  [ ! -e "$SUPPORT/softnet" ] || { echo "the old Softnet folder, $SUPPORT/softnet, is still there"; ok=1; }
+  [ -z "$(/usr/bin/sudo -n /bin/ls -A "$SUPPORT" | /usr/bin/grep '^held-app\.')" ] || { echo "the postinstall left a held copy of the app in $SUPPORT"; ok=1; }
   [ "$(/usr/bin/readlink "$TB")" = "$APP/Contents/Helpers/taskbox" ] || { echo "$TB links to $(/usr/bin/readlink "$TB")"; ok=1; }
   for d in /._Applications /._Library /._usr; do [ ! -e "$d" ] || { echo "the pkg left $d"; ok=1; }; done
   [ ! -e "$HOME/Library/LaunchAgents/is.seams.taskbox.agent.plist" ] || { echo "a plist of taskbox's own is in ~/Library/LaunchAgents: only the app registers the agent"; ok=1; }
   /usr/sbin/pkgutil --pkg-info is.seams.taskbox || ok=1
-  [ $ok -eq 0 ] && echo "the app is $me's, the account record root's, Softnet root's and setuid in $me's closed folder, the CLI linked"
+  [ $ok -eq 0 ] && echo "the app is $me's, the account record root's, Softnet root's and setuid in root's folder that only $me may open, the CLI linked"
   return $ok
 }
 # The agent answers once the app has registered it: the postinstall opens the app, and the CLI does if not.

@@ -37,8 +37,9 @@ export const DISK_VM_GB = 60;
 export const DISK_HARD_GB = 10;
 // Memory pressure above normal this long holds new work back (a reason, never Needs you).
 export const PRESSURE_MS = 10 * 60_000;
-// The root-owned setuid Softnet the pkg places. VM work needs it: without it a VM could reach the LAN.
-export const SOFTNET = "/Library/Application Support/Taskbox/softnet/softnet";
+// The root-owned setuid Softnet the pkg places, in a folder of root's only the Mac's taskbox account may open. VM
+// work needs it: without it a VM could reach the LAN.
+export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
 export function softnetReady(path = SOFTNET): boolean {
   try {
     const s = statSync(path);

@@ -33,6 +33,8 @@ export const COPY = {
   },
   // The app, when the agent answers no without saying why.
   "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
+  // Remove, when no admin approved its one root step: what the pkg placed for every account stays.
+  "remove.root-left": { kind: "fix", text: "{path}: an admin removes it in Terminal with sudo rm -rf '{path}', then puts Taskbox.app in the Trash", app: true },
 } as const satisfies Record<string, Entry>;
 
 export type Id = keyof typeof COPY;

@@ -3,4 +3,6 @@ enum Copy {
   static let bug = "a bug to report at https://github.com/seams-is/taskbox/issues (attach ~/Library/Logs/taskbox/agent.log)"
   // app.refused-no-reason (bug)
   static let appRefusedNoReason = "taskbox refused, without a reason: \(Copy.bug)"
+  // remove.root-left (fix)
+  static func removeRootLeft(path: String) -> String { "\(path): an admin removes it in Terminal with sudo rm -rf '\(path)', then puts Taskbox.app in the Trash" }
 }

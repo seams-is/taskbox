@@ -63,8 +63,6 @@ mkdir -p "$app/Contents/Resources/signers"
 for f in allowed_signers transition.json transition.json.sig; do
   [ ! -f "$repo/signers/$f" ] || cp "$repo/signers/$f" "$app/Contents/Resources/signers/"
 done
-# Remove's one admin step, sealed by the app's signature: it takes away what the pkg placed as root.
-install -m 755 "$repo/src/shell/setup/uninstall" "$app/Contents/Resources/uninstall"
 /usr/bin/xattr -cr "$app"
 
 # A dev build is signed with this Mac's Apple Development certificate when the keychain has one. macOS lets a
