@@ -12,8 +12,22 @@
 import { clean, type StepEnd, type Steps } from "./progress.ts";
 
 export const WORKER_EVERY_MS = 5_000;
-export const WORKER_LINES_MAX = 1_000; // per read; the rest wait for the next
-// The guest's side: the lines above, from the one past those already read.
+export const WORKER_BYTES_MAX = 1_000_000; // of the log per read; the rest waits for the next
+// The guest's side: the lines above, from the byte past those already read. It prints the bytes it took (a line
+// still being written, unless the job has ended, waits for the next read), then the step lines among them.
+export const WORKER_READ = `t=$(mktemp) || exit 1
+cat "$1"/Worker_*.log 2>/dev/null | tail -c "+$3" | head -c "$4" > "$t"
+b=$(wc -c < "$t" | tr -d ' ')
+p=0
+if [ "$5" != all ] && [ "$b" -gt 0 ] && [ "$(tail -c 1 "$t" | od -An -tx1 | tr -d ' ')" != 0a ]; then
+  p=$(tail -n 1 "$t" | wc -c | tr -d ' ')
+  if [ "$p" -eq "$b" ] && [ "$b" -ge "$4" ]; then p=0; fi
+fi
+n=$((b - p))
+echo "$n"
+head -c "$n" "$t" | grep -a -E "$2"
+rm -f "$t"`;
+// The guest's side: the lines above.
 export const WORKER_GREP = "StepsRunner] (Processing step: |Skipping step |Step result:)|ExecutionContext] Updated step result \\(continue on error\\)";
 
 const LINE = /^\[[^\]]* (?:StepsRunner|ExecutionContext)\] (.*)$/;
@@ -21,6 +35,7 @@ const RESULTS: Record<string, StepEnd> = { "": "done", succeeded: "done", failed
 
 export class WorkerLog {
   seen = 0; // lines read so far
+  bytes = 0; // bytes of the log read so far
   private anyway = false; // the open step failed, and continue-on-error let the job go on
 
   constructor(private steps: Steps) {}
@@ -32,6 +47,15 @@ export class WorkerLog {
     if (!all) ls.pop();
     this.seen += ls.length;
     for (const l of ls) this.line(l);
+  }
+
+  // What WORKER_READ printed: the bytes it took, then the step lines in them, all whole.
+  take(out: string): void {
+    const nl = out.indexOf("\n");
+    const n = Number((nl < 0 ? out : out.slice(0, nl)).trim());
+    if (!Number.isInteger(n) || n < 0) return;
+    this.bytes += n;
+    this.read(nl < 0 ? "" : out.slice(nl + 1), true);
   }
 
   private line(l: string): void {

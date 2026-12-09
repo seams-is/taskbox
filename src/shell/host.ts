@@ -20,6 +20,8 @@ export const SNTP = "/usr/bin/sntp";
 export const CLOCK_EVERY_MS = 30 * 60_000;
 // FileVault rarely changes: read once an hour, and announced to peers (an unlock screen looks like Offline).
 export const FILEVAULT_EVERY_MS = 60 * 60_000;
+// Sleep settings and memory pressure move slowly (pressure only counts after PRESSURE_MS): read once a minute.
+export const SLOW_EVERY_MS = 60_000;
 
 // fdesetup status: "FileVault is On." or "FileVault is Off."; anything else is unknown.
 export const fileVaultOf = (out: string | undefined): boolean | undefined => (/^FileVault is On\b/m.test(out ?? "") ? true : /^FileVault is Off\b/m.test(out ?? "") ? false : undefined);
@@ -96,7 +98,25 @@ export interface RealHost extends Host, SetupHost {
 }
 
 export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools): RealHost {
-  const macos = async () => Number((await read(run, [SW_VERS, "-productVersion"]))?.split(".")[0] ?? 0);
+  // The macOS version and the RAM can't change while this process runs: read once, when they answer.
+  let version = 0;
+  const macos = async () => {
+    if (!version) version = Number((await read(run, [SW_VERS, "-productVersion"]))?.split(".")[0] ?? 0) || 0;
+    return version;
+  };
+  let memory = 0;
+  const ramGB = async () => {
+    if (!memory) memory = Number(await read(run, [SYSCTL, "-n", "hw.memsize"])) / GB || 0;
+    return memory;
+  };
+  let sleepRead: { at: number; sleeps: boolean } | undefined;
+  const sleeps = async () => {
+    if (!sleepRead || now() - sleepRead.at >= SLOW_EVERY_MS) {
+      const s = (await read(run, [PMSET, "-g"]))?.match(/^\s*sleep\s+(\d+)/m)?.[1];
+      sleepRead = { at: now(), sleeps: s !== undefined && s !== "0" };
+    }
+    return sleepRead.sleeps;
+  };
   // Free GB; statfs's lower count if osascript doesn't answer.
   let space: { at: number; free: number } | undefined;
   const freeGB = async () => {
@@ -124,10 +144,15 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     return fv.on;
   };
   // kern.memorystatus_vm_pressure_level: 1 normal, 2 high, 4 very high (src/memory.ts).
+  let pressureAt: number | undefined;
   const pressureHigh = async () => {
-    const level = Number(await read(run, [SYSCTL, "-n", "kern.memorystatus_vm_pressure_level"]));
-    if (level === 1 || !Number.isFinite(level)) highSince = undefined;
-    else highSince ??= now();
+    // While it is high it is read every turn, so that it clears at once; while normal, once a minute.
+    if (highSince !== undefined || pressureAt === undefined || now() - pressureAt >= SLOW_EVERY_MS) {
+      pressureAt = now();
+      const level = Number(await read(run, [SYSCTL, "-n", "kern.memorystatus_vm_pressure_level"]));
+      if (level === 1 || !Number.isFinite(level)) highSince = undefined;
+      else highSince ??= now();
+    }
     return highSince !== undefined && now() - highSince >= PRESSURE_MS;
   };
   const self: RealHost = {
@@ -154,15 +179,15 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       address = up ? t.state.self : undefined;
       // Macs talk only over the tailnet: once this one is paired, it needs Tailscale up.
       if (!up && paired() > 0) failing.push("tailscale");
-      const sleep = (await read(run, [PMSET, "-g"]))?.match(/^\s*sleep\s+(\d+)/m)?.[1];
-      const ram = Number(await read(run, [SYSCTL, "-n", "hw.memsize"])) / GB;
+      const sleeping = await sleeps();
+      const ram = await ramGB();
       const addresses: Record<string, boolean> = {};
       if (t.ok) for (const p of t.state.peers) if (p.address) addresses[p.address] = p.online;
       const facts: Partial<Facts> & { addresses: Record<string, boolean> } = {
         ...(free !== undefined && (o.vm || o.github) ? { disk: { free, need: DISK_VM_GB } } : {}),
         ramGB: Number.isFinite(ram) ? Math.floor(ram) : 0,
         failing,
-        sleeps: sleep !== undefined && sleep !== "0",
+        sleeps: sleeping,
         ...(await fileVault().then((on) => (on === undefined ? {} : { fileVault: on }))),
         tailnet: { selfOnline: up, peers: {} },
         addresses,

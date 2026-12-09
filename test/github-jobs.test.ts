@@ -141,7 +141,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
     const id = `gh-${linux.replace(/^tb-/, "")}`;
     const log = readFileSync(join(import.meta.dir, "fixtures", "github", "worker-2.338.2-cancelled.log"), "utf8");
-    const at = log.indexOf("Processing step: DisplayName='Skipped step'");
+    const at = log.lastIndexOf("\n", log.indexOf("Step result: Canceled")) + 1; // up to the third step's end
     b.mac.diag = log.slice(0, at); // the job is in its third step
     b.runner(linux)!.line("2026-12-09 11:20:48Z: Running job: steps");
     await b.settle();

@@ -2,11 +2,12 @@
 // runner (2.338.2 when recorded) wrote for a real job (test/fixtures/github/worker-2.338.2-*.log, names and ids replaced): one that
 // ran to its failing last step, and one cancelled in its third.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Fact, JobProgress } from "../src/engine/index.ts";
 import { Steps } from "../src/shell/work/progress.ts";
-import { WORKER_GREP, WorkerLog } from "../src/shell/work/worker-log.ts";
+import { WORKER_BYTES_MAX, WORKER_GREP, WORKER_READ, WorkerLog } from "../src/shell/work/worker-log.ts";
 import { checklist } from "../src/shell/main.ts";
 import { FakeMac } from "./work-fake.ts";
 
@@ -89,5 +90,48 @@ describe("a GitHub job's steps from its Worker log", () => {
       "- Allowed to fail    skipped",
       "- Failing last step  skipped",
     ]);
+  });
+});
+
+describe("the guest's read of the Worker log, by byte offset", () => {
+  const dir = mkdtempSync(join(tmpdir(), "worker-read-"));
+  const log = join(dir, "Worker_20261209-111900-utc.log");
+  const step = (n: number) => `[2026-12-09 11:19:5${n}Z INFO StepsRunner] Processing step: DisplayName='Step ${n}'\n`;
+  const noise = "[2026-12-09 11:19:55Z INFO Worker] something else entirely\n";
+  // Runs the very script the guest runs, here on this Mac's own sh.
+  const readFrom = (offset: number, all = false) => {
+    const p = Bun.spawnSync(["/bin/sh", "-c", WORKER_READ, "sh", dir, WORKER_GREP, String(offset + 1), String(WORKER_BYTES_MAX), all ? "all" : ""]);
+    expect(p.exitCode).toBe(0);
+    return p.stdout.toString();
+  };
+
+  test("each read takes only what is new, and a line half written waits for the next read", () => {
+    writeFileSync(log, step(1) + noise + step(2).slice(0, 40));
+    const w = new WorkerLog(new Steps("gh-1", { report: () => {} } as never, new FakeMac(), () => {}));
+    const first = readFrom(w.bytes);
+    expect(first.split("\n")[0]).toBe(String(Buffer.byteLength(step(1) + noise)));
+    w.take(first.trimEnd());
+    expect(w.seen).toBe(1);
+    appendFileSync(log, step(2).slice(40) + step(3));
+    const second = readFrom(w.bytes);
+    expect(second).toContain("Step 2");
+    expect(second).toContain("Step 3");
+    expect(second).not.toContain("Step 1");
+    w.take(second.trimEnd());
+    expect(w.seen).toBe(3);
+    expect(readFrom(w.bytes)).toBe("0\n");
+  });
+
+  test("a job that has ended reads its last line even without a newline", () => {
+    writeFileSync(log, step(1) + "[2026-12-09 11:19:59Z INFO StepsRunner] Step result: Failed");
+    const out = readFrom(Buffer.byteLength(step(1)));
+    expect(out).toBe("0\n");
+    expect(readFrom(Buffer.byteLength(step(1)), true)).toContain("Step result: Failed");
+  });
+
+  test("take ignores an answer that isn't the script's", () => {
+    const w = new WorkerLog(new Steps("gh-1", { report: () => {} } as never, new FakeMac(), () => {}));
+    w.take("sh: mktemp: not found");
+    expect([w.bytes, w.seen]).toEqual([0, 0]);
   });
 });
