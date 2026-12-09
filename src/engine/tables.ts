@@ -904,7 +904,14 @@ const warmRows: Row[] = [
 // --- Pairing ---------------------------------------------------------------------------------------------
 
 const local = here("pairing is done by a person at this Mac");
-const pairable = (c: Ctx) => (c.key === c.m.self.name ? "a Mac can't pair with itself" : takesWork(c.m) ? undefined : "set up taskbox first");
+// Names taskbox gives its own senders: an item from "github" is GitHub's, so no Mac may pair under one.
+const RESERVED_NAMES = ["github", "taskbox"] as const;
+const pairable = (c: Ctx) => {
+  if (c.key === c.m.self.name) return "a Mac can't pair with itself";
+  if ((RESERVED_NAMES as readonly string[]).includes(c.key.toLowerCase()))
+    return `taskbox keeps the name ${c.key} for its own use, so it pairs with no Mac of that name. Give that Mac another Local hostname (System Settings > General > Sharing), then pair again`;
+  return takesWork(c.m) ? undefined : "set up taskbox first";
+};
 // The keys the code was computed over are kept with it: confirming pins those, never a key named later.
 // asked: the other Mac asked, so this one shows "MAC wants to pair"; both show the code and each person approves.
 const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }, asked: boolean) => {

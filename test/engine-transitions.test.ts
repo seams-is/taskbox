@@ -306,7 +306,7 @@ describe("Admission", () => {
     b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
     b.submit({ id: "a" });
     b.ok({ type: "item-up", id: "a" });
-    b.no({ type: "quit", by: b.from(MAC_B) }, /done by a person at this Mac/);
+    b.no({ type: "quit", by: b.from(MAC_B) }, /another Mac can't ask for it/);
     const r = b.ok({ type: "quit", by: b.me() });
     expect(r.fired).toContain("B.quit");
     expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "taskbox was quit on taskbox-1" });
@@ -570,7 +570,7 @@ describe("Item", () => {
 describe("Pairing", () => {
   test("P1 to P2: a code on both screens, compared and approved by a person here, pins the key", () => {
     const b = installed();
-    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /person at this Mac/);
+    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /another Mac can't ask for it/);
     let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
     expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913", asked: false }]);
     expect(b.m.peers[MAC_B]?.asked).toBeUndefined();
@@ -981,8 +981,8 @@ describe("security review fixes", () => {
 
   test("M2: offers, removal and rollback are set at the Mac itself, never by a paired Mac", () => {
     const b = paired(installed());
-    b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /set at that Mac/);
-    b.no({ type: "remove", by: b.from(MAC_B), now: true }, /at the Mac itself/);
+    b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /another Mac can't ask for it/);
+    b.no({ type: "remove", by: b.from(MAC_B), now: true }, /another Mac can't ask for it/);
     b.no({ type: "update-now", by: b.from(MAC_B), version: "3.9.0", verified: true, rollback: true }, /at the Mac itself/);
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
   });
@@ -1036,7 +1036,7 @@ describe("security review fixes", () => {
     expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
     const d = paired(installed());
     d.ok({ type: "pair", by: d.me(), peer: MAC_C, code: "111111", key: KEY_C });
-    d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /a person at this Mac/);
+    d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /another Mac can't ask for it/);
     expect(d.m.peers[MAC_C]?.pairing).toBe("pairing");
     d.ok({ type: "cancel-pairing", by: d.me(), peer: MAC_C });
     expect(d.m.peers[MAC_C]?.pairing).toBe("not-paired");

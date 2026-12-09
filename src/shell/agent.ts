@@ -367,23 +367,34 @@ export class Agent {
     });
   }
 
+  // The VMs a paired Mac sees: its own work's, and those no Mac's work owns (runners standing by, leaked
+  // clones). Another Mac's job or service, and what it is, isn't listed to it.
+  async vmsFor(asker: string, rows?: VmRow[]): Promise<VmRow[]> {
+    const theirs = (r: VmRow) => (r.item ? this.model.items[r.item]?.from : r.service ? this.model.services[r.service]?.from : asker);
+    return (rows ?? (await this.vms())).filter((r) => theirs(r) === asker);
+  }
+
   // taskbox vm stop: the VM goes the way its owner ends, so the engine's model stays true. A job's VM: the job
   // is cancelled; a service's: it closes; a runner standing by, or one nothing owns: stopped and deleted, a clone
-  // in progress included. Logged here, and shown to this Mac's person.
-  async stopVm(vm: string, by: string): Promise<{ ok: true; said: string } | { ok: false; why: string }> {
+  // in progress included. Logged here, and shown to this Mac's person. by: the paired Mac that asked, whose own
+  // cancel or close it is, so the engine judges it as from that Mac; without it, this Mac.
+  async stopVm(vm: string, by?: By): Promise<{ ok: true; said: string } | { ok: false; why: string }> {
     const me = this.model.self.name;
     if (!OWN_VM.test(vm)) return { ok: false, why: `${vm} isn't one of taskbox's VMs (theirs are named tb-…); taskbox never touches any other` };
-    const row = (await this.vms()).find((r) => r.name === vm);
-    if (!row) return { ok: false, why: `${me} has no VM ${vm}: taskbox vm list${by === me ? "" : ` ${me}`} shows them` };
-    const who = by === me ? "this Mac" : by;
+    const rows = await this.vms();
+    const row = rows.find((r) => r.name === vm);
+    if (!row) return { ok: false, why: `${me} has no VM ${vm}: taskbox vm list${by ? ` ${me}` : ""} shows them` };
+    if (by && !(await this.vmsFor(by.mac, rows)).includes(row)) return { ok: false, why: `${vm} holds another Mac's work, so only that Mac or ${me} itself can stop it` };
+    const who = by ? by.mac : "this Mac";
+    const as = (body: CommandBody) => (by ? this.command({ ...body, by } as Command) : this.local(body));
     let said: string;
     if (row.item) {
-      const a = this.local({ type: "cancel", id: row.item });
-      if (!a.ok) return { ok: false, why: `${vm} runs ${row.item}, which can't be cancelled now: ${a.why}` };
+      const a = as({ type: "cancel", id: row.item });
+      if (!a.ok) return { ok: false, why: `${vm} runs ${row.item}, which can't be cancelled: ${a.why}` };
       said = `${vm} runs ${row.item}: cancelled it, and its VM is deleted as it ends`;
     } else if (row.service) {
-      const a = this.local({ type: "close", id: row.service });
-      if (!a.ok) return { ok: false, why: `${vm} holds the service ${row.service}, which can't be closed now: ${a.why}` };
+      const a = as({ type: "close", id: row.service });
+      if (!a.ok) return { ok: false, why: `${vm} holds the service ${row.service}, which can't be closed: ${a.why}` };
       said = `${vm} holds the service ${row.service}: closing it, and its VM is deleted as it closes`;
     } else {
       void this.run({ do: "stop-vm", vm, why: `stopped by ${who}` });
@@ -628,11 +639,11 @@ export class Agent {
   }
 
   // Who may read an item's log and outputs: the Mac that placed it, and this box itself; a private item's, only
-  // the Mac that placed it (a private GitHub job's stay on GitHub).
+  // the Mac that placed it (a private GitHub job's stay on GitHub). A GitHub job came from no paired Mac.
   private readable(id: string, asker: string): string | undefined {
     const it = this.model.items[id];
     const me = this.model.self.name;
-    if (!it || (asker !== me && it.from !== asker)) return `${me} holds no ${id} from ${asker}`;
+    if (!it || (asker !== me && (it.from !== asker || it.github))) return `${me} holds no ${id} from ${asker}`;
     if (it.private && it.from !== asker) {
       const stop = isFinal(it.state) ? "" : ` To stop it: taskbox job cancel ${id}`;
       return it.from === "github" ? `${id} is private: its log stays on GitHub.${stop}` : `${id} is private: only ${it.from}, which sent it, can read its log and outputs.${stop}`;
@@ -919,6 +930,7 @@ export class Agent {
     switch (m.kind) {
       case "status":
         return reply({ protocol: PROTOCOL, ops: OPS, status: status(this.model, this.now) });
+      // Whatever it sends goes to the engine as from that Mac, which takes only what SENDERS lets a paired Mac ask.
       case "command": {
         const ev = m.body.event as CommandBody | undefined;
         if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return reply({ refused: "not a command" });
@@ -964,9 +976,9 @@ export class Agent {
         }
         if (m.kind === "vm-list") {
           this.d.log(`${m.from} listed this Mac's VMs`);
-          return reply({ vms: await this.vms() });
+          return reply({ vms: await this.vmsFor(m.from) });
         }
-        const r = await this.stopVm(String(m.body.vm ?? ""), m.from);
+        const r = await this.stopVm(String(m.body.vm ?? ""), { mac: m.from, key: o.key, at: m.at });
         return reply(r.ok ? { said: r.said } : { refused: r.why });
       }
       // A paired Mac may have this one check for the newest release and install it once no work runs.
