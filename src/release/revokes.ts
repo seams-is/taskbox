@@ -1,7 +1,7 @@
 // The list's SHA-256 is in the release's signed statement, so a list that is gone, or another list,
 // is seen. Each list holds every revoke before it, so a box that can't read a release's list takes
 // nothing from that release, and a key change it names is never taken.
-import { createHash } from "node:crypto";
+import { sha256 } from "../shell/work/order.ts";
 import type { Statement } from "../release.ts";
 
 // The words this module prints.
@@ -42,6 +42,6 @@ export function listOf(s: Statement, bytes: Uint8Array | undefined): RevokeList 
   const want = s.assets[REVOKES];
   if (want === undefined) return words.revokeListNamesNone(s.version);
   if (bytes === undefined) return words.revokeListNotReadable(s.version);
-  if (createHash("sha256").update(bytes).digest("hex") !== want) return words.revokeListNotNamed(s.version);
+  if (sha256(bytes) !== want) return words.revokeListNotNamed(s.version);
   return parseRevokeList(new TextDecoder().decode(bytes)) ?? words.revokeListNotUnderstood(s.version);
 }

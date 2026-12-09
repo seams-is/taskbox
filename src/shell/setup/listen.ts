@@ -7,11 +7,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clock, realClock } from "../clock.ts";
-import { type AppRole, CODE, manifestFor, pageHeaders, ROLES, startPage } from "./github-app.ts";
+import { CODE, manifestFor, pageHeaders, startPage } from "./github-app.ts";
 
 // open: the start page is opened through a private file, so the page token is never on a command line any local user can read.
 // watch: the pid of the process that started it.
-export type ListenSetup = { role: AppRole; org: string; appName: string; state: string; pageToken: string; minutes: number; open?: boolean; watch: number };
+export type ListenSetup = { org: string; appName: string; state: string; pageToken: string; minutes: number; open?: boolean; watch: number };
 export type ListenEvent = { port: number } | { code: string; state: string } | { timeout: true } | { parent: true };
 
 export const LISTEN_MINUTES_MAX = 60;
@@ -26,7 +26,6 @@ const same = (a: string, b: string) => {
 export function setupProblem(v: unknown): string | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return "not a setup";
   const s = v as Record<string, unknown>;
-  if (!ROLES.includes(s.role as AppRole)) return "no role";
   if (typeof s.org !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(s.org)) return "no org";
   if (typeof s.appName !== "string" || !/^[a-z0-9][a-z0-9-]{0,33}$/.test(s.appName)) return "no App name";
   if (typeof s.state !== "string" || !TOKEN.test(s.state) || typeof s.pageToken !== "string" || !TOKEN.test(s.pageToken)) return "no tokens";
@@ -77,8 +76,8 @@ export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: Ser
         started = true;
         answered++;
         dropStart();
-        const m = manifestFor(s.role, s.org, s.appName, server.port as number);
-        return new Response(startPage(s.org, s.state, m, s.role), { headers: pageHeaders() });
+        const m = manifestFor(s.org, s.appName, server.port as number);
+        return new Response(startPage(s.org, s.state, m), { headers: pageHeaders() });
       }
       if (u.pathname === "/done") {
         const code = u.searchParams.get("code") ?? "";

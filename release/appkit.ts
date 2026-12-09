@@ -5,13 +5,13 @@
 // key made for the run, beside them. The real release's app and pkg are signed by the release run.
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { channelOf, NAMESPACE, type Statement, statementText } from "../src/release.ts";
 import { REVOKES, revokeListText } from "../src/release/revokes.ts";
 import { TRANSITION, TRANSITION_SIG } from "../src/release/signers.ts";
 import { pkgName } from "../src/release.ts";
+import { sha256 as sha } from "../src/shell/work/order.ts";
 const SIGNERS = "signers/allowed_signers";
 import { keyPair, sshsig } from "../test/sshsig.ts";
 
@@ -71,7 +71,6 @@ export function buildPkg(root: string, version: string, out: string): string {
 }
 
 export type Key = ReturnType<typeof keyPair>;
-const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 // statement.json naming the pkg and the revoke list, and its signature by key, beside the pkg in its folder.
 export function signRelease(key: Key, version: string, pkg: string, over: Partial<Statement> = {}, revokes: string[] = []): void {

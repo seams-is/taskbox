@@ -13,26 +13,24 @@ import { FakeClock } from "./shell-kit.ts";
 const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const PEMS = [newKey().privateKey];
 const RUNNER_RIGHTS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" };
-const SOURCE_RIGHTS = { actions: "read", metadata: "read" };
 const T64 = "a".repeat(64);
 const SINCE = 1_800_000_000_000;
 
 describe("the manifests and the page", () => {
-  test("each App's name carries the org, the box, its role and 4 hex, in 34 characters", () => {
-    expect(appName("example-org", "taskbox-1", "runner", "1f2e")).toBe("example-org-taskbox-1-runners-1f2e");
-    expect(appName("example-org", "taskbox-1", "source", "1f2e")).toBe("example-org-taskbox-1-jobs-1f2e");
-    expect(appName("Example_Org", "a".repeat(40), "runner", "0000").length).toBe(34);
-    expect(appName("Example_Org", "a".repeat(40), "runner", "0000").endsWith("-runners-0000")).toBe(true);
-    expect(() => appName("o", "b", "runner", "xyz")).toThrow();
+  test("each App's name carries the org, the box, 4 hex, in 34 characters", () => {
+    expect(appName("example-org", "taskbox-1", "1f2e")).toBe("example-org-taskbox-1-runners-1f2e");
+    expect(appName("Example_Org", "a".repeat(40), "0000").length).toBe(34);
+    expect(appName("Example_Org", "a".repeat(40), "0000").endsWith("-runners-0000")).toBe(true);
+    expect(() => appName("o", "b", "xyz")).toThrow();
   });
 
-  test.each([["runner", RUNNER_RIGHTS], ["source", SOURCE_RIGHTS]] as const)("the %s App's manifest, exactly", (role, rights) => {
-    const m = { name: "n", url: "https://github.com/example-org", hook_attributes: { url: "https://github.com/example-org", active: false }, redirect_url: "http://127.0.0.1:50123/done", public: false, default_permissions: rights, default_events: [] };
-    expect(JSON.stringify(manifestFor(role, "example-org", "n", 50123))).toBe(JSON.stringify(m));
+  test("the App's manifest, exactly", () => {
+    const m = { name: "n", url: "https://github.com/example-org", hook_attributes: { url: "https://github.com/example-org", active: false }, redirect_url: "http://127.0.0.1:50123/done", public: false, default_permissions: RUNNER_RIGHTS, default_events: [] };
+    expect(JSON.stringify(manifestFor("example-org", "n", 50123))).toBe(JSON.stringify(m));
   });
 
   test("the page posts to the org's new-App page with the state, and escapes what it carries", () => {
-    const page = startPage("example-org", T64, manifestFor("source", "example-org", 'x"><script>', 1), "source");
+    const page = startPage("example-org", T64, manifestFor("example-org", 'x"><script>', 1));
     expect(page).toContain(`action="https://github.com/organizations/example-org/settings/apps/new?state=${T64}"`);
     expect(page).not.toContain('x"><script>');
   });
@@ -42,17 +40,17 @@ describe("the manifests and the page", () => {
 describe("GitHub's answers, checked", () => {
   // GitHub's own example answer, with this box's org, rights and time.
   const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/github/conversion.json"), "utf8"));
-  const good = (role: "runner" | "source") => ({
+  const good = () => ({
     ...FIXTURE,
     id: 5150,
     slug: "example-org-box-jobs-1f2e",
     owner: { ...FIXTURE.owner, login: "Example-Org", type: "Organization" },
-    permissions: role === "runner" ? RUNNER_RIGHTS : SOURCE_RIGHTS,
+    permissions: RUNNER_RIGHTS,
     events: [],
     pem: PEMS[0],
     created_at: new Date(SINCE).toISOString(),
   });
-  const o = { org: "example-org", since: SINCE, other: 1234 };
+  const o = { org: "example-org", since: SINCE };
 
   test("GitHub's example answer has no public field, so a real conversion isn't refused for it", () => {
     expect("public" in FIXTURE).toBe(false);
@@ -61,26 +59,24 @@ describe("GitHub's answers, checked", () => {
   });
 
   test("the App asked for is kept: its ID, slug and key, and never the secrets", () => {
-    expect(conversionProblem(good("source"), { ...o, role: "source" })).toEqual({ id: 5150, slug: "example-org-box-jobs-1f2e", pem: PEMS[0]! });
-    expect(conversionProblem(good("runner"), { ...o, role: "runner" })).toEqual({ id: 5150, slug: "example-org-box-jobs-1f2e", pem: PEMS[0]! });
+    expect(conversionProblem(good(), o)).toEqual({ id: 5150, slug: "example-org-box-jobs-1f2e", pem: PEMS[0]! });
   });
 
   test("anything else is refused, and names the App to delete", () => {
     const cases: [Record<string, unknown>, RegExp][] = [
       [{ owner: { login: "someone-else", type: "Organization" } }, /belongs to someone-else/],
       [{ owner: { login: "example-org", type: "User" } }, /belongs to example-org/],
-      [{ permissions: { actions: "read", metadata: "read", contents: "read" } }, /other rights/],
-      [{ permissions: { actions: "write", metadata: "read" } }, /other rights/],
-      [{ permissions: { actions: "read" } }, /other rights/],
+      [{ permissions: { ...RUNNER_RIGHTS, actions: "read" } }, /other rights/],
+      [{ permissions: { ...RUNNER_RIGHTS, contents: "write" } }, /other rights/],
+      [{ permissions: { metadata: "read" } }, /other rights/],
       [{ events: ["workflow_job"] }, /subscribes to events/],
       [{ public: true }, /is public/],
       [{ created_at: new Date(SINCE - 120_000).toISOString() }, /wasn't made by this connect/],
-      [{ id: 1234 }, /the box's other App/],
       [{ pem: "not a key" }, /no private key/],
       [{ pem: "x".repeat(30_000) }, /no private key/],
     ];
     for (const [change, why] of cases) {
-      const r = conversionProblem({ ...good("source"), ...change }, { ...o, role: "source" });
+      const r = conversionProblem({ ...good(), ...change }, o);
       expect("why" in r && r.why).toMatch(why);
       expect("made" in r && r.made).toBe("example-org-box-jobs-1f2e");
     }
@@ -95,13 +91,13 @@ describe("GitHub's answers, checked", () => {
   });
 
   test("an installation: one, on the org, selected repositories, exactly its rights", () => {
-    const one = (x: Record<string, unknown> = {}) => installationsOf([{ id: 9, account: { login: "example-org" }, target_type: "Organization", repository_selection: "selected", permissions: SOURCE_RIGHTS, ...x }])!;
-    const src = { role: "source" as const, org: "example-org", slug: "the-app" };
+    const one = (x: Record<string, unknown> = {}) => installationsOf([{ id: 9, account: { login: "example-org" }, target_type: "Organization", repository_selection: "selected", permissions: RUNNER_RIGHTS, ...x }])!;
+    const src = { org: "example-org", slug: "the-app" };
     expect(installationProblem(one(), src)).toMatchObject({ id: 9 });
     expect(installationProblem([], src)).toMatchObject({ waiting: true, grew: false });
     expect(installationProblem(one({ repository_selection: "all" }), src)).toMatchObject({ grew: true, why: expect.stringMatching(/All repositories/) });
     expect(installationProblem(one({ account: { login: "other" } }), src)).toMatchObject({ grew: true });
-    expect(installationProblem(one({ permissions: { actions: "write", metadata: "read" } }), src)).toMatchObject({ grew: true });
+    expect(installationProblem(one({ permissions: { ...RUNNER_RIGHTS, contents: "write" } }), src)).toMatchObject({ grew: true });
     expect(installationProblem(one({ permissions: { metadata: "read" } }), src)).toMatchObject({ grew: false, waiting: true });
     expect(installationProblem([...one(), ...one()], src)).toMatchObject({ grew: true });
   });
@@ -109,12 +105,12 @@ describe("GitHub's answers, checked", () => {
 });
 
 describe("the listener, a real Bun.serve", () => {
-  const setup = (x: Record<string, unknown> = {}) => ({ role: "source" as const, org: "example-org", appName: "example-org-box-jobs-1f2e", state: T64, pageToken: "b".repeat(64), minutes: 60, watch: 4242, ...x });
+  const setup = (x: Record<string, unknown> = {}) => ({ org: "example-org", appName: "example-org-box-jobs-1f2e", state: T64, pageToken: "b".repeat(64), minutes: 60, watch: 4242, ...x });
   const get = (port: number, path: string, host = `127.0.0.1:${port}`) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { host } });
 
   test("a setup out of shape is refused before it listens", () => {
     expect(setupProblem(setup())).toBeUndefined();
-    for (const x of [{ role: "admin" }, { state: "x" }, { minutes: 0 }, { minutes: 61 }, { org: "a/b" }, { appName: "A b" }, { watch: undefined }, { watch: 1 }]) expect(setupProblem(setup(x))).toBeDefined();
+    for (const x of [{ state: "x" }, { minutes: 0 }, { minutes: 61 }, { org: "a/b" }, { appName: "A b" }, { watch: undefined }, { watch: 1 }]) expect(setupProblem(setup(x))).toBeDefined();
     expect(() => serveOnce(setup({ state: "short" }), () => {})).toThrow();
   });
 
@@ -131,7 +127,7 @@ describe("the listener, a real Bun.serve", () => {
       expect(page.headers.get("cache-control")).toBe("no-store");
       expect(page.headers.get("referrer-policy")).toBe("no-referrer");
       expect(page.headers.get("content-security-policy")).toContain("form-action https://github.com");
-      expect(await page.text()).toContain("&#34;actions&#34;");
+      expect(await page.text()).toContain("&#34;organization_self_hosted_runners&#34;");
       expect((await get(s.port, `/start/${"b".repeat(64)}`)).status).toBe(404);
       expect((await get(s.port, `/done?code=abc&state=${"d".repeat(64)}`)).status).toBe(404);
       expect((await get(s.port, `/done?code=a%20b&state=${T64}`)).status).toBe(404);

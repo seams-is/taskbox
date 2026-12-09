@@ -3,13 +3,12 @@
 // folder (0700, the key 0600); nothing of it is sent anywhere but GitHub. The agent reads it from GitHub each time it is judged: the App answers, installed once, on the
 // org, on selected repositories, with its own rights and no more.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { realClock } from "../clock.ts";
 import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem } from "./github-app.ts";
 import { type ListenEvent, serveOnce } from "./listen.ts";
 
-export const ROLE = "runner" as const;
 export const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 export const WAIT_MS = 10 * 60_000;
 export const POLL_MS = 5_000;
@@ -65,7 +64,7 @@ export async function proveGithub(sys: GithubSys, support: string): Promise<Gith
   if (r.status === 401) return refused;
   const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
   if (!list) return odd(r.status, "installations");
-  const one = installationProblem(list, { role: ROLE, org, slug });
+  const one = installationProblem(list, { org, slug });
   if ("why" in one) return { state: "waiting-on-you", detail: `${slug}: ${one.why}`, ...(one.where === "install" ? { open: installPage(slug) } : one.where && list[0] ? { open: installationPage(org, list[0].id) } : {}) };
   // Which repositories it reaches, with a token that may only read metadata.
   const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`, { permissions: { metadata: "read" } }).catch(() => undefined);
@@ -108,10 +107,10 @@ export async function connectGithub(d: ConnectDeps, org: string): Promise<boolea
   const since = d.sys.now();
   const state = randomBytes(32).toString("hex");
   const pageToken = randomBytes(32).toString("hex");
-  const name = appName(org, d.mac, ROLE, randomBytes(2).toString("hex"));
+  const name = appName(org, d.mac, randomBytes(2).toString("hex"));
   const code = await new Promise<ListenEvent>((resolve) => {
     // The page's token goes to the browser in a private file, never on open's command line.
-    serveOnce({ role: ROLE, org, appName: name, state, pageToken, minutes: 10, watch: process.pid, open: true }, (e) => {
+    serveOnce({ org, appName: name, state, pageToken, minutes: 10, watch: process.pid, open: true }, (e) => {
       if ("port" in e) d.say(`You need to be an owner of ${org}. Your browser opens GitHub to make ${name}: click Create GitHub App. Waiting up to 10 minutes.`);
       else resolve(e);
     }, { opener: (f) => d.open(f) });
@@ -119,7 +118,7 @@ export async function connectGithub(d: ConnectDeps, org: string): Promise<boolea
   if (!("code" in code)) return d.say("GitHub didn't send the App back within 10 minutes. Run taskbox connect github again."), false;
   const res = await apiCall(d.sys, "POST", `/app-manifests/${encodeURIComponent(code.code)}/conversions`).catch(() => undefined);
   if (!res?.ok) return d.say(`GitHub didn't hand over the App (${res ? `it answered ${res.status}` : "it couldn't be reached"}). If ${name} is listed in ${org}'s GitHub Apps, delete it there, then run taskbox connect github again.`), false;
-  const conv = conversionProblem(await bodyOf(res), { role: ROLE, org, since });
+  const conv = conversionProblem(await bodyOf(res), { org, since });
   if ("why" in conv) return d.say(`GitHub made an App taskbox won't use: ${conv.why}. Nothing was kept.`), false;
   const app = new AppClient(d.sys, quiet, conv.id, conv.pem);
   const hook = await app.call("GET", "/app/hook/config").catch(() => undefined);
@@ -142,4 +141,3 @@ async function waitConnected(d: ConnectDeps): Promise<boolean> {
   }
 }
 
-export const githubConnected = (support: string) => existsSync(join(githubDir(support), "app.json"));

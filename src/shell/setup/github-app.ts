@@ -9,17 +9,8 @@ export const CALL_LIMIT_MS = 30_000;
 // What the App's calls need of the machine: fetch, and the clock for its JWT and limits.
 export type GithubSys = Pick<Clock, "now" | "sleep" | "timeout"> & { fetch(url: string, init?: RequestInit): Promise<Response> };
 
-export type AppRole = "runner" | "source";
-export const ROLES: readonly AppRole[] = ["runner", "source"];
-
-// Each App's rights, and nothing else. metadata read comes with every App.
-export const PERMISSIONS = {
-  runner: { organization_self_hosted_runners: "write", contents: "read", metadata: "read" },
-  source: { actions: "read", metadata: "read" },
-} as const satisfies Record<AppRole, Record<string, string>>;
-
-export const ROLE_WORD: Record<AppRole, string> = { runner: "runners", source: "jobs" };
-export const ROLE_NAME: Record<AppRole, string> = { runner: "the runner App", source: "the job source App" };
+// The App's rights, and nothing else. metadata read comes with every App.
+export const PERMISSIONS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" } as const;
 
 export type Manifest = {
   name: string;
@@ -35,16 +26,16 @@ const NAME_MAX = 34;
 const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 // App names are unique on all of GitHub and kept until an App is deleted, so the suffix is always there.
-export function appName(org: string, box: string, role: AppRole, suffix: string): string {
+export function appName(org: string, box: string, suffix: string): string {
   if (!/^[0-9a-f]{4}$/.test(suffix)) throw new Error("an App's suffix is 4 hex");
-  const tail = `-${ROLE_WORD[role]}-${suffix}`;
+  const tail = `-runners-${suffix}`;
   return `${clean(`${org}-${box}`).slice(0, NAME_MAX - tail.length).replace(/-$/, "")}${tail}`;
 }
 
 // The hook's address: inert, and off. GitHub wants one in a manifest.
 export const inertHook = (org: string) => `https://github.com/${org}`;
 
-export function manifestFor(role: AppRole, org: string, name: string, port: number): Manifest {
+export function manifestFor(org: string, name: string, port: number): Manifest {
   if (!Number.isInteger(port) || port <= 0 || port >= 65536) throw new Error("not a port");
   return {
     name,
@@ -52,7 +43,7 @@ export function manifestFor(role: AppRole, org: string, name: string, port: numb
     hook_attributes: { url: inertHook(org), active: false },
     redirect_url: `http://127.0.0.1:${port}/done`,
     public: false,
-    default_permissions: { ...PERMISSIONS[role] },
+    default_permissions: { ...PERMISSIONS },
     default_events: [],
   };
 }
@@ -61,14 +52,14 @@ const html = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`
 
 export const newAppUrl = (org: string, state: string) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new?state=${encodeURIComponent(state)}`;
 
-export function startPage(org: string, state: string, m: Manifest, role: AppRole): string {
+export function startPage(org: string, state: string, m: Manifest): string {
   return [
     "<!doctype html>",
     '<html lang="en"><head><meta charset="utf-8"><title>taskbox connect github</title></head>',
     "<body>",
     `<form id="f" method="post" action="${html(newAppUrl(org, state))}">`,
     `<input type="hidden" name="manifest" value="${html(JSON.stringify(m))}">`,
-    `<p>taskbox is opening GitHub to make ${html(ROLE_NAME[role])}. If nothing happens, click the button.</p>`,
+    `<p>taskbox is opening GitHub to make the runner App. If nothing happens, click the button.</p>`,
     '<button type="submit">Open GitHub</button>',
     "</form>",
     '<script>document.getElementById("f").submit()</script>',
@@ -110,15 +101,14 @@ export function keyProblem(pem: unknown): string | undefined {
   return undefined;
 }
 
-export const rightsWords = (role: AppRole) => (role === "runner" ? "Self-hosted runners write, Contents read and Metadata read" : "Actions read and Metadata read");
+export const RIGHTS_WORDS = "Self-hosted runners write, Contents read and Metadata read";
 
 // Only the ID, slug and key are kept; the client and webhook secrets are never returned from here.
-export function conversionProblem(raw: unknown, o: { role: AppRole; org: string; since: number; other?: number }): Refused | Conversion {
+export function conversionProblem(raw: unknown, o: { org: string; since: number }): Refused | Conversion {
   const a = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const slug = typeof a.slug === "string" && SLUG.test(a.slug) ? a.slug : undefined;
   const no = (why: string): Refused => ({ why, ...(slug ? { made: slug } : {}) });
   if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0 || !slug) return no("GitHub's answer has no App");
-  if (o.other !== undefined && a.id === o.other) return no("GitHub's answer names the box's other App");
   const created = typeof a.created_at === "string" ? Date.parse(a.created_at) : Number.NaN;
   if (!Number.isFinite(created) || created < o.since - 60_000) return no("the App wasn't made by this connect");
   const owner = a.owner && typeof a.owner === "object" ? (a.owner as Record<string, unknown>) : {};
@@ -126,7 +116,7 @@ export function conversionProblem(raw: unknown, o: { role: AppRole; org: string;
     const who = typeof owner.login === "string" ? owner.login.replace(/[^\x20-\x7e]/g, "").slice(0, 40) : "no one";
     return no(`the App belongs to ${who}, and this box's org is ${o.org}`);
   }
-  if (!sameRights(a.permissions, PERMISSIONS[o.role])) return no(`the App has other rights than ${rightsWords(o.role)}`);
+  if (!sameRights(a.permissions, PERMISSIONS)) return no(`the App has other rights than ${RIGHTS_WORDS}`);
   if (!Array.isArray(a.events) || a.events.length) return no("the App subscribes to events");
   // GitHub's App object has no public field (its OpenAPI description, integration). A field that says
   // so is refused; anything else is settled by publicProblem.
@@ -181,7 +171,7 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
 // grew: the App reaches more than it should, so its key is never used. waiting: not installed yet, or waiting for the admin's click.
 export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure" };
 
-export function installationProblem(list: Installation[], o: { role: AppRole; org: string; slug: string }): InstallFail | Installation {
+export function installationProblem(list: Installation[], o: { org: string; slug: string }): InstallFail | Installation {
   if (list.length === 0) return { why: `it isn't installed on ${o.org}. Install it at ${installPage(o.slug)}`, grew: false, waiting: true, where: "install" };
   if (list.length !== 1) return { why: `the App is installed ${list.length} times; it may be installed once, on ${o.org}`, grew: true };
   const one = list[0]!;
@@ -191,11 +181,11 @@ export function installationProblem(list: Installation[], o: { role: AppRole; or
   const page = installationPage(o.org, one.id);
   if (one.selection !== "selected") return { why: `it can reach All repositories. Choose Only select repositories at ${page}`, grew: true, where: "configure" };
   if (one.suspended) return { why: `its installation on ${o.org} is suspended. Unsuspend it at ${page}`, grew: false, where: "configure" };
-  const want: Record<string, string> = PERMISSIONS[o.role];
+  const want: Record<string, string> = PERMISSIONS;
   if (!sameRights(one.permissions, want)) {
     const more = Object.keys(one.permissions).some((k) => want[k] !== one.permissions[k]);
-    if (more) return { why: `the App's installation has other rights than ${rightsWords(o.role)}`, grew: true };
-    return { why: `its installation lacks some of ${rightsWords(o.role)}. Approve its new permissions at ${page}`, grew: false, waiting: true, where: "configure" };
+    if (more) return { why: `the App's installation has other rights than ${RIGHTS_WORDS}`, grew: true };
+    return { why: `its installation lacks some of ${RIGHTS_WORDS}. Approve its new permissions at ${page}`, grew: false, waiting: true, where: "configure" };
   }
   return one;
 }
