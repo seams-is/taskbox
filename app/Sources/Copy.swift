@@ -4,5 +4,5 @@ enum Copy {
   // app.refused-no-reason (bug)
   static let appRefusedNoReason = "taskbox refused, without a reason: \(Copy.bug)"
   // remove.root-left (fix)
-  static func removeRootLeft(path: String) -> String { "\(path): an admin removes it in Terminal with sudo rm -rf '\(path)', then puts Taskbox.app in the Trash" }
+  static func removeRootLeft(path: String) -> String { "\(path): an admin removes it with the command sudo rm -rf '\(path)', then puts Taskbox.app in the Trash" }
 }
