@@ -15,7 +15,7 @@ const mutate = (m: Model, f: (x: Model) => void) => {
 const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
 
 test("there are 17, numbered as the spec numbers them: the 14, then the services' three", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
 });
 
 describe("1. One writer per fact", () => {

@@ -187,8 +187,9 @@ export class VmExecutor implements Executor {
 
   private byId = (id: string) => [...this.runs.values()].find((r) => r.id === id);
 
+  // A private item's notes (its commit, its image, what failed) go to its own log only, never the Mac's.
   note(run: VmRun, line: string): void {
-    run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
+    if (!(run.id && run.ctx.item(run.id)?.private)) run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
     if (run.f) appendLog(run.f, `taskbox: ${line}`);
   }
 

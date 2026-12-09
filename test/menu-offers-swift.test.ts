@@ -61,7 +61,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
     // Never hangs a test: what it saw so far is printed as it goes.
     DispatchQueue.global().asyncAfter(deadline: .now() + 90) { print("gave up after 90 s"); exit(3) }
     setvbuf(stdout, nil, _IOLBF, 0)
-    let offers = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false]
+    let offers = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false, "private": false]
     let root = VStack(alignment: .leading) { SettingsSection(offers: offers, open: true) }.padding(14).frame(width: 360)
     let view = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
     view.frame.size = view.fittingSize
@@ -139,24 +139,24 @@ describe.skipIf(!swiftc)("the menu's offer switches", () => {
     server.stop(true);
     const got = Object.fromEntries(out.trim().split("\n").filter((l) => /^(before|after|red) /.test(l)).map((l) => [l.split(" ")[0], JSON.parse(l.slice(l.indexOf(" ") + 1)) as number[][]]));
 
-    // Five switches, one under another, each knob at the same x, inside the menu's 14-point margin.
+    // Six switches, one under another, each knob at the same x, inside the menu's 14-point margin.
     const before = got.before!;
     expect({ before, out }).toMatchObject({ before: expect.any(Array) });
-    if (before.length !== 5) throw new Error(`the harness saw ${before.length} switches, not 5:\n${out}\n${err}`);
+    if (before.length !== 6) throw new Error(`the harness saw ${before.length} switches, not 6:\n${out}\n${err}`);
     for (const k of before) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
     expect(before[0]![3]!).toBeLessThanOrEqual(360 - 14);
 
     // A click on each sends set-offers with only that offer turned on.
     const sent = asked.map((r) => (r.event as { type: string; offers: Record<string, boolean> }));
-    if (sent.length !== 5) throw new Error(`5 clicks sent ${sent.length} changes: ${JSON.stringify(sent)}\n${out}`);
-    expect(sent.map((e) => e.type)).toEqual(Array(5).fill("set-offers"));
-    expect(sent.map((e) => Object.keys(e.offers).filter((k) => e.offers[k]))).toEqual([["vm"], ["host"], ["github"], ["noSecrets"], ["ask"]]);
+    if (sent.length !== 6) throw new Error(`6 clicks sent ${sent.length} changes: ${JSON.stringify(sent)}\n${out}`);
+    expect(sent.map((e) => e.type)).toEqual(Array(6).fill("set-offers"));
+    expect(sent.map((e) => Object.keys(e.offers).filter((k) => e.offers[k]))).toEqual([["vm"], ["host"], ["github"], ["noSecrets"], ["ask"], ["private"]]);
     expect(asked.every((r) => r.op === "command" && r.on === undefined)).toBe(true);
 
     // The refusal: red text between Host jobs and GitHub jobs, and every switch back off (the engine holds
     // them off here), so the knobs are where they were, in the same column.
     const after = got.after!;
-    expect(after).toHaveLength(5);
+    expect(after).toHaveLength(6);
     for (const k of after) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
     const red = got.red!;
     expect(red.length).toBeGreaterThan(0);

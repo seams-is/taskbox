@@ -4,7 +4,7 @@
 // sends only to them. There is no taskbox-owned tailscaled: it is the Mac's own Tailscale.
 import { BUG } from "./report.ts";
 import { lookup } from "node:dns/promises";
-import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, openSync, rmSync, writeSync } from "node:fs";
 import { Readable } from "node:stream";
 import { isIP } from "node:net";
 import type { Clock } from "./clock.ts";
@@ -25,7 +25,12 @@ function fromHeader(v: string | null): unknown {
   }
 }
 
-const streamOf = (file: string) => Readable.toWeb(createReadStream(file)) as unknown as ReadableStream<Uint8Array>;
+// drop: the file goes once it has all been read (a private job's outputs, sent to the Mac that placed it).
+const streamOf = (file: string, drop = false) => {
+  const s = createReadStream(file);
+  if (drop) s.once("end", () => rmSync(file, { force: true }));
+  return Readable.toWeb(s) as unknown as ReadableStream<Uint8Array>;
+};
 
 // A body read as text, refused past max: a peer can't make this Mac hold more than a message's worth.
 async function textOf(r: Request | Response, max: number): Promise<string | undefined> {
@@ -120,7 +125,7 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow?
       if (path === "/v1/outputs") {
         const d = await agent.receiveDownload(body);
         if (!d.file) return Response.json(d.reply);
-        return new Response(streamOf(d.file), { headers: { [ENVELOPE_HEADER]: toHeader(d.reply), "content-type": "application/x-tar" } });
+        return new Response(streamOf(d.file, d.drop), { headers: { [ENVELOPE_HEADER]: toHeader(d.reply), "content-type": "application/x-tar" } });
       }
       return Response.json(await agent.receive(body, from));
     },

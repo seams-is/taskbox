@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Account, type Offers, pairingGrant } from "../src/engine/index.ts";
+import { type Account, type Offers, pairingGrant, peerOffers, status } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -196,6 +196,26 @@ describe("commands", () => {
     ]);
   });
 
+  test("run --private: a random id, never --id; every Mac's list says private and shows only how far it has got", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    expect(await c.go("run", "--kind", "linux", "--private", "--id", "client-x-build", "--detach", "--", "make")).toBe(1);
+    expect(c.out.at(-1)).toBe("--private gives the job a random id, so its name says nothing about it: leave out --id");
+    expect(await c.go("run", "--kind", "linux", "--private", "--detach", "--", "make")).toBe(0);
+    const id = Object.keys(a.agent.model.items)[0]!;
+    expect(id).toMatch(/^job-[0-9a-f]{8}$/);
+    expect(c.out).toContain(`${id} placed on this Mac, private: only this Mac sees its steps, log and outputs.`);
+    a.agent.fact({ type: "item-progress", id, progress: { steps: [{ name: "Build client-x", state: "doing", at: clock.now() }], percent: 15 } });
+    await c.go("job", "list");
+    expect(c.out.at(-1)).toMatch(new RegExp(`^${id} +running +linux +from box \\(private\\): step 1, 15%$`));
+    // This Mac sent it, so it sees its checklist.
+    expect(await c.go("job", "show", id)).toBe(0);
+    expect(c.out).toContain("  ▸ Build client-x  0 s so far");
+  });
+
   test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
@@ -270,8 +290,12 @@ describe("commands", () => {
     installed(a.agent, { vm: true, host: false, github: true, noSecrets: true, ask: true });
     const c = cli(a.agent);
     expect(await c.go("offer")).toBe(0);
-    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets and ask, comma-separated, or none"]);
+    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none"]);
     expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true, ask: true });
+    expect(await c.go("offer", "vm,private")).toBe(0);
+    await c.go("offer");
+    expect(c.out.at(-2)).toBe("box offers vm,private");
+    expect(peerOffers(status(a.agent.model, a.agent.now))).toBe("Offers: VM work; Private");
   });
 
   test("a refused change of offers says why, the same in the CLI as to the app", async () => {
@@ -330,7 +354,7 @@ describe("parsing", () => {
   test("offers and flags", () => {
     expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true, ask: false });
     expect(offersOf("host,ask")).toEqual({ vm: false, host: true, github: false, noSecrets: false, ask: true });
-    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, ask or none`);
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, ask, private or none`);
     expect(typeof offersOf("lasers")).toBe("string");
     expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
   });
