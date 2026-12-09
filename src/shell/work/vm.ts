@@ -16,13 +16,32 @@ import { type Child, exitText } from "./proc.ts";
 import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Steps } from "./progress.ts";
 import { Services } from "./serve.ts";
+import { PUBLIC_DNS } from "./tart.ts";
 import { WORKER_EVERY_MS, WORKER_GREP, WORKER_LINES_MAX, WorkerLog } from "./worker-log.ts";
 
 type Os = "macos" | "linux";
 
 // Cirrus Labs' images: user admin, password admin, SSH on (guest.ts). Sealing turns SSH off and gives admin
-// a password nobody keeps, so even with Softnet's block nothing could log in.
-export const GUEST: Record<Os, { home: string; login: string[]; seal: (pw: string) => { argv: string[]; stdin?: string; alsoOk?: number[] }[] }> = {
+// a password nobody keeps, so even with Softnet's block nothing could log in, and points DNS at a public
+// resolver: Softnet blocks the box's (tart.ts netArgs), which DHCP hands out.
+type SealStep = { argv: string[]; stdin?: string; alsoOk?: number[]; what?: string };
+// Every network service's DNS servers, set by hand, which macOS prefers to DHCP's.
+export const MACOS_DNS = '/usr/sbin/networksetup -listallnetworkservices | /usr/bin/tail -n +2 | /usr/bin/sed "s/^\\*//" | while IFS= read -r s; do /usr/sbin/networksetup -setdnsservers "$s" "$@" || exit 1; done';
+// systemd-resolved's own servers for every name (Ubuntu's); else a plain resolv.conf.
+export const LINUX_DNS = [
+  "set -e",
+  "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+  "if [ -d /run/systemd/resolve ]; then",
+  "  mkdir -p /etc/systemd/resolved.conf.d",
+  '  printf "[Resolve]\\nDNS=%s\\nDomains=~.\\n" "$*" > /etc/systemd/resolved.conf.d/taskbox.conf',
+  "  systemctl restart systemd-resolved",
+  "else",
+  "  rm -f /etc/resolv.conf",
+  '  for s; do echo "nameserver $s"; done > /etc/resolv.conf',
+  "fi",
+].join("\n");
+const dnsStep = (script: string): SealStep => ({ argv: ["/usr/bin/sudo", "-n", "/bin/sh", "-c", script, "sh", ...PUBLIC_DNS], what: `setting its DNS to ${PUBLIC_DNS.join(", ")}` });
+export const GUEST: Record<Os, { home: string; login: string[]; seal: (pw: string) => SealStep[] }> = {
   macos: {
     home: "/Users/admin",
     login: ["/bin/zsh", "-l", "-c"],
@@ -30,6 +49,7 @@ export const GUEST: Record<Os, { home: string; login: string[]; seal: (pw: strin
       { argv: ["/usr/bin/sudo", "-n", "/bin/launchctl", "disable", "system/com.openssh.sshd"] },
       { argv: ["/usr/bin/sudo", "-n", "/bin/launchctl", "bootout", "system/com.openssh.sshd"], alsoOk: [3] },
       { argv: ["/usr/bin/sudo", "-n", "/usr/bin/dscl", ".", "-passwd", "/Users/admin", "admin", pw] },
+      dnsStep(MACOS_DNS),
     ],
   },
   linux: {
@@ -38,6 +58,7 @@ export const GUEST: Record<Os, { home: string; login: string[]; seal: (pw: strin
     seal: (pw) => [
       { argv: ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "mask", "--now", "ssh.socket", "ssh.service"] },
       { argv: ["/usr/bin/sudo", "-n", "/usr/sbin/chpasswd"], stdin: `admin:${pw}\n` },
+      dnsStep(LINUX_DNS),
     ],
   },
 };
@@ -335,7 +356,7 @@ export class VmExecutor implements Executor {
     for (const step of GUEST[run.kind].seal(pw)) {
       const r = await t.execRun(run.vm, step.argv, 30_000, step.stdin ? { stdin: step.stdin } : {});
       const code = "code" in r.exit ? r.exit.code : -1;
-      if (!r.ok && !step.alsoOk?.includes(code)) return `the guest couldn't be sealed (${step.argv[2]}: ${exitText(r.exit)})`;
+      if (!r.ok && !step.alsoOk?.includes(code)) return `the guest couldn't be sealed (${step.what ?? step.argv[2]}: ${exitText(r.exit)})`;
     }
     return undefined;
   }

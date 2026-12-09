@@ -24,12 +24,16 @@ export function boxAddresses(): string[] {
     .map((a) => `${a!.address}/32`);
 }
 
-// Softnet's rules, as src/tart.ts softnetRules has them: @host blocks the box both ways (an "out" rule makes
-// Softnet stateful for every flow), then DNS to the box is let through, since a rule with a port wins.
-export const SOFTNET_DNS_ALLOW = ["out proto udp @host port 53", "out proto tcp @host port 53"];
+// Softnet passes only a VM's IPv4 (and ARP): every IPv6 frame is dropped, so a VM has no ULA, link-local or
+// tailnet IPv6 to reach. Of IPv4 it passes only globally routable addresses unless a rule says otherwise, so the
+// LAN, link-local and 100.64/10 are out of reach already; the rules block them again by name, with the box's
+// own addresses and @host (the box both ways: an "out" rule makes Softnet stateful for every flow). DNS to
+// @host is blocked too: the box's resolver knows tailnet and VPN names. The guest asks PUBLIC_DNS instead
+// (vm.ts GUEST seal), over the internet like any other traffic.
+export const PUBLIC_DNS = ["1.1.1.1", "1.0.0.1"];
 export function netArgs(c: TartConfig, own = boxAddresses()): string[] {
   if (c.softnet === null) return [];
-  return ["--net-softnet", `--net-softnet-block=${[...own, TAILNET_RANGE, "@host"].join(",")}`, `--net-softnet-allow=${SOFTNET_DNS_ALLOW.join(",")}`];
+  return ["--net-softnet", `--net-softnet-block=${[...own, TAILNET_RANGE, "@host"].join(",")}`];
 }
 
 export interface TartVm {

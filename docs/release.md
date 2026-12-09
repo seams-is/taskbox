@@ -12,6 +12,8 @@ The pkg is for a first install only: its one admin approval links `/usr/local/bi
 
 `release/selftest.sh` and `release/selftest-person.sh` check a fresh install, the candidate's pkg over the last release, and approvals in fresh Tart VMs; run them on a candidate before approving its release run.
 
+`release/selftest-net.sh MAC` runs a probe as a Linux and a macOS job on MAC and checks what its VMs can reach: the internet over IPv4, and not MAC, its LAN, the tailnet, link-local or any IPv6. DNS must answer from a public resolver, never from MAC's. Run it on the box after each update.
+
 ## Setting up the release run (once)
 
 1. In Xcode, Settings, Accounts, Manage Certificates: a Developer ID Application and a Developer ID Installer certificate. In Keychain Access, select both identities and export them as one `.p12` with a password.
