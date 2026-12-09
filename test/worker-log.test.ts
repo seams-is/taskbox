@@ -1,8 +1,8 @@
-// A GitHub job's steps from its runner's Worker log (src/shell/work/worker-log.ts), against the logs runner
-// 2.338.2 wrote for a real job (test/fixtures/github/worker-2.338.2-*.log, names and ids replaced): one that
+// A GitHub job's steps from its runner's Worker log (src/shell/work/worker-log.ts), against the logs the pinned
+// runner (2.338.2 when recorded) wrote for a real job (test/fixtures/github/worker-2.338.2-*.log, names and ids replaced): one that
 // ran to its failing last step, and one cancelled in its third.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fact, JobProgress } from "../src/engine/index.ts";
 import { Steps } from "../src/shell/work/progress.ts";
@@ -10,7 +10,10 @@ import { WORKER_GREP, WorkerLog } from "../src/shell/work/worker-log.ts";
 import { checklist } from "../src/shell/main.ts";
 import { FakeMac } from "./work-fake.ts";
 
-const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", "github", `worker-2.338.2-${name}.log`), "utf8");
+// The runners taskbox pins, and the logs recorded from the macOS one.
+const PINS = JSON.parse(readFileSync(join(import.meta.dir, "..", "versions.json"), "utf8")) as Record<"runner" | "runnerLinux", { version: string }>;
+const fixtureFile = (v: string, name: string) => join(import.meta.dir, "fixtures", "github", `worker-${v}-${name}.log`);
+const fixture = (name: string) => readFileSync(fixtureFile(PINS.runner.version, name), "utf8");
 // What the guest's grep sends back (vm.ts readWorker).
 const stepLines = (log: string) => log.split("\n").filter((l) => new RegExp(WORKER_GREP).test(l));
 
@@ -26,6 +29,17 @@ function reader() {
 }
 
 describe("a GitHub job's steps from its Worker log", () => {
+  test("every runner taskbox pins has its Worker logs recorded", () => {
+    for (const v of new Set([PINS.runner.version, PINS.runnerLinux.version])) {
+      const missing = ["steps", "cancelled"].filter((n) => !existsSync(fixtureFile(v, n)));
+      if (missing.length)
+        throw new Error(
+          `versions.json pins actions runner ${v}, but test/fixtures/github has no Worker log from it (worker-${v}-${missing.join(".log, -")}.log), so nothing shows that worker-log.ts still reads its step lines. ` +
+            `Record both again with runner ${v}, as seams-is/taskbox#138 did: a private throwaway repo, an ephemeral runner, a run to its failing last step and one cancelled mid-step; replace names, ids, paths and hashes (grep them for names, hosts, IPs and tokens) before committing them. This file's tests then read them.`,
+        );
+    }
+  });
+
   test("a job that ran to the end: done, skipped, failed but allowed to, and failed, as GitHub shows them", () => {
     const r = reader();
     r.w.read(stepLines(fixture("steps")).join("\n"), true);
