@@ -22,6 +22,15 @@ export const COPY = {
   "wire.clock": { kind: "fix", text: "the message is more than 5 min old or ahead: check both Macs' clocks" },
   "wire.bad-signature": { kind: "fix", text: "{peer}'s signature doesn't check" },
   "engine.unknown-request": { kind: "bug", text: "{sender} sent \"{type}\", which isn't a request taskbox takes: {me} works that out for itself. This is {BUG}." },
+  // The agent's start, when its saved state couldn't be read (store.ts load): told once in the activity feed.
+  "state.damaged-previous": {
+    kind: "bug",
+    text: "taskbox's saved state on this Mac was damaged, so it went back to the copy saved just before: the latest change may be missing, so check your jobs. The damaged file is kept for 30 days at {files}. This is {BUG}.",
+  },
+  "state.damaged-fresh": {
+    kind: "bug",
+    text: "taskbox's saved state on this Mac was damaged, and so was the copy before it, so taskbox started afresh: the jobs it held are gone, and this Mac needs setting up and pairing again in Taskbox. The damaged files are kept for 30 days at {files}. This is {BUG}.",
+  },
   // The app, when the agent answers no without saying why.
   "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
 } as const satisfies Record<string, Entry>;

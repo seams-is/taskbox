@@ -16,8 +16,8 @@ const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[
 
 // 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
-test("numbered as the spec numbers them: the 14 less the updater's two, then the services'", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18]);
+test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy and sleep", () => {
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19]);
 });
 
 describe("1. One writer per fact", () => {
@@ -308,6 +308,24 @@ describe("15 to 17. Services", () => {
     b.ok({ type: "service-closed", id: "web" });
     expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual(expect.arrayContaining([2]));
     expect(at(b, mutate(b.m, (x) => delete x.services.web))).toEqual([2]);
+  });
+});
+
+describe("19. Nothing times out for time the Mac slept", () => {
+  test("a wake that leaves an open lease where it was is caught; the wake rows move every one", () => {
+    const b = installed();
+    b.submit({ id: "run" });
+    b.ok({ type: "item-up", id: "run" });
+    b.serve({ id: "web" });
+    const woke: Event = { type: "woke", slept: H };
+    const at = (next: Model) => checkInvariants(next, { prev: b.m, now: b.now, event: woke, effects: [] }).map((x) => x.n);
+    expect(at(b.m)).toEqual([19]);
+    expect(at(mutate(b.m, (x) => (x.items.run!.lease! += H)))).toEqual([19]);
+    expect(at(mutate(b.m, (x) => ((x.items.run!.lease! += H), (x.services.web!.lease! += H))))).toEqual([]);
+    // Work that left its state another way (it ended, or was lost) is not held to it.
+    expect(at(mutate(b.m, (x) => ((x.items.run!.state = "ending"), (x.services.web!.lease! += H))))).toEqual([]);
+    const r = b.at(H).ok(woke);
+    expect(r.fired).toEqual(expect.arrayContaining(["W.woke(run)", "SV.woke(web)"]));
   });
 });
 

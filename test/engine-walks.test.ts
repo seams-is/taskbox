@@ -16,6 +16,8 @@ function pair2() {
   relay(box, b, BOX_KEY);
   return { box, b, tick };
 }
+// mac-b answers the box, as the box reads it every 15 s.
+const answerBack = (box: Box, b: Box) => relay(b, box, KEY_B);
 const word = (m: Model, now: number, peer?: string) => {
   const v = view(m, now);
   return peer ? v.peers.find((p) => p.name === peer)?.headline : v.self;
@@ -82,6 +84,39 @@ describe("failure walks", () => {
     expect(word(b.m, b.now, BOX)?.word).toBe("Ready");
     expect(view(b.m, b.now).alarms).toEqual([]);
     expect(box.item("j").reason).toBe("interrupted");
+  });
+
+  test("the box sleeps mid-job: its peer says asleep; on waking nothing has timed out, its peer shows Stale not lost, and the work runs on", () => {
+    const { box, b } = pair2();
+    box.ok({ type: "facts", facts: { sleeps: true, beat: { until: box.now + M } } });
+    box.submit({ id: "j" }, box.from(MAC_B));
+    box.ok({ type: "item-up", id: "j" });
+    box.serve({ id: "web", forMs: 6 * H });
+    box.ok({ type: "service-live", id: "web", url: "https://quiet-river-1234.trycloudflare.com" });
+    answerBack(box, b);
+    relay(box, b, BOX_KEY);
+    // Two hours asleep: the box's clock jumps and it hears nothing; mac-b sees it go quiet.
+    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: false } } } });
+    b.at(2 * H).ok({ type: "tick" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: expect.stringContaining("asleep") });
+    const read = box.now;
+    box.at(2 * H);
+    const r = box.ok({ type: "woke", slept: 2 * H });
+    expect(r.fired).toEqual(expect.arrayContaining(["W.woke(j)", "SV.woke(web)", "B.woke"]));
+    expect(box.item("j").state).toBe("running");
+    expect(box.service("web").state).toBe("live");
+    // Its own word is still its own (no "taskbox stopped moving"), and mac-b's old read shows Stale with its age.
+    expect(word(box.m, box.now)?.word).toBe("Running");
+    expect(word(box.m, box.now, MAC_B)).toMatchObject({ grey: true, asOf: read });
+    expect(view(box.m, box.now).alarms).toEqual([]);
+    // Both answer again within the turn: everything is as it was before the sleep.
+    box.ok({ type: "item-beat", id: "j", until: box.now + 3 * M });
+    box.ok({ type: "service-check", id: "web", ok: true });
+    answerBack(box, b);
+    relay(box, b, BOX_KEY);
+    expect(word(b.m, b.now, BOX)?.word).toBe("Running");
+    expect(word(box.m, box.now, MAC_B)?.grey).toBeUndefined();
+    expect(view(b.m, b.now).alarms).toEqual([]);
   });
 
   test("network split: each side carries on; run elsewhere warns it may run twice; the cancel goes when the split heals", () => {
