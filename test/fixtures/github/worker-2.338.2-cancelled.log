@@ -1050,7 +1050,7 @@
                     },
                     {
                       "k": "ssh_url",
-                      "v": "git@github.com:example-org/example-repo.git"
+                      "v": "ssh://github.com/example-org/example-repo.git"
                     },
                     {
                       "k": "clone_url",
