@@ -1,13 +1,14 @@
-# A taskbox release, as a draft: run by a push of a tag vX.Y.Z on main, once the owner merges the
-# release PR. The repo's tag rule lets only the owner make v* tags, and the owner approves the run
-# (the release environment). It runs only from a tag, and only when the tag's commit is on main and
-# is a PR's merge; there is no run by hand, so no branch's copy of this file makes a draft.
-# It builds the release as the signing Mac will (release/build.sh: the engine, Taskbox.app, the pkg),
-# keeps the unsigned engine as the run's artifact "engine", and puts the tarball (git archive of the
-# tag under one top folder), the revoke list and the statement, unsigned, on a draft release. CI holds
-# no Developer ID or release key and can't publish: on the signing Mac, signer/release.ts checks the
-# draft against GitHub, builds again and compares the engine byte for byte with this run's, signs and
-# notarizes the pkg, adds it to the statement, signs the statement and publishes.
+# A taskbox release, start to finish: run by a push of a tag vX.Y.Z[-rc.N] on main, once the owner merges the
+# release PR. The owner approves the run (the release environment: their review, no admin bypass, v* tags only),
+# and that is the one human step. The release job builds the engine and Taskbox.app, signs them with Developer ID,
+# notarizes and staples the app, zips it for Sparkle and signs the zip with Sparkle's EdDSA key, builds, signs,
+# notarizes and staples the first-install pkg, and publishes the release. The pages job then publishes the appcast
+# every Mac's Sparkle reads (app/Info.plist SUFeedURL). Secrets live only in the release environment, and only the
+# steps that need one read it. docs/release.md says how they are set.
+# The bridge (v4.0.0-rc.6 only): while signers/allowed_signers is in the tree, Macs on rc.5 still update with
+# taskbox's own updater, which takes a release only with a statement signed by that key (Touch ID). The run then
+# also writes that statement, unsigned, and leaves the release as a draft with no appcast; the owner runs
+# bun release/bridge.ts VERSION to sign the statement and publish.
 
 name: release
 
@@ -22,14 +23,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  draft:
+  release:
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 90
     environment: release
     permissions:
       contents: write
       pull-requests: read
+    outputs:
+      bridge: ${{ steps.check.outputs.bridge }}
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -40,6 +43,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: The version is a release's and the app's, and its tag is on main
+        id: check
         shell: bash
         run: |
           set -euo pipefail
@@ -51,62 +55,102 @@ jobs:
           [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?$ ]] || { echo "::error::$VERSION isn't a release version"; exit 1; }
           app=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' src/shell/service.ts)
           [ "$app" = "$VERSION" ] || { echo "::error::the app at $TAG is $app, not $VERSION (SHELL_VERSION in src/shell/service.ts)"; exit 1; }
+          team=$(sed -n 's/^export const TEAM = "\([A-Z0-9]\{10\}\)";$/\1/p' src/shell/update/app.ts)
+          [ -n "$team" ] || { echo "::error::src/shell/update/app.ts pins no Developer ID team"; exit 1; }
+          echo "TEAM=$team" >> "$GITHUB_ENV"
+          key=$(plutil -extract SUPublicEDKey raw -o - app/Info.plist)
+          [ "$(printf '%s' "$key" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ] || { echo "::error::app/Info.plist pins no Sparkle key (SUPublicEDKey): put generate_keys's public key there by PR"; exit 1; }
+          if [ -f signers/allowed_signers ]; then echo "bridge=true" >> "$GITHUB_OUTPUT"; else echo "bridge=false" >> "$GITHUB_OUTPUT"; fi
       - uses: ./.github/actions/bun
-      - name: The revoke list, every revoke so far
+      - name: The signing keychain (Developer ID Application and Installer)
         shell: bash
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/out"; mkdir -p "$out" "$RUNNER_TEMP/rv"
-          # The latest release's list, and each revoke signed on its own on a published release.
-          files=()
-          prev=$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name 2>/dev/null || true)
-          if [ -n "$prev" ] && gh release download "$prev" --pattern signers-revokes.json --dir "$RUNNER_TEMP/rv/latest" 2>/dev/null; then files+=("$RUNNER_TEMP/rv/latest/signers-revokes.json"); fi
-          for t in $(gh api "repos/${GH_REPO}/releases?per_page=100" --jq '.[] | select(.draft == false) | select(any(.assets[]; .name == "signers-revoke.json")) | .tag_name'); do
-            gh release download "$t" --pattern signers-revoke.json --dir "$RUNNER_TEMP/rv/$t"
-            files+=("$RUNNER_TEMP/rv/$t/signers-revoke.json")
-          done
-          bun release/revokes.ts ${files[@]+"${files[@]}"} > "$out/signers-revokes.json"
-      - name: The tarball, the tag's tree under one top folder
+          release/ci-keychain.sh "$RUNNER_TEMP/signing.keychain-db" "$TEAM" >> "$GITHUB_ENV"
+      - name: The build, signed and notarized (Taskbox.app as a zip, and the pkg)
         shell: bash
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
           set -euo pipefail
-          bash release/tarball.sh "$GITHUB_SHA" "$RUNNER_TEMP/out/taskbox-v${VERSION}.tar.gz"
-          echo "TREE=$(git rev-parse "${GITHUB_SHA}^{tree}")" >> "$GITHUB_ENV"
-      - name: The build, unsigned (the engine, Taskbox.app and the pkg)
+          export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+          (umask 077 && printf '%s\n' "$NOTARY_KEY" > "$NOTARY_KEY_FILE")
+          trap 'rm -f "$NOTARY_KEY_FILE"' EXIT
+          release/build.sh "$RUNNER_TEMP/out" --notarize
+          rm -f "$RUNNER_TEMP/out/engine"
+      - name: The zip signed for Sparkle, and the appcast with it
         shell: bash
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
         run: |
           set -euo pipefail
-          release/build.sh "$RUNNER_TEMP/build"
-      - name: The engine, for the signer to compare
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2, GitHub-owned
-        with:
-          name: engine
-          path: ${{ runner.temp }}/build/engine
-          if-no-files-found: error
-      - name: The statement, unsigned
+          sparkle="$HOME/Library/Caches/taskbox-build/sparkle-$(plutil -extract sparkle.sha256 raw -o - versions.json)"
+          zip="$RUNNER_TEMP/out/Taskbox-v${VERSION}.zip"
+          signed=$(printf '%s\n' "$SPARKLE_ED_KEY" | "$sparkle/bin/sign_update" --ed-key-file - "$zip")
+          mkdir -p "$RUNNER_TEMP/pages"
+          published=()
+          if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" https://seams-is.github.io/taskbox/appcast.xml; then published=("$RUNNER_TEMP/published.xml"); fi
+          # appcast.ts checks the signature against the key the app pins (app/Info.plist SUPublicEDKey), so a
+          # secret that doesn't match it fails here, before anything is published.
+          bun release/appcast.ts "$VERSION" "$zip" "$signed" ${published[@]+"${published[@]}"} > "$RUNNER_TEMP/pages/appcast.xml"
+          cp "$RUNNER_TEMP/pages/appcast.xml" "$RUNNER_TEMP/out/appcast.xml"
+      - name: The bridge, for Macs on rc.5 (only while signers/allowed_signers is in the tree)
+        if: steps.check.outputs.bridge == 'true'
         shell: bash
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
+          files=()
+          prev=$(gh api "repos/${GH_REPO}/releases?per_page=100" --jq '[.[] | select(.draft == false) | select(any(.assets[]; .name == "signers-revokes.json"))][0].tag_name // empty')
+          if [ -n "$prev" ]; then gh release download "$prev" --pattern signers-revokes.json --dir "$RUNNER_TEMP/rv"; files+=("$RUNNER_TEMP/rv/signers-revokes.json"); fi
+          bun release/revokes.ts ${files[@]+"${files[@]}"} > "$out/signers-revokes.json"
+          bash release/tarball.sh "$GITHUB_SHA" "$out/taskbox-v${VERSION}.tar.gz"
           pr=$(gh api "repos/${GH_REPO}/commits/${GITHUB_SHA}/pulls" | jq --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)][0]')
           number=$(jq -r .number <<<"$pr"); merged=$(jq -r .merged_at <<<"$pr"); title=$(jq -r .title <<<"$pr")
           [ "$number" != "null" ] || { echo "::error::$GITHUB_SHA isn't the merge of a PR into main"; exit 1; }
-          bun release/draft.ts "$VERSION" "$GITHUB_SHA" "$TREE" "$out/taskbox-v${VERSION}.tar.gz" "$number" "$merged" "$title" "$out/signers-revokes.json" > "$out/statement.json"
+          bun release/draft.ts "$VERSION" "$GITHUB_SHA" "$(git rev-parse "${GITHUB_SHA}^{tree}")" "$out/taskbox-v${VERSION}.tar.gz" "$number" "$merged" "$title" "$out/Taskbox-v${VERSION}.pkg" "$out/signers-revokes.json" > "$out/statement.json"
           cat "$out/statement.json"
-      - name: The draft
+      - name: The release
         shell: bash
+        env:
+          BRIDGE: ${{ steps.check.outputs.bridge }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          gh release create "v${VERSION}" --draft --verify-tag --title "taskbox ${VERSION}" \
-            --notes "Unsigned draft from run ${GITHUB_RUN_ID} at ${GITHUB_SHA}. bun signer/release.ts ${VERSION} on the signing Mac adds the signed, notarized pkg, signs the statement and publishes." \
-            "$out"/statement.json "$out"/taskbox-v${VERSION}.tar.gz "$out"/signers-revokes.json
+          flags=(--verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}.")
+          [[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)
+          [ "$BRIDGE" != true ] || flags+=(--draft)
+          gh release create "v${VERSION}" "${flags[@]}" "$out"/*
           {
-            echo "### Draft v${VERSION}"
-            echo
-            echo "engine (unsigned): $(shasum -a 256 "$RUNNER_TEMP/build/engine" | cut -c1-64)"
+            echo "### v${VERSION}"
             echo
             echo '```'
-            cat "$out/statement.json"
+            (cd "$out" && shasum -a 256 -- *)
             echo '```'
+            [ "$BRIDGE" != true ] || printf '\nA draft: run `bun release/bridge.ts %s` in Terminal to sign its statement for Macs on rc.5 and publish it.\n' "$VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: steps.check.outputs.bridge != 'true'
+        with:
+          path: ${{ runner.temp }}/pages
+
+  # The appcast on GitHub Pages: https://seams-is.github.io/taskbox/appcast.xml.
+  pages:
+    needs: release
+    if: needs.release.outputs.bridge != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

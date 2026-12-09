@@ -183,10 +183,12 @@ describe("builds leave no openable release app behind", () => {
     expect(readFileSync(join(REPO, ".gitignore"), "utf8")).toContain("app/build.noindex/");
   });
 
-  test("release/build.sh builds the app in a temp folder it deletes, and keeps only the engine and the pkg", () => {
+  test("release/build.sh builds the app in a temp folder it deletes, and keeps only the engine, the zip and the pkg", () => {
     expect(releaseBuild).toMatch(/APPDIR=\$\(mktemp -d [^\n]*\)\ntrap 'rm -rf "\$APPDIR"' EXIT/);
     expect(releaseBuild).toContain('BUILD="$APPDIR/build.noindex" BUN=$BUN /bin/bash "$REPO/app/build.sh"');
-    expect(releaseBuild).toContain('/bin/sh "$HERE/pkg.sh" "$APPDIR/build.noindex/Taskbox.app" "$OUT" $NOTARIZE');
+    expect(releaseBuild).toContain('APP="$APPDIR/build.noindex/Taskbox.app"');
+    expect(releaseBuild).toContain('zipped "$APP" "$OUT/Taskbox-v$VERSION.zip"');
+    expect(releaseBuild).toContain('/bin/sh "$HERE/pkg.sh" "$APP" "$OUT" $NOTARIZE');
     expect(releaseBuild).not.toMatch(/\$REPO\/app\/build(\/|\.noindex)/);
   });
 

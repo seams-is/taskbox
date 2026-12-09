@@ -23,6 +23,7 @@ struct TaskboxApp: App {
     // In the Dock and ⌘-Tab while one of its windows is open (DockIcon.swift).
     DockIcon.start()
     Feed.shared.start()
+    Updates.shared.start()
     DispatchQueue.main.async { MovedNote.showOnce() }
   }
 
