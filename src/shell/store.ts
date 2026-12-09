@@ -1,7 +1,7 @@
 // Where the background process keeps its files, and the one state file: the engine's stored model plus the
 // shell's own small records, written whole and atomically (a temp file, fsync, rename, fsync the folder), so a
 // crash or power cut leaves the old file or the new one, never half of either.
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
 import { checkInvariants, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
@@ -93,4 +93,3 @@ export function load(path: string, self: { name: string; uid: number }, version:
   return { model, shell: { ...freshShell(), ...v.shell } };
 }
 
-export const removeTemp = (path: string) => rmSync(`${path}.tmp-${process.pid}`, { force: true });

@@ -46,7 +46,7 @@ class FakeGithub {
     const auth = r.headers.get("authorization");
     if (path === "/app/installations") {
       if (this.refuseKey || !this.jwtOk(auth)) return Response.json({ message: "Bad credentials" }, { status: 401 });
-      return Response.json([{ id: 9, account: { login: ORG, type: "Organization" }, target_type: "Organization", repository_selection: "selected", permissions: PERMISSIONS.runner }]);
+      return Response.json([{ id: 9, account: { login: ORG, type: "Organization" }, target_type: "Organization", repository_selection: "selected", permissions: PERMISSIONS }]);
     }
     if (path === "/app/installations/9/access_tokens") {
       if (!this.jwtOk(auth)) return Response.json({}, { status: 401 });

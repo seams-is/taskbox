@@ -22,6 +22,12 @@ describe("every workflow", () => {
     for (const u of uses) expect({ u, pinned: /^\.\/\.github\/actions\/[a-z-]+$/.test(u) || /^[a-z0-9-]+\/[a-z0-9-]+@[0-9a-f]{40}$/.test(u) }).toEqual({ u, pinned: true });
   });
 
+  test("the Bun action pins the version and macOS SHA-256 that versions.json pins for the box", () => {
+    const pin = JSON.parse(read("versions.json")).bun;
+    const env = (action.runs.steps[0] as { env?: Record<string, string> }).env;
+    expect({ version: env?.BUN_VERSION, sha: env?.MACOS_SHA256 }).toEqual({ version: pin.version, sha: pin.sha256 });
+  });
+
   test("has no pull_request_target, sets the token's rights at the top, and none above read except per job", () => {
     for (const { f, text } of flows) {
       const w = parse(text);

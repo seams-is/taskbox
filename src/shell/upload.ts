@@ -98,18 +98,3 @@ export function chunkOf(file: string, offset: number, max = 64 * 1024): { text: 
     closeSync(fd);
   }
 }
-
-// The last lines of a file: the agent's log.
-export function tailOf(file: string, lines = 100, max = 64 * 1024): string {
-  try {
-    const size = statSync(file).size;
-    const from = Math.max(0, size - max);
-    const { text } = chunkOf(file, from, max);
-    const all = text.split("\n");
-    if (from > 0) all.shift();
-    if (all.at(-1) === "") all.pop();
-    return all.slice(-lines).join("\n");
-  } catch {
-    return "";
-  }
-}

@@ -2,16 +2,16 @@
 // self-hosted runner on its org, and deletes it once the VM ends. The VM executor asks through RunnerHub;
 // keepWarm asks the engine for one warm VM of each kind while GitHub jobs are offered.
 import { BUG } from "./report.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CheckId, type Fact, type Model, warmUnwanted } from "../engine/index.ts";
 import { EMBEDDED } from "./embedded.ts";
 import { type Fetch, get } from "./fetch.ts";
 import { AppClient, apiCall, bodyOf, type GithubSys, installationProblem, installationsOf } from "./setup/github-app.ts";
-import { readGithub, ROLE } from "./setup/github.ts";
+import { readGithub } from "./setup/github.ts";
 import { type Pin, toolsDir } from "./setup/tart.ts";
-import { IMAGES } from "./work/order.ts";
+import { IMAGES, sha256 } from "./work/order.ts";
 import { type RunnerHub, warmName } from "./work/vm.ts";
 
 type Os = "macos" | "linux";
@@ -33,7 +33,6 @@ export const RUNNER_PIN: Record<Os, Pin> = { macos: PINS.runner, linux: PINS.run
 export const RUNNER_MAX = 400_000_000;
 export const runnerTarball = (support: string, os: Os, pin: Pin = RUNNER_PIN[os]) => join(toolsDir(support), `actions-runner-${os}-${pin.version}.tar.gz`);
 
-const hashOf = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 // The pinned actions runner for each kind, downloaded from GitHub's own release and checked by hash, kept in
 // taskbox's tools folder. Idempotent: a copy already here with the right hash is kept.
@@ -43,10 +42,10 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
   for (const os of ["linux", "macos"] as const) {
     const pin = pins[os];
     const file = runnerTarball(d.support, os, pin);
-    if (existsSync(file) && hashOf(readFileSync(file)) === pin.sha256) continue;
+    if (existsSync(file) && sha256(readFileSync(file)) === pin.sha256) continue;
     const g = await get(d.fetch, pin.url, RUNNER_MAX, 900_000);
     if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}; is this Mac online?): retrying each minute` };
-    if (hashOf(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
+    if (sha256(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
     const tmp = `${file}.${randomBytes(4).toString("hex")}`;
     writeFileSync(tmp, g.value, { mode: 0o600 });
     renameSync(tmp, file);
@@ -123,7 +122,7 @@ export class GithubHub implements RunnerHub {
     if (r.status === 401) throw this.fail(`GitHub refuses ${slug}'s key: reconnect GitHub`);
     const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
     if (!list) throw new Error(`GitHub answered ${r.status} for ${slug}'s installations`);
-    const one = installationProblem(list, { role: ROLE, org, slug });
+    const one = installationProblem(list, { org, slug });
     if ("why" in one) throw this.fail(`${slug}: ${one.why}`);
     const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`);
     const b = (await bodyOf(t)) as { token?: unknown; expires_at?: unknown } | undefined;
