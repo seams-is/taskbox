@@ -35,6 +35,7 @@ export interface ShellRecord {
   starts: number[]; // starts that followed a crash, not a clean stop or a reboot (Health: restart loop)
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash
+  handover?: string; // the person key paired Macs were marked to be handed over to, or "lost" (handover.ts)
 }
 
 export interface Saved {

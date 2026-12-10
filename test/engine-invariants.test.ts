@@ -17,7 +17,7 @@ const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[
 // 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
 test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy, sleep and setup", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
 });
 
 describe("1. One writer per fact", () => {
@@ -394,3 +394,20 @@ describe("20. Finished work is kept for its time, and no longer", () => {
     expect(b.m.items).toEqual({});
   });
 });
+
+describe("23. A paired Mac's approval key moves only by its own signed handover", () => {
+  test("a pin moved by anything but that Mac's checked handover from the pinned key is caught", () => {
+    const b = installed();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B, person: "person-b-1" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
+    const next = mutate(b.m, (x) => (x.peers[MAC_B]!.personKey = "person-b-2"));
+    const over = { type: "hand-over" as const, peer: MAC_B, old: "person-b-1", new: "person-b-2", sig: "s", by: { mac: MAC_B, key: KEY_B, at: 0, person: true } };
+    expect(broken(b.m, next, over)).toEqual([]);
+    expect(broken(b.m, next)).toEqual([23]);
+    expect(broken(b.m, next, { ...over, by: { ...over.by, person: false } })).toEqual([23]);
+    expect(broken(b.m, next, { ...over, by: { ...over.by, key: "stolen" } })).toEqual([9, 23]);
+    expect(broken(b.m, next, { ...over, old: "person-b-0" })).toEqual([23]);
+    expect(broken(b.m, next, { ...over, by: { ...over.by, mac: MAC_C } })).toEqual([9, 23]);
+  });
+});
+

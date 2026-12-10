@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import type { Runner } from "./run.ts";
+import { type Handover, handoverOf } from "./handover.ts";
 import { signsInProcess, skKeyProblem } from "./sshsig.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
@@ -67,13 +68,16 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
 
 // This Mac's person key, as the app at app prints it (Taskbox --person-key): its line, and changed when it isn't
 // the key pinned for this Mac, which the person must accept in the app first. undefined when the app can't say.
-// No file is read for it: a key put in this account's files is never taken.
-export async function appPersonKey(run: Runner, app: string, home: string): Promise<{ key: string; changed?: true } | undefined> {
+// No file is read for it: a key put in this account's files is never taken. A second line says what became of
+// the key from before rc.6, while its handover to this one isn't done (handover.ts).
+export async function appPersonKey(run: Runner, app: string, home: string): Promise<{ key: string; changed?: true; handover?: Handover } | undefined> {
   const r = await run([join(app, "Contents", "MacOS", "Taskbox"), PERSON_ARG], { limitMs: 30_000, maxBytes: 4_000, env: { HOME: home } }).catch(() => undefined);
-  const w = r?.code === 0 ? r.stdout.trim().split(/\s+/) : [];
+  const lines = r?.code === 0 ? r.stdout.trim().split("\n") : [];
+  const w = (lines[0] ?? "").trim().split(/\s+/);
   const changed = w[0] === "changed";
   const key = w.slice(changed ? 1 : 0, changed ? 3 : 2).join(" ");
-  return skKeyProblem(key) ? undefined : { key, ...(changed ? { changed } : {}) };
+  const handover = handoverOf(lines[1]);
+  return skKeyProblem(key) ? undefined : { key, ...(changed ? { changed } : {}), ...(handover ? { handover } : {}) };
 }
 
 // Presence-free (-t none), so the background process can sign. The label is new (deviceLabel), so the one key

@@ -867,6 +867,7 @@ const unpaired = (c: Ctx) => {
   delete p.key;
   delete p.personKey;
   delete p.newKey;
+  delete p.handover;
   delete p.code;
   delete p.codeSince;
   delete p.askedKey;
@@ -892,6 +893,7 @@ const pairingRows: Row[] = [
       p.key = p.askedKey!;
       if (p.askedPerson) p.personKey = p.askedPerson;
       else delete p.personKey;
+      delete p.handover;
       p.watchingSince = c.now;
       delete p.code;
       delete p.codeSince;
@@ -927,6 +929,22 @@ const pairingRows: Row[] = [
   },
   { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c), false) },
   { id: "P7", dim: "pairing", on: ["forget"], from: ["key-changed"], to: "not-paired", guard: local, run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  // A paired Mac's person key moves only by its own handover: signed by its device key (the channel), and by the
+  // person key pinned here, with its person's yes (checked by the shell, which then marks by.person).
+  {
+    id: "P8", dim: "pairing", on: ["hand-over"], from: ["paired"], to: "paired",
+    guard: (c) => {
+      const e = E<"hand-over">(c);
+      const pinned = c.m.peers[c.key]!.personKey;
+      if (who(c) !== c.key) return say("pair.handover-not-own", { mac: who(c), peer: c.key });
+      if (!e.by.person) return say("pair.handover-unsigned", { mac: c.key });
+      return pinned === e.old || pinned === e.new ? undefined : say("pair.handover-other-key", { mac: c.key, me: c.m.self.name });
+    },
+    run: (c) => void (c.m.peers[c.key]!.personKey = E<"hand-over">(c).new),
+  },
+  // This Mac's side: which paired Macs still pin its old person key, until each takes the handover.
+  { id: "P9", dim: "pairing", on: ["handover-due"], from: ["paired"], to: "paired", run: (c) => void (c.m.peers[c.key]!.handover = E<"handover-due">(c).lost ? "lost" : "due") },
+  { id: "P9", dim: "pairing", on: ["handover-taken"], from: ["paired"], to: "paired", run: (c) => void delete c.m.peers[c.key]!.handover },
 ];
 
 // --- Session (macOS's; checked, never changed by taskbox) ------------------------------------------------

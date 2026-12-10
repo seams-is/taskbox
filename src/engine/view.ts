@@ -263,6 +263,8 @@ export function view(m: Model, now: number): View {
     if (p.headline?.word === "Needs you") needsYou.push({ mac: p.name, text: p.headline.detail, action: p.headline.action ?? "" });
     const read = m.peers[p.name]!.read;
     if (p.reach === "fresh") for (const i of read?.status.items ?? []) if (i.state === "asking") needsYou.push({ mac: p.name, text: say("item.asks", { id: i.id, from: i.from }), action: "Approve or Deny", id: i.id });
+    // It still trusts this Mac's old approval key, and no handover can be made for it (src/shell/handover.ts).
+    if (m.peers[p.name]!.pairing === "paired" && m.peers[p.name]!.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });
     if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: say("pair.new-key-alarm", { mac: p.name }) });
     for (const id of p.lostContact) alarms.push({ kind: "lost-contact", peer: p.name, id, since: read?.at, text: say("item.lost-contact", { id, mac: p.name }) });
   }

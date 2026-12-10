@@ -200,6 +200,7 @@ export class Peers {
 
   // Each paired Mac's status, every 15 s. Silence changes nothing: Reach is computed from the last answer's age.
   async readPeers(): Promise<void> {
+    this.a.handovers();
     await Promise.all(this.paired().map((p) => this.readPeer(p)));
   }
 
@@ -221,7 +222,32 @@ export class Peers {
       return `${peer} answered a status taskbox can't read`;
     }
     this.a.apply({ type: "peer-answered", peer, key: a.key, protocol, status: s });
+    if (this.a.model.peers[peer]?.handover === "due") void this.handOver(peer);
     return undefined;
+  }
+
+  // This Mac's person key handover (handover.ts), to a paired Mac that still pins the old key, once it answers
+  // and says it takes one: one that doesn't yet gets it when it is updated. Inside a message this Mac's device key
+  // signs. Taken: done. Refused with its signed word: it can't take this one, so it must be paired again.
+  private handing = new Set<string>();
+  private async handOver(peer: string): Promise<void> {
+    const h = this.a.d.handover?.();
+    const mine = this.a.myPerson();
+    if (h?.state !== "made" || !mine || this.handing.has(peer) || !this.ops.get(peer)?.includes("hand-over")) return;
+    this.handing.add(peer);
+    try {
+      const a = await this.send(peer, "command", { event: { type: "hand-over", peer: this.me, old: h.old, new: mine, sig: h.sig } });
+      if (a.ok) {
+        this.a.apply({ type: "handover-taken", peer });
+        this.a.d.log(`${peer} took this Mac's new approval key`);
+        this.a.handovers(); // the last to take it: the old key's files go now
+      } else if (!a.unreached && !a.unsigned && a.code !== "busy" && a.code !== "still-pairing") {
+        this.a.notice(say("handover.refused", { mac: peer, why: a.why }));
+        this.a.apply({ type: "handover-due", peer, lost: true });
+      }
+    } finally {
+      this.handing.delete(peer);
+    }
   }
 
   // A command for a paired Mac, signed here. A placement whose reply is lost is retried with the same id

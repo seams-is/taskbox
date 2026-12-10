@@ -41,6 +41,10 @@ enum Copy {
   static let appAcceptKey = "Accept new key"
   // app.person-accept-key (label)
   static let appPersonAcceptKey = "accept this Mac's new approval key"
+  // app.hand-over-key (label)
+  static let appHandOverKey = "Hand over key"
+  // app.person-hand-over (label)
+  static let appPersonHandOver = "hand this Mac's approvals over to its new key, so paired Macs keep trusting them"
   // app.person-offers (label)
   static func appPersonOffers(mac: String, offers: String) -> String { "set \(mac) to offer: \(offers)" }
   // app.offers-none (label)

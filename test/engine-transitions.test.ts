@@ -552,6 +552,40 @@ describe("Pairing", () => {
     expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
   });
 
+  test("P8: a paired Mac hands its own person key over, from the one pinned, with the shell's check; nothing else moves it", () => {
+    const b = installed();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B, person: "person-b-1" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
+    const over = (by: ReturnType<Box["from"]>, old: string, next: string) => ({ type: "hand-over" as const, by, peer: MAC_B, old, new: next, sig: "s" });
+    const checked = b.from(MAC_B);
+    b.no(over(b.from(MAC_B, KEY_B, false), "person-b-1", "person-b-2"), /without its old key's signature/);
+    b.no(over(b.from(MAC_C), "person-b-1", "person-b-2"), /isn't paired/);
+    b.no(over(checked, "person-b-0", "person-b-2"), /doesn't have for it/);
+    expect(b.ok(over(checked, "person-b-1", "person-b-2")).fired).toEqual(["P8(mac-b)"]);
+    expect(b.m.peers[MAC_B]?.personKey).toBe("person-b-2");
+    // Sent again: taken, and nothing changes.
+    b.ok(over(checked, "person-b-1", "person-b-2"));
+    expect(b.m.peers[MAC_B]?.personKey).toBe("person-b-2");
+  });
+
+  test("P9: this Mac marks the paired Macs still pinning its old person key until each takes it; unpairing or pairing again clears it", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    expect(b.ok({ type: "handover-due", peer: MAC_B }).fired).toEqual(["P9(mac-b)"]);
+    b.ok({ type: "handover-due", peer: MAC_C, lost: true });
+    expect([b.m.peers[MAC_B]?.handover, b.m.peers[MAC_C]?.handover]).toEqual(["due", "lost"]);
+    expect(view(b.m, b.now).needsYou.map((n) => n.mac)).toEqual([MAC_C]);
+    b.ok({ type: "handover-taken", peer: MAC_B });
+    expect(b.m.peers[MAC_B]?.handover).toBeUndefined();
+    b.ok({ type: "unpair", by: b.me(), peer: MAC_C });
+    expect(b.m.peers[MAC_C]?.handover).toBeUndefined();
+    b.ok({ type: "handover-due", peer: MAC_B, lost: true });
+    b.ok({ type: "peer-removed", peer: MAC_B });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
+    expect(b.m.peers[MAC_B]?.handover).toBeUndefined();
+    b.no({ type: "handover-due", peer: "mac-z" }, /./);
+  });
+
   test("P.read: a paired Mac's answer is kept as its latest read, and asks for nothing", () => {
     const b = paired(installed());
     const r = answer(b, MAC_B, { items: [{ id: "j9", state: "running", from: BOX, kind: "linux" }] });

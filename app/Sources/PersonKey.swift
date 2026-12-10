@@ -6,6 +6,10 @@
 // them. The agent asks the app for the key (Taskbox --person-key) and never reads one anywhere else.
 // A key that isn't the pinned one is "changed": nothing is approved with it until the person accepts it here,
 // with Touch ID (accept).
+// Before rc.6 the key was a Secure Enclave key whose handle was a file (key/person.key), and paired Macs pinned
+// it at pairing. Its handover (src/shell/handover.ts): the old key signs "old hands over to new", once, with
+// Touch ID or the password (handOver), so paired Macs take the new key with no pairing again. The agent sends
+// the statement, then deletes it and the old key's files once every paired Mac has taken it.
 // Where the key lives is a PersonKeyStore. An app without the entitlement (a dev build, CI's ad hoc build) and
 // every test harness use the stand-in, which never touches the Secure Enclave, keychain or Touch ID.
 import CryptoKit
@@ -175,10 +179,8 @@ enum PersonKey {
   struct Failure: Error { let why: String }
 
   // The key's public line, made now if there is none (making it asks nothing; signing does), and whether it is
-  // other than the pinned one. The first key is pinned as it is made. Before rc.6 the key's handle and public key
-  // were files this account could write: they are never read again, and are removed.
+  // other than the pinned one. The first key is pinned as it is made.
   @discardableResult static func ensure() throws -> (line: String, changed: Bool) {
-    if store is DataProtectionStore { for f in ["person.key", "person.pub"] { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) } }
     let key = try store.load(asking: nil) ?? store.make()
     let line = SSHSig.publicLine(x963: key.x963, application: application)
     guard let pin = store.pinned() else {
@@ -188,11 +190,13 @@ enum PersonKey {
     return (line, pin != line)
   }
 
-  // Taskbox --person-key: what the agent reads, "LINE" or "changed LINE".
+  // Taskbox --person-key: what the agent reads, "LINE" or "changed LINE", then, while the key from before rc.6
+  // is here, a line for its handover.
   static func answer() -> Int32 {
     do {
       let s = try ensure()
       print(s.changed ? "changed \(s.line)" : s.line)
+      if let h = handover() { print(h) }
       return 0
     } catch {
       FileHandle.standardError.write(Data("\((error as? Failure)?.why ?? "\(error)")\n".utf8))
@@ -206,6 +210,39 @@ enum PersonKey {
     guard s.changed else { return }
     _ = try sign("taskbox-person accept\n\(s.line)\n", reason: reason)
     try store.pin(s.line)
+  }
+
+  static var statement: URL { dir.appendingPathComponent("person.handover") }
+  static var oldHandle: URL { dir.appendingPathComponent("person.key") }
+
+  // The old key's handover, as the agent reads it: "handover OLD-LINE SIG-BASE64" once signed; "handover-due"
+  // while the old key is here to sign with; "handover-lost" when it is gone or can't be read (each paired Mac
+  // must then be paired again). Only the release's store has one: the old key was never a stand-in's.
+  static func handover() -> String? {
+    guard store is DataProtectionStore else { return nil }
+    if let s = try? String(contentsOf: statement, encoding: .utf8) { return "handover \(s)" }
+    let fm = FileManager.default
+    if fm.fileExists(atPath: oldHandle.path) { return EnclaveFileStore(handle: oldHandle).load(asking: nil) == nil ? "handover-lost" : "handover-due" }
+    return fm.fileExists(atPath: dir.appendingPathComponent("person.pub").path) ? "handover-lost" : nil
+  }
+
+  // The old key signs its handover to the new one: Touch ID or the password, once. Kept beside it until the agent
+  // has given it to every paired Mac.
+  static func handOver(reason: String) throws {
+    guard store is DataProtectionStore, !FileManager.default.fileExists(atPath: statement.path) else { return }
+    guard let old = EnclaveFileStore(handle: oldHandle).load(asking: reason) else {
+      throw Failure(why: "this Mac's approval key from before can't be read, so paired Macs must be paired again: unpair each, then pair again")
+    }
+    let new = try ensure().line
+    let oldLine = SSHSig.publicLine(x963: old.x963, application: application)
+    let sig: String
+    do {
+      sig = try SSHSig.armoured(message: Data("taskbox-person handover v1\n\(oldLine)\n\(new)\n".utf8), namespace: namespace, x963: old.x963, application: application, flags: 0x01,
+                                counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: old.sign)
+    } catch {
+      throw Failure(why: "Touch ID or the password wasn't given, so nothing was done.")
+    }
+    try write(Data("\(oldLine) \(Data(sig.utf8).base64EncodedString())".utf8), to: statement)
   }
 
   static func write(_ data: Data, to url: URL) throws {

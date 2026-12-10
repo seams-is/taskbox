@@ -13,6 +13,7 @@ import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
 import { appPersonKey, type DeviceKey, enclaveKey } from "./keys.ts";
+import { type Handover, HANDOVER_FILES } from "./handover.ts";
 import type { Proof } from "./person.ts";
 import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
@@ -319,6 +320,7 @@ export interface ShellParts {
   uid: number;
   key: DeviceKey;
   person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
+  handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
   host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined };
   executors: Executor[];
   transport: Transport;
@@ -345,7 +347,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   let made: Agent | undefined;
   const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
-    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), host: p.host, transport: p.transport, executors: p.executors,
+    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
@@ -440,8 +442,9 @@ export async function runAgent(exe: string): Promise<never> {
   const app = DEV ? bundleOf(exe) ?? "" : APP;
   const host = { ...base, facts: async () => {
     const f = await base.facts();
-    if (personNow?.changed) void readPerson();
-    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...(personNow?.changed ? ["person-key" as const] : [])] };
+    const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");
+    if (personNow?.changed || signing) void readPerson();
+    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...(personNow?.changed ? ["person-key" as const] : []), ...(signing ? ["person-handover" as const] : [])] };
   } };
   const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
@@ -450,10 +453,12 @@ export async function runAgent(exe: string): Promise<never> {
   }
   // The person key, from the app, which alone reads it from its protected keychain. Read again while there is
   // none yet or it is changed (Needs you: the person accepts it in the app, and the next read finds it accepted).
-  let personNow: { key: string; changed?: true } | undefined;
+  let personNow: { key: string; changed?: true; handover?: Handover } | undefined;
   let reading: Promise<void> | undefined;
   const readPerson = () => (reading ??= appPersonKey(realRun, app, home).then((k) => void (personNow = k)).finally(() => (reading = undefined)));
   await readPerson();
+  // The old key's handover, while its files are there: the agent deletes them once it is done (handover.ts).
+  const handover = () => (HANDOVER_FILES.some((f) => existsSync(join(paths.key, f))) ? personNow?.handover : undefined);
   const person = () => {
     if (!personNow || personNow.changed) void readPerson();
     return personNow?.changed ? undefined : personNow?.key;
@@ -475,7 +480,7 @@ export async function runAgent(exe: string): Promise<never> {
   const restarter = DEV ? undefined : new Restarter({ run: realRun, app: APP, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      paths, clock: realClock, uid, key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),

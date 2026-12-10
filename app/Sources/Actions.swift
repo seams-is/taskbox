@@ -39,6 +39,24 @@ enum Person {
     return Reply(why: why)
   }
 
+  // The old approval key hands over to the new one (PersonKey.handOver): Touch ID or the password, once.
+  static func handOver() async -> Reply {
+    let why = await Task.detached { () -> String? in
+      do {
+        try PersonKey.handOver(reason: Copy.appPersonHandOver)
+        return nil
+      } catch {
+        return (error as? PersonKey.Failure)?.why ?? error.localizedDescription
+      }
+    }.value
+    guard let why else {
+      var done = Reply(why: "")
+      (done.ok, done.why) = (true, nil)
+      return done
+    }
+    return Reply(why: why)
+  }
+
   // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
   static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private"]
   static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {
@@ -75,6 +93,21 @@ enum Person {
     case let .failure(f): return Reply(why: f.why)
     }
     return await Agent.ask(req)
+  }
+}
+
+// After the update to rc.6, while paired Macs still trust the old approval key, the app asks for the handover
+// once by itself (Touch ID or the password); Hand over key in the menu asks again.
+@MainActor enum PersonHandover {
+  private static var asked = false
+
+  static func update(_ s: Snapshot) {
+    guard !asked, s.view.needsYou.contains(where: { $0.mac == s.name && $0.action == Copy.appHandOverKey }) else { return }
+    asked = true
+    Task { @MainActor in
+      NSApp.activate()
+      _ = await Person.handOver()
+    }
   }
 }
 

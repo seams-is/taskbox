@@ -260,6 +260,21 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       return took && !w ? say("invariant.whole-mac-none", { id: took.id }) : undefined;
     },
   },
+  {
+    // A paired Mac's person key, pinned at pairing, moves only by that Mac's own handover from the key pinned:
+    // sent with its pinned device key, and signed by the old person key with its person's yes.
+    n: 23, name: "A paired Mac's approval key moves only by its own signed handover",
+    check: (m, c) => {
+      const e = c.event;
+      for (const p of Object.values(m.peers)) {
+        const was = c.prev.peers[p.name];
+        if (was?.pairing !== "paired" || p.pairing !== "paired" || was.personKey === p.personKey) continue;
+        const ok = e.type === "hand-over" && e.peer === p.name && e.by.mac === p.name && e.by.key === was.key && e.by.person === true && e.old === was.personKey && e.new === p.personKey;
+        if (!ok) return say("invariant.person-key-swapped", { mac: p.name });
+      }
+      return undefined;
+    },
+  },
 ];
 
 export function checkInvariants(m: Model, c: StepContext): Broken[] {

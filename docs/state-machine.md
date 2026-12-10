@@ -246,6 +246,8 @@ stateDiagram-v2
 | P.read | peer-answered | paired | paired |
 | P6 | pair | key-changed | pairing |
 | P7 | forget | key-changed | not-paired |
+| P8 | hand-over | paired | paired |
+| P9 | handover-due, handover-taken | paired | paired |
 
 ## Session (macOS's, checked only)
 
@@ -341,3 +343,4 @@ stateDiagram-v2
 - 20: Finished work is kept for its time, and no longer
 - 21: Setup goes in order
 - 22: Whole-Mac work is never in taskbox's own account
+- 23: A paired Mac's approval key moves only by its own signed handover

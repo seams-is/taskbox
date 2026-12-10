@@ -92,6 +92,8 @@ struct MenuContent: View {
           Button("Resume") { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
         } else if n.action == Copy.appAcceptKey && on == nil {
           Button(Copy.appAcceptKey) { act { await Person.acceptKey() } }
+        } else if n.action == Copy.appHandOverKey && on == nil {
+          Button(Copy.appHandOverKey) { act { await Person.handOver() } }
         } else if n.action == "Pair again" {
           Button("Pair again") { show("add", n.mac) }
         } else if setupSteps.contains(n.action) || (n.action == "Set up" && on == nil) {
