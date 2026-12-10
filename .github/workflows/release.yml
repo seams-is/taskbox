@@ -1,14 +1,13 @@
 # A taskbox release, start to finish: run by a push of a tag vX.Y.Z[-rc.N] on main, once the owner merges the
-# release PR. The owner approves the run (the release environment: their review, no admin bypass, v* tags only),
-# and that is the one human step. The release job builds the engine and Taskbox.app, signs them with Developer ID,
-# notarizes and staples the app, zips it for Sparkle and signs the zip with Sparkle's EdDSA key, builds, signs,
-# notarizes and staples the first-install pkg, and publishes the release. The pages job then publishes the appcast
-# every Mac's Sparkle reads (app/Info.plist SUFeedURL). Secrets live only in the release environment, and only the
-# steps that need one read it. docs/release.md says how they are set.
+# release PR. The release job builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples
+# the app and the first-install pkg, and leaves a draft release with the zip, the pkg and appcast.xml, whose new item
+# is unsigned. No Sparkle key is here: it is only in the owner's login Keychain. The owner checks and publishes the
+# draft with bun release/publish.ts VERSION, which signs the zip and the feed; pages.yml then serves that feed.
+# Secrets live only in the release environment (runs from v* tags only), and only the steps that need one read it.
+# docs/release.md says how they are set.
 # The bridge (v4.0.0-rc.6 only): while signers/allowed_signers is in the tree, Macs on rc.5 still update with
 # taskbox's own updater, which takes a release only with a statement signed by that key (Touch ID). The run then
-# also writes that statement, unsigned, and leaves the release as a draft with no appcast; the owner runs
-# bun release/bridge.ts VERSION to sign the statement and publish.
+# also writes that statement, unsigned; the owner runs bun release/bridge.ts VERSION, which signs it as well.
 
 name: release
 
@@ -31,8 +30,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    outputs:
-      bridge: ${{ steps.check.outputs.bridge }}
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -88,22 +85,14 @@ jobs:
           trap 'rm -f "$NOTARY_KEY_FILE" "$PROFILE"' EXIT
           release/build.sh "$RUNNER_TEMP/out" --notarize
           rm -f "$RUNNER_TEMP/out/engine"
-      - name: The zip signed for Sparkle, and the appcast with it
+      - name: The appcast, its new item unsigned (the owner signs it with release/publish.ts)
         shell: bash
-        env:
-          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
         run: |
           set -euo pipefail
-          sparkle="$HOME/Library/Caches/taskbox-build/sparkle-$(plutil -extract sparkle.sha256 raw -o - versions.json)"
           zip="$RUNNER_TEMP/out/Taskbox-v${VERSION}.zip"
-          signed=$(printf '%s\n' "$SPARKLE_ED_KEY" | "$sparkle/bin/sign_update" --ed-key-file - "$zip")
-          mkdir -p "$RUNNER_TEMP/pages"
           published=()
           if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" https://seams-is.github.io/taskbox/appcast.xml; then published=("$RUNNER_TEMP/published.xml"); fi
-          # appcast.ts checks the signature against the key the app pins (app/Info.plist SUPublicEDKey), so a
-          # secret that doesn't match it fails here, before anything is published.
-          bun release/appcast.ts "$VERSION" "$zip" "$signed" ${published[@]+"${published[@]}"} > "$RUNNER_TEMP/pages/appcast.xml"
-          cp "$RUNNER_TEMP/pages/appcast.xml" "$RUNNER_TEMP/out/appcast.xml"
+          bun release/appcast.ts "$VERSION" "$zip" ${published[@]+"${published[@]}"} > "$RUNNER_TEMP/out/appcast.xml"
       - name: The bridge, for Macs on rc.5 (only while signers/allowed_signers is in the tree)
         if: steps.check.outputs.bridge == 'true'
         shell: bash
@@ -120,16 +109,15 @@ jobs:
           [ "$number" != "null" ] || { echo "::error::$GITHUB_SHA isn't the merge of a PR into main"; exit 1; }
           bun release/draft.ts "$VERSION" "$GITHUB_SHA" "$(git rev-parse "${GITHUB_SHA}^{tree}")" "$out/taskbox-v${VERSION}.tar.gz" "$number" "$merged" "$title" "$out/Taskbox-v${VERSION}.pkg" "$out/signers-revokes.json" > "$out/statement.json"
           cat "$out/statement.json"
-      - name: The release
+      - name: The release, as a draft
         shell: bash
         env:
           BRIDGE: ${{ steps.check.outputs.bridge }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          flags=(--verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}.")
+          flags=(--draft --verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}.")
           [[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)
-          [ "$BRIDGE" != true ] || flags+=(--draft)
           gh release create "v${VERSION}" "${flags[@]}" "$out"/*
           {
             echo "### v${VERSION}"
@@ -137,25 +125,6 @@ jobs:
             echo '```'
             (cd "$out" && shasum -a 256 -- *)
             echo '```'
-            [ "$BRIDGE" != true ] || printf '\nA draft: run `bun release/bridge.ts %s` in Terminal to sign its statement for Macs on rc.5 and publish it.\n' "$VERSION"
+            script=publish; [ "$BRIDGE" != true ] || script=bridge
+            printf '\nA draft: run `bun release/%s.ts %s` in Terminal, from an up-to-date clone, to check it, sign it and publish it.\n' "$script" "$VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: steps.check.outputs.bridge != 'true'
-        with:
-          path: ${{ runner.temp }}/pages
-
-  # The appcast on GitHub Pages: https://seams-is.github.io/taskbox/appcast.xml.
-  pages:
-    needs: release
-    if: needs.release.outputs.bridge != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

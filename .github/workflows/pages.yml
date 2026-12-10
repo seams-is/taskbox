@@ -1,0 +1,47 @@
+# The Sparkle feed on GitHub Pages (https://seams-is.github.io/taskbox/appcast.xml): once the owner publishes a
+# release with release/publish.ts, this serves the appcast.xml attached to it. Every Mac checks the feed's signature
+# against the key its app pins (SURequireSignedFeed), so this job is only transport; it still refuses a feed with no
+# signature, which no Mac would take.
+
+name: pages
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: The release's signed appcast.xml
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pages"
+          gh release download "$TAG" --pattern appcast.xml --dir "$RUNNER_TEMP/pages"
+          grep -q '^<!-- sparkle-signatures:$' "$RUNNER_TEMP/pages/appcast.xml" || { echo "::error::$TAG's appcast.xml isn't signed: publish releases with bun release/publish.ts"; exit 1; }
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/pages
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

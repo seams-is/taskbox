@@ -70,28 +70,41 @@ describe("the release workflow", () => {
 
   test("runs only from a v* tag, one at a time, in the release environment, with only what it writes", () => {
     expect(w.on).toEqual({ push: { tags: ["v*"] } });
+    expect(Object.keys(w.jobs)).toEqual(["release"]);
     expect(w.jobs.release!.environment).toBe("release");
     expect(w.jobs.release!.permissions).toEqual({ contents: "write", "pull-requests": "read" });
-    expect(w.jobs.pages!.environment).toMatchObject({ name: "github-pages" });
-    expect(w.jobs.pages!.permissions).toEqual({ pages: "write", "id-token": "write" });
-    expect(w.jobs.pages!.steps!.map((s) => s.uses?.split("@")[0])).toEqual(["actions/deploy-pages"]);
   });
 
-  test("each secret is read by the one step that needs it", () => {
+  test("each secret is read by the one step that needs it, and none is a Sparkle key", () => {
     expect(Object.keys(named("signing keychain").env!)).toEqual(["DEVELOPER_ID_P12", "DEVELOPER_ID_P12_PASSWORD"]);
     expect(Object.keys(named("notarized").env!)).toEqual(["NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER", "DEVELOPER_ID_PROFILE"]);
-    expect(Object.keys(named("signed for Sparkle").env!)).toEqual(["SPARKLE_ED_KEY"]);
     for (const s of steps) if (s.run?.includes("set -x")) throw new Error("a step traces its commands, secrets and all");
+    for (const { f, text } of flows) expect({ f, sparkleKey: /SPARKLE_ED_KEY|ed-key-file|sign_update/.test(text) }).toEqual({ f, sparkleKey: false });
+    expect(read("release/setup-github.sh")).not.toContain("SPARKLE_ED_KEY");
   });
 
-  test("builds and notarizes, signs for Sparkle, publishes, and the appcast follows unless the release is the rc.5 bridge", () => {
+  test("builds and notarizes, writes the appcast unsigned, and always leaves a draft for the owner to sign and publish", () => {
     expect(named("notarized").run).toContain('release/build.sh "$RUNNER_TEMP/out" --notarize');
-    expect(named("signed for Sparkle").run).toContain('"$sparkle/bin/sign_update" --ed-key-file - "$zip"');
-    expect(named("signed for Sparkle").run).toContain("bun release/appcast.ts");
+    expect(named("appcast").run).toContain('bun release/appcast.ts "$VERSION" "$zip"');
+    expect(named("The release").run).toContain('flags=(--draft --verify-tag');
     expect(named("The release").run).toContain('[[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)');
-    expect(named("The release").run).toContain('[ "$BRIDGE" != true ] || flags+=(--draft)');
     expect(named("The bridge").if).toBe("steps.check.outputs.bridge == 'true'");
-    expect(w.jobs.pages!.if).toBe("needs.release.outputs.bridge != 'true'");
+    expect(steps.some((s) => s.uses?.includes("pages"))).toBe(false);
+  });
+});
+
+describe("the pages workflow", () => {
+  const w = parse(read(".github/workflows/pages.yml"));
+  const j = w.jobs.pages!;
+
+  test("serves the signed appcast.xml of a release once it is published, and nothing else", () => {
+    expect(w.on).toEqual({ release: { types: ["published"] } });
+    expect(Object.keys(w.jobs)).toEqual(["pages"]);
+    expect(j.environment).toMatchObject({ name: "github-pages" });
+    expect(j.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
+    expect(j.steps!.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/upload-pages-artifact", "actions/deploy-pages"]);
+    expect(j.steps![0]!.run).toContain('gh release download "$TAG" --pattern appcast.xml');
+    expect(j.steps![0]!.run).toContain("sparkle-signatures");
   });
 });
 
@@ -99,6 +112,13 @@ describe("the release's keys and pins", () => {
   test("the app pins Sparkle's feed and checks every hour, with automatic installs and the archive checked before it is unpacked", () => {
     const plist = read("app/Info.plist");
     for (const k of ["SUFeedURL</key><string>https://seams-is.github.io/taskbox/appcast.xml<", "SUEnableAutomaticChecks</key><true/>", "SUAutomaticallyUpdate</key><true/>", "SUVerifyUpdateBeforeExtraction</key><true/>", "SUScheduledCheckInterval</key><integer>3600<", "SUEnableSystemProfiling</key><false/>", "SUPublicEDKey</key>"]) expect(plist).toContain(k);
+  });
+
+  test("the app takes only a feed signed by the key it pins, with no recovery to an unsigned feed", () => {
+    const plist = read("app/Info.plist");
+    expect(plist).toContain("<key>SURequireSignedFeed</key><true/>");
+    expect(plist).toContain("<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>");
+    expect(read(".github/workflows/release.yml")).toContain("app/Info.plist pins no Sparkle key (SUPublicEDKey)");
   });
 
   test("Sparkle is pinned by hash, embedded without its XPC services, and signed inside out", () => {
