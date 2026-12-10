@@ -1,5 +1,5 @@
-// A release runs only from /Applications/Taskbox.app, as the engine does (src/shell/placement.ts): the pkg puts
-// Softnet and the CLI link beside that copy, and macOS keeps one background item per bundle ID, so a copy
+// A release runs only from Taskbox.app in ~/Applications or /Applications, as the engine does
+// (src/shell/placement.ts): the pkg puts Softnet and the CLI link beside that copy, and macOS keeps one background item per bundle ID, so a copy
 // elsewhere would take it over without them. A dev build (its own bundle ID, Identity) and a build signed ad hoc
 // (the tests) run anywhere.
 import Foundation
@@ -29,11 +29,22 @@ enum Heal {
 }
 
 enum Placement {
-  static let installed = "/Applications/Taskbox.app"
+  // The two places a release runs from (src/shell/update/app.ts). Sparkle replaces an app with no admin only
+  // when the account may write the app's folder too, so the pkg puts it in ~/Applications for a standard account
+  // (or one that keeps Taskbox there already), else in /Applications.
+  static let system = "/Applications/Taskbox.app"
+  static func home(_ dir: String = NSHomeDirectory()) -> String { dir + "/Applications/Taskbox.app" }
+  static var places: [String] { [home(), system] }
 
   // team: the team that signed this app, "" when ad hoc, nil when it can't be read (then it counts as a release).
-  static func runs(team: String?, bundle: String, dev: Bool = Identity.dev) -> Bool {
-    dev || bundle == installed || team == ""
+  static func runs(team: String?, bundle: String, dev: Bool = Identity.dev, places: [String] = places) -> Bool {
+    dev || places.contains(bundle) || team == ""
+  }
+
+  // Where a copy outside both places goes, by the pkg's rule: over the installed one, else /Applications when
+  // this account may write it, else ~/Applications.
+  static func destination(installed: String?, canWriteSystem: Bool, home: String) -> String {
+    installed ?? (canWriteSystem ? system : home)
   }
 
   enum Offer: Equatable { case move, openInstalled, neither }

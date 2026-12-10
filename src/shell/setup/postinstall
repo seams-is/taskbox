@@ -2,7 +2,10 @@
 # taskbox's pkg postinstall. Installer.app runs it as root once the payload is placed: the one admin approval.
 # It records the Mac's one taskbox account machine-wide, by UID and GeneratedUID, in a root-owned file every
 # account can read (src/shell/setup/binding.ts reads it), lets only that account open Softnet's folder, and gives
-# that account the app, so later updates need no admin.
+# that account the app where it can update it, so later updates need no admin: Sparkle replaces an app with no
+# admin only when the account may write the app's folder too. So a standard account, which can't write
+# /Applications, gets it in its own ~/Applications (the taskbox command then links there); so does an account that
+# keeps Taskbox there already. Else it stays in /Applications.
 # The account is the one at the screen. A Mac already bound to an account that still exists keeps it: changing
 # the account means Remove, then install again. Nothing else on the Mac is changed.
 # Root acts only on files and folders that are root's alone: a symlink, a folder others may write, or a file that
@@ -23,11 +26,11 @@ say() { echo "taskbox postinstall: $*"; }
 # Run as root, always. TASKBOX_POSTINSTALL_TEST=DIR, and only when not root: a made-up Mac in the volume ($3),
 # owned by the test's user, with DIR's stand-ins for dscl and the screen's owner (test/postinstall.test.ts).
 if [ "$(/usr/bin/id -u)" = 0 ]; then
-  OWNER=0 DSCL=/usr/bin/dscl CONSOLE=/dev/console
+  OWNER=0 DSCL=/usr/bin/dscl CONSOLE=/dev/console SUDO=/usr/bin/sudo
 else
   B=${TASKBOX_POSTINSTALL_TEST:-}
   [ -n "$B" ] || { say "failed: only Installer runs this, as root"; exit 1; }
-  OWNER=$(/usr/bin/id -u) DSCL=$B/dscl CONSOLE=$B/console
+  OWNER=$(/usr/bin/id -u) DSCL=$B/dscl CONSOLE=$B/console SUDO=$B/sudo
 fi
 # --- root's own (the same in the preinstall and Remove's script: test/root-files.test.ts checks)
 # enter DIR: DIR is a real folder (no symlink) that OWNER owns and no one else may write, and the shell is now in
@@ -79,6 +82,13 @@ if ! { printf '{"uid":%s,"guid":"%s","name":"%s"}\n' "$uid" "$guid" "$user" > "$
 fi
 say "recorded $user (UID $uid) as this Mac's taskbox account"
 status=0
+# What is done in the account's home folder, the account does: root follows nothing there.
+as_user() { "$SUDO" -n -u "#$uid" -- "$@"; }
+home=$("$DSCL" . -read "/Users/$user" NFSHomeDirectory 2> /dev/null | /usr/bin/sed -n 's/^NFSHomeDirectory: //p')
+place=$APPS
+case "$home" in
+  /?*) if ! as_user /bin/test -w "$APPS" || as_user /bin/test -e "$VOLUME$home/Applications/Taskbox.app"; then place="$VOLUME$home/Applications"; fi ;;
+esac
 
 # Softnet: root's and setuid, as the pkg placed it, in a folder of root's that only this account may open (one
 # ACL entry). Nothing is changed unless the folder and the file are exactly that.
@@ -97,8 +107,9 @@ if [ -e softnet ] || [ -L softnet ]; then
   if /bin/rm -rf softnet; then say "removed the old Softnet folder, $DIR/softnet"; else say "can't remove the old Softnet folder, $DIR/softnet. $BUG"; status=1; fi
 fi
 
-# The app becomes the account's, so it updates itself. The account may write /Applications (an admin can), so it
-# could swap the app for a folder holding a hard link to a file of root's, which a chown -R would then give it.
+# The app becomes the account's, so it updates itself, then goes to its place. The account may write /Applications
+# (an admin can), so it could swap the app for a folder holding a hard link to a file of root's, which a chown -R
+# would then give it.
 # So the app is first moved, by rename, into a folder here that only root can open, where nothing can change it.
 # There it must be the same folder (device and inode) and hold no file with a second link and nothing but files,
 # folders and symlinks; then it is given to the account (chown -R -P follows no symlink) and moved back.
@@ -122,17 +133,49 @@ give_app() {
     say "can't give Taskbox.app to $user, so it can't update itself. $BUG"
     ok=1
   fi
+  if [ $ok -eq 0 ] && [ "$place" != "$APPS" ]; then
+    if to_home; then
+      /bin/rm -rf "$hold"
+      say "gave Taskbox.app to $user, in $place, so it updates without an admin"
+      return 0
+    fi
+    say "can't put Taskbox.app in $place, so it stays in $APPS, where each update asks for an admin. Open the installer again; if it happens again, this is a bug: report it at https://github.com/seams-is/taskbox/issues, with /var/log/install.log attached."
+    place=$APPS ok=1
+  fi
   /bin/mv -n "$hold/Taskbox.app" "$APPS/"
   if [ -e "$hold/Taskbox.app" ] || [ -L "$hold/Taskbox.app" ]; then
     /bin/rm -rf "$hold"
     say "something was put at $APP while the installer ran, so Taskbox.app couldn't go back: delete $APP, then open the installer again."
     return 1
   fi
-  /bin/rmdir "$hold"
+  /bin/rm -rf "$hold"
   [ $ok -eq 0 ] && say "gave Taskbox.app to $user, so it updates without an admin"
   return $ok
 }
+# The account moves the app, already its own, from the held folder (made its own for that) to ~/Applications.
+# A copy there before goes first into the held folder, to be deleted. 1 if not done; the app is then still held.
+to_home() {
+  /usr/sbin/chown "$uid" "$hold" && as_user /bin/mkdir -p "$place" || return 1
+  if as_user /bin/test -e "$place/Taskbox.app" -o -L "$place/Taskbox.app"; then as_user /bin/mv "$place/Taskbox.app" "$hold/old.app" || return 1; fi
+  as_user /bin/mv -n "$hold/Taskbox.app" "$place/" && [ ! -e "$hold/Taskbox.app" ] && [ ! -L "$hold/Taskbox.app" ] || return 1
+  as_user /bin/rm -rf "$hold/old.app"
+  return 0
+}
 give_app || status=1
+
+# The taskbox command links to the app where it is. The pkg's link names /Applications: in ~/Applications a new
+# link is made here, in root's folder, then renamed over it, only in a /usr/local/bin that is root's alone.
+relink() {
+  target="$home/Applications/Taskbox.app/Contents/Helpers/taskbox"
+  here=$(/bin/pwd -P)
+  /bin/rm -f taskbox-link
+  /bin/ln -s "$target" taskbox-link || { say "can't link the taskbox command to $target. $BUG"; return 1; }
+  (enter "$VOLUME/usr/local/bin" && /bin/mv -fh "$here/taskbox-link" taskbox) && return 0
+  /bin/rm -f taskbox-link
+  say "the taskbox command, /usr/local/bin/taskbox, still links to $APP, as its folder isn't root's alone: link it yourself with ln -sfh '$target' /usr/local/bin/taskbox"
+  return 1
+}
+if [ "$place" != "$APPS" ]; then relink || status=1; fi
 
 # Over a taskbox already running: the old app quits, so the new one opens below. Its background process is
 # left running: it restarts on the new version by itself once no job or service runs (the new app restarts one
@@ -144,6 +187,6 @@ if [ "$VOLUME" = "" ] && /usr/bin/pkill -U "$uid" -x Taskbox; then
 fi
 # Open the app for the person at the screen: it registers taskbox's background process and opens setup.
 if [ "$VOLUME" = "" ] && [ "$(/usr/bin/stat -f %Su /dev/console)" = "$user" ]; then
-  /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/open "$APP" || say "open Taskbox from Applications to finish setting up"
+  /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/open "$place/Taskbox.app" || say "open Taskbox from Applications to finish setting up"
 fi
 exit $status

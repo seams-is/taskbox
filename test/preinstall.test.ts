@@ -75,6 +75,25 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     expect(there(root, "Users/alice/Library/Application Support/taskbox/state.json")).toBe(true);
   });
 
+  test("v3's command link goes; taskbox v4's stays, into /Applications or an account's ~/Applications", () => {
+    for (const [target, kept] of [
+      ["/opt/taskbox/bin/taskbox", false],
+      ["/Applications/Taskbox.app/Contents/Helpers/taskbox", true],
+      ["/Users/alice/Applications/Taskbox.app/Contents/Helpers/taskbox", true],
+    ] as const) {
+      const root = mkdtempSync(join(tmpdir(), "pre-root-"));
+      const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
+      dirs.push(root, bin);
+      chmodSync(root, 0o755);
+      stubs(bin, {});
+      put(root, "opt/taskbox-keys/k"); // v3 is here
+      mkdirSync(join(root, "usr/local/bin"), { recursive: true, mode: 0o755 });
+      symlinkSync(target, join(root, "usr/local/bin/taskbox"));
+      expect([target, run(root, bin).code]).toEqual([target, 0]);
+      expect([target, there(root, "usr/local/bin/taskbox")]).toEqual([target, kept]);
+    }
+  });
+
   test("a v3 box and a v3 Mac: v3's parts go, a person's things stay, and the report says which", () => {
     const root = mkdtempSync(join(tmpdir(), "pre-root-"));
     const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));

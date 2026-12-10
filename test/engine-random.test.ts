@@ -2,7 +2,7 @@
 // step refused for breaking an invariant (that would mean a guard let something through), the invariants hold
 // on the model as it stands, and every Mac's view shows one of the nine words.
 import { expect, test } from "bun:test";
-import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, view, WORDS } from "../src/engine/index.ts";
+import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stored, view, WORDS } from "../src/engine/index.ts";
 import type { Ctx, Row } from "../src/engine/tables.ts";
 import { ACCOUNT, ALL_OFFERS, BOX, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
 
@@ -14,6 +14,15 @@ function rng(seed: number) {
     s ^= s << 5;
     return (s >>> 0) / 4294967296;
   };
+}
+
+// step copies the model only once a row fires, so a guard that wrote to it would change the caller's: frozen, it throws.
+function freeze<T>(x: T): T {
+  if (x && typeof x === "object" && !Object.isFrozen(x)) {
+    Object.freeze(x);
+    for (const v of Object.values(x)) freeze(v);
+  }
+  return x;
 }
 
 function walk(seed: number, steps: number, fired: Set<string>): { taken: number; refused: number } {
@@ -130,7 +139,9 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     // folders go (W.files, B.prune), and an id pruned may be used again.
     now += r() < 0.01 ? pick([8 * 24 * H, 31 * 24 * H]) : pick([0, 0, S, S, 15 * S, 15 * S, 41 * S, M, 2 * M, 4 * M, 20 * M]);
     const e = pick(events)();
-    const res = step(m, e, now);
+    const res = step(freeze(m), e, now);
+    // What the shell saves on: exactly when what stored() gives changed.
+    expect([e.type, res.storedChanged]).toEqual([e.type, JSON.stringify(stored(res.model)) !== JSON.stringify(stored(m))]);
     if (res.refused?.why.startsWith("would break")) throw new Error(`seed ${seed}, step ${i}, ${JSON.stringify(e)}: ${res.refused.why}`);
     for (const f of res.fired) fired.add(f.replace(/\(.*\)$/, ""));
     if (res.refused) refused++;

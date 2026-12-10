@@ -9,7 +9,7 @@ import { DEV, NAME } from "../src/shell/dev.ts";
 import { LABEL } from "../src/shell/launchagent.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { type Runner, realRun } from "../src/shell/run.ts";
-import { APP } from "../src/shell/update/app.ts";
+import { APP, homeApp, installedApp, installedApps, SYSTEM_APP } from "../src/shell/update/app.ts";
 
 const REPO = join(import.meta.dir, "..");
 const dir = mkdtempSync(join(tmpdir(), "placement-"));
@@ -28,17 +28,27 @@ const signedBy = (team: string) => {
 describe("the engine's place", () => {
   const stray = "/Volumes/Work/taskbox/app/build/Taskbox.app/Contents/Helpers/taskbox";
 
-  test("a release copy outside /Applications refuses, saying where it is and what to do", async () => {
+  test("a release copy outside both Applications folders refuses, saying where it is and what to do", async () => {
     const why = await misplaced(signedBy("ABCDE12345").run, stray);
     expect(why).toContain("/Volumes/Work/taskbox/app/build/Taskbox.app");
-    expect(why).toContain(APP);
+    expect(why).toContain("/Applications or ~/Applications");
     expect(why).toContain("install taskbox from its pkg");
+    // Another account's ~/Applications isn't this account's.
+    expect(await misplaced(signedBy("ABCDE12345").run, "/Users/pat/Applications/Taskbox.app/Contents/Helpers/taskbox", "/Users/sam")).toContain("/Users/pat/Applications/Taskbox.app");
   });
 
-  test("the installed copy runs, and codesign isn't asked", async () => {
+  test("the installed copy runs, from /Applications or the account's ~/Applications, and codesign isn't asked", async () => {
     const s = signedBy("ABCDE12345");
     expect(await misplaced(s.run, `${APP}/Contents/Helpers/taskbox`)).toBeUndefined();
+    expect(await misplaced(s.run, "/Applications/Taskbox.app/Contents/Helpers/taskbox", "/Users/sam")).toBeUndefined();
+    expect(await misplaced(s.run, "/Users/sam/Applications/Taskbox.app/Contents/Helpers/taskbox", "/Users/sam")).toBeUndefined();
     expect(s.asked).toEqual([]);
+  });
+
+  test("the installed app is the one in ~/Applications when it's there, else the one in /Applications", () => {
+    expect(installedApps("/Users/sam")).toEqual(["/Users/sam/Applications/Taskbox.app", "/Applications/Taskbox.app"]);
+    expect(installedApp("/Users/sam", (p) => p === homeApp("/Users/sam"))).toBe("/Users/sam/Applications/Taskbox.app");
+    expect(installedApp("/Users/sam", () => false)).toBe(SYSTEM_APP);
   });
 
   test("an ad hoc build runs from anywhere", async () => {
@@ -72,9 +82,11 @@ describe("the background process notices its app is gone", () => {
     expect(vanished("/Volumes/Work/x/app/build.noindex/Taskbox Dev.app/Contents/Helpers/taskbox", true, () => false)).toContain("is gone");
   });
 
-  test("a release-identity agent outside /Applications stops; the installed one, a dev build and bun run on", () => {
-    expect(vanished(stray, false, all)).toContain(APP);
+  test("a release-identity agent outside both Applications folders stops; the installed one, a dev build and bun run on", () => {
+    expect(vanished(stray, false, all)).toContain("/Applications or ~/Applications");
+    expect(vanished(stray, false, all)).toContain(bundleOf(stray)!);
     expect(vanished(installed, false, all)).toBeUndefined();
+    expect(vanished("/Users/sam/Applications/Taskbox.app/Contents/Helpers/taskbox", false, all, "/Users/sam")).toBeUndefined();
     expect(vanished(stray, true, all)).toBeUndefined();
     expect(vanished("/opt/homebrew/bin/bun", false, all)).toBeUndefined();
     expect(bundleOf(stray)).toBe("/Volumes/Work/taskbox/app/build/Taskbox.app");
@@ -122,7 +134,7 @@ describe("a dev build is its own app", () => {
 const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 
 describe.skipIf(!swiftc)("the app's place (Placement.swift)", () => {
-  test("refuses a release copy outside /Applications; offers a move, the installed copy, or neither", () => {
+  test("refuses a release copy outside both Applications folders; offers a move, the installed copy, or neither", () => {
     writeFileSync(
       join(dir, "main.swift"),
       `func say(_ s: Any) { print(s) }
@@ -132,6 +144,12 @@ say(Placement.runs(team: "", bundle: "/Volumes/Work/taskbox/app/build.noindex/Ta
 say(Placement.runs(team: nil, bundle: "/tmp/Taskbox.app"))
 say(Placement.runs(team: nil, bundle: "/Applications/Taskbox.app"))
 say(Placement.runs(team: "ABCDE12345", bundle: "/Volumes/Work/taskbox/app/build.noindex/Taskbox.app", dev: true))
+say(Placement.runs(team: "ABCDE12345", bundle: "/Users/sam/Applications/Taskbox.app", places: [Placement.home("/Users/sam"), Placement.system]))
+say(Placement.runs(team: "ABCDE12345", bundle: "/Users/pat/Applications/Taskbox.app", places: [Placement.home("/Users/sam"), Placement.system]))
+say(Placement.places == [Placement.home(), "/Applications/Taskbox.app"])
+say(Placement.destination(installed: nil, canWriteSystem: true, home: "/Users/sam/Applications/Taskbox.app"))
+say(Placement.destination(installed: nil, canWriteSystem: false, home: "/Users/sam/Applications/Taskbox.app"))
+say(Placement.destination(installed: "/Applications/Taskbox.app", canWriteSystem: false, home: "/Users/sam/Applications/Taskbox.app"))
 say(Placement.offer(mine: "4.0.0", installed: nil, canWrite: true))
 say(Placement.offer(mine: "4.0.0", installed: "4.0.0-rc.3", canWrite: true))
 say(Placement.offer(mine: "4.0.0", installed: "4.0.0", canWrite: true))
@@ -157,6 +175,12 @@ say(Identity.dev)
       "false", // a signature it can't read counts as a release
       "true",
       "true", // a dev build, signed by a team, anywhere
+      "true", // the account's own ~/Applications
+      "false", // another account's
+      "true",
+      "/Applications/Taskbox.app", // nothing installed, and this account may write /Applications (an admin)
+      "/Users/sam/Applications/Taskbox.app", // nothing installed, and it may not (a standard account): Sparkle updates it there with no admin
+      "/Applications/Taskbox.app", // over the installed one
       "move", // none installed
       "move", // the installed one is older
       "openInstalled", // the same version

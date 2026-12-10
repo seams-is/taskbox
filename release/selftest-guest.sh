@@ -135,7 +135,9 @@ Type yes to|yes" || return 1
 
 # The app: the image's user is the one logged in, as a person who installs taskbox is.
 TB=/usr/local/bin/taskbox
-APP=/Applications/Taskbox.app
+# Where the pkg put the app: ~/Applications for a standard account, else /Applications (src/shell/setup/postinstall).
+find_app() { APP=$HOME/Applications/Taskbox.app; [ -d "$APP" ] || APP=/Applications/Taskbox.app; }
+find_app
 SUPPORT="/Library/Application Support/Taskbox"
 CRASH='TypeError|ReferenceError|SyntaxError|RangeError|is not a function|undefined|NaN|\[object |^ *at .*\.ts:[0-9]|agents fix it|Segmentation fault|panic:'
 app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist" 2>/dev/null; }
@@ -155,6 +157,7 @@ wait_for() {
 # pkg_install PKG: as the person does it, with Installer's one admin approval (here sudo installer).
 pkg_install() {
   /usr/bin/sudo -n /usr/sbin/installer -pkg "$1" -target / || return 1
+  find_app
 }
 # Scenario 1's checks: what the pkg placed, whose it is, and that the app alone registered the agent.
 placed_right() {
