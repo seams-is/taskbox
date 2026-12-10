@@ -1,5 +1,7 @@
 // The work executors (src/shell/effects.ts): Tart VMs and host work. They share one queue (the engine's) and
 // one resource guard, which re-checks room on the host right before every start.
+import { availableParallelism } from "node:os";
+import { freeBytes } from "../limits.ts";
 import type { WorkDeps } from "./deps.ts";
 import { Guard } from "./guard.ts";
 import { HostExecutor } from "./host.ts";
@@ -29,6 +31,6 @@ export interface WorkConfig {
 export function workExecutors(c: WorkConfig): { vm: VmExecutor; host: HostExecutor; guard: Guard } {
   const tart = new Tart(c.procs, c.tart);
   const guard = new Guard({ procs: c.procs, tart, uid: c.uid });
-  const d: WorkDeps = { procs: c.procs, guard, tart, state: c.state, noSecrets: c.noSecrets, ...(c.onLine ? { onLine: c.onLine } : {}) };
+  const d: WorkDeps = { procs: c.procs, guard, tart, state: c.state, noSecrets: c.noSecrets, ...(c.onLine ? { onLine: c.onLine } : {}), cores: availableParallelism(), freeBytes: () => freeBytes(c.tart.tartHome ?? c.tart.home) };
   return { vm: new VmExecutor(d, c.hub), host: new HostExecutor(d), guard };
 }

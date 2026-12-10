@@ -75,7 +75,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
       version: SHELL_VERSION,
       pack: (dir) => pack(realRun, resolve("."), dir),
       upload: (req, file) => send(paths.socket, req, file).catch(notRunning),
-      unpack: (archive, dir) => unpackInto(realRun, archive, dir),
+      unpack: (archive, dir, force) => unpackInto(realRun, archive, dir, force),
       start,
       connectedOrg: () => readGithub(paths.dir)?.rec.org,
       connectGithub: (org, mac) =>

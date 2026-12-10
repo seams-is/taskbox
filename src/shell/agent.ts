@@ -20,7 +20,7 @@ import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
 import { folderIn, plainLog } from "./work/folder.ts";
-import { archiveProblem, chunkOf, Incoming, sweep } from "./upload.ts";
+import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./upload.ts";
 import { randomBytes } from "node:crypto";
 import { say } from "../copy/copy.ts";
 
@@ -630,7 +630,10 @@ export class Agent {
     const why = archiveProblem(size, sha);
     if (why) return why;
     sweep(join(this.d.paths.dir, "uploads"), this.now);
-    return new Incoming(this.staged(from, sha as string), size as number, sha as string);
+    const file = this.staged(from, sha as string);
+    const me = this.model.self.name;
+    const full = stagingProblem(file, size as number, { me, ...(from !== me ? { peer: from } : {}) });
+    return full ?? new Incoming(file, size as number, sha as string);
   }
 
   // Code staged here for a job on a paired Mac: sent on there, beside a signed message naming it, then dropped here.

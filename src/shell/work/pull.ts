@@ -6,6 +6,8 @@ import type { Child } from "./proc.ts";
 import { exitText } from "./proc.ts";
 import type { Tart } from "./tart.ts";
 import type { Clock } from "../clock.ts";
+import { say } from "../../copy/copy.ts";
+import { DISK_FLOOR_GB, IMAGE_UNPACKED_TIMES, sizeText } from "../limits.ts";
 
 // No progress for this long ends a pull. Progress is Tart's percent of the compressed bytes fetched changing:
 // Tart prints each new whole percent, so the largest image (about 30 GB) still moves every 20 min at 250 KB/s,
@@ -22,10 +24,13 @@ export interface PullProgress {
   gb?: number; // the download's size, as Tart says it ("pulling disk (3.1 GB compressed)")
 }
 
-// What a waiter is given: the image's download ending (undefined, or what went wrong; null once it left), and a
-// way to stop waiting.
+// How a download ended: undefined when the image is here, what went wrong, or { full } when it wasn't started
+// for want of space: then full is the whole message, to show as it is.
+export type Pulled = string | { full: string } | undefined;
+
+// What a waiter is given: the image's download ending (null once it left), and a way to stop waiting.
 export interface Waiting {
-  done: Promise<string | undefined | null>;
+  done: Promise<Pulled | null>;
   leave(): void;
 }
 
@@ -34,8 +39,9 @@ interface Pull {
   progress: PullProgress;
   said: string[];
   waiters: Set<(p: PullProgress) => void>;
-  done: Promise<string | undefined>;
+  done: Promise<Pulled>;
   halted?: boolean;
+  noRoom?: string;
 }
 
 export const progressText = (p: PullProgress) => (p.percent === undefined ? "" : `${p.percent}%${p.gb ? ` of ${p.gb} GB` : ""}`);
@@ -45,7 +51,13 @@ export class Pulls {
   constructor(
     private tart: Tart,
     private clock: Pick<Clock, "after">,
+    private freeBytes: () => number | undefined = () => undefined,
   ) {}
+
+  // How many downloads are going on now.
+  get pulling(): number {
+    return this.live.size;
+  }
 
   // The image here, pulled if it isn't. Every caller for the same image shares one pull, and each hears its
   // progress. Leaving stops the waiting only: the pull goes on, for whoever needs the image next.
@@ -81,7 +93,18 @@ export class Pulls {
 
   // An image already here is used as it is. For taskbox's own images that is exact: they are named by digest
   // (order.ts), so a new digest is a new name and comes down fresh. A tag a person gave is used as first pulled.
-  private async pull(image: string, p: Pull): Promise<string | undefined> {
+  // When Tart names the download's size, before the disk's bytes come: the image unpacked must leave
+  // DISK_FLOOR_GB free, besides the other downloads going on. Otherwise why not, and the pull ends.
+  private roomFor(image: string, gb: number): string | undefined {
+    const free = this.freeBytes();
+    if (free === undefined) return undefined;
+    const others = [...this.live.entries()].filter(([i]) => i !== image).reduce((n, [, q]) => n + (q.progress.gb ?? 0), 0);
+    const need = (gb + others) * IMAGE_UNPACKED_TIMES * 1e9;
+    if (free - need >= DISK_FLOOR_GB * 1e9) return undefined;
+    return say("bounds.no-room-image", { image, size: `${gb} GB`, need: `${Math.ceil(gb * IMAGE_UNPACKED_TIMES)} GB`, free: sizeText(Math.max(0, free)), floor: `${DISK_FLOOR_GB} GB` });
+  }
+
+  private async pull(image: string, p: Pull): Promise<Pulled> {
     if ((await this.tart.list())?.some((v) => v.Source?.toLowerCase() === "oci" && v.Name === image)) return undefined;
     if (p.halted) return "taskbox was stopping";
     let stalled = false;
@@ -102,6 +125,10 @@ export class Pulls {
         p.said = [...p.said, line].slice(-5);
         return;
       }
+      if (gb && !p.noRoom) {
+        p.noRoom = this.roomFor(image, Number(gb));
+        if (p.noRoom) return child.kill("KILL");
+      }
       const was = p.progress.percent;
       p.progress = gb ? { gb: Number(gb), percent: 0 } : { ...p.progress, percent: Number(pc) };
       if (p.progress.percent === was) return;
@@ -112,6 +139,7 @@ export class Pulls {
     watch();
     const exit = await child.exited;
     stop();
+    if (p.noRoom) return { full: p.noRoom };
     if ("code" in exit && exit.code === 0) return undefined;
     const at = progressText(p.progress);
     if (stalled) return `no progress for ${STALL_MS / 60_000} min${at ? ` at ${at}` : ""}`;

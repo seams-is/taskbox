@@ -4,13 +4,15 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import type { Payload } from "../effects.ts";
+import { say } from "../../copy/copy.ts";
 import { EMBEDDED } from "../embedded.ts";
+import { SOURCE_MAX } from "../limits.ts";
 
 // The code's archive: the submitting Mac streams its bytes to the box beside a signed message naming their size
 // and sha256 (upload.ts), and the box keeps them in the item's own folder under this name. A job never names a
 // path on the box.
 export const SOURCE_FILE = "source.tar";
-export const SOURCE_MAX = 2 * 1024 ** 3;
+export { SOURCE_MAX } from "../limits.ts";
 export const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 // A file's size and sha256, read as a stream: an archive can be larger than memory should hold.
@@ -38,6 +40,13 @@ export const OUT_DIR = "out";
 const IMAGE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?(\/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$/;
 export const imageProblem = (image: unknown): string | undefined =>
   typeof image === "string" && image.length <= 300 && IMAGE.test(image) ? undefined : "the image must be a registry reference, such as ghcr.io/cirruslabs/ubuntu:latest or one pinned @sha256:";
+
+// Why a folder can't be served (taskbox serve DIR), or undefined: never the disk, the home folder or a folder
+// above it, whose files would all be on the internet. Dotfiles are left out of what is sent (serve.ts codeIn).
+export function serveFolderProblem(dir: string, home: string): string | undefined {
+  const d = normalize(dir).replace(/(.)\/+$/, "$1");
+  return d === "/" || d === home || home.startsWith(`${d}/`) ? say("serve.too-wide", { dir: d }) : undefined;
+}
 
 // The item's archive, as sent: its bytes, checked against the size and hash in the order; or why not.
 export async function sourceIn(dir: string, s: NonNullable<WorkOrder["source"]>): Promise<string | { file: string }> {
