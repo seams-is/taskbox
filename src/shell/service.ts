@@ -1,6 +1,5 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
-import { BUG } from "./report.ts";
 import { say } from "../copy/copy.ts";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -145,7 +144,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         try {
           write({ ok: true, hello: await a.d.transport.hello(String(req.address), 10_000) });
         } catch (e) {
-          write({ ok: false, why: `nothing answered at ${req.address}: ${(e as Error).message}` });
+          write({ ok: false, why: say("service.nothing-answered", { address: String(req.address), why: (e as Error).message }) });
         }
         return end();
       case "update": {
@@ -170,13 +169,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       // The person looks: GitHub is read again now, rather than at the next minute's read. Nothing waits for it:
       // what's shown is the last read, with its time, and watch (the app's menu) shows the new one when it lands.
       case "recheck":
-        void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
+        void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
         write({ ok: true });
         return end();
       case "setup":
         write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(typeof req.wholeMac === "string" ? { wholeMac: req.wholeMac } : {}), ...(req.addUser === true ? { addUser: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
         // What the services need starts now, not at the next turn: Tart downloads while the person reads on.
-        void resumeNeeds(a, h, a.now).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
+        void resumeNeeds(a, h, a.now).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
         return end();
       default:
         return work(a, req, write, end, take);
@@ -248,7 +247,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         const r = on ? await a.remoteOp(on, "about") : { ok: true as const, body: { about: await a.about() } };
         if (!r.ok) return done(r);
         const about = r.body.about as About | undefined;
-        if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: `${on} answered an about taskbox can't read` });
+        if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: say("service.about-unread", { mac: on ?? "" }) });
         done({ ok: true, about, lines: aboutLines(about) });
       })();
     // Jobs older than status carries, here or on the paired Mac named: a page at a time, or the one id asks for.
@@ -274,7 +273,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         done({ ok: true, said: "said" in r ? r.said : String(r.body.said ?? "") });
       })();
     default:
-      return done({ ok: false, why: `taskbox's background process doesn't take ${String(req.op)}` });
+      return done({ ok: false, why: say("service.unknown-op", { op: String(req.op) }) });
   }
 }
 
@@ -284,7 +283,7 @@ async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; nam
   if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: on }), code: "not-paired" };
   const why = await a.readPeer(on);
   const read = a.model.peers[on]?.read;
-  if (why || !read) return { ok: false, why: `${on} didn't answer just now: ${why ?? "no reply"}. taskbox status shows when it last did` };
+  if (why || !read) return { ok: false, why: say("service.didnt-answer", { mac: on, why: why ?? say("service.no-reply") }) };
   return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}) };
 }
 
@@ -298,22 +297,22 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
     (on ? a.remoteOp(on, "about") : a.about().then((x) => ({ ok: true as const, body: { about: x } }))).then((r) => {
       if (!r.ok) return part(r);
       const x = r.body.about as About | undefined;
-      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: aboutLines(x) } : { why: `${mac} answered an about taskbox can't read` };
+      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: aboutLines(x) } : { why: say("service.about-unread", { mac }) };
     }),
     checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r)),
     (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
-    (on ? a.peerLog(on, { lines: 300 }) : Promise.resolve({ ok: true as const, ...a.ownLog({ lines: 300 }) })).then((r) => part(r.ok ? { ok: true, lines: r.text ? r.text.split("\n") : ["(empty)"] } : r)),
+    (on ? a.peerLog(on, { lines: 300 }) : Promise.resolve({ ok: true as const, ...a.ownLog({ lines: 300 }) })).then((r) => part(r.ok ? { ok: true, lines: r.text ? r.text.split("\n") : [say("report.empty")] } : r)),
   ]);
   const versions = [
-    `${me} (made here): taskbox ${a.d.version}${by ? `, asked by ${by}` : ""}`,
-    ...Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => `${p.name}: ${p.read ? `taskbox ${p.read.status.version}, read ${new Date(p.read.at).toISOString().slice(11, 16)} UTC` : "not read yet"}`),
+    by ? say("report.made-here-by", { mac: me, version: a.d.version, by }) : say("report.made-here", { mac: me, version: a.d.version }),
+    ...Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => (p.read ? say("report.peer-read", { mac: p.name, version: p.read.status.version, time: new Date(p.read.at).toISOString().slice(11, 16) }) : say("report.peer-unread", { mac: p.name }))),
   ];
   const text = a.secretless(reportText({ mac, madeOn: me, at: a.now, versions, about, check, vms, log }));
   try {
     const path = saveReport(join(dirname(a.d.paths.log), "reports"), mac, a.now, text);
     return { ok: true, path, text };
   } catch (e) {
-    return { ok: false, why: `taskbox couldn't save the report: ${(e as Error).message}. Check there's free space, then try again` };
+    return { ok: false, why: say("report.cant-save", { why: (e as Error).message }) };
   }
 }
 
@@ -358,7 +357,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
     ...(p.connect ? { connect: p.connect } : {}),
-    update: p.update ?? (async () => ({ ok: false, why: `taskbox on ${await p.host.name()} isn't running from its installed app, so it doesn't update itself. Install it from its pkg` })),
+    update: p.update ?? (async () => ({ ok: false, why: say("update.not-installed", { mac: await p.host.name() }) })),
   });
   made = agent;
   p.made?.(agent);
@@ -368,8 +367,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const quit = () => {
     if (quitting) return;
     quitting = true;
-    void agent.quit().catch((e) => p.log(`bug: quitting: ${(e as Error).message}`)).finally(() => {
-      p.log(`taskbox ${version} quit`);
+    void agent.quit().catch((e) => p.log(say("log.bug", { what: say("what.quitting"), why: (e as Error).message }))).finally(() => {
+      p.log(say("service.quit", { version }));
       stop();
       p.exit?.();
     });
@@ -379,10 +378,10 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => {
     peers.sync();
-    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(`bug: judging setup's steps: ${(e as Error).message}`));
-    void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(`bug: judging what a service needs: ${(e as Error).message}`));
+    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message })));
+    void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
   });
-  p.log(`taskbox ${version} started as ${agent.model.self.name}`);
+  p.log(say("service.started", { version, mac: agent.model.self.name }));
   const stop = () => {
     unsync();
     agent.stop();
@@ -417,7 +416,7 @@ export async function runAgent(exe: string): Promise<never> {
     leaving = true;
     log(why);
     // What it runs is ended first: a job or VM left behind would belong to a bundle that is gone.
-    await shell?.agent.halt("its app is gone").catch((e) => log(`bug: stopping its work: ${(e as Error).message}`));
+    await shell?.agent.halt(say("service.app-gone")).catch((e) => log(say("log.bug", { what: say("what.stopping-work"), why: (e as Error).message })));
     process.exit(0);
   };
   void watchBundle();
@@ -437,7 +436,7 @@ export async function runAgent(exe: string): Promise<never> {
       if (g.state !== "done") return { state: g.state, detail: g.detail };
       await hub.recheck();
       if (runnersHere) return g;
-      progress?.({ state: "doing", detail: `${g.detail}; getting GitHub's actions runners` });
+      progress?.({ state: "doing", detail: say("service.getting-runners", { detail: g.detail ?? "" }) });
       const r = await ensureRunners({ fetch: (u, i) => fetch(u, i), support: paths.dir });
       runnersHere = r.ok;
       return r.ok ? g : { state: "failed" as const, detail: r.why };
@@ -455,7 +454,7 @@ export async function runAgent(exe: string): Promise<never> {
   } };
   const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
-    log(`taskbox can't start: ${key.why}. This is ${BUG}.`);
+    log(say("agent.cant-start", { why: key.why }));
     process.exit(1);
   }
   // The person key, from the app, which alone reads it from its protected keychain. Read again while there is
@@ -501,13 +500,13 @@ export async function runAgent(exe: string): Promise<never> {
         }),
     });
   } catch (e) {
-    log(`taskbox can't start: ${(e as Error).message}. This is ${BUG}; the state file is left as it is.`);
+    log(say("agent.cant-start-state", { why: (e as Error).message }));
     process.exit(1);
   }
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
-  realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(`bug: GitHub runners: ${(e as Error).message}`)));
-  if (restarter) realClock.every(TURN_MS, () => void restarter.turn().catch((e) => log(`bug: checking the app here: ${(e as Error).message}`)));
+  realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(say("log.bug", { what: say("what.runners"), why: (e as Error).message }))));
+  if (restarter) realClock.every(TURN_MS, () => void restarter.turn().catch((e) => log(say("log.bug", { what: say("what.app-here"), why: (e as Error).message }))));
   const stop = () => {
     shell!.stop();
     process.exit(0);

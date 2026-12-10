@@ -131,7 +131,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
             if (d) c.done = d;
           })
           .catch((e) => {
-            write({ ok: false, why: `bug: ${(e as Error).message}` });
+            write({ ok: false, why: say("log.bug-plain", { why: (e as Error).message }) });
             end();
           });
       },

@@ -40,6 +40,11 @@ describe("the copy table", () => {
     for (const [id, e] of entries) expect([id, banned.test(e.text.replace(/\{[A-Za-z]+\}/g, ""))]).toEqual([id, false]);
   });
 
+  test("each id is in one file of src/copy only: a second would silently replace the first", () => {
+    const ids = files(join(REPO, "src", "copy"), ".ts").flatMap((f) => [...readFileSync(f, "utf8").matchAll(/^  "([a-z0-9.-]+)": \{/gm)].map((m) => m[1]!));
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+  });
+
   test("every entry is used: by say() in TS, or by Copy in the app", () => {
     const ts = files(join(REPO, "src"), ".ts").filter((f) => !f.includes("/src/copy/")).map((f) => readFileSync(f, "utf8")).join("\n");
     const sw = files(join(REPO, "app", "Sources"), ".swift").filter((f) => !f.endsWith("Copy.swift")).map((f) => readFileSync(f, "utf8")).join("\n");

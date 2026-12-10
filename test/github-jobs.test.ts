@@ -191,7 +191,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     expect(b.agent.model.items[id]).toBeUndefined();
     expect(b.mac.vms.has(linux)).toBe(false);
     expect(b.gh.runners.size).toBe(1); // the macOS warm VM's runner is the only one left
-    expect(b.logs.join("\n")).toMatch(/gave this job secrets, and this box takes none/);
+    expect(b.logs.join("\n")).toMatch(/gave this job secrets, and this Mac takes none/);
     // The guest sent the job message once, not the whole log over and over.
     expect(b.mac.messageReads).toBe(1);
   });
