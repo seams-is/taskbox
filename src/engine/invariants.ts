@@ -1,21 +1,21 @@
-// The invariants (state-machine.md section 5: the 14, the services' 15 to 17, and 18 and 19), as checks. The engine runs them on every step's result and
+// The invariants (state-machine.md section 5: the 14, the services' 15 to 17, and 18 to 20), as checks. The engine runs them on every step's result and
 // refuses a step that would break one; the tests also try to break each. Invariant 8 is about the tables
 // themselves, so it is checked once, here, when the module loads.
 import { load } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
-import { ROWS } from "./tables.ts";
-import { MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
+import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
+import { KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
 import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
 
-export interface StepContext {
+interface StepContext {
   prev: Model;
   now: number;
   event: Event;
   effects: Effect[];
 }
-export interface Broken {
+interface Broken {
   n: number;
   text: string;
 }
@@ -42,11 +42,23 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
+    // An item or service leaves the model only through B.prune: finished, and past its 30 days or (an item) among
+    // the oldest beyond the 5,000 kept. So an id is never forgotten while a signed retry of it could still come.
     n: 2, name: "An item runs at most once",
     check: (m, c) => {
+      let oldestKept: Item | undefined | null = null;
+      const overCap = (p: Item) => {
+        if (oldestKept === null) {
+          const kept = Object.values(m.items).filter((i) => isFinal(i.state));
+          oldestKept = kept.length >= KEPT_MAX ? kept.reduce((a, i) => (oldestFirst(i, a) < 0 ? i : a)) : undefined;
+        }
+        return !!oldestKept && oldestFirst(p, oldestKept) < 0;
+      };
       for (const p of Object.values(c.prev.items)) {
         const i = m.items[p.id];
-        if (!i) return `${p.id} vanished`;
+        if (!i && !isFinal(p.state)) return `${p.id} vanished while ${p.state}`;
+        if (!i && c.now - p.since <= KEPT_MS && !overCap(p)) return `${p.id} vanished before its 30 days, with fewer than ${KEPT_MAX} newer kept`;
+        if (!i) continue;
         if (isFinal(p.state) && (i.state !== p.state || i.reason !== p.reason)) return `${p.id} left ${p.state}`;
         if (p.ran && !i.ran) return `${p.id} forgot it ran`;
       }
@@ -55,7 +67,8 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       // A service ends once: closed or failed stays so, and it never comes back.
       for (const p of Object.values(c.prev.services)) {
         const s = m.services[p.id];
-        if (!s) return `${p.id} vanished`;
+        if (!s && (isOpenService(p.state) || c.now - p.since <= KEPT_MS)) return `${p.id} vanished before its 30 days`;
+        if (!s) continue;
         if (!isOpenService(p.state) && (s.state !== p.state || s.reason !== p.reason)) return `${p.id} left ${p.state}`;
       }
       return undefined;
@@ -199,6 +212,26 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const short = (p: Item | Service, n?: Item | Service) => p.lease !== undefined && n?.state === p.state && (n.lease ?? 0) < p.lease + e.slept;
       const bad = Object.values(c.prev.items).find((p) => short(p, m.items[p.id])) ?? Object.values(c.prev.services).find((p) => short(p, m.services[p.id]));
       return bad ? `${bad.id} is ${bad.state} and its lease didn't move on by the sleep` : undefined;
+    },
+  },
+  {
+    // What a Mac keeps of finished work: records 30 days and at most 5,000 finished jobs, folders 7 days (a private
+    // job's 24 h); each folder that goes is one the shell is told to delete.
+    n: 20, name: "Finished work is kept for its time, and no longer",
+    check: (m, c) => {
+      const done = Object.values(m.items).filter((i) => isFinal(i.state));
+      if (done.length > KEPT_MAX) return `${done.length} finished jobs kept, over ${KEPT_MAX}`;
+      const old = [...done, ...Object.values(m.services).filter((s) => !isOpenService(s.state))].find((i) => c.now - i.since > KEPT_MS);
+      if (old) return `${old.id} is kept past its 30 days`;
+      const files = done.find((i) => !i.filesGone && c.now - i.since > filesKeptMs(i));
+      if (files) return `${files.id}'s folder is kept past its time`;
+      const told = new Set(c.effects.flatMap((e) => (e.do === "remove-folder" ? [e.id] : [])));
+      const gone = [...Object.values(c.prev.items), ...Object.values(c.prev.services)].find((p) => {
+        if ((p as Item).filesGone || told.has(p.id)) return false;
+        const next = m.items[p.id] ?? m.services[p.id];
+        return !next || (next as Item).filesGone;
+      });
+      return gone ? `${gone.id}'s folder went from the model, but the shell wasn't told to delete it` : undefined;
     },
   },
 ];

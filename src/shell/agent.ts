@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Code, type Command, create, isCode, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, history, historyQuery, step, stored, view, type View,
+  type By, type Code, type Command, create, isCode, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Item, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, history, historyQuery, step, stored, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -39,7 +39,8 @@ export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-sin
 export type Op = (typeof OPS)[number];
 const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived", items: "list jobs that finished more than a day ago" };
 const PLACE_EVERY_MS = 5_000;
-export const PRIVATE_KEPT_MS = 24 * 3600_000; // a private item's log and outputs, at most this long after it ends
+// A finished job's log and outputs are kept FILES_KEPT_MS (a private job's PRIVATE_FILES_KEPT_MS): W.files.
+const filesGone = (it: Item) => say("job.files-gone", { id: it.id, kept: it.private ? "24 hours" : "7 days" });
 const sizeOf = (f: string) => {
   try {
     return statSync(f).size;
@@ -482,7 +483,6 @@ export class Agent {
       this.apply({ type: "tick" });
       if (this.restartFor && idle(this.model)) this.restart(this.restartFor, true);
       for (const id of this.tokens.keys()) if (!["starting", "live"].includes(this.model.services[id]?.state ?? "")) this.tokens.delete(id);
-      this.dropPrivate();
       for (const f of dropDamaged(this.d.paths.dir, this.now)) this.d.log(`deleted ${f}: a damaged state file is kept 30 days`);
     } finally {
       this.turning = false;
@@ -569,11 +569,8 @@ export class Agent {
           return await this.announce(e.what);
         case "tell":
           return void (await this.send(e.mac, "tell", { id: e.id, text: e.text }).catch(() => undefined));
-        case "send-cancel": {
-          const a = await this.send(e.peer, "command", { event: { type: "cancel", id: e.id } });
-          if (a.ok || /cancelled|done|failed|denied|no item/.test(a.why)) this.apply({ type: "cancel-delivered", peer: e.peer, id: e.id });
-          return;
-        }
+        case "remove-folder":
+          return rmSync(this.itemDir(e.id), { recursive: true, force: true });
         default:
           return await this.d.lifecycle.handle(e, (f) => queueMicrotask(() => this.apply(f)));
       }
@@ -685,6 +682,7 @@ export class Agent {
     const it = this.model.items[id]!;
     const log = folderIn(this.itemDir(id)).log;
     const from = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+    if (it.filesGone && from === 0) return { ok: false, why: filesGone(it) };
     const size = sizeOf(log);
     const c = chunkOf(log, from);
     // A private job's log goes once the Mac that sent it has read it to its end, after the job ended. A read that
@@ -702,6 +700,7 @@ export class Agent {
     const file = folderIn(this.itemDir(id)).outputs;
     if (existsSync(file)) return { ok: true, file, ...(it.private ? { private: true as const } : {}) };
     if (!isFinal(it.state)) return { ok: false, why: `${id} is ${it.state}: its outputs come back once it ends` };
+    if (it.filesGone) return { ok: false, why: filesGone(it) };
     if (it.private) return { ok: false, why: `${id}'s outputs aren't on ${this.model.self.name}: it is private, so they went once they were fetched, or 24 h after it ended. If it left nothing in out/, there were none` };
     return { ok: false, why: `${id} left nothing in its out/ folder, so there are no outputs to bring back: a job's outputs are the files its command writes into out/` };
   }
@@ -783,12 +782,6 @@ export class Agent {
     } catch (x) {
       this.d.log(`bug: ${id}'s secrets couldn't be removed from its order: ${(x as Error).message}`);
     }
-  }
-
-  // A private item's folder, its log and outputs with it, goes 24 h after it ended, fetched or not.
-  private dropPrivate(): void {
-    for (const it of Object.values(this.model.items))
-      if (it.private && isFinal(it.state) && this.now - it.since > PRIVATE_KEPT_MS && existsSync(this.itemDir(it.id))) rmSync(this.itemDir(it.id), { recursive: true, force: true });
   }
 
   private readPayload(id: string): Payload | undefined {

@@ -11,7 +11,6 @@ export const SESSION_TRANSITIONS: readonly { id: string; from: SessionState; to:
   { id: "S5", from: "logged-in", to: "down", trigger: "sleep, shut down, restart, power cut, panic" },
   { id: "S6", from: "logged-out", to: "down", trigger: "shut down, power cut" },
 ];
-export const sessionTransition = (from: SessionState, to: SessionState) => SESSION_TRANSITIONS.find((t) => t.from === from && t.to === to)?.id;
 
 export const REACH_TRANSITIONS = [
   { id: "R1", from: "fresh", to: "stale", trigger: "no answer for 40 s" },

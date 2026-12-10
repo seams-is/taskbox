@@ -1,11 +1,11 @@
 // The invariants: each check catches a model that breaks it, and each attempt to break it through events is
 // refused. A row that slipped past its guard is caught at runtime too: the step is refused as a bug.
 import { describe, expect, test } from "bun:test";
-import { checkInvariants, checkTables, type Event, INVARIANTS, type Model, ROWS, type Row, step, view } from "../src/engine/index.ts";
+import { checkInvariants, checkTables, type Event, FILES_KEPT_MS, INVARIANTS, KEPT_MAX, KEPT_MS, type Model, ROWS, type Row, step, view } from "../src/engine/index.ts";
 import { ALL_OFFERS, answer, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, paired, S } from "./engine-kit.ts";
 
 const tick: Event = { type: "tick" };
-const broken = (prev: Model, next: Model, event: Event = tick, effects: { do: string }[] = []) =>
+const broken = (prev: Model, next: Model, event: Event = tick, effects: { do: string; id?: string }[] = []) =>
   checkInvariants(next, { prev, now: 0, event, effects: effects as never }).map((b) => b.n);
 const mutate = (m: Model, f: (x: Model) => void) => {
   const x = structuredClone(m);
@@ -17,7 +17,7 @@ const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[
 // 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
 test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy and sleep", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19]);
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20]);
 });
 
 describe("1. One writer per fact", () => {
@@ -25,7 +25,7 @@ describe("1. One writer per fact", () => {
     const b = installed();
     expect(broken(b.m, waiting(b, "x", { holder: MAC_B }))).toEqual([1]);
     expect(broken(b.m, { ...b.m, capacity: "full" } as Model)).toEqual([1]);
-    expect(broken(b.m, mutate(b.m, (x) => (x.peers[BOX] = { name: BOX, pairing: "paired", watchingSince: 0, pendingCancels: [] })))).toEqual([1]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.peers[BOX] = { name: BOX, pairing: "paired", watchingSince: 0 })))).toEqual([1]);
   });
   test("a peer's answer never writes this box's items, and a Mac can't pair with itself", () => {
     const b = paired(installed());
@@ -43,7 +43,22 @@ describe("2. An item runs at most once", () => {
     b.ok({ type: "item-finished", id: "j", result: "exit 0" });
     b.ok({ type: "cleaned-up", id: "j" });
     expect(broken(b.m, mutate(b.m, (x) => (x.items.j!.state = "waiting")))).toEqual([2]);
-    expect(broken(b.m, mutate(b.m, (x) => delete x.items.j))).toEqual([2]);
+    expect(broken(b.m, mutate(b.m, (x) => delete x.items.j), tick, [{ do: "remove-folder", id: "j" }])).toEqual([2]);
+  });
+  test("an item or service vanishes only finished, past its 30 days or among the oldest past the 5,000 kept", () => {
+    const b = installed();
+    b.submit({ id: "w", kind: "macos", memoryGB: 100 });
+    b.serve({ id: "web" });
+    const gone = (f: (x: Model) => void, now: number) => checkInvariants(mutate(b.m, f), { prev: b.m, now, event: tick, effects: [{ do: "remove-folder", id: "w" }, { do: "remove-folder", id: "web" }] }).map((x) => x.n);
+    expect(gone((x) => delete x.items.w, b.now + KEPT_MS + 1)).toContain(2);
+    expect(gone((x) => delete x.services.web, b.now + KEPT_MS + 1)).toContain(2);
+    const many = mutate(b.m, (x) => {
+      x.items = {};
+      for (let i = 0; i <= KEPT_MAX; i++) x.items[`j${i}`] = { id: `j${i}`, kind: "linux", shape: "job", memoryGB: 1, state: "done", holder: BOX, from: BOX, queuedAt: 0, since: b.now + i, ran: true };
+    });
+    const drop = (id: string) => checkInvariants(mutate(many, (x) => delete x.items[id]), { prev: many, now: b.now + KEPT_MAX, event: tick, effects: [{ do: "remove-folder", id }] }).map((x) => x.n);
+    expect(drop("j0")).toEqual([]);
+    expect(drop("j1")).toEqual([2]);
   });
   test("resubmitting, re-upping or handing a warm VM a used id changes nothing", () => {
     const b = installed();
@@ -307,7 +322,7 @@ describe("15 to 17. Services", () => {
     b.ok({ type: "close", by: b.me(), id: "web" });
     b.ok({ type: "service-closed", id: "web" });
     expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual(expect.arrayContaining([2]));
-    expect(at(b, mutate(b.m, (x) => delete x.services.web))).toEqual([2]);
+    expect(at(b, mutate(b.m, (x) => delete x.services.web))).toContain(2);
   });
 });
 
@@ -346,5 +361,36 @@ describe("enforced at runtime", () => {
     } finally {
       rows.pop();
     }
+  });
+});
+
+describe("20. Finished work is kept for its time, and no longer", () => {
+  test("a record past its 30 days, more than 5,000 finished, a folder past its time, or a folder gone untold is caught", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    b.ok({ type: "item-finished", id: "j", result: "exit 0" });
+    b.ok({ type: "cleaned-up", id: "j" });
+    const at = (now: number, next = b.m, effects: { do: string; id?: string }[] = []) => checkInvariants(next, { prev: b.m, now, event: tick, effects: effects as never }).map((x) => x.n);
+    expect(at(b.now + FILES_KEPT_MS)).toEqual([]);
+    expect(at(b.now + FILES_KEPT_MS + 1)).toEqual([20]);
+    const gone = mutate(b.m, (x) => (x.items.j!.filesGone = true));
+    expect(at(b.now + FILES_KEPT_MS + 1, gone)).toEqual([20]);
+    expect(at(b.now + FILES_KEPT_MS + 1, gone, [{ do: "remove-folder", id: "j" }])).toEqual([]);
+    expect(at(b.now + KEPT_MS + 1, gone)).toEqual([20]);
+    const over = mutate(b.m, (x) => {
+      for (let i = 0; i < KEPT_MAX; i++) x.items[`k${i}`] = { ...structuredClone(x.items.j!), id: `k${i}` };
+    });
+    expect(at(b.now, over)).toContain(20);
+  });
+
+  test("the engine never breaks it: a month of ticks prunes what it should and nothing more", () => {
+    const b = installed();
+    b.submit({ id: "j" });
+    b.ok({ type: "item-up", id: "j" });
+    b.ok({ type: "item-finished", id: "j", result: "exit 0" });
+    b.ok({ type: "cleaned-up", id: "j" });
+    for (let d = 0; d < 31; d++) b.tick(24 * H);
+    expect(b.m.items).toEqual({});
   });
 });

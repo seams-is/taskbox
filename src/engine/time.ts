@@ -2,6 +2,7 @@
 const S = 1000;
 const M = 60 * S;
 const H = 60 * M;
+const D = 24 * H;
 
 export const READ_EVERY_MS = 15 * S; // each Mac reads each paired Mac's status (peers.ts)
 export const STALE_MS = 40 * S; // no answer for 40 s: Stale, greyed with its age (peers.ts STALE_MS)
@@ -22,6 +23,13 @@ export const SERVICE_MAX_MS = 24 * H; // never further than this from now, exten
 export const SERVICE_START_MS = 5 * M; // live within this, or it fails
 export const SERVICE_CHECK_MS = 2 * M; // live with no passing outside check this long: it fails
 export const SERVICE_CLOSING_MS = 5 * M; // closing's own deadline: then the VM is force-stopped
+// What a Mac keeps of finished work (B.prune, W.files, invariant 20): each finished job's record 30 days, and at
+// most 5,000 of them, oldest gone first; a closed service's record 30 days; a job's folder (its code, log and
+// outputs) 7 days, a private job's 24 h, or less once fetched.
+export const KEPT_MS = 30 * D;
+export const KEPT_MAX = 5000;
+export const FILES_KEPT_MS = 7 * D;
+export const PRIVATE_FILES_KEPT_MS = 24 * H;
 export const MEMORY_SPARE_GB = 4; // memory.ts
 export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
 

@@ -4,8 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkInvariants, type JobProgress, status, step } from "../src/engine/index.ts";
-import { PRIVATE_KEPT_MS } from "../src/shell/agent.ts";
+import { checkInvariants, type JobProgress, PRIVATE_FILES_KEPT_MS, status, step } from "../src/engine/index.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
@@ -44,12 +43,13 @@ describe("the engine", () => {
 
   test("a box that makes every job private takes only taskbox's random ids: a chosen one could say what the job is about", () => {
     const b = paired(installed({ ...ALL_OFFERS, private: true }));
-    for (const id of ["client-x-build", "job-1234", "gh-warm-1"]) {
+    for (const id of ["client-x-build", "job-1234", "gh-warm-1", "job-9f2c01ab9f2c01a"]) {
       const r = step(b.m, { type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 4 } }, b.now);
       expect(r.refused?.why).toBe(`${b.m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`);
     }
-    for (const id of ["job-9f2c01ab", "exec-00ff00ff"]) b.submit({ id, kind: "host", memoryGB: 0 }, b.from(MAC_B));
-    expect(Object.values(b.m.items).map((i) => [i.id, i.private])).toEqual([["job-9f2c01ab", true], ["exec-00ff00ff", true]]);
+    // Today's ids are 8 random bytes; the 4-byte ones from before rc.6 still count.
+    for (const id of ["job-9f2c01ab9f2c01ab", "exec-00ff00ff00ff00ff", "job-9f2c01ab"]) b.submit({ id, kind: "host", memoryGB: 0 }, b.from(MAC_B));
+    expect(Object.values(b.m.items).map((i) => [i.id, i.private])).toEqual([["job-9f2c01ab9f2c01ab", true], ["exec-00ff00ff00ff00ff", true], ["job-9f2c01ab", true]]);
   });
 
   test("a private job that fails to start gives the plain reason: the executor's words stay in its log", () => {
@@ -160,7 +160,7 @@ describe("the agent", () => {
     expect(await a.agent.remoteLog("box", "p", 0)).toMatchObject({ ok: true, text: "line 1\n", final: true });
     expect(existsSync(f.log)).toBe(false);
     writeFileSync(f.outputs, "tar");
-    await clock.advance(PRIVATE_KEPT_MS - H);
+    await clock.advance(PRIVATE_FILES_KEPT_MS - H);
     await box.agent.turn();
     expect(existsSync(f.outputs)).toBe(true);
     await clock.advance(2 * H);

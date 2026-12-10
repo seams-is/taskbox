@@ -9,15 +9,34 @@
 set -u
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
+CDPATH=
 R=${3:-/}
 R=${R%/}
-# TASKBOX_PREINSTALL_TEST=DIR: the system commands are DIR's stand-ins (test/preinstall.test.ts).
-B=${TASKBOX_PREINSTALL_TEST:-}
-if [ -n "$B" ]; then
-  LAUNCHCTL=$B/launchctl PFCTL=$B/pfctl SYSADMINCTL=$B/sysadminctl DSCL=$B/dscl DSEDITGROUP=$B/dseditgroup PKILL=$B/pkill SUDO=$B/sudo
+# Run as root, always. TASKBOX_PREINSTALL_TEST=DIR, and only when not root: the system commands are DIR's
+# stand-ins, and the test's user stands in for root (test/preinstall.test.ts).
+if [ "$(/usr/bin/id -u)" = 0 ]; then
+  OWNER=0 LAUNCHCTL=/bin/launchctl PFCTL=/sbin/pfctl SYSADMINCTL=/usr/sbin/sysadminctl DSCL=/usr/bin/dscl DSEDITGROUP=/usr/sbin/dseditgroup PKILL=/usr/bin/pkill SUDO=/usr/bin/sudo
 else
-  LAUNCHCTL=/bin/launchctl PFCTL=/sbin/pfctl SYSADMINCTL=/usr/sbin/sysadminctl DSCL=/usr/bin/dscl DSEDITGROUP=/usr/sbin/dseditgroup PKILL=/usr/bin/pkill SUDO=/usr/bin/sudo
+  B=${TASKBOX_PREINSTALL_TEST:-}
+  [ -n "$B" ] || { echo "taskbox preinstall: failed: only Installer runs this, as root"; exit 1; }
+  OWNER=$(/usr/bin/id -u) LAUNCHCTL=$B/launchctl PFCTL=$B/pfctl SYSADMINCTL=$B/sysadminctl DSCL=$B/dscl DSEDITGROUP=$B/dseditgroup PKILL=$B/pkill SUDO=$B/sudo
 fi
+# --- root's own (the same in the postinstall and Remove's script: test/root-files.test.ts checks)
+# enter DIR: DIR is a real folder (no symlink) that OWNER owns and no one else may write, and the shell is now in
+# it, the same folder by device and inode: what follows names things relative to it, so a swap of DIR's path
+# after the check reaches nothing. 1 if not, and then nothing may be done in the folder the shell is in.
+enter() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  want=$(/usr/bin/stat -f %d:%i "$1") && cd -P -- "$1" || return 1
+  [ "$(/usr/bin/stat -f %d:%i .)" = "$want" ] && [ "$(/usr/bin/stat -f %u .)" = "$OWNER" ] && [ $((0$(/usr/bin/stat -f %Lp .) & 022)) -eq 0 ]
+}
+# --- end
+# root_parent PATH: PATH's folder is a real folder of root's that no one else may write (its group may, as
+# /private/var/run's can), so nothing in it can be swapped for a link while root removes PATH.
+root_parent() {
+  p=${1%/*}
+  [ -d "$p" ] && [ ! -L "$p" ] && [ "$(/usr/bin/stat -f %u "$p")" = "$OWNER" ] && [ $((0$(/usr/bin/stat -f %Lp "$p") & 002)) -eq 0 ]
+}
 DIR="$R/Library/Application Support/Taskbox"
 REPORT="$DIR/moved-from-v3.txt"
 STATE="$R/opt/taskbox-state"
@@ -32,16 +51,28 @@ add() { eval "$1=\"\${$1}- \$2
 # as that account, so a folder swapped for a symlink after the check still reaches no further than it can.
 owned() {
   [ -d "$1" ] && [ ! -L "$1" ] || return 1
-  owner=$(stat -f %u "$1") p=$1 ifs=$IFS ok=0
+  owner=$(/usr/bin/stat -f %u "$1") p=$1 ifs=$IFS ok=0
   IFS=/
   for c in $2; do
     p=$p/$c
-    if [ -L "$p" ] || [ ! -d "$p" ] || [ "$(stat -f %u "$p")" != "$owner" ]; then ok=1; break; fi
+    if [ -L "$p" ] || [ ! -d "$p" ] || [ "$(/usr/bin/stat -f %u "$p")" != "$owner" ]; then ok=1; break; fi
   done
   IFS=$ifs
   return $ok
 }
 as_owner() { "$SUDO" -n -u "#$owner" -- "$@"; }
+
+# Before Installer places anything: taskbox's folder is root's alone, so nothing in it can be a link that sends
+# the payload, or the postinstall's writes, somewhere else; and the app's place isn't a link either.
+[ -e "$DIR" ] || [ -L "$DIR" ] || { /bin/mkdir -p "${DIR%/*}" && /bin/mkdir -m 755 "$DIR"; }
+if ! (enter "$DIR"); then
+  echo "taskbox preinstall: $DIR isn't a folder of root's that only root can change (it is a symlink, someone else's, or others may write it), so taskbox wasn't installed. Delete it, then open the installer again."
+  exit 1
+fi
+if [ -L "$R/Applications/Taskbox.app" ]; then
+  echo "taskbox preinstall: $R/Applications/Taskbox.app is a symlink, so taskbox wasn't installed: the installer would place the app wherever it points. Delete it, then open the installer again."
+  exit 1
+fi
 
 # Is there a v3 here at all?
 found=""
@@ -59,28 +90,30 @@ if [ -x "$TS" ] && [ -S "$SOCK" ]; then
   "$TS" --socket="$SOCK" logout > /dev/null 2>&1 &
   p=$!
   n=0
-  while kill -0 "$p" 2> /dev/null && [ $n -lt 15 ]; do sleep 1; n=$((n + 1)); done
+  while kill -0 "$p" 2> /dev/null && [ $n -lt 15 ]; do /bin/sleep 1; n=$((n + 1)); done
   if kill -0 "$p" 2> /dev/null; then kill "$p" 2> /dev/null; add missed "v3's Tailscale didn't sign out within 15 s: remove its machine in Tailscale's admin console"
   else add removed "v3's own Tailscale, signed out of your tailnet (the Tailscale app, if you have it, is untouched)"; fi
 fi
-uids=$("$DSCL" . -list /Users UniqueID 2> /dev/null | awk '$2 >= 400 { print $2 }')
+uids=$("$DSCL" . -list /Users UniqueID 2> /dev/null | /usr/bin/awk '$2 >= 400 { print $2 }')
 for f in "$R"/Library/LaunchDaemons/local.taskbox.*.plist; do
   [ -e "$f" ] || continue
-  label=$(basename "$f" .plist)
+  root_parent "$f" || { add missed "$f wasn't deleted: its folder isn't root's alone. Delete it yourself if it is taskbox v3's"; continue; }
+  label=$(/usr/bin/basename "$f" .plist)
   "$LAUNCHCTL" bootout "system/$label" > /dev/null 2>&1
-  rm -f "$f" && add removed "the LaunchDaemon $label" || add missed "$f couldn't be deleted"
+  /bin/rm -f "$f" && add removed "the LaunchDaemon $label" || add missed "$f couldn't be deleted"
 done
 for f in "$R"/Library/LaunchAgents/local.taskbox.*.plist; do
   [ -e "$f" ] || continue
-  label=$(basename "$f" .plist)
+  root_parent "$f" || { add missed "$f wasn't deleted: its folder isn't root's alone. Delete it yourself if it is taskbox v3's"; continue; }
+  label=$(/usr/bin/basename "$f" .plist)
   for u in $uids; do "$LAUNCHCTL" bootout "gui/$u/$label" > /dev/null 2>&1; done
-  rm -f "$f" && add removed "the LaunchAgent $label" || add missed "$f couldn't be deleted"
+  /bin/rm -f "$f" && add removed "the LaunchAgent $label" || add missed "$f couldn't be deleted"
 done
 for f in "$R"/Users/*/Library/LaunchAgents/local.taskbox.*.plist; do
   [ -e "$f" ] || continue
   home=${f%/Library/LaunchAgents/*}
   owned "$home" Library/LaunchAgents || { add missed "$f wasn't deleted: a folder on its way is a symlink or isn't the account's own. Delete it yourself if it is taskbox v3's"; continue; }
-  label=$(basename "$f" .plist)
+  label=$(/usr/bin/basename "$f" .plist)
   "$LAUNCHCTL" bootout "gui/$owner/$label" > /dev/null 2>&1
   as_owner /bin/rm -f "$f" && add removed "the LaunchAgent $label in $home" || add missed "$f couldn't be deleted"
 done
@@ -98,11 +131,11 @@ done
 #    service account is a person's (developer's) account and stays; so does every person's account.
 del_account() {
   name=$1 uid=$2 guid=$3
-  got_uid=$("$DSCL" . -read "/Users/$name" UniqueID 2> /dev/null | awk '{ print $2 }')
-  got_guid=$("$DSCL" . -read "/Users/$name" GeneratedUID 2> /dev/null | awk '{ print toupper($2) }')
+  got_uid=$("$DSCL" . -read "/Users/$name" UniqueID 2> /dev/null | /usr/bin/awk '{ print $2 }')
+  got_guid=$("$DSCL" . -read "/Users/$name" GeneratedUID 2> /dev/null | /usr/bin/awk '{ print toupper($2) }')
   [ -n "$got_uid" ] || return 0
   if [ "$got_uid" != "$uid" ] || { [ -n "$guid" ] && [ "$got_guid" != "$guid" ]; }; then add kept "the account $name: it isn't the one taskbox v3 made, so it was left alone"; return 0; fi
-  home=$("$DSCL" . -read "/Users/$name" NFSHomeDirectory 2> /dev/null | awk '{ print $2 }')
+  home=$("$DSCL" . -read "/Users/$name" NFSHomeDirectory 2> /dev/null | /usr/bin/awk '{ print $2 }')
   case "$home" in /var/empty | /private/var/empty | /dev/null) home="" ;; esac
   if "$SYSADMINCTL" -deleteUser "$name" -keepHome > /dev/null 2>&1; then
     add removed "the account $name, which taskbox v3 made${home:+ (its home folder $home is kept: delete it when you no longer need what is in it)}"
@@ -110,13 +143,13 @@ del_account() {
 }
 if [ -f "$STATE/accounts.json" ]; then
   service=$(/usr/bin/jq -r '.inUse.service // empty' "$STATE/accounts.json" 2> /dev/null)
-  list=$(mktemp "${TMPDIR:-/tmp}/taskbox-v3-accounts.XXXXXX")
+  list=$(/usr/bin/mktemp "${TMPDIR:-/tmp}/taskbox-v3-accounts.XXXXXX")
   /usr/bin/jq -r '.made // {} | to_entries[] | select(.value.role == "agent" or .value.role == "pool" or .value.role == "net" or .value.role == "gh") | "\(.key) \(.value.uid) \(.value.guid // "" | ascii_upcase)"' "$STATE/accounts.json" 2> /dev/null > "$list" || true
   while read -r name uid guid; do
     case "$name" in "" | *[!A-Za-z0-9_.-]*) continue ;; esac
     del_account "$name" "$uid" "$guid"
   done < "$list"
-  rm -f "$list"
+  /bin/rm -f "$list"
   for g in $(/usr/bin/jq -r '.groups // {} | keys[]' "$STATE/accounts.json" 2> /dev/null); do
     case "$g" in *[!A-Za-z0-9_.-]*) continue ;; esac
     "$DSEDITGROUP" -o delete "$g" > /dev/null 2>&1 && add removed "the group $g, which taskbox v3 made"
@@ -125,8 +158,8 @@ if [ -f "$STATE/accounts.json" ]; then
 fi
 # The controller's account for coding agents (v3 on a Mac you work at): made by v3, hidden, with no password.
 if [ -e "$R/etc/sudoers.d/taskbox-agents" ] || [ -e "$R/Users/taskbox-agents" ]; then
-  if "$DSCL" . -read /Users/taskbox-agents RealName 2> /dev/null | grep -q "taskbox agents"; then
-    u=$("$DSCL" . -read /Users/taskbox-agents UniqueID 2> /dev/null | awk '{ print $2 }')
+  if "$DSCL" . -read /Users/taskbox-agents RealName 2> /dev/null | /usr/bin/grep -q "taskbox agents"; then
+    u=$("$DSCL" . -read /Users/taskbox-agents UniqueID 2> /dev/null | /usr/bin/awk '{ print $2 }')
     del_account taskbox-agents "$u" ""
     "$DSEDITGROUP" -o delete taskbox-agents > /dev/null 2>&1
   fi
@@ -136,10 +169,11 @@ fi
 for f in "$R"/opt/taskbox* "$R/etc/paths.d/taskbox" "$R"/etc/sudoers.d/taskbox* \
   "$R"/private/var/run/taskbox-* "$R"/private/var/log/taskbox-* "$R"/private/var/db/taskbox-*; do
   [ -e "$f" ] || [ -L "$f" ] || continue
-  rm -rf "$f" && add removed "$f" || add missed "$f couldn't be deleted"
+  root_parent "$f" || { add missed "$f wasn't deleted: its folder isn't root's alone. Delete it yourself if it is taskbox v3's"; continue; }
+  /bin/rm -rf "$f" && add removed "$f" || add missed "$f couldn't be deleted"
 done
 link="$R/usr/local/bin/taskbox"
-if [ -L "$link" ] && [ "$(readlink "$link")" != /Applications/Taskbox.app/Contents/Helpers/taskbox ]; then rm -f "$link"; fi
+if [ -L "$link" ] && [ "$(/usr/bin/readlink "$link")" != /Applications/Taskbox.app/Contents/Helpers/taskbox ] && root_parent "$link"; then /bin/rm -f "$link"; fi
 
 # 5. v3's files in each account's Library (the controller's install). v4's files there have other names.
 for d in "$R"/Users/*/"Library/Application Support/taskbox"; do
@@ -152,17 +186,19 @@ for d in "$R"/Users/*/"Library/Application Support/taskbox"; do
   [ $n -gt 0 ] && add removed "taskbox v3's install and records in $d"
 done
 for p in "$R"/Users/*/.zprofile; do
-  grep -q "# added by taskbox" "$p" 2> /dev/null && add kept "the PATH line marked \"added by taskbox\" in $p: it does nothing now, delete it when you like"
+  /usr/bin/grep -q "# added by taskbox" "$p" 2> /dev/null && add kept "the PATH line marked \"added by taskbox\" in $p: it does nothing now, delete it when you like"
 done
 
 add kept "macOS settings v3 changed (firewall, sleep, updates, AirPlay): taskbox now shows each as a check you can open"
-mkdir -p "$DIR" && chown root:wheel "$DIR" && chmod 755 "$DIR"
-{
-  echo "Removed:"
-  printf '%s' "$removed"
-  [ -n "$missed" ] && { echo "Not removed, for you to do:"; printf '%s' "$missed"; }
-  echo "Kept:"
-  printf '%s' "$kept"
-} > "$REPORT.new" && chmod 644 "$REPORT.new" && mv -f "$REPORT.new" "$REPORT"
-cat "$REPORT"
+# The report: a new file made by root in taskbox's folder (checked again: it is root's alone), renamed into place.
+(
+  enter "$DIR" && tmp=$(/usr/bin/mktemp ./moved-from-v3.XXXXXX) || exit 1
+  {
+    echo "Removed:"
+    printf '%s' "$removed"
+    [ -n "$missed" ] && { echo "Not removed, for you to do:"; printf '%s' "$missed"; }
+    echo "Kept:"
+    printf '%s' "$kept"
+  } > "$tmp" && /bin/chmod 644 "$tmp" && /bin/mv -f "$tmp" moved-from-v3.txt && /bin/cat moved-from-v3.txt
+) || echo "taskbox preinstall: the note of what was removed couldn't be written to $REPORT. This is a bug: report it at https://github.com/seams-is/taskbox/issues, with /var/log/install.log attached."
 exit 0

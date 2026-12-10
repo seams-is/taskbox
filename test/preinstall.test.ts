@@ -173,4 +173,57 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     expect(report).toContain(`taskbox v3's files in ${root}/Users/mallory/Library/Application Support/taskbox weren't deleted`);
     expect(report).toContain(`taskbox v3's files in ${root}/Users/carol/Library/Application Support/taskbox weren't deleted`);
   });
+  test("before Installer places anything: taskbox's folder is made root's alone, and a symlink or a folder others may write stops the install", () => {
+    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
+    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
+    dirs.push(root, bin);
+    stubs(bin, {});
+    expect(run(root, bin).code).toBe(0);
+    const dir = join(root, "Library/Application Support/Taskbox");
+    expect(lstatSync(dir).isDirectory()).toBe(true);
+    expect(lstatSync(dir).mode & 0o777).toBe(0o755);
+
+    chmodSync(dir, 0o777);
+    let r = run(root, bin);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("isn't a folder of root's that only root can change");
+    expect(r.out).toContain("Delete it, then open the installer again");
+
+    rmSync(dir, { recursive: true });
+    const elsewhere = join(root, "Library/LaunchDaemons");
+    mkdirSync(elsewhere, { recursive: true });
+    symlinkSync(elsewhere, dir);
+    r = run(root, bin);
+    expect(r.code).toBe(1);
+    expect(lstatSync(dir).isSymbolicLink()).toBe(true);
+
+    rmSync(dir);
+    mkdirSync(join(root, "Applications"));
+    symlinkSync(elsewhere, join(root, "Applications/Taskbox.app"));
+    r = run(root, bin);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("Taskbox.app is a symlink, so taskbox wasn't installed");
+  });
+
+  test("v3's files outside a home are removed only from folders of root's alone; others are named, not removed", () => {
+    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
+    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
+    dirs.push(root, bin);
+    stubs(bin, {});
+    put(root, "etc/sudoers.d/taskbox-agents");
+    put(root, "Library/LaunchDaemons/local.taskbox.guard.plist");
+    chmodSync(join(root, "etc/sudoers.d"), 0o777);
+    const r = run(root, bin);
+    expect(r.code).toBe(0);
+    expect(there(root, "etc/sudoers.d/taskbox-agents")).toBe(true);
+    expect(there(root, "Library/LaunchDaemons/local.taskbox.guard.plist")).toBe(false);
+    expect(readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8")).toContain(`${root}/etc/sudoers.d/taskbox-agents wasn't deleted: its folder isn't root's alone`);
+  });
+
+  test("not root and not a test: it refuses", () => {
+    if (process.getuid!() === 0) return;
+    const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", "/"], { env: {}, encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("only Installer runs this");
+  });
 });

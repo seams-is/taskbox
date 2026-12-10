@@ -1,5 +1,6 @@
 // Each item's work folder on the box, inside the folder the shell gives it: src/ (the code it runs), log, and
-// outputs.tar once it ends. The log and outputs stay until fetched; the code goes when the item ends.
+// outputs.tar once it ends. The code goes when the item ends; the rest 7 days later (24 h for a private job, or
+// once fetched), when the engine says so (W.files: remove-folder).
 import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { plain } from "../plain.ts";
@@ -41,7 +42,6 @@ export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeo
 }
 
 export const dropSource = (f: Folder) => rmSync(f.src, { recursive: true, force: true });
-export const hasOutputs = (f: Folder) => existsSync(f.outputs);
 
 // The submitting side: a repo at one commit, as a tar archive. Apple's git, by full path.
 export async function packRepo(p: Procs, repo: string, commit: string, out: string): Promise<string | undefined> {

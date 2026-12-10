@@ -1,7 +1,7 @@
 // Remove's last part, in a new instance of the app that the engine opens with --remove once its own removal is
 // done: the background process unregistered, this account's taskbox files and Secure Enclave keys deleted, the
-// parts the pkg placed as root removed with macOS's one admin approval (Contents/Resources/uninstall), the app
-// put in the Trash, then exactly what was removed and what stays.
+// parts the pkg placed as root removed with macOS's one admin approval (Uninstall.swift), the app put in the
+// Trash, then exactly what was removed and what stays.
 import AppKit
 import ServiceManagement
 
@@ -13,7 +13,6 @@ enum Remove {
   static let logs = home.appendingPathComponent("Library/Logs/\(Identity.name)")
   // The pkg's, so the installed app's: a dev build never takes them.
   static let rootParts = Identity.dev ? [] : ["/usr/local/bin/taskbox", "/Library/Application Support/Taskbox"]
-  static let script = "Contents/Resources/uninstall"
   static let issues = "https://github.com/seams-is/taskbox/issues"
 
   struct Failure: Error { let why: String }
@@ -116,12 +115,10 @@ enum Remove {
     }
   }
 
-  // The pkg's root parts: Contents/Resources/uninstall, as root, with one admin approval. What it prints is
-  // what it did.
+  // The pkg's root parts: Uninstall.script, as root, with one admin approval. What it prints is what it did.
   private static func root(_ r: inout Report) {
-    let path = Bundle.main.bundleURL.appendingPathComponent(script).path
     while true {
-      switch admin(path) {
+      switch admin(Uninstall.script) {
       case let .success(out):
         for line in out.split(whereSeparator: \.isNewline).map(String.init) {
           if line.hasPrefix("removed: ") { r.removed.append(String(line.dropFirst(9))) } else if line.hasPrefix("left: ") { r.left.append(String(line.dropFirst(6))) }
@@ -136,19 +133,19 @@ enum Remove {
         a.addButton(withTitle: "Leave Them")
         NSApp.activate()
         if a.runModal() == .alertFirstButtonReturn { continue }
-        let cmd = "sudo /bin/sh '\(path)'"
-        r.left.append(contentsOf: rootParts.filter(there).map { "\($0): an admin removes it in Terminal with \(cmd), then puts Taskbox.app in the Trash" })
+        r.left.append(contentsOf: rootParts.filter(there).map { Copy.removeRootLeft(path: $0) })
         return
       }
     }
   }
 
-  private static func admin(_ path: String) -> Result<String, Failure> {
+  // The script goes as text, never as a path: root runs the words compiled into this signed app, not a file.
+  private static func admin(_ script: String) -> Result<String, Failure> {
     // The VM self-test: sudo without a password stands in for the admin, as it does for Installer.
     if ProcessInfo.processInfo.environment["TASKBOX_SELFTEST_SUDO"] == "1" {
       let p = Process(), out = Pipe()
       p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-      p.arguments = ["-n", "/bin/sh", path]
+      p.arguments = ["-n", "/bin/sh", "-c", script]
       p.standardOutput = out
       p.standardError = FileHandle.nullDevice
       do { try p.run() } catch { return .failure(Failure(why: error.localizedDescription)) }
@@ -156,8 +153,9 @@ enum Remove {
       p.waitUntilExit()
       return p.terminationStatus == 0 ? .success(text) : .failure(Failure(why: "sudo exit \(p.terminationStatus)"))
     }
-    let quoted = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-    let src = "do shell script \"/bin/sh \" & quoted form of \"\(quoted)\" with prompt \"Taskbox is removing what it installed for every account on this Mac: Softnet, the taskbox command and this Mac's taskbox record.\" with administrator privileges"
+    // Base64 has no character AppleScript or the shell would read as anything but text.
+    let b64 = Data(script.utf8).base64EncodedString()
+    let src = "do shell script \"/bin/sh -c \\\"$(/bin/echo \(b64) | /usr/bin/base64 --decode)\\\"\" with prompt \"Taskbox is removing what it installed for every account on this Mac: Softnet, the taskbox command and this Mac's taskbox record.\" with administrator privileges"
     var err: NSDictionary?
     guard let out = NSAppleScript(source: src)?.executeAndReturnError(&err) else {
       if (err?[NSAppleScript.errorNumber] as? Int) == -128 { return .failure(Failure(why: "the admin prompt was cancelled")) }

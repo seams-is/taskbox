@@ -160,7 +160,7 @@ describe("reading each other", () => {
     installed(c.agent);
     await pair(a, b);
     c.agent.shell.addresses["mac-b"] = "mac-b";
-    c.agent.model.peers["mac-b"] = { name: "mac-b", pairing: "paired", key: b.key.key, watchingSince: clock.now(), pendingCancels: [] };
+    c.agent.model.peers["mac-b"] = { name: "mac-b", pairing: "paired", key: b.key.key, watchingSince: clock.now() };
     const r = await c.agent.send("mac-b", "status", {});
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.why).toMatch(/isn't paired with mac-b/);
