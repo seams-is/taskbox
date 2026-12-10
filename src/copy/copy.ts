@@ -130,6 +130,10 @@ export const COPY = {
   "github.group-unread": { kind: "progress", text: "GitHub answered {status} for {org}'s runner groups: retrying each minute" },
   "github.old-rights": { kind: "fix", text: "{slug} was made by an earlier taskbox with Contents read, which taskbox no longer needs: run taskbox connect github {org} to make one with fewer rights, then delete {slug} at {url}" },
   "github.job-ended": { kind: "fix", text: "GitHub says this job's runner is gone or offline, so GitHub has ended the job and taskbox stopped its VM: see the job's run on GitHub" },
+  // Connect GitHub, the shell's part (setup/github.ts, the page on 127.0.0.1); the engine's is in engine.ts.
+  "connect.page-done": { kind: "progress", text: "GitHub sent the App to taskbox, which is checking it now. You can close this tab: taskbox and Taskbox's menu show how it goes." },
+  "connect.why-status": { kind: "label", text: "GitHub answered {status}" },
+  "connect.why-offline": { kind: "label", text: "GitHub couldn't be reached" },
   "remove.github-app": { kind: "fix", text: "Your GitHub App {slug} on GitHub: delete it at {url} if no other Mac uses it", app: true },
   // The app's setup: the whole-Mac account form.
   "app.whole-mac-ask": { kind: "label", text: "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it.", app: true },

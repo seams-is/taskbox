@@ -89,7 +89,8 @@ export const KEY_MAX = 20_000;
 export const CODE = /^[A-Za-z0-9_-]{1,100}$/;
 
 export type Conversion = { id: number; slug: string; pem: string };
-export type Refused = { why: string; made?: string };
+// owner: the account GitHub made the App on, when that isn't the org.
+export type Refused = { why: string; made?: string; owner?: string };
 
 export const sameRights = (got: unknown, want: Record<string, string>) => {
   if (!got || typeof got !== "object" || Array.isArray(got)) return false;
@@ -120,7 +121,7 @@ export function conversionProblem(raw: unknown, o: { org: string; since: number 
   const owner = a.owner && typeof a.owner === "object" ? (a.owner as Record<string, unknown>) : {};
   if (typeof owner.login !== "string" || owner.login.toLowerCase() !== o.org.toLowerCase() || owner.type !== "Organization") {
     const who = typeof owner.login === "string" ? owner.login.replace(/[^\x20-\x7e]/g, "").slice(0, 40) : "no one";
-    return no(`the App belongs to ${who}, and this box's org is ${o.org}`);
+    return { ...no(`the App belongs to ${who}, and this box's org is ${o.org}`), owner: who };
   }
   if (!sameRights(a.permissions, PERMISSIONS)) return no(`the App has other rights than ${RIGHTS_WORDS}`);
   if (!Array.isArray(a.events) || a.events.length) return no("the App subscribes to events");

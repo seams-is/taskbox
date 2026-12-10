@@ -16,8 +16,8 @@ const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[
 
 // 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
-test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy, sleep and setup", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy, sleep, setup and connect", () => {
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
 });
 
 describe("1. One writer per fact", () => {
@@ -392,5 +392,25 @@ describe("20. Finished work is kept for its time, and no longer", () => {
     b.ok({ type: "cleaned-up", id: "j" });
     for (let d = 0; d < 31; d++) b.tick(24 * H);
     expect(b.m.items).toEqual({});
+  });
+});
+
+describe("23. GitHub is connected only when a person here asks", () => {
+  const connecting = (m: Model, attempt = 1) => mutate(m, (x) => (x.settings.needs.github = { ...x.settings.needs.github, state: "waiting-for-browser", org: "an-org", attempt, until: attempt + 60_000 }));
+  test("a connect no one asked for, one without its lease or past the browser's time, or Tart connecting is caught", () => {
+    const b = installed();
+    const asked: Event = { type: "connect-github", by: b.me(), org: "an-org" };
+    const opens = [{ do: "connect-github" }];
+    expect(broken(b.m, connecting(b.m), asked, opens)).toEqual([]);
+    expect(broken(b.m, connecting(b.m), tick, opens)).toEqual([23]);
+    expect(broken(b.m, connecting(b.m), tick)).toEqual([23]);
+    expect(broken(b.m, connecting(b.m), { ...asked, by: b.from() } as Event, opens)).toContain(23);
+    expect(broken(b.m, mutate(connecting(b.m), (x) => delete x.settings.needs.github.until), asked, opens)).toEqual([23]);
+    expect(broken(b.m, mutate(connecting(b.m), (x) => (x.settings.needs.github.until = 60 * M)), asked, opens)).toEqual([23]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.settings.needs.tools.state = "created")))).toEqual([23]);
+  });
+  test("a paired Mac can't start one", () => {
+    const b = paired(installed());
+    b.no({ type: "connect-github", by: b.from(), org: "an-org" }, /done at/);
   });
 });

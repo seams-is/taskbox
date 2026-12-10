@@ -5,14 +5,13 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { realClock } from "../clock.ts";
+import { type Clock, realClock } from "../clock.ts";
+import { CONNECT_WAIT_MS, type Fact } from "../../engine/index.ts";
 import { say } from "../../copy/copy.ts";
 import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem, runnerGroup } from "./github-app.ts";
 import { type ListenEvent, serveOnce } from "./listen.ts";
 
 export const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-export const WAIT_MS = 10 * 60_000;
-export const POLL_MS = 5_000;
 
 export interface GithubRecord {
   org: string;
@@ -90,58 +89,57 @@ export interface ConnectDeps {
   sys: GithubSys;
   support: string;
   open(urlOrFile: string): void; // the browser, with /usr/bin/open
-  say(line: string): void;
+  clock?: Clock; // the page's own wait (listen.ts); the real clock unless a test says otherwise
+  log?(line: string): void;
 }
 
-// taskbox connect github ORG, at the Mac: the person's browser makes the App and installs it.
-export async function connectGithub(d: ConnectDeps, org: string): Promise<boolean> {
-  if (!ORG.test(org)) return d.say(`${org} isn't a GitHub organisation name`), false;
-  // Run again for the org it is connected to: GitHub is read again, and what needs fixing opens; a new App only
-  // when GitHub refuses this one.
-  const had = readGithub(d.support);
-  if (had && had.rec.org.toLowerCase() === org.toLowerCase()) {
-    const p = await proveGithub(d.sys, d.support);
-    if (!p.remake) {
-      if (p.state === "done") return d.say(`Connected: ${p.detail}.`), true;
-      d.say(p.detail);
-      if (p.open) d.open(p.open);
-      return waitConnected(d);
+// What a connect reports to the engine (rows C2-C4).
+export type ConnectFact = Extract<Fact, { type: "connect-back" | "connect-made" | "connect-failed" }>;
+type Told = ConnectFact extends infer F ? (F extends unknown ? Omit<F, "attempt"> : never) : never;
+export type Connector = (e: { org: string; attempt: number }, report: (f: ConnectFact) => void) => Promise<void>;
+
+// Connect GitHub, in the agent, for the engine's connect-github effect: GitHub's page to make the App opens in the
+// person's browser, and what comes back is checked, kept, and reported as facts. The engine holds the connect's
+// state and its time; this only does it and says what happened. One at a time: a new connect stops the last, whose
+// facts are dropped.
+export function githubConnector(d: ConnectDeps): Connector {
+  let live: { stop(): void } | undefined;
+  return async ({ org, attempt }, report) => {
+    live?.stop();
+    const me = { stop: () => {} };
+    live = me;
+    const tell = (f: Told) => void (live === me && report({ ...f, attempt } as ConnectFact));
+    // Again for the org it is connected to: GitHub is read again and the page that fixes it opens; a new App only
+    // when GitHub refuses this one.
+    const had = readGithub(d.support);
+    if (had && had.rec.org.toLowerCase() === org.toLowerCase()) {
+      const p = await proveGithub(d.sys, d.support);
+      if (!p.remake) {
+        if (p.open) d.open(p.open);
+        return tell({ type: "connect-made", slug: had.rec.slug });
+      }
     }
-  }
-  const since = d.sys.now();
-  const state = randomBytes(32).toString("hex");
-  const pageToken = randomBytes(32).toString("hex");
-  const name = appName(org, randomBytes(2).toString("hex"));
-  const code = await new Promise<ListenEvent>((resolve) => {
-    // The page's token goes to the browser in a private file, never on open's command line.
-    serveOnce({ org, appName: name, state, pageToken, minutes: 10, watch: process.pid, open: true }, (e) => {
-      if ("port" in e) d.say(`You need to be an owner of ${org}. Your browser opens GitHub to make ${name}: click Create GitHub App. Waiting up to 10 minutes.`);
-      else resolve(e);
-    }, { opener: (f) => d.open(f) });
-  });
-  if (!("code" in code)) return d.say("GitHub didn't send the App back within 10 minutes. Run taskbox connect github again."), false;
-  const res = await apiCall(d.sys, "POST", `/app-manifests/${encodeURIComponent(code.code)}/conversions`).catch(() => undefined);
-  if (!res?.ok) return d.say(`GitHub didn't hand over the App (${res ? `it answered ${res.status}` : "it couldn't be reached"}). If ${name} is listed in ${org}'s GitHub Apps, delete it there, then run taskbox connect github again.`), false;
-  const conv = conversionProblem(await bodyOf(res), { org, since });
-  if ("why" in conv) return d.say(`GitHub made an App taskbox won't use: ${conv.why}. Nothing was kept.`), false;
-  const app = new AppClient(d.sys, quiet, conv.id, conv.pem);
-  const hook = await app.call("GET", "/app/hook/config").catch(() => undefined);
-  const why = (hook ? hookProblem(hook.status, await bodyOf(hook), org) : "GitHub couldn't be reached") ?? publicProblem((await apiCall(d.sys, "GET", `/apps/${conv.slug}`).catch(() => undefined))?.status ?? 0);
-  if (why) return d.say(`${conv.slug} won't be used: ${why}. Delete it in ${org}'s GitHub Apps, then run taskbox connect github again.`), false;
-  writeGithub(d.support, { org, appId: conv.id, slug: conv.slug }, conv.pem);
-  d.say(`Made ${conv.slug}. On the next page choose Only select repositories, pick the repositories whose jobs this Mac runs, and click Install.`);
-  d.open(installPage(conv.slug));
-  return waitConnected(d);
+    const since = d.sys.now();
+    const app = appName(org, randomBytes(2).toString("hex"));
+    const got = await new Promise<ListenEvent>((resolve) => {
+      // The page's token goes to the browser in a private file, never on open's command line.
+      const s = serveOnce({ org, appName: app, state: randomBytes(32).toString("hex"), pageToken: randomBytes(32).toString("hex"), minutes: CONNECT_WAIT_MS / 60_000, open: true }, resolve, { opener: (f) => d.open(f), ...(d.clock ? { clock: d.clock } : {}) });
+      me.stop = () => (s.stop(), resolve({ timeout: true }));
+    });
+    if (!("code" in got)) return tell({ type: "connect-failed", reason: "timeout" });
+    tell({ type: "connect-back" });
+    const res = await apiCall(d.sys, "POST", `/app-manifests/${encodeURIComponent(got.code)}/conversions`).catch(() => undefined);
+    if (!res?.ok) return tell({ type: "connect-failed", reason: "unreachable", app, why: res ? say("connect.why-status", { status: res.status }) : say("connect.why-offline") });
+    const conv = conversionProblem(await bodyOf(res), { org, since });
+    if ("why" in conv) return tell(conv.owner ? { type: "connect-failed", reason: "wrong-account", app: conv.made ?? app, owner: conv.owner } : { type: "connect-failed", reason: "refused", app: conv.made ?? app, why: conv.why });
+    const client = new AppClient(d.sys, quiet, conv.id, conv.pem);
+    const hook = await client.call("GET", "/app/hook/config").catch(() => undefined);
+    const why = (hook ? hookProblem(hook.status, await bodyOf(hook), org) : say("connect.why-offline")) ?? publicProblem((await apiCall(d.sys, "GET", `/apps/${conv.slug}`).catch(() => undefined))?.status ?? 0);
+    if (why) return tell({ type: "connect-failed", reason: "refused", app: conv.slug, why });
+    // A newer connect started meanwhile: this App isn't kept, and the newer one goes on.
+    if (live !== me) return d.log?.(`GitHub sent ${conv.slug} back after a newer connect started: it isn't kept`);
+    writeGithub(d.support, { org, appId: conv.id, slug: conv.slug }, conv.pem);
+    d.open(installPage(conv.slug));
+    tell({ type: "connect-made", slug: conv.slug });
+  };
 }
-
-// Until GitHub says the App is installed as it should be, for up to 10 minutes.
-async function waitConnected(d: ConnectDeps): Promise<boolean> {
-  const until = d.sys.now() + WAIT_MS;
-  for (;;) {
-    const p = await proveGithub(d.sys, d.support);
-    if (p.state === "done") return d.say(`Connected: ${p.detail}.`), true;
-    if (d.sys.now() >= until) return d.say(`Not connected yet: ${p.detail}. taskbox checks again each minute, and taskbox status reads it again.`), false;
-    await d.sys.sleep(POLL_MS);
-  }
-}
-

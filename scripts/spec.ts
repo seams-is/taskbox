@@ -13,7 +13,7 @@ export const SPEC_PATH = join(import.meta.dir, "..", "docs", "state-machine.md")
 const DIMS: { dim: RowDim; title: string }[] = [
   { dim: "install", title: "Install" },
   { dim: "setup", title: "Setup steps" },
-  { dim: "need", title: "Needs" },
+  { dim: "need", title: "Needs, and Connect GitHub" },
   { dim: "admission", title: "Admission" },
   { dim: "item", title: "Items" },
   { dim: "service", title: "Services" },

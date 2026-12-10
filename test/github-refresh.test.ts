@@ -10,8 +10,8 @@ import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeNeeds } from "../src/shell/setup.ts";
 import type { SetupHost } from "../src/shell/host.ts";
-import { connectGithub, proveGithub } from "../src/shell/setup/github.ts";
-import { warmUnwanted } from "../src/engine/index.ts";
+import { githubConnector, proveGithub } from "../src/shell/setup/github.ts";
+import { CONNECT_WAIT_MS, warmUnwanted } from "../src/engine/index.ts";
 import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 import { say } from "../src/copy/copy.ts";
 import { installationProblem } from "../src/shell/setup/github-app.ts";
@@ -56,16 +56,19 @@ function connected(): string {
   return support;
 }
 
-// A Mac set up to offer GitHub jobs, whose GitHub need is read through proveGithub from the fake GitHub.
-async function box() {
+// A Mac set up to offer GitHub jobs, whose GitHub need is read through proveGithub from the fake GitHub. connect:
+// it connects GitHub with the agent's own connector, the browser being a list of what it opened; tty: a person at
+// the command line, who answers its question with answer.
+async function box(o: { connect?: boolean; tty?: boolean; answer?: string } = {}) {
   const clock = new FakeClock();
-  const a = mac("box", { clock });
-  await a.agent.start({ loop: false });
-  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false, ask: false });
-  a.agent.fact({ type: "requirement", need: "github", state: "pending" });
   const gh = new FakeGithub();
   const support = connected();
   const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: gh.fetch };
+  const opened: string[] = [];
+  const a = mac("box", { clock, ...(o.connect ? { connect: githubConnector({ sys, support, clock, open: (u) => void opened.push(u) }) } : {}) });
+  await a.agent.start({ loop: false });
+  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false, ask: false });
+  a.agent.fact({ type: "requirement", need: "github", state: "pending" });
   const h: SetupHost = {
     macos: async () => 26,
     account: async () => ({ ...ACCOUNT }),
@@ -85,15 +88,29 @@ async function box() {
   const out: string[] = [];
   const io: Io = {
     call: (req) => new Promise((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {})),
-    stream: async () => {},
+    // The watch op, as the socket streams it: each change a line, until the CLI says it has seen enough.
+    stream: (req, onLine) =>
+      new Promise<void>((res) => {
+        let over = false;
+        let stop: (() => void) | void;
+        void handle(req, (v) => {
+          if (!over && onLine(v as Record<string, unknown>) === false) (over = true), stop?.(), res();
+        }, () => void (over || ((over = true), res())), () => {}).then((u) => ((stop = u), over && u?.()));
+      }),
     out: (l) => void out.push(l),
-    tty: false,
-    prompt: async () => "",
+    tty: o.tty ?? false,
+    prompt: async () => o.answer ?? "",
     sleep: async () => {},
   };
   const need = () => a.agent.model.settings.needs.github;
   const row = () => a.agent.view().offered.find((o) => o.type === "github")!;
-  return { a, h, gh, clock, out, need, row, go: (...argv: string[]) => main(argv, io, () => clock.now()) };
+  return { a, h, gh, clock, out, need, row, opened, support, go: (...argv: string[]) => main(argv, io, () => clock.now()) };
+}
+
+// Until what the agent does in the background has happened, in real milliseconds (the fake GitHub answers at once).
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !done(); i++) await new Promise((r) => setTimeout(r, 1));
+  expect(done()).toBe(true);
 }
 
 describe("GitHub's runner group and the App's rights, read with the installation", () => {
@@ -226,18 +243,48 @@ describe("GitHub's installation, read again", () => {
   });
 });
 
-describe("taskbox connect github, run again", () => {
-  test("for the org it's connected to: no new App; the installation's page opens, and it waits until GitHub says it's right", async () => {
-    const support = connected();
-    const gh = new FakeGithub();
-    gh.selection = "all";
-    let t = 0;
-    const opened: string[] = [];
-    const said: string[] = [];
-    const sys = { now: () => t, sleep: async (ms: number) => void ((t += ms), t >= 10_000 && (gh.selection = "selected")), timeout: () => new AbortController().signal, fetch: gh.fetch };
-    expect(await connectGithub({ sys, support, open: (u) => void opened.push(u), say: (l) => void said.push(l) }, "an-org")).toBe(true);
-    expect(opened).toEqual([SETTINGS]);
-    expect(said.at(-1)).toBe("Connected: the-app on an-org, 2 repositories.");
+describe("taskbox connect github, through the engine", () => {
+  test("for the org it's connected to: no new App; the page that fixes it opens, and it follows the engine until GitHub says it's right", async () => {
+    const x = await box({ connect: true, tty: true });
+    x.gh.selection = "all";
+    const run = x.go("connect", "github", "an-org");
+    await until(() => x.need().state === "doing");
+    expect(x.opened).toEqual([SETTINGS]);
+    await resumeNeeds(x.a.agent, x.h, x.clock.now(), ["github"]);
+    expect(x.need().state).toBe("waiting-on-you");
+    x.gh.selection = "selected";
+    await resumeNeeds(x.a.agent, x.h, x.clock.now(), ["github"]);
+    expect(await run).toBe(0);
+    expect(x.out).toContain(`GitHub: the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}`);
+    expect(x.out.at(-1)).toBe("Connected: the-app on an-org, 2 repositories.");
+    // The org is the engine's now: run again, it needs no answer.
+    expect(x.need().org).toBe("an-org");
+  });
+
+  test("the browser's time runs out: the engine says so, and the CLI shows its words and stops", async () => {
+    const x = await box({ connect: true, tty: true, answer: "another-org" });
+    const run = x.go("connect", "github");
+    await until(() => x.need().state === "waiting-for-browser" && x.opened.length === 1);
+    expect(x.opened[0]).toMatch(/taskbox-connect-.*start\.html$/);
+    await x.clock.advance(CONNECT_WAIT_MS);
+    expect(await run).toBe(1);
+    expect(x.need()).toMatchObject({ state: "failed", org: "another-org", detail: say("connect.timeout", { org: "another-org" }) });
+    expect(x.out[0]).toBe(`GitHub: ${say("connect.browser", { org: "another-org" })}`);
+    expect(x.out.at(-1)).toBe(`GitHub: ${say("connect.timeout", { org: "another-org" })}`);
+    // The App connected before is GitHub's word again at the next read.
+    await resumeNeeds(x.a.agent, x.h, x.clock.now(), ["github"]);
+    expect(x.need().state).toBe("done");
+  });
+
+  test("refused before anything opens: no person at the command line, or GitHub jobs not offered", async () => {
+    const x = await box({ connect: true });
+    expect(await x.go("connect", "github", "an-org")).toBe(1);
+    expect(x.out.at(-1)).toBe(say("cli.connect.needs-person"));
+    const y = await box({ connect: true, tty: true });
+    y.a.agent.local({ type: "set-offers", offers: { vm: false, host: false, github: false, noSecrets: false, ask: false } });
+    expect(await y.go("connect", "github", "an-org")).toBe(1);
+    expect(y.out.at(-1)).toContain(say("connect.not-offered"));
+    expect(y.opened).toEqual([]);
   });
 
   test("GitHub refuses the App's key: only then is a new App made", async () => {

@@ -72,10 +72,11 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | SU | setup-step | pending, doing, waiting-on-you, failed, done, skipped | pending or doing or waiting-on-you or failed or done or skipped |
 
-## Needs
+## Needs, and Connect GitHub
 
 ```mermaid
 stateDiagram-v2
+  state "waiting-for-browser" as waiting_for_browser
   state "waiting-on-you" as waiting_on_you
   doing --> pending: RQ
   waiting_on_you --> pending: RQ
@@ -97,12 +98,31 @@ stateDiagram-v2
   doing --> done: RQ
   waiting_on_you --> done: RQ
   failed --> done: RQ
+  pending --> waiting_for_browser: C1
+  doing --> waiting_for_browser: C1
+  waiting_on_you --> waiting_for_browser: C1
+  failed --> waiting_for_browser: C1
+  done --> waiting_for_browser: C1
+  created --> waiting_for_browser: C1
+  waiting_for_browser --> created: C2
+  waiting_for_browser --> doing: C3
+  created --> doing: C3
+  waiting_for_browser --> failed: C4, C5, C6
+  created --> failed: C4, C5, C6
 ```
 
 | Row | On | From | To |
 | --- | --- | --- | --- |
 | RQ | requirement | pending, doing, waiting-on-you, failed, done | pending or doing or waiting-on-you or failed or done |
 | RQ2 | agent-started | done | doing |
+| RQ3 | requirement | waiting-for-browser, created | (same) |
+| C1 | connect-github | pending, doing, waiting-on-you, failed, done, waiting-for-browser, created | waiting-for-browser |
+| C2 | connect-back | waiting-for-browser | created |
+| C3 | connect-made | waiting-for-browser, created | doing |
+| C4 | connect-failed | waiting-for-browser, created | failed |
+| C5 | tick | waiting-for-browser, created | failed |
+| C6 | agent-started | waiting-for-browser, created | failed |
+| C.woke | woke | waiting-for-browser, created | (same) |
 
 ## Admission
 
@@ -341,3 +361,4 @@ stateDiagram-v2
 - 20: Finished work is kept for its time, and no longer
 - 21: Setup goes in order
 - 22: Whole-Mac work is never in taskbox's own account
+- 23: GitHub is connected only when a person here asks

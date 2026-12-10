@@ -97,6 +97,8 @@ export interface AgentDeps {
   about?(): Promise<MacPart>;
   // Ends this process cleanly; launchd starts it again. Without it (a test, a checkout), it can't restart itself.
   restart?(): void;
+  // Connect GitHub: the person's browser makes the App (setup/github.ts githubConnector), reporting what comes back.
+  connect?(e: { org: string; attempt: number }, report: (f: Fact) => void): Promise<void>;
 }
 
 // A VM of taskbox's, and what it is for, as taskbox vm list shows it.
@@ -607,6 +609,9 @@ export class Agent {
           return void (await this.send(e.mac, "tell", { id: e.id, text: e.text }).catch(() => undefined));
         case "remove-folder":
           return rmSync(this.itemDir(e.id), { recursive: true, force: true });
+        case "connect-github":
+          if (!this.d.connect) return this.d.log("bug: nothing on this Mac connects GitHub; the connect runs out at its time");
+          return await this.d.connect(e, (f) => queueMicrotask(() => this.apply(f)));
         default:
           return await this.d.lifecycle.handle(e, (f) => queueMicrotask(() => this.apply(f)));
       }
