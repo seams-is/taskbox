@@ -1,6 +1,7 @@
 // The copy table (src/copy/copy.ts): say() fills it in, Copy.swift is generated from it and up to date, its words
 // keep the house rules, and refusals carry a code that callers act on instead of the words. Then the copy lint, in
 // report mode: user-facing literals still outside the table, listed per file. A directory in ENFORCED fails on any.
+// src/engine and src/shell have a stricter scan: any wordy literal there is in the table, or marked // not copy: why.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
