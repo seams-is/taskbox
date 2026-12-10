@@ -45,6 +45,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     sleeps: m.facts.sleeps,
     ...(m.facts.fileVault !== undefined ? { fileVault: m.facts.fileVault } : {}),
     install: m.install.state,
+    ...(m.install.state === "removing" && m.install.removal?.step ? { removing: m.install.removal.step } : {}),
     ...(m.install.state === "setting-up" ? { setup: { n: at < 0 ? steps.length : at + 1, of: steps.length, ...(step?.state === "waiting-on-you" ? { waiting: step.detail ?? steps[at]! } : {}) } } : {}),
     admission: m.admission.state,
     generation: m.admission.generation,
@@ -178,7 +179,7 @@ export function headline(s: StatusAnswer): Headline {
   }
   // A Mac on v4.0.0-rc.5 or earlier, mid-way through its own updater's swap.
   if (s.install === "updating") return { word: "Updating", detail: s.updateTo ? say("headline.updating", { version: s.updateTo }) : "" };
-  if (s.install === "removing") return { word: "Removing", detail: "" };
+  if (s.install === "removing") return { word: "Removing", detail: s.removing ?? "" };
   if (s.health === "failing") return { word: "Needs you", detail: say("headline.failing"), action: "Report a bug" };
   if (s.health === "needs-you") {
     const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.row);

@@ -13,6 +13,7 @@ import { type About, type MacPart, UNREAD } from "./about.ts";
 import { scrub } from "./secrets.ts";
 import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
+import type { Plan } from "./remove-data.ts";
 import type { DeviceKey } from "./keys.ts";
 import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { type Envelope, type Message, seal } from "./wire.ts";
@@ -76,6 +77,7 @@ export type LogChunk = { ok: true; text: string; offset: number; state: string; 
 // The install's own effects: the updater, the installer's removal and the app's windows. See lifecycle.ts.
 export interface Lifecycle {
   handle(e: Effect, report: (f: Fact) => void): Promise<void>;
+  plan?(): Promise<Plan>; // Remove's choice: taskbox's VMs and images, and the rest of ~/.tart (remove-data.ts)
 }
 
 export interface AgentDeps {

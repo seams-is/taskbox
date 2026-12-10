@@ -54,6 +54,7 @@ const FACTS: { [T in Fact["type"]]: Extract<Fact, { type: T }> } = {
   "account-read": { type: "account-read", account: { uid: 502, guid: "g", name: "other" } },
   "app-trashed": { type: "app-trashed" },
   "removal-done": { type: "removal-done" },
+  "removal-step": { type: "removal-step", text: "deleting" },
   "agent-started": { type: "agent-started", version: "4.0.0", alive: [] },
   woke: { type: "woke", slept: 24 * 3600_000 },
   "item-up": { type: "item-up", id: "job-a1" },

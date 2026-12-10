@@ -57,7 +57,7 @@ const takesWork = (m: Model) => m.install.state === "installed";
 const activeItems = (m: Model) => Object.values(m.items).filter((i) => ACTIVE.includes(i.state));
 export const openServices = (m: Model) => Object.values(m.services).filter((s) => isOpenService(s.state));
 // What runs: an agent restart waits for it, and removal ends it first.
-const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
+export const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
 
 export function stateOf(m: Model, dim: RowDim, key: string): string {
   switch (dim) {
@@ -205,7 +205,9 @@ const installRows: Row[] = [
     run: (c) => {
       endAll(c, "cancel", say("install.removed-by", { who: who(c) }));
       stopWarm(c, "removing");
-      c.out.push({ do: "run-removal" });
+      const everything = !!E<"remove">(c).everything;
+      c.m.install.removal = { everything };
+      c.out.push({ do: "run-removal", everything });
     },
   },
   {
@@ -213,12 +215,19 @@ const installRows: Row[] = [
     guard: (c) => (busyWith(c.m) ? say("install.still-cleaning") : undefined),
     run: (c) => {
       delete c.m.install.account;
+      delete c.m.install.removal;
       delete c.m.settings.wholeMac;
       c.m.install.setup = freshSetup();
       c.m.settings.needs = freshNeeds();
       // The app's --remove does the rest: this account's files and keys, the root parts with one admin
       // approval, then the app to the Trash, and it says what was removed and what stays.
       c.out.push({ do: "announce", what: "removed" }, { do: "unregister-agent" });
+    },
+  },
+  {
+    id: "I9.step", dim: "install", on: ["removal-step"], from: ["removing"], to: KEEP,
+    run: (c) => {
+      c.m.install.removal = { everything: !!c.m.install.removal?.everything, step: E<"removal-step">(c).text.slice(0, 200) };
     },
   },
   {
@@ -265,7 +274,7 @@ const installRows: Row[] = [
     // stored state is part way through, and sweeps. An update (Sparkle) or a pkg replaced the app: the version
     // that starts is the one installed.
     run: (c) => {
-      if (c.m.install.state === "removing") c.out.push({ do: "run-removal" });
+      if (c.m.install.state === "removing") c.out.push({ do: "run-removal", everything: !!c.m.install.removal?.everything });
       c.m.install.version = E<"agent-started">(c).version;
       for (const w of Object.keys(c.m.warm)) if (!E<"agent-started">(c).alive.includes(w)) c.go("WV2", w);
       c.out.push({ do: "delete-stale-runners" });

@@ -26,6 +26,7 @@ stateDiagram-v2
 | I3 | cancel-setup | setting-up | not-installed |
 | I8 | remove | installed | removing |
 | I9 | removal-done | removing | not-installed |
+| I9.step | removal-step | removing | (same) |
 | I10 | app-trashed | setting-up, installed | not-installed |
 | I11 | set-up-again | installed | setting-up |
 | I.account | account-read | setting-up, installed | (same) |
