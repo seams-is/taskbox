@@ -37,7 +37,7 @@ describe("reading Tailscale", () => {
   test("a Tailscale address is 100.64.0.0/10, written plainly", () => {
     expect(isTailscaleAddress("100.64.0.1")).toBe(true);
     expect(isTailscaleAddress("100.127.255.254")).toBe(true);
-    for (const a of ["100.63.0.1", "100.128.0.1", "10.0.0.1", "100.64.0.01", "100.64.0.256", "fd7a::1", "taskbox-1", 7]) expect(isTailscaleAddress(a)).toBe(false);
+    for (const a of ["100.63.0.1", "100.128.0.1", "10.0.0.1", "100.64.0.01", "100.64.0.256", "fd7a::1", "the-box", 7]) expect(isTailscaleAddress(a)).toBe(false);
   });
 
   test("the CLI as a real process, run from inside the app with status --json", async () => {

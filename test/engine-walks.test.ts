@@ -5,7 +5,7 @@ import { headline, status, view, WORDS, type Model } from "../src/engine/index.t
 import { ALL_OFFERS, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
 const BOX_KEY = "key-box-1";
-// taskbox-1 and mac-b, paired both ways, clocks together; mac-c paired with mac-b only.
+// the-box and mac-b, paired both ways, clocks together; mac-c paired with mac-b only.
 function pair2() {
   const box = paired(installed(ALL_OFFERS, MANY));
   const b = paired(installed({ vm: false, host: false, github: false, noSecrets: false, ask: false }, undefined, MAC_B), [[BOX, BOX_KEY]]);
@@ -52,15 +52,15 @@ describe("failure walks", () => {
     expect(b.m.peers[BOX]!.read!.status.fileVault).toBe(true);
     tick(41 * S);
     tick(3 * M);
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock the-box at its screen or through Screen Sharing" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing, or log in there" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "may be waiting for its disk to be unlocked: unlock the-box at its screen or through Screen Sharing, or log in there" });
     const other = pair2();
     other.box.ok({ type: "facts", facts: { fileVault: false } });
     relay(other.box, other.b, BOX_KEY);
     other.tick(41 * S);
     other.tick(3 * M);
-    expect(word(other.b.m, other.b.now, BOX)).toMatchObject({ word: "Offline", detail: "off, asleep or off the network: check taskbox-1 is on and signed in to Tailscale" });
+    expect(word(other.b.m, other.b.now, BOX)).toMatchObject({ word: "Offline", detail: "off, asleep or off the network: check the-box is on and signed in to Tailscale" });
   });
 
   test("power cut: Stale, Offline with lost contact, Waiting for login, then the work shows interrupted", () => {
@@ -73,7 +73,7 @@ describe("failure walks", () => {
     tick(41 * S); // the box is down: no answers
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Running", grey: true, asOf: b.now - 41 * S });
     tick(3 * M);
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake taskbox-1, or turn its sleep off in System Settings" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake the-box, or turn its sleep off in System Settings" });
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j", peer: BOX }));
     // It boots to the login window: its Tailscale is up, taskbox isn't.
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
@@ -241,7 +241,7 @@ describe("headlines of the combined states (section 6)", () => {
     expect(self()).toMatchObject({ word: "Paused", detail: "by mac-b; 2 finishing" });
     box.ok({ type: "pause-now", by: box.me() });
     for (const id of ["a", "ws"]) box.ok({ type: "cleaned-up", id });
-    expect(self()).toMatchObject({ word: "Paused", detail: "by taskbox-1", action: "Resume" });
+    expect(self()).toMatchObject({ word: "Paused", detail: "by the-box", action: "Resume" });
     box.ok({ type: "facts", facts: { failing: ["clock"] } });
     expect(self()).toMatchObject({ word: "Needs you", detail: "the clock is more than 5 min off", action: "Open Date & Time" });
     box.ok({ type: "facts", facts: { failing: ["memory"] } });
@@ -298,9 +298,9 @@ describe("headlines of the combined states (section 6)", () => {
   test("a peer: key changed, version mismatch and this Mac offline", () => {
     const { b } = pair2();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is newer than this Mac's: update this Mac", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on the-box is newer than this Mac's: update this Mac", action: "Update" });
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is older than this Mac's: update it", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on the-box is older than this Mac's: update it", action: "Update" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
     b.at(10 * M);
     const v = view(b.m, b.now);
@@ -308,7 +308,7 @@ describe("headlines of the combined states (section 6)", () => {
     expect(v.peers[0]?.reach).toBe("stale");
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: {} } } });
     b.ok({ type: "peer-answered", peer: BOX, key: "a-new-key", protocol: 1, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "taskbox-1 has a new key", action: "Pair again" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "the-box has a new key", action: "Pair again" });
     expect(view(b.m, b.now).alarms.map((a) => a.kind)).toContain("key-changed");
     for (const p of view(b.m, b.now).peers) expect(WORDS).toContain(p.headline!.word);
   });

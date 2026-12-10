@@ -1,12 +1,12 @@
 // A job's log is one open descriptor while it runs, not an open, a write and a close a line: closed when the run
 // ends, and never more than LOGS_OPEN at once.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendLog, closeLog, dropWork, freshFolder, LOGS_OPEN, NOTE, openLogs } from "../src/shell/work/folder.ts";
+import { tmp } from "./tmpclean.ts";
 
-const root = mkdtempSync(join(tmpdir(), "log-fd-"));
+const root = tmp("log-fd-");
 
 test("lines go to one open log, in order, and the run's end closes it", () => {
   const f = freshFolder(join(root, "j1"));

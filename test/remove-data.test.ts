@@ -3,15 +3,15 @@
 // image their own tag may point at, are never touched. Keep my data deletes nothing and lists what stays.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classify, type DataDeps, pathOf, PINNED, removeData, taskboxVm } from "../src/shell/remove-data.ts";
 import { lifecycle, removedDataFile } from "../src/shell/lifecycle.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { proofId } from "../src/shell/person.ts";
 import type { Fact } from "../src/engine/index.ts";
+import { tmp } from "./tmpclean.ts";
 
-const root = mkdtempSync(join(tmpdir(), "tb-remove-data-"));
+const root = tmp("tb-remove-data-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const UBUNTU = PINNED.find((p) => p.includes("/ubuntu@"))!;

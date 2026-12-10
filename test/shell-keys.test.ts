@@ -1,12 +1,12 @@
 // Making this Mac's device key against a fake sc_auth, ssh-keygen -K and ioreg: a label of its own, other keys
 // that share a label, a failed make that leaves no key in the Secure Enclave, and a Mac that's locked.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appPersonKey, deviceLabel, enclaveKey, IOREG, PERSON_ARG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
 import type { RunResult, Runner } from "../src/shell/run.ts";
 import { keyPair } from "./sshsig.ts";
+import { tmp } from "./tmpclean.ts";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
 const exit = (code: number): RunResult => ({ code, stdout: "", stderr: "", timedOut: false, tooBig: false });
@@ -79,7 +79,7 @@ describe("this Mac's device key", () => {
     const e = enclave();
     e.add("taskbox-device");
     e.add("taskbox-device");
-    const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
+    const dir = join(tmp("keys-"), "key");
     const key = await enclaveKey(e.run, dir, waits().o);
     if ("why" in key) throw new Error(key.why);
     expect(e.ids).toHaveLength(3);
@@ -94,7 +94,7 @@ describe("this Mac's device key", () => {
     const e = enclave({ keygen: 255 });
     e.add("taskbox-device");
     const before = e.ids.map((i) => i.hash);
-    const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
+    const dir = join(tmp("keys-"), "key");
     const key = await enclaveKey(e.run, dir, waits().o);
     expect(key).toEqual({ why: "ssh-keygen couldn't read the new key (exit 255)" });
     expect(e.ids.map((i) => i.hash)).toEqual(before);
@@ -105,7 +105,7 @@ describe("this Mac's device key", () => {
   test("a key it can't delete is named, with the command that deletes it", async () => {
     const e = enclave({ keygen: 1 });
     const run: Runner = (argv, o) => (argv[1] === "delete-ctk-identity" ? Promise.resolve(exit(1)) : e.run(argv, o));
-    const key = await enclaveKey(run, join(mkdtempSync(join(tmpdir(), "keys-")), "key"), waits().o);
+    const key = await enclaveKey(run, join(tmp("keys-"), "key"), waits().o);
     expect(key).toEqual({ why: `ssh-keygen couldn't read the new key (exit 1); sc_auth couldn't delete the key it made: sc_auth delete-ctk-identity -h ${e.ids[0]!.hash} deletes it` });
   });
 
@@ -114,7 +114,7 @@ describe("this Mac's device key", () => {
     const w = waits(() => {
       if (w.o.slept === 3) e.state.locked = false;
     });
-    const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
+    const dir = join(tmp("keys-"), "key");
     const key = await enclaveKey((argv, opts) => {
       if (argv[1] === "create-ctk-identity") expect(e.state.locked).toBe(false);
       return e.run(argv, opts);
@@ -133,7 +133,7 @@ describe("this Mac's device key", () => {
       e.state.lockOnMake = false;
       e.state.locked = false;
     });
-    const dir = join(mkdtempSync(join(tmpdir(), "keys-")), "key");
+    const dir = join(tmp("keys-"), "key");
     const key = await enclaveKey(e.run, dir, w.o);
     if ("why" in key) throw new Error(key.why);
     expect(w.o.slept).toBe(1);
@@ -147,7 +147,7 @@ describe("this Mac's device key", () => {
     const e = enclave();
     const w = waits();
     const run: Runner = (argv, o) => (argv[1] === "create-ctk-identity" ? (e.add(argv[3]!), e.ids.at(-1)!.hidden = true, Promise.resolve(ok())) : e.run(argv, o));
-    const key = await enclaveKey(run, join(mkdtempSync(join(tmpdir(), "keys-")), "key"), w.o);
+    const key = await enclaveKey(run, join(tmp("keys-"), "key"), w.o);
     expect(key).toEqual({ why: "ssh-keygen didn't list the new key" });
     expect(e.ids).toHaveLength(0);
     expect(w.o.slept).toBe(0);

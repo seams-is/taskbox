@@ -16,6 +16,7 @@ import { DEFAULT_IMAGES, hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/
 import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
 import { show, USAGE } from "../src/shell/main.ts";
 import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 setDefaultTimeout(60_000);
 
@@ -23,11 +24,11 @@ async function paired() {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net, exec: new JobExecutor() });
-  const b = mac("taskbox-1", { clock, net, exec: new JobExecutor() });
+  const b = mac("the-box", { clock, net, exec: new JobExecutor() });
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
-  const r = await a.agent.pair("taskbox-1");
+  const r = await a.agent.pair("the-box");
   if (!r.ok) throw new Error(r.why);
-  (await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code));
+  (await confirm(a, "the-box", b.agent.pairing()[0]!.code));
   (await confirm(b, "mac-a", r.code));
   await settle();
   await a.agent.readPeers();
@@ -61,7 +62,7 @@ describe("the code", () => {
     const { a } = await paired();
     const short = mkdtempSync("/tmp/tb-run-"); // short: the socket's path has a length limit
     const sock = join(short, "a.sock");
-    const dir = mkdtempSync(join(tmpdir(), "b-"));
+    const dir = tmp("b-");
     const server = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, fileBinding(join(dir, "b.json"), join(dir, "n")), "4.0.0"), () => {});
     try {
       const file = join(dir, "code.tar");
@@ -97,7 +98,7 @@ describe("taskbox run", () => {
     const { a } = await paired();
     const d = await repo();
     const c = cliFor(a.agent, { cwd: d });
-    const out = join(mkdtempSync(join(tmpdir(), "out-")), "results");
+    const out = join(tmp("out-"), "results");
     expect(await c.go("run", "--kind", "linux", "--id", "j1", "--out", out, "--", "make", "test")).toBe(0);
     expect(c.out).toContainEqual(expect.stringMatching(/^Sending .* at [0-9a-f]{12}, \d+ KB to this Mac/));
     expect(c.out).toContain("code: sent");
@@ -115,21 +116,21 @@ describe("taskbox run", () => {
 
   test.serial("on a paired Mac: the code streams there signed, and the log and outputs come back over the wire", async () => {
     const { a, b } = await paired();
-    const src = mkdtempSync(join(tmpdir(), "src-"));
+    const src = tmp("src-");
     writeFileSync(join(src, "job.sh"), "echo hi\n");
     const c = cliFor(a.agent);
-    const out = mkdtempSync(join(tmpdir(), "out-"));
-    expect(await c.go("run", "--kind", "linux", "--source", src, "--on", "taskbox-1", "--id", "h1", "--no-secrets", "--out", out, "--", "exit-2")).toBe(2);
+    const out = tmp("out-");
+    expect(await c.go("run", "--kind", "linux", "--source", src, "--on", "the-box", "--id", "h1", "--no-secrets", "--out", out, "--", "exit-2")).toBe(2);
     expect(c.out).toContain("code: sent");
     expect(b.agent.model.items.h1).toMatchObject({ from: "mac-a", noSecrets: true, state: "done", reason: "exit 2" });
     expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("h1 ran\n");
     expect((b.exec.ctx!.payload("h1") as { source: object }).source).not.toHaveProperty("commit");
     // Later, from either side.
     const again = cliFor(a.agent);
-    expect(await again.go("job", "logs", "h1", "taskbox-1")).toBe(0);
+    expect(await again.go("job", "logs", "h1", "the-box")).toBe(0);
     expect(again.out).toEqual(["code: sent", "running exit-2", "taskbox: h1 done: exit 2"]);
-    const out2 = mkdtempSync(join(tmpdir(), "out-"));
-    expect(await again.go("job", "outputs", "h1", out2, "taskbox-1")).toBe(0);
+    const out2 = tmp("out-");
+    expect(await again.go("job", "outputs", "h1", out2, "the-box")).toBe(0);
     expect(existsSync(join(out2, "result.txt"))).toBe(true);
   });
 
@@ -139,9 +140,9 @@ describe("taskbox run", () => {
     expect(await here.go("run", "--kind", "linux", "--id", "mine", "--", "true")).toBe(0);
     expect(here.out[0]).toMatch(/No code sent/);
     const there = cliFor(a.agent);
-    expect(await there.go("job", "logs", "mine", "taskbox-1")).toBe(1);
+    expect(await there.go("job", "logs", "mine", "the-box")).toBe(1);
     expect(there.out.at(-1)).toMatch(/holds no mine from mac-a/);
-    expect(await there.go("job", "outputs", "mine", mkdtempSync(join(tmpdir(), "o-")), "taskbox-1")).toBe(1);
+    expect(await there.go("job", "outputs", "mine", tmp("o-"), "the-box")).toBe(1);
     expect(there.out.at(-1)).toMatch(/holds no mine from mac-a/);
   });
 
@@ -158,7 +159,7 @@ describe("taskbox run", () => {
     expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "fail-start")).toBe(1);
     expect(c.out).toContainEqual(expect.stringMatching(/^taskbox: p failed/));
     expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "true")).toBe(1); // that id is taken
-    expect(await c.go("run", "--whole-mac", "--on", "taskbox-1", "--id", "w")).toBe(0);
+    expect(await c.go("run", "--whole-mac", "--on", "the-box", "--id", "w")).toBe(0);
     // Pairing is the consent: no approval, and the hint names the address taskbox reached the Mac on, never a bare
     // name that may resolve to another tailnet node.
     expect(c.out).toContainEqual(`w placed on ${box}.`);
@@ -180,12 +181,12 @@ describe("check, log and the duplicates", () => {
     b.host.f.failing = ["disk-hard"];
     await b.agent.turn();
     await a.agent.readPeers();
-    expect(await c.go("check", "taskbox-1")).toBe(0);
-    expect(c.out.at(-1)).toBe("taskbox-1: the disk is nearly full: the newest work is ended. Fix: Free space");
+    expect(await c.go("check", "the-box")).toBe(0);
+    expect(c.out.at(-1)).toBe("the-box: the disk is nearly full: the newest work is ended. Fix: Free space");
     const log = join(b.dir, "Library", "Logs", "taskbox", "agent.log");
     mkdirSync(join(b.dir, "Library", "Logs", "taskbox"), { recursive: true });
     writeFileSync(log, "line one\nline two\n");
-    expect(await c.go("log", "taskbox-1")).toBe(0);
+    expect(await c.go("log", "the-box")).toBe(0);
     expect(c.out.at(-1)).toBe("line one\nline two");
   });
 
@@ -194,7 +195,7 @@ describe("check, log and the duplicates", () => {
     const c = cliFor(a.agent);
     expect(await c.go("pair", "cancel")).toBe(1);
     expect(c.out.at(-1)).toBe("taskbox pair cancel MAC");
-    expect(await c.go("unpair", "taskbox-1")).toBe(0);
+    expect(await c.go("unpair", "the-box")).toBe(0);
     const [, peer] = /^Unpaired from (\S+)\. /.exec(c.out.at(-1)!) ?? [];
     expect(c.out.at(-1)).toBe(`Unpaired from ${peer}. ${unpairEnds(peer!)}`);
     expect(await c.go("unpair", "nobody")).toBe(1);
@@ -206,18 +207,18 @@ describe("check, log and the duplicates", () => {
   test.serial("offers on another Mac and Remove point to the taskbox menu; help lists neither; pairing says confirm in the menu", async () => {
     const { a } = await paired();
     const c = cliFor(a.agent);
-    expect(await c.go("offer", "vm", "taskbox-1")).toBe(1);
-    expect(c.out.at(-1)).toBe("To change what taskbox-1 offers, use the taskbox menu on taskbox-1.");
+    expect(await c.go("offer", "vm", "the-box")).toBe(1);
+    expect(c.out.at(-1)).toBe("To change what the-box offers, use the taskbox menu on the-box.");
     expect(await c.go("offer", "vm,no-secrets")).toBe(0);
     expect(await c.go("remove")).toBe(1);
     expect(c.out.at(-1)).toBe("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
     expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
-    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "taskbox-1", code: "123456" }] };
+    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "the-box", code: "123456" }] };
     const text = show(v, 0).join("\n");
     expect(text).toContain("If they match, approve in Taskbox on each");
     expect(text).not.toContain("pair confirm");
     // Another Mac's offers show under its line, read-only; an older Mac's, nothing.
-    const peers = [{ name: "taskbox-1", headline: { word: "Ready", detail: "" }, lostContact: [], offers: "Offers: VM work; No secrets" }, { name: "mac-c", headline: { word: "Ready", detail: "" }, lostContact: [] }];
-    expect(show({ name: "mac-a", view: { peers, self: { word: "Ready", detail: "" }, needsYou: [], alarms: [] } }, 0)).toEqual(["mac-a       Ready", "taskbox-1   Ready", "  Offers: VM work; No secrets", "mac-c       Ready"]);
+    const peers = [{ name: "the-box", headline: { word: "Ready", detail: "" }, lostContact: [], offers: "Offers: VM work; No secrets" }, { name: "mac-c", headline: { word: "Ready", detail: "" }, lostContact: [] }];
+    expect(show({ name: "mac-a", view: { peers, self: { word: "Ready", detail: "" }, needsYou: [], alarms: [] } }, 0)).toEqual(["mac-a     Ready", "the-box   Ready", "  Offers: VM work; No secrets", "mac-c     Ready"]);
   });
 });

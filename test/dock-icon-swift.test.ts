@@ -1,14 +1,10 @@
 // Taskbox in the Dock and ⌘-Tab while one of its windows is open (app/Sources/DockIcon.swift): a titled window
 // shown makes it a regular app, closing the last one makes it menu-bar-only again, a minimised one keeps it in the
 // Dock, and the menu's own panel never counts. Driven by the windows' own notifications, as in the app.
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { describeOnScreen } from "./ui-gate.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-const dir = mkdtempSync(join(tmpdir(), "dock-icon-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+import { buildSwift, run, source } from "./swift-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const harness = `import AppKit
 
@@ -62,12 +58,8 @@ const harness = `import AppKit
 `;
 
 describeOnScreen("Taskbox's Dock icon", () => {
-  test("shows while a window is open or minimised, never for the menu's panel, and goes once the last closes", () => {
-    writeFileSync(join(dir, "main.swift"), harness);
-    const bin = join(dir, "dock");
-    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, join(import.meta.dir, "..", "app", "Sources", "DockIcon.swift"), join(dir, "main.swift")]);
-    expect(built.stderr.toString()).not.toContain("error:");
-    const run = Bun.spawnSync([bin], { timeout: 90_000 });
-    expect(run.stdout.toString().trim().split("\n")).toEqual(["start accessory", "menu accessory", "window regular", "minimised regular", "restored regular", "closed accessory"]);
+  test("shows while a window is open or minimised, never for the menu's panel, and goes once the last closes", async () => {
+    const { bin } = await buildSwift({ dir: tmp("dock-icon-"), name: "dock", main: harness, sources: [source("DockIcon.swift")], app: true });
+    expect((await run([bin], { timeoutMs: 90_000 })).stdout.trim().split("\n")).toEqual(["start accessory", "menu accessory", "window regular", "minimised regular", "restored regular", "closed accessory"]);
   }, 120_000);
 });

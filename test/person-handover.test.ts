@@ -20,13 +20,13 @@ async function pair(x: Mac, y: Mac) {
   await settle();
 }
 
-// mac-a, paired with taskbox-1 and mac-c, then updated: its app has a new person key, and says what became of the
+// mac-a, paired with the-box and mac-c, then updated: its app has a new person key, and says what became of the
 // old one (handover). The old key's files are where rc.5 kept them.
 async function updated(h: (old: ReturnType<typeof personKey>, next: ReturnType<typeof personKey>) => Handover) {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net });
-  const b = mac("taskbox-1", { clock, net });
+  const b = mac("the-box", { clock, net });
   const c = mac("mac-c", { clock, net });
   for (const m of [a, b, c]) await m.agent.start({ loop: false }), installed(m.agent);
   await pair(a, b);
@@ -69,7 +69,7 @@ describe("the person key's handover", () => {
     expect(kept(dir)).toEqual([...HANDOVER_FILES]);
     // A restart keeps what is still due, and marks nothing again.
     await a.agent.readPeers();
-    expect(a.agent.model.peers["taskbox-1"]!.handover).toBeUndefined();
+    expect(a.agent.model.peers["the-box"]!.handover).toBeUndefined();
     net.down.delete("mac-c");
     await a.agent.readPeers();
     await settle();
@@ -84,9 +84,9 @@ describe("the person key's handover", () => {
     await a.agent.readPeers();
     await settle();
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(old.key);
-    expect(a.agent.model.peers["taskbox-1"]!.handover).toBe("lost");
-    expect(a.notices.some((n) => n.includes("taskbox-1 didn't take this Mac's new approval key"))).toBe(true);
-    expect(a.agent.view().needsYou).toContainEqual({ mac: "taskbox-1", text: say("mac.handover-lost", { mac: "taskbox-1" }), action: "" });
+    expect(a.agent.model.peers["the-box"]!.handover).toBe("lost");
+    expect(a.notices.some((n) => n.includes("the-box didn't take this Mac's new approval key"))).toBe(true);
+    expect(a.agent.view().needsYou).toContainEqual({ mac: "the-box", text: say("mac.handover-lost", { mac: "the-box" }), action: "" });
     // None can take it, so nothing is kept for it.
     await a.agent.readPeers();
     expect(kept(dir)).toEqual([]);
@@ -98,14 +98,14 @@ describe("the person key's handover", () => {
     await a.agent.readPeers();
     await settle();
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(old.key);
-    expect(a.agent.model.peers["taskbox-1"]!.handover).toBe("lost");
+    expect(a.agent.model.peers["the-box"]!.handover).toBe("lost");
     expect(a.logs.some((l) => l.includes("handover can't be sent"))).toBe(true);
   });
 
   test("only a Mac hands over its own key: a third Mac can't move another's pin, signed or not", async () => {
     const { b, c, old } = await updated((o, n) => signed(o, o.key, n.key));
     const mine = personKey();
-    const r = await c.agent.remote("taskbox-1", { type: "hand-over", peer: "mac-a", old: old.key, new: mine.key, sig: old.signNow(handoverText(old.key, mine.key)) } as never);
+    const r = await c.agent.remote("the-box", { type: "hand-over", peer: "mac-a", old: old.key, new: mine.key, sig: old.signNow(handoverText(old.key, mine.key)) } as never);
     expect(!r.ok && r.why).toBe(say("pair.handover-not-own", { mac: "mac-c", peer: "mac-a" }));
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(old.key);
   });
@@ -116,7 +116,7 @@ describe("the person key's handover", () => {
     const r = b.agent.apply({ type: "hand-over", peer: "mac-a", old: old.key, new: next.key, sig: "", by: { mac: "mac-a", key, at: b.agent.now } });
     expect(r.refused?.why).toBe(say("pair.handover-unsigned", { mac: "mac-a" }));
     // A forged signature is refused before the engine sees it.
-    const f = await a.agent.remote("taskbox-1", { type: "hand-over", peer: "mac-a", old: old.key, new: next.key, sig: next.signNow(handoverText(old.key, next.key)) } as never);
+    const f = await a.agent.remote("the-box", { type: "hand-over", peer: "mac-a", old: old.key, new: next.key, sig: next.signNow(handoverText(old.key, next.key)) } as never);
     expect(!f.ok && f.why).toBe(say("handover.bad-sig", { mac: "mac-a" }));
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(old.key);
   });
@@ -125,11 +125,11 @@ describe("the person key's handover", () => {
     const { a, dir } = await updated(() => ({ state: "lost" }));
     await a.agent.readPeers();
     const needs = a.agent.view().needsYou;
-    for (const m of ["taskbox-1", "mac-c"]) expect(needs).toContainEqual({ mac: m, text: say("mac.handover-lost", { mac: m }), action: "" });
+    for (const m of ["the-box", "mac-c"]) expect(needs).toContainEqual({ mac: m, text: say("mac.handover-lost", { mac: m }), action: "" });
     expect(kept(dir)).toEqual([]);
     // Unpaired, ready to pair again: it goes.
-    a.agent.apply({ type: "peer-removed", peer: "taskbox-1" });
-    expect(a.agent.view().needsYou.some((n) => n.mac === "taskbox-1")).toBe(false);
+    a.agent.apply({ type: "peer-removed", peer: "the-box" });
+    expect(a.agent.view().needsYou.some((n) => n.mac === "the-box")).toBe(false);
   });
 
   test("while the old key hasn't signed yet nothing is sent; with no paired Mac nothing needs signing and the files go", async () => {
@@ -145,7 +145,7 @@ describe("the person key's handover", () => {
     expect(t.b.agent.model.peers["mac-a"]!.personKey).toBe(t.next.key);
 
     const u = await updated(() => ({ state: "due" }));
-    for (const p of ["taskbox-1", "mac-c"]) u.a.agent.apply({ type: "peer-removed", peer: p });
+    for (const p of ["the-box", "mac-c"]) u.a.agent.apply({ type: "peer-removed", peer: p });
     await u.a.agent.readPeers();
     expect(kept(u.dir)).toEqual([]);
   });
@@ -155,12 +155,12 @@ describe("the person key's handover", () => {
     const first = { type: "hand-over", peer: "mac-a", old: old.key, new: next.key, sig: old.signNow(handoverText(old.key, next.key)) };
     await a.agent.readPeers();
     await settle();
-    expect((await a.agent.remote("taskbox-1", first as never)).ok).toBe(true);
+    expect((await a.agent.remote("the-box", first as never)).ok).toBe(true);
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(next.key);
     const third = personKey();
-    expect((await a.agent.remote("taskbox-1", { type: "hand-over", peer: "mac-a", old: next.key, new: third.key, sig: next.signNow(handoverText(next.key, third.key)) } as never)).ok).toBe(true);
-    const r = await a.agent.remote("taskbox-1", first as never);
-    expect(!r.ok && r.why).toBe(say("pair.handover-other-key", { mac: "mac-a", me: "taskbox-1" }));
+    expect((await a.agent.remote("the-box", { type: "hand-over", peer: "mac-a", old: next.key, new: third.key, sig: next.signNow(handoverText(next.key, third.key)) } as never)).ok).toBe(true);
+    const r = await a.agent.remote("the-box", first as never);
+    expect(!r.ok && r.why).toBe(say("pair.handover-other-key", { mac: "mac-a", me: "the-box" }));
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(third.key);
   });
 });

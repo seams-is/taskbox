@@ -236,7 +236,7 @@ describe("a service whose image needs downloading", () => {
   test("shares the download, says how far it is, and its 5 minutes to go live start only when its VM does", async () => {
     const r = rig();
     const pulls = slowPulls(r);
-    r.services.set("web", { id: "web", port: 8000, memoryGB: 2, forMs: 3 * H, exit: "cloudflare-quick", state: "starting", holder: "taskbox-1", from: "taskbox-1", since: 0, startedAt: 0, until: 3 * H, vm: "tb-web" });
+    r.services.set("web", { id: "web", port: 8000, memoryGB: 2, forMs: 3 * H, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3 * H, vm: "tb-web" });
     r.orders.set("web", { image: UBUNTU, command: ["python3"] } as never);
     const j = job(r, "j1");
     const sv = r.work.handle({ do: "start-service", id: "web", vm: "tb-web" });

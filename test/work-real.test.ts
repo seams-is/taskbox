@@ -5,7 +5,7 @@
 // TASKBOX_REAL_IMAGE the image.
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { Fact, Item } from "../src/engine/index.ts";
 import { realClock } from "../src/shell/clock.ts";
@@ -20,6 +20,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { FakeHost, fakeApp, personKey, testKey } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const ON = process.env.TASKBOX_REAL_TART === "1";
 const home = userInfo().homedir;
@@ -28,7 +29,7 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
 
 function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   const procs = realProcs(realClock);
-  const root = mkdtempSync(join(tmpdir(), "work-real-"));
+  const root = tmp("work-real-");
   const tartConfig = { bin: BIN, home, softnet: null, tartHome: join(home, ".tart") };
   const events: Fact[] = [];
   const lines: string[] = [];
@@ -58,7 +59,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
   async () => {
     const id = `real-${realClock.now().toString(36)}`;
     const vm = `tb-${id}`;
-    const code = mkdtempSync(join(tmpdir(), "work-real-code-"));
+    const code = tmp("work-real-code-");
     writeFileSync(join(code, "job.sh"), '#!/bin/sh\necho "hello from $(uname -s)"\nmkdir -p out && echo made > out/result.txt\nexit 3\n', { mode: 0o755 });
     const archive = join(code, "code.tar");
     const orders: Record<string, WorkOrder> = {};

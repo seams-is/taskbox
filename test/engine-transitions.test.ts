@@ -97,8 +97,8 @@ describe("Install", () => {
     let r = b.ok({ type: "remove", by: b.me(), now: true });
     expect(b.m.install.state).toBe("removing");
     expect(b.item("run").state).toBe("ending");
-    expect(b.item("wait")).toMatchObject({ state: "cancelled", reason: "taskbox removed by taskbox-1" });
-    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "wait", text: "taskbox removed by taskbox-1" });
+    expect(b.item("wait")).toMatchObject({ state: "cancelled", reason: "taskbox removed by the-box" });
+    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "wait", text: "taskbox removed by the-box" });
     b.no({ type: "removal-done" }, /still cleaning up/);
     b.ok({ type: "cleaned-up", id: "run" });
     r = b.ok({ type: "removal-done" });
@@ -209,7 +209,7 @@ describe("Admission", () => {
     b.submit({ id: "next" });
     expect(b.item("next").state).toBe("waiting");
     expect(b.item("run").state).toBe("running");
-    b.no({ type: "pause", by: b.from(MAC_B) }, /already paused by taskbox-1/);
+    b.no({ type: "pause", by: b.from(MAC_B) }, /already paused by the-box/);
   });
 
   test("A2 and A3: Pause now cancels what runs, by whom; waiting work stays queued", () => {
@@ -247,8 +247,8 @@ describe("Admission", () => {
     b.no({ type: "quit", by: b.from(MAC_B) }, /another Mac can't ask for it/);
     const r = b.ok({ type: "quit", by: b.me() });
     expect(r.fired).toContain("B.quit");
-    expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "taskbox was quit on taskbox-1" });
-    expect(r.effects).toContainEqual({ do: "stop-vm", vm: "warm-1", why: "taskbox was quit on taskbox-1" });
+    expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "taskbox was quit on the-box" });
+    expect(r.effects).toContainEqual({ do: "stop-vm", vm: "warm-1", why: "taskbox was quit on the-box" });
     b.no({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 }, /quitting/);
     b.submit({ id: "b" });
     b.tick(60 * S);
@@ -268,6 +268,15 @@ describe("Admission", () => {
 });
 
 describe("Item", () => {
+  // Here so this file's every-row check holds when it runs alone; what the checklist shows: test/progress.test.ts.
+  test("W.progress: a running job's checklist is taken, and moves nothing", () => {
+    const b = installed();
+    b.submit({ id: "j1" });
+    b.ok({ type: "item-up", id: "j1" });
+    expect(b.ok({ type: "item-progress", id: "j1", progress: { steps: [{ name: "Build", state: "doing", at: 1 }] } }).fired).toEqual(["W.progress(j1)"]);
+    expect(b.item("j1").state).toBe("running");
+  });
+
   test("W2: pairing is the consent: host and whole-Mac work from a paired Mac start with no person, and the person here is told", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
     b.submit({ id: "h", kind: "host", memoryGB: 1 }, b.from(MAC_B));
@@ -313,7 +322,7 @@ describe("Item", () => {
     for (const id of ["d", "t", "w"]) b.submit({ id, kind: "host", memoryGB: 1 }, b.from(MAC_B));
     b.no({ type: "deny", by: b.me(false), id: "d" }, /Touch ID/);
     b.ok({ type: "deny", by: b.me(), id: "d" });
-    expect(b.item("d")).toMatchObject({ state: "denied", reason: "denied by taskbox-1" });
+    expect(b.item("d")).toMatchObject({ state: "denied", reason: "denied by the-box" });
     b.ok({ type: "cancel", by: b.from(MAC_B), id: "w" });
     expect(b.item("w")).toMatchObject({ state: "cancelled", reason: "withdrawn by mac-b" });
     b.tick(24 * H - S);
@@ -409,7 +418,7 @@ describe("Item", () => {
     b.ok({ type: "item-start-failed", id: "f", reason: "runner" });
     expect(b.item("f").ending).toEqual({ to: "failed", reason: "runner" });
     b.ok({ type: "cancel", by: b.me(), id: "c" });
-    expect(b.item("c").ending).toEqual({ to: "cancelled", reason: "cancelled by taskbox-1" });
+    expect(b.item("c").ending).toEqual({ to: "cancelled", reason: "cancelled by the-box" });
     b.tick(46 * M);
     expect(b.item("t").ending).toEqual({ to: "failed", reason: "prestart" });
   });
@@ -436,7 +445,7 @@ describe("Item", () => {
     b.ok({ type: "cleaned-up", id: "new" });
     expect(b.item("old").ending).toEqual({ to: "failed", reason: "disk" });
     expect(b.item("fin").ending).toEqual({ to: "done", reason: "exit 1" });
-    expect(b.item("end").ending).toEqual({ to: "done", reason: "ended by taskbox-1" });
+    expect(b.item("end").ending).toEqual({ to: "done", reason: "ended by the-box" });
     expect(b.item("can").ending?.to).toBe("cancelled");
     expect(b.item("mem").ending).toEqual({ to: "failed", reason: "memory" });
     expect(b.item("lost").ending).toEqual({ to: "failed", reason: "lost: vm" });
@@ -456,7 +465,7 @@ describe("Item", () => {
     expect([b.item("d").state, b.item("f").state]).toEqual(["done", "failed"]);
     expect(b.no({ type: "cleaned-up", id: "d" }).refused?.from).toBe("item d done");
     const r = b.tick(16 * M);
-    expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by taskbox-1" });
+    expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by the-box" });
     expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-c" });
   });
 
@@ -552,7 +561,7 @@ describe("Pairing", () => {
     b.ok({ type: "unpair", by: b.me(), peer: MAC_B });
     b.ok({ type: "peer-removed", peer: MAC_C });
     expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
-    b.no({ type: "pause", by: b.from(MAC_B) }, /isn't paired with taskbox-1: pair again/);
+    b.no({ type: "pause", by: b.from(MAC_B) }, /isn't paired with the-box: pair again/);
   });
 
   test("P5 to P7: an answer under a new key trusts nothing until paired again or forgotten", () => {
@@ -815,12 +824,12 @@ describe("Service", () => {
     const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
     b.serve({ id: "web" }, b.from());
     b.ok({ type: "service-live", id: "web", url: URL });
-    b.no({ type: "extend", by: b.from(MAC_C), id: "web", forMs: M }, "web was started by mac-b: only mac-b or taskbox-1 can extend it, so extend it there");
-    b.no({ type: "close", by: b.from(MAC_C), id: "web" }, "web was started by mac-b: only mac-b or taskbox-1 can close it, so close it there");
+    b.no({ type: "extend", by: b.from(MAC_C), id: "web", forMs: M }, "web was started by mac-b: only mac-b or the-box can extend it, so extend it there");
+    b.no({ type: "close", by: b.from(MAC_C), id: "web" }, "web was started by mac-b: only mac-b or the-box can close it, so close it there");
     b.ok({ type: "extend", by: b.me(), id: "web", forMs: M });
     b.ok({ type: "close", by: b.me(), id: "web" });
     live(b, "own");
-    b.no({ type: "close", by: b.from(), id: "own" }, "own was started by taskbox-1: only taskbox-1 can close it, so close it there");
+    b.no({ type: "close", by: b.from(), id: "own" }, "own was started by the-box: only the-box can close it, so close it there");
   });
 
   test("SV5, SV11: closed from another Mac; the VM goes, and that Mac is told", () => {
@@ -900,7 +909,7 @@ describe("Service", () => {
     expect(b.service("named").ending).toEqual({ to: "closed", reason: "this Mac now takes no secrets" });
     expect(b.service("a").state).toBe("live");
     b.ok({ type: "pause-now", by: b.me() });
-    expect(b.service("a").ending).toEqual({ to: "closed", reason: "by taskbox-1 (pause now)" });
+    expect(b.service("a").ending).toEqual({ to: "closed", reason: "by the-box (pause now)" });
     const c = installed(ALL_OFFERS, MANY);
     live(c, "x");
     c.no({ type: "remove", by: c.me() }, /1 running/);
@@ -921,7 +930,7 @@ describe("Service", () => {
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: ["c"] });
     expect(r.fired).toEqual(expect.arrayContaining(["SV14(a)", "SV14(b)"]));
     expect(b.service("a")).toMatchObject({ state: "failed", reason: "interrupted" });
-    expect(b.service("b")).toMatchObject({ state: "closed", reason: "closed by taskbox-1" });
+    expect(b.service("b")).toMatchObject({ state: "closed", reason: "closed by the-box" });
     expect(b.service("c").state).toBe("starting");
   });
 
@@ -965,7 +974,7 @@ describe("security review fixes", () => {
     const was = b.m.settings;
     // Each way of lowering one, alone, without a person: refused, coded, and saying what it would lower.
     const low = [
-      [{ ...was.offers, host: true }, undefined, /Turning on host work needs a person at taskbox-1/],
+      [{ ...was.offers, host: true }, undefined, /Turning on host work needs a person at the-box/],
       [{ ...was.offers, github: true }, undefined, /Turning on GitHub jobs/],
       [{ ...was.offers, noSecrets: false }, undefined, /Turning off No secrets/],
       [{ ...was.offers, ask: false }, undefined, /Turning off Ask first/],
@@ -1035,7 +1044,7 @@ describe("security review fixes", () => {
       b.submit({ id, memoryGB: 1 }, b.from(MAC_B));
       b.ok({ type: "item-up", id });
     }
-    b.no({ type: "end", by: b.from(MAC_C), id: "e1" }, /only mac-b, which placed e1, or taskbox-1 can end it/);
+    b.no({ type: "end", by: b.from(MAC_C), id: "e1" }, /only mac-b, which placed e1, or the-box can end it/);
     expect(b.item("e1").state).toBe("running");
     b.ok({ type: "end", by: b.from(MAC_B), id: "e1" });
     b.ok({ type: "end", by: b.me(), id: "e2" });
@@ -1047,7 +1056,7 @@ describe("security review fixes", () => {
     b.ok({ type: "pause", by: b.me() });
     b.submit({ id: "m1" }, b.from(MAC_B));
     b.submit({ id: "m2" }, b.from(MAC_B));
-    b.no({ type: "move", by: b.from(MAC_C), id: "m1", to: MAC_C }, /only mac-b, which placed m1, or taskbox-1 can move it/);
+    b.no({ type: "move", by: b.from(MAC_C), id: "m1", to: MAC_C }, /only mac-b, which placed m1, or the-box can move it/);
     expect(b.item("m1").state).toBe("waiting");
     b.ok({ type: "move", by: b.from(MAC_B), id: "m1", to: MAC_C });
     b.ok({ type: "move", by: b.me(), id: "m2", to: MAC_C });
@@ -1056,7 +1065,7 @@ describe("security review fixes", () => {
 
   test("M2: a paired Mac unpairs only itself; cancelling a pairing is done at the Mac", () => {
     const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
-    b.no({ type: "unpair", by: b.from(MAC_C), peer: MAC_B }, /only taskbox-1 or mac-b itself can unpair mac-b/);
+    b.no({ type: "unpair", by: b.from(MAC_C), peer: MAC_B }, /only the-box or mac-b itself can unpair mac-b/);
     expect(b.m.peers[MAC_B]?.pairing).toBe("paired");
     b.ok({ type: "unpair", by: b.from(MAC_C), peer: MAC_C });
     b.ok({ type: "unpair", by: b.me(), peer: MAC_B });

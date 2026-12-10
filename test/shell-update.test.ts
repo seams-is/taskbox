@@ -2,8 +2,7 @@
 // runs, and taskbox update has Sparkle check now. A Mac saved mid-update by taskbox's own updater (up to
 // v4.0.0-rc.5) reads as installed, and what that updater kept is removed.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Model } from "../src/engine/index.ts";
 import type { Runner } from "../src/shell/run.ts";
@@ -11,6 +10,7 @@ import { realRun } from "../src/shell/run.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { CHECK_NOW, checkNow, dropOldUpdater, NOTIFYUTIL, Restarter } from "../src/shell/update/restart.ts";
 import { ACCOUNT, BOX, installed } from "./engine-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 // A Taskbox.app holding version v, as far as plutil reads it.
 const setVersion = (a: string, v: string) =>
@@ -18,7 +18,7 @@ const setVersion = (a: string, v: string) =>
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${v}</string></dict></plist>
 `);
 const app = (v: string) => {
-  const a = join(mkdtempSync(join(tmpdir(), "taskbox-app-")), "Taskbox.app");
+  const a = join(tmp("taskbox-app-"), "Taskbox.app");
   mkdirSync(join(a, "Contents"), { recursive: true });
   setVersion(a, v);
   return a;
@@ -106,7 +106,7 @@ describe("taskbox update", () => {
 
 describe("from taskbox's own updater (v4.0.0-rc.5 and earlier)", () => {
   test("a state saved mid-update reads as installed, without what the updater kept", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "taskbox-state-")), "state.json");
+    const path = join(tmp("taskbox-state-"), "state.json");
     const b = installed();
     save(path, b.m, freshShell());
     const saved = JSON.parse(readFileSync(path, "utf8"));
@@ -119,7 +119,7 @@ describe("from taskbox's own updater (v4.0.0-rc.5 and earlier)", () => {
   });
 
   test("its kept copies and marker are removed at start", () => {
-    const dir = mkdtempSync(join(tmpdir(), "taskbox-support-"));
+    const dir = tmp("taskbox-support-");
     const store = join(dir, "app");
     mkdirSync(join(store, "4.0.0-rc.4.contents"), { recursive: true });
     writeFileSync(join(dir, "updating.json"), "{}");
@@ -135,7 +135,7 @@ describe("setup's Tools step", () => {
     const { ensureTart, tartPath } = await import("../src/shell/setup/tart.ts");
     const { createHash } = await import("node:crypto");
     const { chmodSync } = await import("node:fs");
-    const src = mkdtempSync(join(tmpdir(), "taskbox-tart-src-"));
+    const src = tmp("taskbox-tart-src-");
     mkdirSync(join(src, "tart.app", "Contents", "MacOS"), { recursive: true });
     writeFileSync(join(src, "tart.app", "Contents", "MacOS", "tart"), "#!/bin/sh\necho 9.9.9\n");
     chmodSync(join(src, "tart.app", "Contents", "MacOS", "tart"), 0o755);
@@ -146,12 +146,12 @@ describe("setup's Tools step", () => {
     const pin = { version: "9.9.9", url: "https://example.invalid/tart.tar.gz", sha256: createHash("sha256").update(bytes).digest("hex") };
     let fetched = 0;
     const fetch = async () => (fetched++, new Response(bytes, { status: 200 }));
-    const support = mkdtempSync(join(tmpdir(), "taskbox-support-"));
+    const support = tmp("taskbox-support-");
     const r = await ensureTart({ run: realRun, fetch, support, pin });
     expect(r).toEqual({ ok: true, path: tartPath(support, pin), fetched: true });
     expect(await ensureTart({ run: realRun, fetch, support, pin })).toMatchObject({ ok: true, fetched: false });
     expect(fetched).toBe(1);
-    const bad = await ensureTart({ run: realRun, fetch, support: mkdtempSync(join(tmpdir(), "taskbox-support-")), pin: { ...pin, sha256: "0".repeat(64) } });
+    const bad = await ensureTart({ run: realRun, fetch, support: tmp("taskbox-support-"), pin: { ...pin, sha256: "0".repeat(64) } });
     expect(bad.ok ? "" : bad.why).toContain("isn't the one taskbox pins");
   }, 30_000);
 });
