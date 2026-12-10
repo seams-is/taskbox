@@ -1,5 +1,5 @@
-// The engine's vocabulary: the nine dimensions (the spec's eight, and services) and their states, the model one
-// Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. The spec is state-machine.md (taskbox v3 notes).
+// The engine's vocabulary: the nine dimensions and their states, the model one
+// Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. docs/state-machine.md is generated from tables.ts.
 
 // Stored: written by this Mac only, through declared transitions.
 export const INSTALL = ["not-installed", "setting-up", "installed", "removing"] as const;

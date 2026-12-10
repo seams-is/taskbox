@@ -1,5 +1,5 @@
 // The background process: it owns this Mac's one engine model. It loads it (recovering after a crash, power
-// cut or reboot as state-machine.md's S2/S3 row says), feeds the engine time, observed facts and events, saves
+// cut or reboot as docs/state-machine.md's S2/S3 rows say), feeds the engine time, observed facts and events, saves
 // each change atomically before anything acts on it, and hands the effects to the executors, the network or
 // the install's own handlers. Nothing else changes the model: the CLI and peers send events here.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";

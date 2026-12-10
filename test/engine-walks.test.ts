@@ -1,4 +1,4 @@
-// The failure walks of state-machine.md, end to end: the box's engine and a peer's engine side by side, the
+// The failure walks, end to end: the box's engine and a peer's engine side by side, the
 // peer reading the box's status as it would over the tailnet. Then the headlines the combined states give.
 import { describe, expect, test } from "bun:test";
 import { headline, status, view, WORDS, type Model } from "../src/engine/index.ts";
