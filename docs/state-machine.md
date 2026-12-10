@@ -114,6 +114,7 @@ stateDiagram-v2
 
 | Row | On | From | To |
 | --- | --- | --- | --- |
+| RQ4 | requirement | failed | (same) |
 | RQ | requirement | pending, doing, waiting-on-you, failed, done | pending or doing or waiting-on-you or failed or done |
 | RQ2 | agent-started | done | doing |
 | RQ3 | requirement | waiting-for-browser, created | (same) |

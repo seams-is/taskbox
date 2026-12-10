@@ -108,6 +108,8 @@ struct MenuContent: View {
           Button(Copy.appMenuOpenSetup) { show("setup") }
         } else if n.action == "Update" && on == nil {
           Button(Copy.appMenuUpdateNow) { update() }
+        } else if GithubConnect.actions.contains(n.action) && on == nil {
+          GithubConnect(action: n.action, org: s.github?.org ?? "", act: act)
         } else if !n.action.isEmpty {
           Button(n.action) { steps(Open.fix(n.action == "Update" ? Open.updateThere : n.action, mac: n.mac, here: on == nil)) }
         }
@@ -372,6 +374,28 @@ struct RowActions: View {
         }
       }
   }
+}
+
+// Connect GitHub, here: the org, then the same connect-github command taskbox connect github sends. What follows
+// (your browser, then connected, or why not with this button again) is the engine's, on the GitHub jobs row.
+struct GithubConnect: View {
+  static let actions: Set<String> = ["Connect GitHub", "Reconnect GitHub"]
+  let action: String
+  @State var org: String
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+
+  var body: some View {
+    TextField(Copy.appGithubOrg, text: $org).textFieldStyle(.roundedBorder).frame(width: 150)
+      .help(Copy.appGithubOrgHelp).onSubmit(connect)
+    Button(action, action: connect).disabled(org.trimmingCharacters(in: .whitespaces).isEmpty).help(Copy.appGithubOrgHelp)
+  }
+
+  private func connect() {
+    let org = self.org.trimmingCharacters(in: .whitespaces)
+    if !org.isEmpty { act { await GithubConnect.send(org: org) } }
+  }
+
+  @MainActor static func send(org: String) async -> Reply { await Agent.send(["type": "connect-github", "org": org]) }
 }
 
 // A service this Mac offers, in its state: "GitHub jobs: Waiting for setup, GitHub isn't connected yet".

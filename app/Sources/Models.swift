@@ -139,6 +139,8 @@ struct Snapshot: Decodable {
   let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
   let restartDue: String? // the app was replaced: the background process restarts on this version once no work runs
   let quitting: Bool? // Quit, from this menu or taskbox quit: the app closes too
+  let github: Github? // GitHub's connection as the engine has it: what the GitHub jobs row says comes from view
+  struct Github: Decodable { let state: String; let org: String? }
 }
 
 // A change asked for at this Mac's command line (taskbox offer) that only its person may make.
