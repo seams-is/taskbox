@@ -33,6 +33,20 @@ export const COPY = {
   },
   // A job's log or outputs asked for after taskbox deleted them (W.files).
   "job.files-gone": { kind: "fix", text: "{id} ended more than {kept} ago, so its log and outputs were deleted: taskbox keeps them {kept} after a job ends. Run the job again to get them." },
+  // Bounds (src/shell/limits.ts, and the engine's QUEUED_MAX and VM_MEMORY_MIN_GB): what a Mac or a job may make
+  // this Mac store or hold, each refused or cut with the limit and what to do.
+  "bounds.staged-full": { kind: "fix", text: "{peer} already has {held} of code on {me} for jobs it hasn't placed yet, and {me} holds at most {files} archives or {max} from one Mac: place those jobs, or wait up to an hour for the code to be dropped, then send it again" },
+  "bounds.no-room-code": { kind: "fix", text: "{me} has {free} free, and taking {size} of code would leave less than the {floor} taskbox keeps free: free some space on {me}, then send it again" },
+  "bounds.queue-full": { kind: "fix", text: "{peer} already has {max} jobs waiting on {me}, the most taskbox queues from one Mac: wait for some to start, or cancel some (taskbox job list {me}), then place it again" },
+  "bounds.vm-memory": { kind: "fix", text: "a VM needs at least {min} GB of memory: use --memory {min} or more" },
+  "bounds.outputs-too-big": { kind: "fix", text: "the outputs passed {max}, taskbox's limit, so none came back: leave less in out/, or compress it there first" },
+  "bounds.log-full": { kind: "fix", text: "the log reached {max}, taskbox's limit for one job, so the rest of its output is left out: print less, or write it to a file in out/" },
+  "bounds.no-room-image": { kind: "fix", text: "{image} is {size} to download, up to {need} once unpacked, and this Mac has {free} free: taskbox keeps {floor} free, so it didn't download it. Free some space on this Mac, or use a smaller image" },
+  "bounds.image-pruned": { kind: "progress", text: "deleting {image}: an older copy of one of taskbox's own images, which no job here needs" },
+  // The CLI's side: outputs never land on a file already there, and a folder served is a project's, never home or the disk.
+  "out.exists": { kind: "fix", text: "{file} is already there, and taskbox doesn't overwrite files: move it, choose another folder, or add --force to overwrite it" },
+  "serve.too-wide": { kind: "fix", text: "taskbox won't serve {dir}: everything in it would be on the internet. Serve a folder that holds only the site's files" },
+  "serve.too-big": { kind: "fix", text: "{dir} packs to {size}, over the {max} taskbox sends to a service: serve a smaller folder" },
   // The app, when the agent answers no without saying why.
   "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
   // Remove, when no admin approved its one root step: what the pkg placed for every account stays.

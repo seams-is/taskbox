@@ -1,8 +1,10 @@
 // Each item's work folder on the box, inside the folder the shell gives it: src/ (the code it runs), log, and
 // outputs.tar once it ends. The code goes when the item ends; the rest 7 days later (24 h for a private job, or
 // once fetched), when the engine says so (W.files: remove-folder).
-import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { say } from "../../copy/copy.ts";
+import { LOG_MAX, OUTPUTS_MAX, sizeText } from "../limits.ts";
 import { plain } from "../plain.ts";
 import type { Procs } from "./proc.ts";
 
@@ -32,10 +34,29 @@ export const ERR = "\u0002";
 export const NOTE = "\u0003";
 export const plainLog = (text: string) => text.replace(/^[\u0002\u0003]/gm, "");
 
+// Each log's size, as last written here, so a line costs no stat. Read afresh after a restart.
+const logSizes = new Map<string, number>();
+
 // A line goes in made plain (plain.ts), so the job can't forge a mark or put escapes in front of whoever reads it.
+// Past LOG_MAX one note says so, and later lines reach only the live stream.
 export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeof NOTE = ""): void {
+  let size = logSizes.get(f.log);
+  if (size === undefined) {
+    try {
+      size = statSync(f.log).size;
+    } catch {
+      size = 0;
+    }
+  }
+  if (size >= LOG_MAX) return;
+  let text = `${mark}${plain(line)}\n`;
+  // The last KB is kept for the note.
+  const full = size + Buffer.byteLength(text) > LOG_MAX - 1024;
+  if (full) text = `${NOTE}taskbox: ${say("bounds.log-full", { max: sizeText(LOG_MAX) })}\n`;
   try {
-    appendFileSync(f.log, `${mark}${plain(line)}\n`, { mode: 0o600 });
+    appendFileSync(f.log, text, { mode: 0o600 });
+    if (logSizes.size >= 1000) logSizes.clear();
+    logSizes.set(f.log, full ? LOG_MAX : size + Buffer.byteLength(text));
   } catch {
     // The folder went (removed by hand): the line still reached the stream.
   }
@@ -60,5 +81,12 @@ export async function packOutputs(p: Procs, f: Folder, paths: string[]): Promise
   const there = paths.filter((x) => existsSync(join(f.src, x)));
   if (!there.length) return undefined;
   const r = await p.run({ argv: ["/usr/bin/tar", "-cf", f.outputs, "-C", f.src, "--", ...there], env: SYS_ENV, timeoutMs: 30 * 60_000 });
-  return r.ok ? undefined : `the outputs couldn't be packed: ${r.stderr.trim().slice(0, 200)}`;
+  if (!r.ok) return `the outputs couldn't be packed: ${r.stderr.trim().slice(0, 200)}`;
+  let size = 0;
+  try {
+    size = statSync(f.outputs).size;
+  } catch {}
+  if (size <= OUTPUTS_MAX) return undefined;
+  rmSync(f.outputs, { force: true });
+  return say("bounds.outputs-too-big", { max: sizeText(OUTPUTS_MAX) });
 }

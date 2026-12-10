@@ -1,9 +1,11 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
+import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { say } from "../copy/copy.ts";
+import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
-import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
+import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { BUG, LOG_PATH } from "./report.ts";
@@ -33,7 +35,7 @@ export interface Io {
   // A request with a file's bytes after it, as a stream; the agent's answer.
   upload?(req: Record<string, unknown>, file: string): Promise<Record<string, unknown>>;
   // Outputs (an archive of out/) into a folder here; or why not.
-  unpack?(archive: string, dir: string): Promise<string | undefined>;
+  unpack?(archive: string, dir: string, force?: boolean): Promise<string | undefined>;
 }
 
 // What every command that needs the background process says while it's stopped (quit, or not started yet).
@@ -73,10 +75,11 @@ the Mac named as its last word.
   taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
   taskbox resume [MAC]
 
-  taskbox run --kind linux|macos|host [--on MAC] [--memory GB] [--out DIR] -- COMMAND...
+  taskbox run --kind linux|macos|host [--on MAC] [--memory GB] [--out DIR [--force]] -- COMMAND...
                                          sends the git repo you're in at HEAD (or --source DIR), runs COMMAND
                                          in it, shows its log and exits with its exit status. What the job
-                                         leaves in out/ comes back into DIR. --memory defaults to 4 (macOS 8);
+                                         leaves in out/ comes back into DIR, never over a file already
+                                         there (--force overwrites). --memory defaults to 4 (macOS 8);
                                          --image IMAGE (a registry reference) replaces the kind's default;
                                          --no-secrets: it never gets secrets; --detach: place it and return;
                                          --id ID names it.
@@ -89,7 +92,8 @@ the Mac named as its last word.
                                          user
   taskbox job list [--all] [MAC]         open jobs and the last day's; --all: every job it still holds
   taskbox job show|logs ID [MAC]         one job; logs follows it until it ends
-  taskbox job outputs ID DIR [MAC]       what it left in out/, into DIR
+  taskbox job outputs ID DIR [MAC] [--force]
+                                         what it left in out/, into DIR (--force overwrites files there)
   taskbox job cancel ID [MAC]            stop a job; taskbox job end ID [MAC] ends a workspace
 
   taskbox serve DIR|REPO@REF PORT [--for 1h] [--domain HOST] [--on MAC] [-- COMMAND...]
@@ -467,7 +471,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
       if (sub === "logs") return (await follow(io, id, on)) ? 0 : 1;
       if (sub === "outputs") {
         if (!ws[1]) return fail(`taskbox job outputs ${id} DIR${on ? ` ${on}` : ""}: the folder its outputs go into`);
-        return (await outputs(io, id, ws[1], on)) ? 0 : 1;
+        return (await outputs(io, id, ws[1], on, flags.force === true)) ? 0 : 1;
       }
       if (sub === "cancel" || sub === "end") return answer(await send({ type: sub, id }, on), `${sub === "end" ? "Ending" : "Cancelling"} ${id}`);
       return fail("taskbox job list, show, logs, outputs, cancel or end");
@@ -666,6 +670,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (whole && kind !== "host") return fail("--whole-mac holds the Mac itself: leave out --kind, or use --kind host");
   const memoryGB = flags.memory === undefined ? DEFAULT_MEMORY_GB[kind] : Number(flags.memory);
   if (!Number.isFinite(memoryGB) || memoryGB < 0) return fail("--memory GB: how much memory it needs");
+  if (kind !== "host" && memoryGB < VM_MEMORY_MIN_GB) return fail(say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB }));
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   if (!workspace && !command.length) return fail("taskbox run --kind KIND -- COMMAND...: the command to run");
   const image = kind === "host" ? undefined : typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES[kind];
@@ -712,7 +717,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (flags.detach) return io.out(`taskbox job logs ${id}${later} follows it; taskbox job outputs ${id} DIR${later} brings back its out/ folder.`), 0;
   const end = await follow(io, id, on);
   if (!end) return 1;
-  if (typeof flags.out === "string" && !(await outputs(io, id, flags.out, on))) return 1;
+  if (typeof flags.out === "string" && !(await outputs(io, id, flags.out, on, flags.force === true))) return 1;
   if (end.state !== "done") return 1;
   const exit = /^exit (\d+)$/.exec(end.reason ?? "");
   return exit ? Number(exit[1]) : 0;
@@ -771,10 +776,11 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
 }
 
 // The item's out/ folder, into dir here. A private job's leave the Mac that ran it only once they are here.
-async function outputs(io: Io, id: string, dir: string, on?: string): Promise<boolean> {
+// A file already in dir stops it, named, unless force.
+async function outputs(io: Io, id: string, dir: string, on?: string, force = false): Promise<boolean> {
   const r = await io.call({ op: "outputs", id, ...(on ? { on } : {}) });
   if (!r.ok) return io.out(whyOf(r)), false;
-  const why = await io.unpack!(String(r.file), resolve(dir));
+  const why = await io.unpack!(String(r.file), resolve(dir), force);
   if (why) return io.out(why), false;
   io.out(`${id}'s outputs are in ${resolve(dir)}`);
   if (r.private === true) {
@@ -798,6 +804,8 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const dir = io.folder?.(from);
   const repo = dir ? undefined : repoOf(from);
   if (!dir && !repo) return fail(`${from} is neither a folder on this Mac nor a repo at a commit (owner/name@COMMIT)`);
+  const wide = dir ? serveFolderProblem(dir, homedir()) : undefined;
+  if (wide) return fail(wide);
   if (dir && on) return fail(`A folder is served from this Mac only. Push it, then: taskbox serve OWNER/REPO@COMMIT ${port} --on ${on}`);
   const domain = typeof flags.domain === "string" ? flags.domain.toLowerCase() : undefined;
   const exit: ServiceExit = domain ? "cloudflare-named" : "cloudflare-quick";

@@ -16,6 +16,8 @@ export interface WorkDeps {
   state: string;
   noSecrets(): boolean; // the box's own "no secrets" setting
   onLine?(id: string, line: string): void; // an item's output, live, besides its log file
+  cores?: number; // the Mac's CPU cores: a VM gets at most this less two
+  freeBytes?(): number | undefined; // free space where Tart keeps its images
 }
 
 export const BEAT_MS = 60_000;

@@ -5,18 +5,21 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUG, type Facts, type ItemSpec, SERVICE_START_MS, START_MS } from "../../engine/index.ts";
+import { BUG, type Facts, type ItemSpec, SERVICE_START_MS, START_MS, VM_MEMORY_MIN_GB } from "../../engine/index.ts";
+import { say } from "../../copy/copy.ts";
+import { OUTPUTS_MAX, sizeText, TIDY_EVERY_MS } from "../limits.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, type Folder, folderIn, freshFolder, NOTE } from "./folder.ts";
 import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
-import { orderOf, sourceIn, sourceText } from "./order.ts";
+import { IMAGES, orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
 import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Steps } from "./progress.ts";
 import { Services } from "./serve.ts";
-import { PUBLIC_DNS } from "./tart.ts";
+import { PUBLIC_DNS, type TartVm } from "./tart.ts";
+import { DISK_VM_GB } from "../host.ts";
 import { WORKER_BYTES_MAX, WORKER_EVERY_MS, WORKER_GREP, WORKER_READ, WorkerLog } from "./worker-log.ts";
 
 type Os = "macos" | "linux";
@@ -84,6 +87,8 @@ export const PROGRESS_MS = 15_000;
 export const NOTE_MS = 30_000;
 // Stopped clones nothing owns are looked for this often (a tart list costs about a second), not every turn.
 export const CLONES_EVERY_MS = 60_000;
+// A VM's CPUs when its order names none.
+export const VM_CPUS = 4;
 
 export interface VmRun {
   vm: string;
@@ -114,6 +119,13 @@ export interface VmRun {
   lastRead?: Promise<void>; // the read after the job's result, which cleanup waits for
 }
 
+// An image of one of taskbox's own repositories that this release doesn't pin: a :latest pulled by an older
+// release, or a digest a newer versions.json replaced.
+const PINNED = new Set(Object.values(IMAGES).map((i) => i.image));
+const repoOf = (name: string) => name.replace(/@sha256:[0-9a-f]+$/, "").replace(/:[^/:]+$/, "");
+const OWN_REPOS = new Set(Object.values(IMAGES).flatMap((i) => [repoOf(i.image), repoOf(i.tag)]));
+export const oldImage = (name: string) => OWN_REPOS.has(repoOf(name)) && !PINNED.has(name);
+
 export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
 
 export class VmExecutor implements Executor {
@@ -129,7 +141,7 @@ export class VmExecutor implements Executor {
     private hub?: RunnerHub,
   ) {
     this.services = new Services(this, d);
-    this.pulls = new Pulls(d.tart, d.procs);
+    this.pulls = new Pulls(d.tart, d.procs, () => d.freeBytes?.());
   }
 
   takes(e: WorkEffect, ctx: ExecutorCtx): boolean {
@@ -191,13 +203,31 @@ export class VmExecutor implements Executor {
     // A stopped clone nothing owns holds only disk: looked for once a minute, not every turn.
     if (this.sweptAt === undefined || r.at - this.sweptAt >= CLONES_EVERY_MS) {
       this.sweptAt = r.at;
-      for (const v of (await this.d.tart.list()) ?? []) {
+      const all = (await this.d.tart.list()) ?? [];
+      for (const v of all) {
         if (v.Source !== "local" || v.Running || !OWN_VM.test(v.Name) || this.runs.has(v.Name)) continue;
         ctx.log(`${v.Name}: deleting a stopped taskbox clone nothing owns`);
         await this.d.tart.delete(v.Name);
       }
+      await this.tidy(all, r.at, ctx);
     }
     return Guard.facts(r);
+  }
+
+  // Old copies of taskbox's own images (oldImage) hold disk that nothing here needs: deleted once a day, and
+  // each minute while free space is under what VM work needs, but never while an image downloads or a clone
+  // runs. A person's own images are theirs, and stay.
+  private tidiedAt?: number;
+  private async tidy(all: TartVm[], now: number, ctx: ExecutorCtx): Promise<void> {
+    const low = (this.d.freeBytes?.() ?? Infinity) < DISK_VM_GB * 1e9;
+    if (!low && this.tidiedAt !== undefined && now - this.tidiedAt < TIDY_EVERY_MS) return;
+    if (this.pulls.pulling || [...this.runs.values()].some((r) => r.pulling || r.clone)) return;
+    this.tidiedAt = now;
+    for (const v of all) {
+      if (v.Source?.toLowerCase() !== "oci" || !oldImage(v.Name)) continue;
+      ctx.log(say("bounds.image-pruned", { image: v.Name }));
+      await this.d.tart.delete(v.Name);
+    }
   }
 
   // Every VM of taskbox's: those this agent is downloading for, cloning, starting, running or stopping, then the rest Tart
@@ -317,6 +347,7 @@ export class VmExecutor implements Executor {
     run.download = undefined;
     if (run.cleaning) return undefined;
     if (pulled === null) return "it was stopped while its image downloaded";
+    if (typeof pulled === "object") return pulled.full;
     if (pulled) return `${what} (${image}) couldn't be downloaded: ${pulled}. Check this Mac's internet connection, then try again: the download starts over.`;
     // Its image is here: a service's 5 minutes to go live count from now, as its VM starts.
     if (run.shown) this.beat(run, "starting its VM", run.service ? SERVICE_START_MS : START_MS);
@@ -330,10 +361,11 @@ export class VmExecutor implements Executor {
     run.clone = undefined;
     if (run.cleaning) return undefined;
     if (!("code" in exit && exit.code === 0)) return `${what} (${image}) is on this Mac but couldn't be copied into a VM: Tart ended with ${exitText(exit)}: ${said.join(" / ").trim().slice(-300) || "it said nothing"}. Check the Mac has free space (taskbox check); if it does, this is ${BUG}.`;
-    if (memoryGB > 0 || cpus) {
-      const s = await t.set(run.vm, Math.round((memoryGB || 4) * 1024), cpus);
-      if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
-    }
+    // Always sized here, never left at whatever the image says: memory as the engine reserved it, and CPUs as
+    // asked (VM_CPUS by default), never more than the Mac's cores less two.
+    const cores = this.d.cores ? Math.max(1, this.d.cores - 2) : Infinity;
+    const s = await t.set(run.vm, Math.round(Math.max(VM_MEMORY_MIN_GB, memoryGB) * 1024), Math.min(cpus ?? VM_CPUS, cores));
+    if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
     if (run.cleaning) return undefined;
     run.steps?.setup("Start the VM");
     const boot = t.boot(run.vm, (l) => run.ctx.log(`${run.vm}: tart: ${l}`));
@@ -435,7 +467,11 @@ export class VmExecutor implements Executor {
       '[ "$#" -gt 0 ] || exit 0',
       'exec tar -cf - -- "$@"',
     ].join("\n");
-    const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", script, "sh", `${GUEST[run.kind].home}/work`, ...paths], 30 * 60_000, { stdout: { file: run.f!.outputs } });
+    const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", script, "sh", `${GUEST[run.kind].home}/work`, ...paths], 30 * 60_000, { stdout: { file: run.f!.outputs, max: OUTPUTS_MAX } });
+    if (r.over) {
+      rmSync(run.f!.outputs, { force: true });
+      return this.note(run, say("bounds.outputs-too-big", { max: sizeText(OUTPUTS_MAX) }));
+    }
     if (r.stderr.trim()) this.note(run, r.stderr.trim().slice(0, 500));
     if (!r.ok) this.note(run, `the outputs couldn't all be fetched (${exitText(r.exit)})`);
     if (existsSync(run.f!.outputs) && statSync(run.f!.outputs).size === 0) rmSync(run.f!.outputs);

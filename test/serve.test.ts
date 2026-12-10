@@ -53,7 +53,7 @@ describe("the service executor", () => {
     await r.mac.advance(0);
     const run = r.mac.tartArgvs("run")[0]!;
     expect(run).toContain("--net-softnet");
-    expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-cf", join(r.root, "items", "web", "code.tar"), "--exclude", ".git", "-C", dir, "."]);
+    expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-cf", join(r.root, "items", "web", "code.tar"), "--exclude", ".?*", "-C", dir, "."]);
     const g = guestArgv(r);
     expect(g).toContainEqual(["/bin/sh", "-c", expect.stringContaining("sha256sum -c"), "sh", "/home/admin/.taskbox", CLOUDFLARED.url, CLOUDFLARED.sha256]);
     expect(g.find((a) => a.includes("python3"))?.slice(AS_SERVER.length + 5)).toEqual(["python3", "-m", "http.server", "8000", "--bind", "127.0.0.1"]);

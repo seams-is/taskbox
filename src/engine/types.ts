@@ -78,6 +78,10 @@ export interface JobProgress {
 }
 export const STEPS_MAX = 100;
 export const STEP_NAME_MAX = 80;
+// Bounds on what another Mac may ask of this one (accepts, tables.ts): how many of its jobs may wait here at
+// once, and the least memory a VM gets.
+export const QUEUED_MAX = 100;
+export const VM_MEMORY_MIN_GB = 1;
 
 // The id taskbox gives a job sent without --id: it says nothing about the job. A box that makes every job
 // private takes only these, as run --private gives only these. 8 random bytes; ids from before v4.0.0-rc.6 had 4.
