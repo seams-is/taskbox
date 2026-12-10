@@ -5,6 +5,7 @@
 // Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
 import { BUG } from "../engine/report.ts";
 import { CLI } from "./cli.ts";
+import { ENGINE } from "./engine.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
 export interface Entry {
@@ -15,6 +16,7 @@ export interface Entry {
 
 export const COPY = {
   ...CLI, // the CLI's words (cli.ts)
+  ...ENGINE, // the engine's words (engine.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
@@ -126,21 +128,10 @@ export const COPY = {
   "github.group-unread": { kind: "progress", text: "GitHub answered {status} for {org}'s runner groups: retrying each minute" },
   "github.old-rights": { kind: "fix", text: "{slug} was made by an earlier taskbox with Contents read, which taskbox no longer needs: run taskbox connect github {org} to make one with fewer rights, then delete {slug} at {url}" },
   "github.job-ended": { kind: "fix", text: "GitHub says this job's runner is gone or offline, so GitHub has ended the job and taskbox stopped its VM: see the job's run on GitHub" },
-  // Connect GitHub (the engine's rows C1-C6, setup/github.ts, the page on 127.0.0.1).
-  "connect.browser": { kind: "progress", text: "your browser opened GitHub to make this Mac's App for {org}: click Create GitHub App there (you need to be an owner of {org}). taskbox waits 10 minutes" },
-  "connect.checking": { kind: "progress", text: "GitHub sent the App back: taskbox is checking it" },
-  "connect.made": { kind: "progress", text: "made {app}. On the page that opened, choose Only select repositories, pick the repositories whose jobs this Mac runs, and click Install" },
+  // Connect GitHub, the shell's part (setup/github.ts, the page on 127.0.0.1); the engine's is in engine.ts.
   "connect.page-done": { kind: "progress", text: "GitHub sent the App to taskbox, which is checking it now. You can close this tab: taskbox and Taskbox's menu show how it goes." },
-  "connect.timeout": { kind: "fix", text: "GitHub didn't send the App back within 10 minutes, so nothing was kept: run taskbox connect github {org} again, and click Create GitHub App in the browser" },
-  "connect.slow": { kind: "fix", text: "GitHub sent an App back, but didn't answer taskbox's checks within 2 minutes, so nothing was kept: delete the new App in {org}'s GitHub Apps if it's listed, then run taskbox connect github {org} again" },
-  "connect.restarted": { kind: "fix", text: "taskbox restarted while GitHub was being connected, so nothing was kept: run taskbox connect github {org} again" },
-  "connect.unreachable": { kind: "fix", text: "GitHub didn't hand over {app} ({why}), so nothing was kept: if {app} is listed in {org}'s GitHub Apps, delete it there, then run taskbox connect github {org} again" },
-  "connect.refused": { kind: "fix", text: "GitHub made {app}, which taskbox won't use ({why}), so nothing was kept: delete {app} in {org}'s GitHub Apps, then run taskbox connect github {org} again" },
-  "connect.wrong-account": { kind: "fix", text: "GitHub made {app} on {owner}, not on {org}, so taskbox won't use it: delete it in {owner}'s GitHub Apps, then run taskbox connect github {org} again, choosing {org} on GitHub's page" },
   "connect.why-status": { kind: "label", text: "GitHub answered {status}" },
   "connect.why-offline": { kind: "label", text: "GitHub couldn't be reached" },
-  "connect.not-offered": { kind: "fix", text: "this Mac doesn't offer GitHub jobs, so there's nothing to connect: turn on GitHub jobs in Taskbox's menu or with taskbox offer, then connect GitHub" },
-  "connect.bad-org": { kind: "fix", text: "{org} isn't a GitHub org name: give the name in the org's github.com address" },
   "remove.github-app": { kind: "fix", text: "Your GitHub App {slug} on GitHub: delete it at {url} if no other Mac uses it", app: true },
   // The app's setup: the whole-Mac account form.
   "app.whole-mac-ask": { kind: "label", text: "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it.", app: true },
@@ -150,6 +141,9 @@ export const COPY = {
   // The agent itself: a promise that failed with nothing waiting for it.
   "agent.unhandled": { kind: "bug", text: "taskbox hit an error nothing handled ({why}) and carried on. This is {BUG}." },
   // The app: what macOS's Touch ID or password sheet says for a change of settings, and the menu's Host jobs at once.
+  // A host job asking here (Ask first): the exact command it would run, for the person who approves it.
+  "approval.runs": { kind: "label", text: "runs here as you: {command}", app: true },
+  "app.person-approve-command": { kind: "label", text: "approve {id} on {mac}, which runs: {command}", app: true },
   "app.person-offers": { kind: "label", text: "set {mac} to offer: {offers}", app: true },
   "app.offers-none": { kind: "label", text: "nothing", app: true },
   "app.person-asked": { kind: "label", text: "taskbox offer, on this Mac's command line, asks to {reason}", app: true },

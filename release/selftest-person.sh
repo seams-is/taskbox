@@ -25,7 +25,7 @@ trap cleanup EXIT INT TERM HUP
 echo "building the probe from app/Sources ..."
 /bin/cp "$HERE/person-probe.swift" "$WORK/main.swift" # top-level code lives in main.swift
 /usr/bin/xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -o "$WORK/probe" "$WORK/main.swift" \
-  "$REPO/app/Sources/PersonKey.swift" "$REPO/app/Sources/SSHSig.swift" "$REPO/app/Sources/Agent.swift" "$REPO/app/Sources/Models.swift" > "$WORK/build.log" 2>&1 \
+  "$REPO/app/Sources/PersonKey.swift" "$REPO/app/Sources/SSHSig.swift" "$REPO/app/Sources/Agent.swift" "$REPO/app/Sources/Models.swift" "$REPO/app/Sources/Placement.swift" "$REPO/app/Sources/Plain.swift" > "$WORK/build.log" 2>&1 \
   || { /bin/cat "$WORK/build.log"; fail "the probe didn't build"; }
 /usr/bin/codesign -s - -f "$WORK/probe" > /dev/null 2>&1
 
@@ -42,7 +42,7 @@ echo "  no Touch ID here, as on a Mac mini or Mac Studio"
 /usr/bin/ssh-keygen -q -t ed25519 -N "" -f "$WORK/key"
 "$TART" exec -i "$NAME" /bin/sh -c 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys' < "$WORK/key.pub"
 "$TART" exec -i "$NAME" /bin/sh -c 'rm -rf /tmp/tbx && mkdir -p /tmp/tbx && cat > /tmp/tbx/probe && chmod 755 /tmp/tbx/probe' < "$WORK/probe"
-AS="launchctl asuser $VMUID /usr/bin/env TASKBOX_SOCKET=/tmp/tbx/state/agent.sock /tmp/tbx/probe"
+AS="launchctl asuser $VMUID /usr/bin/env TASKBOX_SOCKET=/tmp/tbx/state/agent.sock TASKBOX_PERSON_KEY=enclave /tmp/tbx/probe"
 # keys KEYS...: AppleScript lines for System Events, sent from the VM's GUI session as a person types.
 keys() {
   /usr/bin/ssh -i "$WORK/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR "admin@$IP" \

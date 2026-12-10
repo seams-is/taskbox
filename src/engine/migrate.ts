@@ -41,8 +41,8 @@ export function migrate(m: Saved, fresh: Model): Model {
   if (!old["whole-mac"] && (m.install.state !== "setting-up" || SETUP_STEPS.slice(SETUP_STEPS.indexOf("whole-mac") + 1).some((s) => setup[s].state !== "pending")))
     setup["whole-mac"] = { state: "skipped", detail: say("whole.choose") };
   if (held) {
-    if (setup.agent.state !== "done") setup.agent = { state: "done", detail: "taskbox runs in the background" };
-    if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: "pair with another Mac any time" };
+    if (setup.agent.state !== "done") setup.agent = { state: "done", detail: say("setup.agent-done") };
+    if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: say("setup.pair-later") };
   }
   const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask, ...(priv ? { private: true } : {}) }, needs };
   delete settings.hostPolicy;
