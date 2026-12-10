@@ -1,8 +1,7 @@
 // Where a release may run (src/shell/placement.ts, app/Sources/Placement.swift), and where builds put the app.
 // codesign's word on a team is faked (a test can't make a Developer ID build); an ad hoc one is read for real.
-import { afterAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { copyFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundleOf, misplaced, otherBundle, teamOf, vanished } from "../src/shell/placement.ts";
 import { DEV, NAME } from "../src/shell/dev.ts";
@@ -10,11 +9,10 @@ import { LABEL } from "../src/shell/launchagent.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { type Runner, realRun } from "../src/shell/run.ts";
 import { APP, homeApp, installedApp, installedApps, SYSTEM_APP } from "../src/shell/update/app.ts";
+import { buildSwift, run, source, SWIFTC } from "./swift-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const REPO = join(import.meta.dir, "..");
-const dir = mkdtempSync(join(tmpdir(), "placement-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
 // codesign -dv as it answers for a file signed by team ("" ad hoc), and the paths it was asked about.
 const signedBy = (team: string) => {
   const asked: string[] = [];
@@ -64,12 +62,13 @@ describe("the engine's place", () => {
     expect(otherBundle("/Volumes/x/Taskbox copy.app/Contents/Helpers/taskbox")).toBe("/Volumes/x/Taskbox copy.app");
   });
 
-  test("codesign's word on an ad hoc file, read for real, is no team", async () => {
-    const f = join(dir, "adhoc");
+  // Real codesign: serial, with room for a loaded machine (test/setup.ts).
+  test.serial("codesign's word on an ad hoc file, read for real, is no team", async () => {
+    const f = join(tmp("placement-"), "adhoc");
     copyFileSync("/usr/bin/true", f);
     expect((await realRun(["/usr/bin/codesign", "--force", "--sign", "-", f], { limitMs: 30_000, maxBytes: 64_000 })).code).toBe(0);
     expect(await teamOf(realRun, f)).toBe("");
-  });
+  }, 60_000);
 });
 
 describe("the background process notices its app is gone", () => {
@@ -131,13 +130,13 @@ describe("a dev build is its own app", () => {
   });
 });
 
-const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
-
-describe.skipIf(!swiftc)("the app's place (Placement.swift)", () => {
-  test("refuses a release copy outside both Applications folders; offers a move, the installed copy, or neither", () => {
-    writeFileSync(
-      join(dir, "main.swift"),
-      `func say(_ s: Any) { print(s) }
+describe.skipIf(!SWIFTC)("the app's place (Placement.swift)", () => {
+  test("refuses a release copy outside both Applications folders; offers a move, the installed copy, or neither", async () => {
+    const { bin, warnings } = await buildSwift({
+      dir: tmp("placement-swift-"),
+      name: "placement",
+      sources: [source("Placement.swift")],
+      main: `func say(_ s: Any) { print(s) }
 say(Placement.runs(team: "ABCDE12345", bundle: "/Volumes/Work/Downloads/Taskbox.app"))
 say(Placement.runs(team: "ABCDE12345", bundle: "/Applications/Taskbox.app"))
 say(Placement.runs(team: "", bundle: "/Volumes/Work/taskbox/app/build.noindex/Taskbox.app"))
@@ -164,11 +163,9 @@ say(Heal.step(downFor: 61, tried: true, ownCopy: true))
 say(Heal.step(downFor: 61, tried: false, ownCopy: false))
 say(Identity.dev)
 `,
-    );
-    const bin = join(dir, "placement");
-    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-swift-version", "6", "-o", bin, join(REPO, "app/Sources/Placement.swift"), join(dir, "main.swift")]);
-    expect(built.stderr.toString()).toBe("");
-    expect(Bun.spawnSync([bin]).stdout.toString().trim().split("\n")).toEqual([
+    });
+    expect(warnings).toBe("");
+    expect((await run([bin])).stdout.trim().split("\n")).toEqual([
       "false", // a release in Downloads
       "true", // the installed copy
       "true", // ad hoc, anywhere

@@ -3,8 +3,7 @@
 // person looks. What's shown is always the last read, with when; a failed read is an error, never the old answer.
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -15,6 +14,7 @@ import { CONNECT_WAIT_MS, warmUnwanted } from "../src/engine/index.ts";
 import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 import { say } from "../src/copy/copy.ts";
 import { installationProblem } from "../src/shell/setup/github-app.ts";
+import { tmp } from "./tmpclean.ts";
 
 const PEM = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey;
 const RIGHTS = { organization_self_hosted_runners: "write", metadata: "read" };
@@ -49,7 +49,7 @@ class FakeGithub {
 }
 
 function connected(): string {
-  const support = mkdtempSync(join(tmpdir(), "gh-refresh-"));
+  const support = tmp("gh-refresh-");
   mkdirSync(join(support, "github"), { mode: 0o700 });
   writeFileSync(join(support, "github", "app.pem"), PEM, { mode: 0o600 });
   writeFileSync(join(support, "github", "app.json"), JSON.stringify({ org: "an-org", appId: 7, slug: "the-app" }));
@@ -83,7 +83,7 @@ async function box(o: { connect?: boolean; tty?: boolean; answer?: string } = {}
       return { state: r.state, detail: r.detail };
     },
   };
-  const dir = mkdtempSync(join(tmpdir(), "gh-bind-"));
+  const dir = tmp("gh-bind-");
   const handle = localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
   const io: Io = {

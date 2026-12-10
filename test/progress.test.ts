@@ -208,7 +208,7 @@ describe("the engine", () => {
     b.ok({ type: "cleaned-up", id: "j1" });
     expect(b.m.items.j1!.progress!.steps[1]).toMatchObject({ state: "stopped", end: b.now });
     expect(status(b.m, b.now).items[0]!.step).toBeUndefined();
-    b.no({ type: "item-progress", id: "j1", progress }, /no declared transition/);
+    expect(b.no({ type: "item-progress", id: "j1", progress }, /came after item j1 had moved on/).refused).toMatchObject({ bug: false, late: true });
   });
 });
 

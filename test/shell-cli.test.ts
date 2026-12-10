@@ -1,8 +1,7 @@
 // The CLI as a thin client of the background process, and setup as the engine's setup machine: checks shown
 // and never changed, the account bound by UID and GeneratedUID, then announced to peers.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Account, type Offers, pairingGrant, peerOffers, status, type WorkKind } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
@@ -13,6 +12,7 @@ import type { Agent } from "../src/shell/agent.ts";
 import { say } from "../src/copy/copy.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
 import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, settle, WHOLE_MAC } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
@@ -54,7 +54,7 @@ class FakeSetupHost implements SetupHost {
 function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string; app?: boolean } = {}) {
   const asked: string[] = []; // each op the CLI sent
   const h = o.h ?? new FakeSetupHost();
-  const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cli-"));
+  const dir = o.dir ?? tmp("cli-");
   const handle = localHandler(a, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
   const answers = [...(o.answers ?? [])];

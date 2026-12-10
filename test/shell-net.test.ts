@@ -269,9 +269,9 @@ describe("placing work", () => {
     const r = await a.agent.remote("mac-b", { type: "submit", item: { id: "h1", kind: "host", shape: "job", memoryGB: 4 } });
     expect(r.ok).toBe(true);
     expect(b.agent.model.items.h1!.state).toBe("asking");
-    // The request shows in "Needs you", with its id for Approve and Deny, at the box and on the Mac that placed it.
+    // The request shows in "Needs you", with its id for Approve and Deny, at the box only: never on the Mac that placed it.
     expect(b.agent.view().needsYou).toContainEqual({ mac: "mac-b", text: "h1 from mac-a asks to run", action: "Approve or Deny", id: "h1" });
     await a.agent.readPeers();
-    expect(a.agent.view().needsYou).toContainEqual({ mac: "mac-b", text: "h1 from mac-a asks to run", action: "Approve or Deny", id: "h1" });
+    expect(a.agent.view().needsYou.filter((n) => n.id === "h1")).toEqual([]);
   });
 });

@@ -24,11 +24,14 @@ struct PersonSigner {
 }
 
 protocol PersonKeyStore: Sendable {
-  // The key kept here, or nil. reason: what the person's Touch ID or password sheet says, for a real store.
-  func load(asking reason: String?) -> PersonSigner?
+  // The key kept here, or nil when there is none. reason: what the person's Touch ID or password sheet says, for a
+  // real store. It throws when the keychain couldn't say (locked, or any other error): a key is made only when
+  // there is none, never because a read failed.
+  func load(asking reason: String?) throws -> PersonSigner?
   func make() throws -> PersonSigner
-  // The public line accepted for this Mac: set at the first key, and by the person accepting a new one.
-  func pinned() -> String?
+  // The public line accepted for this Mac: set at the first key, and by the person accepting a new one. Throws as
+  // load does: a pin that couldn't be read is never written over.
+  func pinned() throws -> String?
   func pin(_ line: String) throws
   func forget()
 }
@@ -44,7 +47,7 @@ struct DataProtectionStore: PersonKeyStore {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "taskbox-person-pin", kSecAttrAccount as String: "pin", kSecUseDataProtectionKeychain as String: true]
   }
 
-  func load(asking reason: String?) -> PersonSigner? {
+  func load(asking reason: String?) throws -> PersonSigner? {
     var q = key.merging([kSecReturnRef as String: true]) { $1 }
     if let reason {
       let c = LAContext()
@@ -52,8 +55,12 @@ struct DataProtectionStore: PersonKeyStore {
       q[kSecUseAuthenticationContext as String] = c
     }
     var out: CFTypeRef?
-    guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let ref = out, CFGetTypeID(ref) == SecKeyGetTypeID() else { return nil }
-    return signer(ref as! SecKey)
+    let status = SecItemCopyMatching(q as CFDictionary, &out)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let ref = out, CFGetTypeID(ref) == SecKeyGetTypeID(), let s = signer(ref as! SecKey) else {
+      throw PersonKey.Failure(why: Copy.appKeyKeychain(code: "\(status)"))
+    }
+    return s
   }
 
   func make() throws -> PersonSigner {
@@ -83,10 +90,12 @@ struct DataProtectionStore: PersonKeyStore {
     }
   }
 
-  func pinned() -> String? {
+  func pinned() throws -> String? {
     var out: CFTypeRef?
-    guard SecItemCopyMatching(pinItem.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-    return String(data: d, encoding: .utf8)
+    let status = SecItemCopyMatching(pinItem.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let d = out as? Data, let line = String(data: d, encoding: .utf8) else { throw PersonKey.Failure(why: Copy.appKeyKeychain(code: "\(status)")) }
+    return line
   }
 
   func pin(_ line: String) throws {
@@ -180,11 +189,12 @@ enum PersonKey {
   struct Failure: Error { let why: String }
 
   // The key's public line, made now if there is none (making it asks nothing; signing does), and whether it is
-  // other than the pinned one. The first key is pinned as it is made.
-  @discardableResult static func ensure() throws -> (line: String, changed: Bool) {
+  // other than the pinned one. The first key is pinned as it is made. A keychain that can't be read now (a locked
+  // Mac) throws: nothing is made or pinned, and the agent asks again later.
+  @discardableResult static func ensure(_ store: any PersonKeyStore = store) throws -> (line: String, changed: Bool) {
     let key = try store.load(asking: nil) ?? store.make()
     let line = SSHSig.publicLine(x963: key.x963, application: application)
-    guard let pin = store.pinned() else {
+    guard let pin = try store.pinned() else {
       try store.pin(line)
       return (line, false)
     }
@@ -246,6 +256,17 @@ enum PersonKey {
     try write(Data("\(oldLine) \(Data(sig.utf8).base64EncodedString())".utf8), to: statement)
   }
 
+  // Remove's --remove deletes the key only with the person's yes: none is asked when there is no key, or when the
+  // menu's Remove, which had the person's yes, deleted it already. Else Touch ID or the password, with this key.
+  // false: the key stays (the person said no, or the keychain couldn't be read).
+  static func forgetAsked(_ store: any PersonKeyStore = store, reason: String) -> Bool {
+    let key: PersonSigner?
+    do { key = try store.load(asking: reason) } catch { return false }
+    if let key, (try? key.sign(Data("taskbox-person remove\n".utf8))) == nil { return false }
+    store.forget()
+    return true
+  }
+
   static func write(_ data: Data, to url: URL) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let tmp = url.appendingPathExtension("new")
@@ -256,7 +277,7 @@ enum PersonKey {
   // Asks the person (Touch ID, or the Mac's password where there's no Touch ID), then signs text. Blocking.
   static func sign(_ text: String, reason: String) throws -> String {
     try ensure()
-    guard let key = store.load(asking: reason) else { throw Failure(why: Copy.appKeyUnreadable) }
+    guard let key = try store.load(asking: reason) else { throw Failure(why: Copy.appKeyUnreadable) }
     do {
       return try SSHSig.armoured(message: Data(text.utf8), namespace: namespace, x963: key.x963, application: application, flags: 0x01,
                                  counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: key.sign)

@@ -17,8 +17,8 @@ test.serial("every README example works", async () => {
   expect(all.length).toBeGreaterThanOrEqual(7);
   const clock = new FakeClock();
   const net = new Net();
-  const here = mac("macbook", { clock, net, exec: new JobExecutor() });
-  const box = mac("taskbox-1", { clock, net, exec: new JobExecutor() });
+  const here = mac("mac-a", { clock, net, exec: new JobExecutor() });
+  const box = mac("mac-b", { clock, net, exec: new JobExecutor() });
   for (const m of [here, box]) await m.agent.start({ loop: false }), installed(m.agent);
   const code = await repo();
   mkdirSync(join(code, "site"));
@@ -32,8 +32,8 @@ test.serial("every README example works", async () => {
       if (argv[0] === "pair") {
         // Each Mac's person types the other's code in Taskbox's menu, with Touch ID or the password.
         const mine = c.out.join("\n").match(/Code (\d{3}) (\d{3})/)?.slice(1).join("") ?? "";
-        expect((await confirm(here, "taskbox-1", box.agent.pairing()[0]!.code)).ok).toBe(true);
-        expect((await confirm(box, "macbook", mine)).ok).toBe(true);
+        expect((await confirm(here, "mac-b", box.agent.pairing()[0]!.code)).ok).toBe(true);
+        expect((await confirm(box, "mac-a", mine)).ok).toBe(true);
         await settle();
         await here.agent.readPeers();
       }

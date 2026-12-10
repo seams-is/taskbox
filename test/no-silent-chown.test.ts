@@ -1,4 +1,4 @@
-// A missing chown that quietly does nothing left the key keeper's folder root's on taskbox-1.
+// A missing chown that quietly does nothing once left the key keeper's folder root's on a test Mac.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

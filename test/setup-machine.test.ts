@@ -2,8 +2,7 @@
 // 22), and the shell's read-only parts of it: the account list, the FileVault line, the guest's one-shot reads, and
 // the agent that keeps running past an error nothing handled.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { say } from "../src/copy/copy.ts";
 import { checkInvariants, create, type Event, migrate, type Model, SETUP_AFTER, SETUP_STEPS, stored } from "../src/engine/index.ts";
@@ -13,6 +12,7 @@ import { keepRunning } from "../src/shell/service.ts";
 import { JOB_MESSAGE_READ, jobHasSecrets } from "../src/shell/work/vm.ts";
 import { WORKER_GREP, WORKER_READ } from "../src/shell/work/worker-log.ts";
 import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired, WHOLE_MAC } from "./engine-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const broken = (prev: Model, next: Model, event: Event = { type: "tick" }) => checkInvariants(next, { prev, now: 0, event, effects: [] }).map((b) => b.n);
 
@@ -105,7 +105,7 @@ describe("the guest reads each worker log once", () => {
   const sh = (script: string, ...args: string[]) => Bun.spawnSync(["/bin/sh", "-c", script, "sh", ...args]);
 
   test("the job message: from its line on, capped, and nothing when the log holds none (after its tries)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "diag-"));
+    const dir = tmp("diag-");
     writeFileSync(join(dir, "Worker_20261204-100000-utc.log"), `[a INFO Worker] starting\n[b INFO Worker] Job message:\n {"variables": {"KEY": {"value": "***", "isSecret": true}}}\n[c INFO Worker] next\n`);
     const r = sh(JOB_MESSAGE_READ, dir, "1000000");
     expect(r.exitCode).toBe(0);
@@ -115,13 +115,13 @@ describe("the guest reads each worker log once", () => {
   });
 
   test("steps: from the byte past those read, with tail, not the whole log", () => {
-    const dir = mkdtempSync(join(tmpdir(), "diag-"));
+    const dir = tmp("diag-");
     const line = "[2026-12-09 11:20:48Z INFO StepsRunner] Processing step: DisplayName='Build'\n";
     writeFileSync(join(dir, "Worker_1.log"), `${"x".repeat(50)}\n${line}`);
     const r = sh(WORKER_READ, dir, WORKER_GREP, "52", "1000000", "");
     expect(r.stdout.toString()).toBe(`${Buffer.byteLength(line)}\n${line}`);
     // No log yet: nothing read, nothing failed.
-    expect(sh(WORKER_READ, mkdtempSync(join(tmpdir(), "diag-")), WORKER_GREP, "1", "1000000", "").stdout.toString()).toBe("0\n");
+    expect(sh(WORKER_READ, tmp("diag-"), WORKER_GREP, "1", "1000000", "").stdout.toString()).toBe("0\n");
   });
 });
 

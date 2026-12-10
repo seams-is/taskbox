@@ -20,7 +20,7 @@ Taskbox opens in the menu bar and asks, in order: what this Mac shares, which ac
 Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on either Mac and pick the other from the tailnet's Macs. Or from the CLI (no name: pick from the list):
 
 ```
-taskbox pair taskbox-1
+taskbox pair mac-b
 ```
 
 Taskbox pops up on both Macs with the same code. If the codes match, choose **Approve** on each, with Touch ID or the Mac's password; if not, **Deny**.
@@ -31,7 +31,7 @@ From inside a git repo:
 
 ```
 taskbox run --kind linux -- make test
-taskbox run --kind macos --on taskbox-1 --out results -- xcodebuild test
+taskbox run --kind macos --on mac-b --out results -- xcodebuild test
 ```
 
 `run` sends the repo at HEAD (or `--source DIR`), shows the log, and exits with the job's own exit status. What the job leaves in `out/` comes back into `--out`'s folder, never over a file already there (`--force` overwrites). `taskbox job list` lists open jobs and the last day's (`--all` for older ones), `taskbox status` shows what each Mac is doing, and `taskbox check` says what needs fixing.
@@ -41,7 +41,7 @@ A job shows how far it has got by printing `::taskbox-step::NAME` as each step s
 ## Whole-Mac work
 
 ```
-taskbox run --whole-mac --on taskbox-1
+taskbox run --whole-mac --on mac-b
 ```
 
 Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, in its whole-Mac account, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. That account is a separate one, never the Mac person's own: setup lists the Mac's accounts to choose from, or opens System Settings to add one (`taskbox setup --whole-mac-account ACCOUNT` later). taskbox runs nothing in it. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host job or whole-Mac request from another Mac.

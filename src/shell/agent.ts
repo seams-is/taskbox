@@ -1,5 +1,5 @@
 // The background process: it owns this Mac's one engine model. It loads it (recovering after a crash, power
-// cut or reboot as docs/state-machine.md's S2/S3 rows say), feeds the engine time, observed facts and events, saves
+// cut or reboot through the agent-started rows of docs/state-machine.md), feeds the engine time, observed facts and events, saves
 // each change atomically before anything acts on it, and hands the effects to the executors, the network or
 // the install's own handlers. Nothing else changes the model: the CLI and peers send events here.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -242,6 +242,8 @@ export class Agent {
     const r = step(this.model, e, this.now);
     if (r.refused) {
       if (r.refused.bug) this.d.log(r.refused.from ? say("agent.refused-from", { type: e.type, from: r.refused.from, why: r.refused.why }) : say("agent.refused", { type: e.type, why: r.refused.why }));
+      // A fact that came after what it was about moved on: an expected race, said plainly.
+      else if (r.refused.late) this.d.log(say("agent.late", { why: r.refused.why }));
       return r;
     }
     if (r.storedChanged) {

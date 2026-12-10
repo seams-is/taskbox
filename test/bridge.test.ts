@@ -2,13 +2,13 @@
 // own statement, once the owner types the version, and publishes only a signature rc.5 takes (the real
 // ssh-keygen verify, with the presence flag).
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bridge, type Deps, type Run } from "../release/bridge.ts";
 import { NAMESPACE, statementText } from "../src/release.ts";
 import { realKeygen, sha, statementFor } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
+import { tmp } from "./tmpclean.ts";
 
 const V = "4.0.0-rc.6";
 const PKG = new TextEncoder().encode("the pkg");
@@ -16,8 +16,8 @@ const REVOKES = new TextEncoder().encode('{"v":1,"transitions":[]}\n');
 
 function world(o: { flags?: number; typed?: string; pkg?: Uint8Array; tagAt?: string; draft?: boolean } = {}) {
   const key = keyPair();
-  const draft = mkdtempSync(join(tmpdir(), "taskbox-bridge-draft-"));
-  const work = mkdtempSync(join(tmpdir(), "taskbox-bridge-work-"));
+  const draft = tmp("taskbox-bridge-draft-");
+  const work = tmp("taskbox-bridge-work-");
   const s = statementFor(V, { assets: { [`Taskbox-v${V}.pkg`]: sha(PKG), "signers-revokes.json": sha(REVOKES) } });
   writeFileSync(join(draft, "statement.json"), statementText(s));
   writeFileSync(join(draft, `Taskbox-v${V}.pkg`), o.pkg ?? PKG);

@@ -1,17 +1,13 @@
 // The pkg's preinstall, the move from taskbox v3, run on a made-up Mac in a temp folder with the system
 // commands as recording stand-ins: it removes v3's root parts and its files in each Library, deletes only the
 // accounts v3 made (and only while they match its record), says what it did, and touches nothing of a person's.
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { tmp } from "./tmpclean.ts";
 
 const SCRIPT = join(import.meta.dir, "../src/shell/setup/preinstall");
-const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-});
 
 function put(root: string, rel: string, text = "x"): void {
   mkdirSync(dirname(join(root, rel)), { recursive: true });
@@ -63,9 +59,8 @@ const there = (root: string, rel: string) => {
 
 describe("the move from taskbox v3 (the pkg's preinstall)", () => {
   test("on a Mac with no v3 it does nothing and says nothing", () => {
-    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
-    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
-    dirs.push(root, bin);
+    const root = tmp("pre-root-");
+    const bin = tmp("pre-bin-");
     stubs(bin, {});
     put(root, "Users/alice/Library/Application Support/taskbox/state.json", "{}");
     const r = run(root, bin);
@@ -81,9 +76,8 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
       ["/Applications/Taskbox.app/Contents/Helpers/taskbox", true],
       ["/Users/alice/Applications/Taskbox.app/Contents/Helpers/taskbox", true],
     ] as const) {
-      const root = mkdtempSync(join(tmpdir(), "pre-root-"));
-      const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
-      dirs.push(root, bin);
+      const root = tmp("pre-root-");
+      const bin = tmp("pre-bin-");
       chmodSync(root, 0o755);
       stubs(bin, {});
       put(root, "opt/taskbox-keys/k"); // v3 is here
@@ -95,9 +89,8 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
   });
 
   test("a v3 box and a v3 Mac: v3's parts go, a person's things stay, and the report says which", () => {
-    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
-    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
-    dirs.push(root, bin);
+    const root = tmp("pre-root-");
+    const bin = tmp("pre-bin-");
     const G = (n: number) => `0000000${n}-AAAA-BBBB-CCCC-DDDDDDDDDDDD`;
     stubs(bin, {
       ci: { uid: 502, guid: G(1) },
@@ -169,9 +162,8 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
   }, 30_000);
 
   test("in an account's home it follows no symlink: what a link points at stays, and v3's own files there go as the account", () => {
-    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
-    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
-    dirs.push(root, bin);
+    const root = tmp("pre-root-");
+    const bin = tmp("pre-bin-");
     stubs(bin, {});
     const v3 = ["Library/LaunchAgents/local.taskbox.notify.plist", "Library/Application Support/taskbox/current/bun", "Library/Application Support/taskbox/config.json"];
     // mallory's Library, and carol's taskbox folder, are links to files that aren't theirs (root's, here a stand-in).
@@ -193,9 +185,8 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     expect(report).toContain(`taskbox v3's files in ${root}/Users/carol/Library/Application Support/taskbox weren't deleted`);
   });
   test("before Installer places anything: taskbox's folder is made root's alone, and a symlink or a folder others may write stops the install", () => {
-    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
-    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
-    dirs.push(root, bin);
+    const root = tmp("pre-root-");
+    const bin = tmp("pre-bin-");
     stubs(bin, {});
     expect(run(root, bin).code).toBe(0);
     const dir = join(root, "Library/Application Support/Taskbox");
@@ -225,9 +216,8 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
   });
 
   test("v3's files outside a home are removed only from folders of root's alone; others are named, not removed", () => {
-    const root = mkdtempSync(join(tmpdir(), "pre-root-"));
-    const bin = mkdtempSync(join(tmpdir(), "pre-bin-"));
-    dirs.push(root, bin);
+    const root = tmp("pre-root-");
+    const bin = tmp("pre-bin-");
     stubs(bin, {});
     put(root, "etc/sudoers.d/taskbox-agents");
     put(root, "Library/LaunchDaemons/local.taskbox.guard.plist");

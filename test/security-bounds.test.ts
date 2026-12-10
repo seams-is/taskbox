@@ -1,8 +1,8 @@
 // S7, bounds: nothing a paired Mac or a job sends can make this Mac store or hold without limit. Each limit is a
 // named constant, and each is refused or cut with words that say the limit and what to do.
 import { describe, expect, test } from "bun:test";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { QUEUED_MAX, VM_MEMORY_MIN_GB } from "../src/engine/index.ts";
 import { DISK_FLOOR_GB, KEPT_OUTPUT_MAX, LOG_MAX, OUTPUTS_MAX, SOURCE_MAX, STAGED_BYTES_MAX, STAGED_FILES_MAX } from "../src/shell/limits.ts";
@@ -20,13 +20,13 @@ import { oldImage, VM_CPUS } from "../src/shell/work/vm.ts";
 import { installed, MAC_B, paired } from "./engine-kit.ts";
 import { FakeClock, mac } from "./shell-kit.ts";
 import { FakeMac, item, of, rig, SOFTNET, TART } from "./work-fake.ts";
+import { tmp } from "./tmpclean.ts";
 
 const GB = 1e9;
-const tmp = () => mkdtempSync(join(tmpdir(), "bounds-"));
 
 describe("code sent ahead of its job", () => {
   test("a Mac's second archive past its share is refused, the same archive again is not, and space below the floor refuses any", () => {
-    const dir = join(tmp(), "uploads", "mac-b");
+    const dir = join(tmp("bounds-"), "uploads", "mac-b");
     mkdirSync(dir, { recursive: true });
     const staged = (n: number) => join(dir, `${String(n).padStart(64, "0")}.tar`);
     const plenty = 500 * GB;
@@ -47,7 +47,7 @@ describe("code sent ahead of its job", () => {
   });
 
   test("archives still coming count, by number too, and stop counting once they land or are dropped", () => {
-    const dir = join(tmp(), "uploads", "mac-c");
+    const dir = join(tmp("bounds-"), "uploads", "mac-c");
     const file = (n: number) => join(dir, `${String(n).padStart(64, "0")}.tar`);
     const plenty = { me: "the-box", peer: "mac-c", free: 500 * GB };
     const coming = Array.from({ length: STAGED_FILES_MAX }, (_, i) => new Incoming(file(i), 10, "0".repeat(64)));
@@ -77,7 +77,7 @@ describe("the engine's queue", () => {
     const b = paired(installed());
     b.ok({ type: "pause", by: b.me() }); // so every job waits
     for (let i = 0; i < QUEUED_MAX; i++) b.submit({ id: `q${i}`, kind: "host", memoryGB: 0 }, b.from(MAC_B));
-    b.no({ type: "submit", by: b.from(MAC_B), item: { id: "one-more", kind: "host", shape: "job", memoryGB: 0 } }, `mac-b already has ${QUEUED_MAX} jobs waiting on taskbox-1, the most taskbox queues from one Mac: wait for some to start, or cancel some (taskbox job list taskbox-1), then place it again`);
+    b.no({ type: "submit", by: b.from(MAC_B), item: { id: "one-more", kind: "host", shape: "job", memoryGB: 0 } }, `mac-b already has ${QUEUED_MAX} jobs waiting on the-box, the most taskbox queues from one Mac: wait for some to start, or cancel some (taskbox job list the-box), then place it again`);
     b.submit({ id: "mine", kind: "host", memoryGB: 0 });
     b.ok({ type: "cancel", by: b.from(MAC_B), id: "q0" });
     b.submit({ id: "one-more", kind: "host", memoryGB: 0 }, b.from(MAC_B));
@@ -103,7 +103,7 @@ describe("what a job prints and leaves", () => {
   });
 
   test("a copy to a file stops at its max and says it passed", async () => {
-    const dir = tmp();
+    const dir = tmp("bounds-");
     const f = join(dir, "out.tar");
     const stream = (n: number) => new Blob([Buffer.alloc(n, 1)]).stream();
     let fd = openSync(f, "w");
@@ -136,7 +136,7 @@ describe("what a job prints and leaves", () => {
   });
 
   test("a host job's outputs past the limit are dropped, with the same words", async () => {
-    const dir = tmp();
+    const dir = tmp("bounds-");
     const f = folderIn(dir);
     mkdirSync(join(f.src, "out"), { recursive: true });
     const p = { run: async () => (writeFileSync(f.outputs, ""), truncateSync(f.outputs, OUTPUTS_MAX + 1), { exit: { code: 0 }, ok: true, stdout: "", stderr: "" }) } as unknown as Procs;
@@ -145,7 +145,7 @@ describe("what a job prints and leaves", () => {
   });
 
   test("an item's log stops at its limit with one note saying so", () => {
-    const f = folderIn(tmp());
+    const f = folderIn(tmp("bounds-"));
     const line = "y".repeat(64 * 1024 - 1);
     for (let i = 0; i < LOG_MAX / (64 * 1024) + 20; i++) appendLog(f, line);
     const text = readFileSync(f.log, "utf8");
@@ -233,7 +233,7 @@ describe("images", () => {
 
 describe("the CLI's own side (S10 leftovers)", () => {
   async function outputsTar(): Promise<string> {
-    const d = tmp();
+    const d = tmp("bounds-");
     mkdirSync(join(d, "out", "sub"), { recursive: true });
     writeFileSync(join(d, "out", "a.txt"), "new");
     writeFileSync(join(d, "out", "sub", "b.txt"), "new");
@@ -244,7 +244,7 @@ describe("the CLI's own side (S10 leftovers)", () => {
 
   test("--out never overwrites a file already there: it stops before writing anything and names it; --force overwrites", async () => {
     const tar = await outputsTar();
-    const into = tmp();
+    const into = tmp("bounds-");
     mkdirSync(join(into, "sub"));
     writeFileSync(join(into, "sub", "b.txt"), "mine");
     expect(await unpackInto(realRun, tar, into)).toBe(`${join(into, "sub", "b.txt")} is already there, and taskbox doesn't overwrite files: move it, choose another folder, or add --force to overwrite it`);
@@ -253,7 +253,7 @@ describe("the CLI's own side (S10 leftovers)", () => {
     expect(await unpackInto(realRun, tar, into, true)).toBeUndefined();
     expect(readFileSync(join(into, "sub", "b.txt"), "utf8")).toBe("new");
     // Folders already there are fine: only files are never written over.
-    const fresh = join(tmp(), "new");
+    const fresh = join(tmp("bounds-"), "new");
     expect(await unpackInto(realRun, tar, fresh)).toBeUndefined();
     expect(readFileSync(join(fresh, "a.txt"), "utf8")).toBe("new");
   });
@@ -267,7 +267,7 @@ describe("the CLI's own side (S10 leftovers)", () => {
   });
 
   test("serve leaves out dotfiles at any depth: '.?*' and never the folder itself", async () => {
-    const d = tmp();
+    const d = tmp("bounds-");
     for (const p of ["sub/.hid", ".git"]) mkdirSync(join(d, "site", p), { recursive: true });
     for (const p of ["index.html", ".env", "sub/page.html", "sub/.secret", "sub/.hid/x", ".git/config"]) writeFileSync(join(d, "site", p), "x");
     const tar = join(d, "code.tar");

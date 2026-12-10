@@ -4,9 +4,10 @@
 // its switch, in red, with the switch back where the engine holds it.
 import { afterAll, expect, test } from "bun:test";
 import { describeOnScreen } from "./ui-gate.ts";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { listen } from "../src/shell/socket.ts";
+import { appSources, buildSwift } from "./swift-kit.ts";
 import { offersId } from "../src/shell/person.ts";
 
 const dir = mkdtempSync("/tmp/tb-menu-"); // short: the socket's path has a length limit
@@ -119,13 +120,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
 
 describeOnScreen("the menu's offer switches", () => {
   test("line up on the right, each sends its one change, and a refusal shows under its switch, which goes back", async () => {
-    const app = join(import.meta.dir, "..", "app", "Sources");
-    const sources = readdirSync(app).filter((f) => f.endsWith(".swift") && f !== "App.swift" && f !== "Updates.swift").map((f) => join(app, f));
-    writeFileSync(join(dir, "main.swift"), harness);
-    const bin = join(dir, "menu");
-    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, ...sources, join(dir, "main.swift")]);
-    expect(built.stderr.toString()).not.toContain("error:");
-    expect(built.exitCode).toBe(0);
+    const { bin } = await buildSwift({ dir, name: "menu", main: harness, sources: appSources(), app: true });
 
     // The agent's socket: Host jobs refused with a reason, the rest taken.
     const asked: Record<string, unknown>[] = [];

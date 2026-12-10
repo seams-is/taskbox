@@ -669,7 +669,8 @@ export class VmExecutor implements Executor {
   // stop-vm: a warm VM (paused, updating, GitHub off) or a leaked one. An item's VM ends only through clean-up.
   private async stop(vm: string, why: string, ctx: ExecutorCtx): Promise<void> {
     const run = this.runs.get(vm);
-    const holds = run?.service ?? (run?.id && !run.refused ? run.id : undefined);
+    // A job the engine took into this VM. One it refused (W16.x: GitHub jobs turned off, Quit) is stopped with it.
+    const holds = run?.service ?? (run?.id && !run.refused && ctx.item(run.id)?.vm === vm ? run.id : undefined);
     if (holds) return ctx.log(say("vm.not-stopped", { vm, why, holds }));
     if (run) {
       ctx.log(say("vm.stopping-warm", { vm, why }));
@@ -680,7 +681,7 @@ export class VmExecutor implements Executor {
       run.cmd?.kill("KILL");
       await run.starting;
       // A job it took and this box refused: the engine never made an item, and the warm VM is already gone there.
-      if (run.refused) return this.stopVm(run);
+      if (run.refused || run.id) return this.stopVm(run);
       return this.endWarm(run);
     }
     if (!OWN_VM.test(vm)) return ctx.log(say("vm.not-ours", { vm }));

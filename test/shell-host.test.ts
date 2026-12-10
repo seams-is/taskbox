@@ -1,12 +1,13 @@
 // What the background process reads from this Mac, with Apple's tools faked: memory pressure held for 10 min
 // holds new work back, VM jobs needs the pkg's Softnet, a paired Mac needs Tailscale up, and the clock is checked.
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
 import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+import { tmp } from "./tmpclean.ts";
 
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
 
@@ -79,7 +80,7 @@ test("the clock check: the time server's offset past 5 min fails it, read every 
 });
 
 test("the time server is the one macOS uses, else Apple's", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ntp-"));
+  const dir = tmp("ntp-");
   writeFileSync(join(dir, "ntp.conf"), "server time.euro.apple.com\n");
   expect(timeServer(join(dir, "ntp.conf"))).toBe("time.euro.apple.com");
   expect(timeServer(join(dir, "none"))).toBe("time.apple.com");

@@ -1,4 +1,4 @@
-// The engine's vocabulary: the nine dimensions and their states, the model one
+// The engine's vocabulary: the eight dimensions and their states, the model one
 // Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. docs/state-machine.md is generated from tables.ts.
 
 // Stored: written by this Mac only, through declared transitions.
@@ -8,8 +8,7 @@ export const ITEM = ["asking", "waiting", "starting", "running", "ending", "done
 export const PAIRING = ["not-paired", "pairing", "paired", "key-changed"] as const;
 // A service: a short-lived server in its own Linux VM, reached from outside through a tunnel.
 export const SERVICE = ["starting", "live", "closing", "closed", "failed"] as const;
-// Observed (macOS's) and computed fresh each turn: never stored.
-const SESSION = ["down", "logged-out", "logged-in"] as const;
+// Computed fresh each turn: never stored.
 const CAPACITY = ["idle", "busy", "full"] as const;
 const HEALTH = ["ok", "needs-you", "failing"] as const;
 const REACH = ["fresh", "stale", "not-answering", "offline", "version-mismatch"] as const;
@@ -19,7 +18,6 @@ type AdmissionState = (typeof ADMISSION)[number];
 export type ItemState = (typeof ITEM)[number];
 type PairingState = (typeof PAIRING)[number];
 export type ServiceState = (typeof SERVICE)[number];
-export type SessionState = (typeof SESSION)[number];
 export type CapacityState = (typeof CAPACITY)[number];
 export type HealthState = (typeof HEALTH)[number];
 export type ReachState = (typeof REACH)[number];
@@ -72,6 +70,7 @@ export interface NeedRec {
   org?: string;
   attempt?: number;
   until?: number;
+  last?: number; // the connect that ended last: its answer, come late, still counts (GH3)
   connectFailed?: true;
 }
 
@@ -173,6 +172,9 @@ export interface Item extends ItemSpec {
   queuedAt: number;
   since: number; // in this state since
   lease?: number; // deadline for the next renewal while Asking, Starting, Running or Ending
+  // A job's ceiling, set as it starts running (JOB_MAX_MS of time awake): no beat renews its lease past it. A
+  // workspace has none: it lives while its executor beats.
+  deadline?: number;
   ran: boolean; // its command or runner started (W8 or W16): never started again by taskbox
   startedAt?: number;
   vm?: string;
@@ -302,7 +304,6 @@ export type CheckId = (typeof CHECKS)[number];
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
 export interface Facts {
-  session: SessionState;
   vms: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
   ramGB: number;
   failing: CheckId[];
@@ -377,7 +378,6 @@ export type Command =
 export type Fact =
   | { type: "tick" }
   | { type: "facts"; facts: Partial<Facts> }
-  | { type: "session"; to: SessionState }
   | { type: "pkg-installed"; version: string; macos: number; kept?: boolean }
   | { type: "setup-step"; step: SetupStep; state: StepState; detail?: string }
   | { type: "requirement"; need: Need; state: NeedState; detail?: string }
@@ -389,7 +389,6 @@ export type Fact =
   | { type: "connect-made"; attempt: number; slug: string }
   | ({ type: "connect-failed"; attempt: number } & ({ reason: "timeout" } | { reason: "unreachable" | "refused"; app: string; why: string } | { reason: "wrong-account"; app: string; owner: string }))
   | { type: "account-read"; account: Account }
-  | { type: "app-trashed" }
   | { type: "removal-done" }
   // What a removal is doing now, in words (lifecycle.ts): shown as the headline's detail until it is done.
   | { type: "removal-step"; text: string }
@@ -442,8 +441,9 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   "cancel-setup": "here",
   "set-up-again": "here",
   submit: "paired",
-  approve: "paired", // with a person's yes on the Mac that sends it
-  deny: "paired",
+  // Ask first: only a person at the box that would run the job says yes or no, never the Mac that sent it.
+  approve: "here",
+  deny: "here",
   cancel: "paired", // its own items only
   move: "paired",
   end: "paired",

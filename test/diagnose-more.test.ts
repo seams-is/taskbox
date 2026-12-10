@@ -2,13 +2,13 @@
 // --follow, and check MAC read fresh; each here and from a paired Mac, and each saying plainly when that Mac's
 // version can't do it.
 import { describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { LOG_MAX, readLog, REPORTS_KEPT, saveReport } from "../src/shell/diagnose.ts";
 import { scrub } from "../src/shell/secrets.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { cli, e2e, twoMacs, until } from "./e2e-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const GH = `ghs_${"A1b2".repeat(9)}`;
 const write = (path: string, text: string) => (mkdirSync(dirname(path), { recursive: true }), appendFileSync(path, text));
@@ -55,7 +55,7 @@ describe("taskbox report", () => {
   }, 30_000);
 
   test(`only the newest ${REPORTS_KEPT} reports are kept`, () => {
-    const dir = mkdtempSync(join(tmpdir(), "tb-reports-"));
+    const dir = tmp("tb-reports-");
     try {
       for (let i = 0; i < REPORTS_KEPT + 3; i++) saveReport(dir, "box", Date.UTC(2026, 11, 8, 10, 0, i), `report ${i}`);
       const kept = readdirSync(dir).sort();
@@ -157,7 +157,7 @@ describe("taskbox log --since and --follow", () => {
   }, 30_000);
 
   test("readLog: whole lines only, at most 64 KB, and a follow starts again when the log is replaced", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tb-log-"));
+    const dir = tmp("tb-log-");
     const f = join(dir, "agent.log");
     try {
       const t = Date.UTC(2026, 11, 8, 12);

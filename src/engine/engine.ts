@@ -6,8 +6,8 @@ import { checkInvariants } from "./invariants.ts";
 import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup, type Why } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
 import { say } from "../copy/copy.ts";
-import type { Effect, Event, EventType, Model } from "./types.ts";
-import { isCommand, isCommandType, NEEDS, SENDERS, SETUP_STEPS } from "./types.ts";
+import type { Effect, Event, EventType, ItemState, Model } from "./types.ts";
+import { isCommand, isCommandType, isFinal, NEEDS, SENDERS, SETUP_STEPS } from "./types.ts";
 
 // What a refusal or error is, for callers and the app to act on: stable, unlike its words (why), which may be
 // rewritten at any time. Never match on why; add a code here instead. Older Macs send none.
@@ -19,6 +19,7 @@ export interface Refusal {
   why: string;
   code?: Code;
   bug: boolean; // a person's request that doesn't apply now is not a bug; a fact that breaks the model is
+  late?: true; // a fact about something that had already moved on (a beat after its job ended): expected, not a bug
   from?: string; // the state the event met, as "item j1 running": what a bug line says it was refused from
 }
 export interface Result {
@@ -39,7 +40,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     warm: {},
     peers: {},
     settings: { offers: { vm: false, host: false, github: false, noSecrets: false, ask: false }, caps: { macos: 2, linux: 2, host: 1 }, needs: freshNeeds() },
-    facts: { session: "logged-in", vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
+    facts: { vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
   };
 }
 
@@ -76,6 +77,7 @@ class Stop extends Error {
     readonly why: string,
     readonly bug: boolean,
     readonly code?: Code,
+    readonly late?: true,
   ) {
     super(why);
   }
@@ -186,7 +188,7 @@ export function step(m: Model, e: Event, now: number): Result {
     let rounds = 0;
     while (all("tick") > 0) if (++rounds > 20) throw new Stop(say("engine.unsettled"), true);
   } catch (x) {
-    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug, ...(x.code ? { code: x.code } : {}) }, e);
+    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug, ...(x.code ? { code: x.code } : {}), ...(x.late ? { late: x.late } : {}) }, e);
     throw x;
   }
   const broken = checkInvariants(draft, { prev: m, now, event: e, effects: out });
@@ -203,14 +205,21 @@ function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: 
   if (key === undefined) throw new Stop(say("engine.names-none", { type: e.type, dim }), true);
   const cur = stateOf(m, dim, key);
   const from = rows.filter((r) => r.from.includes(cur));
-  if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : say("engine.no-row", { type: e.type }), !isCommand(e));
+  if (!from.length) {
+    if (isCommand(e)) throw new Stop(notNow(m, e, dim, key, cur), false);
+    // A fact about a job, service, warm VM, paired Mac or connect that has moved on since (a beat after its job
+    // ended, an answer from a Mac unpaired meanwhile) is a race the shell can't help: late, not a bug.
+    const late = dim === "pairing" || dim === "need" || (dim === "warm" && cur === "none") || (dim === "item" && (cur === "ending" || isFinal(cur as ItemState))) || (dim === "service" && cur !== "none" && cur !== "starting" && cur !== "live");
+    throw new Stop(late ? say("engine.late", { type: e.type, what: `${dim} ${key}`, state: cur }) : say("engine.no-row", { type: e.type }), !late, undefined, late || undefined);
+  }
   let first: Why | undefined;
   for (const r of from) {
     const why = r.guard?.(ctx(key));
     if (!why) return fire(r, key);
     first ??= why;
   }
-  throw new Stop(whyOf(first!), !isCommand(e), typeof first === "string" ? undefined : first!.code);
+  const late = typeof first === "object" && first.late;
+  throw new Stop(whyOf(first!), !isCommand(e) && !late, typeof first === "string" ? undefined : first!.code, late || undefined);
 }
 
 // Where the event met the model: the state of the one thing it names, as "item j1 running".

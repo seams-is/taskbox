@@ -2,11 +2,11 @@
 // folders that are root's alone. Their one check, enter, is the same in all three; here it is run against
 // hostile folders: a symlink, a folder others may write, someone else's, and a path swapped back and forth
 // between the real folder and a symlink while it checks.
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tmp } from "./tmpclean.ts";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPTS = {
@@ -21,13 +21,8 @@ const block = (s: string): string => {
 };
 const ENTER = block(SCRIPTS.postinstall);
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-});
 const temp = () => {
-  const d = mkdtempSync(join(tmpdir(), "rootfiles-"));
-  dirs.push(d);
+  const d = tmp("rootfiles-");
   return d;
 };
 

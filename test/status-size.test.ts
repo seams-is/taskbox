@@ -18,10 +18,28 @@ function finished(n: number, now: number, from = "mac-b"): Record<string, Item> 
   for (let k = 0; k < n; k++) {
     const id = `job-${String(k).padStart(5, "0")}`;
     const since = now - k * M;
-    out[id] = { id, kind: "linux", shape: "job", memoryGB: 8, state: k % 3 ? "done" : "failed", holder: "taskbox-1", from, queuedAt: since - 10 * M, since, ran: true, startedAt: since - 9 * M, ...(k % 3 ? {} : { reason: "exit 1: the build's tests failed" }) };
+    out[id] = { id, kind: "linux", shape: "job", memoryGB: 8, state: k % 3 ? "done" : "failed", holder: "the-box", from, queuedAt: since - 10 * M, since, ran: true, startedAt: since - 9 * M, ...(k % 3 ? {} : { reason: "exit 1: the build's tests failed" }) };
   }
   return out;
 }
+
+describe("status with many closed services", () => {
+  test("a month of services, 45 a day: open ones and the last day's closed ones, at most RECENT_MAX, far under BODY_MAX", async () => {
+    const b = box();
+    b.serve({ id: "web-open" });
+    for (let k = 0; k < 45 * 30; k++) {
+      const since = b.now - k * 32 * M;
+      const id = `web-${k}`;
+      b.m.services[id] = { id, port: 8000, memoryGB: 2, forMs: H, exit: "cloudflare-quick", state: k % 4 ? "closed" : "failed", holder: "the-box", from: "mac-b", since, startedAt: since - H, until: since, vm: `tb-${id}`, reason: "closed by mac-b" };
+    }
+    const s = status(b.m, b.now);
+    const ids = s.services!.map((v) => v.id);
+    expect(ids).toContain("web-open");
+    expect(ids.length).toBe(1 + Math.min(RECENT_MAX, Math.ceil(RECENT_MS / (32 * M))));
+    const env = await seal(testKey(), { kind: "reply", from: "the-box", to: "mac-b", at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
+    expect(env.m.length).toBeLessThan(BODY_MAX / 4);
+  });
+});
 
 describe("status with many finished items", () => {
   const b = box();
@@ -30,7 +48,7 @@ describe("status with many finished items", () => {
 
   test(`${MANY} finished items: the signed answer is far under BODY_MAX`, async () => {
     const s = status(b.m, b.now);
-    const env = await seal(testKey(), { kind: "reply", from: "taskbox-1", to: "mac-b", at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
+    const env = await seal(testKey(), { kind: "reply", from: "the-box", to: "mac-b", at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
     expect(env.m.length).toBeLessThan(BODY_MAX / 4);
   });
 
@@ -66,7 +84,7 @@ describe("status with many finished items", () => {
     for (;;) {
       const p = history(b.m, b.now, before ? { before } : {});
       expect(p.items.length).toBeLessThanOrEqual(PAGE_MAX);
-      const env = await seal(testKey(), { kind: "reply", from: "taskbox-1", to: "mac-b", at: b.now, re: "x", body: p });
+      const env = await seal(testKey(), { kind: "reply", from: "the-box", to: "mac-b", at: b.now, re: "x", body: p });
       expect(env.m.length).toBeLessThan(BODY_MAX / 4);
       seen.push(...p.items.map((i) => i.id));
       if (!p.next) break;

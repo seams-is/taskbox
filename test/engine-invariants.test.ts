@@ -70,7 +70,8 @@ describe("2. An item runs at most once", () => {
     b.no({ type: "item-up", id: "j" });
     b.ok({ type: "requirement", need: "github", state: "done" }); // proved again after the start
     b.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
-    b.no({ type: "warm-took-job", vm: "warm-1", item: { id: "j", kind: "linux", shape: "job", memoryGB: 0 } });
+    // The runner's VM is stopped instead: the item keeps its one writer.
+    expect(b.ok({ type: "warm-took-job", vm: "warm-1", item: { id: "j", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(j)"]);
     expect(b.item("j").state).toBe("failed");
   });
 });
@@ -107,14 +108,7 @@ describe("4. Only Installed admits", () => {
     r.ok({ type: "remove", by: r.me() });
     expect(broken(r.m, waiting(r, "x"))).toContain(4);
   });
-  test("no start while updating, logged out or setting up, and no work accepted before setup ends", () => {
-    const b = installed();
-    b.ok({ type: "session", to: "logged-out" });
-    b.submit({ id: "j" });
-    b.tick(M);
-    expect(b.item("j").state).toBe("waiting");
-    b.ok({ type: "session", to: "logged-in" });
-    expect(b.item("j").state).toBe("starting");
+  test("no work accepted before setup ends", () => {
     const s = new Box();
     s.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     s.no({ type: "submit", by: s.me(), item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't set up/);
@@ -293,23 +287,38 @@ describe("15 to 17. Services", () => {
     b.no({ type: "serve", by: b.me(), service: { id: "n2", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-named", domain: "app.example.com", token: true } }, /secret/);
   });
 
-  test("17: live with no URL, no check, or no passing check for 2 min is caught; Live is reached only by a check", () => {
+  test("17: live with no URL, no check, or past its check's lease is caught; Live is reached only by a check", () => {
     const b = installed();
     b.serve({ id: "web" });
     expect(at(b, mutate(b.m, (x) => (x.services.web!.state = "live")))).toEqual([17]);
     b.ok({ type: "service-live", id: "web", url: URL });
     expect(at(b, mutate(b.m, (x) => delete x.services.web!.url))).toEqual([17]);
-    expect(at(b, mutate(b.m, (x) => (x.services.web!.checkedAt = b.now - 2 * M - 1)))).toEqual([17]);
+    expect(at(b, mutate(b.m, (x) => delete x.services.web!.checkedAt))).toEqual([17]);
+    expect(at(b, mutate(b.m, (x) => (x.services.web!.lease = b.now - 1)))).toEqual([17]);
     b.at(2 * M);
     expect(at(b, b.m)).toEqual([]);
     b.tick(1);
     expect(b.service("web").state).toBe("closing");
   });
 
+  test("17: many short sleeps in a row (dark wakes) never freeze the engine while a service is live", () => {
+    const b = installed();
+    b.serve({ id: "web", forMs: 6 * H });
+    b.ok({ type: "service-live", id: "web", url: URL });
+    for (let n = 0; n < 20; n++) {
+      b.at(10 * M).ok({ type: "woke", slept: 10 * M });
+      b.at(S).ok({ type: "tick" });
+    }
+    expect(b.m.facts.slept!.length).toBeLessThan(20);
+    expect(b.service("web").state).toBe("live");
+    b.at(2 * M).ok({ type: "tick" });
+    expect(b.service("web").state).toBe("closing");
+  });
+
   test("the others hold for services too: a lease, one end, no start while paused, capacity, and nothing open once removed", () => {
     const b = installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 });
     live(b);
-    expect(at(b, mutate(b.m, (x) => delete x.services.web!.lease))).toEqual([7]);
+    expect(at(b, mutate(b.m, (x) => delete x.services.web!.lease))).toEqual([7, 17]);
     expect(at(b, mutate(b.m, (x) => (x.services.web!.holder = MAC_B)))).toEqual([1]);
     const lost = { type: "service-lost", id: "web", reason: "vm" } as const;
     expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", ending: { to: "closed", reason: "r" } })), lost)).toEqual([7]);

@@ -19,7 +19,6 @@ const DIMS: { dim: RowDim; title: string }[] = [
   { dim: "service", title: "Services" },
   { dim: "warm", title: "Warm VMs" },
   { dim: "pairing", title: "Pairing" },
-  { dim: "session", title: "macOS login (checked only)" },
   { dim: "box", title: "The Mac's settings and facts" },
 ];
 

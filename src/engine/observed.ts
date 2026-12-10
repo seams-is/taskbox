@@ -1,16 +1,7 @@
-// The observed dimensions. Session is macOS's: taskbox never changes it, and refuses a reported change the
-// table doesn't declare. Reach is one Mac's view of a paired Mac, computed from when it last answered.
+// The observed dimension: reach, one Mac's view of a paired Mac, computed from when it last answered. (macOS's
+// session isn't one: taskbox runs in its user's session, so while it runs that user is logged in.)
 import { compatible, LOST_MS, PROTOCOL, STALE_MS } from "./time.ts";
-import type { Facts, Peer, ReachState, SessionState } from "./types.ts";
-
-export const SESSION_TRANSITIONS: readonly { id: string; from: SessionState; to: SessionState; trigger: string }[] = [
-  { id: "S1", from: "down", to: "logged-out", trigger: "boots or wakes to the login window" },
-  { id: "S2", from: "down", to: "logged-in", trigger: "wakes with the user's session, or boots with automatic login" },
-  { id: "S3", from: "logged-out", to: "logged-in", trigger: "this Mac's user logs in" },
-  { id: "S4", from: "logged-in", to: "logged-out", trigger: "this Mac's user logs out" },
-  { id: "S5", from: "logged-in", to: "down", trigger: "sleep, shut down, restart, power cut, panic" },
-  { id: "S6", from: "logged-out", to: "down", trigger: "shut down, power cut" },
-];
+import type { Facts, Peer, ReachState } from "./types.ts";
 
 export const REACH_TRANSITIONS = [
   { id: "R1", from: "fresh", to: "stale", trigger: "no answer for 40 s" },

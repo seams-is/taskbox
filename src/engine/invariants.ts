@@ -3,9 +3,9 @@
 // themselves, so it is checked once, here, when the module loads.
 import { say } from "../copy/copy.ts";
 import { load } from "./computed.ts";
-import { awakeSince, reach } from "./observed.ts";
+import { reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
-import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
+import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
 import { ACTIVE, ADMISSION, CONNECTING, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
@@ -15,6 +15,7 @@ interface StepContext {
   now: number;
   event: Event;
   effects: Effect[];
+  loading?: boolean; // a saved state is being read: see checkLoaded
 }
 interface Broken {
   n: number;
@@ -32,7 +33,9 @@ const tookRoom = (prev: Model, next: Model) =>
   Object.values(next.items).some((i) => i.state === "starting" && prev.items[i.id]?.state !== "starting") || newWarm(prev, next).length > 0 || newServices(prev, next).length > 0;
 
 type Check = (m: Model, c: StepContext) => string | undefined;
-export const INVARIANTS: { n: number; name: string; check: Check }[] = [
+// timed: it can fail only because time passed (a record grew old, a lease ran out), which a tick row puts right
+// in the very next step. A state read from disk isn't judged by these (checkLoaded).
+export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }[] = [
   {
     n: 1, name: "One writer per fact",
     check: (m) => {
@@ -82,7 +85,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
   {
     n: 4, name: "Only Installed admits",
     check: (m, c) => {
-      if ((started(c.prev, m).length || newWarm(c.prev, m).length || newServices(c.prev, m).length) && (m.install.state !== "installed" || m.facts.session !== "logged-in"))
+      if ((started(c.prev, m).length || newWarm(c.prev, m).length || newServices(c.prev, m).length) && m.install.state !== "installed")
         return say("invariant.started-while", { state: m.install.state });
       const open = [...Object.values(m.items).filter((i) => !isFinal(i.state)), ...openServices(m)];
       if ((m.install.state === "not-installed" || m.install.state === "setting-up") && open.length) return say("invariant.open-while", { n: open.length, state: m.install.state });
@@ -152,7 +155,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     check: (_m, c) => c.effects.find((e) => !EFFECTS.includes(e.do))?.do,
   },
   {
-    n: 14, name: "Every state is visible on every paired Mac",
+    n: 14, name: "Every state is visible on every paired Mac", timed: true,
     check: (m, c) => {
       for (const p of Object.values(m.peers)) {
         if (p.pairing !== "paired") continue;
@@ -165,7 +168,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
-    n: 15, name: "A service never outlives its lifetime",
+    n: 15, name: "A service never outlives its lifetime", timed: true,
     check: (m, c) => {
       for (const s of openServices(m)) {
         if (s.state !== "closing" && c.now >= s.until) return say("invariant.past-time", { id: s.id, state: s.state });
@@ -182,10 +185,11 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
-    // Time the Mac slept isn't counted: no check could reach it then (SV.woke).
-    n: 17, name: "Live needs a passing check",
+    // Judged by its lease: a passing check sets it SERVICE_CHECK_MS on, and each sleep moves it on (SV.woke), since no
+    // check could reach the Mac then. SV8 ends it the moment the lease runs out.
+    n: 17, name: "Live needs a passing check", timed: true,
     check: (m, c) => {
-      const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || awakeSince(m.facts, s.checkedAt, c.now) > SERVICE_CHECK_MS));
+      const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || s.lease === undefined || c.now > s.lease));
       return bad ? say("invariant.live-unchecked", { id: bad.id }) : undefined;
     },
   },
@@ -206,7 +210,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
   {
     // Each deadline runs on time the Mac was awake: a wake moves every lease still running on by the sleep, so
     // nothing times out for it. Work that really died fails at once with its true reason (item-lost).
-    n: 19, name: "Nothing times out for time the Mac slept",
+    n: 19, name: "Nothing times out for time the Mac slept", timed: true,
     check: (m, c) => {
       const e = c.event;
       if (e.type !== "woke") return undefined;
@@ -218,7 +222,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
   {
     // What a Mac keeps of finished work: records 30 days and at most 5,000 finished jobs, folders 7 days (a private
     // job's 24 h); each folder that goes is one the shell is told to delete.
-    n: 20, name: "Finished work is kept for its time, and no longer",
+    n: 20, name: "Finished work is kept for its time, and no longer", timed: true,
     check: (m, c) => {
       const done = Object.values(m.items).filter((i) => isFinal(i.state));
       if (done.length > KEPT_MAX) return say("invariant.kept-over", { n: done.length, max: KEPT_MAX });
@@ -269,7 +273,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const g = m.settings.needs.github;
       const on = CONNECTING.includes(g.state);
       if (on !== (g.attempt !== undefined && g.until !== undefined)) return on ? say("invariant.connect-unleased", { state: g.state }) : say("invariant.connect-stray", { state: g.state });
-      if (on && g.until! > c.now + CONNECT_MS) return say("invariant.connect-long");
+      if (on && !c.loading && g.until! > c.now + CONNECT_MS) return say("invariant.connect-long");
       const e = c.event;
       const asked = e.type === "connect-github" && isCommand(e) && e.by.mac === m.self.name;
       if (c.effects.some((x) => x.do === "connect-github") && !asked) return say("invariant.connect-unasked");
@@ -296,9 +300,17 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
 
 export function checkInvariants(m: Model, c: StepContext): Broken[] {
   return INVARIANTS.flatMap((i) => {
+    if (c.loading && i.timed) return [];
     const t = i.check(m, c);
     return t ? [{ n: i.n, text: t }] : [];
   });
+}
+
+// A state read from disk, judged by what can't have changed while taskbox wasn't running: its shape. Time did
+// pass (a week off, a reboot with a service live, an upgrade from a version that kept no folders' times), and
+// that is no damage: the first step (agent-started, then the tick rows) prunes, closes and fails what is due.
+export function checkLoaded(m: Model, now: number): Broken[] {
+  return checkInvariants(m, { prev: m, now, event: { type: "tick" }, effects: [], loading: true });
 }
 
 // Invariant 8 over the tables: every stored state can be left by a person's one action or by itself, except the

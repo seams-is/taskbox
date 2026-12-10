@@ -4,6 +4,7 @@ import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Runner } from "../run.ts";
+import { say } from "../../copy/copy.ts";
 
 // The two places a release runs from. The pkg puts the app where its account can update it, owned by that
 // account: Sparkle replaces an app with no admin only when the account may write the app's folder too. So
@@ -38,3 +39,19 @@ export async function versionIn(run: Runner, contents: string): Promise<string |
 // The Developer ID team that signs taskbox's releases. The release run refuses a Developer ID of any other team
 // (release/ci-keychain.sh), and Sparkle takes an update signed by the same team as the app it replaces.
 export const TEAM = "SY8YRQ698D";
+
+// What the agent asks of the app it takes this Mac's person key from (keys.ts appPersonKey): Taskbox, signed with
+// a Developer ID certificate from Apple for taskbox's team, and whole (codesign --verify --strict also checks the
+// app against its own designated requirement and every file it seals). The dev build's app holds a stand-in key
+// (app/Sources/PersonKey.swift), so it is said explicitly and nothing is checked.
+export const RELEASE_REQUIREMENT =
+  `anchor apple generic and identifier "is.seams.taskbox" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${TEAM}"`; // not copy: codesign's requirement language
+export type AppTrust = "release" | "stand-in";
+
+// Why the app at app isn't the release, signed by taskbox's team; undefined when it is (or is the dev build's).
+export async function appProblem(run: Runner, app: string, trust: AppTrust): Promise<string | undefined> {
+  if (trust === "stand-in") return undefined;
+  if (!app) return say("key.no-app");
+  const r = await run([CODESIGN, "--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], { limitMs: 60_000, maxBytes: 16_000 }).catch((e: Error) => ({ code: -1, stderr: e.message }));
+  return r.code === 0 ? undefined : r.stderr.trim().split("\n").pop()?.slice(0, 200) || `codesign exit ${r.code}`; // not copy: codesign's own words
+}

@@ -1,9 +1,9 @@
 // A small driver for the engine's tests: one box's model, a clock the test moves, and helpers that expect a
-// step to be taken or refused. Names are made up: taskbox-1 is the box, mac-b and mac-c its peers.
+// step to be taken or refused. Names are made up: the-box is the box, mac-b and mac-c its peers.
 import { expect } from "bun:test";
 import { create, type By, type Event, type ItemSpec, type Model, type Result, type ServiceSpec, step, status, type StatusAnswer, SETUP_STEPS, NEEDS, type Offers, type WorkKind } from "../src/engine/index.ts";
 
-export const BOX = "taskbox-1";
+export const BOX = "the-box";
 export const MAC_B = "mac-b";
 export const MAC_C = "mac-c";
 export const KEY_B = "key-b-1";

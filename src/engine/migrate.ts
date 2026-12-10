@@ -37,9 +37,10 @@ export function migrate(m: Saved, fresh: Model): Model {
   const held = m.install.state === "setting-up" && !!m.install.account && ("tools" in old || "github" in old) && mac.every((s) => ["done", "skipped"].includes(setup[s].state));
   if (m.install.state === "setting-up" && setup.checks.state === "failed") setup.checks = { state: "doing" };
   // Until v4.0.0-rc.6 there was no whole-Mac account step: a Mac past it is never sent back, and its whole-Mac
-  // work waits for an account chosen with taskbox setup --whole-mac-account (accepts).
+  // work waits for an account chosen with taskbox setup --whole-mac-account (accepts). A Mac still setting up
+  // with Host work on, and not held by the steps above, is asked for the account now: setup judges it again.
   if (!old["whole-mac"] && (m.install.state !== "setting-up" || SETUP_STEPS.slice(SETUP_STEPS.indexOf("whole-mac") + 1).some((s) => setup[s].state !== "pending")))
-    setup["whole-mac"] = { state: "skipped", detail: say("whole.choose") };
+    setup["whole-mac"] = m.install.state === "setting-up" && host && !held ? { state: "doing" } : { state: "skipped", detail: say("whole.choose") };
   if (held) {
     if (setup.agent.state !== "done") setup.agent = { state: "done", detail: say("setup.agent-done") };
     if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: say("setup.pair-later") };

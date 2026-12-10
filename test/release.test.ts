@@ -4,26 +4,27 @@
 // with a security key's signature (PROTOCOL.u2f): an sk-ecdsa-sha2-nistp256@openssh.com key, the
 // type the Secure Enclave key is to OpenSSH, whose P-256 private half lives only in memory.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { skFlags } from "../src/shell/sshsig.ts";
 import { blobApplication, channelOf, compareVersions, describeStatement, NAMESPACE, onChannel, parseStatement, signerFingerprint, signerPrints, signersProblem, statementText, RELEASE_APP, verifyRelease, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { ASSET, realKeygen as real, sha, statementFor, TGZ } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
+import { tmp } from "./tmpclean.ts";
 
 const ST = statementFor("3.0.1");
 
 function release(o: { signer?: ReturnType<typeof keyPair>; pinned?: string; statement?: string; namespace?: string; flags?: number } = {}) {
   const owner = keyPair();
-  const dir = mkdtempSync(join(tmpdir(), "taskbox-verify-"));
+  const dir = tmp("taskbox-verify-");
   const statement = new TextEncoder().encode(o.statement ?? statementText(ST));
   const sig = sshsig(o.signer ?? owner, statement, { namespace: o.namespace ?? NAMESPACE, flags: o.flags });
   const signers = join(dir, "allowed_signers");
   writeFileSync(signers, o.pinned ?? `# a release key\n${owner.line}`);
   const sigPath = join(dir, "statement.json.sig");
   writeFileSync(sigPath, sig);
-  return { statement, signature: new TextEncoder().encode(sig), tarball: TGZ, sigPath, signers, workRoot: mkdtempSync(join(tmpdir(), "taskbox-work-")), installed: { version: "3.0.0" } as { version: string; sha256?: string } | null, owner };
+  return { statement, signature: new TextEncoder().encode(sig), tarball: TGZ, sigPath, signers, workRoot: tmp("taskbox-work-"), installed: { version: "3.0.0" } as { version: string; sha256?: string } | null, owner };
 }
 
 describe("verifying a release with ssh-keygen", () => {
@@ -142,7 +143,7 @@ describe("verifying a release with ssh-keygen", () => {
   test("a folder that can't be made refuses the release; ssh-keygen's own failure throws", async () => {
     const never: VerifyDeps = { run: async () => { throw new Error("ssh-keygen ran"); } };
     expect(await verifyRelease(never, { ...release(), workRoot: join(tmpdir(), "taskbox-no-such-folder", "x") })).toEqual({ ok: false, code: "signature", why: "taskbox couldn't write the files ssh-keygen checks" });
-    const workRoot = mkdtempSync(join(tmpdir(), "taskbox-work-"));
+    const workRoot = tmp("taskbox-work-");
     await expect(verifyRelease({ run: async () => { throw new Error("spawn failed"); } }, { ...release(), workRoot })).rejects.toThrow("spawn failed");
     expect(readdirSync(workRoot)).toEqual([]);
   });
