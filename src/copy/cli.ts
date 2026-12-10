@@ -44,13 +44,15 @@ export const CLI = {
   "cli.help.help": { kind: "label", text: "this list, or one command's usage" },
 
   // Refusing a command line.
-  "cli.unknown-command": { kind: "fix", text: "taskbox doesn't know \"{cmd}\"." },
-  "cli.bad-flag": { kind: "fix", text: "{flag} isn't a flag of taskbox {cmd}. Use: {usage}" },
+  "cli.unknown-command": { kind: "fix", text: "taskbox doesn't know \"{cmd}\".{near}" },
+  "cli.bad-flag": { kind: "fix", text: "{flag} isn't a flag of taskbox {cmd}.{near} Use: {usage}" },
+  "cli.near": { kind: "label", text: "Did you mean {word}?" },
   "cli.extra-arg": { kind: "fix", text: "taskbox {cmd} doesn't take \"{word}\". Use: {usage}" },
   "cli.no-mac": { kind: "fix", text: "No Mac called {mac} here: taskbox status lists this Mac and the ones it's paired with." },
   "cli.no-reason": { kind: "bug", text: "taskbox's background process answered without a reason: {BUG}" },
   "cli.not-running": { kind: "fix", text: "taskbox isn't running on this Mac. Open Taskbox to start it, or run taskbox start." },
   "cli.ask-help": { kind: "label", text: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent" },
+  "cli.person-under": { kind: "label", text: "under {mac}" },
   "cli.person-only": { kind: "fix", text: "The CLI can't {verb}: it needs a person. Open Taskbox's menu in the menu bar and choose {action}{under}, in \"Needs you\", then use Touch ID or the Mac's password." },
   "cli.skew-restarting": { kind: "progress", text: "taskbox's background process is {was}: it restarts on {mine} when the running work ends." },
   "cli.skew-restart-later": { kind: "fix", text: "taskbox's background process is {was}, but {who} is {mine}. Taskbox restarts it on {mine} once no work runs: open Taskbox if it isn't open." },
@@ -60,6 +62,10 @@ export const CLI = {
 
   // status, check, about, report, restart, update, vm
   "cli.status.stopped": { kind: "fix", text: "This Mac: Stopped. {why}" },
+  "cli.status.not-paired": { kind: "label", text: "not paired" },
+  "cli.status.since": { kind: "label", text: "since {time}" },
+  "cli.status.as-of": { kind: "label", text: "as of {secs} s ago" },
+  "cli.status.needs-you": { kind: "fix", text: "Needs you on {mac}: {text}{action}" },
   "cli.report.saved": { kind: "progress", text: "Saved {whose} report: {path}" },
   "cli.report.note": { kind: "label", text: "Keys and tokens are cut out of it, and it went nowhere: read it, then attach it to your bug report." },
   "cli.report.by": { kind: "label", text: "the CLI, taskbox {version}" },
@@ -87,6 +93,8 @@ export const CLI = {
   "cli.offer.how": { kind: "label", text: "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none" },
   "cli.offer.set": { kind: "progress", text: "{mac} now offers {list}" },
   "cli.this-mac": { kind: "label", text: "this Mac" },
+  "cli.this-macs": { kind: "label", text: "this Mac's" },
+  "cli.here": { kind: "label", text: "here" },
   // How many host jobs run here at once (settings.caps.host): taskbox offer --host-jobs N, and the app's menu.
   "cli.host-jobs-now": { kind: "label", text: "Host jobs at once: {n}", app: true },
   "cli.host-jobs-number": { kind: "fix", text: "--host-jobs takes a whole number, 1 or more: taskbox offer --host-jobs 2" },
@@ -128,6 +136,7 @@ export const CLI = {
   "cli.exec.ran-past": { kind: "fix", text: "ran past --timeout {timeout}" },
   "cli.exec.cancel-failed": { kind: "fix", text: ", and cancelling it failed: {why}" },
   "cli.exec.cancelled": { kind: "progress", text: "taskbox: {id} {reason}{cancelled}" },
+  "cli.exec.and-cancelled": { kind: "label", text: ": cancelled" },
 
   // job
   "cli.job.usage": { kind: "fix", text: "taskbox job list, show, logs, outputs, cancel or end" },

@@ -20,6 +20,7 @@ export interface Peer {
   name: string;
   os: string;
   lastSeen?: number;
+  owner?: string; // the account it is signed in as (its LoginName)
 }
 
 export interface TailnetState {
@@ -48,14 +49,16 @@ export function isTailscaleAddress(a: unknown): a is string {
   return n[0] === 100 && n[1]! >= 64 && n[1]! <= 127;
 }
 
-function peerOf(p: Record<string, unknown>): Peer | undefined {
+function peerOf(p: Record<string, unknown>, users: Record<string, unknown> = {}): Peer | undefined {
   if (typeof p.ID !== "string" || !/^[A-Za-z0-9]{2,64}$/.test(p.ID)) return undefined;
   const ips = Array.isArray(p.TailscaleIPs) ? p.TailscaleIPs : [];
   const name = scrub(p.DNSName, 253).split(".")[0] || scrub(p.HostName, 63);
   const seen = typeof p.LastSeen === "string" ? Date.parse(p.LastSeen) : NaN;
   // Go's zero time (year 1) means never.
   const lastSeen = Number.isFinite(seen) && seen > 0 ? seen : undefined;
-  return { node: p.ID, online: p.Online === true, address: (ips.find(isTailscaleAddress) as string | undefined) ?? null, name, os: scrub(p.OS, 30), ...(lastSeen ? { lastSeen } : {}) };
+  const user = users[String(p.UserID)];
+  const owner = user && typeof user === "object" ? scrub((user as Record<string, unknown>).LoginName, 100) : "";
+  return { node: p.ID, online: p.Online === true, address: (ips.find(isTailscaleAddress) as string | undefined) ?? null, name, os: scrub(p.OS, 30), ...(lastSeen ? { lastSeen } : {}), ...(owner ? { owner } : {}) };
 }
 
 export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
@@ -73,9 +76,10 @@ export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
   const backendState = typeof v.BackendState === "string" ? scrub(v.BackendState, 30) : "";
   const peers: Peer[] = [];
   const map = v.Peer && typeof v.Peer === "object" && !Array.isArray(v.Peer) ? Object.values(v.Peer as Record<string, unknown>) : [];
+  const users = v.User && typeof v.User === "object" && !Array.isArray(v.User) ? (v.User as Record<string, unknown>) : {};
   for (const p of map.slice(0, 10_000)) {
     if (!p || typeof p !== "object" || Array.isArray(p)) continue;
-    const peer = peerOf(p as Record<string, unknown>);
+    const peer = peerOf(p as Record<string, unknown>, users);
     if (peer) peers.push(peer);
   }
   const meRec = v.Self && typeof v.Self === "object" && !Array.isArray(v.Self) ? (v.Self as Record<string, unknown>) : undefined;
@@ -83,4 +87,17 @@ export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
   const self = Array.isArray(me) ? (me.find(isTailscaleAddress) as string | undefined) : undefined;
   const selfNode = typeof meRec?.ID === "string" && /^[A-Za-z0-9]{2,64}$/.test(meRec.ID) ? meRec.ID : undefined;
   return { ok: true, state: { running: backendState === "Running", backendState, peers, ...(self ? { self } : {}), ...(selfNode ? { selfNode } : {}) } };
+}
+
+// Who Tailscale says is at a tailnet address: its name and owner, or undefined if no machine there.
+export function whoisIn(t: TailnetState, address: string): { name: string; owner?: string } | undefined {
+  const p = t.peers.find((x) => x.address === address);
+  return p && p.name ? { name: p.name, ...(p.owner ? { owner: p.owner } : {}) } : undefined;
+}
+
+// Each tailnet name held by one machine, lower-cased, to its address: where a paired Mac is now.
+export function namesIn(t: TailnetState): Record<string, string> {
+  const seen = new Map<string, string | null>();
+  for (const p of t.peers) if (p.address && p.name) seen.set(p.name.toLowerCase(), seen.has(p.name.toLowerCase()) ? null : p.address);
+  return Object.fromEntries([...seen].filter((e): e is [string, string] => e[1] !== null));
 }

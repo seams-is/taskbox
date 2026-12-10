@@ -1,7 +1,7 @@
 // The CLI's command table (src/shell/main.ts): help is made from it, and a flag or an argument a command
 // doesn't take is refused, by name, with the command's usage, before anything is sent.
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, type Io, main, usageOf, USAGE } from "../src/shell/main.ts";
+import { closest, COMMANDS, type Io, main, usageOf, USAGE } from "../src/shell/main.ts";
 
 // An Io that answers nothing: a refusal must come before any call to the background process.
 function cli() {
@@ -111,6 +111,31 @@ describe("refusing what a command doesn't take", () => {
       expect(c.calls).toEqual([]);
       expect(c.out[0]).toContain(`doesn't take "${word}"`);
       expect(c.out[0]).toContain(usage);
+    }
+  });
+
+  test("a mistyped flag or command: the one meant is named, if one is close", async () => {
+    const c = cli();
+    expect(await c.go("status", "--jsno")).toBe(1);
+    expect(c.out[0]).toBe("--jsno isn't a flag of taskbox status. Did you mean --json? Use: taskbox status [MAC] [--json]");
+    const d = cli();
+    expect(await d.go("run", "--kind", "linux", "--detahc", "--", "true")).toBe(1);
+    expect(d.out[0]).toContain("Did you mean --detach?");
+    const e = cli();
+    expect(await e.go("stauts")).toBe(1);
+    expect(e.out[0]).toStartWith(`taskbox doesn't know "stauts". Did you mean taskbox status?\n\n`);
+    expect(e.calls).toEqual([]);
+    expect(closest("pase", ["pause", "pair", "pause"])).toBe("pause");
+    expect(closest("frobnicate", COMMANDS.map((x) => x.name))).toBeUndefined();
+    expect(closest("pase", ["pause", "page"])).toBeUndefined(); // as close to both: neither
+  });
+
+  test("quit and start act on this Mac only: a Mac named after them is refused, saying so", async () => {
+    for (const cmd of ["quit", "start"]) {
+      const c = cli();
+      expect(await c.go(cmd, "mac-a")).toBe(1);
+      expect(c.out).toEqual([`taskbox ${cmd} acts on this Mac only: run it on mac-a, or use Taskbox's menu there.`]);
+      expect(c.calls).toEqual([]);
     }
   });
 

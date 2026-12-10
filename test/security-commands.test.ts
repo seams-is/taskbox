@@ -5,13 +5,12 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { confirm, FakeClock, installed, mac, Net, OFFERS, settle, testKey, type Mac } from "./shell-kit.ts";
-import { type Envelope, type Message, seal } from "../src/shell/wire.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, replyOf, settle, testKey, type Mac } from "./shell-kit.ts";
+import { seal } from "../src/shell/wire.ts";
 import { ask, listen } from "../src/shell/socket.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { type Command, type Fact, SENDERS, type StatusAnswer, stored } from "../src/engine/index.ts";
 
-const replyOf = (env: Envelope) => JSON.parse(env.m) as Message;
 
 async function pair(x: Mac, y: Mac) {
   const r = await x.agent.pair(y.agent.model.self.name);

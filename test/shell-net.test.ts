@@ -1,7 +1,7 @@
 // Macs talking: pairing by comparing six digits, signed reads every 15 s, grey at 40 s, Offline or Waiting for login at
 // 3 min, signed changes, and every way a message that shouldn't count is refused.
 import { describe, expect, test } from "bun:test";
-import { confirm, FakeClock, installed, mac, Net, OFFERS, proof, settle, testKey, yes, type Mac } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, proof, replyOf, settle, testKey, yes, type Mac } from "./shell-kit.ts";
 import { seal } from "../src/shell/wire.ts";
 
 async function pairedPair(o: { setup?: boolean } = {}) {
@@ -188,7 +188,7 @@ describe("signed changes", () => {
   test("a message changed after signing, replayed, aimed at another Mac, or 5 min old is refused", async () => {
     const { clock, net, a, b } = await pairedPair();
     await pair(a, b);
-    const recv = (e: unknown) => b.agent.receive(e, "mac-a").then((r) => JSON.parse(r.m).body.refused as string | undefined);
+    const recv = (e: unknown) => b.agent.receive(e, "mac-a").then((r) => replyOf(r).body.refused as string | undefined);
     const env = await seal(a.key, { kind: "command", from: "mac-a", to: "mac-b", at: clock.now(), body: { event: { type: "pause" }, person: true } });
     const changed = { ...env, m: env.m.replace('"pause"', '"pause-now"') };
     expect(await recv(changed)).toMatch(/signature doesn't check/);

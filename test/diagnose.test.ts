@@ -55,11 +55,11 @@ describe("taskbox about", () => {
   e2e("a Mac whose version can't answer it says which version it runs, and how to update it", async (fm) => {
     const { here } = await twoMacs(fm);
     // Its status reply carried no list of ops: an older taskbox.
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", undefined);
+    here.agent.peers.ops.set("box", undefined);
     expect(await cli(fm, here, ["about", "box"])).toBe(1);
     expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't answer taskbox about. Update it: taskbox update, on box (or Update… in Taskbox's menu there).`);
     // Not read yet: it's asked, and an older Mac's refusal of a message it doesn't know reads the same way.
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.delete("box");
+    here.agent.peers.ops.delete("box");
     here.agent.send = async () => ({ ok: false, why: "box's answer: not a taskbox message for this Mac" });
     here.out.length = 0;
     expect(await cli(fm, here, ["vm", "list", "box"])).toBe(1);
@@ -83,7 +83,7 @@ describe("taskbox update MAC", () => {
     expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked taskbox here to update");
     expect(asked).toBe(1);
     // A box older than taskbox update MAC.
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", ["about", "vm-list", "vm-stop"]);
+    here.agent.peers.ops.set("box", ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
     expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Update… in Taskbox's menu there).`);
   }, 30_000);

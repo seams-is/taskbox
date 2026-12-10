@@ -906,6 +906,8 @@ const pairingRows: Row[] = [
   { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).code !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
   { id: "P3", dim: "pairing", on: ["cancel-pairing"], from: ["pairing"], to: "not-paired", run: unpaired },
   { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code current"), run: unpaired },
+  // A pairing's nonce is held in memory only (src/shell/peer.ts), so a restart ends it: the person pairs again.
+  { id: "P3", dim: "pairing", on: ["agent-started"], from: ["pairing"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "notify", text: say("pair.restarted", { peer: c.key }) })) },
   // A paired Mac may unpair itself, never a third Mac.
   { id: "P4", dim: "pairing", on: ["unpair"], from: ["paired"], to: "not-paired", guard: (c) => (who(c) === c.m.self.name || who(c) === c.key ? undefined : `only ${c.m.self.name} or ${c.key} itself can unpair ${c.key}`), run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
   { id: "P4", dim: "pairing", on: ["peer-removed"], from: ["paired"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },

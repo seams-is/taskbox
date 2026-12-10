@@ -114,6 +114,7 @@ struct PairingCode: Decodable, Identifiable {
   let code: String
   let grants: String? // what pairing lets peer do on this Mac (pairingGrant in src/engine/view.ts)
   let asked: Bool? // the other Mac asked: "MAC wants to pair" (none before 4.0.0-rc.5)
+  let tailnet: String? // who Tailscale says asked: its name and account (src/shell/peer.ts)
   var id: String { peer }
 }
 

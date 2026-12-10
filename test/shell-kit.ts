@@ -13,7 +13,8 @@ import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
 import { offersId, PERSON_NS, type Proof, proofText } from "../src/shell/person.ts";
 import { pathsFor } from "../src/shell/store.ts";
-import type { Envelope } from "../src/shell/wire.ts";
+import type { Envelope, Message } from "../src/shell/wire.ts";
+import type { Reply } from "../src/shell/peer.ts";
 import { ask, request } from "../src/shell/socket.ts";
 
 export const T0 = Date.UTC(2026, 11, 4, 9, 0, 0);
@@ -111,7 +112,8 @@ export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; si
 
 export class FakeHost implements Host {
   bootId = "boot-1";
-  f: Partial<Facts> & { addresses?: Record<string, boolean> } = { ramGB: 64, failing: [], sleeps: false, tailnet: { selfOnline: true, peers: {} }, addresses: {} };
+  whois?: Host["whois"]; // none: no Tailscale to ask, so a pairing ask's name isn't checked
+  f: Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> } = { ramGB: 64, failing: [], sleeps: false, tailnet: { selfOnline: true, peers: {} }, addresses: {} };
   reads = 0;
   async facts() {
     this.reads++;
@@ -149,6 +151,9 @@ export class FakeExecutor implements Executor {
     this.running.clear();
   }
 }
+
+// A reply as the other Mac reads it: a signed one's message, or an unsigned refusal (marked so) as its body.
+export const replyOf = (r: Reply): Message & { unsigned?: true } => ("m" in r ? (JSON.parse(r.m) as Message) : ({ body: { ...r }, unsigned: true } as unknown as Message & { unsigned: true }));
 
 // Agents joined by address in process. A Mac in `down` doesn't answer.
 export class Net {

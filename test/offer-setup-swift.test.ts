@@ -1,11 +1,11 @@
 // Setup opens once at launch on a Mac that isn't set up (app/Sources/OfferSetup.swift), whichever comes first: the
 // agent's first answer or the menu bar icon drawn. Never on a Mac that is set up, and never a second time.
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { describeOnScreen } from "./ui-gate.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 const dir = mkdtempSync(join(tmpdir(), "offer-setup-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -67,7 +67,7 @@ struct Icon: View {
 }
 `;
 
-describe.skipIf(!swiftc)("setup at launch", () => {
+describeOnScreen("setup at launch", () => {
   test("opens once on a Mac that isn't set up, whether the agent answers before the icon is drawn or after", () => {
     writeFileSync(join(dir, "main.swift"), harness);
     const bin = join(dir, "offer");

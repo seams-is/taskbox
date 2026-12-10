@@ -240,7 +240,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | P1 | pair, pair-asked | not-paired | pairing |
 | P2 | confirm-code | pairing | paired |
-| P3 | confirm-code, cancel-pairing, tick | pairing | not-paired |
+| P3 | confirm-code, cancel-pairing, tick, agent-started | pairing | not-paired |
 | P4 | unpair, peer-removed | paired | not-paired |
 | P5 | peer-answered | paired | key-changed |
 | P.read | peer-answered | paired | paired |
