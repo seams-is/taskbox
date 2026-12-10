@@ -1,0 +1,91 @@
+// Publishing a release from the owner's Mac (release/publish.ts), against a fake GitHub, fake Apple tools and a fake
+// sign_update with a test key: it checks the draft first, signs only once the version is typed, signs nothing a Mac
+// wouldn't take, and publishes only a feed signed by the key the app pins.
+import { describe, expect, test } from "bun:test";
+import { feedSignedBy, itemsOf } from "../release/appcast.ts";
+import { publish } from "../release/publish.ts";
+import { publishWorld, type World } from "./publish-fixture.ts";
+
+const published = (calls: string[][]) => calls.some((c) => c[1] === "release" && c[2] === "edit");
+const signed = (calls: string[][]) => calls.some((c) => c[0] === "sign_update");
+
+describe("publish", () => {
+  test("checks the draft, shows its changes, signs the zip and the feed, uploads the feed and publishes a candidate as a pre-release", async () => {
+    const w = publishWorld();
+    expect(await publish(w.d, w.version)).toBe(0);
+    const tools = w.calls.filter((c) => c[0]!.startsWith("/usr/")).map((c) => `${c[0]} ${c[1]}`);
+    for (const t of ["/usr/bin/codesign --verify", "/usr/sbin/spctl --assess", "/usr/bin/stapler validate", "/usr/sbin/pkgutil --check-signature"]) expect(tools).toContain(t);
+    expect(w.calls.find((c) => c[0] === "/usr/bin/codesign")).toContain("--strict");
+    expect(w.said).toContain(`${w.tag} is commit ${w.head}`);
+    expect(w.said).toContain("  #181 feat: a thing (owner)");
+    expect(w.said.some((l) => l.startsWith("  no PR: ddddddd chore: pushed with no PR"))).toBe(true);
+    expect(w.said.some((l) => l.includes("wip on the branch") || l.includes("#179"))).toBe(false);
+    const feed = w.uploaded["appcast.xml"]!;
+    expect(feedSignedBy(Buffer.from(feed), w.pinned.pub)).toBe(true);
+    expect(feed).not.toContain('sparkle:edSignature=""');
+    expect([...itemsOf(feed).keys()]).toEqual(["4.0.0.7"]);
+    expect(w.calls.some((c) => c[0] === "sign_update" && c[1] === "--verify")).toBe(true);
+    expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", w.tag, "--draft=false", "--prerelease=true"]);
+    expect(w.said.at(-1)).toContain(`published ${w.tag}`);
+  });
+
+  test("a release is published as a release, not a pre-release", async () => {
+    const w = publishWorld({ version: "4.0.0" });
+    expect(await publish(w.d, "4.0.0")).toBe(0);
+    expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", "v4.0.0", "--draft=false", "--prerelease=false"]);
+  });
+
+  test("signs and publishes nothing for a draft that fails a check, or when the version isn't typed", async () => {
+    for (const [o, why] of [
+      [{ typed: "yes" }, "stopped: nothing was signed or published"],
+      [{ draft: false }, "is published already"],
+      [{ missing: "appcast.xml" }, "has no appcast.xml"],
+      [{ failTool: "/usr/bin/codesign" }, "isn't signed by taskbox's Developer ID team"],
+      [{ failTool: "/usr/sbin/spctl" }, "Gatekeeper refuses the app"],
+      [{ failTool: "/usr/bin/stapler" }, "no notarization ticket"],
+      [{ appVersion: "4.0.0-rc.6" }, "is 4.0.0-rc.6, not 4.0.0-rc.7"],
+      [{ appKey: "B".repeat(43) + "=" }, "pins another Sparkle key"],
+      [{ signedFeed: false }, "doesn't require a signed feed"],
+    ] as [World, string][]) {
+      const w = publishWorld(o);
+      expect(await publish(w.d, w.version)).toBe(1);
+      expect(w.said.at(-1)).toContain(why);
+      expect(signed(w.calls)).toBe(false);
+      expect(published(w.calls)).toBe(false);
+    }
+  });
+
+  test("a Sparkle key in the Keychain other than the pinned one uploads and publishes nothing", async () => {
+    const w = publishWorld({ keychainKey: "other" });
+    expect(await publish(w.d, w.version)).toBe(1);
+    expect(w.said.at(-1)).toContain("isn't the one app/Info.plist pins");
+    expect(Object.keys(w.uploaded)).toEqual([]);
+    expect(published(w.calls)).toBe(false);
+  });
+
+  test("a feed that offers a zip from elsewhere, or isn't the release run's, is never signed", async () => {
+    const item = (v: string, url: string, sig: string) =>
+      `    <item>\n      <sparkle:version>${v === "4.0.0-rc.7" ? "4.0.0.7" : "4.0.0.6"}</sparkle:version>\n      <sparkle:shortVersionString>${v}</sparkle:shortVersionString>\n      <enclosure url="${url}" length="21" type="application/octet-stream" sparkle:edSignature="${sig}"/>\n    </item>`;
+    const ours = (v: string) => `https://github.com/seams-is/taskbox/releases/download/v${v}/Taskbox-v${v}.zip`;
+    const wrap = (...items: string[]) => `<rss>\n  <channel>\n${items.join("\n")}\n  </channel>\n</rss>\n`;
+    const sig = "A".repeat(86) + "==";
+    for (const [feed, why] of [
+      [wrap(item("4.0.0-rc.7", ours("4.0.0-rc.7"), ""), item("4.0.0-rc.6", "https://example.com/x.zip", sig)), "doesn't download that release's zip"],
+      [wrap(item("4.0.0-rc.7", ours("4.0.0-rc.7"), ""), item("4.0.0-rc.6", ours("4.0.0-rc.6"), "")), "isn't signed"],
+      [wrap(item("4.0.0-rc.6", ours("4.0.0-rc.6"), sig)), "no unsigned item for 4.0.0-rc.7"],
+    ] as const) {
+      const w = publishWorld({ feed });
+      expect(await publish(w.d, w.version)).toBe(1);
+      expect(w.said.at(-1)).toContain(why);
+      expect(Object.keys(w.uploaded)).toEqual([]);
+      expect(published(w.calls)).toBe(false);
+    }
+  });
+
+  test("a clone whose app/Info.plist pins no key stops before anything is downloaded", async () => {
+    const w = publishWorld();
+    expect(await publish({ ...w.d, edKey: undefined }, w.version)).toBe(1);
+    expect(w.said.at(-1)).toContain("pins no Sparkle key");
+    expect(w.calls).toEqual([]);
+  });
+});

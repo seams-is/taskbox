@@ -1,30 +1,28 @@
 // The bridge from taskbox's own updater to Sparkle, for v4.0.0-rc.6 only: bun release/bridge.ts VERSION, run by the
 // owner in the Terminal app. Macs on rc.5 take a release only with a statement signed by the release key they pin
-// (signers/allowed_signers), so while that file is in the tree the release run leaves the release as a draft that
-// holds the statement unsigned. This shows it, checks it against the draft's own files and the tag, signs it with
-// the release key (Touch ID), checks that signature as rc.5 will, uploads it and publishes the draft. Deleted, with
-// signers/, once rc.6 is out: every later release is published by the release run alone.
+// (signers/allowed_signers), so while that file is in the tree the release run also puts that statement, unsigned,
+// in its draft. This shows it, checks it against the draft's own files and the tag, and runs release/publish.ts's
+// checks; once the owner types the version, it signs the statement with the release key (Touch ID), checks that
+// signature as rc.5 will, signs the zip and the feed with the Sparkle key (publish.ts), uploads both and publishes
+// the draft: one command. Deleted, with signers/, once rc.6 is out: later releases use bun release/publish.ts.
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, STATEMENT, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { REVOKES } from "../src/release/revokes.ts";
+import { pinnedKey } from "./appcast.ts";
+import { check, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop } from "./publish.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
-export type Run = { code: number; stdout: string; stderr: string };
-export interface Deps {
-  gh(args: string[]): Promise<Run>;
+export type { Run };
+export interface Deps extends PublishDeps {
   keygen(args: string[]): Promise<Run>; // /usr/bin/ssh-keygen with the Secure Enclave provider
   verify: VerifyDeps; // ssh-keygen for the check rc.5 makes
   pinned: string; // signers/allowed_signers
   key: string;
-  work: string;
-  out(line: string): void;
-  ask(q: string): Promise<string | undefined>;
 }
 
-class Stop extends Error {}
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 export async function bridge(d: Deps, version: string): Promise<number> {
@@ -48,14 +46,16 @@ export async function bridge(d: Deps, version: string): Promise<number> {
     const commit = (await gh(["api", `repos/{owner}/{repo}/commits/${tag}`, "--jq", ".sha"], `${tag} can't be read`)).trim();
     if (commit !== s.commit) throw new Stop(`the statement is for ${s.commit.slice(0, 7)}, and ${tag} is ${commit.slice(0, 7)}`);
     for (const line of describeStatement(s)) d.out(line);
-    if ((await d.ask(`Type ${version} to sign this with the release key (Touch ID), or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was signed");
+    const draft = await check(d, version);
+    if ((await d.ask(`Type ${version} to sign this with the release key (Touch ID) and your Sparkle key, and publish it, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was signed");
     const file = join(d.work, STATEMENT);
     const r = await d.keygen(["-Y", "sign", "-n", NAMESPACE, "-f", d.key, file]);
     if (r.code !== 0) throw new Stop(`ssh-keygen didn't sign: ${r.stderr.trim() || `exit ${r.code}`}. If you cancelled Touch ID, run this again when ready.`);
     const v = await verifySigned(d.verify, { message: new TextEncoder().encode(text), signature: readFileSync(`${file}.sig`), pinned: d.pinned, workRoot: d.work });
     if (!v.ok) throw new Stop(`the signature isn't one rc.5 takes (${v.why}): most likely Touch ID wasn't confirmed. Nothing was uploaded; run this again.`);
+    await sign(d, draft);
     await gh(["release", "upload", tag, `${file}.sig`], "the signature couldn't be uploaded");
-    await gh(["release", "edit", tag, "--draft=false", `--prerelease=${version.includes("-rc.")}`], "the draft couldn't be published");
+    await gh(["release", "edit", tag, ...publishFlags(version)], "the draft couldn't be published");
     d.out(`published ${tag}: each Mac on rc.5 needs one admin approval to install it (Softnet moves to a protected folder); after that updates install with no prompt`);
     return 0;
   } catch (e) {
@@ -68,7 +68,7 @@ export async function bridge(d: Deps, version: string): Promise<number> {
 if (import.meta.main) {
   const version = process.argv[2];
   if (!version) {
-    console.log("usage: bun release/bridge.ts VERSION   (v4.0.0-rc.6 only: sign its statement for Macs on rc.5, and publish it)");
+    console.log("usage: bun release/bridge.ts VERSION   (v4.0.0-rc.6 only: sign its statement for Macs on rc.5 and its Sparkle feed, and publish it)");
     process.exit(2);
   }
   const spawn = async (cmd: string[], env?: Record<string, string>): Promise<Run> => {
@@ -76,7 +76,9 @@ if (import.meta.main) {
     const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     return { code, stdout, stderr };
   };
+  const root = join(import.meta.dir, "..");
   const work = mkdtempSync(join(tmpdir(), "taskbox-bridge-"));
+  let tool: string | undefined;
   const verify: VerifyDeps = {
     run: async (cmd, args, o) => {
       const p = Bun.spawn([cmd, ...args], { stdin: o?.stdin === undefined ? "ignore" : new Blob([o.stdin]), stdout: "pipe", stderr: "pipe" });
@@ -88,9 +90,12 @@ if (import.meta.main) {
     process.exitCode = await bridge(
       {
         gh: (a) => spawn(["gh", ...a]),
+        tool: (p, a) => spawn([p, ...a]),
+        signUpdate: async (a) => spawn([(tool ??= await signUpdatePath(root, (l) => console.log(l))), ...a]),
+        edKey: pinnedKey(readFileSync(join(root, "app", "Info.plist"), "utf8")),
         keygen: (a) => spawn(["/usr/bin/ssh-keygen", ...a], { SSH_SK_PROVIDER: "/usr/lib/ssh-keychain.dylib" }),
         verify,
-        pinned: readFileSync(join(import.meta.dir, "..", "signers", "allowed_signers"), "utf8"),
+        pinned: readFileSync(join(root, "signers", "allowed_signers"), "utf8"),
         key: KEY,
         work,
         out: (l) => console.log(l),
