@@ -1,6 +1,6 @@
 // GitHub jobs end to end against a fake GitHub: a local HTTP server stands in for api.github.com, checking the
 // App's JWT and the installation token. The real agent and engine, the real VM executor and hub, on a fake Mac.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -76,12 +76,15 @@ class FakeGithub {
   }
 }
 
-let gh: FakeGithub | undefined;
-afterEach(() => gh?.server.stop(true));
+// Each test's own fake GitHub, all stopped once the file is done: tests run at once, so none stops another's.
+const servers = new Set<FakeGithub>();
+afterAll(() => {
+  for (const g of servers) g.server.stop(true);
+});
 
 async function box(o: { noSecrets?: boolean } = {}) {
-  gh = new FakeGithub();
-  const g = gh;
+  const g = new FakeGithub();
+  servers.add(g);
   const clock = new FakeClock();
   const mac = new FakeMac();
   const dir = mkdtempSync(join(tmpdir(), "ghjobs-"));
@@ -278,7 +281,6 @@ describe("GitHub runners: their group, their time, and GitHub's word", () => {
     ok.gh.plan = "free";
     await ok.warm();
     expect(ok.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig")).every((c) => (c.body as { runner_group_id: number }).runner_group_id === 1)).toBe(true);
-    gh?.server.stop(true);
 
     const open = await box();
     open.gh.plan = "free";
