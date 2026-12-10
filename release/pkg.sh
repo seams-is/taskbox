@@ -2,7 +2,8 @@
 # taskbox's installer: release/pkg.sh APP OUT [--notarize]. One pkg, one Installer approval, holding
 #   /Applications/Taskbox.app                               APP as built by app/build.sh (the postinstall gives it to
 #                                                           the person at the screen, so it updates itself)
-#   /Library/Application Support/Taskbox/softnet/softnet    Softnet at the pin in versions.json, root's and setuid
+#   /Library/Application Support/Taskbox/network/softnet    Softnet at the pin in versions.json, root's and setuid, in a
+#                                                           folder of root's that the postinstall lets one account open
 #   /usr/local/bin/taskbox                                  a link to the engine in the app (the CLI)
 # with src/shell/setup/preinstall (the move from taskbox v3) and postinstall (the account record).
 # Signing, from the keychain, only if set:
@@ -50,7 +51,7 @@ else
 fi
 
 ROOT="$WORK/root"
-SNDIR="$ROOT/Library/Application Support/Taskbox/softnet"
+SNDIR="$ROOT/Library/Application Support/Taskbox/network"
 mkdir -p "$ROOT/Applications" "$SNDIR" "$ROOT/usr/local/bin" "$WORK/scripts"
 # ditto without resource forks, extended attributes or ACLs, so nothing but the files reaches the payload.
 ditto --norsrc --noextattr --noacl "$APP" "$ROOT/Applications/Taskbox.app"
@@ -64,6 +65,7 @@ fi
 # After codesign, which writes a new file and so drops the setuid bit.
 chmod 4755 "$SNDIR/softnet"
 chmod 644 "$SNDIR/LICENSE"
+chmod 700 "$SNDIR"
 ln -s /Applications/Taskbox.app/Contents/Helpers/taskbox "$ROOT/usr/local/bin/taskbox"
 xattr -crs "$ROOT" 2> /dev/null || true
 codesign --verify --deep --strict "$ROOT/Applications/Taskbox.app"
@@ -101,7 +103,7 @@ fi
 # What Installer will place: Softnet root's and setuid, everything root's, no AppleDouble files.
 pkgutil --expand "$PKG" "$WORK/expanded"
 bom=$(lsbom "$WORK/expanded/taskbox.pkg/Bom")
-printf '%s\n' "$bom" | grep -q -E "^\./Library/Application Support/Taskbox/softnet/softnet	104755	0/0" || { echo "failed: Softnet isn't root's and setuid in the pkg"; exit 1; }
+printf '%s\n' "$bom" | grep -q -E "^\./Library/Application Support/Taskbox/network/softnet	104755	0/0" || { echo "failed: Softnet isn't root's and setuid in the pkg"; exit 1; }
 if printf '%s\n' "$bom" | awk -F'\t' '$3 != "0/0"' | grep -q .; then echo "failed: the pkg places files not owned by root"; exit 1; fi
 # No AppleDouble (._) files, Finder or Spotlight leftovers.
 stray=$(pkgutil --payload-files "$PKG" | grep -E '(^|/)(\._|\.DS_Store$|__MACOSX|\.Spotlight-V100|\.fseventsd)' || true)

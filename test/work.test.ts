@@ -218,7 +218,7 @@ describe("VM work", () => {
     expect(run).toContain("--net-softnet");
     expect(run.find((a) => a.startsWith("--net-softnet-block="))).toContain("@host");
     const boot = r.mac.children.find((c) => c.o.argv[1] === "run")!;
-    expect(boot.o.env.PATH!.split(":")[0]).toBe("/Library/Application Support/Taskbox/softnet");
+    expect(boot.o.env.PATH!.split(":")[0]).toBe("/Library/Application Support/Taskbox/network");
     expect(r.mac.tartArgvs("exec").some((a) => a.includes("/usr/sbin/chpasswd"))).toBe(true);
     expect(r.mac.tartArgvs("exec").some((a) => a.includes(LINUX_DNS) && a.slice(-PUBLIC_DNS.length).join() === PUBLIC_DNS.join())).toBe(true);
     await r.work.handle({ do: "clean-up", id: "j1" });

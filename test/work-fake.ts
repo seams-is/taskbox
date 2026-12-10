@@ -16,7 +16,7 @@ import { Tart } from "../src/shell/work/tart.ts";
 import { type RunnerHub, VmExecutor } from "../src/shell/work/vm.ts";
 
 export const TART = "/Users/builder/.tart/bin/tart.app/Contents/MacOS/tart";
-export const SOFTNET = "/Library/Application Support/Taskbox/softnet/softnet";
+export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
 export const UID = 501;
 
 export class FakeChild implements Child {

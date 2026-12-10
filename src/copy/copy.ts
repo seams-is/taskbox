@@ -35,6 +35,8 @@ export const COPY = {
   "job.files-gone": { kind: "fix", text: "{id} ended more than {kept} ago, so its log and outputs were deleted: taskbox keeps them {kept} after a job ends. Run the job again to get them." },
   // The app, when the agent answers no without saying why.
   "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
+  // Remove, when no admin approved its one root step: what the pkg placed for every account stays.
+  "remove.root-left": { kind: "fix", text: "{path}: an admin removes it with the command sudo rm -rf '{path}', then puts Taskbox.app in the Trash", app: true },
 } as const satisfies Record<string, Entry>;
 
 export type Id = keyof typeof COPY;

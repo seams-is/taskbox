@@ -1,12 +1,17 @@
-// Remove's root step (src/shell/setup/uninstall), run on a made-up Mac in a temp folder: it takes away exactly
-// what the pkg placed as root, says each thing it removed, follows no symlink, and leaves anything else.
+// Remove's root step (app/Sources/Uninstall.swift), run on a made-up Mac in a temp folder: it takes away exactly
+// what the pkg placed as root, says each thing it removed, acts only in folders of root's alone, follows no
+// symlink, and leaves anything else.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const SCRIPT = join(import.meta.dir, "../src/shell/setup/uninstall");
+const SWIFT = join(import.meta.dir, "../app/Sources/Uninstall.swift");
+// The script's text, as the app hands it to root.
+const uninstallScript = (): string => /static let script = #"""\n([\s\S]*?)\n"""#/.exec(readFileSync(SWIFT, "utf8"))![1]!;
+const SCRIPT = join(mkdtempSync(join(tmpdir(), "uninstall-script-")), "uninstall");
+writeFileSync(SCRIPT, uninstallScript());
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -21,16 +26,16 @@ const there = (p: string) => {
   }
 };
 
-// The Mac as the pkg leaves it: the link, Softnet in the account's closed folder, the record, the receipt.
+// The Mac as the pkg leaves it: the link, Softnet in root's closed folder, the record, the receipt.
 function mac(o: { receipt?: boolean } = {}): string {
   const r = mkdtempSync(join(tmpdir(), "uninstall-"));
   dirs.push(r);
   const dir = join(r, "Library/Application Support/Taskbox");
-  mkdirSync(join(dir, "softnet"), { recursive: true });
+  mkdirSync(join(dir, "network"), { recursive: true });
   chmodSync(dir, 0o755);
-  writeFileSync(join(dir, "softnet/softnet"), "softnet");
-  writeFileSync(join(dir, "softnet/LICENSE"), "FSL");
-  chmodSync(join(dir, "softnet"), 0o700);
+  writeFileSync(join(dir, "network/softnet"), "softnet");
+  writeFileSync(join(dir, "network/LICENSE"), "FSL");
+  chmodSync(join(dir, "network"), 0o700);
   writeFileSync(join(dir, "binding.json"), '{"uid":501}');
   mkdirSync(join(r, "usr/local/bin"), { recursive: true });
   symlinkSync("/Applications/Taskbox.app/Contents/Helpers/taskbox", join(r, "usr/local/bin/taskbox"));
@@ -89,7 +94,7 @@ describe("Remove's root step", () => {
     const outside = join(r, "outside");
     mkdirSync(outside);
     writeFileSync(join(outside, "softnet"), "not taskbox's");
-    const sn = join(r, "Library/Application Support/Taskbox/softnet");
+    const sn = join(r, "Library/Application Support/Taskbox/network");
     rmSync(sn, { recursive: true });
     symlinkSync(outside, sn);
     const x = run(r);
@@ -101,7 +106,7 @@ describe("Remove's root step", () => {
     const r = mac();
     const outside = join(r, "precious");
     writeFileSync(outside, "keep");
-    symlinkSync(outside, join(r, "Library/Application Support/Taskbox/softnet/extra"));
+    symlinkSync(outside, join(r, "Library/Application Support/Taskbox/network/extra"));
     run(r);
     expect(readFileSync(outside, "utf8")).toBe("keep");
     expect(there(join(r, "Library/Application Support/Taskbox"))).toBe(false);
@@ -142,8 +147,33 @@ describe("Remove's root step", () => {
     expect(r.stdout).toContain("only Taskbox's Remove runs this");
   });
 
-  test("the app carries it, sealed by its signature, and Remove runs it from there", () => {
-    expect(readFileSync(join(import.meta.dir, "../app/build.sh"), "utf8")).toContain('"$repo/src/shell/setup/uninstall" "$app/Contents/Resources/uninstall"');
-    expect(readFileSync(join(import.meta.dir, "../app/Sources/Remove.swift"), "utf8")).toContain('"Contents/Resources/uninstall"');
+  test("Softnet's folder from before v4.0.0-rc.6, the account's own, goes whole: a link in it is removed as a link", () => {
+    const r = mac();
+    const old = join(r, "Library/Application Support/Taskbox/softnet");
+    mkdirSync(old);
+    writeFileSync(join(old, "softnet"), "old");
+    const precious = join(r, "precious");
+    writeFileSync(precious, "keep");
+    symlinkSync(precious, join(old, "link"));
+    const x = run(r);
+    expect(x.out).toContain(`removed: Softnet, the VMs' network filter (${old})`);
+    expect(there(old)).toBe(false);
+    expect(readFileSync(precious, "utf8")).toBe("keep");
+  });
+
+  test("the command's folder isn't root's alone: the link stays, with what to do", () => {
+    const r = mac();
+    chmodSync(join(r, "usr/local/bin"), 0o777);
+    const x = run(r);
+    expect(x.out).toContain(`left: ${r}/usr/local/bin/taskbox (its folder isn't root's alone: delete it yourself with rm ${r}/usr/local/bin/taskbox)`);
+    expect(there(join(r, "usr/local/bin/taskbox"))).toBe(true);
+  });
+
+  test("Remove hands root the script's text from the signed app, never a file in the bundle the account could change", () => {
+    const remove = readFileSync(join(import.meta.dir, "../app/Sources/Remove.swift"), "utf8");
+    expect(remove).toContain("admin(Uninstall.script)");
+    expect(remove).not.toContain("Contents/Resources/uninstall");
+    expect(readFileSync(join(import.meta.dir, "../app/build.sh"), "utf8")).not.toContain("uninstall");
+    expect(existsSync(join(import.meta.dir, "../src/shell/setup/uninstall"))).toBe(false);
   });
 });
