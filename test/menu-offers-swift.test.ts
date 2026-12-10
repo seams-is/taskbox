@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { listen } from "../src/shell/socket.ts";
+import { offersId } from "../src/shell/person.ts";
 
 const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 const dir = mkdtempSync("/tmp/tb-menu-"); // short: the socket's path has a length limit
@@ -58,6 +59,9 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
 @main struct Harness {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.accessory)
+    // The settings a set-offers yes names, as the app signs them: the agent's offersId must say the same.
+    print("ids " + [Person.offersId([:], caps: nil), Person.offersId(["vm": true, "noSecrets": true, "host": false], caps: nil),
+                    Person.offersId(["private": true, "ask": true, "github": true, "host": true, "vm": true, "noSecrets": true], caps: ["macos": 2, "linux": 3, "host": 4])].joined(separator: " "))
     // Never hangs a test: what it saw so far is printed as it goes.
     DispatchQueue.global().asyncAfter(deadline: .now() + 90) { print("gave up after 90 s"); exit(3) }
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -137,6 +141,13 @@ describe.skipIf(!swiftc)("the menu's offer switches", () => {
     const code = await run.exited;
     if (code !== 0) throw new Error(`the harness ended with ${code}:\n${out}\n${err}`);
     server.stop(true);
+    // The app names a change of settings as the agent checks it.
+    const ids = out.split("\n").find((l) => l.startsWith("ids "))?.slice(4).split(" ");
+    expect(ids).toEqual([
+      offersId({ vm: false, host: false, github: false, noSecrets: false, ask: false }),
+      offersId({ vm: true, host: false, github: false, noSecrets: true, ask: false }),
+      offersId({ vm: true, host: true, github: true, noSecrets: true, ask: true, private: true }, { macos: 2, linux: 3, host: 4 }),
+    ]);
     const got = Object.fromEntries(out.trim().split("\n").filter((l) => /^(before|after|red) /.test(l)).map((l) => [l.split(" ")[0], JSON.parse(l.slice(l.indexOf(" ") + 1)) as number[][]]));
 
     // Six switches, one under another, each knob at the same x, inside the menu's 14-point margin.

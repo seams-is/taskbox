@@ -11,7 +11,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { workExecutors } from "../src/shell/work/index.ts";
-import { FakeHost, personKey, proof, testKey } from "./shell-kit.ts";
+import { FakeHost, fakeApp, personKey, proof, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
@@ -64,6 +64,9 @@ export async function macAt(name: string, fm: FakeMac, work: boolean) {
     stopped = true;
   };
   later(fm, stop);
+  // Taskbox.app here: it answers each ask with the person's yes, as Touch ID does.
+  const app = fakeApp(paths.socket, person, name, () => fm.now());
+  later(fm, app.stop);
   const out: string[] = [];
   const err: string[] = [];
   const io = (prompt: () => Promise<string>) => ({

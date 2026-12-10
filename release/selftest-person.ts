@@ -20,7 +20,8 @@ const clock = new FakeClock();
 clock.t = at + 5_000;
 const m = mac("vm", { clock, person: { key: pub, sign: async () => "" } });
 await m.agent.start({ loop: false });
-installed(m.agent);
+// Offering nothing lowers no setting, so setup needs no other yes from the person.
+installed(m.agent, { vm: false, host: false, github: false, noSecrets: false, ask: false });
 const fail = (why: string) => (console.log(`failed: ${why}`), process.exit(1));
 const bare = m.agent.local({ type: "remove" });
 if (bare.ok) fail("the Mac's own socket removed taskbox with no proof");

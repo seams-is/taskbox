@@ -402,6 +402,12 @@ async function setup(c: Ctx): Promise<number> {
   for (;;) {
     const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...(tailscale ? { tailscale } : {}) });
     if (tailscale === "install") tailscale = undefined;
+    // What it offers lowers safety from nothing offered: the person says yes in Taskbox, then setup goes on.
+    if (!r.ok && r.code === "needs-person" && offers) {
+      const yes = await withPerson(c, r, { type: "set-offers", offers }, say("cli.this-mac"));
+      if (!yes.ok) return c.fail(whyOf(yes));
+      continue;
+    }
     if (!r.ok) return c.fail(whyOf(r));
     for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(indent(`${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`));
     if (r.installed) {
@@ -431,20 +437,37 @@ async function setup(c: Ctx): Promise<number> {
   }
 }
 
+// A change only this Mac's person may make (it lowers a safety setting): Taskbox asks them for Touch ID or the
+// Mac's password, and the CLI waits for their answer. Any process can run the CLI, so it never stands for them.
+async function withPerson(c: Ctx, r: Record<string, unknown>, event: Record<string, unknown>, mac: string): Promise<Record<string, unknown>> {
+  if (r.ok || r.code !== "needs-person") return r;
+  c.io.out(say("person.asking", { mac }));
+  return c.io.call({ op: "ask-person", event });
+}
+
 async function offer(c: Ctx): Promise<number> {
   const { v, on, ws } = await c.macOf(c.rest);
   if (on && on !== v.name) return c.fail(say("cli.offer.other-mac", { mac: on }));
-  if (!ws[0]) {
+  const now = (v.offers as Offers | undefined) ?? (offersOf("none") as Offers);
+  const caps = v.caps as Record<WorkKind, number> | undefined;
+  const hostJobs = c.flags["host-jobs"];
+  if (!ws[0] && hostJobs === undefined) {
     // No list: what this Mac offers now, as a list the command takes, and how to change it.
-    const now = (v.offers as Offers | undefined) ?? (offersOf("none") as Offers);
     const words = (["vm", "host", "github", "noSecrets", "ask", "private"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
     c.io.out(say("cli.offer.now", { mac: String(v.name), list: words.join(",") || "none" }));
+    if (caps) c.io.out(say("cli.host-jobs-now", { n: caps.host }));
     c.io.out(say("cli.offer.how"));
     return 0;
   }
-  const o = offersOf(ws[0]);
+  const o = ws[0] ? offersOf(ws[0]) : now;
   if (typeof o === "string") return c.fail(o);
-  return c.answer(await c.send({ type: "set-offers", offers: o }, on), say("cli.offer.set", { mac: on ?? "this Mac", list: ws[0] }));
+  const n = typeof hostJobs === "string" && /^\d+$/.test(hostJobs) ? Number(hostJobs) : undefined;
+  if (hostJobs !== undefined && (n === undefined || n < 1)) return c.fail(say("cli.host-jobs-number"));
+  if (n !== undefined && !caps) return c.fail(say("cli.host-jobs-old", { mac: String(v.name) }));
+  const event = { type: "set-offers", offers: o, ...(n !== undefined ? { caps: { ...caps!, host: n } } : {}) };
+  const r = await withPerson(c, await c.send(event, on), event, String(v.name));
+  const said = [...(ws[0] ? [say("cli.offer.set", { mac: on ?? say("cli.this-mac"), list: ws[0] })] : []), ...(n !== undefined ? [say("cli.host-jobs-now", { n })] : [])];
+  return c.answer(r, said.join("\n"));
 }
 
 async function pauseOrResume(c: Ctx): Promise<number> {
@@ -562,7 +585,7 @@ export const COMMANDS: Command[] = [
     name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
     run: setup,
   },
-  { name: "offer", args: "[LIST]", max: 2, group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
+  { name: "offer", args: "[LIST]", max: 2, flags: [{ name: "host-jobs", arg: "N" }], group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
   { name: "pause", args: "[MAC]", max: 1, flags: [{ name: "now" }], group: 1, help: () => say("cli.help.pause"), run: pauseOrResume },
   { name: "resume", args: "[MAC]", max: 1, group: 1, help: () => say("cli.help.resume"), run: pauseOrResume },
 

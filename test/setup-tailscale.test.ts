@@ -12,7 +12,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeNeeds, resumeSetup } from "../src/shell/setup.ts";
 import { openTailscale, pkgProblem, TAILSCALE_PKG_URL, TAILSCALE_STORE } from "../src/shell/setup/tailscale.ts";
 import type { RunResult } from "../src/shell/run.ts";
-import { ACCOUNT, FakeClock, mac } from "./shell-kit.ts";
+import { ACCOUNT, FakeClock, mac, offersYes } from "./shell-kit.ts";
 
 class Host implements SetupHost {
   ts: "up" | "no-app" | "not-up" = "no-app";
@@ -195,7 +195,8 @@ describe("services' needs", () => {
     const dir = mkdtempSync(join(tmpdir(), "needs-"));
     const handle = localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
     const call = (req: Record<string, unknown>) => new Promise<Record<string, unknown>>((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {}));
-    const r = await call({ op: "setup", offers: { vm: true, host: false, github: true, noSecrets: false, ask: false }, account: true });
+    const offers = { vm: true, host: false, github: true, noSecrets: false, ask: false };
+    const r = await call({ op: "setup", offers, account: true, proof: offersYes(a.agent, offers) });
     expect(r.installed).toBe(true);
     const at = a.agent.now;
     await resumeNeeds(a.agent, h, at);

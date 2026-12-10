@@ -67,6 +67,9 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
       notices: a.notices,
       offers: a.model.settings.offers,
+      caps: a.model.settings.caps,
+      // A change the command line asked for that needs the person here: Taskbox asks them, and answers.
+      ...(a.asking ? { asking: a.asking } : {}),
       // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
       ...(a.model.facts.quitting ? { quitting: true } : {}),
       ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
@@ -116,6 +119,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         return end();
       case "confirm":
         write(a.confirm(String(req.peer), String(req.code), proof));
+        return end();
+      // The command line asks Taskbox for the person's yes, and waits for it; Taskbox answers with answer-ask.
+      case "ask-person":
+        write(await a.askPerson(req.event as CommandBody));
+        return end();
+      case "answer-ask":
+        write(a.answerAsk(String(req.id), proof, typeof req.why === "string" ? req.why : undefined));
         return end();
       case "macs": {
         // The tailnet's Macs for Add a Mac and taskbox pair; a Mac without the read says why.

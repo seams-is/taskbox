@@ -1,8 +1,9 @@
 // The computed dimensions, Capacity and Health, worked out fresh from the model each turn and never stored,
 // so there is nothing to go stale. Their declared transitions cover every change between their states.
+import { say } from "../copy/copy.ts";
 import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
-import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, WorkKind } from "./types.ts";
-import { isActive, isOpenService, OFFER_TYPES } from "./types.ts";
+import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
+import { isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
 
 export const CAPACITY_TRANSITIONS = [
   { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
@@ -23,6 +24,49 @@ export const HEALTH_TRANSITIONS = [
 ] as const;
 
 export const offeredKinds = (o: Offers): WorkKind[] => [...(o.vm || o.github ? (["macos", "linux"] as const) : []), ...(o.host ? (["host"] as const) : [])];
+
+// What a change of this Mac's settings lowers, each as a setting and which way: an offer turned on, No secrets, Ask
+// first or Private turned off, a cap raised. Only a person at this Mac may lower one (B.offers); raising safety
+// (turning an offer off, lowering a cap) needs no one, so a Mac can always be made safer, by anything here.
+export type Lowered = { what: OfferType | "noSecrets" | "ask" | "private"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
+export function lowered(s: Settings, offers: Offers, caps?: Record<WorkKind, number>): Lowered[] {
+  const out: Lowered[] = [];
+  for (const t of OFFER_TYPES) if (offers[t] && !s.offers[t]) out.push({ what: t, to: "on" });
+  for (const k of ["noSecrets", "ask", "private"] as const) if (s.offers[k] && !offers[k]) out.push({ what: k, to: "off" });
+  if (caps) for (const kind of WORK_KINDS) if (caps[kind] > s.caps[kind]) out.push({ what: "cap", kind, to: caps[kind] });
+  return out;
+}
+
+// Why a change that lowers safety wasn't made: what it lowers, in words, and how a person makes it here.
+const settingName = (l: Lowered): string => {
+  switch (l.what) {
+    case "vm":
+      return say("setting.vm");
+    case "host":
+      return say("setting.host");
+    case "github":
+      return say("setting.github");
+    case "noSecrets":
+      return say("setting.no-secrets");
+    case "ask":
+      return say("setting.ask");
+    case "private":
+      return say("setting.private");
+    case "cap":
+      return l.kind === "host" ? say("setting.cap-host") : l.kind === "macos" ? say("setting.cap-macos") : say("setting.cap-linux");
+  }
+};
+const listed = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+export function loweredText(mac: string, low: Lowered[]): string {
+  const on = low.filter((l) => l.to === "on").map(settingName);
+  const off = low.filter((l) => l.to === "off").map(settingName);
+  const changes = listed([
+    ...(on.length ? [say("setting.turn-on", { what: listed(on) })] : []),
+    ...(off.length ? [say("setting.turn-off", { what: listed(off) })] : []),
+    ...low.flatMap((l) => (l.what === "cap" ? [say("setting.raise", { what: settingName(l), n: l.to })] : [])),
+  ]);
+  return say("setting.needs-person", { changes: changes.charAt(0).toUpperCase() + changes.slice(1), mac });
+}
 
 export interface Load {
   macosVms: number;

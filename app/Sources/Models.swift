@@ -132,9 +132,18 @@ struct Snapshot: Decodable {
   let steps: [Step]?
   let notices: [Notice]?
   let offers: [String: Bool]? // what this Mac offers: vm, host, github, noSecrets
+  let caps: [String: Int]? // how many of each kind run here at once: macos, linux, host (none before 4.0.0-rc.6)
+  let asking: Asking? // a change the command line asked for that needs the person here (PersonAsks)
   let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
   let restartDue: String? // the app was replaced: the background process restarts on this version once no work runs
   let quitting: Bool? // Quit, from this menu or taskbox quit: the app closes too
+}
+
+// A change asked for at this Mac's command line (taskbox offer) that only its person may make.
+struct Asking: Decodable {
+  let id: String
+  let event: Event
+  struct Event: Decodable { let type: String; let offers: [String: Bool]; let caps: [String: Int]? }
 }
 
 // Any other answer: a command's, setup's, hello's or pairing's.

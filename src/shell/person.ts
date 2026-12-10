@@ -3,13 +3,23 @@
 // it here. Every Mac has a person key, so there is no other way to say yes. The caller's
 // word that a person was there counts for nothing: approve, deny, confirm-code, set-up-again and remove each
 // need this proof, from the Mac the request comes from, about this box, this action and this item, made just now.
-import type { Command } from "../engine/index.ts";
+// set-offers takes one too, and the engine needs it only for a change that lowers a safety setting (B.offers): its
+// id is the settings asked for (offersId), so a yes to one change is never a yes to another.
+import type { Command, Offers, WorkKind } from "../engine/index.ts";
 import { SKEW_MS } from "../engine/index.ts";
 import { signsInProcess } from "./sshsig.ts";
 
 export const PERSON_NS = "taskbox-person";
-export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove"] as const;
+export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-offers"] as const;
 export type PersonAction = (typeof PERSON_ACTIONS)[number];
+// The actions that always need the proof; set-offers needs it only to lower a setting, which the engine judges.
+const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove"] as const;
+
+// The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
+// (Person.offersId in app/Sources/Actions.swift).
+export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private"] as const;
+export const offersId = (o: Offers, caps?: Record<WorkKind, number>): string =>
+  `${OFFER_KEYS.filter((k) => o[k]).join("+") || "none"}${caps ? `;${caps.macos},${caps.linux},${caps.host}` : ""}`;
 
 export interface Proof {
   mac: string; // the Mac the person was at, whose person key signed
@@ -23,7 +33,7 @@ export interface Proof {
 // The bytes signed: one field a line. Every field is a name, an id or a number, none of which holds a newline.
 export const proofText = (p: Omit<Proof, "sig">): string => `taskbox-person v1\n${p.mac}\n${p.on}\n${p.action}\n${p.id}\n${p.at}\n`;
 
-export const needsPerson = (c: { type: string }): c is { type: PersonAction } => (PERSON_ACTIONS as readonly string[]).includes(c.type);
+export const needsPerson = (c: { type: string }): c is { type: (typeof ALWAYS)[number] } => (ALWAYS as readonly string[]).includes(c.type);
 
 // What a command's proof must name as its id.
 export function proofId(c: Command, box: string): string | undefined {
@@ -36,6 +46,8 @@ export function proofId(c: Command, box: string): string | undefined {
     case "set-up-again":
     case "remove":
       return box;
+    case "set-offers":
+      return offersId(c.offers, c.caps);
     default:
       return undefined;
   }
@@ -43,7 +55,7 @@ export function proofId(c: Command, box: string): string | undefined {
 
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {
-  const verb = { approve: "Approving", deny: "Denying", "confirm-code": "Confirming a pairing", "set-up-again": "Setting up again", remove: "Removing taskbox" }[c.type as PersonAction];
+  const verb = { approve: "Approving", deny: "Denying", "confirm-code": "Confirming a pairing", "set-up-again": "Setting up again", remove: "Removing taskbox", "set-offers": "Changing what this Mac offers" }[c.type as PersonAction];
   const how = `in Taskbox's menu on ${o.mac}, with Touch ID or the Mac's password`;
   if (!o.key)
     return o.mac === o.box

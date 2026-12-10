@@ -55,6 +55,8 @@ taskbox run --kind linux --no-secrets -- make test
 
 The first sets it for the Mac you type it on, the second for one job.
 
+A Mac offers nothing until you choose. Turning something on, turning No secrets, Ask first or Private off, or letting more host jobs run at once (`taskbox offer --host-jobs 2`; 1 by default, each in its own folder) asks for Touch ID or the Mac's password in Taskbox, from the menu or the CLI. Turning things off asks nothing, and no other Mac can change them.
+
 ## Private jobs
 
 ```

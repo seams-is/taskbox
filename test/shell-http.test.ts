@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { realClock } from "../src/shell/clock.ts";
 import { httpTransport, peerListener, serve } from "../src/shell/net.ts";
-import { confirm, FakeClock, installed, mac, settle } from "./shell-kit.ts";
+import { confirm, fakeApp, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
 
 // These Macs share loopback, so they let it in; a real one answers and sends only on the tailnet.
@@ -101,6 +101,8 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     };
     const path = join(dir, "agent.sock");
     const srv = listen(path, process.getuid!(), localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0"), () => {});
+    // Taskbox.app here answers the setup's ask with the person's yes.
+    const app = fakeApp(path, a.person!, "box", () => clock.now());
     const out: string[] = [];
     const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {} };
     expect(await main(["setup", "--offer", "vm", "--yes"], io, () => clock.now())).toBe(0);
@@ -108,6 +110,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     await settle();
     expect(await main(["status"], io, () => clock.now())).toBe(0);
     expect(out.some((l) => /^box +Running: 1 job$/.test(l))).toBe(true);
+    app.stop();
     srv.stop(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

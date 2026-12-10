@@ -1,11 +1,11 @@
 // The work executors against a fake Mac: host jobs, VM jobs and sandboxes, warm runner VMs, the shared guard,
 // and what they report to the engine. test/work-real.test.ts runs one real Linux VM, by choice.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installed } from "./engine-kit.ts";
-import { FakeClock, FakeHost, installed as installShell, Net, testKey } from "./shell-kit.ts";
+import { FakeClock, FakeHost, installed as installShell, Net, personDep, testKey } from "./shell-kit.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
 import { pathsFor } from "../src/shell/store.ts";
@@ -55,6 +55,35 @@ describe("host work", () => {
     expect(r.work.outputs("h1")).toBe(join(r.root, "items", "h1", "outputs.tar"));
     expect(existsSync(join(r.root, "items", "h1", "src"))).toBe(false);
     expect(readFileSync(r.work.logOf("h1"), "utf8")).toContain("frame 1 done");
+  });
+
+  test("host jobs that run at once each get their own working folder and TMPDIR, made fresh, and both go when it ends", async () => {
+    const r = rig();
+    // A link planted where a job's tmp/ goes is replaced, never followed.
+    const elsewhere = mkdtempSync(join(tmpdir(), "elsewhere-"));
+    writeFileSync(join(elsewhere, "keep"), "x");
+    mkdirSync(join(r.root, "items", "j2"), { recursive: true, mode: 0o700 });
+    symlinkSync(elsewhere, join(r.root, "items", "j2", "tmp"));
+    for (const id of ["j1", "j2"]) {
+      r.items.set(id, item(id));
+      r.orders.set(id, { source: sent(r.root, id), command: ["build"] });
+    }
+    r.mac.commands.set("build", (_a, c) => c.line(STARTED));
+    await r.work.handle({ do: "start-item", id: "j1" });
+    await r.work.handle({ do: "start-item", id: "j2" });
+    await r.mac.advance(0);
+    const kids = r.mac.children.filter((c) => c.o.argv[0] === "/bin/zsh");
+    expect(kids).toHaveLength(2);
+    const where = kids.map((c) => ({ cwd: c.o.cwd, tmp: c.o.env?.TMPDIR, work: /TASKBOX_WORK='([^']+)'/.exec(String(c.o.stdin))?.[1] }));
+    expect(where).toEqual(["j1", "j2"].map((id) => ({ cwd: join(r.root, "items", id, "src"), tmp: join(r.root, "items", id, "tmp"), work: join(r.root, "items", id, "src") })));
+    for (const w of where) {
+      const st = lstatSync(w.tmp!);
+      expect([st.isDirectory(), st.isSymbolicLink(), (st.mode & 0o777).toString(8)]).toEqual([true, false, "700"]);
+    }
+    expect(readFileSync(join(elsewhere, "keep"), "utf8")).toBe("x");
+    for (const id of ["j1", "j2"]) await r.work.handle({ do: "clean-up", id });
+    for (const w of where) expect([existsSync(w.cwd!), existsSync(w.tmp!)]).toEqual([false, false]);
+    rmSync(elsewhere, { recursive: true, force: true });
   });
 
   test("a job that leaves no outputs says nothing about them: only asking for them says there are none", async () => {
@@ -451,7 +480,7 @@ describe("in the shell's agent", () => {
     const dir = mkdtempSync(join(tmpdir(), "work-agent-"));
     const paths = pathsFor(dir, join(dir, "state"));
     const agent = new Agent({
-      paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), host: new FakeHost(), transport: new Net().transportFor("box"),
+      paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host: new FakeHost(), transport: new Net().transportFor("box"),
       executors: [r.work.host, r.work.vm], lifecycle: lifecycle({ paths, unregister: async () => {}, log: () => {}, notify: () => {} }), notify: () => {}, log: (l) => r.logs.push(l),
     });
     await agent.start();

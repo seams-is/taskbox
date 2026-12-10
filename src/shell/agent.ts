@@ -117,6 +117,8 @@ export interface Notice {
   text: string;
 }
 export const NOTICES_KEPT = 20;
+// How long the command line waits for the person to answer in Taskbox.
+export const ASK_PERSON_MS = 120_000;
 
 // address: where this Mac reached the peer (remote only), for connect hints that mustn't resolve a bare name.
 export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof status>; address?: string } | { ok: false; why: string; code?: Code; unsure?: boolean };
@@ -289,6 +291,40 @@ export class Agent {
     this.tellWatchers();
   }
 
+  // A change asked for at this Mac's command line that only its person may make (one that lowers a safety
+  // setting): Taskbox shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
+  // answerAsk. In memory only, one at a time, for ASK_PERSON_MS: the CLI waits for it, and a newer ask ends it.
+  private asked?: { id: string; event: CommandBody; at: number; done: (a: Answer) => void };
+  get asking(): { id: string; event: CommandBody; at: number } | undefined {
+    return this.asked && { id: this.asked.id, event: this.asked.event, at: this.asked.at };
+  }
+  askPerson(event: CommandBody): Promise<Answer> {
+    if (event.type !== "set-offers") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
+    this.asked?.done({ ok: false, why: say("person.ask-replaced") });
+    return new Promise((resolve) => {
+      const id = randomBytes(8).toString("hex");
+      const stop = this.d.clock.after(ASK_PERSON_MS, () => this.asked?.id === id && this.asked.done({ ok: false, why: say("person.no-answer", { mac: this.model.self.name }) }));
+      this.asked = {
+        id, event, at: this.now,
+        done: (a) => {
+          stop();
+          if (this.asked?.id === id) this.asked = undefined;
+          this.tellWatchers();
+          resolve(a);
+        },
+      };
+      this.tellWatchers();
+    });
+  }
+  // Taskbox's answer to the ask: the person's proof, which the change is then made with, or why there is none.
+  answerAsk(id: string, proof?: Proof, why?: string): Answer {
+    const a = this.asked;
+    if (!a || a.id !== id) return { ok: false, why: say("person.ask-gone") };
+    const r = proof ? this.local(a.event, proof) : { ok: false as const, why: say("person.declined", { why: why || say("person.no-reason") }) };
+    a.done(r);
+    return r;
+  }
+
   private persist(m: Model): void {
     save(this.d.paths.state, m, this.shell);
   }
@@ -328,9 +364,10 @@ export class Agent {
 
   private command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
     let c = cmd;
-    if (needsPerson(c)) {
+    // A set-offers proof is checked when it comes; the engine needs it only for a change that lowers safety.
+    if (needsPerson(c) || (c.type === "set-offers" && proof !== undefined)) {
       const why = this.person(c, proof);
-      if (why) return { ok: false, why };
+      if (why) return { ok: false, why, ...(proof === undefined ? { code: "needs-person" as const } : {}) };
       c = { ...c, by: { ...c.by, person: true } };
     }
     const id = c.type === "submit" ? c.item.id : c.type === "serve" ? c.service.id : undefined;

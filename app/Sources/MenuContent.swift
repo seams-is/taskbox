@@ -27,7 +27,7 @@ struct MenuContent: View {
       }
       if let s = feed.snapshot, s.install == "installed", let offers = s.offers {
         Divider()
-        SettingsSection(offers: offers)
+        SettingsSection(offers: offers, caps: s.caps)
       }
       Divider()
       HStack {
@@ -158,6 +158,7 @@ let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tail
 // switch, which goes back to what the engine holds.
 struct SettingsSection: View {
   let offers: [String: Bool]
+  var caps: [String: Int]? = nil // nil from a background process too old to say: no Host jobs at once then
   @State private var open: Bool
   @State private var asked: [String: Bool] = [:] // a switch moved, its answer not back yet
   @State private var refused: [String: String] = [:]
@@ -173,8 +174,9 @@ struct SettingsSection: View {
   // The same words as the CLI's (ASK_HELP in src/shell/main.ts) and setup's.
   static let ask = (key: "ask", title: "Ask first", help: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent")
 
-  init(offers: [String: Bool], open: Bool = false) {
+  init(offers: [String: Bool], caps: [String: Int]? = nil, open: Bool = false) {
     self.offers = offers
+    self.caps = caps
     _open = State(initialValue: open)
   }
 
@@ -196,6 +198,35 @@ struct SettingsSection: View {
           }
         }
       }
+      // While this Mac offers host work: how many host jobs run at once (1 by default). More takes the person.
+      if offers["host"] == true, let caps, let n = caps["host"] {
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+              Text(Copy.appHostJobs)
+              Text(Copy.appHostJobsHelp).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Stepper("\(hostJobs ?? n)", value: Binding(get: { hostJobs ?? n }, set: { setHostJobs($0, caps: caps) }), in: 1...16)
+              .controlSize(.small).fixedSize()
+          }
+          if let why = refused["hostJobs"] {
+            Text(why).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          }
+        }
+      }
+    }
+  }
+
+  @State private var hostJobs: Int? // moved, its answer not back yet
+
+  private func setHostJobs(_ n: Int, caps: [String: Int]) {
+    hostJobs = n
+    refused["hostJobs"] = nil
+    Task { @MainActor in
+      let r = await Person.setOffers(offers, caps: caps.merging(["host": n]) { _, new in new })
+      hostJobs = nil
+      if !r.ok { refused["hostJobs"] = r.why ?? Copy.appRefusedNoReason }
     }
   }
 
@@ -205,7 +236,8 @@ struct SettingsSection: View {
     asked[key] = on
     refused[key] = nil
     Task { @MainActor in
-      let r = await Agent.send(["type": "set-offers", "offers": next])
+      // A change that lowers safety (an offer on, a safety setting off) asks for Touch ID or the password.
+      let r = await Person.setOffers(next)
       asked[key] = nil
       if !r.ok { refused[key] = r.why ?? Copy.appRefusedNoReason }
     }

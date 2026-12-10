@@ -129,15 +129,16 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     const net = new Net();
     const a = mac("mac-a", { clock, net, person: null });
     const b = mac("taskbox-1", { clock, net });
-    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
-    a.agent.local({ type: "submit", item: { id: "w", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } });
+    // mac-a offers nothing: with no approval key, nothing that lowers a setting can be said yes to there.
+    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, m === a ? { vm: false, host: false, github: false, noSecrets: false, ask: false } : OFFERS);
+    expect(a.agent.local({ type: "set-offers", offers: OFFERS })).toMatchObject({ ok: false, code: "needs-person" });
     for (const c of [{ type: "approve" as const, id: "w" }, { type: "deny" as const, id: "w" }, { type: "remove" as const }]) {
       const r = a.agent.local(c);
       expect(r).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
       // A signature by some other key is no way round it.
       expect(a.agent.local(c, await proof(personKey(), { mac: "mac-a", on: "mac-a", action: c.type, id: c.type === "remove" ? "mac-a" : "w", at: clock.now() })).ok).toBe(false);
     }
-    expect(a.agent.model.items.w!.state).not.toBe("denied");
+    expect(a.agent.model.items.w).toBeUndefined();
     expect(await a.agent.pair("taskbox-1")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on this Mac once/) });
     const ask = await seal(b.key, { kind: "pair-ask", from: "taskbox-1", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
     expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
@@ -257,13 +258,16 @@ describe("M1: a job's image is a registry reference, never a VM on this Mac", ()
   });
 });
 
-describe("the app's contract with the agent's words", () => {
-  test("setting up again without a proof starts with the words SetupView.swift retries on", async () => {
-    const { proofProblem } = await import("../src/shell/person.ts");
-    const c = { type: "set-up-again" as const, by: { mac: "m", at: 0 }, account: { uid: 1, guid: "g", name: "n" }, boundAccountGone: true };
-    const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "SetupView.swift"), "utf8");
-    const prefix = /hasPrefix\("([^"]+)"\)/.exec(swift)![1]!;
-    expect(proofProblem(c, undefined, { box: "m", mac: "m", key: personKey().key, now: 0 })).toStartWith(prefix);
-    expect(proofProblem(c, undefined, { box: "m", mac: "m", key: undefined, now: 0 })).toStartWith(prefix);
+describe("the app's contract with the agent", () => {
+  test("a yes the person here must give comes back as needs-person, which SetupView.swift and Person.setOffers act on", async () => {
+    const clock = new FakeClock();
+    const a = mac("m", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent, { vm: false, host: false, github: false, noSecrets: false, ask: false });
+    expect(a.agent.local({ type: "set-up-again", account: { uid: 1, guid: "g", name: "n" }, boundAccountGone: true })).toMatchObject({ ok: false, code: "needs-person" });
+    expect(a.agent.local({ type: "set-offers", offers: OFFERS })).toMatchObject({ ok: false, code: "needs-person" });
+    const sources = ["SetupView.swift", "Actions.swift"].map((f) => readFileSync(join(import.meta.dir, "..", "app", "Sources", f), "utf8"));
+    for (const swift of sources) expect(swift).toContain('r.code == "needs-person"');
+    expect(sources.join("\n")).not.toMatch(/hasPrefix\(/);
   });
 });

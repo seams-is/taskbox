@@ -10,7 +10,7 @@ enum Person {
   static func proof(me: String, on: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
     let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
-    let verb = ["approve": "approve", "deny": "deny", "confirm-code": "pair with", "set-up-again": "set up again", "remove": "remove taskbox from"][action] ?? action
+    let verb = ["approve": "approve", "deny": "deny", "confirm-code": "pair with", "set-up-again": "set up again", "remove": "remove taskbox from", "set-offers": "change what this Mac offers on"][action] ?? action
     let reason = reason ?? (action == "approve" || action == "deny" ? "\(verb) \(id) on \(on)" : action == "confirm-code" ? "pair with \(id)" : "\(verb) \(on)")
     let signed = await Task.detached { () -> Result<String, PersonKey.Failure> in
       do { return .success(try PersonKey.sign(text, reason: reason)) } catch let f as PersonKey.Failure { return .failure(f) } catch {
@@ -18,6 +18,34 @@ enum Person {
       }
     }.value
     return signed.map { ["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": $0] }
+  }
+
+  // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
+  static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private"]
+  static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {
+    let on = offerKeys.filter { offers[$0] == true }.joined(separator: "+")
+    let tail = caps.map { ";\($0["macos"] ?? 0),\($0["linux"] ?? 0),\($0["host"] ?? 0)" } ?? ""
+    return (on.isEmpty ? "none" : on) + tail
+  }
+
+  // What macOS's sheet says for a change of settings: every setting the yes names, from what is signed, so the
+  // person sees exactly what they say yes to.
+  static func offersReason(me: String, offers: [String: Bool], caps: [String: Int]?) -> String {
+    let titles = Dictionary(uniqueKeysWithValues: SettingsSection.rows.map { ($0.key, $0.title) })
+    var on = offerKeys.filter { offers[$0] == true }.map { titles[$0] ?? $0 }
+    if let n = caps?["host"] { on.append(Copy.cliHostJobsNow(n: String(n))) }
+    return Copy.appPersonOffers(mac: me, offers: on.isEmpty ? Copy.appOffersNone : on.joined(separator: ", "))
+  }
+
+  // A change of this Mac's settings: sent as it is, and when the engine says it lowers safety (needs-person),
+  // again with the person's yes.
+  @MainActor static func setOffers(_ offers: [String: Bool], caps: [String: Int]? = nil) async -> Reply {
+    var event: [String: Any] = ["type": "set-offers", "offers": offers]
+    if let caps { event["caps"] = caps }
+    let r = await Agent.send(event)
+    guard !r.ok, r.code == "needs-person", let me = Feed.shared.snapshot?.name else { return r }
+    return await ask(["op": "command", "event": event], me: me, on: me, action: "set-offers", id: offersId(offers, caps: caps),
+                     reason: offersReason(me: me, offers: offers, caps: caps))
   }
 
   // A request that needs a person: with this Mac's proof added, or why not.
@@ -28,6 +56,27 @@ enum Person {
     case let .failure(f): return Reply(why: f.why)
     }
     return await Agent.ask(req)
+  }
+}
+
+// A change asked for at this Mac's command line that only its person may make (taskbox offer): macOS's own sheet
+// asks for Touch ID or the password at once, naming every setting it would set, and the answer goes back to the
+// background process, which makes the change with the yes, or tells the command line why not. Once per ask.
+@MainActor
+enum PersonAsks {
+  private static var answered = Set<String>()
+
+  static func update(_ s: Snapshot) {
+    guard let a = s.asking, a.event.type == "set-offers", !answered.contains(a.id) else { return }
+    answered.insert(a.id)
+    let reason = Copy.appPersonAsked(reason: Person.offersReason(me: s.name, offers: a.event.offers, caps: a.event.caps))
+    Task { @MainActor in
+      NSApp.activate()
+      switch await Person.proof(me: s.name, on: s.name, action: "set-offers", id: Person.offersId(a.event.offers, caps: a.event.caps), reason: reason) {
+      case let .success(p): _ = await Agent.ask(["op": "answer-ask", "id": a.id, "proof": p])
+      case let .failure(f): _ = await Agent.ask(["op": "answer-ask", "id": a.id, "why": f.why])
+      }
+    }
   }
 }
 

@@ -3,7 +3,7 @@
 // (a start, a timeout, an update waiting for an idle moment) follow at once. The invariants are checked on
 // the result, and a step that would break one is refused and logged as a bug. Effects come back as data.
 import { checkInvariants } from "./invariants.ts";
-import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup } from "./tables.ts";
+import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup, type Why } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
 import { say } from "../copy/copy.ts";
 import type { Effect, Event, EventType, Model } from "./types.ts";
@@ -11,7 +11,7 @@ import { isCommand, isCommandType, NEEDS, SENDERS, SETUP_STEPS } from "./types.t
 
 // What a refusal or error is, for callers and the app to act on: stable, unlike its words (why), which may be
 // rewritten at any time. Never match on why; add a code here instead. Older Macs send none.
-export const CODES = ["not-taskbox", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key", "replayed", "still-pairing", "wrong-account", "here-only", "unknown-request", "bad-request", "pairing-busy", "no-approval-key"] as const;
+export const CODES = ["not-taskbox", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key", "replayed", "still-pairing", "wrong-account", "here-only", "unknown-request", "bad-request", "pairing-busy", "no-approval-key", "needs-person"] as const;
 export type Code = (typeof CODES)[number];
 export const isCode = (v: unknown): v is Code => typeof v === "string" && (CODES as readonly string[]).includes(v);
 
@@ -75,10 +75,12 @@ class Stop extends Error {
   constructor(
     readonly why: string,
     readonly bug: boolean,
+    readonly code?: Code,
   ) {
     super(why);
   }
 }
+const whyOf = (w: Why) => (typeof w === "string" ? w : w.why);
 
 // Invariants 9 and 11: every change comes from this Mac or a paired key, signed within 5 min; and the engine
 // takes nothing at all while it runs as another user than the box's. Commands are commands: whatever was sent
@@ -161,7 +163,7 @@ export function step(m: Model, e: Event, now: number): Result {
     const r = ROWS.find((x) => x.id === id && x.on.includes("cascade") && x.from.includes(stateOf(draft, x.dim, key)));
     if (!r) throw new Stop(`cascade ${id} on ${key}: no declared row from its state`, true);
     const why = r.guard?.(ctx(key, data));
-    if (why) throw new Stop(`cascade ${id} on ${key} refused: ${why}`, true);
+    if (why) throw new Stop(`cascade ${id} on ${key} refused: ${whyOf(why)}`, true);
     fire(r, key, data);
   }
   // Every row with this trigger, on every instance, whose guard passes.
@@ -182,7 +184,7 @@ export function step(m: Model, e: Event, now: number): Result {
     let rounds = 0;
     while (all("tick") > 0) if (++rounds > 20) throw new Stop("the automatic rows did not settle", true);
   } catch (x) {
-    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug }, e);
+    if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug, ...(x.code ? { code: x.code } : {}) }, e);
     throw x;
   }
   const broken = checkInvariants(draft, { prev: m, now, event: e, effects: out });
@@ -200,13 +202,13 @@ function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: 
   const cur = stateOf(m, dim, key);
   const from = rows.filter((r) => r.from.includes(cur));
   if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : `no declared transition takes ${e.type}`, !isCommand(e));
-  let first: string | undefined;
+  let first: Why | undefined;
   for (const r of from) {
     const why = r.guard?.(ctx(key));
     if (!why) return fire(r, key);
     first ??= why;
   }
-  throw new Stop(first!, !isCommand(e));
+  throw new Stop(whyOf(first!), !isCommand(e), typeof first === "string" ? undefined : first!.code);
 }
 
 // Where the event met the model: the state of the one thing it names, as "item j1 running".

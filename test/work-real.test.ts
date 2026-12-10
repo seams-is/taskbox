@@ -19,7 +19,7 @@ import { startShell } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
-import { FakeHost, testKey } from "./shell-kit.ts";
+import { FakeHost, fakeApp, personKey, testKey } from "./shell-kit.ts";
 
 const ON = process.env.TASKBOX_REAL_TART === "1";
 const home = userInfo().homedir;
@@ -125,10 +125,12 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       tools: async () => ({ state: "done" as const, detail: BIN }),
       github: async () => ({ state: "done" as const, detail: "GitHub" }),
     });
+    const person = personKey();
     const shell = await startShell({
-      paths, clock: realClock, uid: userInfo().uid, key: testKey(), host, executors: [x.host, x.vm], transport: httpTransport(realClock),
+      paths, clock: realClock, uid: userInfo().uid, key: testKey(), person: () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(realClock),
       binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l),
     });
+    const app = fakeApp(paths.socket, person, await host.name(), () => realClock.now());
     const out: string[] = [];
     const io = { call: (r: Record<string, unknown>) => ask(paths.socket, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(paths.socket, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: (ms: number) => realClock.sleep(ms) };
     const cli = (argv: string[]) => main(argv, io, () => realClock.now());
@@ -145,6 +147,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       expect(await cli(["job", "show", id])).toBe(0);
       console.log(`taskbox: CLI to agent to real Tart in ${((realClock.now() - t0) / 1000).toFixed(1)} s: ${out.at(-1)}`);
     } finally {
+      app.stop();
       shell.stop();
       const t = new Tart(realProcs(realClock), { bin: BIN, home, softnet: null });
       await t.stop(`tb-${id}`);
