@@ -152,7 +152,9 @@ describe("taskbox exec", () => {
     expect(here.err.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ done: exit 3$/);
     const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
     expect(box.agent.model.items[id]).toMatchObject({ kind: "host", from: "mac-a", state: "done", reason: "exit 3" });
-    expect(box.agent.notices.map((n) => n.text)).toContain(`mac-a ran: fails with three (${id})`);
+    expect(box.agent.notices.map((n) => n.text)).toContain(`a host job from mac-a runs here: ${id}`);
+    // Its command is in no notice and no log line: paired Macs read the log, and reports carry it.
+    expect([...box.agent.notices.map((n) => n.text), ...box.logs].join("\n")).not.toContain("fails with three");
     expect(fm.argvs.some((a) => a[0] === "/usr/bin/tar")).toBe(false); // no code was packed or sent
     // Any other reader of its log gets it as one stream, with no marks.
     here.out.length = 0;
@@ -177,7 +179,8 @@ describe("taskbox exec", () => {
     box.out.length = 0;
     expect(await cli(fm, box, ["exec", "--", "echo", "local"])).toBe(0);
     expect(box.out).toContain("ran echo local");
-    expect(box.logs.some((l) => /^this Mac ran: echo local \(exec-/.test(l))).toBe(true);
+    expect(box.logs.some((l) => /^a host job from this Mac runs here: exec-/.test(l))).toBe(true);
+    expect(box.logs.join("\n")).not.toContain("echo local");
   }, 30_000);
 
   e2e("it's host work: a Mac that doesn't offer it says so, and with Ask first it waits for a person there", async (fm) => {
@@ -189,7 +192,8 @@ describe("taskbox exec", () => {
     expect(await cli(fm, here, ["exec", "box", "--timeout", "1m", "--", "echo", "hi"])).toBe(124);
     expect(here.err).toContainEqual(expect.stringMatching(/^taskbox: exec-[0-9a-f]+ is waiting for a person to approve it\.\.\.$/));
     expect(Object.values(box.agent.model.items).find((i) => i.id.startsWith("exec-"))?.state).toBe("cancelled");
-    expect(box.logs).toContainEqual(expect.stringMatching(/^mac-a asks to run: echo hi \(exec-[0-9a-f]+\)$/));
+    expect(box.logs).toContainEqual(expect.stringMatching(/^a host job from mac-a asks to run here: exec-[0-9a-f]+$/));
+    expect(box.logs.join("\n")).not.toContain("echo hi");
   }, 30_000);
 });
 

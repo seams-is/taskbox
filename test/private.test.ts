@@ -131,7 +131,7 @@ describe("the agent", () => {
     const dir = join(box.agent.d.paths.items, "job-9f2c01ab");
     expect(JSON.parse(readFileSync(join(dir, "payload.json"), "utf8"))).toEqual({ command: [] });
     // The box's person is told a paired Mac ran something, never what.
-    expect(box.notices.join("\n")).toContain("macbook ran: a private job (job-9f2c01ab)");
+    expect(box.notices.join("\n")).toContain("a host job from macbook runs here: job-9f2c01ab");
     expect(box.notices.join("\n")).not.toContain("test.sh");
     writeFileSync(folderIn(dir).log, "client x secrets of the trade\n");
     expect(box.agent.logOf("job-9f2c01ab", 0)).toEqual({ ok: false, why: "job-9f2c01ab is private: only macbook, which sent it, can read its log and outputs. To stop it: taskbox job cancel job-9f2c01ab" });

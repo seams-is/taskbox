@@ -45,10 +45,11 @@ describe("the copy table", () => {
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 
-  test("every entry is used: by say() in TS, or by Copy in the app", () => {
+  // An id is used when TS names it in quotes (say("id"), or an id chosen first and said after), or the app says it.
+  test("every entry is used: named in TS, or by Copy in the app", () => {
     const ts = files(join(REPO, "src"), ".ts").filter((f) => !f.includes("/src/copy/")).map((f) => readFileSync(f, "utf8")).join("\n");
     const sw = files(join(REPO, "app", "Sources"), ".swift").filter((f) => !f.endsWith("Copy.swift")).map((f) => readFileSync(f, "utf8")).join("\n");
-    const unused = entries.filter(([id, e]) => !ts.includes(`say("${id}"`) && !(e.app && sw.includes(`Copy.${swiftName(id)}`))).map(([id]) => id);
+    const unused = entries.filter(([id, e]) => !ts.includes(`"${id}"`) && !(e.app && sw.includes(`Copy.${swiftName(id)}`))).map(([id]) => id);
     expect(unused).toEqual([]);
   });
 });
@@ -119,8 +120,9 @@ describe("codes, not words", () => {
 });
 
 // The copy lint. Report mode: it lists, it doesn't fail, until a directory joins ENFORCED as its words move.
-// src/engine has its own, stricter check below, which every string there passes.
-const ENFORCED: string[] = ["src/copy", "src/shell", "app/Sources"];
+// src/engine and src/shell have their own, stricter check below, which every string there passes (this one
+// flags their codes too, such as why: "offline").
+const ENFORCED: string[] = ["src/copy", "src/shell/main.ts", "app/Sources"];
 const TS_SINK = /(\bwhy:|\brefused:|\breason:|\bdetail:|\bsaid:|\bfail\(|\bio\.out\(|\bno\()\s*[`"']/;
 // Swift: where the app shows or says a string, and a literal there with words of its own (Copy.swift aside).
 // Interpolations don't count, so "\(mac): \(text)" is layout, not words. A branch after ? or ?? counts once it

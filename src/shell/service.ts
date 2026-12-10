@@ -1,7 +1,7 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { say } from "../copy/copy.ts";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
@@ -27,7 +27,7 @@ import { bundleOf, vanished } from "./placement.ts";
 import { checkNow, dropOldUpdater, Restarter } from "./update/restart.ts";
 import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
 import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
-import { checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
+import { agentLog, checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
 import { type Connector, githubConnector, proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
@@ -404,8 +404,7 @@ export async function runAgent(exe: string): Promise<never> {
   const home = homedir();
   const paths = pathsFor(home);
   const uid = process.getuid!();
-  mkdirSync(dirname(paths.log), { recursive: true });
-  const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
+  const log = agentLog(paths.log, () => realClock.now());
   keepRunning((event, f) => void process.on(event, f), log);
   // Its app gone, or not the installed one: it stops cleanly and stays stopped; the app starts it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;

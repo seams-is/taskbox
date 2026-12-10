@@ -96,6 +96,12 @@ describe("taskbox update", () => {
     const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "Updates.swift"), "utf8");
     expect(swift).toContain(`static let checkNowName = "${CHECK_NOW}"`);
   });
+
+  test("the scheduled check is jittered: 60 to 75 minutes, a new interval each start", () => {
+    const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "Updates.swift"), "utf8");
+    expect(swift).toContain("updater.updateCheckInterval = Updates.interval(Double.random(in: 0..<1))");
+    expect(swift).toContain("static func interval(_ r: Double) -> TimeInterval { 3600 + 900 * min(max(r, 0), 1) }");
+  });
 });
 
 describe("from taskbox's own updater (v4.0.0-rc.5 and earlier)", () => {

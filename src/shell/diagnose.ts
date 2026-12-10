@@ -1,14 +1,40 @@
 // Diagnosing a Mac (docs/diagnose.md): its own log read by lines, by time or from an offset, the lines check
 // and vm list print, and taskbox report's one file. The same words in the CLI, in Taskbox's panels and in a report.
 import { say } from "../copy/copy.ts";
-import { closeSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { CHECK_INFO, OFFER_NAMES, type OfferRow } from "../engine/index.ts";
 const RELEASES_REPO = "seams-is/taskbox";
 
 export const LOG_MAX = 64 * 1024; // the most of the log one answer carries: it crosses to a paired Mac whole
 const SCAN_MAX = 4 * 1024 ** 2; // how far back --since looks
 export const REPORTS_KEPT = 10;
+
+// taskbox's own log, written a line at a time with its time first. Its folder only this account opens (0700) and
+// the file only it reads (0600); past LOG_ROTATE_BYTES the file moves to agent.log.1, replacing the one before,
+// so the log never grows without end. A follow reading past the new file's end starts it again at 0 (readLog).
+export const LOG_ROTATE_BYTES = 8 * 1024 ** 2;
+export function agentLog(file: string, now: () => number, max = LOG_ROTATE_BYTES): (line: string) => void {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(file), 0o700);
+  let size = 0;
+  try {
+    chmodSync(file, 0o600);
+    size = statSync(file).size;
+  } catch {}
+  return (line) => {
+    const text = `${new Date(now()).toISOString()} ${line}\n`;
+    const n = Buffer.byteLength(text);
+    if (size > 0 && size + n > max) {
+      try {
+        renameSync(file, `${file}.1`);
+      } catch {}
+      size = 0;
+    }
+    appendFileSync(file, text, { mode: 0o600 });
+    size += n;
+  };
+}
 
 export type LogWant = { lines: number } | { since: number } | { offset: number };
 // text: whole lines only; end: the offset after them, to follow on from; cut: older lines in the window left out.

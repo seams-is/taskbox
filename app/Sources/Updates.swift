@@ -1,4 +1,4 @@
-// Taskbox's updates, by Sparkle (sparkle-project.org): it reads the feed in Info.plist every hour, downloads a newer
+// Taskbox's updates, by Sparkle (sparkle-project.org): it reads the feed in Info.plist about hourly (a jittered 60 to 75 minutes), downloads a newer
 // release by itself and checks it (the EdDSA key the app pins, or the same Developer ID team), and this app installs it
 // at once and relaunches. The background process runs from inside the app: it restarts on the new version by
 // itself once no work runs, so an update never cuts a job. A candidate (an rc) takes candidates and releases; a
@@ -20,10 +20,16 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     // A dev build names no feed (app/build.sh), so it never updates itself to a release.
     guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
     controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+    // Each start, this Mac checks at its own interval, 60 to 75 minutes, so Macs that wake or start together don't
+    // all ask GitHub at the same moment, and the checks don't keep step with when a Mac is in use.
+    controller?.updater.updateCheckInterval = Updates.interval(Double.random(in: 0..<1))
     notify_register_dispatch(Updates.checkNowName, &token, .main) { _ in
       MainActor.assumeIsolated { Updates.shared.checkNow() }
     }
   }
+
+  // r in 0..<1: the base hour (SUScheduledCheckInterval in Info.plist) and up to a quarter of an hour more.
+  nonisolated static func interval(_ r: Double) -> TimeInterval { 3600 + 900 * min(max(r, 0), 1) }
 
   func checkNow() {
     controller?.updater.checkForUpdatesInBackground()
