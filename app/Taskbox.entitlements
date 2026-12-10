@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- A signed release only (app/build.sh fills in TEAMID and BUNDLEID): the app's own keychain access group, where
+       the person key and its pin live (PersonKey.swift). Its Developer ID provisioning profile authorises these. -->
+  <key>com.apple.application-identifier</key><string>TEAMID.BUNDLEID</string>
+  <key>com.apple.developer.team-identifier</key><string>TEAMID</string>
+  <key>keychain-access-groups</key><array><string>TEAMID.BUNDLEID</string></array>
+</dict>
+</plist>

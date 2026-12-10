@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import type { Runner } from "./run.ts";
+import { type Handover, handoverOf } from "./handover.ts";
 import { signsInProcess, skKeyProblem } from "./sshsig.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
@@ -18,8 +19,8 @@ export const IOREG = "/usr/sbin/ioreg";
 export const PEER_NS = "taskbox-peer";
 // The person key: a second Secure Enclave key, made by Taskbox.app with the access control .userPresence, so
 // each signature needs Touch ID or this Mac's login password, and every Mac can make one. Only the app signs
-// with it (person.ts, app/Sources/PersonKey.swift); it writes the public key here for the agent to pin.
-export const PERSON_PUB = "person.pub";
+// with it (person.ts, app/Sources/PersonKey.swift), and only the app reads it, from its protected keychain.
+export const PERSON_ARG = "--person-key";
 const SIGN_MS = 20_000;
 const LOCKED_MS = 10_000;
 // A new device key's label: taskbox-device, or taskbox-dev-device in a dev build, then a random tag, so no two
@@ -65,14 +66,18 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
   };
 }
 
-// This Mac's person key, as the public key line Taskbox.app wrote in dir; undefined until the app has made it.
-export function readPersonKey(dir: string): string | undefined {
-  try {
-    const key = readFileSync(join(dir, PERSON_PUB), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
-    return skKeyProblem(key) ? undefined : key;
-  } catch {
-    return undefined;
-  }
+// This Mac's person key, as the app at app prints it (Taskbox --person-key): its line, and changed when it isn't
+// the key pinned for this Mac, which the person must accept in the app first. undefined when the app can't say.
+// No file is read for it: a key put in this account's files is never taken. A second line says what became of
+// the key from before rc.6, while its handover to this one isn't done (handover.ts).
+export async function appPersonKey(run: Runner, app: string, home: string): Promise<{ key: string; changed?: true; handover?: Handover } | undefined> {
+  const r = await run([join(app, "Contents", "MacOS", "Taskbox"), PERSON_ARG], { limitMs: 30_000, maxBytes: 4_000, env: { HOME: home } }).catch(() => undefined);
+  const lines = r?.code === 0 ? r.stdout.trim().split("\n") : [];
+  const w = (lines[0] ?? "").trim().split(/\s+/);
+  const changed = w[0] === "changed";
+  const key = w.slice(changed ? 1 : 0, changed ? 3 : 2).join(" ");
+  const handover = handoverOf(lines[1]);
+  return skKeyProblem(key) ? undefined : { key, ...(changed ? { changed } : {}), ...(handover ? { handover } : {}) };
 }
 
 // Presence-free (-t none), so the background process can sign. The label is new (deviceLabel), so the one key

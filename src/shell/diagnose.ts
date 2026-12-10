@@ -72,6 +72,8 @@ const COMMANDS: Record<string, string> = {
   "Connect GitHub": "taskbox connect github",
   "Reconnect GitHub": "taskbox connect github",
   "Open installer": `open https://github.com/${RELEASES_REPO}/releases/latest, then open the Taskbox pkg`,
+  [say("app.accept-key")]: say("cli.accept-key"),
+  [say("app.hand-over-key")]: say("cli.hand-over-key"),
 };
 export const commandFor = (action: string) => COMMANDS[action] ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);

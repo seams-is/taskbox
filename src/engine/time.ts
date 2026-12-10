@@ -16,7 +16,7 @@ export const BEAT_GRACE_MS = 5 * M; // a heartbeat past its deadline plus this r
 export const RESTARTS_TO_REPORT = 3; // restarts within the window read Failing (beat.ts)
 export const RESTARTS_WINDOW_MS = 6 * H;
 export const SKEW_MS = 5 * M; // a signed request more than 5 min off is refused
-// Connect GitHub (C1-C6): the person has 10 minutes in the browser to make the App, and the connect's lease adds
+// Connect GitHub (GH1-GH6): the person has 10 minutes in the browser to make the App, and the connect's lease adds
 // a minute, so the shell's own wait always ends first; then up to 2 minutes to check the App GitHub sent back.
 export const CONNECT_WAIT_MS = 10 * M;
 export const CONNECT_MS = CONNECT_WAIT_MS + M;

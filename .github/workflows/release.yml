@@ -76,11 +76,16 @@ jobs:
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          DEVELOPER_ID_PROFILE: ${{ secrets.DEVELOPER_ID_PROFILE }}
         run: |
           set -euo pipefail
+          # The app's Developer ID provisioning profile, which lets it keep the person key in its own keychain group.
+          [ -n "$DEVELOPER_ID_PROFILE" ] || { echo "::error::the DEVELOPER_ID_PROFILE secret is missing: add the Developer ID provisioning profile (Keychain Sharing) with release/setup-github.sh"; exit 1; }
+          export PROFILE="$RUNNER_TEMP/taskbox.provisionprofile"
+          printf '%s' "$DEVELOPER_ID_PROFILE" | base64 -D > "$PROFILE"
           export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
           (umask 077 && printf '%s\n' "$NOTARY_KEY" > "$NOTARY_KEY_FILE")
-          trap 'rm -f "$NOTARY_KEY_FILE"' EXIT
+          trap 'rm -f "$NOTARY_KEY_FILE" "$PROFILE"' EXIT
           release/build.sh "$RUNNER_TEMP/out" --notarize
           rm -f "$RUNNER_TEMP/out/engine"
       - name: The zip signed for Sparkle, and the appcast with it

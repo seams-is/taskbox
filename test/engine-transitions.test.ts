@@ -570,6 +570,40 @@ describe("Pairing", () => {
     expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
   });
 
+  test("P8: a paired Mac hands its own person key over, from the one pinned, with the shell's check; nothing else moves it", () => {
+    const b = installed();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B, person: "person-b-1" });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
+    const over = (by: ReturnType<Box["from"]>, old: string, next: string) => ({ type: "hand-over" as const, by, peer: MAC_B, old, new: next, sig: "s" });
+    const checked = b.from(MAC_B);
+    b.no(over(b.from(MAC_B, KEY_B, false), "person-b-1", "person-b-2"), /without its old key's signature/);
+    b.no(over(b.from(MAC_C), "person-b-1", "person-b-2"), /isn't paired/);
+    b.no(over(checked, "person-b-0", "person-b-2"), /doesn't have for it/);
+    expect(b.ok(over(checked, "person-b-1", "person-b-2")).fired).toEqual(["P8(mac-b)"]);
+    expect(b.m.peers[MAC_B]?.personKey).toBe("person-b-2");
+    // Sent again: taken, and nothing changes.
+    b.ok(over(checked, "person-b-1", "person-b-2"));
+    expect(b.m.peers[MAC_B]?.personKey).toBe("person-b-2");
+  });
+
+  test("P9: this Mac marks the paired Macs still pinning its old person key until each takes it; unpairing or pairing again clears it", () => {
+    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    expect(b.ok({ type: "handover-due", peer: MAC_B }).fired).toEqual(["P9(mac-b)"]);
+    b.ok({ type: "handover-due", peer: MAC_C, lost: true });
+    expect([b.m.peers[MAC_B]?.handover, b.m.peers[MAC_C]?.handover]).toEqual(["due", "lost"]);
+    expect(view(b.m, b.now).needsYou.map((n) => n.mac)).toEqual([MAC_C]);
+    b.ok({ type: "handover-taken", peer: MAC_B });
+    expect(b.m.peers[MAC_B]?.handover).toBeUndefined();
+    b.ok({ type: "unpair", by: b.me(), peer: MAC_C });
+    expect(b.m.peers[MAC_C]?.handover).toBeUndefined();
+    b.ok({ type: "handover-due", peer: MAC_B, lost: true });
+    b.ok({ type: "peer-removed", peer: MAC_B });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B });
+    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
+    expect(b.m.peers[MAC_B]?.handover).toBeUndefined();
+    b.no({ type: "handover-due", peer: "mac-z" }, /./);
+  });
+
   test("P.read: a paired Mac's answer is kept as its latest read, and asks for nothing", () => {
     const b = paired(installed());
     const r = answer(b, MAC_B, { items: [{ id: "j9", state: "running", from: BOX, kind: "linux" }] });
@@ -1247,13 +1281,13 @@ describe("Retention: W.files, B.prune", () => {
   });
 });
 
-describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
+describe("Connect GitHub: GH1-GH6, GH.woke, RQ3", () => {
   const ORG = "an-org";
   const APP = "an-org-runners-1f2e";
   const gh = (b: Box) => b.m.settings.needs.github;
   const connect = (b: Box) => b.ok({ type: "connect-github", by: b.me(), org: ORG });
 
-  test("C1: a person here opens GitHub's page to make the App; asked again, it starts over", () => {
+  test("GH1: a person here opens GitHub's page to make the App; asked again, it starts over", () => {
     const b = installed();
     const r = connect(b);
     expect(gh(b)).toMatchObject({ state: "waiting-for-browser", org: ORG, attempt: b.now, until: b.now + CONNECT_MS, detail: say("connect.browser", { org: ORG }) });
@@ -1269,7 +1303,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     new Box().no({ type: "connect-github", by: new Box().me(), org: ORG }, /isn't set up/);
   });
 
-  test("C2, C3: GitHub sends the App back, taskbox checks and keeps it, and GitHub is judged as ever (RQ)", () => {
+  test("GH2, GH3: GitHub sends the App back, taskbox checks and keeps it, and GitHub is judged as ever (RQ)", () => {
     const b = installed();
     connect(b);
     const attempt = b.now;
@@ -1287,7 +1321,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     expect(gh(b).state).toBe("doing");
   });
 
-  test("C4: a connect that fails says what happened and what to do; RQ3: a read meanwhile changes nothing", () => {
+  test("GH4: a connect that fails says what happened and what to do; RQ3: a read meanwhile changes nothing", () => {
     const cases = [
       [{ reason: "timeout" }, say("connect.timeout", { org: ORG })],
       [{ reason: "unreachable", app: APP, why: "GitHub answered 502" }, say("connect.unreachable", { app: APP, why: "GitHub answered 502", org: ORG })],
@@ -1309,7 +1343,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     installed().no({ type: "requirement", need: "tools", state: "created" }, /connect-only/);
   });
 
-  test("C5: the connect's lease runs out: 11 minutes in the browser, 2 to check what came back", () => {
+  test("GH5: the connect's lease runs out: 11 minutes in the browser, 2 to check what came back", () => {
     const b = installed();
     connect(b);
     b.tick(CONNECT_MS - S);
@@ -1323,7 +1357,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.slow", { org: ORG }) });
   });
 
-  test("C6: taskbox restarting ends the connect; C.woke: a sleep moves its time on", () => {
+  test("GH6: taskbox restarting ends the connect; GH.woke: a sleep moves its time on", () => {
     const b = installed();
     connect(b);
     const until = gh(b).until!;
@@ -1332,7 +1366,20 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     b.tick(2 * M);
     expect(gh(b).state).toBe("waiting-for-browser");
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
-    expect(r.fired).toContain("C6(github)");
+    expect(r.fired).toContain("GH6(github)");
     expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.restarted", { org: ORG }) });
   });
+});
+
+// One id names one thing across the engine and the generated spec: a row id is reused only by the same row
+// declared for another trigger or state (one dimension), and the computed and observed transitions have ids of
+// their own. Session's rows are its observed transitions, taken as rows, so they share their ids.
+test("every row and transition id names one thing", () => {
+  const dims = new Map<string, Set<string>>();
+  for (const r of ROWS) dims.set(r.id, (dims.get(r.id) ?? new Set()).add(r.dim));
+  expect([...dims].filter(([, d]) => d.size > 1).map(([id]) => id)).toEqual([]);
+  const computed = [...CAPACITY_TRANSITIONS, ...HEALTH_TRANSITIONS, ...REACH_TRANSITIONS, ...SESSION_TRANSITIONS].map((t) => t.id);
+  expect(computed.filter((id, i) => computed.indexOf(id) !== i)).toEqual([]);
+  const clash = computed.filter((id) => dims.has(id) && !(SESSION_TRANSITIONS.some((t) => t.id === id) && dims.get(id)!.has("session")));
+  expect(clash).toEqual([]);
 });
