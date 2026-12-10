@@ -1,9 +1,10 @@
 // What the signer reads a release with: its tarball, read with no tool, and the git tree ID of a folder.
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readTar, Refused } from "../src/release/unpack.ts";
 import { gitTreeSha } from "../src/release/tree.ts";
+import { tmp } from "./tmpclean.ts";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
@@ -70,17 +71,23 @@ describe("the tar reader", () => {
     for (const name of ["taskbox/./x", "taskbox/../x", "taskbox/a/../x", "taskbox/-x"]) expect(() => readTar(tgz([{ name, body: "x" }]))).toThrow(Refused);
   });
 
-  test("a real git archive of a commit reads", () => {
-    const tar = Bun.spawnSync(["git", "archive", "--format=tar", "--prefix=taskbox/", "HEAD", "package.json", ".gitignore"], { cwd: join(import.meta.dir, "..") });
+  // A repo of its own, so it reads anywhere, a copy of this one without .git too (as a test VM gets it).
+  test.serial("a real git archive of a commit reads", () => {
+    const dir = tmp("taskbox-archive-");
+    writeFileSync(join(dir, "package.json"), "{}\n");
+    writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+    const git = (...a: string[]) => Bun.spawnSync(["/usr/bin/git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: dir });
+    for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "a commit"]]) expect(git(...a).exitCode).toBe(0);
+    const tar = git("archive", "--format=tar", "--prefix=taskbox/", "HEAD");
     expect(tar.exitCode).toBe(0);
     expect(readTar(Bun.gzipSync(new Uint8Array(tar.stdout))).map((e) => e.path).sort()).toEqual([".gitignore", "package.json"]);
-  });
+  }, 30_000);
 
 });
 
 describe("the tree", () => {
   test.serial("is git's tree ID of the files, with the executable bit", () => {
-    const dir = mkdtempSync(join(process.env.TMPDIR!, "taskbox-tree-"));
+    const dir = tmp("taskbox-tree-");
     writeFileSync(join(dir, "a.txt"), "hello\n");
     mkdirSync(join(dir, "b"));
     writeFileSync(join(dir, "b", "run.sh"), "#!/bin/sh\n", { mode: 0o755 });

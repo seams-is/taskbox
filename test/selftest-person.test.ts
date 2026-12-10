@@ -1,9 +1,9 @@
 // selftest-person.sh's agent half: the text a person signs, and an agent pinning that key taking the signature.
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { personKey } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const run = (...a: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "..", "release", "selftest-person.ts"), ...a]);
 
@@ -12,7 +12,7 @@ test("a signature over its text is taken; one over other text, or by another key
   const text = run("text", at).stdout.toString();
   expect(text).toBe(`taskbox-person v1\nvm\nvm\nremove\nvm\n${at}\n`);
   const k = personKey();
-  const dir = mkdtempSync(join(tmpdir(), "selftest-person-"));
+  const dir = tmp("selftest-person-");
   writeFileSync(join(dir, "good"), await k.sign(text));
   writeFileSync(join(dir, "other"), await k.sign(`${text}x`));
   const ok = run("check", at, k.key, join(dir, "good"));

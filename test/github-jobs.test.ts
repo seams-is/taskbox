@@ -2,8 +2,7 @@
 // App's JWT and the installation token. The real agent and engine, the real VM executor and hub, on a fake Mac.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { progressText, status } from "../src/engine/index.ts";
 import { Agent } from "../src/shell/agent.ts";
@@ -16,6 +15,7 @@ import { GITHUB_MAX_MINUTES, jobHasSecrets, RUNNER_POLL_MS, VmExecutor } from ".
 import { Tart } from "../src/shell/work/tart.ts";
 import { FakeClock, FakeHost, installed, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
+import { tmp } from "./tmpclean.ts";
 
 const APP_ID = 4242;
 const ORG = "acme";
@@ -87,7 +87,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   servers.add(g);
   const clock = new FakeClock();
   const mac = new FakeMac();
-  const dir = mkdtempSync(join(tmpdir(), "ghjobs-"));
+  const dir = tmp("ghjobs-");
   mkdirSync(join(dir, "github"), { recursive: true });
   writeFileSync(join(dir, "github", "app.json"), JSON.stringify({ org: ORG, appId: APP_ID, slug: "acme-box-runners-0a1b" }));
   writeFileSync(join(dir, "github", "app.pem"), PEM);
@@ -101,7 +101,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   const paths = pathsFor(dir, join(dir, "state"));
   const host = new FakeHost();
   const agent = new Agent({
-    paths, clock, self: { name: "taskbox-1", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("taskbox-1"), executors: [vm],
+    paths, clock, self: { name: "the-box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("the-box"), executors: [vm],
     lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l),
   });
   await agent.start({ loop: false });
@@ -337,7 +337,7 @@ describe("the job message", () => {
 
 describe("the pinned runners", () => {
   test("downloaded by hash into the tools folder, kept when already there, refused when the hash differs", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "runners-"));
+    const dir = tmp("runners-");
     const body = Buffer.from("runner-bytes");
     const sha = createHash("sha256").update(body).digest("hex");
     const pins = { linux: { version: "1.0.0", url: "https://example.invalid/l.tgz", sha256: sha }, macos: { version: "1.0.0", url: "https://example.invalid/m.tgz", sha256: sha } };

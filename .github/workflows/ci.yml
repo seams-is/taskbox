@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   # Every timer in src goes through the clock (src/shell/clock.ts), so the fake clock drives them all. The
-  # second run, bun test --concurrent, shows a test that leans on real time or on another test's state.
+  # second run, bun test --concurrent, shows a test that leans on real time or on another test's state. The
+  # benchmarks' timing budgets are checked in a run of their own, where nothing else loads the machine.
   test:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -32,6 +33,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test
       - run: bun test --concurrent
+      - run: bun test test/bench.test.ts
+        env:
+          TASKBOX_BENCH: "1"
 
   # The engine compiled to one binary, as v4.0.0's app carries it. test/compiled.test.ts keeps src
   # from reading its own tree.

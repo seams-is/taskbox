@@ -4,14 +4,15 @@
 // A Mac without taskbox's pkg has no setuid Softnet, so the VM uses Tart's own network here; nothing else may.
 // TASKBOX_TART names Tart (default ~/.tart/bin/tart.app/Contents/MacOS/tart) and TASKBOX_REAL_IMAGE the image.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { Fact, Service } from "../src/engine/index.ts";
 import { realClock } from "../src/shell/clock.ts";
 import type { ExecutorCtx } from "../src/shell/effects.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 import { realProcs, Tart, workExecutors } from "../src/shell/work/index.ts";
+import { tmp } from "./tmpclean.ts";
 
 const ON = process.env.TASKBOX_REAL_TART === "1";
 const home = userInfo().homedir;
@@ -22,7 +23,7 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
   "a real service: a Python app in a Linux VM, a quick tunnel, live only once fetched from outside, then closed",
   async () => {
     const procs = realProcs(realClock);
-    const root = mkdtempSync(join(tmpdir(), "serve-real-"));
+    const root = tmp("serve-real-");
     const tartConfig = { bin: BIN, home, softnet: null, tartHome: join(home, ".tart") };
     const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, state: join(root, "state"), noSecrets: () => false });
     const id = `svc-real-${realClock.now().toString(36)}`;

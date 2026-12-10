@@ -1,6 +1,6 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
-// never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
+// never uses sudo. A command names another Mac as its last word: taskbox pause mac-b.
 //
 // One table (COMMANDS, below) holds every command: its name, arguments, flags, help line and handler. Help is
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are

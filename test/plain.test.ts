@@ -1,14 +1,15 @@
 // Text from a job or another Mac, shown safely (src/shell/plain.ts, app/Sources/Plain.swift): hostile strings
 // reach a terminal, a job's log and the app as visible text, never as escapes the reader's terminal acts on.
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { plain } from "../src/shell/plain.ts";
 import { type Io, main } from "../src/shell/main.ts";
 import { clean } from "../src/shell/work/progress.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { NOTE } from "../src/shell/work/folder.ts";
 import { item, rig } from "./work-fake.ts";
+import { buildSwift, run, source, SWIFTC } from "./swift-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const ESC = "\u001b";
 // What a hostile job prints: clipboard, link, title, cursor and screen, 8-bit CSI, CR overwrite, bidi, zero-width.
@@ -95,26 +96,22 @@ describe("a job's log takes its lines in plain", () => {
   });
 });
 
-const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
-describe.skipIf(!swiftc)("the app's Plain.swift", () => {
-  const dir = mkdtempSync("/tmp/tb-plain-");
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  test("the same rules as the CLI, on every string of an answer, keys too", () => {
-    writeFileSync(
-      join(dir, "main.swift"),
-      `import Foundation
+describe.skipIf(!SWIFTC)("the app's Plain.swift", () => {
+  test("the same rules as the CLI, on every string of an answer, keys too", async () => {
+    const { bin, warnings } = await buildSwift({
+      dir: tmp("plain-swift-"),
+      name: "plain",
+      sources: [source("Plain.swift")],
+      main: `import Foundation
 let input = FileHandle.standardInput.readDataToEndOfFile()
 let strings = try! JSONSerialization.jsonObject(with: input) as! [String]
 let texts = strings.map(Plain.text)
 let line = Plain.line(try! JSONSerialization.data(withJSONObject: ["view": ["t": strings], strings[6]: 1, "n": 1765262400123, "b": true]))
 print(String(data: try! JSONSerialization.data(withJSONObject: ["texts": texts, "line": String(data: line, encoding: .utf8)!]), encoding: .utf8)!)
 `,
-    );
-    const bin = join(dir, "plain");
-    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-swift-version", "6", "-o", bin, join(import.meta.dir, "../app/Sources/Plain.swift"), join(dir, "main.swift")]);
-    expect(built.stderr.toString()).toBe("");
-    const got = JSON.parse(Bun.spawnSync([bin], { stdin: Buffer.from(JSON.stringify(HOSTILE)) }).stdout.toString());
+    });
+    expect(warnings).toBe("");
+    const got = JSON.parse((await run([bin], { stdin: JSON.stringify(HOSTILE) })).stdout);
     expect(got.texts).toEqual(HOSTILE.map(plain));
     expect(JSON.parse(got.line)).toEqual({ view: { t: HOSTILE.map(plain) }, [plain(HOSTILE[6]!)]: 1, n: 1765262400123, b: true });
   }, 120_000);

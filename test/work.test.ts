@@ -1,8 +1,7 @@
 // The work executors against a fake Mac: host jobs, VM jobs and sandboxes, warm runner VMs, the shared guard,
 // and what they report to the engine. test/work-real.test.ts runs one real Linux VM, by choice.
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installed } from "./engine-kit.ts";
 import { FakeClock, FakeHost, installed as installShell, Net, personDep, testKey } from "./shell-kit.ts";
@@ -18,6 +17,7 @@ import { LINUX_DNS, MACOS_DNS } from "../src/shell/work/vm.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync } from "node:fs";
 import { FakeVm, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
+import { tmp } from "./tmpclean.ts";
 
 // The code's archive as the submitting Mac sent it: in the item's own folder, with its size and hash.
 const sent = (root: string, id: string, bytes = "tar") => {
@@ -60,7 +60,7 @@ describe("host work", () => {
   test("host jobs that run at once each get their own working folder and TMPDIR, made fresh, and both go when it ends", async () => {
     const r = rig();
     // A link planted where a job's tmp/ goes is replaced, never followed.
-    const elsewhere = mkdtempSync(join(tmpdir(), "elsewhere-"));
+    const elsewhere = tmp("elsewhere-");
     writeFileSync(join(elsewhere, "keep"), "x");
     mkdirSync(join(r.root, "items", "j2"), { recursive: true, mode: 0o700 });
     symlinkSync(elsewhere, join(r.root, "items", "j2", "tmp"));
@@ -477,7 +477,7 @@ describe("in the shell's agent", () => {
   test("a host job and a Linux job, submitted with their payloads, run to Done through the real agent and these executors", async () => {
     const clock = new FakeClock();
     const r = rig();
-    const dir = mkdtempSync(join(tmpdir(), "work-agent-"));
+    const dir = tmp("work-agent-");
     const paths = pathsFor(dir, join(dir, "state"));
     const agent = new Agent({
       paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host: new FakeHost(), transport: new Net().transportFor("box"),
@@ -534,7 +534,7 @@ describe("pieces", () => {
   };
 
   test("a macOS guest: every network service, a disabled one too, asks the public resolvers", () => {
-    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    const d = tmp("tb-dns-");
     stub(d, "networksetup", `if [ "$1" = -listallnetworkservices ]; then printf 'An asterisk (*) denotes that a network service is disabled.\\nEthernet\\n*Wi-Fi\\n'; else echo "$@" >> ${d}/set; fi`);
     const r = guestSh(MACOS_DNS, { "/usr/sbin/networksetup": join(d, "networksetup") }, d);
     expect(r.status).toBe(0);
@@ -542,13 +542,13 @@ describe("pieces", () => {
   });
 
   test("a macOS guest that can't set a service's DNS fails its seal", () => {
-    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    const d = tmp("tb-dns-");
     stub(d, "networksetup", `if [ "$1" = -listallnetworkservices ]; then printf 'header\\nEthernet\\n'; else exit 4; fi`);
     expect(guestSh(MACOS_DNS, { "/usr/sbin/networksetup": join(d, "networksetup") }, d).status).not.toBe(0);
   });
 
   test("a Linux guest: systemd-resolved asks the public resolvers for every name, and restarts", () => {
-    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    const d = tmp("tb-dns-");
     mkdirSync(join(d, "run/systemd/resolve"), { recursive: true });
     stub(d, "systemctl", `echo "$@" >> ${d}/systemctl.log`);
     const r = guestSh(LINUX_DNS, { "/run/": `${d}/run/`, "/etc/": `${d}/etc/` }, d);
@@ -558,7 +558,7 @@ describe("pieces", () => {
   });
 
   test("a Linux guest without systemd-resolved gets a plain resolv.conf", () => {
-    const d = mkdtempSync(join(tmpdir(), "tb-dns-"));
+    const d = tmp("tb-dns-");
     mkdirSync(join(d, "etc"));
     writeFileSync(join(d, "etc/resolv.conf"), "nameserver 192.168.64.1\n");
     const r = guestSh(LINUX_DNS, { "/run/": `${d}/run/`, "/etc/": `${d}/etc/` }, d);

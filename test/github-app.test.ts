@@ -2,8 +2,7 @@
 // answers checked, and the listener on 127.0.0.1.
 import { describe, expect, test } from "bun:test";
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type ConnectFact, githubConnector } from "../src/shell/setup/github.ts";
 import { say } from "../src/copy/copy.ts";
@@ -11,6 +10,7 @@ import { CONNECT_WAIT_MS } from "../src/engine/index.ts";
 import { appJwt, appName, conversionProblem, hookProblem, installationProblem, installationsOf, manifestFor, publicProblem, startPage } from "../src/shell/setup/github-app.ts";
 import { type ListenEvent, serveOnce, setupProblem } from "../src/shell/setup/listen.ts";
 import { FakeClock } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const PEMS = [newKey().privateKey];
@@ -168,7 +168,7 @@ describe("the App's JWT", () => {
 
 describe("Connect GitHub, in the agent", () => {
   test("the start page's token goes to the browser in a private file; what GitHub sends back is reported, never kept unchecked", async () => {
-    const support = mkdtempSync(join(tmpdir(), "connect-"));
+    const support = tmp("connect-");
     const opened: string[] = [];
     let got: (f: string) => void = () => {};
     const first = new Promise<string>((r) => (got = r));
@@ -196,7 +196,7 @@ describe("Connect GitHub, in the agent", () => {
   });
 
   test("nothing comes back within its time: it says so; a newer connect stops an older one, whose facts are dropped", async () => {
-    const support = mkdtempSync(join(tmpdir(), "connect-"));
+    const support = tmp("connect-");
     const clock = new FakeClock();
     const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 500 }) };
     const facts: ConnectFact[] = [];

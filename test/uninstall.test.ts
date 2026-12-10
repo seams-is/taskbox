@@ -1,21 +1,17 @@
 // Remove's root step (app/Sources/Uninstall.swift), run on a made-up Mac in a temp folder: it takes away exactly
 // what the pkg placed as root, says each thing it removed, acts only in folders of root's alone, follows no
 // symlink, and leaves anything else.
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tmp } from "./tmpclean.ts";
 
 const SWIFT = join(import.meta.dir, "../app/Sources/Uninstall.swift");
 // The script's text, as the app hands it to root.
 const uninstallScript = (): string => /static let script = #"""\n([\s\S]*?)\n"""#/.exec(readFileSync(SWIFT, "utf8"))![1]!;
-const SCRIPT = join(mkdtempSync(join(tmpdir(), "uninstall-script-")), "uninstall");
+const SCRIPT = join(tmp("uninstall-script-"), "uninstall");
 writeFileSync(SCRIPT, uninstallScript());
-const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-});
 
 const there = (p: string) => {
   try {
@@ -28,8 +24,7 @@ const there = (p: string) => {
 
 // The Mac as the pkg leaves it: the link, Softnet in root's closed folder, the record, the receipt.
 function mac(o: { receipt?: boolean } = {}): string {
-  const r = mkdtempSync(join(tmpdir(), "uninstall-"));
-  dirs.push(r);
+  const r = tmp("uninstall-");
   const dir = join(r, "Library/Application Support/Taskbox");
   mkdirSync(join(dir, "network"), { recursive: true });
   chmodSync(dir, 0o755);

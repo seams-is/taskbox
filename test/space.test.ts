@@ -2,7 +2,6 @@
 // services wait for setup with the numbers and one action, host work runs, and freeing space makes them active
 // on the next turn with nothing pressed. A Mac stuck in setup on rc.3 over it comes out set up.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { say } from "../src/copy/copy.ts";
@@ -14,6 +13,7 @@ import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
 import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, installed, MAC_B } from "./engine-kit.ts";
 import { ACCOUNT, FakeClock, mac, offersYes } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const rows = (m: Model) => Object.fromEntries(offerRows(m).map((r) => [r.type, r.state]));
 
@@ -130,7 +130,7 @@ async function box(dir?: string) {
   const a = mac("box", { clock: new FakeClock(), ...(dir ? { dir } : {}) });
   await a.agent.start({ loop: false });
   const h = new Host(fakeMac(22e9).host);
-  const d = mkdtempSync(join(tmpdir(), "space-"));
+  const d = tmp("space-");
   const b = fileBinding(join(d, "binding.json"), join(d, "none"));
   const handle = localHandler(a.agent, h, b, "4.0.0");
   const call = (req: Record<string, unknown>) => new Promise<Record<string, unknown>>((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {}));
@@ -161,7 +161,7 @@ describe("setup on a Mac short on space", () => {
 
 describe("an rc.3 Mac stuck in setup on the old disk check", () => {
   test("after the update it comes out set up, with nothing asked of the person", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "rc3-"));
+    const dir = tmp("rc3-");
     const m = create({ name: "box", uid: 501 }, "4.0.0-rc.3");
     const done = { state: "done" as const };
     m.install = {

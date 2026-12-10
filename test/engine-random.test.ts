@@ -174,7 +174,8 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
   return { taken, refused };
 }
 
-test("random events never break an invariant", () => {
+// Each walk replays 7,500 steps: serial, with room for a loaded machine (test/setup.ts).
+test.serial("random events never break an invariant", () => {
   const fired = new Set<string>();
   for (const seed of [1, 7, 42, 2026, 31337]) {
     const { taken, refused } = walk(seed, 1500, fired);
@@ -184,11 +185,11 @@ test("random events never break an invariant", () => {
   // The walk reaches deep: most declared rows fire at least once.
   const ids = new Set(ROWS.map((r) => r.id));
   expect(fired.size / ids.size).toBeGreaterThan(0.8);
-});
+}, 120_000);
 
 // A row that works out its state as it fires declares every state it may give (reaches), which the spec prints:
 // over the walks, each gives only states it declared, so the declaration can't drift from the code.
-test("a row's worked-out state is always one it declares", () => {
+test.serial("a row's worked-out state is always one it declares", () => {
   const worked = ROWS.filter((r) => typeof r.to === "function");
   const gave = new Map<string, Set<string>>();
   const real = worked.map((r) => r.to as (c: Ctx) => string);
@@ -207,4 +208,4 @@ test("a row's worked-out state is always one it declares", () => {
     worked.forEach((r, i) => ((r as Row).to = real[i]!));
   }
   expect([...gave.keys()].sort()).toEqual(worked.map((r) => r.id).sort());
-});
+}, 120_000);

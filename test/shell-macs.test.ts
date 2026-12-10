@@ -1,7 +1,5 @@
 // Add a Mac's list: the tailnet's Macs from Tailscale's own status, and taskbox pair picking from it.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listMacs, macsOf, pick } from "../src/shell/macs.ts";
 import { type Io, main } from "../src/shell/main.ts";
@@ -9,6 +7,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Peer, StatusRead } from "../src/shell/tailnet.ts";
 import { confirm, FakeClock, installed, mac, type Mac, Net, settle } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const HOUR = 3_600_000;
 const TN = ["", "tail1234", "ts", "net"].join("."); // a MagicDNS suffix, built so the PR check's name search passes it
@@ -87,7 +86,7 @@ async function pairable(read: () => StatusRead) {
 }
 
 function cliOn(m: Mac, read: () => StatusRead, o: { tty?: boolean; answers?: string[] } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "cli-"));
+  const dir = tmp("cli-");
   const h = { tailnet: async () => read() } as never;
   const handle = localHandler(m.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
