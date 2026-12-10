@@ -261,7 +261,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
-    // GitHub's page to make an App opens only when a person here asked (C1), and a connect under way is GitHub's,
+    // GitHub's page to make an App opens only when a person here asked (GH1), and a connect under way is GitHub's,
     // with its attempt and a lease no longer than the browser's time; Tart's need never connects.
     n: 23, name: "GitHub is connected only when a person here asks",
     check: (m, c) => {

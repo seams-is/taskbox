@@ -311,7 +311,7 @@ function failedText(c: Ctx): string {
 function connectRows(): Row[] {
   return [
     {
-      id: "C1", dim: "need", on: ["connect-github"], from: NEED_STATES, to: "waiting-for-browser",
+      id: "GH1", dim: "need", on: ["connect-github"], from: NEED_STATES, to: "waiting-for-browser",
       guard: (c) => {
         const org = E<"connect-github">(c).org;
         if (c.key !== "github") return "not-github";
@@ -326,22 +326,22 @@ function connectRows(): Row[] {
       },
     },
     {
-      id: "C2", dim: "need", on: ["connect-back"], from: ["waiting-for-browser"], to: "created", guard: ours,
+      id: "GH2", dim: "need", on: ["connect-back"], from: ["waiting-for-browser"], to: "created", guard: ours,
       run: (c) => void Object.assign(gh(c), { until: c.now + CONNECT_CHECK_MS, detail: say("connect.checking") }),
     },
-    { id: "C3", dim: "need", on: ["connect-made"], from: CONNECTING, to: "doing", guard: ours, run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })) },
-    { id: "C4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c)) },
+    { id: "GH3", dim: "need", on: ["connect-made"], from: CONNECTING, to: "doing", guard: ours, run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })) },
+    { id: "GH4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c)) },
     // The lease ran out: the browser never sent the App back, or checking it took too long.
     {
-      id: "C5", dim: "need", on: ["tick"], from: CONNECTING, to: "failed",
+      id: "GH5", dim: "need", on: ["tick"], from: CONNECTING, to: "failed",
       guard: (c) => (c.now >= (gh(c).until ?? 0) ? undefined : "lease-current"),
       run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! })),
     },
     // taskbox restarted: the page that waited for GitHub went with it.
-    { id: "C6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! })) },
+    { id: "GH6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! })) },
     // The Mac slept: the connect's time moves on by it, as the shell's own wait does.
     {
-      id: "C.woke", dim: "need", on: ["woke"], from: CONNECTING, to: KEEP,
+      id: "GH.woke", dim: "need", on: ["woke"], from: CONNECTING, to: KEEP,
       guard: (c) => asleep(c) ?? (c.key === "github" ? undefined : "not-github"),
       run: (c) => void (gh(c).until! += E<"woke">(c).slept),
     },
@@ -379,7 +379,7 @@ const setupRows: Row[] = [
     },
   },
   // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer. While
-  // GitHub is being connected in the browser, the connect's rows write it instead (RQ3, C1-C6).
+  // GitHub is being connected in the browser, the connect's rows write it instead (RQ3, GH1-GH6).
   {
     id: "RQ", dim: "need", on: ["requirement"], from: JUDGED, to: (c) => E<"requirement">(c).state, reaches: JUDGED,
     guard: (c) => (!c.m.install.account ? say("install.not-set-up") : CONNECTING.includes(E<"requirement">(c).state) ? "connect-only" : undefined),

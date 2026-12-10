@@ -93,7 +93,7 @@ export interface ConnectDeps {
   log?(line: string): void;
 }
 
-// What a connect reports to the engine (rows C2-C4).
+// What a connect reports to the engine (rows GH2-GH4).
 export type ConnectFact = Extract<Fact, { type: "connect-back" | "connect-made" | "connect-failed" }>;
 type Told = ConnectFact extends infer F ? (F extends unknown ? Omit<F, "attempt"> : never) : never;
 export type Connector = (e: { org: string; attempt: number }, report: (f: ConnectFact) => void) => Promise<void>;

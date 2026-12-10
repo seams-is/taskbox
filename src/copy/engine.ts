@@ -57,7 +57,7 @@ export const ENGINE = {
   "need.github-checking": { kind: "progress", text: "checking the GitHub connection" },
   "need.tools": { kind: "progress", text: "getting Tart ready for VMs" },
   "need.github": { kind: "fix", text: "GitHub isn't connected yet" },
-  // Connect GitHub (rows C1-C6): what the person does in the browser, and how a connect ended.
+  // Connect GitHub (rows GH1-GH6): what the person does in the browser, and how a connect ended.
   "connect.browser": { kind: "progress", text: "your browser opened GitHub to make this Mac's App for {org}: click Create GitHub App there (you need to be an owner of {org}). taskbox waits 10 minutes" },
   "connect.checking": { kind: "progress", text: "GitHub sent the App back: taskbox is checking it" },
   "connect.made": { kind: "progress", text: "made {app}. On the page that opened, choose Only select repositories, pick the repositories whose jobs this Mac runs, and click Install" },
