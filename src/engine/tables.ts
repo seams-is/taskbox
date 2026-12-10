@@ -3,16 +3,16 @@
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
 import { say } from "../copy/copy.ts";
-import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
+import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
 import {
-  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
+  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
 import { ACTIVE, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
-export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
+export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "box";
 export interface Cascade {
   to: "done" | "failed" | "cancelled" | "closed";
   reason: string;
@@ -26,8 +26,9 @@ export interface Ctx {
   out: Effect[];
   go: (id: string, key: string, data?: Cascade) => void; // fire another declared row
 }
-// A guard's refusal: its words, and a code when a caller acts on it (engine.ts CODES).
-export type Why = string | { why: string; code: Code };
+// A guard's refusal: its words, and a code when a caller acts on it (engine.ts CODES). late: a fact that came
+// after what it reports on had moved on (a connect's answer after a newer one began): expected, never a bug.
+export type Why = string | { why: string; code?: Code; late?: true };
 export interface Row {
   id: string;
   dim: RowDim;
@@ -49,6 +50,10 @@ const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.
 export const KEEP = "=";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+// Ids taskbox gives its own: a warm VM is tb-warm-HEX, and the GitHub job it takes gh-warm-HEX (work/vm.ts). No
+// job or service sent here may take one, so none shares a VM name or an id with GitHub's runners. Any case: the
+// disk under Tart's VMs ignores it.
+const RESERVED_ID = /^(gh|warm)-/i;
 // A macOS short name, as the pkg's postinstall takes one: never anything a shell or a path reads as more.
 const ACCOUNT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 const ALL_INSTALL = ["not-installed", "setting-up", "installed", "removing"];
@@ -77,8 +82,6 @@ export function stateOf(m: Model, dim: RowDim, key: string): string {
       return m.warm[key] ? "warm" : "none";
     case "pairing":
       return m.peers[key]?.pairing ?? "not-paired";
-    case "session":
-      return m.facts.session;
     case "box":
       return "box";
   }
@@ -119,9 +122,6 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
       return;
     case "pairing":
       if (m.peers[key]) m.peers[key]!.pairing = to as Model["peers"][string]["pairing"];
-      return;
-    case "session":
-      m.facts.session = to as Model["facts"]["session"];
       return;
     case "box":
       return;
@@ -231,11 +231,6 @@ const installRows: Row[] = [
     },
   },
   {
-    id: "I10", dim: "install", on: ["app-trashed"], from: ["setting-up", "installed"], to: "not-installed",
-    // The binding and kept state stay, so a later pkg install returns to Installed (I1).
-    run: (c) => endAll(c, "interrupt", say("install.trashed")),
-  },
-  {
     id: "I11", dim: "install", on: ["set-up-again"], from: ["installed"], to: "setting-up",
     guard: (c) => {
       const e = E<"set-up-again">(c);
@@ -246,6 +241,7 @@ const installRows: Row[] = [
     },
     run: (c) => {
       endAll(c, "interrupt", say("install.account-removed"));
+      stopWarm(c, say("install.account-removed"));
       delete c.m.install.account;
       delete c.m.settings.wholeMac; // chosen again, beside the new account
 
@@ -297,11 +293,12 @@ export function sweep(c: Ctx): void {
 // facts name the connect they belong to, so an earlier one's are refused.
 const GITHUB_ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const gh = (c: Ctx) => c.m.settings.needs.github;
-const ours = (c: Ctx) => (gh(c).attempt === E<"connect-back" | "connect-made" | "connect-failed">(c).attempt ? undefined : "earlier-connect");
+const ours = (c: Ctx): Why | undefined => (gh(c).attempt === E<"connect-back" | "connect-made" | "connect-failed">(c).attempt ? undefined : { why: "earlier-connect", late: true });
 // The connect ends, here or the way it failed: its lease and attempt go with it. A failure waits for the person.
+// last: the connect that ended, so its own answer, come too late, still counts (GH3 from failed).
 const ended = (c: Ctx, detail: string, failed = false) => {
-  const { attempt: _a, until: _u, ...rest } = gh(c);
-  c.m.settings.needs.github = { ...rest, detail, ...(failed ? { connectFailed: true as const } : {}) };
+  const { attempt, until: _u, connectFailed: _f, ...rest } = gh(c);
+  c.m.settings.needs.github = { ...rest, detail, ...(attempt !== undefined ? { last: attempt } : {}), ...(failed ? { connectFailed: true as const } : {}) };
 };
 function failedText(c: Ctx): string {
   const e = E<"connect-failed">(c);
@@ -340,6 +337,12 @@ function connectRows(): Row[] {
       run: (c) => void Object.assign(gh(c), { until: c.now + CONNECT_CHECK_MS, detail: say("connect.checking") }),
     },
     { id: "GH3", dim: "need", on: ["connect-made"], from: CONNECTING, to: "doing", guard: ours, run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })) },
+    // The App came back and was kept just after the connect timed out (GH5): it is GitHub's answer all the same.
+    {
+      id: "GH3", dim: "need", on: ["connect-made"], from: ["failed"], to: "doing",
+      guard: (c) => (gh(c).connectFailed && gh(c).last === E<"connect-made">(c).attempt ? undefined : { why: "earlier-connect", late: true }),
+      run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })),
+    },
     { id: "GH4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c), true) },
     // The lease ran out: the browser never sent the App back, or checking it took too long.
     {
@@ -367,7 +370,8 @@ const STEP_MOVES: Record<StepState, StepState[]> = {
   "waiting-on-you": ["doing", "waiting-on-you", "failed", "done", "skipped"],
   failed: ["doing", "waiting-on-you", "failed", "done", "skipped"],
   done: [],
-  skipped: ["doing", "skipped", "done"],
+  // A skipped step is judged again when what skipped it changes (Host work turned on: the whole-Mac account).
+  skipped: ["doing", "waiting-on-you", "failed", "skipped", "done"],
 };
 const setupRows: Row[] = [
   {
@@ -456,6 +460,7 @@ const admissionRows: Row[] = [
 
 function accepts(m: Model, s: ItemSpec, from: string): string | undefined {
   if (!ID.test(s.id)) return say("item.bad-id");
+  if (RESERVED_ID.test(s.id)) return say("item.reserved-id", { id: s.id });
   if (m.services[s.id]) return say("item.id-is-service", { id: s.id });
   if (!takesWork(m)) return say("item.not-set-up");
   const o = m.settings.offers;
@@ -481,15 +486,17 @@ const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   c.m.items[s.id] = it;
   return it;
 };
+// Each kind of work starts only while its own offer is on: host work needs host work, a GitHub job GitHub jobs, and
+// anything else (a VM job, a service) VM work. Turning one off holds what is queued of it.
+const offered = (o: Model["settings"]["offers"], it: Pick<Item, "kind" | "github">) => (it.kind === "host" ? o.host : it.github ? o.github : o.vm);
 export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
   if (m.install.state !== "installed") return say("item.wait-not-installed");
-  if (m.facts.session !== "logged-in") return say("item.wait-logged-out");
   if (m.facts.quitting) return QUITTING;
   if (m.admission.state === "paused") return say("item.wait-paused");
   if (failingNow(m, now)) return say("item.wait-failing");
   const b = blockedBy(m, it);
   if (b) return say("item.wait-blocked", { check: b });
-  if (it.kind !== "host" && !offeredKinds(m.settings.offers).includes(it.kind)) return say("item.wait-not-offered");
+  if (!offered(m.settings.offers, it)) return say("item.wait-not-offered");
   const need = unmet(m, it);
   if (need) return say("item.wait-setup", { offer: OFFER_NAMES[it.github ? "github" : "vm"], need: needText(m, need) });
   return room(m, it);
@@ -538,6 +545,7 @@ const itemRows: Row[] = [
     guard: (c) => (item(c).from === who(c) ? undefined : say("item.id-taken", { id: c.key })),
   },
   {
+    // Only from this Mac's own person (SENDERS: approve and deny are here-only): never the Mac that sent the job.
     id: "W3", dim: "item", on: ["approve"], from: ["asking"], to: "waiting",
     guard: (c) => (E<"approve">(c).by.person ? undefined : say("item.approve-person")),
     run: (c) => {
@@ -592,6 +600,7 @@ const itemRows: Row[] = [
       it.ran = true;
       delete it.doing;
       it.lease = c.now + RUN_LEASE_MS;
+      if (it.shape === "job") it.deadline = c.now + JOB_MAX_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
       if (it.wholeMac && it.from !== c.m.self.name)
         c.out.push({ do: "notify", text: say("item.whole-mac-started", { from: it.from, id: it.id }) });
@@ -635,21 +644,42 @@ const itemRows: Row[] = [
   ...(["W14a", "W14b", "W14c"] as const).flatMap((id, n): Row[] => {
     const from = (["starting", "running", "ending"] as const)[n]!;
     return [
-      {
-        id, dim: "item", on: ["agent-started"], from: [from], to: "failed",
-        guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still-running" : undefined),
-        run: (c) => finish(c, "interrupted"),
-      },
+      from === "ending"
+        ? {
+            // Its outcome was known before the restart: only its cleanup was cut short, and the sweep stops a VM left.
+            id, dim: "item", on: ["agent-started"], from: [from], to: (c) => item(c).ending!.to, reaches: ["done", "failed", "cancelled"],
+            guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still-running" : undefined),
+            run: (c) => finish(c, say("item.cleanup-interrupted", { reason: item(c).ending!.reason })),
+          }
+        : {
+            id, dim: "item", on: ["agent-started"], from: [from], to: "failed",
+            guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still-running" : undefined),
+            run: (c) => finish(c, "interrupted"),
+          },
       { id, dim: "item", on: ["cascade"], from: [from], to: "failed", run: (c) => finish(c, c.data!.reason) },
     ];
   }),
   {
+    // Still running through the restart: its executor beats again within a minute, so the time the agent was down
+    // never times it out in this very step (W9, W10).
+    id: "W14.x", dim: "item", on: ["agent-started"], from: ["starting", "running"], to: KEEP,
+    guard: (c) => (E<"agent-started">(c).alive.includes(c.key) && item(c).lease !== undefined ? undefined : "not-alive"),
+    run: (c) => {
+      const it = item(c);
+      it.lease = Math.min(Math.max(it.lease!, c.now + RUN_LEASE_MS), it.deadline ?? Infinity);
+    },
+  },
+  {
     id: "W16", dim: "item", on: ["warm-took-job"], from: ["none"], to: "running",
     guard: (c) => {
       const e = E<"warm-took-job">(c);
-      if (!c.m.warm[e.vm]) return say("item.not-warm", { vm: e.vm });
-      if (c.m.install.state !== "installed" || c.m.facts.session !== "logged-in") return say("item.warm-not-taking");
+      const w = c.m.warm[e.vm];
+      if (!w) return say("item.not-warm", { vm: e.vm });
+      if (c.m.install.state !== "installed") return say("item.warm-not-taking");
       if (c.m.admission.state === "paused") return say("item.wait-paused");
+      // Told to stop already (GitHub jobs off, Quit, a pause): the job GitHub handed it in the meantime isn't taken.
+      const unwanted = w.ending ?? warmUnwanted(c.m);
+      if (unwanted) return unwanted;
       if (c.m.settings.offers.noSecrets && e.repoUsesSecrets) return say("item.warm-no-secrets");
       return ID.test(e.item.id) ? undefined : say("item.warm-bad-id");
     },
@@ -664,11 +694,13 @@ const itemRows: Row[] = [
       it.ran = true;
       it.startedAt = c.now;
       it.lease = c.now + RUN_LEASE_MS;
+      it.deadline = c.now + JOB_MAX_MS;
     },
   },
   {
-    // GitHub gave a job to a runner this box no longer admits: stop it rather than run it unadmitted.
-    id: "W16.x", dim: "item", on: ["warm-took-job"], from: ["none"], to: "none",
+    // GitHub gave a job to a runner this box no longer admits, or under an id already here: stop it rather than run
+    // it unadmitted, or let two writers share one item.
+    id: "W16.x", dim: "item", on: ["warm-took-job"], from: ["none", ...ALL_ITEM], to: KEEP,
     guard: (c) => (c.m.warm[E<"warm-took-job">(c).vm] ? undefined : say("item.not-a-warm-vm")),
     run: (c) => {
       const vm = E<"warm-took-job">(c).vm;
@@ -682,7 +714,8 @@ const itemRows: Row[] = [
     run: (c) => {
       const it = item(c);
       const { until, doing } = E<"item-beat">(c);
-      it.lease = Math.max(it.lease ?? 0, until);
+      // A job's beats renew it up to its ceiling, never past: then it times out (W10) and is cleaned up.
+      it.lease = Math.min(Math.max(it.lease ?? 0, until), it.deadline ?? Infinity);
       if (doing && it.state === "starting") it.doing = doing;
       else if (doing !== undefined) delete it.doing;
     },
@@ -693,7 +726,11 @@ const itemRows: Row[] = [
     // Asking moves on too: nobody could answer this Mac while it slept.
     id: "W.woke", dim: "item", on: ["woke"], from: ["asking", "starting", "running", "ending"], to: KEEP,
     guard: (c) => asleep(c) ?? (item(c).lease === undefined ? "no-lease" : undefined),
-    run: (c) => void (item(c).lease! += E<"woke">(c).slept),
+    run: (c) => {
+      const it = item(c);
+      it.lease! += E<"woke">(c).slept;
+      if (it.deadline !== undefined) it.deadline += E<"woke">(c).slept;
+    },
   },
   {
     // The job's checklist: shown, never stored, and it moves nothing. What a job says about itself changes only
@@ -733,6 +770,7 @@ export function progressProblem(p: JobProgress): string | undefined {
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
   if (!ID.test(s.id)) return say("service.bad-id");
+  if (RESERVED_ID.test(s.id)) return say("item.reserved-id", { id: s.id });
   if (m.items[s.id]) return say("service.id-is-item", { id: s.id });
   if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return say("service.bad-port");
   if (!Number.isFinite(s.memoryGB) || s.memoryGB <= 0) return say("service.bad-memory");
@@ -1037,19 +1075,6 @@ const pairingRows: Row[] = [
   { id: "P9", dim: "pairing", on: ["handover-taken"], from: ["paired"], to: "paired", run: (c) => void delete c.m.peers[c.key]!.handover },
 ];
 
-// --- Session (macOS's; checked, never changed by taskbox) ------------------------------------------------
-
-const sessionRows: Row[] = (
-  [
-    ["S1", "down", "logged-out"],
-    ["S2", "down", "logged-in"],
-    ["S3", "logged-out", "logged-in"],
-    ["S4", "logged-in", "logged-out"],
-    ["S5", "logged-in", "down"],
-    ["S6", "logged-out", "down"],
-  ] as const
-).map(([id, from, to]) => ({ id, dim: "session" as const, on: ["session"] as const, from: [from], to, guard: (c: Ctx) => (E<"session">(c).to === to ? undefined : "other-change") }));
-
 // --- The box's settings and observed facts ---------------------------------------------------------------
 
 // What B.prune drops: every finished item and service whose record is older than KEPT_MS, and the oldest
@@ -1102,8 +1127,13 @@ const boxRows: Row[] = [
       c.m.settings.offers = { ...E<"set-offers">(c).offers };
       const caps = E<"set-offers">(c).caps;
       if (caps) c.m.settings.caps = { ...caps };
-      // A token never stays on a box that now takes no secrets: its services close.
-      if (c.m.settings.offers.noSecrets) closeServices(c, "closed", say("box.no-secrets-now"), (sv) => !!sv.token);
+      // A token never stays on a box that now takes no secrets: its services close, and queued work that carries
+      // secrets is cancelled rather than started.
+      if (c.m.settings.offers.noSecrets) {
+        closeServices(c, "closed", say("box.no-secrets-now"), (sv) => !!sv.token);
+        for (const it of Object.values(c.m.items))
+          if (it.secrets && (it.state === "asking" || it.state === "waiting")) c.go(it.state === "asking" ? "W5" : "W7", it.id, { to: "cancelled", reason: say("box.no-secrets-now") });
+      }
     },
   },
   // The separate account whole-Mac work is for: chosen by the person here from this Mac's own accounts (the shell
@@ -1137,10 +1167,6 @@ const boxRows: Row[] = [
   },
   {
     id: "B.facts", dim: "box", on: ["facts"], from: ["box"], to: "box",
-    guard: (c) => {
-      const s = E<"facts">(c).facts.session;
-      return s === undefined || s === c.m.facts.session ? undefined : say("box.session-facts");
-    },
     run: (c) => {
       c.m.facts = { ...c.m.facts, ...E<"facts">(c).facts };
       sweep(c);
@@ -1163,7 +1189,7 @@ const boxRows: Row[] = [
   },
 ];
 
-export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...sessionRows, ...boxRows];
+export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...boxRows];
 
 // Which instance an event acts on, for each dimension.
 export function keyOf(dim: RowDim, e: Event): string | undefined {

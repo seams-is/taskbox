@@ -31,11 +31,12 @@ test("notices and approval requests show in watch, a line each time; only the la
   await confirm(b, "mac-a", r.code);
   await settle();
 
-  // A workspace from mac-a on a box that asks first asks there: the box's request shows in mac-a's "Needs you", with its id.
+  // A workspace from mac-a on a box that asks first asks there, and only there: never in mac-a's "Needs you".
   expect((await a.agent.remote("the-box", { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
   await a.agent.readPeers();
   const needs = (lines.at(-1)!.view as { needsYou: { id?: string; mac: string }[] }).needsYou;
-  expect(needs).toContainEqual(expect.objectContaining({ mac: "the-box", id: "ws", action: "Approve or Deny" }));
+  expect(needs.filter((n) => n.id === "ws")).toEqual([]);
+  expect(b.agent.view().needsYou).toContainEqual(expect.objectContaining({ mac: "the-box", id: "ws", action: "Approve or Deny" }));
 
   // A peer's word (the engine's tell) is a notice here.
   b.agent.apply({ type: "cancel", by: { mac: "the-box", at: clock.now() }, id: "ws" });

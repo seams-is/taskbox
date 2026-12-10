@@ -5,7 +5,7 @@
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
-import { checkInvariants, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
+import { checkLoaded, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
 
 export interface Paths {
@@ -169,7 +169,8 @@ function read(path: string, self: Self, version: string, now: number): { model: 
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs). A state
   // saved by an earlier version is brought up to this one's (the engine's migrate).
   const model: Model = { ...migrate(m as Parameters<typeof migrate>[0], create(self, version)), self: { name: m.self.name, uid: self.uid } };
-  const broken = checkInvariants(model, { prev: model, now, event: { type: "tick" }, effects: [] });
+  // Only what can't change while taskbox is off: an old state is no damaged one (the first step catches it up).
+  const broken = checkLoaded(model, now);
   if (broken.length) throw new Unreadable(say("state.breaks", { path, broken: broken.map((b) => say("state.invariant", { n: b.n, text: b.text })).join(", ") }));
   return { model, shell: { ...freshShell(), ...v.shell } };
 }

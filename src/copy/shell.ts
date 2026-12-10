@@ -510,6 +510,7 @@ export const SHELL = {
   "agent.state-unread-fresh": { kind: "progress", text: "its saved state couldn't be read ({why}); kept as {files}; started afresh" },
   "agent.refused": { kind: "bug", text: "bug: {type} refused: {why}. This is {BUG}." },
   "agent.refused-from": { kind: "bug", text: "bug: {type} refused from {from}: {why}. This is {BUG}." },
+  "agent.late": { kind: "label", text: "ignored: {why}" },
   "agent.cant-save-log": { kind: "bug", text: "bug: couldn't save taskbox's state: {why}. This is {BUG}." },
   "agent.cant-save": { kind: "fix", text: "taskbox couldn't save its state ({why}): free disk space, then try again" },
   "agent.slept": { kind: "progress", text: "this Mac slept or its clock jumped: {secs} s without a turn; every lease moves on by that" },
