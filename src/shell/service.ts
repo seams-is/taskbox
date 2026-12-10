@@ -72,6 +72,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
     };
   };
+  let watched: { n: number; v: ReturnType<typeof viewOf>; text: string } | undefined;
   return async (req, said, end, take) => {
     // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
     // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
@@ -85,15 +86,17 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         return end();
       case "watch": {
         // A line each time what it shows changes: all of it, not only the engine's view, so a setting such as
-        // No secrets, which changes no row, still reaches the menu.
+        // No secrets, which changes no row, still reaches the menu. Every watcher shares one view of each change.
         let shown = "";
-        const send = () => {
-          const v = viewOf();
-          const text = JSON.stringify(v);
-          if (text !== shown) write(v), (shown = text);
+        const send = (fresh = false) => {
+          if (fresh || watched?.n !== a.changes) {
+            const v = viewOf();
+            watched = { n: a.changes, v, text: JSON.stringify(v) };
+          }
+          if (watched.text !== shown) write(watched.v), (shown = watched.text);
         };
-        send();
-        return a.watch(send);
+        send(true);
+        return a.watch(() => send());
       }
       case "command": {
         const event = req.event as CommandBody;

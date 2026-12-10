@@ -25,6 +25,7 @@ export interface Result {
   model: Model;
   effects: Effect[];
   fired: string[]; // the rows that fired, as "W6(job-1)"
+  storedChanged: boolean; // whether what stored() gives changed: the shell saves only then
   refused?: Refusal;
 }
 
@@ -47,6 +48,27 @@ export function stored(m: Model): Omit<Model, "facts"> {
   const peers = Object.fromEntries(Object.entries(m.peers).map(([k, p]) => [k, { ...p, read: undefined }]));
   const items = Object.fromEntries(Object.entries(m.items).map(([k, i]) => [k, { ...i, progress: undefined }]));
   return structuredClone({ self: m.self, install: m.install, admission: m.admission, items, services: m.services, warm: m.warm, peers, settings: m.settings });
+}
+
+// What stored() keeps of a and b is the same: compared in place, with no copy or JSON. A key that is missing and
+// one that is undefined are the same, as in the saved JSON; a peer's read and an item's progress aren't stored.
+function sameStored(a: Model, b: Model): boolean {
+  return (["self", "install", "admission", "services", "warm", "settings"] as const).every((k) => same(a[k], b[k])) && sameMap(a.items, b.items, "progress") && sameMap(a.peers, b.peers, "read");
+}
+function sameMap(a: Record<string, object>, b: Record<string, object>, skip: string): boolean {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => k in b && same(a[k], b[k], skip));
+}
+function same(a: unknown, b: unknown, skip?: string): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => same(x, (b as unknown[])[i]));
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const keys = (r: Record<string, unknown>) => Object.keys(r).filter((k) => k !== skip && r[k] !== undefined);
+  const ka = keys(ra);
+  return ka.length === keys(rb).length && ka.every((k) => same(ra[k], rb[k]));
 }
 
 class Stop extends Error {
@@ -120,11 +142,13 @@ function instances(m: Model, dim: RowDim): string[] {
 export function step(m: Model, e: Event, now: number): Result {
   const no = authorize(m, e, now);
   if (no) return refuse(m, no, e);
-  const draft = structuredClone(m);
+  // Guards only read, so the model is copied when the first row fires: a tick that moves nothing copies nothing.
+  let draft = m;
   const out: Effect[] = [];
   const fired: string[] = [];
   const ctx = (key: string, data?: Cascade): Ctx => ({ m: draft, e, now, key, data, out, go });
   const fire = (r: Row, key: string, data?: Cascade) => {
+    if (draft === m) draft = structuredClone(m);
     const c = ctx(key, data);
     const cur = stateOf(draft, r.dim, key);
     const to = r.to === KEEP ? cur : typeof r.to === "function" ? r.to(c) : r.to;
@@ -163,7 +187,7 @@ export function step(m: Model, e: Event, now: number): Result {
   }
   const broken = checkInvariants(draft, { prev: m, now, event: e, effects: out });
   if (broken.length) return refuse(m, { why: `would break ${broken.map((b) => `invariant ${b.n}: ${b.text}`).join("; ")}`, bug: true }, e);
-  return { model: draft, effects: out, fired };
+  return { model: draft, effects: out, fired, storedChanged: fired.length > 0 && !sameStored(draft, m) };
 }
 
 // An event that names one instance: the first declared row from its state whose guard passes.
@@ -195,5 +219,5 @@ function fromOf(m: Model, e: Event): string | undefined {
 
 function refuse(m: Model, r: Refusal, e: Event): Result {
   r = { ...r, from: fromOf(m, e) };
-  return { model: m, effects: [{ do: r.bug ? "log-bug" : "log", text: `refused: ${r.why}` }], fired: [], refused: r };
+  return { model: m, effects: [{ do: r.bug ? "log-bug" : "log", text: `refused: ${r.why}` }], fired: [], storedChanged: false, refused: r };
 }

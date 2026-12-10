@@ -12,8 +12,11 @@ import type { Runner } from "../src/shell/run.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { BODY_MAX, seal } from "../src/shell/wire.ts";
 import { bigItems } from "./bench-kit.ts";
-import { ALL_OFFERS, installed } from "./engine-kit.ts";
-import { testKey } from "./shell-kit.ts";
+import { ALL_OFFERS, BOX, installed } from "./engine-kit.ts";
+import { localHandler } from "../src/shell/service.ts";
+import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
+import { fileBinding } from "../src/shell/setup.ts";
+import { FakeClock, installed as installShell, mac, testKey } from "./shell-kit.ts";
 import { rig } from "./work-fake.ts";
 
 // Switch on when plan PR 1 lands (status sends open and recent items only): set to true.
@@ -53,15 +56,17 @@ test("bytes: a sealed status of 2,000 finished items still fits BODY_MAX", async
   expect((await sealed(withItems(2000))).m.length).toBeLessThan(BODY_MAX);
 });
 
-// Today step(tick) is linear in items: 200 -> 2,000 is about 10x, 2,000 items about 6 ms.
+// Today step(tick) is linear in items: 200 -> 2,000 is about 10x, 2,000 items about 2.6 ms (6 ms before a tick
+// that moves nothing stopped copying the model).
 test("time: step(tick) scales no worse than linearly in items", () => {
   const small = withItems(200);
   const big = withItems(2000);
   const tick = (b: typeof small) => () => void step(b.m, { type: "tick" }, b.now);
   const t200 = best(5, tick(small));
   const t2000 = best(5, tick(big));
+  console.log(`bench: step(tick) ${t200.toFixed(2)} ms at 200 items, ${t2000.toFixed(2)} ms at 2,000`);
   expect(t2000 / Math.max(t200, 0.05)).toBeLessThan(25);
-  expect(t2000).toBeLessThan(60);
+  expect(t2000).toBeLessThan(25);
 });
 
 // Today 1,000 items save in about 2 ms.
@@ -111,4 +116,39 @@ test("memory: a 5,000-item model with three peers holds at most 250 MB", async (
   await p.exited;
   expect(items).toBe(5000);
   expect(mb).toBeLessThanOrEqual(250);
+});
+
+// A Mac's agent with 2,000 kept items, read by five watching menus (the app, CLIs): what a tick and a turn's
+// facts cost it, the step, the save check and every watch line together. Today about 3 ms a tick and 7 ms for
+// facts (14 ms each before the step copied only once a row fired, the save check stopped copying and
+// serialising, and the watchers shared one view). A tick that moves nothing copies nothing.
+test("time: an agent's tick and facts with 2,000 items and five watchers", async () => {
+  const a = mac(BOX, { clock: new FakeClock() });
+  await a.agent.start({ loop: false });
+  installShell(a.agent);
+  const items = bigItems(2000);
+  for (const i of Object.values(items)) i.since = a.agent.now;
+  Object.assign(a.agent.model.items, items);
+  const handle = localHandler(a.agent, {} as never, fileBinding(join(a.dir, "binding.json"), join(a.dir, "none")), "4.0.0");
+  let lines = 0;
+  for (let i = 0; i < 5; i++) await handle({ op: "watch" }, () => void lines++, () => {}, () => {});
+  const tick = best(10, () => void a.agent.apply({ type: "tick" }));
+  const facts = best(10, () => void a.agent.apply({ type: "facts", facts: { ramGB: 64 } }));
+  console.log(`bench: agent tick ${tick.toFixed(2)} ms, facts ${facts.toFixed(2)} ms, ${lines} watch lines`);
+  expect(tick).toBeLessThan(10);
+  expect(facts).toBeLessThan(20);
+  const before = a.agent.model;
+  expect(a.agent.apply({ type: "tick" }).model).toBe(before);
+});
+
+// A chatty job's log: 10,000 lines. Today about 30 ms on one open descriptor (about 370 ms when each line
+// opened, appended and closed the file).
+test("time: 10,000 log lines take at most 120 ms", () => {
+  const f = freshFolder(join(mkdtempSync(join(tmpdir(), "bench-log-")), "j"));
+  const s = performance.now();
+  for (let i = 0; i < 10_000; i++) appendLog(f, `line ${i} of what a chatty job prints`);
+  const t = performance.now() - s;
+  closeLog(f);
+  console.log(`bench: 10,000 log lines in ${t.toFixed(0)} ms`);
+  expect(t).toBeLessThan(120);
 });
