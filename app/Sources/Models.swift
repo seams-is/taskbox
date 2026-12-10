@@ -25,8 +25,9 @@ struct NeedsYou: Decodable, Identifiable {
   let text: String
   let action: String
   let item: String?
+  let command: String? // a host job asking here: the exact command it would run
   var id: String { "\(mac)|\(item ?? text)" }
-  enum CodingKeys: String, CodingKey { case mac, text, action, item = "id" }
+  enum CodingKeys: String, CodingKey { case mac, text, action, item = "id", command }
 }
 
 struct Alarm: Decodable, Identifiable {

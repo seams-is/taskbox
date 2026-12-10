@@ -318,8 +318,16 @@ export class Agent {
     save(this.d.paths.state, m, this.shell);
   }
 
+  // The engine's view, with the exact command each host job asking here would run, for the person who approves
+  // it: private ones too, since they run as this Mac's account and nobody can say yes to what they can't see.
   view(): View {
-    return view(this.model, this.now);
+    const v = view(this.model, this.now);
+    const needsYou = v.needsYou.map((n) => {
+      const it = n.id && n.mac === this.model.self.name ? this.model.items[n.id] : undefined;
+      const command = it?.state === "asking" && it.kind === "host" ? commandLine(this.readPayload(it.id)) : "";
+      return command ? { ...n, command } : n;
+    });
+    return { ...v, needsYou };
   }
 
   watch(f: () => void): () => void {
@@ -836,4 +844,13 @@ export class Agent {
     return r.refused ? { ok: false, why: r.refused.why } : { ok: true, fired: r.fired };
   }
 
+}
+
+// A host job's command as a shell would read it: each word quoted when it holds anything but plain characters.
+// Cut past COMMAND_SHOWN characters, saying how much more there is. Made plain where it is shown (plain.ts, Plain.swift).
+export const COMMAND_SHOWN = 2_000;
+export function commandLine(p: Payload | undefined): string {
+  const words = Array.isArray(p?.command) ? (p.command as unknown[]).map(String) : [];
+  const line = words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(" ");
+  return line.length > COMMAND_SHOWN ? `${line.slice(0, COMMAND_SHOWN)}… (${line.length - COMMAND_SHOWN} more characters)` : line;
 }

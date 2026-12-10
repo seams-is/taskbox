@@ -223,6 +223,7 @@ export interface NeedsYou {
   text: string;
   action: string;
   id?: string;
+  command?: string; // a host job asking here: the exact command it would run (the shell adds it)
 }
 export interface View {
   self: Headline;

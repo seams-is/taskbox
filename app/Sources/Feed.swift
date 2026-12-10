@@ -287,7 +287,10 @@ enum Notifier {
   static func notes(_ s: Snapshot) -> [Note] {
     s.view.alarms.map { Note(id: "alarm|\($0.id)", body: $0.text) }
       + s.view.needsYou.compactMap { n in
-        n.item.map { Note(id: "approval|\(n.mac)|\($0)", body: n.mac == s.name ? n.text : "\(n.mac): \(n.text)", mac: n.mac, item: $0) }
+        n.item.map {
+          let body = n.mac == s.name ? n.text : "\(n.mac): \(n.text)"
+          return Note(id: "approval|\(n.mac)|\($0)", body: n.command.map { "\(body)\n\(Copy.approvalRuns(command: $0))" } ?? body, mac: n.mac, item: $0)
+        }
       }
       + (s.notices ?? []).filter { $0.at >= since }.map { Note(id: "notice|\($0.id)", body: $0.text) }
   }
@@ -343,6 +346,9 @@ enum Approvals {
     let action = yes ? "approve" : "deny"
     var req: [String: Any] = ["op": "command", "event": ["type": action, "id": item]]
     if box != me { req["on"] = box }
-    return await Person.ask(req, me: me, on: box, action: action, id: item)
+    // macOS's sheet names the exact command a host job here would run, so the yes is to that command.
+    let command = Feed.shared.snapshot?.view.needsYou.first { $0.mac == box && $0.item == item }?.command
+    let reason = yes ? command.map { Copy.appPersonApproveCommand(id: item, mac: box, command: $0) } : nil
+    return await Person.ask(req, me: me, on: box, action: action, id: item, reason: reason)
   }
 }

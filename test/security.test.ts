@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { confirm, FakeClock, installed, mac, Net, OFFERS, personKey, proof, replyOf, settle, testKey, yes } from "./shell-kit.ts";
 import { commit, seal } from "../src/shell/wire.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
+import { COMMAND_SHOWN, commandLine } from "../src/shell/agent.ts";
 
 async function two() {
   const clock = new FakeClock();
@@ -99,6 +100,21 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     expect(ok.ok).toBe(true);
     expect(b.agent.model.items.ws).toMatchObject({ approvedBy: "mac-a" });
     expect(b.agent.model.items.ws!.state).not.toBe("asking");
+  });
+
+  test("a host job asking on the box shows its person the exact command, private ones too; nothing else gets one", async () => {
+    const { a, b } = await pairedOwner();
+    const job = (id: string, priv = false) => ({ type: "submit" as const, item: { id, kind: "host" as const, shape: "job" as const, memoryGB: 4, ...(priv ? { private: true } : {}) } });
+    expect((await a.agent.remote("taskbox-1", job("h1"), undefined, { command: ["make", "it's here", "a;b"] })).ok).toBe(true);
+    expect((await a.agent.remote("taskbox-1", job("h2", true), undefined, { command: ["rm", "-rf", "x".repeat(COMMAND_SHOWN)] })).ok).toBe(true);
+    const shown = Object.fromEntries(b.agent.view().needsYou.filter((n) => n.id).map((n) => [n.id, n.command]));
+    expect(shown.h1).toBe(`make 'it'\\''s here' 'a;b'`);
+    expect(shown.h2).toStartWith("rm -rf xxx");
+    expect(shown.h2).toEndWith("… (7 more characters)");
+    expect(shown.ws).toBeUndefined(); // a workspace runs no command
+    // The Mac that sent them sees the box's asking items without a command.
+    expect(a.agent.view().needsYou.every((n) => n.command === undefined)).toBe(true);
+    expect(commandLine(undefined)).toBe("");
   });
 
   test("removing taskbox and denying need the person's proof, even from the Mac's own socket", async () => {

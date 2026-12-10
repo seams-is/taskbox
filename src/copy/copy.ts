@@ -135,6 +135,9 @@ export const COPY = {
   // The agent itself: a promise that failed with nothing waiting for it.
   "agent.unhandled": { kind: "bug", text: "taskbox hit an error nothing handled ({why}) and carried on. This is {BUG}." },
   // The app: what macOS's Touch ID or password sheet says for a change of settings, and the menu's Host jobs at once.
+  // A host job asking here (Ask first): the exact command it would run, for the person who approves it.
+  "approval.runs": { kind: "label", text: "runs here as you: {command}", app: true },
+  "app.person-approve-command": { kind: "label", text: "approve {id} on {mac}, which runs: {command}", app: true },
   "app.person-offers": { kind: "label", text: "set {mac} to offer: {offers}", app: true },
   "app.offers-none": { kind: "label", text: "nothing", app: true },
   "app.person-asked": { kind: "label", text: "taskbox offer, on this Mac's command line, asks to {reason}", app: true },
