@@ -1,34 +1,55 @@
-// The install's own effects. Taskbox.app updates itself (Sparkle), so none of them updates. Removal ends the work here, then the
-// app's --remove (app/Sources/Remove.swift) removes this account's files and keys, and the pkg's root parts
+// The install's own effects. Taskbox.app updates itself (Sparkle), so none of them updates. Removal ends the work here,
+// deletes taskbox's VMs and images when the person chose Remove everything (remove-data.ts), then the app's --remove (app/Sources/Remove.swift) removes this account's files and keys, and the pkg's root parts
 // (Softnet, the CLI link, the machine-wide binding) with one admin approval.
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Effect, Fact } from "../engine/index.ts";
 import type { Lifecycle } from "./agent.ts";
 import type { Paths } from "./store.ts";
+import { type DataDeps, plan, removeData } from "./remove-data.ts";
+import { say } from "../copy/copy.ts";
 
 export interface LifecycleDeps {
   paths: Paths;
   unregister(): Promise<void>; // the app unregisters its SMAppService agent (launchagent.ts)
   log(line: string): void;
   notify(text: string): void;
+  data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
+  ending?(): number; // how many jobs and services are still ending
+  wait?(ms: number): Promise<void>; // the clock's sleep: without it, Remove doesn't wait for work to end
 }
 
+// What Remove did with the VMs and images, for the app's --remove to list (app/Sources/Remove.swift), which reads
+// it before this folder goes.
+export const removedDataFile = (p: Paths) => join(p.dir, "removed-data.json");
+
 export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
+  // What Remove would delete and what stays, with sizes, for its choice (the remove-plan op).
+  plan: async () => (d.data ? plan(d.data) : { ours: [], notOurs: [], running: [], unread: say("remove.data-unread") }),
   async handle(e: Effect, report: (f: Fact) => void) {
     switch (e.do) {
       case "open-setup":
         return d.notify("Set up taskbox on this Mac: taskbox setup");
-      case "run-removal":
-        // Its VMs and runners are stopped by the engine's own effects before this; nothing else of the user's remains.
+      case "run-removal": {
+        // The engine's own effects end its jobs and services; Remove goes on once they have.
+        for (let n = d.ending?.() ?? 0, said = 0; n > 0 && d.wait; n = d.ending?.() ?? 0) {
+          if (n !== said) report({ type: "removal-step", text: say("remove.data-ending", { n: String((said = n)) }) });
+          await d.wait(1_000);
+        }
+        if (d.data) {
+          const r = await removeData(d.data, e.everything, (text) => report({ type: "removal-step", text }));
+          writeFileSync(removedDataFile(d.paths), JSON.stringify(r), { mode: 0o600 });
+          if (r.deleted.length) d.log(`removed ${r.deleted.length} of taskbox's VMs and images: ${r.deleted.map((x) => x.name).join(", ")}`);
+          for (const x of r.left) d.log(`couldn't delete ${x.name}: ${x.why}`);
+        }
         return report({ type: "removal-done" });
+      }
       case "unregister-agent":
         return d.unregister();
       case "delete-own-files":
         rmSync(d.paths.items, { recursive: true, force: true });
         rmSync(d.paths.binding, { force: true });
         return;
-      case "ask-keep-images":
-        return d.notify("taskbox is removed. Its Tart images stay in ~/.tart: delete them there if you don't need them.");
       default:
         return d.log(`bug: no handler for ${e.do}`);
     }

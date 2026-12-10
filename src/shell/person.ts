@@ -25,7 +25,7 @@ export interface Proof {
   mac: string; // the Mac the person was at, whose person key signed
   on: string; // the box it acts on
   action: PersonAction;
-  id: string; // the item (approve, deny), the peer (confirm-code), or the box (set-up-again, remove)
+  id: string; // the item (approve, deny), the peer (confirm-code), or the box (set-up-again, remove; BOX;everything for Remove everything)
   at: number;
   sig: string; // armoured SSH signature of text(proof), under taskbox-person, with the user-present flag
 }
@@ -44,8 +44,10 @@ export function proofId(c: Command, box: string): string | undefined {
     case "confirm-code":
       return c.peer;
     case "set-up-again":
-    case "remove":
       return box;
+    // Remove everything deletes the person's VM images too: its yes names that, so a yes to keeping them never deletes them.
+    case "remove":
+      return c.everything ? `${box};everything` : box;
     case "set-offers":
       return offersId(c.offers, c.caps);
     default:

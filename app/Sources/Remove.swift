@@ -1,5 +1,6 @@
 // Remove's last part, in a new instance of the app that the engine opens with --remove once its own removal is
-// done: the background process unregistered, this account's taskbox files and Secure Enclave keys deleted, the
+// done (and, for Remove everything, taskbox's VMs and images deleted): the background process unregistered, this
+// account's taskbox files and Secure Enclave keys deleted, the
 // parts the pkg placed as root removed with macOS's one admin approval (Uninstall.swift), the app put in the
 // Trash, then exactly what was removed and what stays.
 import AppKit
@@ -28,6 +29,7 @@ enum Remove {
     var r = Report()
     unregister(&r)
     let github = githubApp()
+    let data = removedData()
     deleteKeys(&r)
     delete(support, as: Copy.appRemoveSettings(folder: Identity.name), &r)
     if rootParts.contains(where: there) { root(&r) }
@@ -35,7 +37,7 @@ enum Remove {
     if !rootParts.contains(where: there) { trashApp(&r) }
     // The log stays while anything is left, for a bug report.
     if r.left.isEmpty { delete(logs, as: Copy.appRemoveLog(folder: Identity.name), &r) } else { r.stays.append(Copy.appRemoveLogStays(path: logs.path, url: issues)) }
-    if there(home.appendingPathComponent(".tart").path) { r.stays.append(Copy.appRemoveTart) }
+    if let data { tart(data, &r) } else if there(home.appendingPathComponent(".tart").path) { r.stays.append(Copy.appRemoveTart) }
     if let github { r.stays.append(Copy.removeGithubApp(slug: github.slug, url: "https://github.com/organizations/\(github.org)/settings/apps/\(github.slug)/advanced")) }
     r.stays.append(Copy.appRemoveTailscale)
     show(r)
@@ -85,6 +87,26 @@ enum Remove {
       slug.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) != nil, org.range(of: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", options: .regularExpression) != nil
     else { return nil }
     return (slug, org)
+  }
+
+  // What the engine did with taskbox's VMs and images (src/shell/lifecycle.ts removedDataFile), read before its
+  // folder goes. Without it (an engine that didn't get that far), the one line about ~/.tart.
+  private static func removedData() -> RemovedData? {
+    guard let d = try? Data(contentsOf: support.appendingPathComponent("removed-data.json")) else { return nil }
+    return try? JSONDecoder().decode(RemovedData.self, from: d)
+  }
+
+  // Each VM and image: deleted, with the space that freed; not deleted, and how to; kept, as the person chose; or not
+  // taskbox's, and left alone.
+  private static func tart(_ d: RemovedData, _ r: inout Report) {
+    for e in d.deleted { r.removed.append(Copy.appRemoveDataDeleted(name: e.name, size: e.size, path: e.path)) }
+    if !d.deleted.isEmpty, let freed = d.freed { r.removed.append(Copy.appRemoveDataFreed(size: TartData.text(freed))) }
+    for e in d.left { r.left.append(Copy.appRemoveDataLeft(name: e.name, size: e.size, why: e.why ?? "", path: e.path)) }
+    if !d.everything { for e in d.ours { r.stays.append(Copy.appRemoveDataKept(name: e.name, size: e.size, path: e.path)) } }
+    if let u = d.unread { r.stays.append(u) }
+    for e in d.notOurs {
+      r.stays.append(e.why.map { Copy.appRemoveDataMaybeOurs(name: e.name, size: e.size, path: e.path, why: $0) } ?? Copy.appRemoveDataNotOurs(name: e.name, size: e.size, path: e.path))
+    }
   }
 
   // The Secure Enclave keys taskbox made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).

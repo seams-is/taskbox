@@ -61,6 +61,12 @@ enum Copy {
   static func appMenuRemoveAsk(mac: String) -> String { "Remove taskbox from \(mac)?" }
   // app.menu.remove-confirm (label)
   static let appMenuRemoveConfirm = "Remove taskbox"
+  // app.menu.remove-keep (label)
+  static func appMenuRemoveKeep(size: String) -> String { "Remove taskbox, keep my data (\(size) stays)" }
+  // app.menu.remove-everything (label)
+  static func appMenuRemoveEverything(size: String) -> String { "Remove everything (deletes \(size))" }
+  // app.menu.remove-data-says (label)
+  static func appMenuRemoveDataSays(size: String) -> String { "taskbox's VMs and images take \(size) in ~/.tart. Keep my data leaves them there; Remove everything deletes them. Anything else in ~/.tart isn't taskbox's and stays either way. Touch ID or the Mac's password confirms it." }
   // app.menu.remove-says (label)
   static let appMenuRemoveSays = "Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it."
   // app.menu.needs-you (label)
@@ -393,6 +399,18 @@ enum Copy {
   static func appRemoveLogStays(path: String, url: String) -> String { "taskbox's log, \(path): attach it to a bug report at \(url)" }
   // app.remove.tart (fix)
   static let appRemoveTart = "Tart's VM images in ~/.tart: delete them there if you don't need them"
+  // app.remove.data-deleted (label)
+  static func appRemoveDataDeleted(name: String, size: String, path: String) -> String { "taskbox's \(name), \(size) (\(path))" }
+  // app.remove.data-freed (label)
+  static func appRemoveDataFreed(size: String) -> String { "Space freed: \(size)" }
+  // app.remove.data-left (fix)
+  static func appRemoveDataLeft(name: String, size: String, why: String, path: String) -> String { "taskbox's \(name), \(size) (\(why)): delete the folder \(path) in Finder" }
+  // app.remove.data-kept (fix)
+  static func appRemoveDataKept(name: String, size: String, path: String) -> String { "taskbox's \(name), \(size), at \(path): delete that folder when you no longer need it" }
+  // app.remove.data-not-ours (label)
+  static func appRemoveDataNotOurs(name: String, size: String, path: String) -> String { "\(name), \(size), at \(path): not taskbox's, left alone" }
+  // app.remove.data-maybe-ours (label)
+  static func appRemoveDataMaybeOurs(name: String, size: String, path: String, why: String) -> String { "\(name), \(size), at \(path): \(why), so it was left alone" }
   // app.remove.tailscale (label)
   static let appRemoveTailscale = "Tailscale: it is Tailscale's own app, not taskbox's"
   // app.remove.background (label)
@@ -432,7 +450,7 @@ enum Copy {
   // app.remove.not-removed (label)
   static let appRemoveNotRemoved = "Not removed:"
   // app.remove.stays (label)
-  static let appRemoveStays = "Stays, as it isn't taskbox's to remove:"
+  static let appRemoveStays = "Stays:"
   // app.remove.done (progress)
   static let appRemoveDone = "taskbox is removed from this Mac"
   // app.remove.partly (progress)
@@ -447,6 +465,8 @@ enum Copy {
   static func appSheetPairCode(mac: String, code: String) -> String { "pair with \(mac), code \(code)" }
   // app.sheet.set-up-again (label)
   static func appSheetSetUpAgain(mac: String) -> String { "set up again \(mac)" }
+  // app.sheet.remove-everything (label)
+  static func appSheetRemoveEverything(mac: String, size: String) -> String { "remove taskbox from \(mac) and delete its VMs and images (\(size))" }
   // app.sheet.remove (label)
   static func appSheetRemove(mac: String) -> String { "remove taskbox from \(mac)" }
   // app.sheet.set-offers (label)

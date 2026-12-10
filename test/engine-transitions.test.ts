@@ -106,6 +106,23 @@ describe("Install", () => {
     expect(r.effects.map((e) => e.do)).toEqual(["announce", "unregister-agent"]);
   });
 
+  test("I8, I9.step and REC: Remove everything is kept through a restart, and each step is the headline's detail", () => {
+    const b = installed();
+    let r = b.ok({ type: "remove", by: b.me(), everything: true });
+    expect(b.m.install.removal).toEqual({ everything: true });
+    expect(r.effects).toContainEqual({ do: "run-removal", everything: true });
+    b.ok({ type: "removal-step", text: "deleting taskbox's VMs and images: 1 of 2 (12 GB)" });
+    expect(headline(status(b.m, b.now))).toEqual({ word: "Removing", detail: "deleting taskbox's VMs and images: 1 of 2 (12 GB)" });
+    r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(r.effects).toContainEqual({ do: "run-removal", everything: true });
+    b.ok({ type: "removal-done" });
+    expect(b.m.install.removal).toBeUndefined();
+    b.no({ type: "removal-step", text: "late" });
+    // Keep my data: the same removal, with nothing of the person's deleted.
+    const k = installed();
+    expect(k.ok({ type: "remove", by: k.me() }).effects).toContainEqual({ do: "run-removal", everything: false });
+  });
+
   test("I10: the app put in the Trash by hand; a later pkg install returns to Installed", () => {
     const b = installed();
     b.submit({ id: "j1" });
