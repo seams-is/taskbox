@@ -16,7 +16,7 @@ export interface LifecycleDeps {
   notify(text: string): void;
   data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
   ending?(): number; // how many jobs and services are still ending
-  wait?(ms: number): Promise<void>;
+  wait?(ms: number): Promise<void>; // the clock's sleep: without it, Remove doesn't wait for work to end
 }
 
 // What Remove did with the VMs and images, for the app's --remove to list (app/Sources/Remove.swift), which reads
@@ -32,10 +32,9 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
         return d.notify("Set up taskbox on this Mac: taskbox setup");
       case "run-removal": {
         // The engine's own effects end its jobs and services; Remove goes on once they have.
-        const wait = d.wait ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)));
-        for (let n = d.ending?.() ?? 0, said = 0; n > 0; n = d.ending?.() ?? 0) {
+        for (let n = d.ending?.() ?? 0, said = 0; n > 0 && d.wait; n = d.ending?.() ?? 0) {
           if (n !== said) report({ type: "removal-step", text: say("remove.data-ending", { n: String((said = n)) }) });
-          await wait(1_000);
+          await d.wait(1_000);
         }
         if (d.data) {
           const r = await removeData(d.data, e.everything, (text) => report({ type: "removal-step", text }));

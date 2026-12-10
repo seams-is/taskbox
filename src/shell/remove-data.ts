@@ -45,7 +45,7 @@ export interface DataDeps {
   tart: Pick<Tart, "list" | "stop" | "delete">;
   tartHome: string; // ~/.tart
   free?(): number | undefined;
-  wait?(ms: number): Promise<void>;
+  wait(ms: number): Promise<void>; // the clock's sleep
 }
 
 // Where Tart keeps one: a VM in vms/NAME; an image in cache/OCIs/HOST/PATH/REFERENCE (a tag, or sha256:DIGEST).
@@ -119,7 +119,7 @@ export async function removeData(d: DataDeps, everything: boolean, step: (text: 
   let still = new Set((await d.tart.list().catch(() => undefined))?.map((v) => v.Name) ?? p.ours.map((e) => e.name));
   const again = p.ours.filter((e) => still.has(e.name));
   if (again.length) {
-    await (d.wait ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))))(5_000);
+    await d.wait(5_000);
     for (const e of again) {
       await d.tart.stop(e.name).catch(() => undefined);
       await d.tart.delete(e.name).catch(() => undefined);
