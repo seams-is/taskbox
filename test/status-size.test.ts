@@ -124,7 +124,7 @@ describe("a paired Mac and a box with many finished items", () => {
   test("an older box that can't list them says so, and how to update it", async () => {
     const { here } = await two();
     await here.agent.readPeer("the-box");
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("the-box", ["about"]);
+    here.agent.peers.ops.set("the-box", ["about"]);
     const r = await here.agent.remoteOp("the-box", "items");
     expect(!r.ok && r.why).toMatch(/^the-box runs taskbox .*, which can't list jobs that finished more than a day ago\. Update it/);
   });

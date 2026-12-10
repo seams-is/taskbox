@@ -86,7 +86,7 @@ describe("codes, not words", () => {
     if (reword) {
       const receive = b.agent.receive.bind(b.agent);
       b.agent.receive = async (e, from) => {
-        const back = JSON.parse((await receive(e, from)).m);
+        const back = JSON.parse(((await receive(e, from)) as { m: string }).m);
         reword(back.body);
         const { v: _, ...m } = back;
         return seal(b.key, m);

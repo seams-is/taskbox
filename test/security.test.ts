@@ -3,8 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { confirm, FakeClock, installed, mac, Net, OFFERS, personKey, proof, settle, testKey, yes } from "./shell-kit.ts";
-import { commit, type Envelope, type Message, seal } from "../src/shell/wire.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, personKey, proof, replyOf, settle, testKey, yes } from "./shell-kit.ts";
+import { commit, seal } from "../src/shell/wire.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 
 async function two() {
@@ -17,7 +17,6 @@ async function two() {
   return { clock, net, a, b };
 }
 
-const replyOf = (env: Envelope) => JSON.parse(env.m) as Message;
 
 describe("C1: pairing takeover", () => {
   test("a second pair-ask under the same name is refused, and confirming pins the key the code was computed over", async () => {

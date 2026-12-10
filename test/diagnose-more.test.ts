@@ -40,7 +40,7 @@ describe("taskbox report", () => {
 
   e2e("a part that can't be read says why, and the rest is still there", async (fm) => {
     const { here, box } = await twoMacs(fm);
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", ["vm-list"]);
+    here.agent.peers.ops.set("box", ["vm-list"]);
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const text = readFileSync(/^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!, "utf8");
     expect(text).toMatch(/== taskbox about box\ncouldn't read it: box runs taskbox .*, which can't answer taskbox about\./);
@@ -105,7 +105,7 @@ describe("taskbox restart", () => {
     (box.agent.d as { restart?: () => void }).restart = undefined;
     expect(await cli(fm, here, ["restart", "box"])).toBe(1);
     expect(here.out.at(-1)).toBe("taskbox on box isn't running as its LaunchAgent (it was started by hand), so it can't restart itself: stop it there and start it again");
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", ["about"]);
+    here.agent.peers.ops.set("box", ["about"]);
     expect(await cli(fm, here, ["restart", "box"])).toBe(1);
     expect(here.out.at(-1)).toMatch(older("box", "restart taskbox from another Mac"));
   }, 30_000);
@@ -150,7 +150,7 @@ describe("taskbox log --since and --follow", () => {
 
   e2e("a Mac whose version reads only its last lines says so", async (fm) => {
     const { here } = await twoMacs(fm);
-    (here.agent as unknown as { peerOps: Map<string, unknown> }).peerOps.set("box", ["about"]);
+    here.agent.peers.ops.set("box", ["about"]);
     expect(await cli(fm, here, ["log", "box", "--since", "1h"])).toBe(1);
     expect(here.out.at(-1)).toMatch(older("box", "read its log by time or follow it"));
     expect(await cli(fm, here, ["log", "box"])).toBe(0); // its last lines still come

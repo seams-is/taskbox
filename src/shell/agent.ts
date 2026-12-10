@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Code, type Command, create, isCode, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Item, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, history, historyQuery, step, view, type View,
+  type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -14,9 +14,9 @@ import { scrub } from "./secrets.ts";
 import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
 import type { DeviceKey } from "./keys.ts";
-import { skKeyProblem } from "./sshsig.ts";
 import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
-import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
+import { type Envelope, type Message, seal } from "./wire.ts";
+import { host, Peers, type Reply, type Sent, type Whois } from "./peer.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
 import { folderIn, plainLog } from "./work/folder.ts";
@@ -38,7 +38,6 @@ export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried w
 export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since", "outputs-got", "items"] as const;
 export type Op = (typeof OPS)[number];
 const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived", items: "list jobs that finished more than a day ago" };
-const PLACE_EVERY_MS = 5_000;
 // A finished job's log and outputs are kept FILES_KEPT_MS (a private job's PRIVATE_FILES_KEPT_MS): W.files.
 const filesGone = (it: Item) => say("job.files-gone", { id: it.id, kept: it.private ? "24 hours" : "7 days" });
 const sizeOf = (f: string) => {
@@ -50,9 +49,12 @@ const sizeOf = (f: string) => {
 };
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
+// addresses: each tailnet address Tailscale lists, online or not; names: each tailnet name's one address.
 export interface Host {
-  facts(): Promise<Partial<Facts> & { addresses?: Record<string, boolean> }>;
+  facts(): Promise<Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> }>;
   boot(): Promise<string>; // kern.boottime: tells a crash restart from a reboot
+  // Who Tailscale says is at a tailnet address: undefined if no machine there; throws if Tailscale can't say.
+  whois?(address: string): Promise<Whois | undefined>;
 }
 
 // How Macs reach each other: a signed envelope out, the signed reply back. Throws when the Mac isn't reached.
@@ -123,20 +125,9 @@ export const ASK_PERSON_MS = 120_000;
 // address: where this Mac reached the peer (remote only), for connect hints that mustn't resolve a bare name.
 export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof status>; address?: string } | { ok: false; why: string; code?: Code; unsure?: boolean };
 
-interface Pending {
-  theirKey: string;
-  theirPerson?: string;
-  address: string;
-  theirCommit?: string;
-  myNonce?: string;
-  at: number;
-}
-
 export class Agent {
   model!: Model;
   shell!: ShellRecord;
-  private seen = new Seen();
-  private pending = new Map<string, Pending>(); // pairing under way, by the other Mac's name
   private watchers = new Set<() => void>(); // told of each change; each sends what it shows, if that changed
   changes = 0; // counts what the watchers were told of, so they can share one view of each
   private stops: (() => void)[] = [];
@@ -148,8 +139,6 @@ export class Agent {
   private tokens = new Map<string, string>();
   // When and why this process started: boot, a restart after a crash, an update.
   started = { at: 0, why: "" };
-  // What each paired Mac said it answers, at its last status read (OPS); undefined: it didn't say, so it's older.
-  private peerOps = new Map<string, readonly string[] | undefined>();
   // A restart asked for while work runs: who asked. It happens at the first turn with none.
   private restartFor?: string;
   // When the engine last took a step, while the turns run: a gap past WOKE_MS is a sleep. 0: not watching.
@@ -216,7 +205,7 @@ export class Agent {
     for (const until = this.now + QUIT_WAIT_MS; busy() && this.now < until; ) await this.d.clock.sleep(1000);
     if (busy()) this.d.log("quitting: some work was still ending; the next start finishes it");
     const said = { ...status(this.model, this.now), stopped: true };
-    const told = Promise.all(this.paired().map((p) => this.send(p, "announce", { what: "stopped", status: said }).catch(() => undefined)));
+    const told = Promise.all(this.peers.paired().map((p) => this.send(p, "announce", { what: "stopped", status: said }).catch(() => undefined)));
     await Promise.race([told, this.d.clock.sleep(QUIT_TELL_MS)]);
   }
 
@@ -325,7 +314,7 @@ export class Agent {
     return r;
   }
 
-  private persist(m: Model): void {
+  persist(m: Model): void {
     save(this.d.paths.state, m, this.shell);
   }
 
@@ -345,7 +334,7 @@ export class Agent {
 
   // This Mac's person key: pinned the first time the app's key is read, and never replaced, so a key file swapped
   // later is never taken.
-  private myPerson(save = true): string | undefined {
+  myPerson(save = true): string | undefined {
     if (this.shell.person) return this.shell.person;
     const k = this.d.person?.();
     if (!k) return undefined;
@@ -362,7 +351,7 @@ export class Agent {
     return proofProblem(c, proof, { box: me, mac: c.by.mac, key, now: this.now });
   }
 
-  private command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
+  command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
     let c = cmd;
     // A set-offers proof is checked when it comes; the engine needs it only for a change that lowers safety.
     if (needsPerson(c) || (c.type === "set-offers" && proof !== undefined)) {
@@ -477,7 +466,7 @@ export class Agent {
   async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}, kind: Message["kind"] = op as Message["kind"]): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string; code?: Code }> {
     const p = this.model.peers[peer];
     if (p?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer }), code: "not-paired" };
-    if (p.read && this.peerOps.has(peer) && !this.peerOps.get(peer)?.includes(op)) return this.older(peer, op);
+    if (p.read && this.peers.ops.has(peer) && !this.peers.ops.get(peer)?.includes(op)) return this.older(peer, op);
     const a = await this.send(peer, kind, body);
     // A Mac older than the op refuses its kind: by code, or, from one too old to send codes, in its words.
     const unknown = a.ok ? false : a.code ? a.code === "not-for-here" || a.code === "unknown-request" : /not a taskbox message for this Mac|isn't something .* takes/.test(a.why);
@@ -528,7 +517,7 @@ export class Agent {
   }
 
   private async observe(): Promise<void> {
-    let f: Partial<Facts> & { addresses?: Record<string, boolean> } = {};
+    let f: Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> } = {};
     try {
       f = await this.d.host.facts();
     } catch (x) {
@@ -545,7 +534,8 @@ export class Agent {
         this.d.log(`${x.name} couldn't list what runs: ${(e as Error).message}`);
       }
     }
-    const { addresses, ...facts } = f;
+    const { addresses, names, ...facts } = f;
+    if (addresses) this.peers.saw(addresses, names);
     // The tailnet is read by address; the engine wants each paired Mac's name.
     if (facts.tailnet && addresses) facts.tailnet = { ...facts.tailnet, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
     const r = this.shell.starts;
@@ -604,7 +594,7 @@ export class Agent {
         case "forget-key":
           return this.d.log(`${e.do === "pin-key" ? "trusts" : "forgot"} ${e.peer}'s key`);
         case "announce":
-          return await this.announce(e.what);
+          return await this.peers.announce(e.what);
         case "tell":
           return void (await this.send(e.mac, "tell", { id: e.id, text: e.text }).catch(() => undefined));
         case "remove-folder":
@@ -686,21 +676,13 @@ export class Agent {
       } catch (x) {
         return { ok: false, why: `${peer} didn't take the code: ${(x as Error).message}` };
       }
-      const r = this.answerOf(peer, env, raw);
+      const r = this.peers.answerOf(peer, env, raw);
       return r.ok ? { ok: true } : r;
     } finally {
       rmSync(file, { force: true });
     }
   }
 
-  // A paired Mac's signed answer to env, read as ok or its reason.
-  private answerOf(peer: string, env: Envelope, raw: unknown): { ok: true; body: Record<string, unknown> } | { ok: false; why: string; code?: Code } {
-    const id = (JSON.parse(env.m) as Message).id;
-    const o = open(raw, this.model.self.name, this.now, () => this.model.peers[peer]?.key);
-    if (!o.ok) return { ok: false, why: `${peer}'s answer: ${o.why}` };
-    if (o.m.kind !== "reply" || o.m.re !== id || o.m.from !== peer) return { ok: false, why: `${peer}'s answer isn't for this request` };
-    return refusal(o.m.body) ?? { ok: true, body: o.m.body };
-  }
 
   // Who may read an item's log and outputs: the Mac that placed it, and this box itself; a private item's, only
   // the Mac that placed it (a private GitHub job's stay on GitHub). A GitHub job came from no paired Mac.
@@ -803,7 +785,7 @@ export class Agent {
       rmSync(file, { force: true });
       return { ok: false, why: `${peer} didn't send ${id}'s outputs: ${(x as Error).message}` };
     }
-    const a = this.answerOf(peer, env, raw);
+    const a = this.peers.answerOf(peer, env, raw);
     if (!a.ok) return rmSync(file, { force: true }), a;
     const got = await hashFile(file).catch(() => undefined);
     if (!got || got.size !== a.body.size || got.sha256 !== a.body.sha256) return rmSync(file, { force: true }), { ok: false, why: `${id}'s outputs from ${peer} don't match the size and sha256 it signed: try again` };
@@ -833,347 +815,20 @@ export class Agent {
     }
   }
 
-  // --- Between Macs: out ---------------------------------------------------------------------------------
+  // --- Between Macs: peer.ts ----------------------------------------------------------------------------
 
-  private paired(): string[] {
-    return Object.values(this.model.peers).filter((p) => p.pairing === "paired").map((p) => p.name);
-  }
-
-  private async announce(what: string): Promise<void> {
-    await Promise.all(this.paired().map((p) => this.send(p, "announce", { what }).catch(() => undefined)));
-  }
-
-  // Sends one signed message to a paired Mac and opens its signed reply. A reply signed by another key than
-  // the pinned one is returned with that key, for P5; nothing in it is acted on.
-  async send(peer: string, kind: Message["kind"], body: Record<string, unknown>): Promise<{ ok: true; key: string; body: Record<string, unknown> } | { ok: false; why: string; code?: Code; unreached?: boolean }> {
-    const address = this.shell.addresses[peer];
-    if (!address) return { ok: false, why: `taskbox doesn't know where ${peer} is: pair again` };
-    const env = await seal(this.d.key, { kind, from: this.model.self.name, to: peer, at: this.now, body });
-    const id = (JSON.parse(env.m) as Message).id;
-    let raw: unknown;
-    try {
-      raw = await this.d.transport.post(address, env, READ_TIMEOUT_MS);
-    } catch (x) {
-      return { ok: false, unreached: true, why: `${peer} didn't answer: ${(x as Error).message}` };
-    }
-    const signer = signedBy(raw as Envelope);
-    const o = open(raw, this.model.self.name, this.now, () => signer);
-    if (!o.ok) return { ok: false, why: `${peer}'s answer: ${o.why}` };
-    if (o.m.kind !== "reply" || o.m.re !== id || o.m.from !== peer) return { ok: false, why: `${peer}'s answer isn't for this request` };
-    const pinned = this.model.peers[peer]?.key;
-    if (o.key !== pinned) {
-      if (kind === "status") return { ok: true, key: o.key, body: o.m.body };
-      return { ok: false, why: `${peer} answered with a key ${this.model.self.name} doesn't trust` };
-    }
-    return refusal(o.m.body) ?? { ok: true, key: o.key, body: o.m.body };
-  }
-
-  // Each paired Mac's status, every 15 s. Silence changes nothing: Reach is computed from the last answer's age.
-  async readPeers(): Promise<void> {
-    await Promise.all(this.paired().map((p) => this.readPeer(p)));
-  }
-
-  // Why it couldn't be read, if it couldn't.
-  async readPeer(peer: string): Promise<string | undefined> {
-    const a = await this.send(peer, "status", {});
-    if (!a.ok) {
-      // Its own signed word that this Mac isn't paired there (P4: told removed): its code, or, from a Mac too old
-      // to send codes, its words.
-      const removed = a.code ? a.code === "not-paired" : /isn't paired with/.test(a.why);
-      if (removed && !a.unreached) this.apply({ type: "peer-removed", peer });
-      return a.why;
-    }
-    const s = a.body.status as ReturnType<typeof status> | undefined;
-    const protocol = typeof a.body.protocol === "number" ? a.body.protocol : 0;
-    this.peerOps.set(peer, Array.isArray(a.body.ops) ? (a.body.ops as unknown[]).filter((x): x is string => typeof x === "string") : undefined);
-    if (!s || typeof s !== "object" || s.name !== peer) {
-      this.d.log(`${peer} answered a status taskbox can't read`);
-      return `${peer} answered a status taskbox can't read`;
-    }
-    this.apply({ type: "peer-answered", peer, key: a.key, protocol, status: s });
-    return undefined;
-  }
-
-  // A command for a paired Mac, signed here. A placement whose reply is lost is retried with the same id
-  // for 2 min; the box answers "already have it", so the item exists once or not at all (3.3).
-  // A token rides in the signed body, over the tailnet only, which WireGuard encrypts.
-  async remote(peer: string, body: CommandBody, proof?: Proof, payload?: Payload, token?: string): Promise<Answer> {
-    const until = this.now + PLACE_RETRY_MS;
-    for (;;) {
-      const a = await this.send(peer, "command", { event: body, ...(proof ? { proof } : {}), ...(payload ? { payload } : {}), ...(token !== undefined ? { token } : {}) });
-      if (a.ok) {
-        void this.readPeer(peer);
-        const at = this.shell.addresses[peer];
-        return { ok: true, fired: Array.isArray(a.body.fired) ? (a.body.fired as string[]) : [], status: a.body.status as ReturnType<typeof status>, ...(at ? { address: host(at) } : {}) };
-      }
-      if (!a.unreached || body.type !== "submit" || this.now >= until) {
-        if (a.unreached && body.type === "submit") return { ok: false, unsure: true, why: `Not sure ${peer} got ${body.item.id}: taskbox job show ${body.item.id} ${peer} when it's back` };
-        return { ok: false, why: a.why, code: a.code };
-      }
-      await this.d.clock.sleep(PLACE_EVERY_MS);
-    }
-  }
-
-  // --- Between Macs: in ----------------------------------------------------------------------------------
-
-  // What an unpaired Mac may read: enough to add this one (setup's step), nothing about its work.
-  hello(): Record<string, unknown> {
-    const s = status(this.model, this.now);
-    return { taskbox: 1, name: this.model.self.name, protocol: PROTOCOL, ops: OPS, version: this.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}) };
-  }
-
-  async receive(raw: unknown, from: string): Promise<Envelope> {
-    const r = await this.opened(raw);
-    if ("reply" in r) return r.reply;
-    return this.answer(r.m, r.key, r.say, from);
-  }
-
-  // A paired Mac's code, streamed beside its signed "upload" message; the signed reply.
-  async receiveUpload(raw: unknown, body: AsyncIterable<Uint8Array>): Promise<Envelope> {
-    const r = await this.opened(raw);
-    if ("reply" in r) return r.reply;
-    if (r.m.kind !== "upload") return r.say({ refused: "not an upload" });
-    const inc = this.incoming(r.m.from, r.m.body.size, r.m.body.sha256);
-    if (typeof inc === "string") return r.say({ refused: inc });
-    try {
-      for await (const b of body) {
-        inc.write(b);
-      }
-    } catch (x) {
-      inc.abort();
-      return r.say({ refused: `the code stopped coming: ${(x as Error).message}` });
-    }
-    const why = inc.finish();
-    return r.say(why ? { refused: why } : {});
-  }
-
-  // A paired Mac asks for an item's outputs: the file to send, and the signed reply naming its size and sha256.
-  async receiveDownload(raw: unknown): Promise<{ reply: Envelope; file?: string }> {
-    const r = await this.opened(raw);
-    if ("reply" in r) return { reply: r.reply };
-    if (r.m.kind !== "outputs" || typeof r.m.body.id !== "string") return { reply: await r.say({ refused: "not a request for outputs" }) };
-    const o = this.outputsOf(r.m.body.id, r.m.from);
-    if (!o.ok) return { reply: await r.say({ refused: o.why }) };
-    const h = await hashFile(o.file);
-    // A private job's stay until the Mac that placed it says they arrived (outputs-got).
-    return { reply: await r.say({ size: h.size, sha256: h.sha256, ...(o.private ? { private: true } : {}) }), file: o.file };
-  }
-
-  // An envelope opened, checked fresh, and from a Mac this one has paired with; or the refusal to send back.
-  private async opened(raw: unknown): Promise<{ reply: Envelope } | { m: Message; key: string; say: (body: Record<string, unknown>, extra?: Partial<Message>) => Promise<Envelope> }> {
-    const me = this.model.self.name;
-    let peek: Message | undefined;
-    try {
-      peek = JSON.parse((raw as Envelope).m) as Message;
-    } catch {}
-    // A Mac still pairing is checked against the key its code was computed over, so nothing is said to anyone else.
-    const keyOf = (m: Message): string | undefined => {
-      if (m.kind === "pair-ask") return typeof m.key === "string" && m.key === signedBy(raw as Envelope) ? m.key : undefined;
-      if (m.kind === "pair-reveal") return this.pending.get(m.from)?.theirKey;
-      const p = this.model.peers[m.from];
-      return p?.pairing === "paired" ? p.key : p?.pairing === "pairing" ? p.askedKey : undefined;
-    };
-    const o = open(raw, me, this.now, keyOf);
-    const reply = (body: Record<string, unknown>, extra: Partial<Message> = {}) =>
-      seal(this.d.key, { kind: "reply", from: me, to: peek && typeof peek.from === "string" ? peek.from : "?", at: this.now, re: peek?.id ?? "", body, ...extra });
-    if (!o.ok) return { reply: await reply(no(o.why, o.code)) };
-    if (!this.seen.fresh(o.m.id, this.now)) return { reply: await reply(no("this message was already used", "replayed")) };
-    const m = o.m;
-    // Paired on the other Mac's screen but not confirmed here yet: say so, now that its signature checked, so it
-    // doesn't take this Mac for unpaired.
-    if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.model.peers[m.from]?.pairing === "pairing") return { reply: await reply(no(`${me} is still pairing with ${m.from}: approve the pairing in Taskbox on ${me}`, "still-pairing")) };
-    return { m, key: o.key, say: reply };
-  }
-
-  private async answer(m: Message, key: string, reply: (body: Record<string, unknown>, extra?: Partial<Message>) => Promise<Envelope>, from: string): Promise<Envelope> {
-    const me = this.model.self.name;
-    const o = { key };
-    switch (m.kind) {
-      case "status":
-        return reply({ protocol: PROTOCOL, ops: OPS, status: status(this.model, this.now) });
-      // Whatever it sends goes to the engine as from that Mac, which takes only what SENDERS lets a paired Mac ask.
-      case "command": {
-        const ev = m.body.event as CommandBody | undefined;
-        if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return reply(no("not a command", "bad-request"));
-        const payload = m.body.payload as Payload | undefined;
-        const token = typeof m.body.token === "string" ? m.body.token : undefined;
-        const a = this.command({ ...ev, by: { mac: m.from, key: o.key, at: m.at } } as Command, m.body.proof, payload, token);
-        return reply(a.ok ? { fired: a.fired, status: a.status } : no(a.why, a.code));
-      }
-      case "read-log": {
-        // A paired Mac manages this one: it may read its log, and the log of each item it placed here.
-        if (this.model.peers[m.from]?.pairing !== "paired") return reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
-        if (m.body.id === undefined) {
-          const b = m.body;
-          const want: LogWant = typeof b.since === "number" ? { since: b.since } : b.follow === true && typeof b.offset === "number" ? { offset: b.offset } : { lines: typeof b.lines === "number" ? Math.max(1, Math.min(1000, b.lines)) : 100 };
-          // A follow's next reads aren't logged: each would add a line to what it follows.
-          if (!("offset" in want)) this.d.log(`${m.from} read this Mac's log`);
-          const r = this.ownLog(want);
-          return reply({ tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) });
-        }
-        if (typeof m.body.id !== "string") return reply(no("not a log request", "bad-request"));
-        const c = this.logOf(m.body.id, Number(m.body.offset ?? 0), m.from, m.body.streams === true);
-        return reply(c.ok ? { ...c } : { refused: c.why });
-      }
-      // Its jobs, older ones included, a page at a time: status carries only the open ones and the last day's.
-      case "items":
-        if (this.model.peers[m.from]?.pairing !== "paired") return reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
-        return reply({ ...history(this.model, this.now, historyQuery(m.body)) });
-      case "outputs-got": {
-        if (this.model.peers[m.from]?.pairing !== "paired") return reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
-        const r = this.outputsGot(String(m.body.id ?? ""), m.from);
-        return reply(r.ok ? {} : { refused: r.why });
-      }
-      // A paired Mac manages this one (pairing is the consent): it may read about it and its VMs, and stop one.
-      case "restart":
-        if (this.model.peers[m.from]?.pairing !== "paired") return reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
-        {
-          const r = this.restart(m.from, m.body.now === true);
-          return reply(r.ok ? { said: r.said } : { refused: r.why });
-        }
-      case "about":
-      case "vm-list":
-      case "vm-stop": {
-        if (this.model.peers[m.from]?.pairing !== "paired") return reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
-        if (m.kind === "about") {
-          this.d.log(`${m.from} read about this Mac`);
-          return reply({ about: await this.about() });
-        }
-        if (m.kind === "vm-list") {
-          this.d.log(`${m.from} listed this Mac's VMs`);
-          return reply({ vms: await this.vmsFor(m.from) });
-        }
-        const r = await this.stopVm(String(m.body.vm ?? ""), { mac: m.from, key: o.key, at: m.at });
-        return reply(r.ok ? { said: r.said } : { refused: r.why });
-      }
-      // A paired Mac may have this one's Sparkle check for the newest release now, and install it.
-      case "update": {
-        if (this.model.peers[m.from]?.pairing !== "paired") return reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
-        this.d.log(`${m.from} asked this Mac to update`);
-        const r = this.d.update ? await this.d.update() : { ok: false, why: `taskbox on ${me} doesn't update itself` };
-        if (r.ok) this.notice(`${m.from} asked taskbox here to update`);
-        return reply(r.ok ? r : { refused: String(r.why) });
-      }
-      case "announce": {
-        if (m.body.what === "removed") this.apply({ type: "peer-removed", peer: m.from });
-        // It quit: its last word, kept until it answers again. Older Macs read it again instead, and find it gone.
-        else if (m.body.what === "stopped") {
-          const st = m.body.status as StatusAnswer | undefined;
-          const p = this.model.peers[m.from];
-          if (p?.pairing === "paired" && st && typeof st === "object" && st.name === m.from && Array.isArray(st.items))
-            this.apply({ type: "peer-answered", peer: m.from, key: o.key, protocol: p.read?.protocol ?? PROTOCOL, status: { ...st, stopped: true } });
-        } else void this.readPeer(m.from);
-        return reply({});
-      }
-      case "tell":
-        this.notice(`${m.from}: ${String(m.body.id).slice(0, 64)}: ${String(m.body.text).slice(0, 200)}`);
-        return reply({});
-      case "pair-ask": {
-        if (typeof m.body.commit !== "string" || !/^[0-9a-f]{64}$/.test(m.body.commit)) return reply(no("not a pairing request", "bad-request"));
-        // One pairing per name at a time, and only with a Mac that isn't paired: a second ask never replaces the first.
-        if (this.pending.has(m.from) || (this.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return reply(no(`${me} is already pairing or paired with ${m.from}: unpair or wait 5 min, then pair again`, "pairing-busy"));
-        if (this.pending.size >= 4) return reply(no(`${me} is already pairing: try again in 5 min`, "pairing-busy"));
-        const theirPerson = m.body.person;
-        if (skKeyProblem(theirPerson)) return reply(no(`${m.from} sent no approval key: open Taskbox on ${m.from} once, then pair again`, "no-approval-key"));
-        const mine = this.myPerson();
-        if (!mine) return reply(no(`${me} has no approval key yet: open Taskbox on ${me} once, then pair again`, "no-approval-key"));
-        const myNonce = randomBytes(16).toString("hex");
-        this.pending.set(m.from, { theirKey: o.key, theirPerson: theirPerson as string, address: from, theirCommit: m.body.commit, myNonce, at: this.now });
-        this.d.clock.after(5 * 60_000, () => this.pending.get(m.from)?.myNonce === myNonce && this.pending.delete(m.from));
-        return reply({ nonce: myNonce, person: mine }, { key: this.d.key.key });
-      }
-      case "pair-reveal": {
-        const p = this.pending.get(m.from)!;
-        const nonce = m.body.nonce;
-        if (typeof nonce !== "string" || commit(ident(p.theirKey, p.theirPerson), nonce) !== p.theirCommit) return reply(no("the pairing request didn't match what it promised", "bad-request"));
-        const c = pairCode({ key: ident(p.theirKey, p.theirPerson), nonce }, { key: ident(this.d.key.key, this.shell.person), nonce: p.myNonce! });
-        const r = this.apply({ type: "pair-asked", peer: m.from, code: c, key: p.theirKey, ...(p.theirPerson ? { person: p.theirPerson } : {}) });
-        if (r.refused) this.pending.delete(m.from);
-        return reply(r.refused ? no(r.refused.why, r.refused.code) : {});
-      }
-      default:
-        return reply(no(`${m.kind} isn't something ${me} takes`, "unknown-request"));
-    }
-  }
-
-  // --- Pairing, from this side ---------------------------------------------------------------------------
-
-  // Asks the Mac at address to pair: commit, its nonce, reveal. Both Macs then show the same six digits.
-  async pair(address: string): Promise<{ ok: true; peer: string; code: string; grants: string } | { ok: false; why: string }> {
-    let hi: Record<string, unknown>;
-    try {
-      hi = (await this.d.transport.hello(address, READ_TIMEOUT_MS)) as Record<string, unknown>;
-    } catch (x) {
-      return { ok: false, why: `nothing answered at ${address}: is taskbox running there? (${(x as Error).message})` };
-    }
-    const peer = hi?.name;
-    if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: `${address} isn't taskbox` };
-    if (peer === this.model.self.name) return { ok: false, why: "that's this Mac" };
-    if ((this.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: `${this.model.self.name} is already pairing with ${peer}: approve or deny that in Taskbox first, or wait 5 min` };
-    const myPerson = this.myPerson();
-    if (!myPerson) return { ok: false, why: `${this.model.self.name} has no approval key yet: open Taskbox on this Mac once, then pair again` };
-    const mine = randomBytes(16).toString("hex");
-    const ask = await seal(this.d.key, {
-      kind: "pair-ask", from: this.model.self.name, to: peer, at: this.now, key: this.d.key.key,
-      body: { commit: commit(ident(this.d.key.key, myPerson), mine), person: myPerson },
-    });
-    const askId = (JSON.parse(ask.m) as Message).id;
-    let raw: unknown;
-    try {
-      raw = await this.d.transport.post(address, ask, READ_TIMEOUT_MS);
-    } catch (x) {
-      return { ok: false, why: `${peer} didn't answer: ${(x as Error).message}` };
-    }
-    const o = open(raw, this.model.self.name, this.now, (m) => (typeof m.key === "string" && m.key === signedBy(raw as Envelope) ? m.key : undefined));
-    if (!o.ok) return { ok: false, why: o.why };
-    if (o.m.re !== askId || o.m.from !== peer) return { ok: false, why: `${peer}'s answer isn't for this request` };
-    const refused = refusal(o.m.body);
-    if (refused) return refused;
-    const theirs = o.m.body.nonce;
-    const theirPerson = o.m.body.person;
-    if (typeof theirs !== "string" || !/^[0-9a-f]{32}$/.test(theirs)) return { ok: false, why: `${peer} didn't answer a pairing request` };
-    if (skKeyProblem(theirPerson)) return { ok: false, why: `${peer} sent no approval key: update taskbox on ${peer}, then pair again` };
-    const reveal = await seal(this.d.key, { kind: "pair-reveal", from: this.model.self.name, to: peer, at: this.now, body: { nonce: mine } });
-    try {
-      const back = await this.d.transport.post(address, reveal, READ_TIMEOUT_MS);
-      const r = open(back, this.model.self.name, this.now, () => o.key);
-      if (!r.ok) return { ok: false, why: r.why };
-      const refused = refusal(r.m.body);
-      if (refused) return refused;
-    } catch (x) {
-      return { ok: false, why: `${peer} didn't answer: ${(x as Error).message}` };
-    }
-    const tp = theirPerson as string;
-    const c = pairCode({ key: ident(this.d.key.key, myPerson), nonce: mine }, { key: ident(o.key, tp), nonce: theirs });
-    const a = this.local({ type: "pair", peer, code: c, key: o.key, person: tp });
-    if (!a.ok) return { ok: false, why: a.why };
-    this.pending.set(peer, { theirKey: o.key, theirPerson: tp, address, at: this.now });
-    this.d.clock.after(5 * 60_000, () => this.pending.get(peer)?.theirKey === o.key && this.pending.delete(peer));
-    return { ok: true, peer, code: c, grants: pairingGrant(this.model.settings.offers, peer) };
-  }
-
-  // The person compared the code this Mac showed with the other Mac's, and said yes with Touch ID or the password
-  // here; code is the one shown. Only then is the key the code was computed over pinned (the engine keeps it), and
-  // the address it came from kept.
-  confirm(peer: string, code: string, proof?: Proof): Answer {
-    const p = this.pending.get(peer);
-    if (!p) return { ok: false, why: `${this.model.self.name} isn't pairing with ${peer}: start again with taskbox pair` };
-    if (this.model.peers[peer]?.askedKey !== p.theirKey) return { ok: false, why: `${this.model.self.name}'s pairing with ${peer} changed: cancel it and pair again` };
-    const a = this.local({ type: "confirm-code", peer, code }, proof);
-    if (a.ok || this.model.peers[peer]?.pairing !== "pairing") this.pending.delete(peer);
-    if (a.ok && this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: `The code approved isn't this pairing's (it was started again meanwhile), so nothing was paired. Pair with ${peer} again.` };
-    if (a.ok) {
-      this.shell.addresses[peer] = p.address;
-      this.persist(this.model);
-      void this.readPeer(peer);
-    }
-    return a;
-  }
-
-  // Each pairing waiting for a person's yes here, with what it grants the other Mac here; asked: the other Mac asked.
-  pairing(): { peer: string; code: string; since: number; grants: string; asked: boolean }[] {
-    return Object.values(this.model.peers).filter((p) => p.pairing === "pairing" && p.code).map((p) => ({ peer: p.name, code: p.code!, since: p.codeSince ?? 0, grants: pairingGrant(this.model.settings.offers, p.name), asked: !!p.asked }));
-  }
+  readonly peers: Peers = new Peers(this);
+  hello = (): Record<string, unknown> => this.peers.hello();
+  receive = (raw: unknown, from: string): Promise<Reply> => this.peers.receive(raw, from);
+  receiveUpload = (raw: unknown, body: AsyncIterable<Uint8Array>): Promise<Reply> => this.peers.receiveUpload(raw, body);
+  receiveDownload = (raw: unknown) => this.peers.receiveDownload(raw);
+  send = (peer: string, kind: Message["kind"], body: Record<string, unknown>): Promise<Sent> => this.peers.send(peer, kind, body);
+  readPeers = (): Promise<void> => this.peers.readPeers();
+  readPeer = (peer: string): Promise<string | undefined> => this.peers.readPeer(peer);
+  remote = (peer: string, body: CommandBody, proof?: Proof, payload?: Payload, token?: string): Promise<Answer> => this.peers.remote(peer, body, proof, payload, token);
+  pair = (address: string) => this.peers.pair(address);
+  confirm = (peer: string, code: string, proof?: Proof): Answer => this.peers.confirm(peer, code, proof);
+  pairing = () => this.peers.pairing();
 
   // Facts the CLI's setup reports (the account, a step) go through here, like any other event.
   fact(f: Fact): Answer {
@@ -1182,16 +837,3 @@ export class Agent {
   }
 
 }
-
-// A refusal to send back: its words, and its code for the other Mac to act on.
-const no = (why: string, code?: Code): Record<string, unknown> => ({ refused: why, ...(code ? { code } : {}) });
-
-// A signed reply's refusal, if it is one: its words, and its code when the Mac sent one this Mac knows.
-const refusal = (body: Record<string, unknown>): { ok: false; why: string; code?: Code } | undefined =>
-  typeof body.refused === "string" ? { ok: false, why: body.refused, ...(isCode(body.code) ? { code: body.code } : {}) } : undefined;
-
-// What pairing's commit and code are computed over: the device key and the person key.
-export const ident = (key: string, person?: string): string => (person ? `${key}\n${person}` : key);
-
-// "100.64.0.2:47821" or "[fd7a::1]:47821" to its host part.
-export const host = (address: string): string => address.replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1");

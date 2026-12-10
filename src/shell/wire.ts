@@ -73,14 +73,25 @@ export function signedBy(e: Envelope): string | undefined {
 
 // Ids seen in the last SKEW_MS * 2, so a message works once. Kept in memory: after a restart the clock check
 // still bounds a replay to the same 5 min, and every changing request the engine takes is idempotent by id
-// or guarded by its state (submit by item id, resume by generation).
+// or guarded by its state (submit by item id, resume by generation). Only ids signed by keys this Mac knows are
+// kept (peer.ts), the oldest dropped as they age, and never more than max: when full, a message is refused
+// rather than taken unrecorded.
+export const SEEN_MAX = 50_000;
 export class Seen {
-  private ids = new Map<string, number>();
-  fresh(id: string, now: number): boolean {
-    for (const [k, t] of this.ids) if (now - t > 2 * SKEW_MS) this.ids.delete(k);
-    if (this.ids.has(id)) return false;
+  private ids = new Map<string, number>(); // in the order seen
+  constructor(private max = SEEN_MAX) {}
+  fresh(id: string, now: number): "fresh" | "used" | "full" {
+    for (const [k, t] of this.ids) {
+      if (now - t <= 2 * SKEW_MS) break;
+      this.ids.delete(k);
+    }
+    if (this.ids.has(id)) return "used";
+    if (this.ids.size >= this.max) return "full";
     this.ids.set(id, now);
-    return true;
+    return "fresh";
+  }
+  get size(): number {
+    return this.ids.size;
   }
 }
 
