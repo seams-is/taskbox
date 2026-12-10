@@ -354,7 +354,11 @@ enum Copy {
   // app.fix.ask-admin (fix)
   static func appFixAskAdmin(mac: String) -> String { "An admin of \(mac) must open the Taskbox pkg on \(mac) and approve it once." }
   // app.fix.connect-github (fix)
-  static func appFixConnectGithub(mac: String) -> String { "On \(mac), run taskbox connect github. It asks for the GitHub org whose jobs \(mac) runs, then its browser opens GitHub to make and install the App." }
+  static func appFixConnectGithub(mac: String) -> String { "On \(mac), give the GitHub org whose jobs \(mac) runs under Needs you in Taskbox's menu (or run taskbox connect github), then its browser opens GitHub to make and install the App." }
+  // app.github.org (label)
+  static let appGithubOrg = "GitHub org"
+  // app.github.org-help (label)
+  static let appGithubOrgHelp = "The org whose jobs this Mac runs: the name in its github.com address. Your browser opens GitHub to make and install the App."
   // app.fix.retry-download (fix)
   static func appFixRetryDownload(mac: String) -> String { "On \(mac), check the internet connection: taskbox downloads the image again with the next job." }
   // app.fix.stop-vm (fix)

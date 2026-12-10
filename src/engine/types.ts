@@ -64,6 +64,7 @@ export type NeedState = (typeof NEED_STATES)[number];
 export const CONNECTING: readonly NeedState[] = ["waiting-for-browser", "created"];
 // What a need is, as the shell last judged it. org: the GitHub org the last connect was for. attempt and until:
 // the connect under way (only while it is connecting): when it started, which its facts name, and its lease.
+// connectFailed: the last connect failed, and its words stay until the person connects again or GitHub is connected.
 export interface NeedRec {
   state: NeedState;
   detail?: string;
@@ -71,6 +72,7 @@ export interface NeedRec {
   org?: string;
   attempt?: number;
   until?: number;
+  connectFailed?: true;
 }
 
 // The services a Mac offers, each in one state, computed from its needs, the checks and the pause; never stored.

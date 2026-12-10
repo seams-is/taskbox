@@ -289,10 +289,10 @@ export function sweep(c: Ctx): void {
 const GITHUB_ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const gh = (c: Ctx) => c.m.settings.needs.github;
 const ours = (c: Ctx) => (gh(c).attempt === E<"connect-back" | "connect-made" | "connect-failed">(c).attempt ? undefined : "earlier-connect");
-// The connect ends, here or the way it failed: its lease and attempt go with it.
-const ended = (c: Ctx, detail: string) => {
+// The connect ends, here or the way it failed: its lease and attempt go with it. A failure waits for the person.
+const ended = (c: Ctx, detail: string, failed = false) => {
   const { attempt: _a, until: _u, ...rest } = gh(c);
-  c.m.settings.needs.github = { ...rest, detail };
+  c.m.settings.needs.github = { ...rest, detail, ...(failed ? { connectFailed: true as const } : {}) };
 };
 function failedText(c: Ctx): string {
   const e = E<"connect-failed">(c);
@@ -321,7 +321,8 @@ function connectRows(): Row[] {
       },
       run: (c) => {
         const org = E<"connect-github">(c).org;
-        c.m.settings.needs.github = { ...gh(c), org, attempt: c.now, until: c.now + CONNECT_MS, detail: say("connect.browser", { org }) };
+        const { connectFailed: _f, ...was } = gh(c);
+        c.m.settings.needs.github = { ...was, org, attempt: c.now, until: c.now + CONNECT_MS, detail: say("connect.browser", { org }) };
         c.out.push({ do: "connect-github", org, attempt: c.now });
       },
     },
@@ -330,15 +331,15 @@ function connectRows(): Row[] {
       run: (c) => void Object.assign(gh(c), { until: c.now + CONNECT_CHECK_MS, detail: say("connect.checking") }),
     },
     { id: "C3", dim: "need", on: ["connect-made"], from: CONNECTING, to: "doing", guard: ours, run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })) },
-    { id: "C4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c)) },
+    { id: "C4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c), true) },
     // The lease ran out: the browser never sent the App back, or checking it took too long.
     {
       id: "C5", dim: "need", on: ["tick"], from: CONNECTING, to: "failed",
       guard: (c) => (c.now >= (gh(c).until ?? 0) ? undefined : "lease-current"),
-      run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! })),
+      run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! }), true),
     },
     // taskbox restarted: the page that waited for GitHub went with it.
-    { id: "C6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! })) },
+    { id: "C6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! }), true) },
     // The Mac slept: the connect's time moves on by it, as the shell's own wait does.
     {
       id: "C.woke", dim: "need", on: ["woke"], from: CONNECTING, to: KEEP,
@@ -380,6 +381,11 @@ const setupRows: Row[] = [
   },
   // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer. While
   // GitHub is being connected in the browser, the connect's rows write it instead (RQ3, C1-C6).
+  // A read after a connect failed keeps the failure's words and its retry until GitHub is found connected.
+  {
+    id: "RQ4", dim: "need", on: ["requirement"], from: ["failed"], to: KEEP,
+    guard: (c) => (c.m.settings.needs[E<"requirement">(c).need].connectFailed && E<"requirement">(c).state !== "done" ? undefined : "not-a-failed-connect"),
+  },
   {
     id: "RQ", dim: "need", on: ["requirement"], from: JUDGED, to: (c) => E<"requirement">(c).state, reaches: JUDGED,
     guard: (c) => (!c.m.install.account ? say("install.not-set-up") : CONNECTING.includes(E<"requirement">(c).state) ? "connect-only" : undefined),
@@ -388,6 +394,7 @@ const setupRows: Row[] = [
       if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
       else delete c.m.settings.needs[e.need].detail;
       c.m.settings.needs[e.need].at = c.now;
+      delete c.m.settings.needs[e.need].connectFailed;
     },
   },
   // GitHub's side can change while taskbox isn't running (the App uninstalled, its key revoked), and a state
