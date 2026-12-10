@@ -87,8 +87,9 @@ enum Remove {
     return (slug, org)
   }
 
-  // The Secure Enclave keys taskbox made, by the hashes it wrote when it made them (src/shell/keys.ts).
+  // The Secure Enclave keys taskbox made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).
   private static func deleteKeys(_ r: inout Report) {
+    PersonKey.store.forget()
     let dir = support.appendingPathComponent("key")
     let made = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0 == "made" || $0.hasSuffix(".made") }
     var gone = 0

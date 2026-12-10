@@ -143,6 +143,10 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   memory: { blocks: "all", fix: "", needsYou: false, text: say("check.memory") },
   macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: say("check.macos"), row: "waiting-for-setup" },
   clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: say("check.clock") },
+  // Blocks no work: only the person's yes here waits, refused until they accept the key (src/shell/agent.ts).
+  "person-key": { blocks: "none", fix: say("app.accept-key"), needsYou: true, text: say("check.person-key") },
+  // Blocks no work: paired Macs refuse this Mac's approvals until the old key hands over to the new one.
+  "person-handover": { blocks: "none", fix: say("app.hand-over-key"), needsYou: true, text: say("check.person-handover") },
 
 };
 

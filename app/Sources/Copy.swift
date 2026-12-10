@@ -465,6 +465,12 @@ enum Copy {
   static let appKeyUnreadable = "this Mac's approval key can't be read: quit Taskbox and open it again"
   // app.key.not-given (fix)
   static let appKeyNotGiven = "Touch ID or the password wasn't given, so nothing was done."
+  // app.key.not-made (label)
+  static func appKeyNotMade(why: String) -> String { "the Secure Enclave didn't make the key approvals are signed with: \(why)" }
+  // app.key.pin-not-kept (bug)
+  static func appKeyPinNotKept(code: String) -> String { "the keychain didn't keep the approval key's pin (error \(code)). This is \(Copy.bug)." }
+  // app.key.old-unreadable (fix)
+  static let appKeyOldUnreadable = "this Mac's approval key from before can't be read, so paired Macs must be paired again: unpair each, then pair again"
   // app.refused-no-reason (bug)
   static let appRefusedNoReason = "taskbox refused, without a reason: \(Copy.bug)"
   // remove.root-left (fix)
@@ -505,6 +511,14 @@ enum Copy {
   static func approvalRuns(command: String) -> String { "runs here as you: \(command)" }
   // app.person-approve-command (label)
   static func appPersonApproveCommand(id: String, mac: String, command: String) -> String { "approve \(id) on \(mac), which runs: \(command)" }
+  // app.accept-key (label)
+  static let appAcceptKey = "Accept new key"
+  // app.person-accept-key (label)
+  static let appPersonAcceptKey = "accept this Mac's new approval key"
+  // app.hand-over-key (label)
+  static let appHandOverKey = "Hand over key"
+  // app.person-hand-over (label)
+  static let appPersonHandOver = "hand this Mac's approvals over to its new key, so paired Macs keep trusting them"
   // app.person-offers (label)
   static func appPersonOffers(mac: String, offers: String) -> String { "set \(mac) to offer: \(offers)" }
   // app.offers-none (label)

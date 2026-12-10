@@ -57,7 +57,7 @@ export type StepState = (typeof STEP_STATES)[number];
 // service: Tart and Softnet for VM work (and GitHub jobs), the GitHub connection for GitHub jobs.
 export const NEEDS = ["tools", "github"] as const;
 export type Need = (typeof NEEDS)[number];
-// GitHub's connection also goes through the connect in the person's browser (rows C1-C6): waiting-for-browser while
+// GitHub's connection also goes through the connect in the person's browser (rows GH1-GH6): waiting-for-browser while
 // GitHub's page to make the App is open, then created while taskbox checks the App GitHub sent back. Tart never does.
 export const NEED_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "waiting-for-browser", "created"] as const;
 export type NeedState = (typeof NEED_STATES)[number];
@@ -259,6 +259,8 @@ export interface Peer {
   key?: string; // pinned public key
   personKey?: string; // its pinned person key: its signatures need Touch ID or the password there
   newKey?: string; // the different key it answered with (Key changed)
+  // It still pins this Mac's old person key: due, a handover waits for it to answer; lost, none can be made.
+  handover?: "due" | "lost";
   // While Pairing: the keys the code was computed over. Confirming pins exactly these.
   askedKey?: string;
   askedPerson?: string;
@@ -291,7 +293,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
@@ -326,7 +328,8 @@ export interface Model {
 }
 
 // Who sent a command: the Mac it was signed at, the key the shell verified, when it was signed, and
-// whether a person confirmed it there: set only by the shell, from a person's proof it checked (person.ts).
+// whether a person confirmed it there: set only by the shell, from a person's proof it checked (person.ts), or a
+// handover its old person key signed (handover.ts).
 export interface By {
   mac: string;
   key?: string;
@@ -358,9 +361,12 @@ export type Command =
   | { type: "cancel-pairing"; by: By; peer: string }
   | { type: "unpair"; by: By; peer: string }
   | { type: "forget"; by: By; peer: string }
+  // A paired Mac (peer, the sender) moves its pinned person key from old to new: sig is old's signature over
+  // both, with its person's Touch ID or password (src/shell/handover.ts), checked here before it is taken.
+  | { type: "hand-over"; by: By; peer: string; old: string; new: string; sig: string }
   // Quit: taskbox stops on this Mac (the app's Quit, taskbox quit). Only this Mac quits itself.
   | { type: "quit"; by: By }
-  // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (C1). Again, it starts over.
+  // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (GH1). Again, it starts over.
   | { type: "connect-github"; by: By; org: string };
 
 export type Fact =
@@ -410,7 +416,10 @@ export type Fact =
   | { type: "warm-took-job"; vm: string; item: ItemSpec; repoUsesSecrets?: boolean }
   | { type: "pair-asked"; peer: string; code: string; key: string; person?: string }
   | { type: "peer-answered"; peer: string; key: string; protocol: number; status: StatusAnswer }
-  | { type: "peer-removed"; peer: string };
+  | { type: "peer-removed"; peer: string }
+  // This Mac's person key moved (rc.6): peer still pins the old one. lost: no handover can be made for it.
+  | { type: "handover-due"; peer: string; lost?: boolean }
+  | { type: "handover-taken"; peer: string };
 
 // Who may send each command: the one list the engine checks (engine.ts authorize). "here": only this Mac, from
 // its person, app or CLI. "paired": this Mac or a Mac paired with it, which may send work, end its own, and
@@ -441,6 +450,7 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   "cancel-pairing": "here",
   unpair: "paired", // itself only
   forget: "here",
+  "hand-over": "paired", // its own person key only
   quit: "here",
   "connect-github": "here",
 };

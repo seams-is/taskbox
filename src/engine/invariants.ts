@@ -261,7 +261,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     },
   },
   {
-    // GitHub's page to make an App opens only when a person here asked (C1), and a connect under way is GitHub's,
+    // GitHub's page to make an App opens only when a person here asked (GH1), and a connect under way is GitHub's,
     // with its attempt and a lease no longer than the browser's time; Tart's need never connects.
     n: 23, name: "GitHub is connected only when a person here asks",
     check: (m, c) => {
@@ -274,6 +274,21 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const asked = e.type === "connect-github" && isCommand(e) && e.by.mac === m.self.name;
       if (c.effects.some((x) => x.do === "connect-github") && !asked) return say("invariant.connect-unasked");
       if (g.state === "waiting-for-browser" && g.attempt !== c.prev.settings.needs.github.attempt && !asked) return say("invariant.connect-unasked");
+      return undefined;
+    },
+  },
+  {
+    // A paired Mac's person key, pinned at pairing, moves only by that Mac's own handover from the key pinned:
+    // sent with its pinned device key, and signed by the old person key with its person's yes.
+    n: 24, name: "A paired Mac's approval key moves only by its own signed handover",
+    check: (m, c) => {
+      const e = c.event;
+      for (const p of Object.values(m.peers)) {
+        const was = c.prev.peers[p.name];
+        if (was?.pairing !== "paired" || p.pairing !== "paired" || was.personKey === p.personKey) continue;
+        const ok = e.type === "hand-over" && e.peer === p.name && e.by.mac === p.name && e.by.key === was.key && e.by.person === true && e.old === was.personKey && e.new === p.personKey;
+        if (!ok) return say("invariant.person-key-swapped", { mac: p.name });
+      }
       return undefined;
     },
   },

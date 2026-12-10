@@ -6,7 +6,7 @@ import Foundation
 let args = CommandLine.arguments
 do {
   switch args.count > 1 ? args[1] : "" {
-  case "ensure": print(try PersonKey.ensure())
+  case "ensure": print(try PersonKey.ensure().line)
   case "sign":
     let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
     print(try PersonKey.sign(text, reason: "remove taskbox from this Mac (the taskbox self-test)"), terminator: "")
