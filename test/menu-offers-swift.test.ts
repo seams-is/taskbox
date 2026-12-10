@@ -2,13 +2,13 @@
 // real width: each switch at the same place on the right, whatever the length of its help; a click on each
 // sends set-offers with that one offer changed, through the agent's local socket; and a refusal shows under
 // its switch, in red, with the switch back where the engine holds it.
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { describeOnScreen } from "./ui-gate.ts";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { listen } from "../src/shell/socket.ts";
 import { offersId } from "../src/shell/person.ts";
 
-const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 const dir = mkdtempSync("/tmp/tb-menu-"); // short: the socket's path has a length limit
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -117,7 +117,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
 }
 `;
 
-describe.skipIf(!swiftc)("the menu's offer switches", () => {
+describeOnScreen("the menu's offer switches", () => {
   test("line up on the right, each sends its one change, and a refusal shows under its switch, which goes back", async () => {
     const app = join(import.meta.dir, "..", "app", "Sources");
     const sources = readdirSync(app).filter((f) => f.endsWith(".swift") && f !== "App.swift" && f !== "Updates.swift").map((f) => join(app, f));
