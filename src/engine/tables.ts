@@ -6,7 +6,7 @@ import { say } from "../copy/copy.ts";
 import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
 import {
-  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
+  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
 import { ACTIVE, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
@@ -510,6 +510,9 @@ const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
 };
 const finish = (c: Ctx, reason: string) => {
   const it = item(c);
+  delete it.noRoom;
+  // Its room is free again: work held for room is tried at once.
+  for (const w of Object.values(c.m.items)) if (w.state === "waiting" && w.noRoom) w.noRoom.until = c.now;
   it.reason = reason;
   // A step still open as the job ends another way (cancelled, timed out, lost) is shown as stopped there.
   for (const s of it.progress?.steps ?? []) if (s.state === "doing") Object.assign(s, { state: "stopped", end: c.now });
@@ -517,6 +520,8 @@ const finish = (c: Ctx, reason: string) => {
   if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
 };
 // An item is cancelled, ended or moved only by the Mac that placed it, or by the box that holds it.
+// Held after the executor found no room (W15), until its time is up or room frees.
+export const noRoomYet = (it: Item, now: number) => (it.noRoom && now < it.noRoom.until ? say("item.wait-no-room", { why: it.noRoom.why }) : undefined);
 const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : say("item.only-sender", { from: item(c).from, id: c.key, me: c.m.self.name, type: c.e.type }));
 const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "other-outcome");
 const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease-current");
@@ -572,7 +577,7 @@ const itemRows: Row[] = [
   { id: "W7", dim: "item", on: ["cascade"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
   {
     id: "W6", dim: "item", on: ["tick"], from: ["waiting"], to: "starting",
-    guard: (c) => canStart(c.m, item(c), c.now),
+    guard: (c) => canStart(c.m, item(c), c.now) ?? noRoomYet(item(c), c.now),
     run: (c) => {
       const it = item(c);
       it.startedAt = c.now;
@@ -586,7 +591,13 @@ const itemRows: Row[] = [
     id: "W15", dim: "item", on: ["item-no-room"], from: ["starting"], to: "waiting",
     run: (c) => {
       const it = item(c);
-      it.reason = say("item.outside-vm");
+      // Held until room may have changed, so the executor's look and the engine's count can't flap it: logged
+      // once per new reason, not at each try.
+      const why = (E<"item-no-room">(c).why ?? say("item.outside-vm")).slice(0, 200);
+      const tries = (it.noRoom?.tries ?? 0) + 1;
+      if (it.noRoom?.why !== why) c.out.push({ do: "log", text: say("item.no-room-yet", { id: it.id, why }) });
+      it.noRoom = { why, tries, until: c.now + Math.min(NO_ROOM_MS * 2 ** (tries - 1), NO_ROOM_MAX_MS) };
+      it.reason = why;
       delete it.doing;
       delete it.lease;
       delete it.vm;
@@ -599,6 +610,7 @@ const itemRows: Row[] = [
       const it = item(c);
       it.ran = true;
       delete it.doing;
+      delete it.noRoom;
       it.lease = c.now + RUN_LEASE_MS;
       if (it.shape === "job") it.deadline = c.now + JOB_MAX_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.

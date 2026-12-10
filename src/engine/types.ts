@@ -184,6 +184,8 @@ export interface Item extends ItemSpec {
   reason?: string; // the final state's reason ("exit 1", "interrupted", "denied by X", "by X")
   doing?: string; // while Starting: what it is doing now, shown in place of a reason
   progress?: JobProgress; // observed, never stored (stored() leaves it out)
+  // The executor's last look found no room (W15): why, and when it is tried again. Kept until it starts running.
+  noRoom?: { why: string; until: number; tries: number };
   filesGone?: true; // its folder (code, log, outputs) was deleted, FILES_KEPT_MS after it ended (W.files)
 }
 
@@ -398,7 +400,7 @@ export type Fact =
   | { type: "item-up"; id: string }
   // why: what happened and what to do, in words; it stands as the item's reason when given.
   | { type: "item-start-failed"; id: string; reason: "prestart" | "vm" | "runner"; why?: string }
-  | { type: "item-no-room"; id: string }
+  | { type: "item-no-room"; id: string; why?: string }
   | { type: "item-finished"; id: string; result: string }
   | { type: "item-over-limit"; id: string; reason: "memory" | "disk" }
   // Its VM, runner or process ended by itself while it ran: it fails at once as "lost: <reason>".

@@ -338,7 +338,7 @@ describe("the shared guard", () => {
     r.items.set("b", item("b", { kind: "macos" }));
     r.orders.set("b", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: ["x"] });
     await r.work.handle({ do: "start-item", id: "b", vm: "tb-b" });
-    expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "b" }]);
+    expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "b", why: "macOS full: 2 macOS VMs run, Apple's limit" }]);
     expect(r.mac.vms.has("tb-b")).toBe(false);
     r.items.set("l", item("l", { kind: "linux" }));
     r.orders.set("l", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });

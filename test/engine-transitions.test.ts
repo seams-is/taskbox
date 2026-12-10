@@ -370,10 +370,43 @@ describe("Item", () => {
     b.ok({ type: "facts", facts: { failing: [] } });
     expect(b.item("vmjob").state).toBe("starting");
     const r = b.ok({ type: "item-no-room", id: "vmjob" });
-    expect(r.fired[0]).toBe("W15(vmjob)");
-    b.ok({ type: "pause", by: b.me() });
-    b.ok({ type: "item-no-room", id: "vmjob" });
+    expect(r.fired).toEqual(["W15(vmjob)"]); // held: not started again at once
     expect(b.item("vmjob")).toMatchObject({ state: "waiting", reason: "a VM outside taskbox is using a slot" });
+  });
+
+  test("W15: a job that never fits is held, tried again after 15 s, doubling to 2 min, logged once per reason; room freed by an ending lets it try at once", () => {
+    const b = installed();
+    const full = "memory full: 2.0 GB free, 12.0 GB needed";
+    b.submit({ id: "big" });
+    b.submit({ id: "other", memoryGB: 2 });
+    expect(b.item("big").state).toBe("starting");
+    const first = b.ok({ type: "item-no-room", id: "big", why: full });
+    expect(first.fired).toEqual(["W15(big)"]);
+    expect(first.effects).toEqual([{ do: "log", text: say("item.no-room-yet", { id: "big", why: full }) }]);
+    expect(waitingFor(b.m, b.item("big"), b.now)).toBe(say("item.wait-no-room", { why: full }));
+    // Each turn (5 s) inside the hold starts nothing; the hold doubles with each try, up to 2 min.
+    const gaps: number[] = [];
+    let since = b.now;
+    for (let t = 0; t < 9 * 60; t += 5) {
+      const r = b.tick(5 * S);
+      if (r.fired.includes("W6(big)")) {
+        gaps.push(b.now - since);
+        since = b.now;
+        const again = b.ok({ type: "item-no-room", id: "big", why: full });
+        expect(again.effects).toEqual([]); // the same reason isn't logged again
+      }
+    }
+    expect(gaps).toEqual([15 * S, 30 * S, 60 * S, 120 * S, 120 * S, 120 * S]);
+    // Another item ending frees room: the held job is tried at the next tick, not at its hold's end.
+    b.ok({ type: "item-up", id: "other" });
+    b.tick(5 * S);
+    expect(b.item("big").state).toBe("waiting");
+    b.ok({ type: "item-finished", id: "other", result: "exit 0" });
+    const freed = b.ok({ type: "cleaned-up", id: "other" });
+    expect(freed.fired).toContain("W6(big)");
+    // Up at last: the hold is gone.
+    b.ok({ type: "item-up", id: "big" });
+    expect(b.item("big").noRoom).toBeUndefined();
   });
 
   test("W8: up and running (a workspace's Connect is its Running state); beats renew the lease", () => {

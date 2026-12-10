@@ -10,6 +10,10 @@ export const LOST_MS = 3 * M; // no answer for 3 min: Offline or Waiting for log
 export const ASK_MS = 24 * H; // an Asking item nobody answers is Denied
 export const CODE_MS = 5 * M; // a pairing code is good for 5 min
 export const ENDING_MS = 15 * M; // cleanup's own deadline
+// After the executor's own check finds no room (W15), the item waits this long before it is tried again, doubling
+// each time to NO_ROOM_MAX_MS; an item of taskbox's ending frees room and lets it try at once.
+export const NO_ROOM_MS = 15 * S;
+export const NO_ROOM_MAX_MS = 2 * M;
 export const START_MS = 45 * M; // Starting's phase deadline (beat.ts "starting a VM")
 export const RUN_LEASE_MS = 3 * M; // Running's lease, renewed by each beat (beat.ts "waiting for a job")
 export const JOB_MAX_MS = 24 * H; // the longest a job runs, in time the Mac was awake, whatever it asked for (W8, W16)
