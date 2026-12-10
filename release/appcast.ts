@@ -41,14 +41,16 @@ export function signedBy(bytes: Uint8Array, edSignature: string, key: string): b
 export interface Item {
   version: string;
   zip: string; // the release asset's name
-  edSignature: string;
+  edSignature: string; // "" until release/publish.ts signs it
   length: number;
   date: Date;
 }
 
+export const zipUrl = (version: string, zip = `Taskbox-v${version}.zip`) => `https://github.com/${REPO}/releases/download/v${version}/${zip}`;
+
 export function itemXml(i: Item): string {
   const beta = i.version.includes("-rc.");
-  const url = `https://github.com/${REPO}/releases/download/v${i.version}/${i.zip}`;
+  const url = zipUrl(i.version, i.zip);
   return [
     "    <item>",
     `      <title>taskbox ${i.version}</title>`,
@@ -99,16 +101,52 @@ export function appcast(item: Item, published?: string): string {
   ].join("\n");
 }
 
+// The new release's item, signed: its empty sparkle:edSignature filled in. Throws unless the feed has that one
+// unsigned item, for this version and this zip's length.
+export function fill(xml: string, version: string, s: { edSignature: string; length: number }): string {
+  const item = itemsOf(xml).get(bundleVersion(version));
+  const unsigned = `<enclosure url="${zipUrl(version)}" length="${s.length}" type="application/octet-stream" sparkle:edSignature=""/>`;
+  if (!item?.includes(unsigned)) throw new Error(`the draft's appcast.xml has no unsigned item for ${version} with a zip of ${s.length} bytes`);
+  return xml.replace(item, item.replace(unsigned, unsigned.replace('sparkle:edSignature=""', `sparkle:edSignature="${s.edSignature}"`)));
+}
+
+// Each item's zip is this repo's release asset for the item's own version, every item is signed, and version is the
+// newest: what the owner signs is a feed that offers only taskbox's own releases. The problem, or undefined.
+export function feedProblem(xml: string, version: string): string | undefined {
+  const items = [...itemsOf(xml).entries()];
+  if (items[0]?.[0] !== bundleVersion(version)) return `${version} isn't the newest item`;
+  for (const [v, item] of items) {
+    const short = /<sparkle:shortVersionString>([^<]+)<\/sparkle:shortVersionString>/.exec(item)?.[1] ?? "";
+    let want: string;
+    try {
+      want = bundleVersion(short);
+    } catch {
+      return `an item's version (${short || "none"}) isn't taskbox's`;
+    }
+    if (want !== v) return `the item for ${short} names bundle version ${v}`;
+    if (!item.includes(`<enclosure url="${zipUrl(short)}" length="`)) return `the item for ${short} doesn't download that release's zip`;
+    if (!/ sparkle:edSignature="[A-Za-z0-9+/]{86}=="\/>/.test(item)) return `the item for ${short} isn't signed`;
+  }
+  return undefined;
+}
+
+// A feed sign_update signed: its content, then <!-- sparkle-signatures: edSignature, length -->
+// (Sparkle's common_cli/Signing.swift). Whether that signature is the pinned key's over exactly that content.
+export function feedSignedBy(feed: Uint8Array, key: string): boolean {
+  const bytes = Buffer.from(feed);
+  const at = bytes.lastIndexOf("<!-- sparkle-signatures:");
+  if (at < 0) return false;
+  const m = /^<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]{86}==)\nlength: ([0-9]{1,10})\n-->\n?$/.exec(bytes.subarray(at).toString("utf8"));
+  if (!m || Number(m[2]) !== at) return false;
+  return signedBy(bytes.subarray(0, at), m[1]!, key);
+}
+
 if (import.meta.main) {
-  const [version, zip, signed, published] = process.argv.slice(2);
-  if (!version || !zip || !signed) {
-    console.error('usage: bun release/appcast.ts VERSION ZIP "SIGN_UPDATE_OUTPUT" [PUBLISHED_APPCAST]');
+  const [version, zip, published] = process.argv.slice(2);
+  if (!version || !zip) {
+    console.error("usage: bun release/appcast.ts VERSION ZIP [PUBLISHED_APPCAST]");
     process.exit(2);
   }
-  const s = parseSignature(signed);
-  if (s.length !== statSync(zip).size) throw new Error(`sign_update signed ${s.length} bytes, and ${zip} is ${statSync(zip).size}`);
-  const key = pinnedKey(readFileSync(join(import.meta.dir, "..", "app", "Info.plist"), "utf8"));
-  if (!key) throw new Error("app/Info.plist pins no Sparkle key (SUPublicEDKey): put generate_keys's public key there in the release PR");
-  if (!signedBy(readFileSync(zip), s.edSignature, key)) throw new Error("SPARKLE_ED_KEY isn't the private half of the key app/Info.plist pins (SUPublicEDKey): no Mac would take this update");
-  process.stdout.write(appcast({ version, zip: basename(zip), ...s, date: new Date() }, published ? readFileSync(published, "utf8") : undefined));
+  if (!pinnedKey(readFileSync(join(import.meta.dir, "..", "app", "Info.plist"), "utf8"))) throw new Error("app/Info.plist pins no Sparkle key (SUPublicEDKey): put generate_keys's public key there by PR");
+  process.stdout.write(appcast({ version, zip: basename(zip), edSignature: "", length: statSync(zip).size, date: new Date() }, published ? readFileSync(published, "utf8") : undefined));
 }

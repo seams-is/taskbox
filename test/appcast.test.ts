@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appcast, bundleVersion, itemsOf, KEEP, parseSignature, pinnedKey, signedBy } from "../release/appcast.ts";
+import { appcast, bundleVersion, feedProblem, feedSignedBy, fill, itemsOf, KEEP, parseSignature, pinnedKey, signedBy } from "../release/appcast.ts";
 
 const REPO = join(import.meta.dir, "..");
 const sig = "A".repeat(86) + "==";
@@ -73,5 +73,37 @@ describe("the Sparkle key", () => {
   test("is read from the app's Info.plist; a placeholder pins nothing", () => {
     expect(pinnedKey(`<key>SUPublicEDKey</key><string>${raw}</string>`)).toBe(raw);
     expect(pinnedKey("<key>SUPublicEDKey</key><string>SPARKLE_PUBLIC_KEY</string>")).toBeUndefined();
+  });
+});
+
+describe("the signed feed", () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  // As sign_update writes it (Sparkle's common_cli/Signing.swift): the content, then the signature block.
+  const signFeed = (content: string, k = privateKey) => `${content}<!-- sparkle-signatures:\nedSignature: ${sign(null, Buffer.from(content), k).toString("base64")}\nlength: ${Buffer.byteLength(content)}\n-->\n`;
+
+  test("the release run's item is unsigned; publish fills in the zip's signature for that version and length only", () => {
+    const unsigned = appcast({ ...item("4.0.0-rc.7"), edSignature: "" }, appcast(item("4.0.0-rc.6")));
+    expect(unsigned).toContain('length="1234" type="application/octet-stream" sparkle:edSignature=""/>');
+    expect(feedProblem(unsigned, "4.0.0-rc.7")).toContain("isn't signed");
+    const filled = fill(unsigned, "4.0.0-rc.7", { edSignature: sig, length: 1234 });
+    expect(filled).not.toContain('sparkle:edSignature=""');
+    expect(feedProblem(filled, "4.0.0-rc.7")).toBeUndefined();
+    expect(() => fill(unsigned, "4.0.0-rc.7", { edSignature: sig, length: 99 })).toThrow();
+    expect(() => fill(unsigned, "4.0.0-rc.8", { edSignature: sig, length: 1234 })).toThrow();
+    expect(() => fill(filled, "4.0.0-rc.7", { edSignature: sig, length: 1234 })).toThrow();
+  });
+
+  test("an older version than one already in the feed isn't the newest, so isn't signed", () => {
+    expect(feedProblem(appcast(item("4.0.0-rc.6"), appcast(item("4.0.0-rc.7"))), "4.0.0-rc.6")).toContain("isn't the newest");
+  });
+
+  test("passes only with the pinned key's signature over exactly the content before the block", () => {
+    const feed = appcast(item("4.0.0-rc.7"));
+    expect(feedSignedBy(Buffer.from(signFeed(feed)), raw)).toBe(true);
+    expect(feedSignedBy(Buffer.from(feed), raw)).toBe(false);
+    expect(feedSignedBy(Buffer.from(signFeed(feed, generateKeyPairSync("ed25519").privateKey)), raw)).toBe(false);
+    expect(feedSignedBy(Buffer.from(signFeed(feed).replace("4.0.0.7", "4.0.0.9")), raw)).toBe(false);
+    expect(feedSignedBy(Buffer.from(`<!-- extra -->${signFeed(feed)}`), raw)).toBe(false);
   });
 });

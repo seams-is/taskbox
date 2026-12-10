@@ -3,14 +3,14 @@
 ## How a release is made
 
 1. Merge the release PR into `main`. `SHELL_VERSION` in `src/shell/service.ts` is the version (`4.0.0-rc.7` for a candidate, `4.0.0` for a release); the run refuses a tag that doesn't match it.
-2. Push the tag `vVERSION` on that merge. `.github/workflows/release.yml` starts and waits for you.
-3. Approve it in GitHub (the `release` environment). The run builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples the app and the pkg, signs the app's zip for Sparkle, publishes the release (a candidate as a pre-release) and puts `appcast.xml` on GitHub Pages.
+2. Push the tag `vVERSION` on that merge. `.github/workflows/release.yml` builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples the app and the pkg, and leaves a draft release with the zip, the pkg and an unsigned `appcast.xml`.
+3. In Terminal, from an up-to-date clone: `bun release/publish.ts VERSION`. It checks the draft's app and pkg (`codesign`, `spctl`, `stapler`), lists the PRs merged since the last release, and once you type the version signs the zip and the feed with the Sparkle key in your login Keychain (allow the prompt) and publishes the draft. `pages.yml` then puts `appcast.xml` on GitHub Pages.
 
-Every Mac's Taskbox.app reads that appcast with [Sparkle](https://sparkle-project.org) every hour, installs a newer release by itself and relaunches; the background process restarts on it once no job runs. A candidate takes candidates and releases; a release, releases only. `taskbox update [MAC]` checks now. A Mac takes an update signed by the Sparkle key it pins, or by the same Developer ID team: the two can be changed one at a time, never both at once.
+Every Mac's Taskbox.app reads that appcast with [Sparkle](https://sparkle-project.org) every hour, installs a newer release by itself and relaunches; the background process restarts on it once no job runs. A candidate takes candidates and releases; a release, releases only. `taskbox update [MAC]` checks now. A Mac takes only a feed signed by the Sparkle key it pins, and never an unsigned one; so only your Mac can ship an update. Back the key up once (`generate_keys -x FILE`, kept offline): without it, Macs must reinstall from the pkg.
 
 The pkg is for a first install only: its one admin approval links `/usr/local/bin/taskbox` into the app, installs Softnet and records the Mac's account. It gives the app to that account where Sparkle can update it with no prompt: `/Applications` for an admin, `~/Applications` for a standard account (or one that keeps Taskbox there already). A standard account on an install from before v4.0.0-rc.6 is asked for an admin's password at each update until it installs the pkg once more.
 
-`release/selftest.sh` and `release/selftest-person.sh` check a fresh install, the candidate's pkg over the last release, and approvals in fresh Tart VMs; run them on a candidate before approving its release run.
+`release/selftest.sh` and `release/selftest-person.sh` check a fresh install, the candidate's pkg over the last release, and approvals in fresh Tart VMs; run them on a candidate before publishing it.
 
 `release/selftest-net.sh MAC` runs a probe as a Linux and a macOS job on MAC and checks what its VMs can reach: the internet over IPv4, and not MAC, its LAN, the tailnet, link-local or any IPv6. DNS must answer from a public resolver, never from MAC's. Run it on the box after each update.
 
@@ -18,8 +18,8 @@ The pkg is for a first install only: its one admin approval links `/usr/local/bi
 
 1. In Xcode, Settings, Accounts, Manage Certificates: a Developer ID Application and a Developer ID Installer certificate. In Keychain Access, select both identities and export them as one `.p12` with a password.
 2. In App Store Connect, Users and Access, Integrations, App Store Connect API: a team key with the Developer role. Download its `.p8` and note its Key ID and the Issuer ID.
-3. From [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1): `./bin/generate_keys` (it prints the public key), then `./bin/generate_keys -x sparkle-key`. The public key goes in `app/Info.plist` as `SUPublicEDKey`, by PR.
-4. In Terminal, from a clone: `bash release/setup-github.sh`. It stores the secrets in the `release` environment without showing them and sets the repo: your approval for every release run, no admin bypass, runs from `v*` tags only, Pages published by the run, and `main` changed only by PR with CI passing. Then delete the three files, or keep them offline.
+3. From [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1): `./bin/generate_keys`. It keeps the key in your login Keychain and prints the public key, which goes in `app/Info.plist` as `SUPublicEDKey`, by PR. Then `./bin/generate_keys -x FILE` and keep that file offline only. The key never goes to GitHub.
+4. In Terminal, from a clone: `bash release/setup-github.sh`. It stores the secrets in the `release` environment without showing them and sets the repo: release runs from `v*` tags only, Pages published when a release is, and `main` changed only by PR with CI passing. Then delete the `.p12` and `.p8`, or keep them offline.
 
 ## VM images
 
@@ -31,4 +31,4 @@ Put it in `versions.json` in a PR, and run a real job on it before the release.
 
 ## v4.0.0-rc.6 only: the bridge from taskbox's own updater
 
-Macs on rc.5 still update with taskbox's own updater, which takes a release only with a statement signed by the release key in `signers/allowed_signers`. While that file is in the tree, the run leaves the release as a draft with that statement unsigned. Run `bun release/bridge.ts 4.0.0-rc.6` in Terminal: it shows the statement, signs it with Touch ID, checks the signature as rc.5 will, uploads it and publishes. Then merge the PR that removes `signers/`; every later release publishes from the run alone.
+Macs on rc.5 still update with taskbox's own updater, which takes a release only with a statement signed by the release key in `signers/allowed_signers`. While that file is in the tree, the run also puts that statement, unsigned, in the draft. Run `bun release/bridge.ts 4.0.0-rc.6` instead of `publish.ts`: it does the same checks, signs the statement with Touch ID too, and publishes. Then merge the PR that removes `signers/`.
