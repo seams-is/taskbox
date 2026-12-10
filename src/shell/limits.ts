@@ -3,6 +3,7 @@
 // jobs one Mac may queue here, a VM's least memory) are in src/engine/types.ts.
 import { statfsSync } from "node:fs";
 import { DISK_HARD_GB } from "./host.ts";
+import { say } from "../copy/copy.ts";
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
@@ -26,7 +27,7 @@ export const IMAGE_UNPACKED_TIMES = 2;
 export const TIDY_EVERY_MS = 24 * 60 * 60_000;
 
 // A size as the words say it: "300 MB", "2 GB", "1.5 GB".
-export const sizeText = (bytes: number) => (bytes < GB ? `${Math.max(1, Math.round(bytes / MB))} MB` : `${Math.round((bytes / GB) * 10) / 10} GB`);
+export const sizeText = (bytes: number) => (bytes < GB ? say("unit.mb", { n: Math.max(1, Math.round(bytes / MB)) }) : say("unit.gb", { n: Math.round((bytes / GB) * 10) / 10 }));
 
 // Free bytes where dir is, as the file system counts them (less than Finder, which adds purgeable space), or
 // undefined when it can't be read.

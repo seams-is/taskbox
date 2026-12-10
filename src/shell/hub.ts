@@ -1,7 +1,6 @@
 // GitHub jobs: the box's GitHub App (setup/github.ts) registers each warm VM as a one-job, just-in-time
 // self-hosted runner on its org, and deletes it once the VM ends. The VM executor asks through RunnerHub;
 // keepWarm asks the engine for one warm VM of each kind while GitHub jobs are offered.
-import { BUG } from "./report.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -45,8 +44,8 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
     const file = runnerTarball(d.support, os, pin);
     if (existsSync(file) && sha256(readFileSync(file)) === pin.sha256) continue;
     const g = await get(d.fetch, pin.url, RUNNER_MAX, 900_000);
-    if (!g.ok) return { ok: false, why: `GitHub's actions runner ${pin.version} couldn't be downloaded (${g.why}; is this Mac online?): retrying each minute` };
-    if (sha256(g.value) !== pin.sha256) return { ok: false, why: `the actions runner ${pin.version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's ${BUG}` };
+    if (!g.ok) return { ok: false, why: say("github.runner-offline", { version: pin.version, why: g.why }) };
+    if (sha256(g.value) !== pin.sha256) return { ok: false, why: say("github.runner-mismatch", { version: pin.version }) };
     const tmp = `${file}.${randomBytes(4).toString("hex")}`;
     writeFileSync(tmp, g.value, { mode: 0o600 });
     renameSync(tmp, file);
@@ -106,7 +105,7 @@ export class GithubHub implements RunnerHub {
   }
 
   private fail(why: string): Error {
-    if (this.broken !== why) this.d.log(`GitHub jobs need you: ${why}`);
+    if (this.broken !== why) this.d.log(say("github.needs-you", { why }));
     this.broken = why;
     this.probedAt = this.d.sys.now();
     this.token = undefined;
@@ -115,24 +114,24 @@ export class GithubHub implements RunnerHub {
 
   private async installationToken(): Promise<{ token: string; org: string }> {
     const got = readGithub(this.d.support);
-    if (!got) throw this.fail("GitHub isn't connected yet");
+    if (!got) throw this.fail(say("github.not-connected"));
     const { org, slug } = got.rec;
     if (this.token && this.token.until > this.d.sys.now()) return { token: this.token.value, org };
     const app = new AppClient(this.d.sys, { secret: () => {} }, got.rec.appId, got.pem);
     const r = await app.installations();
-    if (r.status === 401) throw this.fail(`GitHub refuses ${slug}'s key: reconnect GitHub`);
+    if (r.status === 401) throw this.fail(say("github.key-refused", { slug }));
     const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
-    if (!list) throw new Error(`GitHub answered ${r.status} for ${slug}'s installations`);
+    if (!list) throw new Error(say("github.answered-installations", { status: r.status, slug }));
     const one = installationProblem(list, { org, slug });
     if ("why" in one) throw this.fail(`${slug}: ${one.why}`);
     const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`);
     const b = (await bodyOf(t)) as { token?: unknown; expires_at?: unknown } | undefined;
-    if (t.status === 401 || t.status === 404) throw this.fail(`GitHub refuses ${slug}'s installation on ${org}: reconnect GitHub`);
-    if (!t.ok || typeof b?.token !== "string") throw new Error(`GitHub answered ${t.status} for an installation token`);
+    if (t.status === 401 || t.status === 404) throw this.fail(say("github.installation-refused", { slug, org }));
+    if (!t.ok || typeof b?.token !== "string") throw new Error(say("github.answered-token", { status: t.status }));
     const expires = typeof b.expires_at === "string" ? Date.parse(b.expires_at) : Number.NaN;
     // Used until 5 min before it expires (an hour after it was made).
     this.token = { value: b.token, until: (Number.isFinite(expires) ? expires : this.d.sys.now() + 3_600_000) - 5 * 60_000 };
-    if (this.broken) this.d.log("GitHub answers again: GitHub jobs resume");
+    if (this.broken) this.d.log(say("github.answers-again"));
     this.broken = undefined;
     return { token: b.token, org };
   }
@@ -159,7 +158,7 @@ export class GithubHub implements RunnerHub {
     const group = await this.group();
     const r = await this.orgCall("POST", (org) => `/orgs/${org}/actions/runners/generate-jitconfig`, { name: vm, runner_group_id: group, labels, work_folder: "_work" });
     const b = (await bodyOf(r)) as { encoded_jit_config?: unknown; runner?: { id?: unknown } } | undefined;
-    if (r.status !== 201 || typeof b?.encoded_jit_config !== "string" || !Number.isSafeInteger(b.runner?.id)) throw new Error(`GitHub answered ${r.status} for a runner's config`);
+    if (r.status !== 201 || typeof b?.encoded_jit_config !== "string" || !Number.isSafeInteger(b.runner?.id)) throw new Error(say("github.answered-runner", { status: r.status }));
     return { encoded: b.encoded_jit_config, runnerId: b.runner!.id as number };
   }
 

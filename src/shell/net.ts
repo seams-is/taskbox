@@ -2,7 +2,6 @@
 // tailnet. Tailscale's WireGuard encrypts every hop, so job logs, outputs and payloads are never readable on a
 // LAN. taskbox listens only on this Mac's tailnet address (never 0.0.0.0), answers only tailnet addresses, and
 // sends only to them. There is no taskbox-owned tailscaled: it is the Mac's own Tailscale.
-import { BUG } from "./report.ts";
 import { say } from "../copy/copy.ts";
 import { lookup } from "node:dns/promises";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
@@ -53,16 +52,16 @@ export const onTailnet: Allow = isTailscaleAddress;
 // gives the tailnet address) and the address it gave is the one used.
 export async function urlOf(address: string, allow: Allow = onTailnet): Promise<string> {
   const m = /^([^:\s]+)(?::(\d{1,5}))?$/.exec(address);
-  if (!m) throw new Error(`${address} isn't a Mac's name or tailnet address`);
+  if (!m) throw new Error(say("net.not-address", { address }));
   const ip = isIP(m[1]!) ? m[1]! : (await lookup(m[1]!, { family: 4 })).address;
-  if (!allow(ip)) throw new Error(`${m[1]} is at ${ip}, which isn't on the tailnet: taskbox talks to other Macs only over Tailscale. Set up Tailscale on both Macs, then use the Mac's tailnet name`);
+  if (!allow(ip)) throw new Error(say("net.off-tailnet", { mac: m[1]!, ip }));
   return `http://${ip}:${m[2] ?? PEER_PORT}`;
 }
 
 async function capped(r: Response): Promise<unknown> {
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) throw new Error(say("net.http", { status: r.status }));
   const text = await textOf(r, BODY_MAX);
-  if (text === undefined) throw new Error("answer too big");
+  if (text === undefined) throw new Error(say("net.too-big"));
   return JSON.parse(text);
 }
 
@@ -73,7 +72,7 @@ export const httpTransport = (clock: Pick<Clock, "timeout">, allow: Allow = onTa
     capped(await fetch(`${await urlOf(address, allow)}/v1/upload`, { method: "POST", headers: { [ENVELOPE_HEADER]: toHeader(e) }, body: streamOf(file), signal: clock.timeout(ms), redirect: "error" })),
   download: async (address, e, file, ms) => {
     const r = await fetch(`${await urlOf(address, allow)}/v1/outputs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), signal: clock.timeout(ms), redirect: "error" });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw new Error(say("net.http", { status: r.status }));
     const reply = fromHeader(r.headers.get(ENVELOPE_HEADER));
     if (reply === undefined) return capped(r); // a refusal comes as a plain reply, with no bytes
     if (Number(r.headers.get("content-length") ?? 0) > OUTPUTS_MAX) throw new Error(say("bounds.outputs-too-big", { max: sizeText(OUTPUTS_MAX) }));
@@ -104,22 +103,22 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow?
     maxRequestBodySize: SOURCE_MAX + BODY_MAX,
     async fetch(req, server) {
       const from = (server.requestIP(req)?.address ?? "").replace(/^::ffff:/, "");
-      if (!allow(from)) return new Response("taskbox answers only over the tailnet", { status: 403 });
+      if (!allow(from)) return new Response(say("net.tailnet-only"), { status: 403 });
       const path = new URL(req.url).pathname;
       if (req.method === "GET" && path === "/v1/hello") return Response.json(agent.hello());
       if (req.method === "POST" && path === "/v1/upload") {
         const e = fromHeader(req.headers.get(ENVELOPE_HEADER));
-        if (e === undefined || !req.body) return new Response("no signed message", { status: 400 });
+        if (e === undefined || !req.body) return new Response(say("net.unsigned"), { status: 400 });
         return Response.json(await agent.receiveUpload(e, req.body));
       }
-      if (req.method !== "POST" || (path !== "/v1" && path !== "/v1/outputs")) return new Response("not found", { status: 404 });
+      if (req.method !== "POST" || (path !== "/v1" && path !== "/v1/outputs")) return new Response(say("net.not-found"), { status: 404 });
       let body: unknown;
       try {
         const text = await textOf(req, BODY_MAX);
-        if (text === undefined) return new Response("too big", { status: 413 });
+        if (text === undefined) return new Response(say("net.body-too-big"), { status: 413 });
         body = JSON.parse(text);
       } catch {
-        return new Response("not JSON", { status: 400 });
+        return new Response(say("net.not-json"), { status: 400 });
       }
       if (path === "/v1/outputs") {
         const d = await agent.receiveDownload(body);
@@ -136,7 +135,7 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow?
 export function peerListener(agent: Agent, address: () => string | undefined, o: { port?: number; allow?: Allow; log(line: string): void }) {
   let cur: { at: string; server: ReturnType<typeof serve> } | undefined;
   let said = "";
-  const say = (l: string) => {
+  const tell = (l: string) => {
     if (l !== said) o.log((said = l));
   };
   const stop = () => {
@@ -148,12 +147,12 @@ export function peerListener(agent: Agent, address: () => string | undefined, o:
       const at = address();
       if (cur && cur.at === at) return;
       stop();
-      if (!at) return say("not answering other Macs: Tailscale isn't up on this Mac");
+      if (!at) return tell(say("net.not-answering"));
       try {
         cur = { at, server: serve(agent, { hostname: at, ...(o.port !== undefined ? { port: o.port } : {}), ...(o.allow ? { allow: o.allow } : {}) }) };
-        say(`answering other Macs on ${at}:${cur.server.port}`);
+        tell(say("net.answering", { at, port: String(cur.server.port) }));
       } catch (e) {
-        say(`can't answer other Macs on ${at}: ${(e as Error).message}. Is another taskbox running? If it lasts, this is ${BUG}`);
+        tell(say("net.cant-answer", { at, why: (e as Error).message }));
       }
     },
     get port(): number | undefined {

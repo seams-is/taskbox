@@ -3,7 +3,6 @@
 // background process can sign every read and answer; it says which Mac signed, never that a person was there.
 // The handle file names the enclave key and holds no secret: copied to another Mac it signs nothing.
 import { NAME } from "./dev.ts";
-import { BUG } from "./report.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +10,7 @@ import type { Clock } from "./clock.ts";
 import type { Runner } from "./run.ts";
 import { type Handover, handoverOf } from "./handover.ts";
 import { signsInProcess, skKeyProblem } from "./sshsig.ts";
+import { say } from "../copy/copy.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
@@ -46,7 +46,7 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
   const handle = join(dir, "device");
   for (let told = false; !existsSync(`${handle}.pub`); ) {
     if (await locked(run, o.uid)) {
-      if (!told) o.log("this Mac is locked, and its key can only be made while it's unlocked: taskbox starts when it's unlocked");
+      if (!told) o.log(say("key.locked"));
       told = true;
       await o.clock.sleep(LOCKED_MS);
       continue;
@@ -55,12 +55,12 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
     if (made && !(await locked(run, o.uid))) return { why: made };
   }
   const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
-  if (skKeyProblem(key)) return { why: `${handle}.pub isn't a Secure Enclave key` };
+  if (skKeyProblem(key)) return { why: say("key.not-enclave", { handle }) };
   return {
     key,
     async sign(message) {
       const r = await run([SSH_KEYGEN, "-Y", "sign", "-n", PEER_NS, "-f", handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: new TextEncoder().encode(message), env: { SSH_SK_PROVIDER: SK_PROVIDER } });
-      if (r.code !== 0 || !verify(key, message, r.stdout)) throw new Error(`this Mac's key didn't sign (ssh-keygen exit ${r.code}): ${BUG}`);
+      if (r.code !== 0 || !verify(key, message, r.stdout)) throw new Error(say("key.didnt-sign", { code: String(r.code) }));
       return r.stdout;
     },
   };
@@ -89,24 +89,24 @@ async function makeKey(run: Runner, dir: string, handle: string, label: string):
   };
   const failed = async (why: string) => {
     const hashes = await listed();
-    if (!hashes) return `${why}; the key it made may be left: sc_auth list-ctk-identities shows it, labelled ${label}`;
+    if (!hashes) return say("key.left", { why, label });
     const left: string[] = [];
     for (const h of hashes) if ((await run([SC_AUTH, "delete-ctk-identity", "-h", h], { limitMs: 30_000, maxBytes: 64_000 })).code !== 0) left.push(h);
-    return left.length ? `${why}; sc_auth couldn't delete the key it made: ${left.map((h) => `sc_auth delete-ctk-identity -h ${h}`).join(" and ")} deletes it` : why;
+    return left.length ? say("key.left-delete", { why, commands: left.map((h) => say("key.delete-command", { hash: h })).reduce((a, b) => say("words.and-also", { a, b })) }) : why;
   };
   const r = await run([SC_AUTH, "create-ctk-identity", "-l", label, "-k", "p-256-ne", "-t", "none"], { limitMs: 60_000, maxBytes: 64_000 });
-  if (r.code !== 0) return failed(`sc_auth couldn't make a Secure Enclave key (exit ${r.code})`);
+  if (r.code !== 0) return failed(say("key.make-failed", { code: String(r.code) }));
   const made = (await listed()) ?? [];
-  if (made.length !== 1) return failed(made.length ? `sc_auth made ${made.length} keys labelled ${label}, expected 1` : `sc_auth made no key labelled ${label}`);
+  if (made.length !== 1) return failed(made.length ? say("key.made-many", { n: made.length, label }) : say("key.made-none", { label }));
   const tmp = mkdtempSync(join(dir, "export-"));
   try {
     // -K writes every key the provider holds into the folder it runs in, a file per label, and asks before it
     // writes over one: other keys can share a label, so it is told yes. Only this key's pair is kept.
     const got = await run([SSH_KEYGEN, "-w", SK_PROVIDER, "-K", "-N", ""], { limitMs: 60_000, maxBytes: 64_000, cwd: tmp, stdin: new TextEncoder().encode("y\n".repeat(1000)), env: { SSH_SK_PROVIDER: SK_PROVIDER, SSH_ASKPASS: "/usr/bin/true", SSH_ASKPASS_REQUIRE: "force" } });
-    if (got.code !== 0) return await failed(`ssh-keygen couldn't read the new key (exit ${got.code})`);
+    if (got.code !== 0) return await failed(say("key.unreadable", { code: String(got.code) }));
     const lineOf = (f: string) => readFileSync(join(tmp, f), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
     const pub = readdirSync(tmp).find((f) => f.endsWith(".pub") && !skKeyProblem(lineOf(f)) && pointHash(lineOf(f)) === made[0]);
-    if (!pub) return await failed("ssh-keygen didn't list the new key");
+    if (!pub) return await failed(say("key.unlisted"));
     writeFileSync(join(dir, "made"), `${made[0]}\n`, { mode: 0o600 });
     renameSync(join(tmp, pub.slice(0, -4)), handle);
     renameSync(join(tmp, pub), `${handle}.pub`);
@@ -114,7 +114,7 @@ async function makeKey(run: Runner, dir: string, handle: string, label: string):
   } catch (e) {
     rmSync(handle, { force: true });
     rmSync(join(dir, "made"), { force: true });
-    return await failed(`taskbox couldn't keep the new key in ${dir}: ${e instanceof Error ? e.message : String(e)}`);
+    return await failed(say("key.cant-keep", { dir, why: e instanceof Error ? e.message : String(e) }));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { idle, type Model } from "../../engine/index.ts";
 import type { Runner } from "../run.ts";
 import { versionIn } from "./app.ts";
+import { say } from "../../copy/copy.ts";
 
 // The Darwin notification Updates.swift listens for. Anyone may post it: it only makes Sparkle check now.
 export const CHECK_NOW = "is.seams.taskbox.check-for-updates";
@@ -39,7 +40,7 @@ export class Restarter {
     const v = await this.installed();
     this.due = v && v !== this.d.version ? v : undefined;
     if (!this.due || !quiet(m)) return;
-    this.d.log(`the app here is v${this.due} now, updated from v${this.d.version}; restarting on it`);
+    this.d.log(say("update.restarting", { version: this.due, from: this.d.version }));
     this.d.restart();
   }
 
@@ -59,7 +60,7 @@ const quiet = (m: Model) => idle(m) && !(m.install.state === "setting-up" && Obj
 // taskbox update: the app's Sparkle checks now, and installs a newer release at once.
 export async function checkNow(run: Runner): Promise<{ ok: true; checking: true } | { ok: false; why: string }> {
   const r = await run([NOTIFYUTIL, "-p", CHECK_NOW], { limitMs: 10_000, maxBytes: 4_096 });
-  return r.code === 0 ? { ok: true, checking: true } : { ok: false, why: `macOS didn't pass the check on to Taskbox (notifyutil: ${r.stderr.trim().slice(0, 120) || `exit ${r.code}`}). Open Taskbox and try again` };
+  return r.code === 0 ? { ok: true, checking: true } : { ok: false, why: say("update.check-not-passed", { why: r.stderr.trim().slice(0, 120) || say("words.exit", { code: String(r.code) }) }) };
 }
 
 // What taskbox's own updater kept, up to v4.0.0-rc.5: its staged and kept copies of the app, its state and its

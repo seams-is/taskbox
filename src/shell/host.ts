@@ -33,6 +33,7 @@ const GB = 1024 ** 3;
 // Free space as macOS counts it, what Finder shows as "available": purgeable space macOS frees on demand
 // included, which statfs leaves out. Read through Foundation with Apple's own osascript, at most once a minute.
 export const OSASCRIPT = "/usr/bin/osascript";
+// not copy: a script for osascript
 const AVAILABLE_JS = 'ObjC.import("Foundation"); const k = $.NSURLVolumeAvailableCapacityForImportantUsageKey; String(ObjC.unwrap($.NSURL.fileURLWithPath(HOME).resourceValuesForKeysError($([k]), null).objectForKey(k)))';
 export const DISK_EVERY_MS = 60_000;
 // In Finder's GB (10^9 bytes). VM work needs room to pull and clone a VM: the default macOS image and a job's
@@ -43,6 +44,7 @@ export const DISK_HARD_GB = 10;
 export const PRESSURE_MS = 10 * 60_000;
 // The root-owned setuid Softnet the pkg places, in a folder of root's only the Mac's taskbox account may open. VM
 // work needs it: without it a VM could reach the LAN.
+// not copy: a path
 export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
 export function softnetReady(path = SOFTNET): boolean {
   try {
@@ -232,7 +234,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       const out = await read(run, [DSCL, ".", "-read", `/Users/${u.username}`, "GeneratedUID", "UniqueID"]);
       const guid = out?.match(/GeneratedUID:\s*([0-9A-F-]{36})/i)?.[1];
       const uid = Number(out?.match(/UniqueID:\s*(\d+)/)?.[1]);
-      if (!guid || uid !== u.uid) return { why: `can't read ${u.username}'s account record` };
+      if (!guid || uid !== u.uid) return { why: say("host.no-account-record", { user: u.username }) };
       return { uid, guid: guid.toUpperCase(), name: u.username };
     },
     async accountGone(a) {
@@ -253,7 +255,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async accounts() {
       const ids = await read(run, [DSCL, ".", "-list", "/Users", "UniqueID"]);
       const guids = await read(run, [DSCL, ".", "-list", "/Users", "GeneratedUID"]);
-      if (ids === undefined || guids === undefined) return { why: "dscl didn't answer" };
+      if (ids === undefined || guids === undefined) return { why: say("host.dscl-silent") };
       return accountsOf(ids, guids);
     },
     async openUsers() {
@@ -267,18 +269,18 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       return s;
     },
     async installTailscale() {
-      return tools?.tailscale ? tools.tailscale.open() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in.";
+      return tools?.tailscale ? tools.tailscale.open() : say("tailscale.install");
     },
     // The pinned Tart, downloaded by hash into taskbox's own folder; Softnet is the pkg's.
     async tools() {
-      if (!tools) return { state: "failed", detail: "taskbox's Tart download isn't wired here" };
+      if (!tools) return { state: "failed", detail: say("host.tart-unwired") };
       const t = await tools.tart();
       if (!t.ok) return { state: "failed", detail: t.why };
-      if (!softnet()) return { state: "failed", detail: `Tart is ready, but Softnet isn't at ${SOFTNET}: VM work needs it. Install taskbox again from its pkg (an admin must approve).` };
-      return { state: "done", detail: `Tart ${t.fetched ? "downloaded" : "ready"} at ${t.path}; Softnet in place` };
+      if (!softnet()) return { state: "failed", detail: say("host.no-softnet", { path: SOFTNET }) };
+      return { state: "done", detail: say(t.fetched ? "host.tart-downloaded" : "host.tart-ready", { path: t.path }) };
     },
     async github(progress) {
-      return tools ? tools.github(progress) : { state: "failed", detail: "Connect GitHub isn't wired here" };
+      return tools ? tools.github(progress) : { state: "failed", detail: say("host.github-unwired") };
     },
   };
   return self;

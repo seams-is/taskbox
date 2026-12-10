@@ -7,6 +7,7 @@ import type { Guard } from "./guard.ts";
 import type { WorkOrder } from "./order.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
+import { say } from "../../copy/copy.ts";
 
 export interface WorkDeps {
   procs: Procs;
@@ -41,7 +42,7 @@ export function keepLease(d: WorkDeps, ctx: ExecutorCtx, id: string, maxMinutes?
 // receives a secret, and an order that carries one fails before it starts.
 export function secretsProblem(d: WorkDeps, it: Item, o: WorkOrder): string | undefined {
   if (!o.secrets || !Object.keys(o.secrets).length) return undefined;
-  if (it.noSecrets || d.noSecrets()) return "this work carries secrets, and it (or this box) is set to take none";
+  if (it.noSecrets || d.noSecrets()) return say("job.no-secrets");
   return undefined;
 }
 

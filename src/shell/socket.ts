@@ -6,12 +6,13 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { say } from "../copy/copy.ts";
 
 export const LINE_MAX = 512 * 1024;
 // Answers waiting for the socket to take them. A watcher that stops reading past this is dropped.
 export const OUTBOX_MAX = 64 * 1024 ** 2;
 // The connection closed before a whole answer line came: taskbox answered, but not all of it.
-export const CUT_OFF = "taskbox closed the connection without answering";
+export const CUT_OFF = say("socket.cut-off");
 
 // Bun's write() takes only what the socket's buffer holds (8 KiB for a local socket on macOS) and returns
 // how much: the rest waits here and goes on drain, and end() waits for it. Written once and closed at once,
@@ -80,7 +81,7 @@ interface Conn extends Out {
 }
 
 export function listen(path: string, uid: number, handle: Handler, log: (l: string) => void) {
-  if (path.length > SUN_PATH_MAX) throw new Error(`the socket path is longer than macOS allows (${path.length} > ${SUN_PATH_MAX}): ${path}`);
+  if (path.length > SUN_PATH_MAX) throw new Error(say("socket.path-long", { length: path.length, max: SUN_PATH_MAX, path }));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   chmodSync(dirname(path), 0o700);
   if (existsSync(path)) rmSync(path);
@@ -91,7 +92,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
         s.data = { closed: false, out: [], queued: 0 };
         const who = peerUid((s as unknown as { fd?: number }).fd);
         if (who !== uid) {
-          log(`refused a local connection from uid ${who ?? "unknown"}: taskbox answers only its own user`);
+          log(say("socket.other-user", { uid: who ?? "unknown" }));
           s.end();
         }
       },
@@ -117,7 +118,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
         try {
           req = JSON.parse(line) as Record<string, unknown>;
         } catch {
-          write({ ok: false, why: "not JSON" });
+          write({ ok: false, why: say("socket.not-json") });
           return end();
         }
         c.done = () => {};
@@ -130,7 +131,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
             if (d) c.done = d;
           })
           .catch((e) => {
-            write({ ok: false, why: `bug: ${(e as Error).message}` });
+            write({ ok: false, why: say("log.bug-plain", { why: (e as Error).message }) });
             end();
           });
       },

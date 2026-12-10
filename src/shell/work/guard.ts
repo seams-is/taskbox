@@ -6,6 +6,7 @@ import type { Facts, WorkKind } from "../../engine/index.ts";
 import { MACOS_VM_LIMIT, MEMORY_SPARE_GB } from "../../engine/index.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
+import { say } from "../../copy/copy.ts";
 
 // Every VM taskbox starts is named tb-<item id>, or tb-warm-<n> for a runner waiting for GitHub.
 export const OWN_VM = /^tb-[A-Za-z0-9._-]{1,64}$/;
@@ -98,15 +99,15 @@ export class Guard {
       const r = await this.read();
       const others = [...this.reserved].filter(([k]) => k !== key);
       if (need.kind === "macos") {
-        if (!r.vms) return "the running VMs couldn't be counted";
+        if (!r.vms) return say("guard.vms-uncounted");
         const names = new Set(r.vms.filter((v) => v.os === "macos").map((v) => v.name));
         for (const [k, v] of others) if (v.kind === "macos") names.add(k);
         if (need.vm) names.delete(need.vm);
-        if (names.size >= MACOS_VM_LIMIT) return `macOS full: ${names.size} macOS VMs run, Apple's limit`;
+        if (names.size >= MACOS_VM_LIMIT) return say("guard.macos-full", { n: names.size });
       }
-      if (r.freeRamGB === undefined) return "free memory couldn't be read";
+      if (r.freeRamGB === undefined) return say("guard.memory-unread");
       const free = r.freeRamGB - others.reduce((s, [, v]) => s + v.memoryGB, 0);
-      if (free < need.memoryGB + MEMORY_SPARE_GB) return `memory full: ${free.toFixed(1)} GB free, ${(need.memoryGB + MEMORY_SPARE_GB).toFixed(1)} GB needed`;
+      if (free < need.memoryGB + MEMORY_SPARE_GB) return say("guard.memory-full", { free: free.toFixed(1), need: (need.memoryGB + MEMORY_SPARE_GB).toFixed(1) });
       this.reserved.set(key, { kind: need.kind, memoryGB: need.memoryGB });
       return undefined;
     });
@@ -124,6 +125,7 @@ export function parseVmStat(out: string): number | undefined {
   const page = Number(/page size of (\d+) bytes/.exec(out)?.[1]);
   if (!Number.isFinite(page) || page <= 0) return undefined;
   let pages = 0;
+  // not copy: vm_stat's own words
   for (const key of ["Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"]) {
     const n = Number(new RegExp(`^${key}:\\s+(\\d+)\\.`, "m").exec(out)?.[1]);
     if (!Number.isFinite(n)) return undefined;

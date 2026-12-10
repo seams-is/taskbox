@@ -1,6 +1,7 @@
 // Public downloads (Tart, taskbox's own releases) from GitHub with no token. Every download is capped and
 // has a time limit; nothing here is trusted until its pin or signature is checked.
 import { type Clock, realClock } from "./clock.ts";
+import { say } from "../copy/copy.ts";
 
 export type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal; redirect: "follow" | "error" }) => Promise<Response>;
 
@@ -27,7 +28,7 @@ export async function readBodyCapped(res: Response, limit: number, chunk: (b: Ui
 async function capped(r: Response, max: number): Promise<Uint8Array | undefined> {
   if (Number(r.headers.get("content-length") ?? "0") > max) return undefined;
   const chunks: Uint8Array[] = [];
-  const over = new Error("too big");
+  const over = new Error(say("fetch.too-big"));
   try {
     await readBodyCapped(r, max, (b) => chunks.push(b), () => over);
   } catch (e) {

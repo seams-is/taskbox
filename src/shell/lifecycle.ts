@@ -29,7 +29,7 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
   async handle(e: Effect, report: (f: Fact) => void) {
     switch (e.do) {
       case "open-setup":
-        return d.notify("Set up taskbox on this Mac: taskbox setup");
+        return d.notify(say("lifecycle.set-up"));
       case "run-removal": {
         // The engine's own effects end its jobs and services; Remove goes on once they have.
         for (let n = d.ending?.() ?? 0, said = 0; n > 0 && d.wait; n = d.ending?.() ?? 0) {
@@ -39,8 +39,8 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
         if (d.data) {
           const r = await removeData(d.data, e.everything, (text) => report({ type: "removal-step", text }));
           writeFileSync(removedDataFile(d.paths), JSON.stringify(r), { mode: 0o600 });
-          if (r.deleted.length) d.log(`removed ${r.deleted.length} of taskbox's VMs and images: ${r.deleted.map((x) => x.name).join(", ")}`);
-          for (const x of r.left) d.log(`couldn't delete ${x.name}: ${x.why}`);
+          if (r.deleted.length) d.log(say("lifecycle.removed-data", { n: r.deleted.length, names: r.deleted.map((x) => x.name).join(", ") }));
+          for (const x of r.left) d.log(say("lifecycle.not-removed-data", { name: x.name, why: x.why ?? "" }));
         }
         return report({ type: "removal-done" });
       }
@@ -51,7 +51,7 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
         rmSync(d.paths.binding, { force: true });
         return;
       default:
-        return d.log(`bug: no handler for ${e.do}`);
+        return d.log(say("lifecycle.no-handler", { effect: e.do }));
     }
   },
 });

@@ -8,6 +8,7 @@
 import type { Command, Offers, WorkKind } from "../engine/index.ts";
 import { SKEW_MS } from "../engine/index.ts";
 import { signsInProcess } from "./sshsig.ts";
+import { say } from "../copy/copy.ts";
 
 export const PERSON_NS = "taskbox-person";
 export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-offers"] as const;
@@ -31,6 +32,7 @@ export interface Proof {
 }
 
 // The bytes signed: one field a line. Every field is a name, an id or a number, none of which holds a newline.
+// not copy: what a person's key signs
 export const proofText = (p: Omit<Proof, "sig">): string => `taskbox-person v1\n${p.mac}\n${p.on}\n${p.action}\n${p.id}\n${p.at}\n`;
 
 export const needsPerson = (c: { type: string }): c is { type: (typeof ALWAYS)[number] } => (ALWAYS as readonly string[]).includes(c.type);
@@ -55,17 +57,19 @@ export function proofId(c: Command, box: string): string | undefined {
   }
 }
 
+const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-offers": "person.verb-set-offers" } as const satisfies Record<PersonAction, string>;
+
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {
-  const verb = { approve: "Approving", deny: "Denying", "confirm-code": "Confirming a pairing", "set-up-again": "Setting up again", remove: "Removing taskbox", "set-offers": "Changing what this Mac offers" }[c.type as PersonAction];
-  const how = `in Taskbox's menu on ${o.mac}, with Touch ID or the Mac's password`;
+  const verb = say(VERB[c.type as PersonAction]);
+  const how = say("person.how", { mac: o.mac });
   if (!o.key)
     return o.mac === o.box
-      ? `${verb} needs a person ${how}, and Taskbox hasn't made this Mac's approval key yet: open Taskbox on ${o.mac} once, then try again.`
-      : `${verb} needs a person ${how}, and ${o.box} has no approval key from ${o.mac}: unpair ${o.mac} and pair again.`;
+      ? say("person.no-key-here", { verb, how, mac: o.mac })
+      : say("person.no-key-there", { verb, how, me: o.box, mac: o.mac });
   const p = proof as Partial<Proof> | undefined;
-  if (!p || typeof p !== "object" || typeof p.sig !== "string" || typeof p.at !== "number") return `${verb} needs a person: do it ${how}.`;
-  if (p.mac !== o.mac || p.on !== o.box || p.action !== c.type || p.id !== proofId(c, o.box)) return `the approval is for something else, so ${c.type} wasn't done`;
-  if (Math.abs(o.now - p.at) > SKEW_MS) return "the approval is more than 5 min old or ahead: check both Macs' clocks, then try again";
-  return signsInProcess(o.key, proofText(p as Proof), p.sig, PERSON_NS, true) ? undefined : `the approval doesn't check against ${o.mac}'s approval key, so ${c.type} wasn't done`;
+  if (!p || typeof p !== "object" || typeof p.sig !== "string" || typeof p.at !== "number") return say("person.needed", { verb, how });
+  if (p.mac !== o.mac || p.on !== o.box || p.action !== c.type || p.id !== proofId(c, o.box)) return say("person.other-approval", { type: c.type });
+  if (Math.abs(o.now - p.at) > SKEW_MS) return say("person.clock");
+  return signsInProcess(o.key, proofText(p as Proof), p.sig, PERSON_NS, true) ? undefined : say("person.bad-signature", { mac: o.mac, type: c.type });
 }

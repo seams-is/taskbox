@@ -8,7 +8,7 @@ Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/ta
 
 Taskbox opens in the menu bar and walks you through setup, Tailscale included: it opens Tailscale's installer if the Mac lacks it, and ticks each step off as it's done. Updates install themselves. taskbox never runs `sudo`.
 
-- **One account per Mac:** taskbox runs as the account that installed it, while it's logged in. It never creates or switches accounts.
+- **One account per Mac:** taskbox runs as the account that installed it, while it's logged in. It never switches accounts, and adds none itself: for whole-Mac work, setup opens System Settings so you can add one.
 - **No macOS settings changed:** sleep, the firewall, updates and sharing stay as you set them. Taskbox shows each one that matters as a check, with a button that opens its Settings pane.
 - **FileVault on or off:** either works. A FileVault Mac that restarts waits at its unlock screen; the other Macs say so.
 - **Reboots:** while a Mac restarts, or waits for someone to log in after it, the other Macs show it as offline or waiting for login. Work that was running fails as interrupted; nothing runs twice by itself.

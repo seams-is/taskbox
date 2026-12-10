@@ -13,6 +13,7 @@ import { type JobProgress, type JobStep, type JobStepState, STEP_NAME_MAX, STEPS
 import type { ExecutorCtx } from "../effects.ts";
 import type { Clock } from "../clock.ts";
 import { plain } from "../plain.ts";
+import { say } from "../../copy/copy.ts";
 
 export const PROGRESS_EVERY_MS = 2_000;
 const MARK = /^::(taskbox-step|taskbox-step-end|taskbox-progress|group|endgroup)::(.*)$/;
@@ -102,7 +103,7 @@ export class Steps {
       this.p.more = (this.p.more ?? 0) + 1;
       this.open = true;
     }
-    this.note(`taskbox: step ${this.n}: ${name}`);
+    this.note(say("job.step", { n: this.n, name }));
     this.send();
   }
 
@@ -112,7 +113,7 @@ export class Steps {
     if (s) Object.assign(s, { state, end: this.clock.now() });
     else if (this.open) this.open = false;
     else return;
-    if (state !== "done") this.note(`taskbox: step ${this.n}${s ? ` (${s.name})` : ""} ${state}`);
+    if (state !== "done") this.note(s ? say("job.step-ended-named", { n: this.n, name: s.name, state }) : say("job.step-ended", { n: this.n, state }));
     if (!quiet) this.send();
   }
 

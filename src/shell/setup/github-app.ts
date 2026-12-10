@@ -33,7 +33,7 @@ const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace
 // App names are unique on all of GitHub and kept until an App is deleted, so the random suffix is always there.
 // Anyone can look an App's name up, so it never names the Mac.
 export function appName(org: string, suffix: string): string {
-  if (!/^[0-9a-f]{4}$/.test(suffix)) throw new Error("an App's suffix is 4 hex");
+  if (!/^[0-9a-f]{4}$/.test(suffix)) throw new Error(say("connect.bad-suffix"));
   const tail = `-runners-${suffix}`;
   return `${clean(org).slice(0, NAME_MAX - tail.length).replace(/-$/, "")}${tail}`;
 }
@@ -42,7 +42,7 @@ export function appName(org: string, suffix: string): string {
 export const inertHook = (org: string) => `https://github.com/${org}`;
 
 export function manifestFor(org: string, name: string, port: number): Manifest {
-  if (!Number.isInteger(port) || port <= 0 || port >= 65536) throw new Error("not a port");
+  if (!Number.isInteger(port) || port <= 0 || port >= 65536) throw new Error(say("connect.not-port"));
   return {
     name,
     url: `https://github.com/${org}`,
@@ -59,18 +59,17 @@ const html = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`
 export const newAppUrl = (org: string, state: string) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new?state=${encodeURIComponent(state)}`;
 
 export function startPage(org: string, state: string, m: Manifest): string {
-  return [
-    "<!doctype html>",
-    '<html lang="en"><head><meta charset="utf-8"><title>taskbox connect github</title></head>',
-    "<body>",
-    `<form id="f" method="post" action="${html(newAppUrl(org, state))}">`,
-    `<input type="hidden" name="manifest" value="${html(JSON.stringify(m))}">`,
-    `<p>taskbox is opening GitHub to make the runner App. If nothing happens, click the button.</p>`,
-    '<button type="submit">Open GitHub</button>',
-    "</form>",
-    '<script>document.getElementById("f").submit()</script>',
-    "</body></html>",
-  ].join("\n");
+  // not copy: the page's markup; its words are said
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${html(say("connect.page-title"))}</title></head>
+<body>
+<form id="f" method="post" action="${html(newAppUrl(org, state))}">
+<input type="hidden" name="manifest" value="${html(JSON.stringify(m))}">
+<p>${html(say("connect.page-opening"))}</p>
+<button type="submit">${html(say("connect.page-button"))}</button>
+</form>
+<script>document.getElementById("f").submit()</script>
+</body></html>`;
 }
 
 // Nothing cached, no referrer, nothing framed; the page may only post its one form to github.com.
@@ -80,6 +79,7 @@ export function pageHeaders(): Record<string, string> {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
+    // not copy: a header
     "Content-Security-Policy": "default-src 'none'; form-action https://github.com; script-src 'unsafe-inline'; frame-ancestors 'none'",
   };
 }
@@ -99,35 +99,35 @@ export const sameRights = (got: unknown, want: Record<string, string>) => {
 };
 
 export function keyProblem(pem: unknown): string | undefined {
-  if (typeof pem !== "string" || pem.length === 0 || pem.length > KEY_MAX) return "GitHub's answer has no private key";
+  if (typeof pem !== "string" || pem.length === 0 || pem.length > KEY_MAX) return say("connect.no-key");
   try {
     createPrivateKey(pem);
   } catch {
-    return "GitHub's answer has no private key";
+    return say("connect.no-key");
   }
   return undefined;
 }
 
-export const RIGHTS_WORDS = "Self-hosted runners write and Metadata read";
+export const RIGHTS_WORDS = say("connect.rights");
 
 // Only the ID, slug and key are kept; the client and webhook secrets are never returned from here.
 export function conversionProblem(raw: unknown, o: { org: string; since: number }): Refused | Conversion {
   const a = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const slug = typeof a.slug === "string" && SLUG.test(a.slug) ? a.slug : undefined;
   const no = (why: string): Refused => ({ why, ...(slug ? { made: slug } : {}) });
-  if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0 || !slug) return no("GitHub's answer has no App");
+  if (!Number.isSafeInteger(a.id) || (a.id as number) <= 0 || !slug) return no(say("connect.no-app"));
   const created = typeof a.created_at === "string" ? Date.parse(a.created_at) : Number.NaN;
-  if (!Number.isFinite(created) || created < o.since - 60_000) return no("the App wasn't made by this connect");
+  if (!Number.isFinite(created) || created < o.since - 60_000) return no(say("connect.not-this"));
   const owner = a.owner && typeof a.owner === "object" ? (a.owner as Record<string, unknown>) : {};
   if (typeof owner.login !== "string" || owner.login.toLowerCase() !== o.org.toLowerCase() || owner.type !== "Organization") {
-    const who = typeof owner.login === "string" ? owner.login.replace(/[^\x20-\x7e]/g, "").slice(0, 40) : "no one";
-    return { ...no(`the App belongs to ${who}, and this box's org is ${o.org}`), owner: who };
+    const who = typeof owner.login === "string" ? owner.login.replace(/[^\x20-\x7e]/g, "").slice(0, 40) : say("connect.no-one");
+    return { ...no(say("connect.other-owner", { owner: who, org: o.org })), owner: who };
   }
-  if (!sameRights(a.permissions, PERMISSIONS)) return no(`the App has other rights than ${RIGHTS_WORDS}`);
-  if (!Array.isArray(a.events) || a.events.length) return no("the App subscribes to events");
+  if (!sameRights(a.permissions, PERMISSIONS)) return no(say("connect.other-rights", { rights: RIGHTS_WORDS }));
+  if (!Array.isArray(a.events) || a.events.length) return no(say("connect.events"));
   // GitHub's App object has no public field (its OpenAPI description, integration). A field that says
   // so is refused; anything else is settled by publicProblem.
-  if (a.public === true) return no("the App is public");
+  if (a.public === true) return no(say("connect.public"));
   const k = keyProblem(a.pem);
   if (k) return no(k);
   return { id: a.id as number, slug, pem: a.pem as string };
@@ -137,8 +137,8 @@ export function conversionProblem(raw: unknown, o: { org: string; since: number 
 // anyone, with no token (GET /apps/<slug>), and a private App's answers 404. Only that 404 passes.
 export function publicProblem(status: number): string | undefined {
   if (status === 404) return undefined;
-  if (status === 200) return "the App is public: anyone can read it without signing in";
-  return `GitHub didn't say the App is private (${status ? `it answered ${status}` : "it couldn't be reached"})`;
+  if (status === 200) return say("connect.public-read");
+  return say("connect.private-unsaid", { why: status ? say("connect.it-answered", { status }) : say("connect.unreached") });
 }
 
 // The App's webhook, as GET /app/hook/config answers with the App's JWT: no hook (404), an empty
@@ -146,11 +146,11 @@ export function publicProblem(status: number): string | undefined {
 // somewhere, so it is refused.
 export function hookProblem(status: number, body: unknown, org: string): string | undefined {
   if (status === 404) return undefined;
-  if (status !== 200) return `GitHub answered ${status} for the App's webhook`;
+  if (status !== 200) return say("connect.hook-status", { status });
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const url = b.url;
   if (url === undefined || url === null || url === "" || url === inertHook(org)) return undefined;
-  return "the App has a webhook";
+  return say("connect.webhook");
 }
 
 export type Installation = { id: number; account: string; accountType: string; selection: string; permissions: Record<string, unknown>; suspended: boolean };
@@ -180,21 +180,21 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
 export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure"; remake?: true };
 
 export function installationProblem(list: Installation[], o: { org: string; slug: string }): InstallFail | Installation {
-  if (list.length === 0) return { why: `it isn't installed on ${o.org}. Install it at ${installPage(o.slug)}`, grew: false, waiting: true, where: "install" };
-  if (list.length !== 1) return { why: `the App is installed ${list.length} times; it may be installed once, on ${o.org}`, grew: true };
+  if (list.length === 0) return { why: say("connect.not-installed", { org: o.org, url: installPage(o.slug) }), grew: false, waiting: true, where: "install" };
+  if (list.length !== 1) return { why: say("connect.installed-many", { n: list.length, org: o.org }), grew: true };
   const one = list[0]!;
   if (one.account.toLowerCase() !== o.org.toLowerCase() || (one.accountType !== "" && one.accountType !== "Organization")) {
-    return { why: `the App is installed on ${one.account.replace(/[^\x20-\x7e]/g, "").slice(0, 40) || "an account"}, and this box's org is ${o.org}`, grew: true };
+    return { why: say("connect.installed-elsewhere", { account: one.account.replace(/[^\x20-\x7e]/g, "").slice(0, 40) || say("connect.an-account"), org: o.org }), grew: true };
   }
   const page = installationPage(o.org, one.id);
-  if (one.selection !== "selected") return { why: `it can reach All repositories. Choose Only select repositories at ${page}`, grew: true, where: "configure" };
-  if (one.suspended) return { why: `its installation on ${o.org} is suspended. Unsuspend it at ${page}`, grew: false, where: "configure" };
+  if (one.selection !== "selected") return { why: say("connect.all-repos", { url: page }), grew: true, where: "configure" };
+  if (one.suspended) return { why: say("connect.suspended", { org: o.org, url: page }), grew: false, where: "configure" };
   const want: Record<string, string> = PERMISSIONS;
   if (sameRights(one.permissions, OLD_PERMISSIONS)) return { why: say("github.old-rights", { slug: o.slug, org: o.org, url: appDeletePage(o.org, o.slug) }), grew: true, remake: true };
   if (!sameRights(one.permissions, want)) {
     const more = Object.keys(one.permissions).some((k) => want[k] !== one.permissions[k]);
-    if (more) return { why: `the App's installation has other rights than ${RIGHTS_WORDS}`, grew: true };
-    return { why: `its installation lacks some of ${RIGHTS_WORDS}. Approve its new permissions at ${page}`, grew: false, waiting: true, where: "configure" };
+    if (more) return { why: say("connect.install-rights", { rights: RIGHTS_WORDS }), grew: true };
+    return { why: say("connect.install-lacks", { rights: RIGHTS_WORDS, url: page }), grew: false, waiting: true, where: "configure" };
   }
   return one;
 }
@@ -270,7 +270,7 @@ export async function apiCall(sys: Pick<GithubSys, "fetch" | "timeout">, method:
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "taskbox",
-      ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+      ...(auth ? { Authorization: `Bearer ${auth}` } : {}), // not copy: a header
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),

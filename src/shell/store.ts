@@ -6,6 +6,7 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readF
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
 import { checkInvariants, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
+import { say } from "../copy/copy.ts";
 
 export interface Paths {
   dir: string; // ~/Library/Application Support/taskbox: the user's own, 0700
@@ -18,6 +19,7 @@ export interface Paths {
   log: string;
 }
 
+// not copy: a path
 export const pathsFor = (home: string, dir = join(home, "Library", "Application Support", NAME)): Paths => ({
   dir,
   state: join(dir, "state.json"),
@@ -154,21 +156,21 @@ function read(path: string, self: Self, version: string, now: number): { model: 
     text = readFileSync(path, "utf8");
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Unreadable(`can't read ${path}: ${(e as Error).message}`);
+    throw new Unreadable(say("state.unreadable", { path, why: (e as Error).message }));
   }
   let v: Saved;
   try {
     v = JSON.parse(text) as Saved;
   } catch {
-    throw new Unreadable(`${path} isn't JSON`);
+    throw new Unreadable(say("state.not-json", { path }));
   }
   const m = v?.model;
-  if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !(INSTALL.includes(m.install?.state) || (m.install?.state as string) === "updating") || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(`${path} isn't a taskbox state this version reads`);
+  if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !(INSTALL.includes(m.install?.state) || (m.install?.state as string) === "updating") || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(say("state.other-version", { path }));
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs). A state
   // saved by an earlier version is brought up to this one's (the engine's migrate).
   const model: Model = { ...migrate(m as Parameters<typeof migrate>[0], create(self, version)), self: { name: m.self.name, uid: self.uid } };
   const broken = checkInvariants(model, { prev: model, now, event: { type: "tick" }, effects: [] });
-  if (broken.length) throw new Unreadable(`${path} breaks invariant ${broken.map((b) => `${b.n} (${b.text})`).join(", ")}`);
+  if (broken.length) throw new Unreadable(say("state.breaks", { path, broken: broken.map((b) => say("state.invariant", { n: b.n, text: b.text })).join(", ") }));
   return { model, shell: { ...freshShell(), ...v.shell } };
 }
 

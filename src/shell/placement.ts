@@ -23,7 +23,7 @@ export const otherBundle = (exe: string, home = homedir()): string | undefined =
 // keep a process from a bundle in the Trash), or it isn't a dev build and runs from an app other than the
 // installed ones. Once it exits, the app it belongs to registers it again from where it is now.
 export function vanished(exe: string, dev: boolean, exists: (p: string) => boolean, home = homedir()): string | undefined {
-  if (!exists(exe)) return `stopping: this background process's file, ${exe}, is gone (its app was moved or deleted). Taskbox registers it again when it opens.`;
+  if (!exists(exe)) return say("placement.vanished", { exe });
   const other = dev ? undefined : otherBundle(exe, home);
   return other ? say("placement.agent-elsewhere", { app: other }) : undefined;
 }
@@ -32,7 +32,7 @@ export function vanished(exe: string, dev: boolean, exists: (p: string) => boole
 export async function teamOf(run: Runner, path: string): Promise<string> {
   const r = await run([CODESIGN, "-dv", "--verbose=2", path], { limitMs: 30_000, maxBytes: 64_000 });
   const t = /^TeamIdentifier=(.+)$/m.exec(`${r.stdout}\n${r.stderr}`)?.[1]?.trim();
-  return t && t !== "not set" ? t : "";
+  return t && t !== "not set" ? t : ""; // not copy: codesign's own words
 }
 
 // Why the engine at exe (its real path) must not run, or undefined when it may.
