@@ -268,7 +268,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       if (CONNECTING.includes(m.settings.needs.tools.state)) return say("invariant.tools-connecting", { state: m.settings.needs.tools.state });
       const g = m.settings.needs.github;
       const on = CONNECTING.includes(g.state);
-      if (on !== (g.attempt !== undefined && g.until !== undefined)) return say(on ? "invariant.connect-unleased" : "invariant.connect-stray", { state: g.state });
+      if (on !== (g.attempt !== undefined && g.until !== undefined)) return on ? say("invariant.connect-unleased", { state: g.state }) : say("invariant.connect-stray", { state: g.state });
       if (on && g.until! > c.now + CONNECT_MS) return say("invariant.connect-long");
       const e = c.event;
       const asked = e.type === "connect-github" && isCommand(e) && e.by.mac === m.self.name;
