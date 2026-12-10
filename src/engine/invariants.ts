@@ -1,6 +1,7 @@
 // The invariants (listed in docs/state-machine.md), as checks. The engine runs them on every step's result and
 // refuses a step that would break one; the tests also try to break each. Invariant 8 is about the tables
 // themselves, so it is checked once, here, when the module loads.
+import { say } from "../copy/copy.ts";
 import { load } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
@@ -36,9 +37,9 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 1, name: "One writer per fact",
     check: (m) => {
       const extra = Object.keys(m).filter((k) => !STORED.includes(k));
-      if (extra.length) return `computed state stored: ${extra.join(", ")}`;
+      if (extra.length) return say("invariant.computed-stored", { keys: extra.join(", ") });
       const other = [...Object.values(m.items), ...Object.values(m.services)].find((i) => i.holder !== m.self.name);
-      return other ? `${other.id} is held by ${other.holder}, not this Mac` : m.peers[m.self.name] ? "this Mac is listed as its own peer" : undefined;
+      return other ? say("invariant.held-elsewhere", { id: other.id, holder: other.holder }) : m.peers[m.self.name] ? say("invariant.self-paired") : undefined;
     },
   },
   {
@@ -56,36 +57,36 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       };
       for (const p of Object.values(c.prev.items)) {
         const i = m.items[p.id];
-        if (!i && !isFinal(p.state)) return `${p.id} vanished while ${p.state}`;
-        if (!i && c.now - p.since <= KEPT_MS && !overCap(p)) return `${p.id} vanished before its 30 days, with fewer than ${KEPT_MAX} newer kept`;
+        if (!i && !isFinal(p.state)) return say("invariant.vanished", { id: p.id, state: p.state });
+        if (!i && c.now - p.since <= KEPT_MS && !overCap(p)) return say("invariant.vanished-early", { id: p.id, max: KEPT_MAX });
         if (!i) continue;
-        if (isFinal(p.state) && (i.state !== p.state || i.reason !== p.reason)) return `${p.id} left ${p.state}`;
-        if (p.ran && !i.ran) return `${p.id} forgot it ran`;
+        if (isFinal(p.state) && (i.state !== p.state || i.reason !== p.reason)) return say("invariant.left-final", { id: p.id, state: p.state });
+        if (p.ran && !i.ran) return say("invariant.forgot-ran", { id: p.id });
       }
       const again = Object.values(m.items).find((i) => i.ran && ["asking", "waiting", "starting"].includes(i.state));
-      if (again) return `${again.id} ran and would start again`;
+      if (again) return say("invariant.runs-again", { id: again.id });
       // A service ends once: closed or failed stays so, and it never comes back.
       for (const p of Object.values(c.prev.services)) {
         const s = m.services[p.id];
-        if (!s && (isOpenService(p.state) || c.now - p.since <= KEPT_MS)) return `${p.id} vanished before its 30 days`;
+        if (!s && (isOpenService(p.state) || c.now - p.since <= KEPT_MS)) return say("invariant.vanished-service", { id: p.id });
         if (!s) continue;
-        if (!isOpenService(p.state) && (s.state !== p.state || s.reason !== p.reason)) return `${p.id} left ${p.state}`;
+        if (!isOpenService(p.state) && (s.state !== p.state || s.reason !== p.reason)) return say("invariant.left-final", { id: p.id, state: p.state });
       }
       return undefined;
     },
   },
   {
     n: 3, name: "A paused box admits nothing new",
-    check: (m, c) => (m.admission.state === "paused" && (started(c.prev, m).length || newWarm(c.prev, m).length || newServices(c.prev, m).length) ? "work started while paused" : undefined),
+    check: (m, c) => (m.admission.state === "paused" && (started(c.prev, m).length || newWarm(c.prev, m).length || newServices(c.prev, m).length) ? say("invariant.started-paused") : undefined),
   },
   {
     n: 4, name: "Only Installed admits",
     check: (m, c) => {
       if ((started(c.prev, m).length || newWarm(c.prev, m).length || newServices(c.prev, m).length) && (m.install.state !== "installed" || m.facts.session !== "logged-in"))
-        return `work started while ${m.install.state}`;
+        return say("invariant.started-while", { state: m.install.state });
       const open = [...Object.values(m.items).filter((i) => !isFinal(i.state)), ...openServices(m)];
-      if ((m.install.state === "not-installed" || m.install.state === "setting-up") && open.length) return `${open.length} open items while ${m.install.state}`;
-      if (m.install.state === "removing" && open.some((i) => i.state !== "ending" && i.state !== "closing")) return "removing with items not yet ended";
+      if ((m.install.state === "not-installed" || m.install.state === "setting-up") && open.length) return say("invariant.open-while", { n: open.length, state: m.install.state });
+      if (m.install.state === "removing" && open.some((i) => i.state !== "ending" && i.state !== "closing")) return say("invariant.removing-open");
       return undefined;
     },
   },
@@ -94,11 +95,11 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     check: (m, c) => {
       const l = load(m);
       const ours = Object.values(m.items).filter((i) => ACTIVE.includes(i.state));
-      if (l.wholeMac && ours.length + Object.keys(m.warm).length > 1) return "whole-Mac work isn't alone";
-      if (l.perKind.macos > MACOS_VM_LIMIT) return `${l.perKind.macos} macOS VMs`;
-      for (const k of ["macos", "linux", "host"] as const) if (l.perKind[k] > m.settings.caps[k]) return `${k} over its cap`;
+      if (l.wholeMac && ours.length + Object.keys(m.warm).length > 1) return say("invariant.whole-mac-not-alone");
+      if (l.perKind.macos > MACOS_VM_LIMIT) return say("invariant.macos-vms", { n: l.perKind.macos });
+      for (const k of ["macos", "linux", "host"] as const) if (l.perKind[k] > m.settings.caps[k]) return say("invariant.over-cap", { kind: k });
       // A start must have fitted with everything else that runs, outside VMs included.
-      if (tookRoom(c.prev, m) && (l.macosVms > MACOS_VM_LIMIT || l.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB)) return "a start went over the room there was";
+      if (tookRoom(c.prev, m) && (l.macosVms > MACOS_VM_LIMIT || l.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB)) return say("invariant.over-room");
       return undefined;
     },
   },
@@ -106,20 +107,20 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 7, name: "Silence is never success",
     check: (m, c) => {
       const noLease = [...Object.values(m.items).filter((i) => ["asking", "starting", "running", "ending"].includes(i.state)), ...openServices(m)].find((i) => i.lease === undefined);
-      if (noLease) return `${noLease.id} is ${noLease.state} with no lease`;
+      if (noLease) return say("invariant.no-lease", { id: noLease.id, state: noLease.state });
       if (c.event.type === "service-lost") {
         const s = m.services[c.event.id];
-        if (s && (s.ending?.to ?? s.state) !== "failed") return `${s.id} was lost but isn't failing`;
+        if (s && (s.ending?.to ?? s.state) !== "failed") return say("invariant.lost-not-failing", { id: s.id });
       }
       const done = Object.values(m.items).find((i) => i.state === "done" && c.prev.items[i.id]?.state !== "done" && c.prev.items[i.id]?.ending?.to !== "done");
-      if (done) return `${done.id} became Done without running to its end`;
+      if (done) return say("invariant.done-unrun", { id: done.id });
       // A VM, runner or process that ended by itself is lost: it ends Failed, never Done or still Running.
       if (c.event.type === "item-lost") {
         const i = m.items[c.event.id];
-        if (i && !(i.state === "ending" && i.ending?.to === "failed") && !(i.state === "failed" && i.reason?.startsWith("lost: "))) return `${i.id} was lost but isn't failing`;
+        if (i && !(i.state === "ending" && i.ending?.to === "failed") && !(i.state === "failed" && i.reason?.startsWith("lost: "))) return say("invariant.lost-not-failing", { id: i.id });
       }
       const lostDone = Object.values(m.items).find((i) => (i.ending?.reason ?? i.reason ?? "").startsWith("lost: ") && (i.ending?.to ?? i.state) === "done");
-      return lostDone ? `${lostDone.id} was lost but heads for Done` : undefined;
+      return lostDone ? say("invariant.lost-done", { id: lostDone.id }) : undefined;
     },
   },
   { n: 8, name: "No state needs the terminal or sudo to leave", check: () => TABLE_PROBLEMS[0] },
@@ -129,21 +130,21 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const e = c.event;
       if (!isCommand(e) || e.by.mac === m.self.name || JSON.stringify(m) === JSON.stringify(c.prev)) return undefined;
       const p = c.prev.peers[e.by.mac];
-      return p?.pairing === "paired" && p.key === e.by.key ? undefined : `a change from ${e.by.mac}, which isn't paired with that key`;
+      return p?.pairing === "paired" && p.key === e.by.key ? undefined : say("invariant.unsigned", { mac: e.by.mac });
     },
   },
   {
     n: 10, name: "No secrets holds at both ends",
     check: (m, c) => {
       const bad = Object.values(m.items).find((i) => !c.prev.items[i.id] && i.secrets && (i.noSecrets || m.settings.offers.noSecrets));
-      return bad ? `${bad.id} carries secrets into a no-secrets box or item` : undefined;
+      return bad ? say("invariant.secrets", { id: bad.id }) : undefined;
     },
   },
   {
     n: 11, name: "One account per box",
     check: (m, c) => {
       const a = c.prev.install.account;
-      return a && a.uid !== m.self.uid && c.event.type !== "set-up-again" && JSON.stringify(m) !== JSON.stringify(c.prev) ? "a change while running as another account" : undefined;
+      return a && a.uid !== m.self.uid && c.event.type !== "set-up-again" && JSON.stringify(m) !== JSON.stringify(c.prev) ? say("invariant.other-account") : undefined;
     },
   },
   {
@@ -157,8 +158,8 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
         if (p.pairing !== "paired") continue;
         const r = reach(p, m.facts, c.now);
         const h = peerHeadline(p, m.facts, c.now);
-        if (!h) return `${p.name} has no headline`;
-        if (r === "stale" && h.asOf === undefined) return `${p.name} is stale but shown without its age`;
+        if (!h) return say("invariant.no-headline", { mac: p.name });
+        if (r === "stale" && h.asOf === undefined) return say("invariant.stale-no-age", { mac: p.name });
       }
       return undefined;
     },
@@ -167,8 +168,8 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 15, name: "A service never outlives its lifetime",
     check: (m, c) => {
       for (const s of openServices(m)) {
-        if (s.state !== "closing" && c.now >= s.until) return `${s.id} is ${s.state} past its time`;
-        if (s.until - c.now > SERVICE_MAX_MS) return `${s.id} would live more than 24 h from now`;
+        if (s.state !== "closing" && c.now >= s.until) return say("invariant.past-time", { id: s.id, state: s.state });
+        if (s.until - c.now > SERVICE_MAX_MS) return say("invariant.over-24h", { id: s.id });
       }
       return undefined;
     },
@@ -177,7 +178,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 16, name: "A tokened service is never on a no-secrets box",
     check: (m) => {
       const bad = openServices(m).find((s) => s.token && s.state !== "closing" && (s.noSecrets || m.settings.offers.noSecrets));
-      return bad ? `${bad.id} holds a tunnel token on a no-secrets box` : undefined;
+      return bad ? say("invariant.token-no-secrets", { id: bad.id }) : undefined;
     },
   },
   {
@@ -185,7 +186,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 17, name: "Live needs a passing check",
     check: (m, c) => {
       const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || awakeSince(m.facts, s.checkedAt, c.now) > SERVICE_CHECK_MS));
-      return bad ? `${bad.id} is live with no passing check in the last 2 min it was awake` : undefined;
+      return bad ? say("invariant.live-unchecked", { id: bad.id }) : undefined;
     },
   },
   {
@@ -194,12 +195,12 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 18, name: "A private job shows no content",
     check: (m, c) => {
       const lost = Object.values(c.prev.items).find((i) => i.private && m.items[i.id] && !m.items[i.id]!.private);
-      if (lost) return `${lost.id} stopped being private`;
+      if (lost) return say("invariant.not-private", { id: lost.id });
       const shown = status(m, c.now, false).items.find((i) => i.private && (i.step !== undefined || i.text !== undefined));
-      if (shown) return `${shown.id} is private but its status names its step or text`;
+      if (shown) return say("invariant.private-shown", { id: shown.id });
       const e = c.event;
       const it = e.type === "item-start-failed" ? m.items[e.id] : undefined;
-      return it?.private && e.type === "item-start-failed" && e.why && e.why !== e.reason && it.ending?.reason === e.why ? `${it.id} is private but its reason is its executor's words` : undefined;
+      return it?.private && e.type === "item-start-failed" && e.why && e.why !== e.reason && it.ending?.reason === e.why ? say("invariant.private-words", { id: it.id }) : undefined;
     },
   },
   {
@@ -211,7 +212,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       if (e.type !== "woke") return undefined;
       const short = (p: Item | Service, n?: Item | Service) => p.lease !== undefined && n?.state === p.state && (n.lease ?? 0) < p.lease + e.slept;
       const bad = Object.values(c.prev.items).find((p) => short(p, m.items[p.id])) ?? Object.values(c.prev.services).find((p) => short(p, m.services[p.id]));
-      return bad ? `${bad.id} is ${bad.state} and its lease didn't move on by the sleep` : undefined;
+      return bad ? say("invariant.sleep-lease", { id: bad.id, state: bad.state }) : undefined;
     },
   },
   {
@@ -220,18 +221,18 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 20, name: "Finished work is kept for its time, and no longer",
     check: (m, c) => {
       const done = Object.values(m.items).filter((i) => isFinal(i.state));
-      if (done.length > KEPT_MAX) return `${done.length} finished jobs kept, over ${KEPT_MAX}`;
+      if (done.length > KEPT_MAX) return say("invariant.kept-over", { n: done.length, max: KEPT_MAX });
       const old = [...done, ...Object.values(m.services).filter((s) => !isOpenService(s.state))].find((i) => c.now - i.since > KEPT_MS);
-      if (old) return `${old.id} is kept past its 30 days`;
+      if (old) return say("invariant.kept-old", { id: old.id });
       const files = done.find((i) => !i.filesGone && c.now - i.since > filesKeptMs(i));
-      if (files) return `${files.id}'s folder is kept past its time`;
+      if (files) return say("invariant.folder-old", { id: files.id });
       const told = new Set(c.effects.flatMap((e) => (e.do === "remove-folder" ? [e.id] : [])));
       const gone = [...Object.values(c.prev.items), ...Object.values(c.prev.services)].find((p) => {
         if ((p as Item).filesGone || told.has(p.id)) return false;
         const next = m.items[p.id] ?? m.services[p.id];
         return !next || (next as Item).filesGone;
       });
-      return gone ? `${gone.id}'s folder went from the model, but the shell wasn't told to delete it` : undefined;
+      return gone ? say("invariant.folder-orphan", { id: gone.id }) : undefined;
     },
   },
   {
@@ -243,7 +244,7 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       const s = m.install.setup;
       for (const step of SETUP_STEPS) {
         const early = s[step].state !== "pending" && SETUP_AFTER[step].find((b) => s[b].state === "pending");
-        if (early) return `${step} is ${s[step].state} before ${early} started`;
+        if (early) return say("invariant.setup-order", { step, state: s[step].state, before: early });
       }
       return undefined;
     },
@@ -254,9 +255,9 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
     n: 22, name: "Whole-Mac work is never in taskbox's own account",
     check: (m, c) => {
       const w = m.settings.wholeMac;
-      if (w && (w.uid === m.self.uid || w.uid === m.install.account?.uid)) return `whole-Mac work is for ${w.name}, the account taskbox runs as`;
+      if (w && (w.uid === m.self.uid || w.uid === m.install.account?.uid)) return say("invariant.whole-mac-own", { name: w.name });
       const took = Object.values(m.items).find((i) => i.wholeMac && !c.prev.items[i.id]);
-      return took && !w ? `${took.id} is whole-Mac work, taken with no account for it` : undefined;
+      return took && !w ? say("invariant.whole-mac-none", { id: took.id }) : undefined;
     },
   },
 ];
@@ -281,14 +282,14 @@ export function checkTables(): string[] {
   const out: string[] = [];
   for (const r of ROWS) {
     const known = states[r.dim];
-    if (known) for (const f of r.from) if (f !== "none" && !known.includes(f)) out.push(`${r.id} leaves unknown state ${f}`);
+    if (known) for (const f of r.from) if (f !== "none" && !known.includes(f)) out.push(say("invariant.unknown-state", { row: r.id, state: f }));
   }
   for (const [dim, list] of Object.entries(states))
     for (const s of list) {
       if (dim === "item" && isFinal(s as Item["state"])) continue;
       if (dim === "service" && !isOpenService(s as Service["state"])) continue;
       const leaves = ROWS.some((r) => r.dim === dim && r.from.includes(s) && r.to !== s && r.to !== "=" && r.on.some((t) => t !== "cascade"));
-      if (!leaves) out.push(`${dim} ${s} can't be left by an action or by itself`);
+      if (!leaves) out.push(say("invariant.stuck", { dim, state: s }));
     }
   return out;
 }

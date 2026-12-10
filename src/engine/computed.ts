@@ -56,7 +56,7 @@ const settingName = (l: Lowered): string => {
       return l.kind === "host" ? say("setting.cap-host") : l.kind === "macos" ? say("setting.cap-macos") : say("setting.cap-linux");
   }
 };
-const listed = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const listed = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : say("words.and", { all: xs.slice(0, -1).join(", "), last: xs[xs.length - 1]! }));
 export function loweredText(mac: string, low: Lowered[]): string {
   const on = low.filter((l) => l.to === "on").map(settingName);
   const off = low.filter((l) => l.to === "off").map(settingName);
@@ -100,13 +100,16 @@ export function load(m: Model): Load {
 
 // Room for one more: undefined when there is, else why not.
 export function room(m: Model, need: { kind: WorkKind; memoryGB: number; wholeMac?: boolean }, l = load(m)): string | undefined {
-  if (l.wholeMac) return "a whole-Mac workspace is running";
-  if (need.wholeMac && (l.perKind.macos || l.perKind.linux || l.perKind.host)) return "whole-Mac work runs alone";
-  if (need.kind === "macos" && l.macosVms >= MACOS_VM_LIMIT) return "macOS full";
-  if (l.memoryGB + need.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB) return "memory full";
-  if (l.perKind[need.kind] >= m.settings.caps[need.kind]) return `${need.kind === "host" ? "host" : need.kind === "macos" ? "macOS" : "Linux"} full`;
+  if (l.wholeMac) return say("room.whole-mac");
+  if (need.wholeMac && (l.perKind.macos || l.perKind.linux || l.perKind.host)) return say("room.alone");
+  if (need.kind === "macos" && l.macosVms >= MACOS_VM_LIMIT) return say("room.full", { kind: KIND_WORD.macos });
+  if (l.memoryGB + need.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB) return say("room.memory-full");
+  if (l.perKind[need.kind] >= m.settings.caps[need.kind]) return say("room.full", { kind: KIND_WORD[need.kind] });
   return undefined;
 }
+
+// Each kind of work in a word, as "macOS full" says it.
+export const KIND_WORD: Record<WorkKind, string> = { macos: "macOS", linux: "Linux", host: "host" };
 
 export function capacityOf(m: Model, kind: WorkKind, l = load(m)): CapacityState {
   if (room(m, { kind, memoryGB: 0 }, l)) return "full";
@@ -132,14 +135,14 @@ export function capacity(m: Model): { state: CapacityState; full: WorkKind[] } {
 // pressure is a reason, never Needs you.
 export type Blocks = "all" | "vm" | "github" | "reach" | "signed" | "none";
 export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou: boolean; text: string; row?: OfferState }> = {
-  tailscale: { blocks: "reach", fix: "Open Tailscale", needsYou: true, text: "Tailscale is signed out, not approved, or its key expires soon" },
-  github: { blocks: "github", fix: "Reconnect GitHub", needsYou: true, text: "GitHub stopped accepting taskbox's connection", row: "error" },
-  softnet: { blocks: "vm", fix: "Open installer", needsYou: true, text: "needs taskbox's network helper, which the installer adds", row: "waiting-for-setup" },
-  disk: { blocks: "vm", fix: "Free space", needsYou: true, text: "needs more free space", row: "waiting-for-setup" },
-  "disk-hard": { blocks: "all", fix: "Free space", needsYou: true, text: "the disk is nearly full: the newest work is ended" },
-  memory: { blocks: "all", fix: "", needsYou: false, text: "memory is short: new work waits" },
-  macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: "needs macOS 26 or later", row: "waiting-for-setup" },
-  clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: "the clock is more than 5 min off" },
+  tailscale: { blocks: "reach", fix: "Open Tailscale", needsYou: true, text: say("check.tailscale") },
+  github: { blocks: "github", fix: "Reconnect GitHub", needsYou: true, text: say("check.github"), row: "error" },
+  softnet: { blocks: "vm", fix: "Open installer", needsYou: true, text: say("check.softnet"), row: "waiting-for-setup" },
+  disk: { blocks: "vm", fix: "Free space", needsYou: true, text: say("check.disk"), row: "waiting-for-setup" },
+  "disk-hard": { blocks: "all", fix: "Free space", needsYou: true, text: say("check.disk-hard") },
+  memory: { blocks: "all", fix: "", needsYou: false, text: say("check.memory") },
+  macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: say("check.macos"), row: "waiting-for-setup" },
+  clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: say("check.clock") },
 
 };
 
@@ -157,12 +160,12 @@ const needsOf = (s: Pick<ItemSpec, "kind" | "github">): Need[] => [...(s.kind !=
 export const unmet = (m: Model, s: Pick<ItemSpec, "kind" | "github">): Need | undefined => needsOf(s).find((n) => m.settings.needs[n].state !== "done");
 export const needText = (m: Model, n: Need) => m.settings.needs[n].detail ?? NEED_INFO[n].text;
 
-export const OFFER_NAMES: Record<OfferType, string> = { vm: "VM work", host: "Host work", github: "GitHub jobs" };
-export const OFFER_WORDS: Record<OfferState, string> = { "waiting-for-setup": "Waiting for setup", active: "Active", error: "Error", paused: "Paused" };
+export const OFFER_NAMES: Record<OfferType, string> = { vm: say("offer.vm"), host: say("offer.host"), github: say("offer.github") };
+export const OFFER_WORDS: Record<OfferState, string> = { "waiting-for-setup": say("offer.waiting-for-setup"), active: say("offer.active"), error: say("offer.error"), paused: say("offer.paused") };
 // Said when the shell hasn't judged a need yet, and the one action that meets it (none: taskbox does it).
 const NEED_INFO: Record<Need, { text: string; action: string }> = {
-  tools: { text: "getting Tart ready for VMs", action: "" },
-  github: { text: "GitHub isn't connected yet", action: "Connect GitHub" },
+  tools: { text: say("need.tools"), action: "" },
+  github: { text: say("need.github"), action: "Connect GitHub" },
 };
 const OFFER_WORK: Record<OfferType, Pick<ItemSpec, "kind" | "github">> = { vm: { kind: "linux" }, host: { kind: "host" }, github: { kind: "linux", github: true } };
 
@@ -180,13 +183,13 @@ export interface OfferRow {
 export function offerRows(m: Model): OfferRow[] {
   return OFFER_TYPES.filter((t) => m.settings.offers[t]).map((type): OfferRow => {
     const work = OFFER_WORK[type];
-    if (m.admission.state === "paused") return { type, state: "paused", detail: `by ${m.admission.by}`, since: m.admission.since, action: "", needsYou: false };
+    if (m.admission.state === "paused") return { type, state: "paused", detail: say("admission.by", { who: m.admission.by }), since: m.admission.since, action: "", needsYou: false };
     const check = m.facts.failing.find((c) => CHECK_INFO[c].needsYou && blocksItem(CHECK_INFO[c].blocks, work));
     const info = check && CHECK_INFO[check];
-    if (info && !info.row) return { type, state: "error", detail: "this Mac needs you", action: "", needsYou: false };
+    if (info && !info.row) return { type, state: "error", detail: say("offer.needs-you"), action: "", needsYou: false };
     // GitHub jobs run in VM work's VMs: what holds VM work is said there, once.
     const onVm = type === "github" && m.settings.offers.vm;
-    if (info && onVm && info.blocks === "vm") return { type, state: "waiting-for-setup", detail: "waiting for VM work", action: "", needsYou: false };
+    if (info && onVm && info.blocks === "vm") return { type, state: "waiting-for-setup", detail: say("offer.waiting-vm"), action: "", needsYou: false };
     if (check && info?.row) return { type, state: info.row, detail: checkText(m, check), action: info.fix, needsYou: true };
     // What a person can do now comes first: GitHub can be connected while Tart still downloads.
     const open = needsOf(work).filter((n) => m.settings.needs[n].state !== "done");
@@ -195,7 +198,7 @@ export function offerRows(m: Model): OfferRow[] {
     const gh = m.settings.needs.github;
     const read = type === "github" && gh.at !== undefined && (!need || need === "github") ? { checked: gh.at } : {};
     if (!need) return { type, state: "active", detail: type === "github" ? (gh.detail ?? "") : "", action: "", needsYou: false, ...read };
-    if (need === "tools" && onVm) return { type, state: "waiting-for-setup", detail: "waiting for VM work", action: "", needsYou: false };
+    if (need === "tools" && onVm) return { type, state: "waiting-for-setup", detail: say("offer.waiting-vm"), action: "", needsYou: false };
     const n = m.settings.needs[need];
     const action = n.state === "failed" ? "" : NEED_INFO[need].action; // failed: taskbox tries again by itself
     return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "waiting-on-you", ...read };
@@ -205,7 +208,7 @@ export function offerRows(m: Model): OfferRow[] {
 // A check's words, with this Mac's numbers where it has them.
 export function checkText(m: Model, c: CheckId): string {
   const d = m.facts.disk;
-  return c === "disk" && d ? `needs ${d.need} GB free; this Mac has ${d.free} GB` : CHECK_INFO[c].text;
+  return c === "disk" && d ? say("check.disk-free", { need: d.need, free: d.free }) : CHECK_INFO[c].text;
 }
 
 export function failingNow(m: Model, now: number): boolean {
