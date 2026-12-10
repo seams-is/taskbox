@@ -66,6 +66,7 @@ interface Ctx {
   now: () => number;
   rest: string[]; // the words after the command's name
   flags: Flags;
+  command?: string[]; // the words after --
   cmd: Command;
   fail(why: string): number;
   answer(r: Record<string, unknown>, what: string): number;
@@ -86,6 +87,7 @@ interface Command {
   help: () => string;
   more?: { usage: string; help: () => string }[]; // other ways to use it, as extra help rows
   hidden?: true; // not in the help, and its flags aren't checked: it only says what to type
+  here?: true; // acts on this Mac only: a word after it is refused, saying so
   run(c: Ctx): Promise<number>;
 }
 
@@ -144,7 +146,7 @@ function usageText(): string {
   return out.join("\n");
 }
 
-type Args = { words: string[]; flags: Flags };
+type Args = { words: string[]; flags: Flags; command?: string[] };
 // The flags that take a value: every command's, so a value is read before the command is known.
 const valueFlags = () => new Set(COMMANDS.flatMap((c) => (c.flags ?? []).filter((f) => f.arg).map((f) => f.name)));
 export function parse(argv: string[]): Args {
@@ -153,10 +155,7 @@ export function parse(argv: string[]): Args {
   const valued = valueFlags();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === "--") {
-      flags["--"] = JSON.stringify(argv.slice(i + 1));
-      break;
-    }
+    if (a === "--") return { words, flags, command: argv.slice(i + 1) };
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
       flags[k] = v ?? (valued.has(k) ? (argv[++i] ?? "") : true);
@@ -165,25 +164,22 @@ export function parse(argv: string[]): Args {
   return { words, flags };
 }
 
+// The words a LIST takes, in the order taskbox offer says them back.
+const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private" } as const;
 export function offersOf(list: string): Offers | string {
   const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
   if (list === "none") return o;
   for (const w of list.split(",").map((x) => x.trim())) {
-    if (w === "vm") o.vm = true;
-    else if (w === "host") o.host = true;
-    else if (w === "github") o.github = true;
-    else if (w === "no-secrets") o.noSecrets = true;
-    else if (w === "ask") o.ask = true;
-    else if (w === "private") o.private = true;
-    else return say("cli.offer.unknown", { word: w });
+    if (!Object.hasOwn(OFFER_KEYS, w)) return say("cli.offer.unknown", { word: w });
+    o[OFFER_KEYS[w as keyof typeof OFFER_KEYS]] = true;
   }
   return o;
 }
 
-const ago = (now: number, t: number) => `${Math.max(0, Math.round((now - t) / 1000))} s ago`;
 export function line(name: string, h: Headline | undefined, now: number, width = 14): string {
-  if (!h) return `${name.padEnd(width)} not paired`;
-  const tail = [h.detail, h.since ? `since ${hhmm(h.since)}` : "", h.grey && h.asOf ? `as of ${ago(now, h.asOf)}` : ""].filter(Boolean).join(", ");
+  if (!h) return `${name.padEnd(width)} ${say("cli.status.not-paired")}`;
+  const asOf = h.grey && h.asOf ? say("cli.status.as-of", { secs: Math.max(0, Math.round((now - h.asOf) / 1000)) }) : "";
+  const tail = [h.detail, h.since ? say("cli.status.since", { time: hhmm(h.since) }) : "", asOf].filter(Boolean).join(", ");
   return `${name.padEnd(width)} ${h.word}${tail ? `: ${tail}` : ""}${h.action ? `  [${h.action}]` : ""}`;
 }
 
@@ -200,7 +196,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.offers ? [`  ${p.offers}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
-  for (const n of view.needsYou) if (!only || only === n.mac) out.push(`Needs you on ${n.mac}: ${n.text}${n.action ? ` [${commandFor(n.action)}]` : ""}`);
+  for (const n of view.needsYou) if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action)}]` : "" }));
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
 }
@@ -272,25 +268,47 @@ export async function main(argv: string[], io: Io, now: () => number): Promise<n
   }
 }
 
+// The name a mistyped word was most likely meant as: one or two letters off (one in a short word), swapped
+// letters counting one; none when two are as close.
+export function closest(word: string, names: string[]): string | undefined {
+  const off = (a: string, b: string) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+      }
+    }
+    return d[a.length]![b.length]!;
+  };
+  const near = [...new Set(names)].map((n) => ({ n, d: off(word, n) })).filter((x) => x.d <= (word.length <= 4 ? 1 : 2)).sort((x, y) => x.d - y.d);
+  return near[0] && near[0].d < (near[1]?.d ?? Infinity) ? near[0].n : undefined;
+}
+
 // The command a command line names: two words for a sub-command (job list), else one.
 const find = (words: string[]): Command | undefined => COMMANDS.find((c) => c.name === words.slice(0, 2).join(" ")) ?? COMMANDS.find((c) => c.name === words[0]);
 
 async function run(argv: string[], io: Io, now: () => number): Promise<number> {
-  const { words, flags } = parse(argv);
+  const { words, flags, command } = parse(argv);
   const fail = (why: string) => (io.out(why), 1);
   if (words.length === 0 && flags.version === true) return io.out(io.version ?? say("cli.unknown-version")), 0;
   if (words.length === 0) return io.out(USAGE), 0;
   const cmd = find(words);
-  if (!cmd) return fail([say("cli.unknown-command", { cmd: words[0]! }), USAGE].join("\n\n"));
+  if (!cmd) {
+    const near = closest(words[0]!, COMMANDS.filter((c) => !c.hidden).map((c) => c.name.split(" ")[0]!));
+    return fail([say("cli.unknown-command", { cmd: words[0]!, near: near ? ` ${say("cli.near", { word: `taskbox ${near}` })}` : "" }), USAGE].join("\n\n"));
+  }
   // taskbox COMMAND --help: that command's usage and what it does.
   if (flags.help === true && !cmd.hidden) return io.out(helpRows({ usage: usageOf(cmd), help: cmd.help() }).join("\n")), 0;
   const rest = words.slice(cmd.name.split(" ").length);
   if (!cmd.hidden) {
-    const known = new Set((cmd.flags ?? []).map((f) => f.name));
-    for (const k of Object.keys(flags)) {
-      if (k === "--" ? cmd.command : known.has(k)) continue;
-      return fail(say("cli.bad-flag", { flag: k === "--" ? "--" : `--${k}`, cmd: cmd.name, usage: usageOf(cmd) }));
+    const known = (cmd.flags ?? []).map((f) => f.name);
+    const bad = [...Object.keys(flags).filter((k) => !known.includes(k)), ...(command && !cmd.command ? ["--"] : [])][0];
+    if (bad !== undefined) {
+      const near = bad === "--" ? undefined : closest(bad, [...(cmd.flags ?? []).filter((f) => !f.hidden).map((f) => f.name), "help"]);
+      return fail(say("cli.bad-flag", { flag: bad === "--" ? "--" : `--${bad}`, cmd: cmd.name, near: near ? ` ${say("cli.near", { word: `--${near}` })}` : "", usage: usageOf(cmd) }));
     }
+    if (cmd.here && rest.length) return fail(say("cli.acts-here", { cmd: cmd.name, mac: rest[0]! }));
     if (cmd.max !== undefined && rest.length > cmd.max) return fail(say("cli.extra-arg", { word: rest[cmd.max]!, cmd: cmd.name, usage: usageOf(cmd) }));
   }
   const answer = (r: Record<string, unknown>, what: string): number => (r.ok ? (io.out(what), 0) : fail(whyOf(r)));
@@ -311,7 +329,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   };
   const send: Send = async (event, on, extra = {}) => io.call({ op: "command", event, ...(on ? { on } : {}), ...extra });
   const noMac = (name: string) => fail(say("cli.no-mac", { mac: name }));
-  return cmd.run({ io, now, rest, flags, cmd, fail, answer, noMac, look, view, macOf, send });
+  return cmd.run({ io, now, rest, flags, ...(command ? { command } : {}), cmd, fail, answer, noMac, look, view, macOf, send });
 }
 
 type JobRow = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean };
@@ -454,7 +472,7 @@ async function offer(c: Ctx): Promise<number> {
   const hostJobs = c.flags["host-jobs"];
   if (!ws[0] && hostJobs === undefined) {
     // No list: what this Mac offers now, as a list the command takes, and how to change it.
-    const words = (["vm", "host", "github", "noSecrets", "ask", "private"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
+    const words = Object.entries(OFFER_KEYS).filter(([, k]) => now[k]).map(([w]) => w);
     c.io.out(say("cli.offer.now", { mac: String(v.name), list: words.join(",") || "none" }));
     if (caps) c.io.out(say("cli.host-jobs-now", { n: caps.host }));
     c.io.out(say("cli.offer.how"));
@@ -527,7 +545,7 @@ export const COMMANDS: Command[] = [
     async run(c) {
       const { on, ws } = await c.macOf(c.rest);
       if (ws[0]) return c.noMac(ws[0]);
-      return log(c.io, c.flags, on);
+      return log(c, on);
     },
   },
   {
@@ -536,7 +554,7 @@ export const COMMANDS: Command[] = [
       ask: (on) => ({ op: "report", by: say("cli.report.by", { version: c.io.version ?? say("cli.unknown-version") }), ...(on ? { on } : {}) }),
       json: (r) => ({ ok: true, path: r.path, text: r.text }),
       show: (r, on) => {
-        c.io.out(say("cli.report.saved", { whose: on ? `${on}'s` : "this Mac's", path: String(r.path) }));
+        c.io.out(say("cli.report.saved", { whose: on ? `${on}'s` : say("cli.this-macs"), path: String(r.path) }));
         c.io.out(say("cli.report.note"));
       },
     }),
@@ -579,7 +597,7 @@ export const COMMANDS: Command[] = [
     async run(c) {
       const { on, ws } = await c.macOf(c.rest);
       if (ws[0]) return c.fail([say("cli.no-mac", { mac: ws[0] }), say("cli.exec.usage")].join(" "));
-      return exec(c.io, c.now, c.flags, c.send, on);
+      return exec(c, on);
     },
   },
   {
@@ -599,7 +617,7 @@ export const COMMANDS: Command[] = [
       { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
     ],
     more: [{ usage: "taskbox run --whole-mac --on MAC [-- COMMAND...]", help: () => say("cli.help.run-whole") }],
-    run: (c) => runJob(c.io, c.flags, c.send),
+    run: runJob,
   },
   { name: "job list", args: "[MAC]", max: 1, flags: [{ name: "all" }], group: 2, help: () => say("cli.help.job-list"), run: jobList },
   { name: "job show", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-show"), run: jobShow },
@@ -612,7 +630,7 @@ export const COMMANDS: Command[] = [
   {
     name: "serve", args: "DIR|REPO@REF PORT", max: 2, group: 3, help: () => say("cli.help.serve"),
     command: "optional", flags: [{ name: "for", arg: "1h" }, { name: "domain", arg: "HOST" }, { name: "on", arg: "MAC" }, { name: "memory", arg: "GB", hidden: true }, { name: "id", arg: "ID", hidden: true }, { name: "image", arg: "IMAGE", hidden: true }],
-    run: (c) => serve(c.io, c.now, c.rest, c.flags),
+    run: serve,
   },
   {
     name: "services", args: "[MAC]", max: 1, group: 3, help: () => say("cli.help.services"),
@@ -635,7 +653,7 @@ export const COMMANDS: Command[] = [
   {
     name: "pair", args: "[MAC]", max: 1, group: 4, help: () => say("cli.help.pair"),
     async run(c) {
-      if (!c.rest[0]) for (const l of show(await c.view(), c.now()).filter((l) => l.startsWith("Pairing"))) c.io.out(l);
+      if (!c.rest[0]) for (const p of ((await c.view()).pairing as { peer: string; code: string; grants?: string }[]) ?? []) c.io.out(pairingLine(p.peer, p.code, p.grants));
       return pairPicked(c.io, c.now, c.rest[0]);
     },
   },
@@ -664,16 +682,12 @@ export const COMMANDS: Command[] = [
   { name: "deny", hidden: true, group: 4, help: () => "", run: refuseApproval },
 
   {
-    name: "quit", args: "", flags: [{ name: "yes" }, { name: "force", hidden: true }], group: 5, help: () => say("cli.help.quit"),
-    async run(c) {
-      if (c.rest.length) return c.fail(say("cli.acts-here", { cmd: "quit", mac: c.rest[0]! }));
-      return quit(c.io, c.flags.yes === true || c.flags.force === true);
-    },
+    name: "quit", here: true, flags: [{ name: "yes" }, { name: "force", hidden: true }], group: 5, help: () => say("cli.help.quit"),
+    run: (c) => quit(c.io, c.flags.yes === true || c.flags.force === true),
   },
   {
-    name: "start", group: 5, help: () => say("cli.help.start"),
+    name: "start", here: true, group: 5, help: () => say("cli.help.start"),
     async run(c) {
-      if (c.rest.length) return c.fail(say("cli.acts-here", { cmd: "start", mac: c.rest[0]! }));
       if ((await c.io.call({ op: "view" })).ok) return c.io.out(say("cli.start.already")), 0;
       if (!c.io.start) return c.fail(say("cli.start.cant"));
       c.io.out(say("cli.start.opening"));
@@ -737,7 +751,7 @@ async function closeOrExtend(c: Ctx): Promise<number> {
 async function refuseApproval(c: Ctx): Promise<number> {
   const { ws } = await c.macOf(c.rest);
   const approve = c.cmd.name === "approve";
-  return c.fail(say("cli.person-only", { verb: c.cmd.name, action: approve ? "Approve" : "Deny", under: ws[0] ? ` under ${ws[0]}` : "" }));
+  return c.fail(say("cli.person-only", { verb: c.cmd.name, action: approve ? "Approve" : "Deny", under: ws[0] ? ` ${say("cli.person-under", { mac: ws[0] })}` : "" }));
 }
 
 // taskbox quit, as the menu's Quit: with work running it says what ends and asks (--yes: don't ask), then
@@ -766,7 +780,7 @@ async function quit(io: Io, yes: boolean): Promise<number> {
 
 // taskbox log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until
 // that Mac stops answering (or Ctrl-C).
-async function log(io: Io, flags: Record<string, string | true>, on?: string): Promise<number> {
+async function log({ io, flags }: Ctx, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
   const sinceMs = typeof flags.since === "string" ? durationOf(flags.since) : undefined;
   if (flags.since !== undefined && !sinceMs) return fail(say("cli.log.bad-since", { since: flags.since === true ? "" : flags.since }));
@@ -779,7 +793,7 @@ async function log(io: Io, flags: Record<string, string | true>, on?: string): P
   else print(r);
   if (!flags.follow) return 0;
   for (let end = Number(r.end); ; ) {
-    if (!Number.isSafeInteger(end)) return fail(say("cli.log.cant-follow", { where: on ? ` on ${on}` : " here" }));
+    if (!Number.isSafeInteger(end)) return fail(say("cli.log.cant-follow", { where: ` ${on ? `on ${on}` : say("cli.here")}` }));
     const n = await io.call({ op: "log", offset: end, ...at });
     if (!n.ok) return fail(whyOf(n));
     if (n.tail) print(n);
@@ -794,14 +808,13 @@ export const TIMED_OUT = 124; // as timeout(1) exits
 
 // taskbox exec: the command as a host job with no code and no outputs, followed to its end. It exits as the
 // command did; past --timeout it is cancelled there and this exits 124.
-async function exec(io: Io, now: () => number, flags: Record<string, string | true>, send: (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>, on?: string): Promise<number> {
+async function exec({ io, now, flags, send, command = [] }: Ctx, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
-  const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   if (!command.length) return fail(say("cli.exec.usage"));
   const limit = flags.timeout === undefined ? EXEC_MS : typeof flags.timeout === "string" ? durationOf(flags.timeout) : undefined;
   if (!limit) return fail(say("cli.exec.bad-timeout", { timeout: flags.timeout === true ? "" : String(flags.timeout) }));
   const id = `exec-${randomBytes(8).toString("hex")}`;
-  const where = on ?? "this Mac";
+  const where = on ?? say("cli.this-mac");
   const item: ItemSpec = { id, kind: "host", memoryGB: 0, shape: "job" };
   const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
   if (!r.ok) return fail(say("cli.exec.not-taken", { where, why: whyOf(r) }));
@@ -820,7 +833,7 @@ async function exec(io: Io, now: () => number, flags: Record<string, string | tr
     const c = await send({ type: "cancel", id }, on);
     state = "cancelled";
     reason = `${say("cli.exec.ran-past", { timeout: typeof flags.timeout === "string" ? flags.timeout : "10m" })}${c.ok ? "" : say("cli.exec.cancel-failed", { why: whyOf(c) })}`;
-    if (!flags.json) err(say("cli.exec.cancelled", { id, reason, cancelled: c.ok ? ": cancelled" : "" }));
+    if (!flags.json) err(say("cli.exec.cancelled", { id, reason, cancelled: c.ok ? say("cli.exec.and-cancelled") : "" }));
     code = TIMED_OUT;
   } else {
     const exit = /^exit (\d+)$/.exec(end.reason ?? "");
@@ -837,8 +850,7 @@ export const DEFAULT_MEMORY_GB: Record<WorkKind, number> = { linux: 4, macos: 8,
 
 // taskbox run: the code goes first (its bytes, streamed), then the item; then it follows the log to the end,
 // brings the outputs back, and exits as the job did. A job that was refused, failed or was cancelled never exits 0.
-async function runJob(io: Io, flags: Record<string, string | true>, send: (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>): Promise<number> {
-  const fail = (why: string) => (io.out(why), 1);
+async function runJob({ io, flags, send, fail, command = [] }: Ctx): Promise<number> {
   const whole = flags["whole-mac"] === true;
   const workspace = whole || flags.workspace === true;
   const kind = (flags.kind ?? (whole ? "host" : undefined)) as WorkKind;
@@ -847,7 +859,6 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   const memoryGB = flags.memory === undefined ? DEFAULT_MEMORY_GB[kind] : Number(flags.memory);
   if (!Number.isFinite(memoryGB) || memoryGB < 0) return fail(say("cli.run.memory"));
   if (kind !== "host" && memoryGB < VM_MEMORY_MIN_GB) return fail(say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB }));
-  const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   if (!workspace && !command.length) return fail(say("cli.run.command"));
   const image = kind === "host" ? undefined : typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES[kind];
   if (image !== undefined && imageProblem(image)) return fail(say("cli.run.image", { image, why: imageProblem(image)! }));
@@ -858,7 +869,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (priv && flags.id !== undefined) return fail(say("cli.run.private-id"));
   const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(8).toString("hex")}`;
   const on = typeof flags.on === "string" ? flags.on : undefined;
-  const where = on ?? "this Mac";
+  const where = on ?? say("cli.this-mac");
 
   let source: { size: number; sha256: string; commit?: string } | undefined;
   if (typeof flags.source === "string" || !workspace) {
@@ -969,8 +980,7 @@ async function outputs(io: Io, id: string, dir: string, on?: string, force = fal
 
 // taskbox serve: the service starts at once or says why not, then this waits for its URL to answer from
 // outside and prints it, with how long it took.
-async function serve(io: Io, now: () => number, rest: string[], flags: Record<string, string | true>): Promise<number> {
-  const fail = (why: string) => (io.out(why), 1);
+async function serve({ io, now, rest, flags, fail, command = [] }: Ctx): Promise<number> {
   const [from, portText] = rest;
   if (!from || !portText) return fail(say("cli.serve.usage"));
   const port = Number(portText);
@@ -991,13 +1001,12 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const memoryGB = flags.memory === undefined ? 2 : Number(flags.memory);
   if (!(memoryGB > 0)) return fail(say("cli.serve.memory"));
   const id = typeof flags.id === "string" ? flags.id : `svc-${randomBytes(3).toString("hex")}`;
-  const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   const service: ServiceSpec = { id, port, memoryGB, forMs, exit, ...(domain ? { domain, token: true } : {}) };
   const payload = { image: typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES.linux, ...(dir ? { source: { dir } } : { source: repo }), ...(command.length ? { command } : {}) };
   const t0 = now();
   const r = await io.call({ op: "command", event: { type: "serve", service }, payload, ...(on ? { on } : {}), ...(token ? { token } : {}) });
   if (!r.ok) return fail(whyOf(r));
-  const where = on ?? "this Mac";
+  const where = on ?? say("cli.this-mac");
   io.out(say("cli.serve.starting", { id, where }));
   if (domain) io.out(indent(say("cli.serve.token-note", { domain })));
   // While its image downloads it says how far, and the wait counts from the last word it gave.
