@@ -11,6 +11,7 @@ import type { Runner } from "./run.ts";
 import { type Handover, handoverOf } from "./handover.ts";
 import { signsInProcess, skKeyProblem } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
+import { appProblem, type AppTrust } from "./update/app.ts";
 
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
@@ -70,7 +71,12 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
 // the key pinned for this Mac, which the person must accept in the app first. undefined when the app can't say.
 // No file is read for it: a key put in this account's files is never taken. A second line says what became of
 // the key from before rc.6, while its handover to this one isn't done (handover.ts).
-export async function appPersonKey(run: Runner, app: string, home: string): Promise<{ key: string; changed?: true; handover?: Handover } | undefined> {
+// app is the one the running engine is inside, and a release checks its signature right before it runs it: an
+// app that isn't Taskbox signed by taskbox's team is never asked (update/app.ts appProblem).
+export type PersonAnswer = { key: string; changed?: true; handover?: Handover };
+export async function appPersonKey(run: Runner, app: string, home: string, o: { trust: AppTrust; log?(line: string): void }): Promise<PersonAnswer | undefined> {
+  const why = await appProblem(run, app, o.trust);
+  if (why) return void o.log?.(say("key.app-unsigned", { app, why }));
   const r = await run([join(app, "Contents", "MacOS", "Taskbox"), PERSON_ARG], { limitMs: 30_000, maxBytes: 4_000, env: { HOME: home } }).catch(() => undefined);
   const lines = r?.code === 0 ? r.stdout.trim().split("\n") : [];
   const w = (lines[0] ?? "").trim().split(/\s+/);
@@ -78,6 +84,31 @@ export async function appPersonKey(run: Runner, app: string, home: string): Prom
   const key = w.slice(changed ? 1 : 0, changed ? 3 : 2).join(" ");
   const handover = handoverOf(lines[1]);
   return skKeyProblem(key) ? undefined : { key, ...(changed ? { changed } : {}), ...(handover ? { handover } : {}) };
+}
+
+// This Mac's person key as the app last said it. Read again only while it may change (there is none yet, it is
+// changed, or its handover is due), at most once a minute: each read runs the app. A read the app asks for
+// (recheck, after the person accepts a key or hands one over) goes at once.
+export const PERSON_EVERY_MS = 60_000;
+export class PersonReader {
+  now?: PersonAnswer;
+  private reading?: Promise<void>;
+  private last = -Infinity;
+  constructor(private read: () => Promise<PersonAnswer | undefined>, private clock: () => number, private every = PERSON_EVERY_MS) {}
+  again(force = false): Promise<void> {
+    if (this.reading) return this.reading;
+    if (!force && this.clock() - this.last < this.every) return Promise.resolve();
+    this.last = this.clock();
+    return (this.reading = this.read().then((k) => void (this.now = k)).finally(() => (this.reading = undefined)));
+  }
+}
+
+// What the person key adds to a turn's facts: what it shows (a changed key, a handover due while a Mac is
+// paired), and a read again while either lasts, which the reader keeps to once a minute.
+export function personFailing(reader: PersonReader, signing: boolean): ("person-key" | "person-handover")[] {
+  const changed = !!reader.now?.changed;
+  if (changed || signing) void reader.again();
+  return [...(changed ? ["person-key" as const] : []), ...(signing ? ["person-handover" as const] : [])];
 }
 
 // Presence-free (-t none), so the background process can sign. The label is new (deviceLabel), so the one key

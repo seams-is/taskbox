@@ -173,6 +173,7 @@ export const SHELL = {
   "key.unreadable": { kind: "label", text: "ssh-keygen couldn't read the new key (exit {code})" },
   "key.unlisted": { kind: "label", text: "ssh-keygen didn't list the new key" },
   "key.cant-keep": { kind: "label", text: "taskbox couldn't keep the new key in {dir}: {why}" },
+  "key.app-unsigned": { kind: "fix", text: "{app} isn't Taskbox as its developer signed it ({why}), so taskbox doesn't take this Mac's approval key from it. Install taskbox again from its pkg" },
   // A person's yes, checked where the command lands (person.ts).
   "person.verb-approve": { kind: "label", text: "Approving" },
   "person.verb-deny": { kind: "label", text: "Denying" },
@@ -439,6 +440,8 @@ export const SHELL = {
   "vm.runner-not-deleted": { kind: "progress", text: "{vm}: its runner {id} couldn't be deleted yet" },
   // Between Macs (peer.ts): reaching a paired Mac, its answers, and what it asks of this one.
   "peer.moved": { kind: "progress", text: "{peer} is at a new tailnet address, {at}: Tailscale no longer lists {old}" },
+  "peer.move-unproven": { kind: "fix", text: "Tailscale now gives the name {peer} to {at}, but what answers there isn't the {peer} paired with this Mac, so nothing is sent there. If {peer} was set up again, unpair it and pair again" },
+  "key.no-app": { kind: "label", text: "this taskbox isn't inside Taskbox.app" },
   "peer.where": { kind: "fix", text: "taskbox doesn't know where {peer} is: pair again" },
   "peer.no-answer": { kind: "fix", text: "{peer} didn't answer: {why}" },
   "peer.answer": { kind: "label", text: "{peer}'s answer: {why}" },

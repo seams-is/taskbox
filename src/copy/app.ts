@@ -191,6 +191,7 @@ export const APP = {
   "app.skew.opening": { kind: "progress", text: "Opening Taskbox {version}, just installed…", app: true },
   "app.skew.cant-restart": { kind: "fix", text: "taskbox's background process is {was}, but this app is {mine}, and it couldn't be restarted ({why}). Quit Taskbox and open it again.", app: true },
   "app.skew.restarting": { kind: "progress", text: "Restarting taskbox's background process on {mine}…", app: true },
+  "app.skew.approvals-wait": { kind: "progress", text: "Approve and Deny wait until it has restarted: until then it can't check this app's approvals.", app: true },
   "app.moved-from-v3": { kind: "label", text: "taskbox v4 replaced taskbox v3 on this Mac", app: true },
   "app.notify.title": { kind: "label", text: "taskbox", app: true },
   "app.notify.approve": { kind: "label", text: "taskbox: approve?", app: true },
@@ -247,6 +248,7 @@ export const APP = {
   "app.remove.key-left": { kind: "fix", text: "a Secure Enclave key of taskbox's ({hash}): sc_auth delete-ctk-identity -h {hash} removes it", app: true },
   "app.remove.key": { kind: "label", text: "taskbox's Secure Enclave key on this Mac", app: true },
   "app.remove.keys": { kind: "label", text: "taskbox's Secure Enclave keys on this Mac", app: true },
+  "app.remove.person-key-kept": { kind: "fix", text: "this Mac's taskbox approval key, in the keychain, because Touch ID or the password wasn't given: it does nothing without taskbox, and installing taskbox again uses it", app: true },
   "app.remove.admin-title": { kind: "label", text: "Removing taskbox needs an admin", app: true },
   "app.remove.admin-why": {
     kind: "label",
@@ -276,6 +278,7 @@ export const APP = {
   "app.sheet.set-up-again": { kind: "label", text: "set up again {mac}", app: true },
   "app.sheet.remove-everything": { kind: "label", text: "remove taskbox from {mac} and delete its VMs and images ({size})", app: true },
   "app.sheet.remove": { kind: "label", text: "remove taskbox from {mac}", app: true },
+  "app.sheet.remove-key": { kind: "label", text: "delete this Mac's taskbox approval key", app: true },
   "app.sheet.set-offers": { kind: "label", text: "change what this Mac offers on {mac}", app: true },
 
   // This Mac's person key (PersonKey.swift).
@@ -283,6 +286,7 @@ export const APP = {
   "app.key.no-access": { kind: "label", text: "the Secure Enclave's access control couldn't be made: {why}", app: true },
   "app.key.no-reason": { kind: "label", text: "no reason given", app: true },
   "app.key.unreadable": { kind: "fix", text: "this Mac's approval key can't be read: quit Taskbox and open it again", app: true },
+  "app.key.keychain": { kind: "fix", text: "the keychain couldn't read this Mac's approval key just now (error {code}), so nothing was changed. Unlock this Mac and try again; taskbox also tries again by itself", app: true },
   "app.key.not-given": { kind: "fix", text: "Touch ID or the password wasn't given, so nothing was done.", app: true },
   "app.key.not-made": { kind: "label", text: "the Secure Enclave didn't make the key approvals are signed with: {why}", app: true },
   "app.key.pin-not-kept": { kind: "bug", text: "the keychain didn't keep the approval key's pin (error {code}). This is {BUG}.", app: true },

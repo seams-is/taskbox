@@ -23,7 +23,7 @@ enum Person {
   }
 
   // This Mac's approval key isn't the one pinned for it: the person accepts it with Touch ID or the password, and
-  // the agent reads it again at its next turn (PersonKey.accept).
+  // the agent reads it again at once (PersonKey.accept).
   static func acceptKey() async -> Reply {
     let why = await Task.detached { () -> String? in
       do {
@@ -34,6 +34,8 @@ enum Person {
       }
     }.value
     guard let why else {
+      // The background process reads the key again now, rather than at its next minute's read.
+      _ = await Agent.ask(["op": "recheck"])
       var done = Reply(why: "")
       (done.ok, done.why) = (true, nil)
       return done
@@ -52,6 +54,8 @@ enum Person {
       }
     }.value
     guard let why else {
+      // The background process reads the key again now, rather than at its next minute's read.
+      _ = await Agent.ask(["op": "recheck"])
       var done = Reply(why: "")
       (done.ok, done.why) = (true, nil)
       return done

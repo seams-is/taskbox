@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appPersonKey, deviceLabel, enclaveKey, IOREG, PERSON_ARG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
+import { appPersonKey, deviceLabel, enclaveKey, IOREG, PERSON_ARG, PERSON_EVERY_MS, PersonReader, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
+import { CODESIGN, RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
 import type { RunResult, Runner } from "../src/shell/run.ts";
 import { keyPair } from "./sshsig.ts";
 
@@ -163,6 +164,8 @@ describe("this Mac's device key", () => {
   });
 });
 
+const STAND_IN = { trust: "stand-in" as const };
+
 describe("this Mac's person key", () => {
   test("is the line the app prints, asked with HOME alone; changed when the app says so; anything else is no key", async () => {
     const { key } = keyPair({ app: "ssh:taskbox-person" });
@@ -173,10 +176,10 @@ describe("this Mac's person key", () => {
       return r;
     };
     const app = "/Applications/Taskbox.app";
-    expect(await appPersonKey(answer(ok(`${key}\n`)), app, "/Users/a")).toEqual({ key });
+    expect(await appPersonKey(answer(ok(`${key}\n`)), app, "/Users/a", STAND_IN)).toEqual({ key });
     expect(asked[0]).toEqual({ argv: [`${app}/Contents/MacOS/Taskbox`, PERSON_ARG], env: { HOME: "/Users/a" } });
-    expect(await appPersonKey(answer(ok(`changed ${key}\n`)), app, "/Users/a")).toEqual({ key, changed: true });
-    for (const r of [exit(1), ok("ssh-ed25519 AAAA"), ok("changed"), ok(""), new Error("no such file")]) expect(await appPersonKey(answer(r), app, "/Users/a")).toBeUndefined();
+    expect(await appPersonKey(answer(ok(`changed ${key}\n`)), app, "/Users/a", STAND_IN)).toEqual({ key, changed: true });
+    for (const r of [exit(1), ok("ssh-ed25519 AAAA"), ok("changed"), ok(""), new Error("no such file")]) expect(await appPersonKey(answer(r), app, "/Users/a", STAND_IN)).toBeUndefined();
   });
 
   test("the second line says what became of the key from before rc.6: signed, due, or lost", async () => {
@@ -185,12 +188,103 @@ describe("this Mac's person key", () => {
     const sig = "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n";
     const run = (stdout: string): Runner => async () => ok(stdout);
     const app = "/Applications/Taskbox.app";
-    expect(await appPersonKey(run(`${key}\nhandover ${old} ${Buffer.from(sig).toString("base64")}\n`), app, "/Users/a")).toEqual({ key, handover: { state: "made", old, sig } });
-    expect(await appPersonKey(run(`${key}\nhandover-due\n`), app, "/Users/a")).toEqual({ key, handover: { state: "due" } });
-    expect(await appPersonKey(run(`changed ${key}\nhandover-lost\n`), app, "/Users/a")).toEqual({ key, changed: true, handover: { state: "lost" } });
+    expect(await appPersonKey(run(`${key}\nhandover ${old} ${Buffer.from(sig).toString("base64")}\n`), app, "/Users/a", STAND_IN)).toEqual({ key, handover: { state: "made", old, sig } });
+    expect(await appPersonKey(run(`${key}\nhandover-due\n`), app, "/Users/a", STAND_IN)).toEqual({ key, handover: { state: "due" } });
+    expect(await appPersonKey(run(`changed ${key}\nhandover-lost\n`), app, "/Users/a", STAND_IN)).toEqual({ key, changed: true, handover: { state: "lost" } });
     // A statement that can't be read can't be sent: lost, never trusted.
     for (const bad of [`handover ${old}`, `handover ssh-ed25519 AAAA ${Buffer.from(sig).toString("base64")}`, `handover ${old} ${Buffer.from("not a signature").toString("base64")}`])
-      expect((await appPersonKey(run(`${key}\n${bad}\n`), app, "/Users/a"))?.handover).toEqual({ state: "lost" });
-    expect(await appPersonKey(run(`${key}\nsomething else\n`), app, "/Users/a")).toEqual({ key });
+      expect((await appPersonKey(run(`${key}\n${bad}\n`), app, "/Users/a", STAND_IN))?.handover).toEqual({ state: "lost" });
+    expect(await appPersonKey(run(`${key}\nsomething else\n`), app, "/Users/a", STAND_IN)).toEqual({ key });
+  });
+});
+
+describe("the app the person key is taken from", () => {
+  const { key } = keyPair({ app: "ssh:taskbox-person" });
+  const app = "/Applications/Taskbox.app";
+  // codesign as Apple's: exit 0 for an app that meets the requirement, 3 (and its words) for one that doesn't.
+  const mac = (signed: boolean) => {
+    const asked: string[][] = [];
+    const run: Runner = async (argv) => {
+      asked.push(argv);
+      if (argv[0] === CODESIGN) return signed ? ok() : { ...exit(3), stderr: `${app}: valid on disk\n${app}: does not satisfy its designated Requirement\n` };
+      return ok(`${key}\n`);
+    };
+    return { run, asked };
+  };
+
+  test("a release runs the app only once codesign says it is Taskbox, a Developer ID app of taskbox's team", async () => {
+    const m = mac(true);
+    expect(await appPersonKey(m.run, app, "/Users/a", { trust: "release" })).toEqual({ key });
+    expect(m.asked).toEqual([[CODESIGN, "--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], [`${app}/Contents/MacOS/Taskbox`, PERSON_ARG]]);
+    expect(RELEASE_REQUIREMENT).toContain(`certificate leaf[subject.OU] = "${TEAM}"`);
+    expect(RELEASE_REQUIREMENT).toContain('identifier "is.seams.taskbox"');
+    expect(RELEASE_REQUIREMENT).toContain("anchor apple generic");
+    expect(RELEASE_REQUIREMENT).toContain("certificate 1[field.1.2.840.113635.100.6.2.6] exists"); // Developer ID's intermediate
+  });
+
+  test("an app that isn't is never run: no key, and the log says why and what to do", async () => {
+    const m = mac(false);
+    const logs: string[] = [];
+    expect(await appPersonKey(m.run, app, "/Users/a", { trust: "release", log: (l) => logs.push(l) })).toBeUndefined();
+    expect(m.asked).toHaveLength(1);
+    expect(logs).toEqual([`${app} isn't Taskbox as its developer signed it (${app}: does not satisfy its designated Requirement), so taskbox doesn't take this Mac's approval key from it. Install taskbox again from its pkg`]);
+    // No app at all (an engine outside one), or codesign that can't run: no key either.
+    expect(await appPersonKey(m.run, "", "/Users/a", { trust: "release" })).toBeUndefined();
+    const broken: Runner = async () => { throw new Error("spawn failed"); };
+    expect(await appPersonKey(broken, app, "/Users/a", { trust: "release" })).toBeUndefined();
+  });
+
+  test("the dev build's stand-in is said explicitly, and runs no codesign", async () => {
+    const m = mac(false);
+    expect(await appPersonKey(m.run, app, "/Users/a", STAND_IN)).toEqual({ key });
+    expect(m.asked.some((a) => a[0] === CODESIGN)).toBe(false);
+  });
+});
+
+describe("reading the person key again", () => {
+  test("at most once a minute however often it is asked; at once when the app asks; never two at once", async () => {
+    let now = 0;
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const r = new PersonReader(async () => {
+      reads++;
+      await new Promise<void>((res) => (release = res));
+      return { key: "k", changed: true };
+    }, () => now);
+    const first = r.again(true);
+    void r.again(true); // one read at a time
+    expect(reads).toBe(1);
+    release();
+    await first;
+    expect(r.now).toEqual({ key: "k", changed: true });
+    // A turn every 5 s for ten minutes, the key changed all along: ten reads, not 120.
+    for (let t = 0; t < 120; t++) {
+      now += 5_000;
+      const p = r.again();
+      release();
+      await p;
+    }
+    expect(reads).toBe(1 + (120 * 5_000) / PERSON_EVERY_MS);
+    const p = r.again(true);
+    release();
+    await p;
+    expect(reads).toBe(2 + (120 * 5_000) / PERSON_EVERY_MS);
+  });
+});
+
+describe("the app asks for a read at once", () => {
+  test("recheck, which the app sends once the person accepts a key or hands one over, reads the person key now", async () => {
+    const { FakeClock, mac } = await import("./shell-kit.ts");
+    const { localHandler } = await import("../src/shell/service.ts");
+    const { fileBinding } = await import("../src/shell/setup.ts");
+    const m = mac("mac-a", { clock: new FakeClock() });
+    await m.agent.start({ loop: false });
+    let asked = 0;
+    const h = { recheckPerson: () => void asked++, github: async () => ({ state: "done" as const, detail: "" }) };
+    const dir = mkdtempSync(join(tmpdir(), "recheck-"));
+    const handle = localHandler(m.agent, h as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
+    const r = await new Promise((res) => void handle({ op: "recheck" }, res, () => {}, () => {}));
+    expect(r).toMatchObject({ ok: true });
+    expect(asked).toBe(1);
   });
 });

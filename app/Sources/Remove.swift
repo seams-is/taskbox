@@ -110,8 +110,9 @@ enum Remove {
   }
 
   // The Secure Enclave keys taskbox made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).
+  // The person key goes only with the person's yes: the menu's Remove deleted it already, or Touch ID or the password here.
   private static func deleteKeys(_ r: inout Report) {
-    PersonKey.store.forget()
+    if !PersonKey.forgetAsked(reason: Copy.appSheetRemoveKey) { r.left.append(Copy.appRemovePersonKeyKept) }
     let dir = support.appendingPathComponent("key")
     let made = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0 == "made" || $0.hasSuffix(".made") }
     var gone = 0

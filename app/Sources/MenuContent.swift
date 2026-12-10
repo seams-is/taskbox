@@ -15,6 +15,9 @@ struct MenuContent: View {
     VStack(alignment: .leading, spacing: 12) {
       if let skew = feed.skew {
         Text(skew).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        if feed.snapshot?.view.needsYou.contains(where: { $0.item != nil }) == true {
+          Text(Copy.appSkewApprovalsWait).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
       }
       if let s = feed.snapshot {
         content(s)
@@ -94,8 +97,9 @@ struct MenuContent: View {
       if let c = n.command { Text(Copy.approvalRuns(command: c)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
       HStack {
         if let item = n.item {
-          Button(Copy.appApprove) { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent)
-          Button(Copy.appDeny) { act { await Approvals.answer(item, on: n.mac, yes: false) } }
+          // While the background process is another version than this app, it can't check this app's yes: the buttons wait.
+          Button(Copy.appApprove) { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent).disabled(feed.skew != nil)
+          Button(Copy.appDeny) { act { await Approvals.answer(item, on: n.mac, yes: false) } }.disabled(feed.skew != nil)
         } else if n.action == "Resume" {
           Button(Copy.appMenuResume) { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
         } else if n.action == Copy.appAcceptKey && on == nil {
@@ -161,7 +165,12 @@ struct MenuContent: View {
   private func remove(_ me: String, everything: Bool) {
     let event: [String: Any] = everything ? ["type": "remove", "everything": true] : ["type": "remove"]
     let reason = everything ? Copy.appSheetRemoveEverything(mac: me, size: TartData.text(TartData.total(data))) : nil
-    act { await Person.ask(["op": "command", "event": event], me: me, on: me, action: "remove", id: everything ? "\(me);everything" : me, reason: reason) }
+    act {
+      let r = await Person.ask(["op": "command", "event": event], me: me, on: me, action: "remove", id: everything ? "\(me);everything" : me, reason: reason)
+      // The person's yes was just given: the approval key goes now, so Remove's last part asks no second time.
+      if r.ok { PersonKey.store.forget() }
+      return r
+    }
   }
 
   private func act(_ send: @escaping @MainActor () async -> Reply) {

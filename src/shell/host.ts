@@ -109,6 +109,8 @@ export interface SetupHost {
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
   // GitHub read again; progress shows a read that's met while the runners download, so an old answer isn't left up.
   github(progress?: (r: { state: "doing"; detail: string }) => void): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
+  // The person accepted this Mac's approval key or handed the old one over, in the app: read it again now.
+  recheckPerson?(): void;
 }
 
 // What VM work's and GitHub jobs' needs (Tart, GitHub) take on a real Mac (setup/tart.ts, setup/github.ts); tests pass fakes.

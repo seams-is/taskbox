@@ -331,6 +331,8 @@ enum Copy {
   static func appSkewCantRestart(was: String, mine: String, why: String) -> String { "taskbox's background process is \(was), but this app is \(mine), and it couldn't be restarted (\(why)). Quit Taskbox and open it again." }
   // app.skew.restarting (progress)
   static func appSkewRestarting(mine: String) -> String { "Restarting taskbox's background process on \(mine)…" }
+  // app.skew.approvals-wait (progress)
+  static let appSkewApprovalsWait = "Approve and Deny wait until it has restarted: until then it can't check this app's approvals."
   // app.moved-from-v3 (label)
   static let appMovedFromV3 = "taskbox v4 replaced taskbox v3 on this Mac"
   // app.notify.title (label)
@@ -427,6 +429,8 @@ enum Copy {
   static let appRemoveKey = "taskbox's Secure Enclave key on this Mac"
   // app.remove.keys (label)
   static let appRemoveKeys = "taskbox's Secure Enclave keys on this Mac"
+  // app.remove.person-key-kept (fix)
+  static let appRemovePersonKeyKept = "this Mac's taskbox approval key, in the keychain, because Touch ID or the password wasn't given: it does nothing without taskbox, and installing taskbox again uses it"
   // app.remove.admin-title (label)
   static let appRemoveAdminTitle = "Removing taskbox needs an admin"
   // app.remove.admin-why (label)
@@ -473,6 +477,8 @@ enum Copy {
   static func appSheetRemoveEverything(mac: String, size: String) -> String { "remove taskbox from \(mac) and delete its VMs and images (\(size))" }
   // app.sheet.remove (label)
   static func appSheetRemove(mac: String) -> String { "remove taskbox from \(mac)" }
+  // app.sheet.remove-key (label)
+  static let appSheetRemoveKey = "delete this Mac's taskbox approval key"
   // app.sheet.set-offers (label)
   static func appSheetSetOffers(mac: String) -> String { "change what this Mac offers on \(mac)" }
   // app.key.no-enclave (fix)
@@ -483,6 +489,8 @@ enum Copy {
   static let appKeyNoReason = "no reason given"
   // app.key.unreadable (fix)
   static let appKeyUnreadable = "this Mac's approval key can't be read: quit Taskbox and open it again"
+  // app.key.keychain (fix)
+  static func appKeyKeychain(code: String) -> String { "the keychain couldn't read this Mac's approval key just now (error \(code)), so nothing was changed. Unlock this Mac and try again; taskbox also tries again by itself" }
   // app.key.not-given (fix)
   static let appKeyNotGiven = "Touch ID or the password wasn't given, so nothing was done."
   // app.key.not-made (label)
