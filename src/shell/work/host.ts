@@ -69,7 +69,7 @@ export class HostExecutor implements Executor {
   private start(id: string, ctx: ExecutorCtx): Promise<void> {
     const run: HostRun = { id, ctx, f: folderIn(ctx.dir(id)), live: false, cleaning: false, stops: [] };
     this.runs.set(id, run);
-    run.starting = this.begin(run).catch((e) => this.failed(run, `taskbox couldn't start it: ${(e as Error).message}`));
+    run.starting = this.begin(run).catch((e) => this.failed(run, say("job.cant-start", { why: (e as Error).message })));
     return run.starting;
   }
 
@@ -88,7 +88,7 @@ export class HostExecutor implements Executor {
   private async begin(run: HostRun): Promise<void> {
     const { ctx, id } = run;
     const it = ctx.item(id);
-    if (!it || it.kind !== "host") return this.failed(run, "it isn't host work this box holds");
+    if (!it || it.kind !== "host") return this.failed(run, say("job.not-host-here"));
     const o = orderOf(ctx.payload(id), false);
     if (typeof o === "string") return this.failed(run, o);
     const bad = secretsProblem(this.d, it, o);
@@ -97,7 +97,7 @@ export class HostExecutor implements Executor {
     if (it.wholeMac && o.command.length) return this.failed(run, say("whole.no-command-here", { id }));
     const no = await this.d.guard.room(id, { kind: "host", memoryGB: it.memoryGB });
     if (no) {
-      ctx.log(`${id}: no room yet: ${no}`);
+      ctx.log(say("job.no-room-yet", { id, why: no }));
       this.runs.delete(id);
       ctx.report({ type: "item-no-room", id });
       return;
@@ -107,7 +107,7 @@ export class HostExecutor implements Executor {
       if (bad) return this.failed(run, bad);
       run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f, l, NOTE));
       if (o.source) {
-        run.steps.setup("Unpack the code");
+        run.steps.setup(say("job.step-unpack"));
         const a = await sourceIn(ctx.dir(id), o.source);
         if (typeof a === "string") return this.failed(run, a);
         const why = await unpack(this.d.procs, a.file, run.f.src);
@@ -149,11 +149,11 @@ export class HostExecutor implements Executor {
         for (const s of run.stops.splice(0)) s();
         this.forget(id);
         if (run.cleaning) return;
-        if (!started) return this.failed(run, `the command didn't start (${exitText(exit)})`);
+        if (!started) return this.failed(run, say("job.didnt-start", { exit: exitText(exit) }));
         // Ended by a signal taskbox didn't send (the person, macOS's memory killer): lost, never Done.
         run.steps?.finish("code" in exit && exit.code === 0);
         if ("signal" in exit) {
-          this.note(run, `ended by a signal from outside taskbox (${exitText(exit)})`);
+          this.note(run, say("job.outside-signal", { exit: exitText(exit) }));
           return ctx.report({ type: "item-lost", id, reason: "process" });
         }
         this.note(run, `finished: ${exitText(exit)}`);
@@ -182,7 +182,7 @@ export class HostExecutor implements Executor {
     }
     const gb = (kb * 1024) / 1e9;
     if (gb <= limitGB || run.cleaning) return;
-    this.note(run, `using ${gb.toFixed(1)} GB, over its ${limitGB} GB`);
+    this.note(run, say("job.over-memory", { used: gb.toFixed(1), limit: limitGB }));
     for (const s of run.stops.splice(0)) s();
     run.ctx.report({ type: "item-over-limit", id: run.id, reason: "memory" });
   }

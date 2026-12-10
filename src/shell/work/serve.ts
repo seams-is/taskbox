@@ -50,25 +50,25 @@ export interface ServeOrder {
 }
 
 export function serveOrderOf(p: Payload | undefined): ServeOrder | string {
-  if (!p) return "there's no order for it";
+  if (!p) return say("service.no-order");
   const extra = Object.keys(p).find((k) => !["image", "source", "command", "token"].includes(k));
-  if (extra) return `the order has an unknown field, ${extra}`;
-  if (typeof p.image !== "string" || !p.image) return "a service needs an image";
+  if (extra) return say("service.unknown-field", { field: extra });
+  if (typeof p.image !== "string" || !p.image) return say("service.needs-image");
   const bad = imageProblem(p.image);
   if (bad) return bad;
   const s = p.source as Record<string, unknown> | undefined;
   if (s !== undefined) {
-    if (!s || typeof s !== "object") return "the source is a folder or a repo";
+    if (!s || typeof s !== "object") return say("service.source-shape");
     if ("dir" in s) {
-      if (typeof s.dir !== "string" || !s.dir.startsWith("/") || Object.keys(s).length !== 1) return "the folder must be a full path";
+      if (typeof s.dir !== "string" || !s.dir.startsWith("/") || Object.keys(s).length !== 1) return say("service.full-path");
       const wide = serveFolderProblem(s.dir, homedir());
       if (wide) return wide;
     } else if (typeof s.repo !== "string" || !/^https:\/\/[^\s'"]+$/.test(s.repo) || typeof s.ref !== "string" || !REF.test(s.ref) || s.ref.startsWith("-")) {
-      return "the repo must be an https URL, at a commit, branch or tag";
+      return say("service.repo-shape");
     }
   }
-  if (p.command !== undefined && !(Array.isArray(p.command) && p.command.length && p.command.every((a) => typeof a === "string" && !a.includes("\0")))) return "the command must be a list of words";
-  if (p.token !== undefined && typeof p.token !== "string") return "the token must be text";
+  if (p.command !== undefined && !(Array.isArray(p.command) && p.command.length && p.command.every((a) => typeof a === "string" && !a.includes("\0")))) return say("service.command-words");
+  if (p.token !== undefined && typeof p.token !== "string") return say("service.token-text");
   return p as unknown as ServeOrder;
 }
 
@@ -104,7 +104,7 @@ export class Services {
   start(id: string, vm: string, ctx: ExecutorCtx): Promise<void> {
     const run: VmRun = { vm, ctx, kind: "linux", service: id, booted: false, ended: false, cleaning: false, stops: [] };
     this.x.runs.set(vm, run);
-    run.starting = this.begin(run).catch((e) => this.failed(run, `taskbox couldn't start it: ${(e as Error).message}`));
+    run.starting = this.begin(run).catch((e) => this.failed(run, say("job.cant-start", { why: (e as Error).message })));
     return run.starting;
   }
 
@@ -127,7 +127,7 @@ export class Services {
     const { ctx } = run;
     const id = run.service!;
     const s = ctx.service(id);
-    if (!s || s.vm !== run.vm || !OWN_VM.test(run.vm)) return this.failed(run, "it isn't a service this box holds");
+    if (!s || s.vm !== run.vm || !OWN_VM.test(run.vm)) return this.failed(run, say("service.not-here"));
     const o = serveOrderOf(ctx.payload(id));
     if (typeof o === "string") return this.failed(run, o);
     const bad = this.problem(s, o);
@@ -135,7 +135,7 @@ export class Services {
     const no = await this.d.guard.room(run.vm, { kind: "linux", memoryGB: s.memoryGB, vm: run.vm });
     if (no) {
       this.x.runs.delete(run.vm);
-      return this.failed(run, `no room on this Mac: ${no}`);
+      return this.failed(run, say("service.no-room", { why: no }));
     }
     const t0 = this.d.procs.now();
     try {
@@ -143,7 +143,7 @@ export class Services {
       const why = (await this.x.bootVm(run, o.image, s.memoryGB)) ?? (run.cleaning ? undefined : await this.codeIn(run, o)) ?? (run.cleaning ? undefined : await this.fetchTunnel(run));
       if (why) return this.failed(run, why);
       if (run.cleaning) return;
-      this.x.note(run, `VM up, code in and cloudflared ${CLOUDFLARED.version} checked in ${((this.d.procs.now() - t0) / 1000).toFixed(1)} s`);
+      this.x.note(run, say("service.vm-up", { version: CLOUDFLARED.version, secs: ((this.d.procs.now() - t0) / 1000).toFixed(1) }));
       const server = await this.launch(run, "server", [...AS_SERVER, ...GUEST.linux.login], o.command ?? ["python3", "-m", "http.server", String(s.port), "--bind", "127.0.0.1"], { TASKBOX_WORK: WORK, PORT: String(s.port) });
       if (typeof server === "string") return this.failed(run, server);
       let url: string | undefined = s.exit === "cloudflare-named" ? `https://${s.domain}` : undefined;
@@ -162,7 +162,7 @@ export class Services {
         const ended = run.tunnel!.exited.then(() => undefined);
         url = await Promise.race([seen, gaveUp, ended]);
         if (run.cleaning) return;
-        if (!url) return this.failed(run, "the Cloudflare quick tunnel gave no URL within 60 s");
+        if (!url) return this.failed(run, say("service.no-url"));
       }
       this.watch(run, url, t0);
     } finally {
@@ -171,10 +171,10 @@ export class Services {
   }
 
   private problem(s: Service, o: ServeOrder): string | undefined {
-    if (s.token && (s.noSecrets || this.d.noSecrets())) return "a tunnel token is a secret, and this box (or the service) takes none";
-    if (s.exit === "cloudflare-named" && !o.token) return "its tunnel token isn't on this Mac any more (taskbox restarted): serve it again";
+    if (s.token && (s.noSecrets || this.d.noSecrets())) return say("service.token-secret");
+    if (s.exit === "cloudflare-named" && !o.token) return say("service.token-gone");
     // A peer may never have this Mac upload one of its own folders to the internet.
-    if (o.source && "dir" in o.source && s.from !== s.holder) return `a folder is served only by the Mac it's on, not from ${s.from}`;
+    if (o.source && "dir" in o.source && s.from !== s.holder) return say("service.folder-here-only", { mac: s.from });
     return undefined;
   }
 
@@ -183,32 +183,33 @@ export class Services {
     const t = this.d.tart;
     const src = o.source;
     const u = await t.execRun(run.vm, ["/usr/bin/sudo", "-n", "/usr/sbin/useradd", "--create-home", "--shell", "/bin/bash", SERVER_USER], 30_000);
-    if (!u.ok) return `the server's user couldn't be made in the VM: ${u.stderr.trim().slice(0, 200)}`;
+    if (!u.ok) return say("service.no-user", { why: u.stderr.trim().slice(0, 200) });
     if (src && "dir" in src) {
       const tar = join(run.f!.dir, "code.tar");
       // Dotfiles stay here (.git, .env, .ssh): '.?*' matches each, and not the folder itself, ".".
       const p = await this.d.procs.run({ argv: ["/usr/bin/tar", "-cf", tar, "--exclude", ".?*", "-C", src.dir, "."], env: SYS_ENV, timeoutMs: 10 * 60_000 });
-      if (!p.ok) return `the folder couldn't be packed: ${p.stderr.trim().slice(0, 200)}`;
+      if (!p.ok) return say("service.cant-pack", { why: p.stderr.trim().slice(0, 200) });
       const size = statSync(tar).size;
       if (size > SOURCE_MAX) return rmSync(tar, { force: true }), say("serve.too-big", { dir: src.dir, size: sizeText(size), max: sizeText(SOURCE_MAX) });
       const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", WORK], 10 * 60_000, { stdin: { file: tar } });
       rmSync(tar, { force: true });
-      return r.ok ? (this.x.note(run, `code in from ${src.dir}`), undefined) : `the code couldn't be sent in: ${r.stderr.trim().slice(0, 200)}`;
+      return r.ok ? (this.x.note(run, say("service.code-in-from", { dir: src.dir })), undefined) : say("service.code-not-in", { why: r.stderr.trim().slice(0, 200) });
     }
     if (src) {
+      // not copy: a script run in the VM
       const script = 'command -v git >/dev/null || { echo "git is not in this image" >&2; exit 127; }; mkdir -p "$1" && cd "$1" && git init -q && git fetch -q --depth 1 "$2" "$3" && git checkout -q FETCH_HEAD';
       const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/sh", "-c", script, "sh", WORK, src.repo, src.ref], 10 * 60_000);
-      return r.ok ? (this.x.note(run, `code in: ${src.repo} at ${src.ref}`), undefined) : `${src.repo} at ${src.ref} couldn't be fetched: ${r.stderr.trim().slice(0, 200)}`;
+      return r.ok ? (this.x.note(run, say("service.code-in-repo", { repo: src.repo, ref: src.ref })), undefined) : say("service.cant-fetch", { repo: src.repo, ref: src.ref, why: r.stderr.trim().slice(0, 200) });
     }
     const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/mkdir", "-p", WORK], 30_000);
-    return r.ok ? undefined : "the work folder couldn't be made";
+    return r.ok ? undefined : say("service.no-folder");
   }
 
   // cloudflared into the VM, checked against its pinned hash before it runs.
   private async fetchTunnel(run: VmRun): Promise<string | undefined> {
     const script = 'set -e; mkdir -p "$1"; curl -fsSL --retry 3 -o "$1/cloudflared.part" "$2"; echo "$3  $1/cloudflared.part" | sha256sum -c - >/dev/null; chmod 755 "$1/cloudflared.part"; mv "$1/cloudflared.part" "$1/cloudflared"';
     const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", script, "sh", TOOLS, CLOUDFLARED.url, CLOUDFLARED.sha256], 5 * 60_000);
-    return r.ok ? undefined : `cloudflared ${CLOUDFLARED.version} couldn't be fetched, or didn't match its pinned hash: ${r.stderr.trim().slice(0, 200)}`;
+    return r.ok ? undefined : say("service.no-cloudflared", { version: CLOUDFLARED.version, why: r.stderr.trim().slice(0, 200) });
   }
 
   // Starts the server or the tunnel in a login shell, as login says. Undefined once it runs; why, if it didn't start.
@@ -234,9 +235,10 @@ export class Services {
       if (what === "server") run.cmd = c;
       else run.tunnel = c;
       void c.exited.then((exit) => {
-        if (!started) return resolve(`the ${what} didn't start (${exitText(exit)})${last.length ? `: ${last.join(" / ").slice(0, 300)}` : ""}`);
+        const name = say(what === "server" ? "service.the-server" : "service.the-tunnel");
+        if (!started) return resolve(last.length ? say("service.didnt-start-said", { what: name, exit: exitText(exit), said: last.join(" / ").slice(0, 300) }) : say("service.didnt-start", { what: name, exit: exitText(exit) }));
         if (run.cleaning || run.ended) return;
-        this.x.note(run, `the ${what} stopped (${exitText(exit)})`);
+        this.x.note(run, say("service.stopped", { what: name, exit: exitText(exit) }));
         this.lost(run, what);
       });
     });
@@ -258,7 +260,7 @@ export class Services {
       if (!ok) return;
       live = true;
       stopFast();
-      this.x.note(run, `live at ${url}, ${((this.d.procs.now() - t0) / 1000).toFixed(1)} s after its start`);
+      this.x.note(run, say("service.live", { url, secs: ((this.d.procs.now() - t0) / 1000).toFixed(1) }));
       run.ctx.report({ type: "service-live", id, url });
       run.stops.push(this.d.procs.every(CHECK_EVERY_MS, () => void check()));
     };
@@ -289,7 +291,7 @@ export class Services {
     run.cmd?.kill("KILL");
     await run.starting;
     await this.x.stopVm(run);
-    this.x.note(run, "closed: VM stopped and deleted");
+    this.x.note(run, say("service.closed"));
     ctx.report({ type: "service-closed", id });
   }
 }

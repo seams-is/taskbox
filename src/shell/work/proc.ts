@@ -3,9 +3,10 @@
 import { closeSync, openSync, writeSync } from "node:fs";
 import { type Clock, realClock } from "../clock.ts";
 import { KEPT_OUTPUT_MAX } from "../limits.ts";
+import { say } from "../../copy/copy.ts";
 
 export type Exit = { code: number } | { signal: string };
-export const exitText = (e: Exit) => ("code" in e ? `exit ${e.code}` : `signal ${e.signal}`);
+export const exitText = (e: Exit) => ("code" in e ? say("words.exit", { code: e.code }) : say("words.signal", { signal: e.signal }));
 
 export interface Child {
   pid: number;
@@ -103,7 +104,7 @@ export async function lines(s: ReadableStream<Uint8Array>, onLine: (l: string) =
 
 export function realProcs(clock: Clock = realClock): Procs {
   const start = (o: StartOpts, keep?: { out: Kept; err: Kept; over?: true }): Child => {
-    if (process.env.TASKBOX_TEST === "1" && process.env.TASKBOX_REAL_TART !== "1") throw new Error("real processes were started inside a unit test");
+    if (process.env.TASKBOX_TEST === "1" && process.env.TASKBOX_REAL_TART !== "1") throw new Error("real processes were started inside a unit test"); // not copy: only a unit test sees it
     // Files go in and out by descriptor, closed here once the child has them.
     const inFd = typeof o.stdin === "object" ? openSync(o.stdin.file, "r") : undefined;
     const outFd = o.stdout ? openSync(o.stdout.file, "w", 0o600) : undefined;

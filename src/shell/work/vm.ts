@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUG, type Facts, type ItemSpec, SERVICE_START_MS, START_MS, VM_MEMORY_MIN_GB } from "../../engine/index.ts";
+import { type Facts, type ItemSpec, SERVICE_START_MS, START_MS, VM_MEMORY_MIN_GB } from "../../engine/index.ts";
 import { say } from "../../copy/copy.ts";
 import { OUTPUTS_MAX, sizeText, TIDY_EVERY_MS } from "../limits.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
@@ -29,6 +29,7 @@ type Os = "macos" | "linux";
 // resolver: Softnet blocks the box's (tart.ts netArgs), which DHCP hands out.
 type SealStep = { argv: string[]; stdin?: string; alsoOk?: number[]; what?: string };
 // Every network service's DNS servers, set by hand, which macOS prefers to DHCP's.
+// not copy: a script run in the VM
 export const MACOS_DNS = '/usr/sbin/networksetup -listallnetworkservices | /usr/bin/tail -n +2 | /usr/bin/sed "s/^\\*//" | while IFS= read -r s; do /usr/sbin/networksetup -setdnsservers "$s" "$@" || exit 1; done';
 // systemd-resolved's own servers for every name (Ubuntu's); else a plain resolv.conf.
 export const LINUX_DNS = [
@@ -37,13 +38,13 @@ export const LINUX_DNS = [
   "if [ -d /run/systemd/resolve ]; then",
   "  mkdir -p /etc/systemd/resolved.conf.d",
   '  printf "[Resolve]\\nDNS=%s\\nDomains=~.\\n" "$*" > /etc/systemd/resolved.conf.d/taskbox.conf',
-  "  systemctl restart systemd-resolved",
+  "  systemctl restart systemd-resolved", // not copy: a script
   "else",
   "  rm -f /etc/resolv.conf",
-  '  for s; do echo "nameserver $s"; done > /etc/resolv.conf',
+  '  for s; do echo "nameserver $s"; done > /etc/resolv.conf', // not copy: a script
   "fi",
 ].join("\n");
-const dnsStep = (script: string): SealStep => ({ argv: ["/usr/bin/sudo", "-n", "/bin/sh", "-c", script, "sh", ...PUBLIC_DNS], what: `setting its DNS to ${PUBLIC_DNS.join(", ")}` });
+const dnsStep = (script: string): SealStep => ({ argv: ["/usr/bin/sudo", "-n", "/bin/sh", "-c", script, "sh", ...PUBLIC_DNS], what: say("vm.dns", { servers: PUBLIC_DNS.join(", ") }) });
 export const GUEST: Record<Os, { home: string; login: string[]; seal: (pw: string) => SealStep[] }> = {
   macos: {
     home: "/Users/admin",
@@ -205,7 +206,7 @@ export class VmExecutor implements Executor {
       const key = `${v.name}:${v.pid}`;
       if (this.told.has(key) || this.runs.has(v.name)) continue;
       this.told.add(key);
-      ctx.log(v.taskbox ? `${v.name}: a taskbox VM no running work owns` : `${v.name}: a VM outside taskbox, counted and never touched`);
+      ctx.log(say(v.taskbox ? "vm.unowned" : "vm.outside", { vm: v.name }));
     }
     // A stopped clone nothing owns holds only disk: looked for once a minute, not every turn.
     if (this.sweptAt === undefined || r.at - this.sweptAt >= CLONES_EVERY_MS) {
@@ -213,7 +214,7 @@ export class VmExecutor implements Executor {
       const all = (await this.d.tart.list()) ?? [];
       for (const v of all) {
         if (v.Source !== "local" || v.Running || !OWN_VM.test(v.Name) || this.runs.has(v.Name)) continue;
-        ctx.log(`${v.Name}: deleting a stopped taskbox clone nothing owns`);
+        ctx.log(say("vm.deleting-clone", { vm: v.Name }));
         await this.d.tart.delete(v.Name);
       }
       await this.tidy(all, r.at, ctx);
@@ -253,8 +254,9 @@ export class VmExecutor implements Executor {
   private byId = (id: string) => [...this.runs.values()].find((r) => r.id === id);
 
   // A private item's notes (its commit, its image, what failed) go to its own log only, never the Mac's.
+  private isPrivate = (run: VmRun) => !!(run.id && run.ctx.item(run.id)?.private);
   note(run: VmRun, line: string): void {
-    if (!(run.id && run.ctx.item(run.id)?.private)) run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
+    if (!this.isPrivate(run)) run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
     if (run.f) appendLog(run.f, `taskbox: ${line}`);
   }
 
@@ -271,7 +273,7 @@ export class VmExecutor implements Executor {
     const it = ctx.item(id);
     const run: VmRun = { vm, ctx, kind: it?.kind === "linux" ? "linux" : "macos", id, f: folderIn(ctx.dir(id)), booted: false, ended: false, cleaning: false, stops: [] };
     this.runs.set(vm, run);
-    run.starting = this.beginItem(run).catch((e) => this.failed(run, "vm", `taskbox couldn't start it: ${(e as Error).message}`));
+    run.starting = this.beginItem(run).catch((e) => this.failed(run, "vm", say("job.cant-start", { why: (e as Error).message })));
     return run.starting;
   }
 
@@ -279,14 +281,14 @@ export class VmExecutor implements Executor {
     const { ctx } = run;
     const id = run.id!;
     const it = ctx.item(id);
-    if (!it || it.kind === "host" || it.vm !== run.vm) return this.failed(run, "prestart", "it isn't VM work this box holds");
+    if (!it || it.kind === "host" || it.vm !== run.vm) return this.failed(run, "prestart", say("vm.not-here"));
     const o = orderOf(ctx.payload(id), true);
     if (typeof o === "string") return this.failed(run, "prestart", o);
-    const bad = secretsProblem(this.d, it, o) ?? (!OWN_VM.test(run.vm) ? "its VM name isn't taskbox's" : undefined);
+    const bad = secretsProblem(this.d, it, o) ?? (!OWN_VM.test(run.vm) ? say("vm.bad-name") : undefined);
     if (bad) return this.failed(run, "prestart", bad);
     const no = await this.d.guard.room(run.vm, { kind: run.kind, memoryGB: it.memoryGB, vm: run.vm });
     if (no) {
-      ctx.log(`${id}: no room yet: ${no}`);
+      ctx.log(say("job.no-room-yet", { id, why: no }));
       this.runs.delete(run.vm);
       ctx.report({ type: "item-no-room", id });
       return;
@@ -300,11 +302,11 @@ export class VmExecutor implements Executor {
       const g = GUEST[run.kind];
       const work = `${g.home}/work`;
       if (o.source) {
-        run.steps.setup("Send the code in");
+        run.steps.setup(say("vm.step-send"));
         const a = await sourceIn(ctx.dir(id), o.source);
         if (typeof a === "string") return this.failed(run, "prestart", a);
         const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", work], 10 * 60_000, { stdin: { file: a.file } });
-        if (!r.ok) return this.failed(run, "prestart", `the code couldn't be sent in: ${r.stderr.trim().slice(0, 200)}`);
+        if (!r.ok) return this.failed(run, "prestart", say("vm.code-not-in", { why: r.stderr.trim().slice(0, 200) }));
         this.note(run, sourceText(o.source));
       }
       if (run.cleaning) return;
@@ -326,7 +328,7 @@ export class VmExecutor implements Executor {
       });
       void run.cmd.exited.then((exit) => {
         if (run.cleaning || run.ended) return;
-        if (!started) return this.failed(run, "prestart", `the command didn't start (${exitText(exit)})`);
+        if (!started) return this.failed(run, "prestart", say("job.didnt-start", { exit: exitText(exit) }));
         for (const s of run.stops.splice(0)) s();
         run.steps?.finish("code" in exit && exit.code === 0);
         this.note(run, `finished: ${exitText(exit)}`);
@@ -346,19 +348,19 @@ export class VmExecutor implements Executor {
   async bootVm(run: VmRun, image: string, memoryGB: number, cpus?: number): Promise<string | undefined> {
     const t = this.d.tart;
     if (run.cleaning) return undefined;
-    const what = `the ${run.kind === "linux" ? "Linux" : "macOS"} image`;
+    const what = say(run.kind === "linux" ? "vm.linux-image" : "vm.macos-image");
     const w = this.pulls.get(image, (p) => this.progress(run, what, p));
     run.pulling = w.leave;
     const pulled = await w.done;
     run.pulling = undefined;
     run.download = undefined;
     if (run.cleaning) return undefined;
-    if (pulled === null) return "it was stopped while its image downloaded";
+    if (pulled === null) return say("vm.stopped-downloading");
     if (typeof pulled === "object") return pulled.full;
-    if (pulled) return `${what} (${image}) couldn't be downloaded: ${pulled}. Check this Mac's internet connection, then try again: the download starts over.`;
+    if (pulled) return say("vm.download-failed", { what, image, why: pulled });
     // Its image is here: a service's 5 minutes to go live count from now, as its VM starts.
-    if (run.shown) this.beat(run, "starting its VM", run.service ? SERVICE_START_MS : START_MS);
-    run.steps?.setup("Make the VM");
+    if (run.shown) this.beat(run, say("vm.starting"), run.service ? SERVICE_START_MS : START_MS);
+    run.steps?.setup(say("vm.step-make"));
     const said: string[] = [];
     const clone = t.cloning(image, run.vm, (l) => said.push(l));
     run.clone = clone;
@@ -367,15 +369,16 @@ export class VmExecutor implements Executor {
     late();
     run.clone = undefined;
     if (run.cleaning) return undefined;
-    if (!("code" in exit && exit.code === 0)) return `${what} (${image}) is on this Mac but couldn't be copied into a VM: Tart ended with ${exitText(exit)}: ${said.join(" / ").trim().slice(-300) || "it said nothing"}. Check the Mac has free space (taskbox check); if it does, this is ${BUG}.`;
+    if (!("code" in exit && exit.code === 0)) return say("vm.clone-failed", { what, image, exit: exitText(exit), said: said.join(" / ").trim().slice(-300) || say("words.said-nothing") });
     // Always sized here, never left at whatever the image says: memory as the engine reserved it, and CPUs as
     // asked (VM_CPUS by default), never more than the Mac's cores less two.
     const cores = this.d.cores ? Math.max(1, this.d.cores - 2) : Infinity;
     const s = await t.set(run.vm, Math.round(Math.max(VM_MEMORY_MIN_GB, memoryGB) * 1024), Math.min(cpus ?? VM_CPUS, cores));
-    if (!s.ok) return `the VM couldn't be sized: ${s.stderr.trim().slice(0, 200)}`;
+    if (!s.ok) return say("vm.cant-size", { why: s.stderr.trim().slice(0, 200) });
     if (run.cleaning) return undefined;
-    run.steps?.setup("Start the VM");
-    const boot = t.boot(run.vm, (l) => run.ctx.log(`${run.vm}: tart: ${l}`));
+    run.steps?.setup(say("vm.step-start"));
+    // A private item's Tart lines are its own: the Mac's log gets none of them.
+    const boot = t.boot(run.vm, (l) => void (!this.isPrivate(run) && run.ctx.log(say("vm.tart-line", { vm: run.vm, line: l }))));
     run.boot = boot;
     run.booted = true;
     void boot.exited.then((exit) => {
@@ -385,16 +388,16 @@ export class VmExecutor implements Executor {
       for (const s of run.stops.splice(0)) s();
       run.cmd?.kill("KILL");
       run.tunnel?.kill("KILL");
-      this.note(run, `the VM stopped by itself (${exitText(exit)})`);
+      this.note(run, say("vm.stopped-itself", { exit: exitText(exit) }));
       if (run.service) return this.services.lost(run, "vm");
       if (run.id && run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "vm" });
       if (!run.id && this.runs.get(run.vm) === run) void this.endWarm(run);
     });
     for (let i = 0; i < GUEST_UP_TRIES && !run.cleaning; i++) {
-      if (run.ended) return "the VM stopped while booting";
+      if (run.ended) return say("vm.stopped-booting");
       const r = await t.execRun(run.vm, ["/usr/bin/true"], 15_000);
       if (r.ok) break;
-      if (i === GUEST_UP_TRIES - 1) return "the guest didn't answer in time";
+      if (i === GUEST_UP_TRIES - 1) return say("vm.guest-silent");
       await this.d.procs.sleep(2_000);
     }
     if (run.cleaning) return undefined;
@@ -402,7 +405,7 @@ export class VmExecutor implements Executor {
     for (const step of GUEST[run.kind].seal(pw)) {
       const r = await t.execRun(run.vm, step.argv, 30_000, step.stdin ? { stdin: step.stdin } : {});
       const code = "code" in r.exit ? r.exit.code : -1;
-      if (!r.ok && !step.alsoOk?.includes(code)) return `the guest couldn't be sealed (${step.what ?? step.argv[2]}: ${exitText(r.exit)})`;
+      if (!r.ok && !step.alsoOk?.includes(code)) return say("vm.cant-seal", { what: step.what ?? step.argv[2] ?? "", exit: exitText(r.exit) });
     }
     return undefined;
   }
@@ -411,9 +414,9 @@ export class VmExecutor implements Executor {
   // item or service is doing (its row in status, on every Mac) at most every PROGRESS_MS. Each report renews its
   // start lease: a moving download never times out.
   private progress(run: VmRun, what: string, p: PullProgress): void {
-    if (!run.download) run.steps?.setup(`Download ${what}`);
+    if (!run.download) run.steps?.setup(say("vm.step-download", { what }));
     run.download = p;
-    const text = `Downloading ${what}${p.percent === undefined ? "" : `: ${progressText(p)}`}`;
+    const text = p.percent === undefined ? say("vm.downloading", { what }) : say("vm.downloading-at", { what, progress: progressText(p) });
     const now = this.d.procs.now();
     const percent = p.percent ?? 0;
     const last = run.shown ?? { at: -Infinity, noted: -Infinity, percent: -Infinity };
@@ -470,9 +473,10 @@ export class VmExecutor implements Executor {
       'cd "$1" || exit 1',
       "shift",
       "n=$#",
+      // not copy: a script run in the VM
       'while [ "$n" -gt 0 ]; do p=$1; shift; if [ -e "$p" ]; then set -- "$@" "$p"; fi; n=$((n - 1)); done',
       '[ "$#" -gt 0 ] || exit 0',
-      'exec tar -cf - -- "$@"',
+      'exec tar -cf - -- "$@"', // not copy: a script
     ].join("\n");
     const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", script, "sh", `${GUEST[run.kind].home}/work`, ...paths], 30 * 60_000, { stdout: { file: run.f!.outputs, max: OUTPUTS_MAX } });
     if (r.over) {
@@ -480,7 +484,7 @@ export class VmExecutor implements Executor {
       return this.note(run, say("bounds.outputs-too-big", { max: sizeText(OUTPUTS_MAX) }));
     }
     if (r.stderr.trim()) this.note(run, r.stderr.trim().slice(0, 500));
-    if (!r.ok) this.note(run, `the outputs couldn't all be fetched (${exitText(r.exit)})`);
+    if (!r.ok) this.note(run, say("vm.outputs-partial", { exit: exitText(r.exit) }));
     if (existsSync(run.f!.outputs) && statSync(run.f!.outputs).size === 0) rmSync(run.f!.outputs);
   }
 
@@ -501,7 +505,7 @@ export class VmExecutor implements Executor {
   async remove(vm: string, ctx: ExecutorCtx): Promise<void> {
     const r = await this.d.tart.delete(vm);
     if (r.ok) ctx.log(`${vm}: deleted`);
-    else if (!/does not exist|not found/i.test(r.stderr)) ctx.log(`${vm}: tart delete: ${r.stderr.trim().slice(0, 200)}`);
+    else if (!/does not exist|not found/i.test(r.stderr)) ctx.log(say("vm.tart-delete", { vm, why: r.stderr.trim().slice(0, 200) }));
   }
 
   // --- Warm runner VMs for GitHub ---
@@ -510,7 +514,7 @@ export class VmExecutor implements Executor {
     const run: VmRun = { vm, ctx, kind, booted: false, ended: false, cleaning: false, stops: [] };
     this.runs.set(vm, run);
     run.starting = this.beginWarm(run).catch((e) => {
-      ctx.log(`${vm}: the warm VM didn't start: ${(e as Error).message}`);
+      ctx.log(say("vm.warm-didnt-start", { vm, why: (e as Error).message }));
       return this.endWarm(run);
     });
     return run.starting;
@@ -519,12 +523,12 @@ export class VmExecutor implements Executor {
   private async beginWarm(run: VmRun): Promise<void> {
     const hub = this.hub;
     if (!hub) {
-      run.ctx.log(`${run.vm}: GitHub isn't connected, so no runner`);
+      run.ctx.log(say("vm.no-github", { vm: run.vm }));
       return this.endWarm(run);
     }
-    const no = !OWN_VM.test(run.vm) ? "its name isn't taskbox's" : await this.d.guard.room(run.vm, { kind: run.kind, memoryGB: hub.memoryGB(run.kind), vm: run.vm });
+    const no = !OWN_VM.test(run.vm) ? say("vm.name-not-ours") : await this.d.guard.room(run.vm, { kind: run.kind, memoryGB: hub.memoryGB(run.kind), vm: run.vm });
     if (no) {
-      run.ctx.log(`${run.vm}: no room for a warm VM: ${no}`);
+      run.ctx.log(say("vm.no-room-warm", { vm: run.vm, why: no }));
       return this.endWarm(run);
     }
     try {
@@ -536,7 +540,7 @@ export class VmExecutor implements Executor {
       const home = GUEST[run.kind].home;
       const put = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xzf - -C "$1"', "sh", `${home}/runner`], 10 * 60_000, { stdin: { file: hub.tarball(run.kind) } });
       if (!put.ok) {
-        run.ctx.log(`${run.vm}: the runner couldn't be sent in: ${put.stderr.trim().slice(0, 200)}`);
+        run.ctx.log(say("vm.runner-not-in", { vm: run.vm, why: put.stderr.trim().slice(0, 200) }));
         return this.endWarm(run);
       }
       const jit = await hub.jit(run.vm, run.kind, this.d.noSecrets());
@@ -551,13 +555,13 @@ export class VmExecutor implements Executor {
       void run.cmd.exited.then((exit) => {
         if (run.cleaning || run.ended) return;
         if (!run.id) {
-          run.ctx.log(`${run.vm}: the runner ended with no job (${exitText(exit)})`);
+          run.ctx.log(say("vm.runner-no-job", { vm: run.vm, exit: exitText(exit) }));
           return void this.endWarm(run);
         }
         // It took a job and ended with no result line: the job is lost, Failed at once.
         for (const s of run.stops.splice(0)) s();
         if (run.result) return;
-        this.note(run, `the runner ended without a result (${exitText(exit)})`);
+        this.note(run, say("vm.runner-no-result", { exit: exitText(exit) }));
         if (run.ctx.item(run.id)?.state === "running") run.ctx.report({ type: "item-lost", id: run.id, reason: "runner" });
       });
     } finally {
@@ -580,7 +584,7 @@ export class VmExecutor implements Executor {
       // A box that takes no secrets reads what GitHub gave the job before it counts as taken. Unreadable counts
       // as secrets: the job is stopped rather than run on a guess.
       void this.jobSecrets(run).then((s) => {
-        if (s !== false) this.note(run, s ? "GitHub gave this job secrets, and this box takes none, so it was stopped" : "taskbox couldn't read whether GitHub gave this job secrets, and this box takes none, so it was stopped");
+        if (s !== false) this.note(run, say(s ? "vm.github-secrets" : "vm.github-secrets-unread"));
         this.took(run, item, s !== false);
       });
       return;
@@ -666,9 +670,9 @@ export class VmExecutor implements Executor {
   private async stop(vm: string, why: string, ctx: ExecutorCtx): Promise<void> {
     const run = this.runs.get(vm);
     const holds = run?.service ?? (run?.id && !run.refused ? run.id : undefined);
-    if (holds) return ctx.log(`${vm}: not stopped (${why}): it runs ${holds}, which ends through its cleanup`);
+    if (holds) return ctx.log(say("vm.not-stopped", { vm, why, holds }));
     if (run) {
-      ctx.log(`${vm}: stopping the warm VM: ${why}`);
+      ctx.log(say("vm.stopping-warm", { vm, why }));
       run.cleaning = true;
       for (const s of run.stops.splice(0)) s();
       run.pulling?.();
@@ -679,10 +683,10 @@ export class VmExecutor implements Executor {
       if (run.refused) return this.stopVm(run);
       return this.endWarm(run);
     }
-    if (!OWN_VM.test(vm)) return ctx.log(`${vm}: not taskbox's, never touched`);
+    if (!OWN_VM.test(vm)) return ctx.log(say("vm.not-ours", { vm }));
     ctx.log(`${vm}: stopping: ${why}`);
     const r = await this.d.tart.stop(vm);
-    if (!r.ok) ctx.log(`${vm}: tart stop: ${r.stderr.trim().slice(0, 200)}`);
+    if (!r.ok) ctx.log(say("vm.tart-stop", { vm, why: r.stderr.trim().slice(0, 200) }));
     await this.remove(vm, ctx);
   }
 
@@ -732,7 +736,7 @@ export class VmExecutor implements Executor {
     for (const [vm, id] of Object.entries(this.runners())) {
       if (this.runs.has(vm)) continue;
       if (await this.hub.deleteRunner(id).catch(() => false)) this.dropRunner(vm);
-      else ctx.log(`${vm}: its runner ${id} couldn't be deleted yet`);
+      else ctx.log(say("vm.runner-not-deleted", { vm, id: String(id) }));
     }
   }
 }
@@ -747,6 +751,7 @@ export function runnerResult(line: string): "passed" | "failed" | "cancelled" | 
 // The guest's side of jobSecrets: the newest worker log, from its "Job message:" line on, read once that line is
 // there (up to 15 tries 2 s apart), never more than $2 bytes.
 export const JOB_MESSAGE_MAX = 1_000_000;
+// not copy: a script run in the VM
 export const JOB_MESSAGE_READ = `i=0
 while [ "$i" -lt 15 ]; do
   f=$(ls -t "$1"/Worker_*.log 2>/dev/null | head -n 1)
@@ -764,7 +769,7 @@ exit 1`;
 // the log doesn't hold a job message taskbox can read.
 const OWN_TOKEN = new Set(["system.github.token", "github_token", "system.accesstoken"]);
 export function jobHasSecrets(log: string): boolean | undefined {
-  const at = log.indexOf("Job message:");
+  const at = log.indexOf("Job message:"); // not copy: the runner's words
   const start = at < 0 ? -1 : log.indexOf("{", at);
   if (start < 0) return undefined;
   let depth = 0;

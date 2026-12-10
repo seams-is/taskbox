@@ -1,6 +1,7 @@
 // Runs other programs by full path with an empty environment plus a fixed PATH and TERM, so nothing from the caller's environment reaches them
 // (no ssh agent, password helper, display, security-key helper, TS_ setting). No input unless given whole. Output is capped and every run has a time limit.
 import { realClock } from "./clock.ts";
+import { say } from "../copy/copy.ts";
 
 export const ENV: Readonly<Record<string, string>> = Object.freeze({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TERM: "dumb" });
 
@@ -67,8 +68,8 @@ export async function readCapped(s: ReadableStream<Uint8Array>, max: number | un
 }
 
 export const realRun: Runner = async (argv, o) => {
-  if (!argv[0]?.startsWith("/")) throw new Error("a program is run by its full path");
-  for (const k of Object.keys(o.env ?? {})) if (!(EXTRA as readonly string[]).includes(k)) throw new Error("a setting taskbox doesn't pass on");
+  if (!argv[0]?.startsWith("/")) throw new Error(say("run.full-path"));
+  for (const k of Object.keys(o.env ?? {})) if (!(EXTRA as readonly string[]).includes(k)) throw new Error(say("run.setting"));
   const p = Bun.spawn(argv, { stdin: o.stdin ? new Blob([o.stdin]) : "ignore", stdout: "pipe", stderr: "pipe", env: { ...ENV, ...o.env }, ...(o.cwd ? { cwd: o.cwd } : {}) });
   let timedOut = false;
   let tooBig = false;

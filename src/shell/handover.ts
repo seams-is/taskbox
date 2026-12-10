@@ -17,6 +17,7 @@ export type Handover = { state: "made"; old: string; sig: string } | { state: "d
 // The files that go once every paired Mac has taken it, in the key folder.
 export const HANDOVER_FILES = ["person.handover", "person.key", "person.pub"] as const;
 
+// not copy: what the old key signs
 export const handoverText = (old: string, next: string): string => `taskbox-person handover v1\n${old}\n${next}\n`;
 
 // Why old's signature doesn't hand over from old to next, or undefined when it does.
@@ -34,5 +35,5 @@ export function handoverOf(line: string | undefined): Handover | undefined {
   if (w[0] !== "handover") return undefined;
   const old = w.slice(1, 3).join(" ");
   const sig = w.length === 4 ? Buffer.from(w[3]!, "base64").toString("utf8") : "";
-  return skKeyProblem(old) || !sig.startsWith("-----BEGIN SSH SIGNATURE-----") ? { state: "lost" } : { state: "made", old, sig };
+  return skKeyProblem(old) || !sig.startsWith("-----BEGIN SSH SIGNATURE-----") ? { state: "lost" } : { state: "made", old, sig }; // not copy: ssh's armour
 }

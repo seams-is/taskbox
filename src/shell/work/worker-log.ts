@@ -16,6 +16,7 @@ export const WORKER_BYTES_MAX = 1_000_000; // of the log per read; the rest wait
 // The guest's side: the lines above, from the byte past those already read, of the one worker log a one-job runner
 // writes (the newest, should there be more), which tail reads from there on without reading what came before. It prints the bytes it took (a line
 // still being written, unless the job has ended, waits for the next read), then the step lines among them.
+// not copy: a script run in the VM
 export const WORKER_READ = `t=$(mktemp) || exit 1
 f=$(ls -t "$1"/Worker_*.log 2>/dev/null | head -n 1)
 if [ -n "$f" ]; then tail -c "+$3" "$f" | head -c "$4" > "$t"; fi
@@ -30,6 +31,7 @@ echo "$n"
 head -c "$n" "$t" | grep -a -E "$2"
 rm -f "$t"`;
 // The guest's side: the lines above.
+// not copy: the runner's own log lines
 export const WORKER_GREP = "StepsRunner] (Processing step: |Skipping step |Step result:)|ExecutionContext] Updated step result \\(continue on error\\)";
 
 const LINE = /^\[[^\]]* (?:StepsRunner|ExecutionContext)\] (.*)$/;
@@ -63,7 +65,7 @@ export class WorkerLog {
   private line(l: string): void {
     const what = LINE.exec(l)?.[1];
     if (what === undefined) return;
-    if (what.startsWith("Updated step result (continue on error)")) {
+    if (what.startsWith("Updated step result (continue on error)")) { // not copy: the runner's words
       this.anyway = true;
       return;
     }
@@ -74,6 +76,7 @@ export class WorkerLog {
       if (name) this.steps.setup(name);
       return;
     }
+    // not copy: the runner's words
     if (what.startsWith("Skipping step due to condition evaluation")) return this.steps.end("skipped");
     const r = /^Step result: ?(\w*)\s*$/.exec(what);
     const state = r ? RESULTS[(r[1] ?? "").toLowerCase()] : undefined;

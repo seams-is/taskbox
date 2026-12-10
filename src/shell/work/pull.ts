@@ -44,7 +44,7 @@ interface Pull {
   noRoom?: string;
 }
 
-export const progressText = (p: PullProgress) => (p.percent === undefined ? "" : `${p.percent}%${p.gb ? ` of ${p.gb} GB` : ""}`);
+export const progressText = (p: PullProgress) => (p.percent === undefined ? "" : p.gb ? say("pull.progress-of", { percent: p.percent, size: p.gb }) : say("pull.progress", { percent: p.percent }));
 
 export class Pulls {
   private live = new Map<string, Pull>();
@@ -101,12 +101,12 @@ export class Pulls {
     const others = [...this.live.entries()].filter(([i]) => i !== image).reduce((n, [, q]) => n + (q.progress.gb ?? 0), 0);
     const need = (gb + others) * IMAGE_UNPACKED_TIMES * 1e9;
     if (free - need >= DISK_FLOOR_GB * 1e9) return undefined;
-    return say("bounds.no-room-image", { image, size: `${gb} GB`, need: `${Math.ceil(gb * IMAGE_UNPACKED_TIMES)} GB`, free: sizeText(Math.max(0, free)), floor: `${DISK_FLOOR_GB} GB` });
+    return say("bounds.no-room-image", { image, size: say("unit.gb", { n: gb }), need: say("unit.gb", { n: Math.ceil(gb * IMAGE_UNPACKED_TIMES) }), free: sizeText(Math.max(0, free)), floor: say("unit.gb", { n: DISK_FLOOR_GB }) });
   }
 
   private async pull(image: string, p: Pull): Promise<Pulled> {
     if ((await this.tart.list())?.some((v) => v.Source?.toLowerCase() === "oci" && v.Name === image)) return undefined;
-    if (p.halted) return "taskbox was stopping";
+    if (p.halted) return say("pull.stopping");
     let stalled = false;
     let stop = () => {};
     const watch = () => {
@@ -142,10 +142,10 @@ export class Pulls {
     if (p.noRoom) return { full: p.noRoom };
     if ("code" in exit && exit.code === 0) return undefined;
     const at = progressText(p.progress);
-    if (stalled) return `no progress for ${STALL_MS / 60_000} min${at ? ` at ${at}` : ""}`;
-    if (p.halted) return "taskbox was stopping";
+    if (stalled) return at ? say("pull.stalled-at", { min: STALL_MS / 60_000, at }) : say("pull.stalled", { min: STALL_MS / 60_000 });
+    if (p.halted) return say("pull.stopping");
     // Never an empty reason: how Tart ended, and its last words or that it said none.
     const said = p.said.join(" / ").slice(-300);
-    return `Tart ended with ${exitText(exit)}${at ? ` at ${at}` : ""}: ${said || "it said nothing"}`;
+    return at ? say("pull.tart-ended-at", { exit: exitText(exit), at, said: said || say("words.said-nothing") }) : say("pull.tart-ended", { exit: exitText(exit), said: said || say("words.said-nothing") });
   }
 }

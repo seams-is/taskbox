@@ -139,7 +139,7 @@ describe("the service executor", () => {
     r.orders.set("e", { image: "ghcr.io/cirruslabs/ubuntu:latest", cmd: ["x"] } as never);
     for (const id of ["a", "b", "c", "e"]) await r.work.handle({ do: "start-service", id, vm: `tb-${id}` });
     expect(of(r, "service-start-failed").map((e) => [e.id, e.reason])).toEqual([
-      ["a", "a tunnel token is a secret, and this box (or the service) takes none"],
+      ["a", "a tunnel token is a secret, and this Mac (or the service) takes none"],
       ["b", "its tunnel token isn't on this Mac any more (taskbox restarted): serve it again"],
       ["c", "a folder is served only by the Mac it's on, not from mac-b"],
       ["e", "the order has an unknown field, cmd"],

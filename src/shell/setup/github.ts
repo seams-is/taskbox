@@ -53,36 +53,36 @@ export type GithubRead = { state: "done" | "waiting-on-you" | "failed"; detail: 
 // not suspended, with its own rights. No webhook tells taskbox of a change, so this read is how it notices.
 export async function proveGithub(sys: GithubSys, support: string): Promise<GithubRead> {
   const got = readGithub(support);
-  if (!got) return { state: "waiting-on-you", detail: "GitHub isn't connected yet" };
+  if (!got) return { state: "waiting-on-you", detail: say("github.not-connected") };
   const { org, slug } = got.rec;
-  const offline: GithubRead = { state: "failed", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute" };
-  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: `GitHub answered ${status} for ${slug}'s ${what}: retrying each minute` });
-  const refused: GithubRead = { state: "waiting-on-you", detail: `GitHub refuses ${slug} (deleted, or its key revoked): reconnect GitHub`, remake: true };
+  const offline: GithubRead = { state: "failed", detail: say("github.offline") };
+  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: say("github.odd", { status, slug, what }) });
+  const refused: GithubRead = { state: "waiting-on-you", detail: say("github.refused", { slug }), remake: true };
   const app = new AppClient(sys, quiet, got.rec.appId, got.pem);
   const r = await app.installations().catch(() => undefined);
   if (!r) return offline;
   if (r.status === 401) return refused;
   const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
-  if (!list) return odd(r.status, "installations");
+  if (!list) return odd(r.status, say("github.what-installations"));
   const one = installationProblem(list, { org, slug });
-  if ("why" in one) return { state: "waiting-on-you", detail: `${slug}: ${one.why}`, ...(one.remake ? { remake: true } : {}), ...(one.where === "install" ? { open: installPage(slug) } : one.where && list[0] ? { open: installationPage(org, list[0].id) } : {}) };
+  if ("why" in one) return { state: "waiting-on-you", detail: say("github.problem", { slug, why: one.why }), ...(one.remake ? { remake: true } : {}), ...(one.where === "install" ? { open: installPage(slug) } : one.where && list[0] ? { open: installationPage(org, list[0].id) } : {}) };
   // Which repositories it reaches, and the runner group (runnerGroup), with a token that may do only that.
   const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`, { permissions: { metadata: "read", organization_self_hosted_runners: "write" } }).catch(() => undefined);
   if (!t) return offline;
   if (t.status === 401 || t.status === 404) return refused;
   const token = ((await bodyOf(t)) as { token?: unknown } | undefined)?.token;
-  if (!t.ok || typeof token !== "string") return odd(t.status, "installation token");
+  if (!t.ok || typeof token !== "string") return odd(t.status, say("github.what-token"));
   const repos = await apiCall(sys, "GET", "/installation/repositories?per_page=1", token).catch(() => undefined);
   if (!repos) return offline;
   const n = repos.ok ? ((await bodyOf(repos)) as { total_count?: unknown } | undefined)?.total_count : undefined;
-  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return odd(repos.status, "repositories");
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return odd(repos.status, say("github.what-repositories"));
   const page = installationPage(org, one.id);
-  if (n === 0) return { state: "waiting-on-you", detail: `${slug}: it can reach no repositories. Pick the ones whose jobs this Mac runs at ${page}`, open: page };
+  if (n === 0) return { state: "waiting-on-you", detail: say("github.no-repos", { slug, page }), open: page };
   const g = await runnerGroup(sys, token, org).catch(() => undefined);
   if (!g) return offline;
   if ("status" in g) return { state: "failed", detail: say("github.group-unread", { status: g.status, org }) };
   if ("why" in g) return { state: "waiting-on-you", detail: g.why, open: g.open };
-  return { state: "done", detail: `${slug} on ${org}, ${n} ${n === 1 ? "repository" : "repositories"}` };
+  return { state: "done", detail: n === 1 ? say("github.done-one", { slug, org }) : say("github.done", { slug, org, n }) };
 }
 
 export interface ConnectDeps {
@@ -137,7 +137,7 @@ export function githubConnector(d: ConnectDeps): Connector {
     const why = (hook ? hookProblem(hook.status, await bodyOf(hook), org) : say("connect.why-offline")) ?? publicProblem((await apiCall(d.sys, "GET", `/apps/${conv.slug}`).catch(() => undefined))?.status ?? 0);
     if (why) return tell({ type: "connect-failed", reason: "refused", app: conv.slug, why });
     // A newer connect started meanwhile: this App isn't kept, and the newer one goes on.
-    if (live !== me) return d.log?.(`GitHub sent ${conv.slug} back after a newer connect started: it isn't kept`);
+    if (live !== me) return d.log?.(say("github.stale-connect", { slug: conv.slug }));
     writeGithub(d.support, { org, appId: conv.id, slug: conv.slug }, conv.pem);
     d.open(installPage(conv.slug));
     tell({ type: "connect-made", slug: conv.slug });

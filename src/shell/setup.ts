@@ -74,7 +74,7 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
       return { state: "done" };
     }
     if (a.model.install.setup.offers.state === "done") return { state: "done" };
-    return { state: "waiting-on-you", detail: "choose what this Mac offers: VM work, host work, GitHub jobs, no secrets", ask: { offers: true } };
+    return { state: "waiting-on-you", detail: say("setup.choose-offers"), ask: { offers: true } };
   },
   async account({ a, h, b, ans }) {
     const me = await h.account();
@@ -82,14 +82,14 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
     // The pkg recorded this Mac's one account: setup runs only there.
     const rec = b.machine() ? b.read() : undefined;
     if (b.machine() && (!rec || rec.uid !== me.uid || rec.guid !== me.guid)) {
-      const why = rec ? `taskbox on this Mac runs as ${rec.name}. Log in as ${rec.name} and open Taskbox there; to use ${me.name} instead, remove taskbox and install it again from ${me.name}.` : "the installer's record of this Mac's account can't be read: install taskbox again.";
+      const why = rec ? say("setup.other-account", { name: rec.name, me: me.name }) : say("setup.no-record");
       return { state: "waiting-on-you", detail: why, refuse: true };
     }
     if (a.model.install.setup.account.state === "done") return { state: "done", detail: a.model.install.setup.account.detail };
-    if (!ans.account) return { state: "waiting-on-you", detail: `run work as ${me.name}?`, ask: { account: me.name } };
+    if (!ans.account) return { state: "waiting-on-you", detail: say("setup.run-as", { name: me.name }), ask: { account: me.name } };
     b.write(me);
     const no = refused(a.fact({ type: "account-read", account: me }));
-    return no ?? { state: "done", detail: `work runs as ${me.name}` };
+    return no ?? { state: "done", detail: say("setup.runs-as", { name: me.name }) };
   },
   // Whole-Mac work runs in a separate account the person picks here, or adds in System Settings: never theirs.
   async "whole-mac"({ a, h, ans }) {
@@ -111,17 +111,17 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
   // (once, or when they ask again) and waits; the agent's turn re-judges it, so it ticks off by itself.
   async tailscale({ a, h, ans }) {
     const t = await h.tailscale();
-    if (t === "up") return { state: "done", detail: "Tailscale is up" };
+    if (t === "up") return { state: "done", detail: say("setup.tailscale-up") };
     const cur = a.model.install.setup.tailscale;
-    const later = "Set up later: this Mac pairs once Tailscale is up (Taskbox's menu, Add a Mac, opens it)";
+    const later = say("setup.tailscale-later");
     if (ans.tailscale === "later") return { state: "skipped", detail: later };
     if (cur.state === "skipped" && ans.tailscale !== "install") return { state: "skipped", detail: cur.detail ?? later };
     if (cur.state === "waiting-on-you" && cur.detail && ans.tailscale !== "install") return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
-    return { state: "waiting-on-you", detail: h.installTailscale ? await h.installTailscale() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in.", ask: { tailscale: true } };
+    return { state: "waiting-on-you", detail: h.installTailscale ? await h.installTailscale() : say("tailscale.install"), ask: { tailscale: true } };
   },
-  agent: async () => ({ state: "done", detail: "taskbox runs in the background" }),
+  agent: async () => ({ state: "done", detail: say("setup.agent-runs") }),
   // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
-  pair: async ({ a }) => (Object.values(a.model.peers).some((p) => p.pairing === "paired") ? { state: "done", detail: "paired" } : { state: "skipped", detail: "pair with another Mac any time" }),
+  pair: async ({ a }) => (Object.values(a.model.peers).some((p) => p.pairing === "paired") ? { state: "done", detail: say("setup.paired") } : { state: "skipped", detail: say("setup.pair-later") }),
 };
 
 // One pass: the pkg's stand-in (I1), then every step in order, each judged with the person's answers, stopping at

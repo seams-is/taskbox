@@ -103,6 +103,20 @@ describe("the executors", () => {
     expect(readFileSync(v.work.logOf("q"), "utf8")).toContain("ghcr.io/acme/client-x:1");
     expect(v.logs.join("\n")).not.toContain("client-x");
   });
+
+  test("a private job's Tart lines stay out of the Mac's log; another job's go in", async () => {
+    for (const priv of [true, false]) {
+      const r = rig();
+      r.items.set("q", item("q", { kind: "linux", private: priv }));
+      r.orders.set("q", { image: "ghcr.io/acme/client-x:1", command: ["x"] });
+      r.mac.images.add("ghcr.io/acme/client-x:1");
+      void r.work.handle({ do: "start-item", id: "q", vm: "tb-q" });
+      for (let i = 0; i < 20 && !r.mac.vms.get("tb-q")?.child; i++) await r.mac.advance(0);
+      r.mac.vms.get("tb-q")!.child!.line("client-x boot note");
+      await r.mac.advance(0);
+      expect(r.logs.some((l) => l.includes("tb-q: tart: client-x boot note"))).toBe(!priv);
+    }
+  });
 });
 
 describe("the agent", () => {
@@ -131,7 +145,7 @@ describe("the agent", () => {
     const dir = join(box.agent.d.paths.items, "job-9f2c01ab");
     expect(JSON.parse(readFileSync(join(dir, "payload.json"), "utf8"))).toEqual({ command: [] });
     // The box's person is told a paired Mac ran something, never what.
-    expect(box.notices.join("\n")).toContain("macbook ran: a private job (job-9f2c01ab)");
+    expect(box.notices.join("\n")).toContain("a host job from macbook runs here: job-9f2c01ab");
     expect(box.notices.join("\n")).not.toContain("test.sh");
     writeFileSync(folderIn(dir).log, "client x secrets of the trade\n");
     expect(box.agent.logOf("job-9f2c01ab", 0)).toEqual({ ok: false, why: "job-9f2c01ab is private: only macbook, which sent it, can read its log and outputs. To stop it: taskbox job cancel job-9f2c01ab" });

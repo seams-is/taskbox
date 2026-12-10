@@ -2,6 +2,7 @@
 // Mac's tailnet address, and its peers. Reads only; taskbox never changes Tailscale.
 import { existsSync } from "node:fs";
 import type { Runner } from "./run.ts";
+import { say } from "../copy/copy.ts";
 
 export const TAILSCALE_APP = "/Applications/Tailscale.app";
 
@@ -69,7 +70,7 @@ export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
   let v: Record<string, unknown>;
   try {
     v = JSON.parse(r.stdout) as Record<string, unknown>;
-    if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("not an object");
+    if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(say("tailnet.not-object"));
   } catch {
     return { ok: false, why: "not-json", detail: "" };
   }

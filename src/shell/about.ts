@@ -4,6 +4,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { LABEL } from "./launchagent.ts";
 import type { Runner } from "./run.ts";
 import { parseVmStat } from "./work/guard.ts";
+import { type Id, say } from "../copy/copy.ts";
 
 // What the agent knows of itself; the rest is read from the Mac.
 export interface AgentPart {
@@ -17,6 +18,7 @@ export interface AgentPart {
 export interface MacPart {
   identity?: "dev" | "release"; // a dev build (app/build.sh KIND dev) is its own app, apart from the installed one
   path?: string; // the executable the agent runs from
+  // not copy: launchd's state, which the app matches on
   launchd: { label: string; state: string; pid?: number; lastExit?: string } | { label: string; state: "not loaded" };
   app: { path: string; version?: string };
   cli: { path: string; target?: string; version?: string };
@@ -25,7 +27,7 @@ export interface MacPart {
   softnet: boolean;
   macos?: string;
   disk: { freeGB?: number }; // as Finder counts it: what's free plus what macOS can purge for it
-  memory: { totalGB?: number; freeGB?: number; pressure?: "normal" | "high" | "very high" };
+  memory: { totalGB?: number; freeGB?: number; pressure?: "normal" | "high" | "very high" }; // not copy: macOS's own levels
   tailscale: { state: string; address?: string };
 }
 
@@ -60,11 +62,11 @@ const VERSION = /^[0-9][0-9A-Za-z.+-]{0,40}$/;
 
 // launchctl print's own words: "state = running", "pid = 123", "last exit code = 0".
 export function launchdOf(label: string, text: string | undefined): MacPart["launchd"] {
-  if (!text) return { label, state: "not loaded" };
+  if (!text) return { label, state: "not loaded" }; // not copy: a state
   const top = text.split("\n").filter((l) => /^\t[a-z]/.test(l)).join("\n");
   const get = (k: string) => new RegExp(`^\\t${k} = (.+)$`, "m").exec(top)?.[1]?.trim();
   const pid = Number(get("pid"));
-  const lastExit = get("last exit code");
+  const lastExit = get("last exit code"); // not copy: launchctl's own words
   return { label, state: get("state") ?? "unknown", ...(Number.isInteger(pid) && pid > 0 ? { pid } : {}), ...(lastExit ? { lastExit } : {}) };
 }
 
@@ -79,10 +81,11 @@ export function pkgOf(text: string | undefined): MacPart["pkg"] {
 // Foundation's own key, read through osascript's JavaScript bridge (no other Apple tool prints it).
 export const FINDER_FREE = [
   "/usr/bin/osascript", "-l", "JavaScript", "-e",
+  // not copy: a script for osascript
   'ObjC.import("Foundation"); var v = Ref(); $.NSURL.fileURLWithPath("/").getResourceValueForKeyError(v, $.NSURLVolumeAvailableCapacityForImportantUsageKey, null); String(ObjC.unwrap(v[0]))',
 ];
 
-const PRESSURE = { 1: "normal", 2: "high", 4: "very high" } as const;
+const PRESSURE = { 1: "normal", 2: "high", 4: "very high" } as const; // not copy: macOS's own levels
 
 export async function readMac(r: AboutReads): Promise<MacPart> {
   const run = r.run;
@@ -129,7 +132,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
 
 // Nothing read: a Mac that couldn't read itself (tests, a fake host) still answers with what the agent knows.
 export const UNREAD: MacPart = {
-  launchd: { label: LABEL, state: "not loaded" },
+  launchd: { label: LABEL, state: "not loaded" }, // not copy: a state
   app: { path: "" },
   cli: { path: "" },
   tart: { path: "", present: false, version: "" },
@@ -146,21 +149,22 @@ export function aboutLines(a: About): string[] {
   const l = a.launchd;
   const pad = (k: string) => k.padEnd(10);
   const install = a.install;
-  const ins = [
-    a.pkg ? `pkg ${a.pkg.version} installed ${when(a.pkg.at)}` : a.identity === "dev" ? "a dev build, built with app/build.sh" : "no pkg receipt",
-  ].filter(Boolean);
+  const unread = say("about.unread");
+  const row = (label: Extract<Id, `about.label-${string}`>, ...parts: (string | false | undefined)[]) => `  ${pad(say(label))} ${parts.filter(Boolean).join(", ")}`;
+  const at = (what: string, path: string) => (path ? say("about.at", { what, path }) : what);
+  const ins = a.pkg ? say("about.pkg", { version: a.pkg.version, when: when(a.pkg.at) }) : a.identity === "dev" ? say("about.dev-build") : say("about.no-receipt");
   return [
-    `${a.name}: taskbox ${a.version}${a.identity === "dev" ? " (dev build)" : ""}, ${install.state}`,
-    `  ${pad("agent")} ${a.version}, pid ${a.pid}, started ${when(a.started.at)}: ${a.started.why}`,
-    `  ${pad("runs from")} ${a.path ?? "unread"}`,
-    `  ${pad("launchd")} ${l.label}: ${l.state}${"pid" in l && l.pid ? `, pid ${l.pid}` : ""}${"lastExit" in l && l.lastExit ? `, last exit ${l.lastExit}` : ""}`,
-    `  ${pad("app")} ${a.app.version ?? "not found"}${a.app.path ? ` at ${a.app.path}` : ""}`,
-    `  ${pad("CLI")} ${a.cli.version ?? "not found"}${a.cli.path ? ` at ${a.cli.path}` : ""}${a.cli.target ? ` -> ${a.cli.target}` : ""}`,
-    `  ${pad("installed")} ${ins.join("; ")}`,
-    `  ${pad("Tart")} ${a.tart.present ? `${a.tart.version} at ${a.tart.path}` : "not downloaded (VM work gets it)"}; Softnet ${a.softnet ? "in place" : "not in place"}`,
-    `  ${pad("macOS")} ${a.macos ?? "unread"}`,
-    `  ${pad("disk")} ${a.disk.freeGB !== undefined ? `${a.disk.freeGB} GB free, as Finder counts it` : "unread"}`,
-    `  ${pad("memory")} ${a.memory.totalGB !== undefined ? `${a.memory.totalGB} GB` : "unread"}${a.memory.freeGB !== undefined ? `, ${a.memory.freeGB} GB free` : ""}${a.memory.pressure ? `, pressure ${a.memory.pressure}` : ""}`,
-    `  ${pad("Tailscale")} ${a.tailscale.state}${a.tailscale.address ? `, ${a.tailscale.address}` : ""}`,
+    say(a.identity === "dev" ? "about.title-dev" : "about.title", { mac: a.name, version: a.version, state: install.state }),
+    row("about.label-agent", say("about.agent", { version: a.version, pid: a.pid, when: when(a.started.at), why: a.started.why })),
+    row("about.label-runs-from", a.path ?? unread),
+    row("about.label-launchd", `${l.label}: ${l.state}`, "pid" in l && l.pid ? say("about.pid", { pid: l.pid }) : undefined, "lastExit" in l && l.lastExit ? say("about.last-exit", { code: l.lastExit }) : undefined),
+    row("about.label-app", at(a.app.version ?? say("about.not-found"), a.app.path)),
+    row("about.label-cli", `${at(a.cli.version ?? say("about.not-found"), a.cli.path)}${a.cli.target ? ` -> ${a.cli.target}` : ""}`),
+    row("about.label-installed", ins),
+    row("about.label-tart", `${a.tart.present ? say("about.at", { what: a.tart.version, path: a.tart.path }) : say("about.tart-missing")}; ${say(a.softnet ? "about.softnet" : "about.no-softnet")}`),
+    row("about.label-macos", a.macos ?? unread),
+    row("about.label-disk", a.disk.freeGB !== undefined ? say("about.disk-free", { n: a.disk.freeGB }) : unread),
+    row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.freeGB !== undefined && say("about.gb-free", { n: a.memory.freeGB }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
+    row("about.label-tailscale", a.tailscale.state, a.tailscale.address),
   ];
 }
