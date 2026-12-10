@@ -15,7 +15,7 @@ async function two() {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net });
-  const b = mac("taskbox-1", { clock, net });
+  const b = mac("the-box", { clock, net });
   // The box asks first: host and whole-Mac work from mac-a waits for a person there.
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, { ...OFFERS, ask: m === b });
   return { clock, net, a, b };
@@ -25,11 +25,11 @@ async function two() {
 describe("C1: pairing takeover", () => {
   test("a second pair-ask under the same name is refused, and confirming pins the key the code was computed over", async () => {
     const { clock, a, b } = await two();
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
-    // Another tailnet node asks taskbox-1 to pair, claiming to be mac-a, with its own key.
+    // Another tailnet node asks the-box to pair, claiming to be mac-a, with its own key.
     const evil = testKey();
-    const ask = await seal(evil, { kind: "pair-ask", from: "mac-a", to: "taskbox-1", at: clock.now(), key: evil.key, body: { commit: commit(evil.key, "00".repeat(16)) } });
+    const ask = await seal(evil, { kind: "pair-ask", from: "mac-a", to: "the-box", at: clock.now(), key: evil.key, body: { commit: commit(evil.key, "00".repeat(16)) } });
     const back = replyOf(await b.agent.receive(ask, "100.64.0.66"));
     expect(back.body.refused).toMatch(/already pairing or paired/);
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
@@ -38,24 +38,24 @@ describe("C1: pairing takeover", () => {
 
   test("a Mac still pairing says so only to the key its code was computed over", async () => {
     const { clock, a, b } = await two();
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
     const evil = testKey();
-    const forged = await seal(evil, { kind: "status", from: "mac-a", to: "taskbox-1", at: clock.now(), body: {} });
+    const forged = await seal(evil, { kind: "status", from: "mac-a", to: "the-box", at: clock.now(), body: {} });
     const back = replyOf(await b.agent.receive(forged, "100.64.0.66"));
     expect(back.body.refused).toMatch(/signature doesn't check/);
-    const real = await seal(a.key, { kind: "status", from: "mac-a", to: "taskbox-1", at: clock.now(), body: {} });
+    const real = await seal(a.key, { kind: "status", from: "mac-a", to: "the-box", at: clock.now(), body: {} });
     expect(replyOf(await b.agent.receive(real, "mac-a")).body.refused).toMatch(/still pairing/);
   });
 
   test("a paired Mac's name can't be asked for again from the tailnet", async () => {
     const { clock, a, b } = await two();
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
-    await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code);
+    await confirm(a, "the-box", b.agent.pairing()[0]!.code);
     await confirm(b, "mac-a", r.code);
     const evil = testKey();
-    const ask = await seal(evil, { kind: "pair-ask", from: "mac-a", to: "taskbox-1", at: clock.now(), key: evil.key, body: { commit: commit(evil.key, "00".repeat(16)) } });
+    const ask = await seal(evil, { kind: "pair-ask", from: "mac-a", to: "the-box", at: clock.now(), key: evil.key, body: { commit: commit(evil.key, "00".repeat(16)) } });
     expect(replyOf(await b.agent.receive(ask, "100.64.0.66")).body.refused).toMatch(/already pairing or paired/);
     expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key });
   });
@@ -67,15 +67,15 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
   async function pairedOwner() {
     const t = await two();
     const { a, b, clock } = t;
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
     const code = b.agent.pairing()[0]!.code;
-    expect(a.agent.confirm("taskbox-1", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "taskbox-1", at: clock.now() })).ok).toBe(true);
+    expect(a.agent.confirm("the-box", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "the-box", at: clock.now() })).ok).toBe(true);
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     await settle();
     expect(b.agent.model.peers["mac-a"]!.personKey).toBe(a.person!.key);
     const w = { type: "submit" as const, item: { id: "ws", kind: "host" as const, shape: "workspace" as const, memoryGB: 8, wholeMac: true } };
-    expect((await a.agent.remote("taskbox-1", w)).ok).toBe(true);
+    expect((await a.agent.remote("the-box", w)).ok).toBe(true);
     expect(b.agent.model.items.ws!.state).toBe("asking");
     return t;
   }
@@ -84,29 +84,29 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     const { a, b, clock } = await pairedOwner();
     const at = clock.now();
     // The old way: the caller says a person was there.
-    const flagged = await seal(a.key, { kind: "command", from: "mac-a", to: "taskbox-1", at, body: { event: { type: "approve", id: "ws" }, person: true } });
+    const flagged = await seal(a.key, { kind: "command", from: "mac-a", to: "the-box", at, body: { event: { type: "approve", id: "ws" }, person: true } });
     expect(replyOf(await b.agent.receive(flagged, "mac-a")).body.refused).toMatch(/needs a person/);
-    expect((await a.agent.remote("taskbox-1", { type: "approve", id: "ws" })).ok).toBe(false);
+    expect((await a.agent.remote("the-box", { type: "approve", id: "ws" })).ok).toBe(false);
     // The sending Mac's person, with a real proof from its own Touch ID: still not the box's person.
     for (const type of ["approve", "deny"] as const)
-      expect(await a.agent.remote("taskbox-1", { type, id: "ws" }, await yes(a, type, "ws", "taskbox-1"))).toMatchObject({ ok: false, why: expect.stringMatching(/another Mac can't ask for it/) });
+      expect(await a.agent.remote("the-box", { type, id: "ws" }, await yes(a, type, "ws", "the-box"))).toMatchObject({ ok: false, why: expect.stringMatching(/another Mac can't ask for it/) });
     // At the box: a proof for another Mac, item, action or time, or with no user-present flag, does nothing.
-    const me = { mac: "taskbox-1", on: "taskbox-1", action: "approve" as const, id: "ws", at };
-    for (const wrong of [{ ...me, on: "taskbox-2" }, { ...me, id: "other" }, { ...me, action: "deny" as const }, { ...me, at: at - 10 * 60_000 }])
+    const me = { mac: "the-box", on: "the-box", action: "approve" as const, id: "ws", at };
+    for (const wrong of [{ ...me, on: "other-box" }, { ...me, id: "other" }, { ...me, action: "deny" as const }, { ...me, at: at - 10 * 60_000 }])
       expect(b.agent.local({ type: "approve", id: "ws" }, await proof(b.person!, wrong)).ok).toBe(false);
     expect(b.agent.local({ type: "approve", id: "ws" }, { ...me, sig: await testKey(0, "taskbox-person").sign("x") }).ok).toBe(false);
     expect(b.agent.local({ type: "approve", id: "ws" }).ok).toBe(false);
     expect(b.agent.model.items.ws!.state).toBe("asking");
     expect(b.agent.local({ type: "approve", id: "ws" }, await proof(b.person!, me)).ok).toBe(true);
-    expect(b.agent.model.items.ws).toMatchObject({ approvedBy: "taskbox-1" });
+    expect(b.agent.model.items.ws).toMatchObject({ approvedBy: "the-box" });
     expect(b.agent.model.items.ws!.state).not.toBe("asking");
   });
 
   test("a host job asking on the box shows its person the exact command, private ones too; nothing else gets one", async () => {
     const { a, b } = await pairedOwner();
     const job = (id: string, priv = false) => ({ type: "submit" as const, item: { id, kind: "host" as const, shape: "job" as const, memoryGB: 4, ...(priv ? { private: true } : {}) } });
-    expect((await a.agent.remote("taskbox-1", job("h1"), undefined, { command: ["make", "it's here", "a;b"] })).ok).toBe(true);
-    expect((await a.agent.remote("taskbox-1", job("h2", true), undefined, { command: ["rm", "-rf", "x".repeat(COMMAND_SHOWN)] })).ok).toBe(true);
+    expect((await a.agent.remote("the-box", job("h1"), undefined, { command: ["make", "it's here", "a;b"] })).ok).toBe(true);
+    expect((await a.agent.remote("the-box", job("h2", true), undefined, { command: ["rm", "-rf", "x".repeat(COMMAND_SHOWN)] })).ok).toBe(true);
     const shown = Object.fromEntries(b.agent.view().needsYou.filter((n) => n.id).map((n) => [n.id, n.command]));
     expect(shown.h1).toBe(`make 'it'\\''s here' 'a;b'`);
     expect(shown.h2).toStartWith("rm -rf xxx");
@@ -162,7 +162,7 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     const clock = new FakeClock();
     const net = new Net();
     const a = mac("mac-a", { clock, net, person: null });
-    const b = mac("taskbox-1", { clock, net });
+    const b = mac("the-box", { clock, net });
     // mac-a offers nothing: with no approval key, nothing that lowers a setting can be said yes to there.
     for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, m === a ? { vm: false, host: false, github: false, noSecrets: false, ask: false } : OFFERS);
     expect(a.agent.local({ type: "set-offers", offers: OFFERS })).toMatchObject({ ok: false, code: "needs-person" });
@@ -173,8 +173,8 @@ describe("approval gap: no Mac's socket stands for a person", () => {
       expect(a.agent.local(c, await proof(personKey(), { mac: "mac-a", on: "mac-a", action: c.type, id: c.type === "remove" ? "mac-a" : "w", at: clock.now() })).ok).toBe(false);
     }
     expect(a.agent.model.items.w).toBeUndefined();
-    expect(await a.agent.pair("taskbox-1")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on this Mac once/) });
-    const ask = await seal(b.key, { kind: "pair-ask", from: "taskbox-1", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
+    expect(await a.agent.pair("the-box")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on this Mac once/) });
+    const ask = await seal(b.key, { kind: "pair-ask", from: "the-box", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
     expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
     // Once the app has made it, it is read and used.
     const k = personKey();
@@ -184,22 +184,22 @@ describe("approval gap: no Mac's socket stands for a person", () => {
 
   test("a pair-ask with no approval key is refused before anything is pending", async () => {
     const { clock, a, b } = await two();
-    const ask = await seal(a.key, { kind: "pair-ask", from: "mac-a", to: "taskbox-1", at: clock.now(), key: a.key.key, body: { commit: commit(a.key.key, "00".repeat(16)) } });
+    const ask = await seal(a.key, { kind: "pair-ask", from: "mac-a", to: "the-box", at: clock.now(), key: a.key.key, body: { commit: commit(a.key.key, "00".repeat(16)) } });
     expect(replyOf(await b.agent.receive(ask, "100.64.0.2")).body.refused).toMatch(/no approval key/);
     expect(b.agent.model.peers["mac-a"]).toBeUndefined();
   });
 
   test("a box takes no paired Mac's approval, whoever's key signs it; its own socket's word is nothing", async () => {
     const { a, b, clock } = await two();
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
-    await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code);
+    await confirm(a, "the-box", b.agent.pairing()[0]!.code);
     await confirm(b, "mac-a", r.code);
     await settle();
-    expect((await a.agent.remote("taskbox-1", { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
+    expect((await a.agent.remote("the-box", { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
     // The box's own key signing for mac-a, mac-a's own yes, or the box's socket with no proof: refused.
-    expect((await a.agent.remote("taskbox-1", { type: "approve", id: "ws" }, await proof(b.person!, { mac: "mac-a", on: "taskbox-1", action: "approve", id: "ws", at: clock.now() }))).ok).toBe(false);
-    expect((await a.agent.remote("taskbox-1", { type: "approve", id: "ws" }, await yes(a, "approve", "ws", "taskbox-1"))).ok).toBe(false);
+    expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, await proof(b.person!, { mac: "mac-a", on: "the-box", action: "approve", id: "ws", at: clock.now() }))).ok).toBe(false);
+    expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, await yes(a, "approve", "ws", "the-box"))).ok).toBe(false);
     expect(b.agent.local({ type: "approve", id: "ws" }).ok).toBe(false);
     expect(b.agent.model.items.ws!.state).toBe("asking");
     expect(b.agent.local({ type: "approve", id: "ws" }, await yes(b, "approve", "ws")).ok).toBe(true);
@@ -209,9 +209,9 @@ describe("approval gap: no Mac's socket stands for a person", () => {
 describe("H2: a job's code is sent with it, never a path on the box", () => {
   test("a peer's job naming a host path, or code it never sent, is refused; bytes that don't match their size and hash are dropped; good bytes land in the item's folder", async () => {
     const { a, b } = await two();
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
-    await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code);
+    await confirm(a, "the-box", b.agent.pairing()[0]!.code);
     await confirm(b, "mac-a", r.code);
     await settle();
     const job = (id: string) => ({ type: "submit" as const, item: { id, kind: "linux" as const, shape: "job" as const, memoryGB: 2 } });
@@ -219,10 +219,10 @@ describe("H2: a job's code is sent with it, never a path on the box", () => {
     const bytes = Buffer.from("a tar archive");
     const source = { commit: "abc1234", size: bytes.length, sha256: sha256(bytes) };
     // The old shape: a path on the box.
-    const path = await a.agent.remote("taskbox-1", job("p1"), undefined, { image, command: ["true"], source: { archive: "/Users/builder/.ssh/id_ed25519", commit: "abc1234" } });
+    const path = await a.agent.remote("the-box", job("p1"), undefined, { image, command: ["true"], source: { archive: "/Users/builder/.ssh/id_ed25519", commit: "abc1234" } });
     expect(path.ok).toBe(false);
     // Code never sent.
-    expect(await a.agent.remote("taskbox-1", job("p2"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false, why: expect.stringMatching(/didn't send the code/) });
+    expect(await a.agent.remote("the-box", job("p2"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false, why: expect.stringMatching(/didn't send the code/) });
     // Other bytes under the same name: refused at the upload, nothing staged.
     const stage = (body: Buffer) => {
       const inc = a.agent.incoming("mac-a", source.size, source.sha256);
@@ -231,32 +231,32 @@ describe("H2: a job's code is sent with it, never a path on the box", () => {
       return inc.finish();
     };
     expect(stage(Buffer.from("other bytes!!"))).toMatch(/sha256/);
-    expect(await a.agent.forward("taskbox-1", source.sha256, source.size)).toMatchObject({ ok: false });
-    expect(await a.agent.remote("taskbox-1", job("p3"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false });
+    expect(await a.agent.forward("the-box", source.sha256, source.size)).toMatchObject({ ok: false });
+    expect(await a.agent.remote("the-box", job("p3"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false });
     expect(b.agent.model.items.p1 ?? b.agent.model.items.p2 ?? b.agent.model.items.p3).toBeUndefined();
     // The real bytes, staged here and streamed there beside a signed message naming them.
     expect(stage(bytes)).toBeUndefined();
-    expect(await a.agent.forward("taskbox-1", source.sha256, source.size)).toEqual({ ok: true });
-    expect((await a.agent.remote("taskbox-1", job("p4"), undefined, { image, command: ["true"], source })).ok).toBe(true);
+    expect(await a.agent.forward("the-box", source.sha256, source.size)).toEqual({ ok: true });
+    expect((await a.agent.remote("the-box", job("p4"), undefined, { image, command: ["true"], source })).ok).toBe(true);
     expect(readFileSync(join(b.dir, "state", "items", "p4", SOURCE_FILE))).toEqual(bytes);
   });
 
   test("an upload whose bytes don't match what its signed message names is refused at the box", async () => {
     const { clock, a, b } = await two();
-    const r = await a.agent.pair("taskbox-1");
+    const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
-    (await confirm(a, "taskbox-1", b.agent.pairing()[0]!.code));
+    (await confirm(a, "the-box", b.agent.pairing()[0]!.code));
     (await confirm(b, "mac-a", r.code));
     await settle();
     const bytes = Buffer.from("the real code");
-    const env = await seal(a.key, { kind: "upload", from: "mac-a", to: "taskbox-1", at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
+    const env = await seal(a.key, { kind: "upload", from: "mac-a", to: "the-box", at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
     async function* body(b: Buffer) {
       yield new Uint8Array(b);
     }
     expect(replyOf(await b.agent.receiveUpload(env, body(Buffer.from("forged code!!")))).body.refused).toMatch(/sha256/);
     // An unpaired Mac's upload is refused before a byte is kept.
     const evil = testKey();
-    const forged = await seal(evil, { kind: "upload", from: "mac-c", to: "taskbox-1", at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
+    const forged = await seal(evil, { kind: "upload", from: "mac-c", to: "the-box", at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
     expect(replyOf(await b.agent.receiveUpload(forged, body(bytes))).body.refused).toMatch(/isn't paired/);
     expect(existsSync(join(b.dir, "state", "uploads", "mac-c"))).toBe(false);
   });

@@ -2,14 +2,14 @@
 // runner (2.338.2 when recorded) wrote for a real job (test/fixtures/github/worker-2.338.2-*.log, names and ids replaced): one that
 // ran to its failing last step, and one cancelled in its third.
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fact, JobProgress } from "../src/engine/index.ts";
 import { Steps } from "../src/shell/work/progress.ts";
 import { WORKER_BYTES_MAX, WORKER_GREP, WORKER_READ, WorkerLog } from "../src/shell/work/worker-log.ts";
 import { checklist } from "../src/shell/main.ts";
 import { FakeMac } from "./work-fake.ts";
+import { tmp } from "./tmpclean.ts";
 
 // The runners taskbox pins, and the logs recorded from the macOS one.
 const PINS = JSON.parse(readFileSync(join(import.meta.dir, "..", "versions.json"), "utf8")) as Record<"runner" | "runnerLinux", { version: string }>;
@@ -94,7 +94,7 @@ describe("a GitHub job's steps from its Worker log", () => {
 });
 
 describe("the guest's read of the Worker log, by byte offset", () => {
-  const dir = mkdtempSync(join(tmpdir(), "worker-read-"));
+  const dir = tmp("worker-read-");
   const log = join(dir, "Worker_20261209-111900-utc.log");
   const step = (n: number) => `[2026-12-09 11:19:5${n}Z INFO StepsRunner] Processing step: DisplayName='Step ${n}'\n`;
   const noise = "[2026-12-09 11:19:55Z INFO Worker] something else entirely\n";

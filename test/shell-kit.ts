@@ -2,8 +2,6 @@
 // process (so verification is the real code), a fake Mac, a fake executor, and an in-process network that
 // joins agents by address. Nothing here touches the machine: state lives in temp folders.
 import { createHash, generateKeyPairSync, sign as ecSign } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Clock } from "../src/shell/clock.ts";
 import type { Facts, Offers, WorkKind } from "../src/engine/index.ts";
@@ -16,6 +14,7 @@ import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope, Message } from "../src/shell/wire.ts";
 import type { Reply } from "../src/shell/peer.ts";
 import { ask, request } from "../src/shell/socket.ts";
+import { tmp } from "./tmpclean.ts";
 
 export const T0 = Date.UTC(2026, 11, 4, 9, 0, 0);
 
@@ -217,7 +216,7 @@ export function personDep(k = personKey()): () => string {
 
 // Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
 export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null; connect?: AgentDeps["connect"] } = { clock: new FakeClock() }): Mac {
-  const dir = o.dir ?? mkdtempSync(join(tmpdir(), `shell-${name}-`));
+  const dir = o.dir ?? tmp(`shell-${name}-`);
   const paths = pathsFor(dir, join(dir, "state"));
   const key = o.key ?? testKey();
   const host = o.host ?? new FakeHost();

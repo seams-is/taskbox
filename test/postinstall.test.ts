@@ -2,11 +2,12 @@
 // records the account, lets only that account open Softnet's folder and gives it the app, and with a hostile
 // filesystem (symlinks, folders others may write, hard links to files elsewhere) it refuses, names the path and
 // says what to do, and changes nothing it was pointed at.
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { tmp } from "./tmpclean.ts";
 
 const SCRIPT = join(import.meta.dir, "../src/shell/setup/postinstall");
 const ME = userInfo().username;
@@ -15,13 +16,6 @@ const STAFF = 20;
 // A group the test's user is in that isn't staff: a file still in it was never chowned to the account.
 const OTHER = Number(spawnSync("/usr/bin/id", ["-G"], { encoding: "utf8" }).stdout.trim().split(/\s+/).map(Number).find((g) => g !== STAFF) ?? 12);
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) {
-    spawnSync("/bin/chmod", ["-R", "u+rwx", d]);
-    rmSync(d, { recursive: true, force: true });
-  }
-});
 
 function put(path: string, text = "x", mode = 0o644): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -36,9 +30,8 @@ const gid = (p: string) => lstatSync(p).gid;
 // the screen's owner as stand-ins. With home, dscl names the account's home folder, /Users/ME in the volume;
 // with standard, the account can't write /Applications (sudo's stand-in says so).
 function mac(o: { home?: boolean; standard?: boolean } = {}) {
-  const v = mkdtempSync(join(tmpdir(), "post-vol-"));
-  const bin = mkdtempSync(join(tmpdir(), "post-bin-"));
-  dirs.push(v, bin);
+  const v = tmp("post-vol-");
+  const bin = tmp("post-bin-");
   chmodSync(v, 0o755);
   const dir = join(v, "Library/Application Support/Taskbox");
   const app = join(v, "Applications/Taskbox.app");

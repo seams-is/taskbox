@@ -2,7 +2,6 @@
 // check, the LaunchAgent's plist, and the state file.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commit, code, open, seal } from "../src/shell/wire.ts";
 import { verify } from "../src/shell/keys.ts";
@@ -10,6 +9,7 @@ import { ask, listen, peerUid, request } from "../src/shell/socket.ts";
 import { startViaApp, unregisterViaApp } from "../src/shell/launchagent.ts";
 import { urlOf } from "../src/shell/net.ts";
 import { FakeClock, testKey } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 describe("signatures and messages", () => {
   test("a device key's signature verifies in process, and only over its own bytes and key", async () => {
@@ -131,7 +131,7 @@ describe("the LaunchAgent, registered only by the app", () => {
   test("the CLI starts it by opening the app, and Remove unregisters it through a new instance of the app", async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]) => (calls.push(argv), { code: 0, stdout: "", stderr: "", timedOut: false, tooBig: false });
-    const app = mkdtempSync(join(tmpdir(), "app-"));
+    const app = tmp("app-");
     try {
       expect(await startViaApp({ run, app })).toEqual({ ok: true });
       await unregisterViaApp({ run, app }, () => {});

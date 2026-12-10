@@ -1,11 +1,11 @@
 // A saved state that is only old is no damaged state: a week off, a reboot with a service live, or an upgrade from
 // v4.0.0-rc.5 (which kept no folders' times) loads as it was, and the first step catches it up.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkLoaded, type Model, step } from "../src/engine/index.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
+import { tmp } from "./tmpclean.ts";
 import { ACCOUNT, ALL_OFFERS, BOX, H, installed, M, MAC_B, MANY, paired } from "./engine-kit.ts";
 
 const D = 24 * H;
@@ -22,7 +22,7 @@ function saved(rc5 = false): { path: string; at: number } {
   }
   b.serve({ id: "web" });
   b.ok({ type: "service-live", id: "web", url: URL });
-  const path = join(mkdtempSync(join(tmpdir(), "taskbox-state-")), "state.json");
+  const path = join(tmp("taskbox-state-"), "state.json");
   save(path, b.m, freshShell());
   if (rc5) {
     // What rc.5 wrote: mid-update, no whole-Mac account step, no Private offer, no folders' times.

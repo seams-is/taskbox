@@ -21,17 +21,17 @@ async function pair(x: Mac, y: Mac) {
   await settle();
 }
 
-// mac-a and mac-c are both paired with the box taskbox-1; mac-a has a job running there.
+// mac-a and mac-c are both paired with the box the-box; mac-a has a job running there.
 async function three() {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net });
-  const b = mac("taskbox-1", { clock, net });
+  const b = mac("the-box", { clock, net });
   const c = mac("mac-c", { clock, net });
   for (const m of [a, b, c]) await m.agent.start({ loop: false }), installed(m.agent, OFFERS);
   await pair(a, b);
   await pair(c, b);
-  const sub = await a.agent.remote("taskbox-1", { type: "submit", item: { id: "job-a1", kind: "linux", shape: "job", memoryGB: 4, image: "ghcr.io/cirruslabs/ubuntu:latest", private: true } } as never, undefined, { command: ["true"] });
+  const sub = await a.agent.remote("the-box", { type: "submit", item: { id: "job-a1", kind: "linux", shape: "job", memoryGB: 4, image: "ghcr.io/cirruslabs/ubuntu:latest", private: true } } as never, undefined, { command: ["true"] });
   if (!sub.ok) throw new Error(sub.why);
   await settle();
   expect(b.agent.model.items["job-a1"]!.state).toBe("running");
@@ -88,9 +88,9 @@ describe("a paired Mac sends only commands", () => {
     const { clock, b, c } = await three();
     for (const f of Object.values(FACTS)) {
       const before = state(b);
-      const env = await seal(c.key, { kind: "command", from: "mac-c", to: "taskbox-1", at: clock.now(), body: { event: f } });
+      const env = await seal(c.key, { kind: "command", from: "mac-c", to: "the-box", at: clock.now(), body: { event: f } });
       const r = replyOf(await b.agent.receive(env, "100.64.0.3")).body;
-      expect([f.type, r.refused]).toEqual([f.type, expect.stringMatching(/isn't a request taskbox takes: taskbox-1 works that out for itself\. This is a bug to report/)]);
+      expect([f.type, r.refused]).toEqual([f.type, expect.stringMatching(/isn't a request taskbox takes: the-box works that out for itself\. This is a bug to report/)]);
       await settle();
       expect([f.type, state(b)]).toEqual([f.type, before]);
     }
@@ -105,10 +105,10 @@ describe("a paired Mac sends only commands", () => {
     expect(here.sort()).toEqual(["approve", "cancel-pairing", "cancel-setup", "confirm-code", "connect-github", "deny", "forget", "pair", "quit", "remove", "set-offers", "set-up-again", "set-whole-mac"]);
     for (const type of here) {
       const before = state(b);
-      const r = await c.agent.remote("taskbox-1", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
+      const r = await c.agent.remote("the-box", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
       expect(r.ok).toBe(false);
       // A person's action is first refused for want of that person's yes, before it reaches the engine.
-      if (!["approve", "confirm-code", "deny", "remove", "set-up-again"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, `${type} is done at taskbox-1 itself, in Taskbox or with taskbox there: another Mac can't ask for it`]);
+      if (!["approve", "confirm-code", "deny", "remove", "set-up-again"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, `${type} is done at the-box itself, in Taskbox or with taskbox there: another Mac can't ask for it`]);
       await settle();
       expect([type, state(b)]).toEqual([type, before]);
     }
@@ -117,21 +117,21 @@ describe("a paired Mac sends only commands", () => {
   test("another Mac's job is neither cancelled nor ended, and another Mac can't be unpaired", async () => {
     const { b, c } = await three();
     for (const type of ["cancel", "end"] as const) {
-      const r = await c.agent.remote("taskbox-1", { type, id: "job-a1" });
-      expect(!r.ok && r.why).toBe(`only mac-a, which placed job-a1, or taskbox-1 can ${type} it`);
+      const r = await c.agent.remote("the-box", { type, id: "job-a1" });
+      expect(!r.ok && r.why).toBe(`only mac-a, which placed job-a1, or the-box can ${type} it`);
     }
-    const r = await c.agent.remote("taskbox-1", { type: "unpair", peer: "mac-a" });
-    expect(!r.ok && r.why).toBe("only taskbox-1 or mac-a itself can unpair mac-a");
+    const r = await c.agent.remote("the-box", { type: "unpair", peer: "mac-a" });
+    expect(!r.ok && r.why).toBe("only the-box or mac-a itself can unpair mac-a");
     expect(b.agent.model.items["job-a1"]!.state).toBe("running");
     expect(b.agent.model.peers["mac-a"]!.pairing).toBe("paired");
   });
 
   test("a paired Mac still sends work with no approval: pairing is the consent", async () => {
     const { b, c } = await three();
-    expect((await c.agent.remote("taskbox-1", { type: "submit", item: { id: "job-c1", kind: "host", shape: "job", memoryGB: 1 } } as never, undefined, { command: ["true"] })).ok).toBe(true);
+    expect((await c.agent.remote("the-box", { type: "submit", item: { id: "job-c1", kind: "host", shape: "job", memoryGB: 1 } } as never, undefined, { command: ["true"] })).ok).toBe(true);
     await settle();
     expect(b.agent.model.items["job-c1"]!.state).toBe("running");
-    expect((await c.agent.remote("taskbox-1", { type: "cancel", id: "job-c1" })).ok).toBe(true);
+    expect((await c.agent.remote("the-box", { type: "cancel", id: "job-c1" })).ok).toBe(true);
   });
 });
 
@@ -139,16 +139,16 @@ describe("vm-stop and vm-list from a paired Mac reach only its own work", () => 
   test("another Mac's job VM isn't listed, and stopping it is refused; its own Mac stops it as itself", async () => {
     const { a, b, c } = await three();
     const vm = b.agent.model.items["job-a1"]!.vm!;
-    const list = await c.agent.remoteOp("taskbox-1", "vm-list");
+    const list = await c.agent.remoteOp("the-box", "vm-list");
     expect(list.ok && (list.body.vms as { name: string }[]).map((v) => v.name)).not.toContain(vm);
-    const r = await c.agent.remoteOp("taskbox-1", "vm-stop", { vm });
-    expect(!r.ok && r.why).toBe(`${vm} holds another Mac's work, so only that Mac or taskbox-1 itself can stop it`);
+    const r = await c.agent.remoteOp("the-box", "vm-stop", { vm });
+    expect(!r.ok && r.why).toBe(`${vm} holds another Mac's work, so only that Mac or the-box itself can stop it`);
     await settle();
     expect(b.agent.model.items["job-a1"]!.state).toBe("running");
 
-    const own = await a.agent.remoteOp("taskbox-1", "vm-list");
+    const own = await a.agent.remoteOp("the-box", "vm-list");
     expect(own.ok && (own.body.vms as { name: string }[]).map((v) => v.name)).toContain(vm);
-    expect((await a.agent.remoteOp("taskbox-1", "vm-stop", { vm })).ok).toBe(true);
+    expect((await a.agent.remoteOp("the-box", "vm-stop", { vm })).ok).toBe(true);
     await settle();
     expect(b.agent.model.items["job-a1"]).toMatchObject({ state: "cancelled", reason: "cancelled by mac-a" });
   });
@@ -158,7 +158,7 @@ describe("vm-stop and vm-list from a paired Mac reach only its own work", () => 
     const vm = b.agent.model.items["job-a1"]!.vm!;
     expect((await b.agent.stopVm(vm)).ok).toBe(true);
     await settle();
-    expect(b.agent.model.items["job-a1"]).toMatchObject({ state: "cancelled", reason: "cancelled by taskbox-1" });
+    expect(b.agent.model.items["job-a1"]).toMatchObject({ state: "cancelled", reason: "cancelled by the-box" });
   });
 });
 
@@ -195,9 +195,9 @@ describe("names taskbox keeps for itself", () => {
       const clock = new FakeClock();
       const net = new Net();
       const g = mac(name, { clock, net });
-      const b = mac("taskbox-1", { clock, net });
+      const b = mac("the-box", { clock, net });
       for (const m of [g, b]) await m.agent.start({ loop: false }), installed(m.agent, OFFERS);
-      const r = await g.agent.pair("taskbox-1");
+      const r = await g.agent.pair("the-box");
       expect(!r.ok && r.why).toBe(`taskbox keeps the name ${name} for its own use, so it pairs with no Mac of that name. Give that Mac another Local hostname (System Settings > General > Sharing), then pair again`);
       await settle();
       expect(b.agent.model.peers[name]?.pairing ?? "not-paired").toBe("not-paired");

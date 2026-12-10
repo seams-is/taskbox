@@ -1,18 +1,17 @@
 // Quit stops taskbox on this Mac: the app's Quit and taskbox quit are one action. With work running it asks
 // first, naming what ends; then the work ends, paired Macs show this Mac Stopped, and the CLI says so plainly.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QUIT_SAYS, quitEnds, view } from "../src/engine/index.ts";
 import { type Io, main, NOT_RUNNING } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { type FakeClock, FakeClock as Clock, installed, type Mac, mac, Net, settle } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 // The CLI against one Mac's agent, as bin.ts joins them: once Quit has run, nothing answers, as with the socket gone.
 function cli(m: Mac, clock: FakeClock, o: { tty?: boolean; answers?: string[] } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "quit-"));
+  const dir = tmp("quit-");
   let gone = false;
   let quitting: Promise<void> | undefined;
   const handle = localHandler(m.agent, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0", undefined, () => {

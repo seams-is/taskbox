@@ -1,8 +1,7 @@
 // The CLI against a real agent in process: main() with the real localHandler, code packed by the real
 // source.ts (Apple's git and tar), its bytes streamed to the handler as the socket would, and outputs unpacked
 // for real. A job executor that runs nothing but behaves as a job does: a log, an out/ folder, an exit.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Agent } from "../src/shell/agent.ts";
 import type { ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
@@ -14,9 +13,10 @@ import { pack, unpackInto } from "../src/shell/source.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 import { FakeExecutor, offersYes } from "./shell-kit.ts";
 import type { Offers, WorkKind } from "../src/engine/index.ts";
+import { tmp } from "./tmpclean.ts";
 
 export function cliFor(a: Agent, o: { cwd?: string; folders?: string[]; env?: Record<string, string>; answer?: () => string; app?: boolean } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "cli-"));
+  const dir = tmp("cli-");
   const handle = localHandler(a, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
   let sleeps = 0;
@@ -103,7 +103,7 @@ export class JobExecutor extends FakeExecutor {
 
 // A git repo with one commit, in a temp folder.
 export async function repo(): Promise<string> {
-  const d = mkdtempSync(join(tmpdir(), "repo-"));
+  const d = tmp("repo-");
   writeFileSync(join(d, "Makefile"), "test:\n\ttrue\n");
   for (const argv of [["init", "-q"], ["add", "Makefile"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one"]])
     await realRun(["/usr/bin/git", "-C", d, ...argv], { limitMs: 30_000, maxBytes: 64_000 });

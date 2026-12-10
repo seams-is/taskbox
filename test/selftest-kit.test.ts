@@ -3,15 +3,16 @@
 // hash and the tree. The scripts are checked for syntax and for the parts that run without a VM.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitTreeSha } from "../src/release/tree.ts";
 import { parseStatement, verifyRelease } from "../src/release.ts";
 import { buildRelease, lastGood, newKey, repoSlug, signersText, standIn } from "../release/selftest-kit.ts";
 import { realKeygen } from "./release-fixture.ts";
+import { tmp } from "./tmpclean.ts";
 
-const REPO = spawnSync("/usr/bin/git", ["rev-parse", "--show-toplevel"]).stdout.toString().trim();
+// The repo by its own path, so a copy without .git (as a test VM gets it) still finds its files.
+const REPO = join(import.meta.dir, "..");
 // buildRelease builds a v3 release (the move from v3 starts from one), so it needs a v3 tag in this clone.
 const V3 = spawnSync("/usr/bin/git", ["-C", REPO, "tag", "-l", "v3.*", "--sort=-v:refname"]).stdout.toString().split("\n")[0]?.trim() ?? "";
 const V3_COMMIT = V3 ? spawnSync("/usr/bin/git", ["-C", REPO, "rev-parse", `${V3}^{commit}`]).stdout.toString().trim() : "";
@@ -43,7 +44,7 @@ describe("the kit", () => {
   // few seconds alone and far longer beside the whole suite.
   test.serial.skipIf(!V3)("a built v3 release passes install's checks against its own signers file, and only that file changed", async () => {
     {
-      const out = mkdtempSync(join(tmpdir(), "taskbox-kit-test-"));
+      const out = tmp("taskbox-kit-test-");
       const key = newKey();
       const { tree } = buildRelease(REPO, "9.9.9-rc.9", key, out, V3_COMMIT);
       const statement = new Uint8Array(readFileSync(join(out, "statement.json")));
@@ -52,10 +53,10 @@ describe("the kit", () => {
       expect(s?.tree).toBe(tree);
       const tarball = new Uint8Array(readFileSync(join(out, "taskbox-v9.9.9-rc.9.tar.gz")));
       const { createHash } = await import("node:crypto");
-      const v = await verifyRelease(realKeygen, { statement, signature: new Uint8Array(readFileSync(join(out, "statement.json.sig"))), pinned: signersText(key), workRoot: mkdtempSync(join(tmpdir(), "taskbox-kit-v-")), installed: null, tarballSha256: createHash("sha256").update(tarball).digest("hex") });
+      const v = await verifyRelease(realKeygen, { statement, signature: new Uint8Array(readFileSync(join(out, "statement.json.sig"))), pinned: signersText(key), workRoot: tmp("taskbox-kit-v-"), installed: null, tarballSha256: createHash("sha256").update(tarball).digest("hex") });
       expect(v.ok ? "verified" : v.why).toBe("verified");
       // The unpacked tree hashes to the signed tree, and differs from the commit only in the signers file.
-      const dir = mkdtempSync(join(tmpdir(), "taskbox-kit-x-"));
+      const dir = tmp("taskbox-kit-x-");
       spawnSync("/usr/bin/tar", ["-xzf", join(out, "taskbox-v9.9.9-rc.9.tar.gz"), "-C", dir, "--strip-components", "1"]);
       expect(gitTreeSha(dir)).toBe(tree);
       const diff = spawnSync("/usr/bin/git", ["-C", REPO, "diff", "--name-only", V3_COMMIT, tree]).stdout.toString().trim();
@@ -66,7 +67,7 @@ describe("the kit", () => {
   }, 180_000);
 
   test("a release whose tag isn't fetched says how to fetch it", () => {
-    expect(() => buildRelease(REPO, "0.0.1", newKey(), mkdtempSync(join(tmpdir(), "taskbox-kit-none-")))).toThrow("git fetch origin tag v0.0.1");
+    expect(() => buildRelease(REPO, "0.0.1", newKey(), tmp("taskbox-kit-none-"))).toThrow("git fetch origin tag v0.0.1");
   });
 });
 
@@ -99,7 +100,7 @@ describe("the scripts", () => {
   });
 
   test.serial("the terminal types each answer only once its prompt shows, and every key arrives", () => {
-    const kit = mkdtempSync(join(tmpdir(), "taskbox-pty-"));
+    const kit = tmp("taskbox-pty-");
     const log = join(kit, "t.tty");
     // A sudo-like prompt with echo off after a pause, then a typed yes.
     const cmd = `sleep 1; printf 'Password for me: '; stty -echo; read p; stty echo; echo; [ "$p" = "s3cr3t-Pw" ] && echo GOOD || echo "BAD:$p"; printf 'Type yes to go on: '; read y; [ "$y" = yes ] && echo YES`;
@@ -111,7 +112,7 @@ describe("the scripts", () => {
   }, 30_000);
 
   test.serial("the guest's environment snapshot sees a changed PATH, a new file in ~/.ssh and a new ssh first on PATH", () => {
-    const home = mkdtempSync(join(tmpdir(), "taskbox-env-"));
+    const home = tmp("taskbox-env-");
     const snap = () => spawnSync("/bin/sh", [join(REPO, "release/selftest-guest.sh"), "--env-snapshot"], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } }).stdout;
     const before = snap();
     expect(before).toContain("PATH=/usr/bin:/bin");
@@ -134,7 +135,7 @@ test("the first app release upgrades from a stand-in one major below it, which t
 // selftest-box.sh against a fake Tart and taskbox: the slot, the VMs and the cleanup, with no box.
 describe("the box's side", () => {
   function box(o: { state?: string; guest?: "passed" | "failed"; limit?: number }) {
-    const root = mkdtempSync(join(tmpdir(), "taskbox-box-"));
+    const root = tmp("taskbox-box-");
     const bin = join(root, "bin");
     const kit = join(root, "kit");
     const calls = join(root, "calls");

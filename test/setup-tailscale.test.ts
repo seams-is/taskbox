@@ -2,8 +2,6 @@
 // installer checked as Tailscale's and notarized, or its App Store page), waits, and the agent's own turn ticks
 // it off once Tailscale is up. "Later" finishes setup without it.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Account, Offers } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
@@ -13,6 +11,7 @@ import { fileBinding, resumeNeeds, resumeSetup } from "../src/shell/setup.ts";
 import { openTailscale, pkgProblem, TAILSCALE_PKG_URL, TAILSCALE_STORE } from "../src/shell/setup/tailscale.ts";
 import type { RunResult } from "../src/shell/run.ts";
 import { ACCOUNT, FakeClock, mac, offersYes } from "./shell-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 class Host implements SetupHost {
   ts: "up" | "no-app" | "not-up" = "no-app";
@@ -52,7 +51,7 @@ async function box(tty = false, answers: string[] = []) {
   const a = mac("box", { clock: new FakeClock() });
   await a.agent.start({ loop: false });
   const h = new Host();
-  const dir = mkdtempSync(join(tmpdir(), "ts-"));
+  const dir = tmp("ts-");
   const b = fileBinding(join(dir, "binding.json"), join(dir, "none"));
   const handle = localHandler(a.agent, h, b, "4.0.0");
   const out: string[] = [];
@@ -150,7 +149,7 @@ describe("Tailscale's installer is checked before it opens", () => {
           if (o.download === false) throw new Error("offline");
           return new Response(new Uint8Array([1, 2, 3]));
         },
-        support: mkdtempSync(join(tmpdir(), "ts-pkg-")),
+        support: tmp("ts-pkg-"),
         app: "/Applications/Tailscale.app",
         exists: () => !!o.app,
       },
@@ -196,7 +195,7 @@ describe("services' needs", () => {
     let tries = 0;
     h.github = async () => gh;
     h.tools = async () => (tries++, tart);
-    const dir = mkdtempSync(join(tmpdir(), "needs-"));
+    const dir = tmp("needs-");
     const handle = localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
     const call = (req: Record<string, unknown>) => new Promise<Record<string, unknown>>((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {}));
     const offers = { vm: true, host: false, github: true, noSecrets: false, ask: false };

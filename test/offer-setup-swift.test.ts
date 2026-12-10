@@ -1,13 +1,9 @@
 // Setup opens once at launch on a Mac that isn't set up (app/Sources/OfferSetup.swift), whichever comes first: the
 // agent's first answer or the menu bar icon drawn. Never on a Mac that is set up, and never a second time.
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { describeOnScreen } from "./ui-gate.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-const dir = mkdtempSync(join(tmpdir(), "offer-setup-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+import { buildSwift, run, source } from "./swift-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 // Each case: the install state before the view is drawn, then the ones the agent sends after, each once settled.
 const harness = `import AppKit
@@ -68,12 +64,8 @@ struct Icon: View {
 `;
 
 describeOnScreen("setup at launch", () => {
-  test("opens once on a Mac that isn't set up, whether the agent answers before the icon is drawn or after", () => {
-    writeFileSync(join(dir, "main.swift"), harness);
-    const bin = join(dir, "offer");
-    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, join(import.meta.dir, "..", "app", "Sources", "OfferSetup.swift"), join(dir, "main.swift")]);
-    expect(built.stderr.toString()).not.toContain("error:");
-    const run = Bun.spawnSync([bin], { timeout: 90_000 });
-    expect(run.stdout.toString().trim().split("\n")).toEqual(["answer-first 1", "icon-first 1", "set-up 0", "set-up-later 0", "once 1", "after-set-up 0"]);
+  test("opens once on a Mac that isn't set up, whether the agent answers before the icon is drawn or after", async () => {
+    const { bin } = await buildSwift({ dir: tmp("offer-setup-"), name: "offer", main: harness, sources: [source("OfferSetup.swift")], app: true });
+    expect((await run([bin], { timeoutMs: 90_000 })).stdout.trim().split("\n")).toEqual(["answer-first 1", "icon-first 1", "set-up 0", "set-up-later 0", "once 1", "after-set-up 0"]);
   }, 120_000);
 });

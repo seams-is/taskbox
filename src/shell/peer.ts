@@ -129,21 +129,40 @@ export class Peers {
   // --- Tailscale's word, each turn --------------------------------------------------------------------------
 
   // Each turn's read of Tailscale: which addresses are online, and each tailnet name's one address. A paired Mac
-  // whose address Tailscale no longer lists, while a machine of its name is there at another, has moved (its node
-  // signed in again): the new address is kept. Its replies are still checked against its pinned key.
+  // whose address Tailscale no longer lists, while a machine of its name is there at another, may have moved (its
+  // node signed in again). A name is anyone's, so the new address is kept only once a status read sent there is
+  // answered with the key pinned for that Mac; until then nothing else goes there, and its answers change nothing.
   saw(online: Record<string, boolean>, names?: Record<string, string>): void {
     this.online = online;
     if (!names) return;
-    let moved = false;
     for (const peer of this.paired()) {
       const cur = this.a.shell.addresses[peer];
       const at = names[peer.toLowerCase()];
       if (!cur || !at || !isTailscaleAddress(host(cur)) || online[host(cur)] !== undefined || host(cur) === at) continue;
+      void this.proveMove(peer, cur, at);
+    }
+  }
+
+  private proving = new Set<string>();
+  private unproven = new Map<string, string>(); // the address each paired Mac's name was last at, unproven: said once
+  private async proveMove(peer: string, cur: string, at: string): Promise<void> {
+    if (this.proving.has(peer)) return;
+    this.proving.add(peer);
+    try {
+      const a = await this.send(peer, "status", {}, at);
+      const pinned = this.a.model.peers[peer]?.key;
+      if (!a.ok || !pinned || a.key !== pinned || this.a.shell.addresses[peer] !== cur) {
+        if (this.unproven.get(peer) !== at) this.a.d.log(say("peer.move-unproven", { peer, at }));
+        this.unproven.set(peer, at);
+        return;
+      }
+      this.unproven.delete(peer);
       this.a.shell.addresses[peer] = at;
       this.a.d.log(say("peer.moved", { peer, at, old: host(cur) }));
-      moved = true;
+      this.a.persist(this.a.model);
+    } finally {
+      this.proving.delete(peer);
     }
-    if (moved) this.a.persist(this.a.model);
   }
 
   // Tailscale says the paired Mac is offline: a command for it isn't sent, and nothing waits to be. Status reads
@@ -162,8 +181,9 @@ export class Peers {
   // Sends one signed message to a paired Mac and opens its signed reply. A reply signed by another key than
   // the pinned one is returned with that key, for P5; nothing in it is acted on. An unsigned refusal's words are
   // returned to show, marked unsigned.
-  async send(peer: string, kind: Message["kind"], body: Record<string, unknown>): Promise<Sent> {
-    const address = this.a.shell.addresses[peer];
+  // to: another address to send it to than the one kept for that Mac (a move being proved).
+  async send(peer: string, kind: Message["kind"], body: Record<string, unknown>, to?: string): Promise<Sent> {
+    const address = to ?? this.a.shell.addresses[peer];
     if (!address) return { ok: false, why: say("peer.where", { peer }) };
     const env = await seal(this.a.d.key, { kind, from: this.me, to: peer, at: this.a.now, body });
     const id = (JSON.parse(env.m) as Message).id;

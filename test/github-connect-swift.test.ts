@@ -3,9 +3,10 @@
 // Mac only; with no org it sends nothing; and the engine's refusal comes back as the answer the menu shows.
 import { afterAll, expect, test } from "bun:test";
 import { describeOnScreen } from "./ui-gate.ts";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { listen } from "../src/shell/socket.ts";
+import { appSources, buildSwift } from "./swift-kit.ts";
 
 const dir = mkdtempSync("/tmp/tb-gh-"); // short: the socket's path has a length limit
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -68,13 +69,7 @@ import SwiftUI
 
 describeOnScreen("the menu's Connect GitHub", () => {
   test("sends connect-github with the org, here; sends nothing with none; a refusal comes back", async () => {
-    const app = join(import.meta.dir, "..", "app", "Sources");
-    const sources = readdirSync(app).filter((f) => f.endsWith(".swift") && f !== "App.swift" && f !== "Updates.swift").map((f) => join(app, f));
-    writeFileSync(join(dir, "main.swift"), harness);
-    const bin = join(dir, "connect");
-    const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0", "-o", bin, ...sources, join(dir, "main.swift")]);
-    expect(built.stderr.toString()).not.toContain("error:");
-    expect(built.exitCode).toBe(0);
+    const { bin } = await buildSwift({ dir, name: "connect", main: harness, sources: appSources(), app: true });
 
     // The agent's socket, as the engine answers: refused-org refused with its reason, the rest taken.
     const asked: Record<string, unknown>[] = [];

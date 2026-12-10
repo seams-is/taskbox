@@ -2,8 +2,7 @@
 // answers from outside, then checked on; and the CLI's serve, services, close and extend through a real agent.
 // test/serve-real.test.ts serves a real one, by choice.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Service } from "../src/engine/index.ts";
 import { type Io, durationOf, main, repoOf } from "../src/shell/main.ts";
@@ -14,13 +13,14 @@ import { CHECK_EVERY_MS, CLOUDFLARED, outsideCheck, serveOrderOf } from "../src/
 import { STARTED } from "../src/shell/work/launch.ts";
 import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 import { of, rig, TART, types, type Rig } from "./work-fake.ts";
+import { tmp } from "./tmpclean.ts";
 
 const CF = "/home/admin/.taskbox/cloudflared";
 const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", "taskbox-server", "--"];
 const URL = "https://quiet-river-1234.trycloudflare.com";
 
 function service(id: string, over: Partial<Service> = {}): Service {
-  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", holder: "taskbox-1", from: "taskbox-1", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
+  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
 }
 
 // A server that stays up, a quick tunnel that prints its URL, and DNS that answers once `resolves` is set.
@@ -44,7 +44,7 @@ const guestArgv = (r: Rig) => r.mac.argvs.filter((a) => a[0] === TART && a[1] ==
 describe("the service executor", () => {
   test("quick tunnel: VM behind Softnet, code in, pinned cloudflared, server and tunnel, live only once checked from outside", async () => {
     const r = rig();
-    const dir = mkdtempSync(join(tmpdir(), "site-"));
+    const dir = tmp("site-");
     writeFileSync(join(dir, "index.html"), "hello");
     r.services.set("web", service("web"));
     r.orders.set("web", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: { dir } } as never);
@@ -209,7 +209,7 @@ describe("the service executor", () => {
 });
 
 function cli(a: Agent, env: Record<string, string> = {}, folders: string[] = []) {
-  const dir = mkdtempSync(join(tmpdir(), "serve-cli-"));
+  const dir = tmp("serve-cli-");
   const handle = localHandler(a, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
   const call = (req: Record<string, unknown>) =>
@@ -241,7 +241,7 @@ describe("the CLI", () => {
   test("serve prints the URL once live, services lists it on every Mac; only the Mac that asked, or the box, closes or extends it", async () => {
     const clock = new FakeClock();
     const net = new Net();
-    const box = mac("taskbox-1", { clock, net });
+    const box = mac("the-box", { clock, net });
     const b = mac("mac-b", { clock, net });
     for (const m of [box, b]) await m.agent.start({ loop: false });
     installed(box.agent);
@@ -249,7 +249,7 @@ describe("the CLI", () => {
     const p = await box.agent.pair("mac-b");
     if (!p.ok) throw new Error(p.why);
     expect((await confirm(box, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
-    expect((await confirm(b, "taskbox-1", p.code)).ok).toBe(true);
+    expect((await confirm(b, "the-box", p.code)).ok).toBe(true);
     await settle();
     const here = cli(box.agent, {}, ["/Users/builder/site"]);
     expect(await here.go("serve", "/Users/builder/site", "8000", "--for", "30m", "--id", "web")).toBe(0);
@@ -259,11 +259,11 @@ describe("the CLI", () => {
     const there = cli(b.agent);
     await b.agent.readPeers();
     expect(await there.go("services")).toBe(0);
-    expect(there.out.at(-1)).toMatch(/^taskbox-1\s+web\s+live\s+https:\/\/web\.trycloudflare\.com {2}closes/);
+    expect(there.out.at(-1)).toMatch(/^the-box\s+web\s+live\s+https:\/\/web\.trycloudflare\.com {2}closes/);
     // web is the box's own: mac-b neither extends nor closes it.
     for (const what of ["extend", "close"]) {
       expect(await there.go(what, "web", ...(what === "extend" ? ["1h"] : []))).toBe(1);
-      expect(there.out.at(-1)).toContain(`web was started by taskbox-1: only taskbox-1 can ${what} it, so ${what} it there`);
+      expect(there.out.at(-1)).toContain(`web was started by the-box: only the-box can ${what} it, so ${what} it there`);
     }
     expect(box.agent.model.services.web).toMatchObject({ state: "live", until: clock.now() + 30 * 60_000 });
     expect(await here.go("extend", "web", "1h")).toBe(0);
@@ -272,19 +272,19 @@ describe("the CLI", () => {
     expect(box.agent.model.services.web!.state).toBe("closed");
     expect(await here.go("close", "web")).toBe(1);
     // From mac-b, onto the box: a repo at a commit, never mac-b's folder. mac-b and the box both manage it.
-    expect(await there.go("serve", "example/site@abc1234", "3000", "--on", "taskbox-1", "--id", "repo")).toBe(0);
+    expect(await there.go("serve", "example/site@abc1234", "3000", "--on", "the-box", "--id", "repo")).toBe(0);
     expect(box.agent.model.services.repo).toMatchObject({ state: "live", from: "mac-b", port: 3000 });
     expect(await there.go("extend", "repo", "1h")).toBe(0);
     expect(await there.go("close", "repo")).toBe(0);
     expect(box.agent.model.services.repo!.state).toBe("closed");
     const folderThere = cli(b.agent, {}, ["/Users/builder/site"]);
-    expect(await folderThere.go("serve", "/Users/builder/site", "8000", "--on", "taskbox-1")).toBe(1);
+    expect(await folderThere.go("serve", "/Users/builder/site", "8000", "--on", "the-box")).toBe(1);
     expect(folderThere.out.at(-1)).toMatch(/A folder is served from this Mac only/);
   });
 
   test("your own domain needs TUNNEL_TOKEN; the token stays in memory and off disk", async () => {
     const clock = new FakeClock();
-    const box = mac("taskbox-1", { clock });
+    const box = mac("the-box", { clock });
     await box.agent.start({ loop: false });
     installed(box.agent);
     const none = cli(box.agent, {}, ["/s"]);

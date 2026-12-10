@@ -1,12 +1,12 @@
 // The app's version is read from its Info.plist once, then again only when that file changes (a Sparkle update).
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { versionIn } from "../src/shell/update/app.ts";
+import { tmp } from "./tmpclean.ts";
 
 test("versionIn runs plutil only when Info.plist has changed", async () => {
-  const contents = mkdtempSync(join(tmpdir(), "app-version-"));
+  const contents = tmp("app-version-");
   mkdirSync(contents, { recursive: true });
   const plist = join(contents, "Info.plist");
   let version = "4.0.0";

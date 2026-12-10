@@ -53,3 +53,6 @@ export function lasting(prefix: string): string {
   mkdirSync(top, { recursive: true });
   return mkdtempSync(join(top, prefix));
 }
+
+// A test's own temp folder, removed when the test ends (setup.ts).
+export const tmp = (prefix = "t-"): string => mkdtempSync(join(tmpdir(), prefix));

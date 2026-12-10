@@ -1,7 +1,6 @@
 // A fake Mac for the work executors: a fake clock, a fake Tart with its VMs and processes, and fake host
 // commands. Nothing real starts. Every command is recorded with its full argv.
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fact, Item, Service } from "../src/engine/index.ts";
 import type { Executor, ExecutorCtx, WorkEffect, WorkFact } from "../src/shell/effects.ts";
@@ -14,6 +13,7 @@ import type { WorkOrder } from "../src/shell/work/order.ts";
 import type { Child, Exit, Procs, RunOut, StartOpts } from "../src/shell/work/proc.ts";
 import { Tart } from "../src/shell/work/tart.ts";
 import { type RunnerHub, VmExecutor } from "../src/shell/work/vm.ts";
+import { tmp } from "./tmpclean.ts";
 
 export const TART = "/Users/builder/.tart/bin/tart.app/Contents/MacOS/tart";
 export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
@@ -321,7 +321,7 @@ export interface Rig {
 
 export function rig(): Rig {
   const mac = new FakeMac();
-  const root = mkdtempSync(join(tmpdir(), "work-"));
+  const root = tmp("work-");
   const tart = new Tart(mac, { bin: TART, home: "/Users/builder", softnet: SOFTNET });
   const guard = new Guard({ procs: mac, tart, uid: UID });
   const r: Rig = {
@@ -382,7 +382,7 @@ export function rig(): Rig {
 
 export function item(id: string, over: Partial<Item> = {}): Item {
   const kind = over.kind ?? "host";
-  return { id, kind, shape: "job", memoryGB: 8, state: "starting", holder: "taskbox-1", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `tb-${id}` } : {}), ...over };
+  return { id, kind, shape: "job", memoryGB: 8, state: "starting", holder: "the-box", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `tb-${id}` } : {}), ...over };
 }
 
 // What the executors reported, but each job's checklist, which test/progress.test.ts follows on its own.
