@@ -106,6 +106,23 @@ describe("Install", () => {
     expect(r.effects.map((e) => e.do)).toEqual(["announce", "unregister-agent"]);
   });
 
+  test("I8, I9.step and REC: Remove everything is kept through a restart, and each step is the headline's detail", () => {
+    const b = installed();
+    let r = b.ok({ type: "remove", by: b.me(), everything: true });
+    expect(b.m.install.removal).toEqual({ everything: true });
+    expect(r.effects).toContainEqual({ do: "run-removal", everything: true });
+    b.ok({ type: "removal-step", text: "deleting taskbox's VMs and images: 1 of 2 (12 GB)" });
+    expect(headline(status(b.m, b.now))).toEqual({ word: "Removing", detail: "deleting taskbox's VMs and images: 1 of 2 (12 GB)" });
+    r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(r.effects).toContainEqual({ do: "run-removal", everything: true });
+    b.ok({ type: "removal-done" });
+    expect(b.m.install.removal).toBeUndefined();
+    b.no({ type: "removal-step", text: "late" });
+    // Keep my data: the same removal, with nothing of the person's deleted.
+    const k = installed();
+    expect(k.ok({ type: "remove", by: k.me() }).effects).toContainEqual({ do: "run-removal", everything: false });
+  });
+
   test("I10: the app put in the Trash by hand; a later pkg install returns to Installed", () => {
     const b = installed();
     b.submit({ id: "j1" });
@@ -1264,7 +1281,7 @@ describe("Retention: W.files, B.prune", () => {
   });
 });
 
-describe("Connect GitHub: GH1-GH6, GH.woke, RQ3", () => {
+describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
   const ORG = "an-org";
   const APP = "an-org-runners-1f2e";
   const gh = (b: Box) => b.m.settings.needs.github;
@@ -1319,11 +1336,48 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3", () => {
       expect(gh(b).state).toBe("waiting-for-browser");
       b.ok({ type: "connect-back", attempt: b.now });
       b.ok({ type: "connect-failed", attempt: b.now, ...why } as Event);
-      expect(gh(b)).toEqual({ state: "failed", org: ORG, at: T0, detail: words });
+      expect(gh(b)).toEqual({ state: "failed", org: ORG, at: T0, detail: words, connectFailed: true });
       expect(words).toMatch(/taskbox connect github an-org again/);
     }
     // Only the connect gives its own states.
     installed().no({ type: "requirement", need: "tools", state: "created" }, /connect-only/);
+  });
+
+  test("GH4, RQ4: a failed connect shows its words with Connect GitHub to try again, through reads, until GitHub is connected", () => {
+    const b = installed();
+    connect(b);
+    b.ok({ type: "connect-failed", attempt: b.now, reason: "timeout" });
+    const words = say("connect.timeout", { org: ORG });
+    const row = () => view(b.m, b.now).offered.find((o) => o.type === "github")!;
+    // Error, the failure's words, its retry, and no old read's time beside them.
+    expect(row()).toMatchObject({ state: "error", detail: words, action: "Connect GitHub", needsYou: true });
+    expect(row().checked).toBeUndefined();
+    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX, text: `GitHub jobs: ${words}`, action: "Connect GitHub" });
+    // The menu reads GitHub again each time it opens: that read keeps the failure (RQ4) rather than hiding it.
+    const r = b.at(M).ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "GitHub isn't connected yet" });
+    expect(r.fired).toEqual(["RQ4(github)"]);
+    expect(gh(b)).toMatchObject({ state: "failed", detail: words, connectFailed: true });
+    // Trying again starts over with the failure gone; a read that finds GitHub connected also ends it.
+    connect(b);
+    expect(gh(b).connectFailed).toBeUndefined();
+    b.ok({ type: "connect-failed", attempt: b.now, reason: "timeout" });
+    b.ok({ type: "requirement", need: "github", state: "done", detail: `${APP} on ${ORG}, 2 repositories` });
+    expect(gh(b)).toEqual({ state: "done", org: ORG, at: b.now, detail: `${APP} on ${ORG}, 2 repositories` });
+    // A read that fails by itself is retried by taskbox, with no button.
+    b.ok({ type: "requirement", need: "github", state: "failed", detail: "GitHub couldn't be reached" });
+    expect(row()).toMatchObject({ state: "error", action: "", needsYou: false });
+  });
+
+  test("the GitHub jobs row shows the connect while Tart still downloads", () => {
+    const b = installed();
+    b.ok({ type: "requirement", need: "tools", state: "doing" });
+    b.ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "GitHub isn't connected yet" });
+    connect(b);
+    const row = () => view(b.m, b.now).offered.find((o) => o.type === "github")!;
+    expect(row()).toMatchObject({ state: "waiting-for-setup", detail: say("connect.browser", { org: ORG }), action: "" });
+    expect(row().checked).toBeUndefined();
+    b.ok({ type: "connect-back", attempt: b.now });
+    expect(row()).toMatchObject({ state: "waiting-for-setup", detail: say("connect.checking"), action: "" });
   });
 
   test("GH5: the connect's lease runs out: 11 minutes in the browser, 2 to check what came back", () => {

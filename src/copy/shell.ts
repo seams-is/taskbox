@@ -42,7 +42,8 @@ export const SHELL = {
   "tailnet.not-object": { kind: "label", text: "not an object" },
   // The install's own effects (lifecycle.ts): the setup reminder, the removal's last line.
   "lifecycle.set-up": { kind: "fix", text: "Set up taskbox on this Mac: taskbox setup" },
-  "lifecycle.removed": { kind: "progress", text: "taskbox is removed. Its Tart images stay in ~/.tart: delete them there if you don't need them." },
+  "lifecycle.removed-data": { kind: "progress", text: "removed {n} of taskbox's VMs and images: {names}" },
+  "lifecycle.not-removed-data": { kind: "fix", text: "couldn't delete {name}: {why}. Delete it with tart delete {name}" },
   "lifecycle.no-handler": { kind: "bug", text: "no handler for {effect}. This is {BUG}." },
   // The command line reaching the background process (bin.ts).
   "bin.broke-off": { kind: "bug", text: "taskbox's answer broke off ({why}). This is {BUG}; taskbox log shows what the background process said." },

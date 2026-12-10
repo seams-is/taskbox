@@ -57,7 +57,7 @@ const takesWork = (m: Model) => m.install.state === "installed";
 const activeItems = (m: Model) => Object.values(m.items).filter((i) => ACTIVE.includes(i.state));
 export const openServices = (m: Model) => Object.values(m.services).filter((s) => isOpenService(s.state));
 // What runs: an agent restart waits for it, and removal ends it first.
-const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
+export const busyWith = (m: Model) => activeItems(m).length + openServices(m).length;
 
 export function stateOf(m: Model, dim: RowDim, key: string): string {
   switch (dim) {
@@ -205,7 +205,9 @@ const installRows: Row[] = [
     run: (c) => {
       endAll(c, "cancel", say("install.removed-by", { who: who(c) }));
       stopWarm(c, "removing");
-      c.out.push({ do: "run-removal" });
+      const everything = !!E<"remove">(c).everything;
+      c.m.install.removal = { everything };
+      c.out.push({ do: "run-removal", everything });
     },
   },
   {
@@ -213,12 +215,19 @@ const installRows: Row[] = [
     guard: (c) => (busyWith(c.m) ? say("install.still-cleaning") : undefined),
     run: (c) => {
       delete c.m.install.account;
+      delete c.m.install.removal;
       delete c.m.settings.wholeMac;
       c.m.install.setup = freshSetup();
       c.m.settings.needs = freshNeeds();
       // The app's --remove does the rest: this account's files and keys, the root parts with one admin
       // approval, then the app to the Trash, and it says what was removed and what stays.
       c.out.push({ do: "announce", what: "removed" }, { do: "unregister-agent" });
+    },
+  },
+  {
+    id: "I9.step", dim: "install", on: ["removal-step"], from: ["removing"], to: KEEP,
+    run: (c) => {
+      c.m.install.removal = { everything: !!c.m.install.removal?.everything, step: E<"removal-step">(c).text.slice(0, 200) };
     },
   },
   {
@@ -265,7 +274,7 @@ const installRows: Row[] = [
     // stored state is part way through, and sweeps. An update (Sparkle) or a pkg replaced the app: the version
     // that starts is the one installed.
     run: (c) => {
-      if (c.m.install.state === "removing") c.out.push({ do: "run-removal" });
+      if (c.m.install.state === "removing") c.out.push({ do: "run-removal", everything: !!c.m.install.removal?.everything });
       c.m.install.version = E<"agent-started">(c).version;
       for (const w of Object.keys(c.m.warm)) if (!E<"agent-started">(c).alive.includes(w)) c.go("WV2", w);
       c.out.push({ do: "delete-stale-runners" });
@@ -289,10 +298,10 @@ export function sweep(c: Ctx): void {
 const GITHUB_ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const gh = (c: Ctx) => c.m.settings.needs.github;
 const ours = (c: Ctx) => (gh(c).attempt === E<"connect-back" | "connect-made" | "connect-failed">(c).attempt ? undefined : "earlier-connect");
-// The connect ends, here or the way it failed: its lease and attempt go with it.
-const ended = (c: Ctx, detail: string) => {
+// The connect ends, here or the way it failed: its lease and attempt go with it. A failure waits for the person.
+const ended = (c: Ctx, detail: string, failed = false) => {
   const { attempt: _a, until: _u, ...rest } = gh(c);
-  c.m.settings.needs.github = { ...rest, detail };
+  c.m.settings.needs.github = { ...rest, detail, ...(failed ? { connectFailed: true as const } : {}) };
 };
 function failedText(c: Ctx): string {
   const e = E<"connect-failed">(c);
@@ -321,7 +330,8 @@ function connectRows(): Row[] {
       },
       run: (c) => {
         const org = E<"connect-github">(c).org;
-        c.m.settings.needs.github = { ...gh(c), org, attempt: c.now, until: c.now + CONNECT_MS, detail: say("connect.browser", { org }) };
+        const { connectFailed: _f, ...was } = gh(c);
+        c.m.settings.needs.github = { ...was, org, attempt: c.now, until: c.now + CONNECT_MS, detail: say("connect.browser", { org }) };
         c.out.push({ do: "connect-github", org, attempt: c.now });
       },
     },
@@ -330,15 +340,15 @@ function connectRows(): Row[] {
       run: (c) => void Object.assign(gh(c), { until: c.now + CONNECT_CHECK_MS, detail: say("connect.checking") }),
     },
     { id: "GH3", dim: "need", on: ["connect-made"], from: CONNECTING, to: "doing", guard: ours, run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })) },
-    { id: "GH4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c)) },
+    { id: "GH4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c), true) },
     // The lease ran out: the browser never sent the App back, or checking it took too long.
     {
       id: "GH5", dim: "need", on: ["tick"], from: CONNECTING, to: "failed",
       guard: (c) => (c.now >= (gh(c).until ?? 0) ? undefined : "lease-current"),
-      run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! })),
+      run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! }), true),
     },
     // taskbox restarted: the page that waited for GitHub went with it.
-    { id: "GH6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! })) },
+    { id: "GH6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! }), true) },
     // The Mac slept: the connect's time moves on by it, as the shell's own wait does.
     {
       id: "GH.woke", dim: "need", on: ["woke"], from: CONNECTING, to: KEEP,
@@ -380,6 +390,11 @@ const setupRows: Row[] = [
   },
   // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer. While
   // GitHub is being connected in the browser, the connect's rows write it instead (RQ3, GH1-GH6).
+  // A read after a connect failed keeps the failure's words and its retry until GitHub is found connected.
+  {
+    id: "RQ4", dim: "need", on: ["requirement"], from: ["failed"], to: KEEP,
+    guard: (c) => (c.m.settings.needs[E<"requirement">(c).need].connectFailed && E<"requirement">(c).state !== "done" ? undefined : "not-a-failed-connect"),
+  },
   {
     id: "RQ", dim: "need", on: ["requirement"], from: JUDGED, to: (c) => E<"requirement">(c).state, reaches: JUDGED,
     guard: (c) => (!c.m.install.account ? say("install.not-set-up") : CONNECTING.includes(E<"requirement">(c).state) ? "connect-only" : undefined),
@@ -388,6 +403,7 @@ const setupRows: Row[] = [
       if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
       else delete c.m.settings.needs[e.need].detail;
       c.m.settings.needs[e.need].at = c.now;
+      delete c.m.settings.needs[e.need].connectFailed;
     },
   },
   // GitHub's side can change while taskbox isn't running (the App uninstalled, its key revoked), and a state

@@ -197,17 +197,19 @@ export function offerRows(m: Model): OfferRow[] {
     if (check && info?.row) return { type, state: info.row, detail: checkText(m, check), action: info.fix, needsYou: true };
     // What a person can do now comes first: GitHub can be connected while Tart still downloads.
     const open = needsOf(work).filter((n) => m.settings.needs[n].state !== "done");
-    const need = open.find((n) => ["failed", "waiting-on-you"].includes(m.settings.needs[n].state)) ?? open[0];
-    // GitHub's answer is shown with when it was read, so an old one is never taken for now.
+    const need = open.find((n) => CONNECTING.includes(m.settings.needs[n].state)) ?? open.find((n) => ["failed", "waiting-on-you"].includes(m.settings.needs[n].state)) ?? open[0];
+    // GitHub's answer is shown with when it was read, so an old one is never taken for now; a connect's words aren't a read.
     const gh = m.settings.needs.github;
-    const read = type === "github" && gh.at !== undefined && (!need || need === "github") ? { checked: gh.at } : {};
+    const judged = !CONNECTING.includes(gh.state) && !gh.connectFailed;
+    const read = type === "github" && judged && gh.at !== undefined && (!need || need === "github") ? { checked: gh.at } : {};
     if (!need) return { type, state: "active", detail: type === "github" ? (gh.detail ?? "") : "", action: "", needsYou: false, ...read };
     if (need === "tools" && onVm) return { type, state: "waiting-for-setup", detail: say("offer.waiting-vm"), action: "", needsYou: false };
     const n = m.settings.needs[need];
-    // failed: taskbox tries again by itself; connecting: the person is at it in the browser, whose page says what to do.
+    // failed: taskbox tries again by itself, but a failed connect waits for the person to connect again; connecting:
+    // the person is at it in the browser, whose page says what to do.
     const connecting = CONNECTING.includes(n.state);
-    const action = n.state === "failed" || connecting ? "" : NEED_INFO[need].action;
-    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "waiting-on-you" || n.state === "waiting-for-browser", ...read };
+    const action = (n.state === "failed" && !n.connectFailed) || connecting ? "" : NEED_INFO[need].action;
+    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "waiting-on-you" || n.state === "waiting-for-browser" || !!n.connectFailed, ...read };
   });
 }
 

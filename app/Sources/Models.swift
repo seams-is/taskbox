@@ -139,6 +139,8 @@ struct Snapshot: Decodable {
   let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
   let restartDue: String? // the app was replaced: the background process restarts on this version once no work runs
   let quitting: Bool? // Quit, from this menu or taskbox quit: the app closes too
+  let github: Github? // GitHub's connection as the engine has it: what the GitHub jobs row says comes from view
+  struct Github: Decodable { let state: String; let org: String? }
 }
 
 // A change asked for at this Mac's command line (taskbox offer) that only its person may make.
@@ -162,6 +164,10 @@ struct Reply: Decodable {
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
   var confirm: Bool?
   var ends: [String]?
+  // remove-plan's answer: taskbox's VMs and images, and what else is in ~/.tart (src/shell/remove-data.ts).
+  var ours: [TartData]?
+  var notOurs: [TartData]?
+  var unread: String?
 
   struct Ask: Decodable {
     let account: String?
@@ -177,6 +183,27 @@ struct Reply: Decodable {
   }
 
   init(why: String) { self.why = why }
+}
+
+// One VM or image in ~/.tart (src/shell/remove-data.ts Entry), and what Remove did with them (Report).
+struct TartData: Decodable {
+  let name: String
+  let path: String
+  let bytes: Double?
+  let why: String?
+  var size: String { bytes.map(TartData.text) ?? "?" }
+  static func text(_ bytes: Double) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+  static func total(_ es: [TartData]) -> Double { es.reduce(0) { $0 + ($1.bytes ?? 0) } }
+}
+
+struct RemovedData: Decodable {
+  let everything: Bool
+  let ours: [TartData]
+  let notOurs: [TartData]
+  let deleted: [TartData]
+  let left: [TartData]
+  let freed: Double?
+  let unread: String?
 }
 
 // A Mac on this tailnet, as Tailscale lists it (src/shell/macs.ts). Two with one name are two rows.

@@ -86,7 +86,7 @@ That gives a public URL for a server in its own Linux VM, closed after `--for`. 
 
 ## Remove
 
-**Remove…** in the menu takes everything away with one admin approval and lists what it removed. Tart images in `~/.tart` stay.
+**Remove…** in the menu takes taskbox away with one admin approval and lists what it removed. Choose **Remove taskbox, keep my data** to leave taskbox's VMs and images in `~/.tart`, or **Remove everything** to delete them too. VMs and images that aren't taskbox's always stay.
 
 ## Build
 

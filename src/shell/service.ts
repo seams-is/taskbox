@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { type Code, history, historyQuery, type NeedRec, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
+import { busyWith, type Code, history, historyQuery, type NeedRec, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -16,6 +16,8 @@ import { type Handover, HANDOVER_FILES } from "./handover.ts";
 import type { Proof } from "./person.ts";
 import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
+import type { DataDeps } from "./remove-data.ts";
+import { Tart } from "./work/tart.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
@@ -168,6 +170,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       }
       // The person looks: GitHub is read again now, rather than at the next minute's read. Nothing waits for it:
       // what's shown is the last read, with its time, and watch (the app's menu) shows the new one when it lands.
+      // Remove's choice: taskbox's VMs and images, with sizes, and what in ~/.tart isn't taskbox's.
+      case "remove-plan":
+        write(a.d.lifecycle.plan ? { ok: true, ...(await a.d.lifecycle.plan()) } : { ok: false, why: say("remove.data-unread") });
+        return end();
       case "recheck":
         void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
         write({ ok: true });
@@ -339,6 +345,7 @@ export interface ShellParts {
   about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
   restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
   connect?: Connector; // Connect GitHub in the person's browser (setup/github.ts)
+  data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
   made?(a: Agent): void; // the agent, before it starts: the restarter reads its model from it
   // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
   exit?(): void;
@@ -353,7 +360,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
     paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
-    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice }), notify, log: p.log,
+    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, wait: (ms) => p.clock.sleep(ms), ...(p.data ? { data: p.data } : {}), ending: () => (made ? busyWith(made.model) : 0) }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
     ...(p.connect ? { connect: p.connect } : {}),
@@ -486,6 +493,7 @@ export async function runAgent(exe: string): Promise<never> {
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.

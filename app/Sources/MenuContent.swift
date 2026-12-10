@@ -9,6 +9,7 @@ struct MenuContent: View {
   @State private var note: String?
   @State private var noteIsSteps = false // the steps for a fix, not a refusal
   @State private var removing = false
+  @State private var data: [TartData] = [] // taskbox's VMs and images, for Remove's choice (remove-plan)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -36,10 +37,17 @@ struct MenuContent: View {
         if let s = feed.snapshot, s.install == "installed" { Button(Copy.appMenuUpdate) { update() } }
         Spacer()
         if let s = feed.snapshot, s.install == "installed" {
-          Button(Copy.appMenuRemove) { removing = true }
+          Button(Copy.appMenuRemove) { askRemove() }
             .confirmationDialog(Copy.appMenuRemoveAsk(mac: s.name), isPresented: $removing) {
-              Button(Copy.appMenuRemoveConfirm, role: .destructive) { remove(s.name) }
-            } message: { Text(Copy.appMenuRemoveSays) }
+              // With nothing of taskbox's in ~/.tart there is no data to keep: one choice, as before.
+              if data.isEmpty {
+                Button(Copy.appMenuRemoveConfirm, role: .destructive) { remove(s.name, everything: false) }
+              } else {
+                let size = TartData.text(TartData.total(data))
+                Button(Copy.appMenuRemoveKeep(size: size), role: .destructive) { remove(s.name, everything: false) }
+                Button(Copy.appMenuRemoveEverything(size: size), role: .destructive) { remove(s.name, everything: true) }
+              }
+            } message: { Text(data.isEmpty ? Copy.appMenuRemoveSays : Copy.appMenuRemoveDataSays(size: TartData.text(TartData.total(data)))) }
         }
         Button(Copy.appQuit) { Task { await Quitter.quit() } }
       }
@@ -100,6 +108,8 @@ struct MenuContent: View {
           Button(Copy.appMenuOpenSetup) { show("setup") }
         } else if n.action == "Update" && on == nil {
           Button(Copy.appMenuUpdateNow) { update() }
+        } else if GithubConnect.actions.contains(n.action) && on == nil {
+          GithubConnect(action: n.action, org: s.github?.org ?? "", act: act)
         } else if !n.action.isEmpty {
           Button(n.action) { steps(Open.fix(n.action == "Update" ? Open.updateThere : n.action, mac: n.mac, here: on == nil)) }
         }
@@ -138,8 +148,20 @@ struct MenuContent: View {
     Diagnose.show(.about, name: name, on: on)
   }
 
-  private func remove(_ me: String) {
-    act { await Person.ask(["op": "command", "event": ["type": "remove"]], me: me, on: me, action: "remove", id: me) }
+  // What Remove everything would delete, read before the choice is shown; if it can't be read, the one choice.
+  private func askRemove() {
+    Task { @MainActor in
+      let r = await Agent.ask(["op": "remove-plan"])
+      data = r.ok ? r.ours ?? [] : []
+      removing = true
+    }
+  }
+
+  // Remove everything's yes names the data it deletes (src/shell/person.ts proofId), so the sheet says it and its size.
+  private func remove(_ me: String, everything: Bool) {
+    let event: [String: Any] = everything ? ["type": "remove", "everything": true] : ["type": "remove"]
+    let reason = everything ? Copy.appSheetRemoveEverything(mac: me, size: TartData.text(TartData.total(data))) : nil
+    act { await Person.ask(["op": "command", "event": event], me: me, on: me, action: "remove", id: everything ? "\(me);everything" : me, reason: reason) }
   }
 
   private func act(_ send: @escaping @MainActor () async -> Reply) {
@@ -352,6 +374,28 @@ struct RowActions: View {
         }
       }
   }
+}
+
+// Connect GitHub, here: the org, then the same connect-github command taskbox connect github sends. What follows
+// (your browser, then connected, or why not with this button again) is the engine's, on the GitHub jobs row.
+struct GithubConnect: View {
+  static let actions: Set<String> = ["Connect GitHub", "Reconnect GitHub"]
+  let action: String
+  @State var org: String
+  let act: (@escaping @MainActor () async -> Reply) -> Void
+
+  var body: some View {
+    TextField(Copy.appGithubOrg, text: $org).textFieldStyle(.roundedBorder).frame(width: 150)
+      .help(Copy.appGithubOrgHelp).onSubmit(connect)
+    Button(action, action: connect).disabled(org.trimmingCharacters(in: .whitespaces).isEmpty).help(Copy.appGithubOrgHelp)
+  }
+
+  private func connect() {
+    let org = self.org.trimmingCharacters(in: .whitespaces)
+    if !org.isEmpty { act { await GithubConnect.send(org: org) } }
+  }
+
+  @MainActor static func send(org: String) async -> Reply { await Agent.send(["type": "connect-github", "org": org]) }
 }
 
 // A service this Mac offers, in its state: "GitHub jobs: Waiting for setup, GitHub isn't connected yet".

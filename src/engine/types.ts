@@ -64,6 +64,7 @@ export type NeedState = (typeof NEED_STATES)[number];
 export const CONNECTING: readonly NeedState[] = ["waiting-for-browser", "created"];
 // What a need is, as the shell last judged it. org: the GitHub org the last connect was for. attempt and until:
 // the connect under way (only while it is connecting): when it started, which its facts name, and its lease.
+// connectFailed: the last connect failed, and its words stay until the person connects again or GitHub is connected.
 export interface NeedRec {
   state: NeedState;
   detail?: string;
@@ -71,6 +72,7 @@ export interface NeedRec {
   org?: string;
   attempt?: number;
   until?: number;
+  connectFailed?: true;
 }
 
 // The services a Mac offers, each in one state, computed from its needs, the checks and the pause; never stored.
@@ -203,6 +205,9 @@ interface InstallRec {
   version: string;
   account?: Account;
   setup: Record<SetupStep, { state: StepState; detail?: string }>;
+  // While removing: whether the person chose Remove everything (taskbox's VMs and images go too), and the step the
+  // shell is on, in words, for the headline.
+  removal?: { everything: boolean; step?: string };
 }
 
 interface AdmissionRec {
@@ -223,6 +228,7 @@ export interface StatusAnswer {
   // "updating": a Mac on v4.0.0-rc.5 or earlier, swapping in a new version with taskbox's own updater.
   install: InstallState | "updating";
   updateTo?: string;
+  removing?: string; // the step a removal is on. Older Macs leave it out.
   setup?: { n: number; of: number; waiting?: string };
   admission: AdmissionState;
   generation: number; // the pause generation: a resume from a peer carries the one it saw (A4)
@@ -339,7 +345,8 @@ export type Command =
   | { type: "pause"; by: By }
   | { type: "pause-now"; by: By }
   | { type: "resume"; by: By; generation: number }
-  | { type: "remove"; by: By; now?: boolean }
+  // everything: taskbox's VMs and images go too (Remove everything), not only taskbox itself.
+  | { type: "remove"; by: By; now?: boolean; everything?: boolean }
   | { type: "cancel-setup"; by: By }
   | { type: "set-up-again"; by: By; account: Account; boundAccountGone: boolean }
   | { type: "submit"; by: By; item: ItemSpec }
@@ -384,6 +391,8 @@ export type Fact =
   | { type: "account-read"; account: Account }
   | { type: "app-trashed" }
   | { type: "removal-done" }
+  // What a removal is doing now, in words (lifecycle.ts): shown as the headline's detail until it is done.
+  | { type: "removal-step"; text: string }
   | { type: "agent-started"; version: string; alive: string[] }
   // The Mac slept (or the clock jumped) for ms: the shell saw no turn for that long. Every lease moves on by it.
   | { type: "woke"; slept: number }
@@ -464,8 +473,7 @@ export type Effect =
   | { do: "announce"; what: "installed" | "version" | "removed" }
   | { do: "unregister-agent" }
   | { do: "delete-own-files" }
-  | { do: "run-removal" }
-  | { do: "ask-keep-images" }
+  | { do: "run-removal"; everything: boolean }
   | { do: "notify"; text: string }
   | { do: "ask-approval"; id: string }
   | { do: "tell"; mac: string; id: string; text: string }
@@ -489,6 +497,6 @@ export type Effect =
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files",
-  "run-removal", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
+  "run-removal", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
   "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "connect-github", "log", "log-bug",
 ];
