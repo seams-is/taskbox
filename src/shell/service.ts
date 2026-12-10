@@ -364,6 +364,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, wait: (ms) => p.clock.sleep(ms), ...(p.data ? { data: p.data } : {}), ending: () => (made ? busyWith(made.model) : 0) }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
+    ...(u ? { restartDue: () => u.restartDue() } : {}),
     ...(p.connect ? { connect: p.connect } : {}),
     update: p.update ?? (async () => ({ ok: false, why: say("update.not-installed", { mac: await p.host.name() }) })),
   });

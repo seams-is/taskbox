@@ -4,7 +4,7 @@ enum Copy {
   // cli.ask-help (label)
   static let cliAskHelp = "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent"
   // cli.skew-restarting (progress)
-  static func cliSkewRestarting(was: String, mine: String) -> String { "taskbox's background process is \(was): it restarts on \(mine) when the running work ends." }
+  static func cliSkewRestarting(was: String, mine: String) -> String { "taskbox's background process is \(was): it restarts on \(mine) once no job or service is running. Queued work stays queued and starts after." }
   // cli.skew-still (label)
   static func cliSkewStill(version: String) -> String { "still \(version)" }
   // cli.skew-older (label)
