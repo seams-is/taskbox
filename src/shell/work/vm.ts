@@ -10,7 +10,7 @@ import { say } from "../../copy/copy.ts";
 import { OUTPUTS_MAX, sizeText, TIDY_EVERY_MS } from "../limits.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
-import { appendLog, type Folder, folderIn, freshFolder, NOTE } from "./folder.ts";
+import { appendLog, closeLog, type Folder, folderIn, freshFolder, NOTE } from "./folder.ts";
 import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { IMAGES, orderOf, sourceIn, sourceText } from "./order.ts";
@@ -488,6 +488,7 @@ export class VmExecutor implements Executor {
     }
     await this.remove(run.vm, run.ctx);
     this.runs.delete(run.vm);
+    if (run.f) closeLog(run.f);
   }
 
   async remove(vm: string, ctx: ExecutorCtx): Promise<void> {

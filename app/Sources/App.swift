@@ -8,7 +8,7 @@ struct TaskboxApp: App {
   @State private var feed = Feed.shared
 
   init() {
-    // A release outside /Applications registers and starts nothing: it offers to move or open, then quits.
+    // A release outside ~/Applications and /Applications registers and starts nothing: it offers to move or open, then quits.
     if !Placement.runs(team: Placement.ownTeam(), bundle: Bundle.main.bundleURL.resolvingSymlinksInPath().path) {
       NSApplication.shared.setActivationPolicy(.accessory)
       DockIcon.start()
@@ -83,17 +83,21 @@ enum Snapshotter {
   }
 }
 
-// The one window a release outside /Applications shows (Placement.swift): move it there, or open the copy
+// The one window a release outside both Applications folders shows (Placement.swift): move it there, or open the copy
 // that is there, or quit. Nothing else of taskbox runs in this instance.
 @MainActor
 enum Misplaced {
   static func run() -> Int32 {
     let fm = FileManager.default
     let here = Bundle.main.bundleURL.resolvingSymlinksInPath()
-    let dest = URL(fileURLWithPath: Placement.installed)
+    let installed = Placement.places.first { fm.fileExists(atPath: $0) }
+    let dest = URL(fileURLWithPath: Placement.destination(installed: installed, canWriteSystem: fm.isWritableFile(atPath: "/Applications"), home: Placement.home()))
     let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    let there = fm.fileExists(atPath: dest.path) ? Bundle(url: dest)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" : nil
-    let canWrite = fm.isWritableFile(atPath: "/Applications") && (there == nil || fm.isWritableFile(atPath: dest.path))
+    let there = installed != nil ? Bundle(url: dest)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" : nil
+    // ~/Applications may not be there yet: it is made, in the home folder.
+    let folder = dest.deletingLastPathComponent().path
+    let canWrite = (fm.isWritableFile(atPath: folder) || (!fm.fileExists(atPath: folder) && fm.isWritableFile(atPath: NSHomeDirectory())))
+      && (there == nil || fm.isWritableFile(atPath: dest.path))
     let offer = Placement.offer(mine: mine, installed: there, canWrite: canWrite)
 
     let a = NSAlert()
@@ -117,6 +121,7 @@ enum Misplaced {
       do {
         quitInstalled(dest)
         if there != nil { try fm.trashItem(at: dest, resultingItemURL: nil) }
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         // A copy macOS runs from a read-only place (App Translocation) can't be moved, only copied.
         do { try fm.moveItem(at: here, to: dest) } catch { try fm.copyItem(at: here, to: dest) }
       } catch {

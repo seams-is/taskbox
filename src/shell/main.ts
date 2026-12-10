@@ -1,14 +1,18 @@
 // taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
 // never uses sudo. A command names another Mac as its last word: taskbox pause taskbox-1.
-import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+//
+// One table (COMMANDS, below) holds every command: its name, arguments, flags, help line and handler. Help is
+// generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
+// in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
+import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
-import { BUG, LOG_PATH } from "./report.ts";
+import { LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
 import { checkLines, commandFor, hhmm, vmLines } from "./diagnose.ts";
@@ -38,95 +42,115 @@ export interface Io {
   unpack?(archive: string, dir: string, force?: boolean): Promise<string | undefined>;
 }
 
+
 // What every command that needs the background process says while it's stopped (quit, or not started yet).
-export const NOT_RUNNING = "taskbox isn't running on this Mac. Open Taskbox to start it, or run taskbox start.";
+export const NOT_RUNNING = say("cli.not-running");
 
 // The Ask first setting's words, the same in Taskbox's setup and menu (SetupView.swift, MenuContent.swift).
-export const ASK_HELP = "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent";
+export const ASK_HELP = say("cli.ask-help");
 
-export const USAGE = `taskbox: share this Mac's compute with your other Macs. A command acts on this Mac, or on
-the Mac named as its last word.
+type Flags = Record<string, string | true>;
+type Send = (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
-  taskbox status [MAC] [--json]          what each Mac is doing
-  taskbox watch --json                   the same, a line each time it changes
-  taskbox check [MAC] [--json]           what needs fixing, and how
-  taskbox log [MAC] [--since 1h] [--follow] [--json]
-                                         taskbox's own log: its last 100 lines, or those in the last
-                                         --since (90s, 30m, 2h); --follow prints each new line as it comes
-  taskbox report [MAC] [--json]          about, check, vm list, the log's last lines and the versions, in
-                                         one file here to attach to a bug report; keys and tokens cut out,
-                                         sent nowhere
-  taskbox restart [MAC] [--now]          restart taskbox there once no work runs; --now at once, ending
-                                         what runs
-  taskbox about [MAC] [--json]           which taskbox runs there, since when and why, and the Mac under it
-  taskbox vm list [MAC] [--json]         taskbox's VMs there, clones in progress included, and what each is for
-  taskbox vm stop VM [MAC]               stop and delete one (a job's VM: the job is cancelled)
-  taskbox exec [MAC] [--timeout 10m] [--json] -- COMMAND...
-                                         one command on that Mac as its taskbox account, no code sent: its
-                                         stdout and stderr here, and its exit status. It's host work: that Mac must offer
-                                         it, and with Ask first a person there approves it. Diagnosing a Mac:
-                                         docs/diagnose.md
-  taskbox setup [--offer LIST] [--yes] [--later]
-                                         set this Mac up; LIST: vm,host,github,no-secrets,ask,private or none.
-                                         --later: finish without Tailscale, and set it up before pairing
-  taskbox offer [LIST]                   what this Mac offers, or change it; no-secrets: it never takes secrets;
-                                         ask: ${ASK_HELP.replace("; ", ";\n                                         ")};
-                                         private: every job it takes is private (as run --private)
-  taskbox pause [--now] [MAC]            stop starting work (--now also cancels what runs)
-  taskbox resume [MAC]
+// What a command takes. A flag with an arg takes a value (--since 1h); required ones show before the arguments.
+interface Flag {
+  name: string;
+  arg?: string;
+  required?: true;
+  hidden?: true; // accepted, and left out of the help
+}
 
-  taskbox run --kind linux|macos|host [--on MAC] [--memory GB] [--out DIR [--force]] -- COMMAND...
-                                         sends the git repo you're in at HEAD (or --source DIR), runs COMMAND
-                                         in it, shows its log and exits with its exit status. What the job
-                                         leaves in out/ comes back into DIR, never over a file already
-                                         there (--force overwrites). --memory defaults to 4 (macOS 8);
-                                         --image IMAGE (a registry reference) replaces the kind's default;
-                                         --no-secrets: it never gets secrets; --detach: place it and return;
-                                         --id ID names it.
-                                         --private: only this Mac sees its steps, log and outputs (deleted
-                                         once fetched, or 24 h after it ends); every Mac still sees that
-                                         it runs, its size and who sent it. Not a sandbox: the box's own
-                                         person could still look at its files while it runs.
-  taskbox run --whole-mac --on MAC [-- COMMAND...]
-                                         hold a whole Mac for GPU- or memory-heavy apps, as its logged-in
-                                         user
-  taskbox job list [--all] [MAC]         open jobs and the last day's; --all: every job it still holds
-  taskbox job show|logs ID [MAC]         one job; logs follows it until it ends
-  taskbox job outputs ID DIR [MAC] [--force]
-                                         what it left in out/, into DIR (--force overwrites files there)
-  taskbox job cancel ID [MAC]            stop a job; taskbox job end ID [MAC] ends a workspace
+// The state a handler works with: what was typed, and the questions every command asks of the background process.
+interface Ctx {
+  io: Io;
+  now: () => number;
+  rest: string[]; // the words after the command's name
+  flags: Flags;
+  cmd: Command;
+  fail(why: string): number;
+  answer(r: Record<string, unknown>, what: string): number;
+  noMac(name: string): number; // a word that was meant as a Mac is none this one knows
+  look(): Promise<unknown>;
+  view(): Promise<Record<string, unknown>>;
+  macOf(ws: string[]): Promise<{ v: Record<string, unknown>; on: string | undefined; ws: string[] }>;
+  send: Send;
+}
 
-  taskbox serve DIR|REPO@REF PORT [--for 1h] [--domain HOST] [--on MAC] [-- COMMAND...]
-                                         a public URL for a server in its own Linux VM, closed --for after it goes live
-                                         (1 min to 24 h). Default: a Cloudflare quick tunnel, no account;
-                                         --domain HOST uses your own tunnel, its token in TUNNEL_TOKEN:
-                                         a tunnel for this alone, its token rotated once the service closes.
-                                         With no COMMAND, the files are served as they are.
-  taskbox services                       every Mac's services and their URLs
-  taskbox close ID / taskbox extend ID TIME   close a service, or give it more time, from any Mac
+interface Command {
+  name: string; // "status", or two words for a sub-command: "job list"
+  args?: string; // the words it takes, as help shows them: "[MAC]"
+  max?: number; // how many words it takes after its name; more are refused. Unset: the handler says
+  flags?: Flag[];
+  command?: true | "optional"; // takes -- COMMAND...
+  group: number; // help puts a blank line between groups
+  help: () => string;
+  more?: { usage: string; help: () => string }[]; // other ways to use it, as extra help rows
+  hidden?: true; // not in the help, and its flags aren't checked: it only says what to type
+  run(c: Ctx): Promise<number>;
+}
 
-  taskbox pair [MAC]                     pair with another Mac on this tailnet, by its tailnet name, once
-                                         its setup is done (both show the same code). With no MAC: pick one
-  taskbox pair cancel MAC
-  taskbox unpair MAC                     stop trusting a Mac (also one whose key changed)
-  Approving or denying work or a pairing is in Taskbox, with Touch ID or this Mac's password.
+const JSON_FLAG: Flag = { name: "json" };
 
-  taskbox quit [--yes]                   stop taskbox on this Mac (the menu's Quit): running work here ends,
-                                         after a confirmation (--yes skips it); it stays stopped until you
-                                         open Taskbox, run taskbox start, or log in again
-  taskbox start                          start it again
-  taskbox update [MAC]                   check for the newest release now and install it, here or on a
-                                         paired Mac (Taskbox also checks every hour by itself)
-  taskbox connect github                 connect GitHub for GitHub jobs: asks for the organisation, then
-                                         GitHub makes and installs this Mac's App in the browser; run
-                                         again, it reads GitHub again and opens what needs fixing
-  taskbox version                        (or taskbox --version)`;
+const sentence = (text: string) => `${text}.`;
+// A line printed under another: set in two spaces.
+const indent = (line: string) => `  ${line}`;
 
-type Args = { words: string[]; flags: Record<string, string | true> };
-const VALUE_FLAGS = new Set(["offer", "kind", "memory", "id", "on", "image", "for", "domain", "from", "source", "out", "timeout", "since"]);
+const flagText = (f: Flag) => `--${f.name}${f.arg ? ` ${f.arg}` : ""}`;
+
+// A command's usage, as the help and a refusal show it: taskbox log [MAC] [--since 1h] [--follow] [--json].
+export function usageOf(c: Command): string {
+  const flags = (c.flags ?? []).filter((f) => !f.hidden);
+  return [
+    "taskbox",
+    c.name,
+    ...flags.filter((f) => f.required).map(flagText),
+    c.args,
+    ...flags.filter((f) => !f.required).map((f) => `[${flagText(f)}]`),
+    c.command ? (c.command === "optional" ? "[-- COMMAND...]" : "-- COMMAND...") : undefined,
+  ].filter(Boolean).join(" ");
+}
+
+// Text in lines of at most width, broken between words; a [bracketed flag] is one word.
+const wrap = (text: string, width: number): string[] => {
+  const lines: string[] = [];
+  for (const w of text.match(/\[[^\]]*\]|\S+/g) ?? []) {
+    const last = lines.length - 1;
+    if (last >= 0 && lines[last]!.length + 1 + w.length <= width) lines[last] += ` ${w}`;
+    else lines.push(w);
+  }
+  return lines;
+};
+
+// The help: each command's usage and its line, from the table.
+const HELP_COL = 41;
+function helpRows(c: { usage: string; help: string }): string[] {
+  const words = wrap(c.help, 100 - HELP_COL);
+  const pad = " ".repeat(HELP_COL);
+  if (c.usage.length + 2 < HELP_COL) return [`  ${c.usage.padEnd(HELP_COL - 3)} ${words[0]}`, ...words.slice(1).map((l) => pad + l)];
+  // A usage too long for a line goes on to the next, set in.
+  return [...wrap(c.usage, 96).map((l, i) => (i ? `      ${l}` : `  ${l}`)), ...words.map((l) => pad + l)];
+}
+
+function usageText(): string {
+  const out = [...wrap(say("cli.help.intro"), 90), ""];
+  let group = 0;
+  for (const c of COMMANDS) {
+    if (c.hidden) continue;
+    if (group && c.group !== group) out.push(...(group === 4 ? [`  ${say("cli.help.approving")}`] : []), "");
+    group = c.group;
+    out.push(...helpRows({ usage: usageOf(c), help: c.help() }));
+    for (const m of c.more ?? []) out.push(...helpRows({ usage: m.usage, help: m.help() }));
+  }
+  return out.join("\n");
+}
+
+type Args = { words: string[]; flags: Flags };
+// The flags that take a value: every command's, so a value is read before the command is known.
+const valueFlags = () => new Set(COMMANDS.flatMap((c) => (c.flags ?? []).filter((f) => f.arg).map((f) => f.name)));
 export function parse(argv: string[]): Args {
   const words: string[] = [];
-  const flags: Record<string, string | true> = {};
+  const flags: Flags = {};
+  const valued = valueFlags();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--") {
@@ -135,7 +159,7 @@ export function parse(argv: string[]): Args {
     }
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
-      flags[k] = v ?? (VALUE_FLAGS.has(k) ? (argv[++i] ?? "") : true);
+      flags[k] = v ?? (valued.has(k) ? (argv[++i] ?? "") : true);
     } else words.push(a);
   }
   return { words, flags };
@@ -151,7 +175,7 @@ export function offersOf(list: string): Offers | string {
     else if (w === "no-secrets") o.noSecrets = true;
     else if (w === "ask") o.ask = true;
     else if (w === "private") o.private = true;
-    else return `"${w}" isn't something a Mac offers: vm, host, github, no-secrets, ask, private or none`;
+    else return say("cli.offer.unknown", { word: w });
   }
   return o;
 }
@@ -206,19 +230,17 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
   ...Object.entries((v.peerServices as Record<string, ServiceRow[]> | undefined) ?? {}).flatMap(([mac, list]) => list.map((s) => ({ mac, s }))),
 ];
 
+
 // One code, the same on both Macs: the person compares them, and approves in Taskbox on each, which asks for
 // Touch ID or the password (the CLI can't). grants: what pairing lets peer do here (pairingGrant), as Taskbox says.
-export const pairingLine = (peer: string, code: string, grants?: string) =>
-  `Pairing with ${peer} · Code ${spaced(code)} · Taskbox shows this code on both Macs. If they match, approve in Taskbox on each (Touch ID or the Mac's password); if not, deny.${grants ? `\n  ${grants}` : ""}`;
+export const pairingLine = (peer: string, code: string, grants?: string) => `${say("cli.pairing", { peer, code: spaced(code) })}${grants ? `\n  ${grants}` : ""}`;
 
 class Stop extends Error {}
 
 // When the background process answering isn't this version: after an install, it restarts once no work runs.
 export const agentSkew = (r: Record<string, unknown>, mine: string, who: string): string => {
-  const was = typeof r.agent === "string" ? `still ${r.agent}` : "an older version";
-  return r.restartDue === mine
-    ? `taskbox's background process is ${was}: it restarts on ${mine} when the running work ends.`
-    : `taskbox's background process is ${was}, but ${who} is ${mine}. Taskbox restarts it on ${mine} once no work runs: open Taskbox if it isn't open.`;
+  const was = typeof r.agent === "string" ? say("cli.skew-still", { version: r.agent }) : say("cli.skew-older");
+  return r.restartDue === mine ? say("cli.skew-restarting", { was, mine }) : say("cli.skew-restart-later", { was, who, mine });
 };
 
 export async function main(argv: string[], io: Io, now: () => number): Promise<number> {
@@ -250,10 +272,27 @@ export async function main(argv: string[], io: Io, now: () => number): Promise<n
   }
 }
 
+// The command a command line names: two words for a sub-command (job list), else one.
+const find = (words: string[]): Command | undefined => COMMANDS.find((c) => c.name === words.slice(0, 2).join(" ")) ?? COMMANDS.find((c) => c.name === words[0]);
+
 async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   const { words, flags } = parse(argv);
-  const [cmd, ...rest] = words;
   const fail = (why: string) => (io.out(why), 1);
+  if (words.length === 0 && flags.version === true) return io.out(io.version ?? say("cli.unknown-version")), 0;
+  if (words.length === 0) return io.out(USAGE), 0;
+  const cmd = find(words);
+  if (!cmd) return fail([say("cli.unknown-command", { cmd: words[0]! }), USAGE].join("\n\n"));
+  // taskbox COMMAND --help: that command's usage and what it does.
+  if (flags.help === true && !cmd.hidden) return io.out(helpRows({ usage: usageOf(cmd), help: cmd.help() }).join("\n")), 0;
+  const rest = words.slice(cmd.name.split(" ").length);
+  if (!cmd.hidden) {
+    const known = new Set((cmd.flags ?? []).map((f) => f.name));
+    for (const k of Object.keys(flags)) {
+      if (k === "--" ? cmd.command : known.has(k)) continue;
+      return fail(say("cli.bad-flag", { flag: k === "--" ? "--" : `--${k}`, cmd: cmd.name, usage: usageOf(cmd) }));
+    }
+    if (cmd.max !== undefined && rest.length > cmd.max) return fail(say("cli.extra-arg", { word: rest[cmd.max]!, cmd: cmd.name, usage: usageOf(cmd) }));
+  }
   const answer = (r: Record<string, unknown>, what: string): number => (r.ok ? (io.out(what), 0) : fail(whyOf(r)));
   // The person looks: GitHub is read again in the background; what shows now is the last read, with its time
   // (an agent too old for it says no; that's fine).
@@ -270,298 +309,412 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     const last = ws[ws.length - 1];
     return { v, on: last && names.includes(last) ? last : undefined, ws: last && names.includes(last) ? ws.slice(0, -1) : ws };
   };
-  const send = async (event: Record<string, unknown>, on?: string, extra: Record<string, unknown> = {}) => io.call({ op: "command", event, ...(on ? { on } : {}), ...extra });
+  const send: Send = async (event, on, extra = {}) => io.call({ op: "command", event, ...(on ? { on } : {}), ...extra });
+  const noMac = (name: string) => fail(say("cli.no-mac", { mac: name }));
+  return cmd.run({ io, now, rest, flags, cmd, fail, answer, noMac, look, view, macOf, send });
+}
 
-  if (cmd === undefined && flags.version === true) return io.out(io.version ?? "unknown"), 0;
-  switch (cmd) {
-    case undefined:
-    case "help":
-      io.out(USAGE);
+type JobRow = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean };
+const said = (i: JobRow) => progressText(i) ?? i.reason;
+const privately = (i: JobRow) => (i.private ? ` ${say("cli.job.private")}` : "");
+const jobRow = (i: JobRow) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${privately(i)}${said(i) ? `: ${said(i)}` : ""}`;
+
+// What a job command reads: the Mac it names, and that Mac's jobs, with the older ones a page at a time.
+async function jobSide(c: Ctx) {
+  const { v, on, ws } = await c.macOf(c.rest);
+  const items: JobRow[] = on ? ((v.peerItems as Record<string, JobRow[]>)[on] ?? []) : (v.items as JobRow[]);
+  const here = on ?? String(v.name);
+  const onText = on ? ` ${on}` : "";
+  // Jobs that finished more than a day ago aren't in status: the items op reads them, a page at a time.
+  const older = async (q: Record<string, unknown>): Promise<{ ok: true; items: JobRow[]; next?: unknown } | { ok: false; why: string }> => {
+    const r = await c.io.call({ op: "items", ...q, ...(on ? { on } : {}) });
+    return r.ok ? { ok: true, items: Array.isArray(r.items) ? (r.items as JobRow[]) : [], ...(r.next ? { next: r.next } : {}) } : { ok: false, why: whyOf(r) };
+  };
+  return { v, on, ws, items, here, onText, older };
+}
+
+async function jobList(c: Ctx): Promise<number> {
+  const { v, on, items, here, onText, older } = await jobSide(c);
+  if (c.flags.all) {
+    let n = 0;
+    for (let before: unknown; ; ) {
+      const r = await older(before ? { before } : {});
+      if (!r.ok) return c.fail(r.why);
+      for (const i of r.items) c.io.out(jobRow(i)), n++;
+      if (!r.next) break;
+      before = r.next;
+    }
+    if (!n) c.io.out(say("cli.job.nothing", { mac: here }));
+    return 0;
+  }
+  if (!items.length) c.io.out(say("cli.job.nothing", { mac: here }));
+  for (const i of items) c.io.out(jobRow(i));
+  const left = Number((on ? (v.peerOlder as Record<string, number> | undefined)?.[on] : v.older) ?? 0);
+  if (left) c.io.out(say("cli.job.older", { n: left, on: onText }));
+  return 0;
+}
+
+async function jobShow(c: Ctx): Promise<number> {
+  const { on, ws, items, here, onText, older } = await jobSide(c);
+  const id = ws[0];
+  if (!id) return c.fail(say("cli.job.usage-id", { sub: "show" }));
+  let i = items.find((x) => x.id === id);
+  if (!i) {
+    const r = await older({ id });
+    if (!r.ok) return c.fail(r.why);
+    i = r.items.find((x) => x.id === id);
+  }
+  if (!i) return c.fail(say("cli.job.not-found", { id, mac: here, on: onText }));
+  // The checklist comes with its log, which only the Mac that sent it and the Mac that ran it may read. END: none
+  // of the log's text, only where it stands.
+  const r = await c.io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });
+  const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
+  const first = p?.steps[0]?.at;
+  const time = first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` ${say("cli.job.for", { time: took(c.now() - first) })}` : "";
+  c.io.out(say("cli.job.line", { id, mac: here, state: i.state, time, kind: i.kind, from: i.from, private: privately(i), said: said(i) ? `: ${said(i)}` : "" }));
+  // Private, and this isn't the Mac that sent it: the Mac that ran it says why there's no checklist.
+  if (!r.ok && i.private) c.io.out(indent(whyOf(r)));
+  if (!p?.steps.length) return 0;
+  for (const l of checklist(p, c.now())) c.io.out(indent(l));
+  c.io.out(indent(say("cli.job.steps-note", { id, on: onText, verb: r.final === true ? say("cli.job.prints") : say("cli.job.follows") })));
+  return 0;
+}
+
+// job logs, outputs, cancel and end name a job first.
+async function jobWith(c: Ctx, sub: "logs" | "outputs" | "cancel" | "end"): Promise<number> {
+  const { on, ws, onText } = await jobSide(c);
+  const id = ws[0];
+  if (!id) return c.fail(say("cli.job.usage-id", { sub }));
+  if (sub === "logs") return (await follow(c.io, id, on)) ? 0 : 1;
+  if (sub === "outputs") {
+    if (!ws[1]) return c.fail(say("cli.job.usage-outputs", { id, on: onText }));
+    return (await outputs(c.io, id, ws[1], on, c.flags.force === true)) ? 0 : 1;
+  }
+  return c.answer(await c.send({ type: sub, id }, on), sub === "end" ? say("cli.job.ending", { id }) : say("cli.job.cancelling", { id }));
+}
+
+// Sets this Mac up, answering what it asks: the background process says what it needs, and goes on once it has it.
+async function setup(c: Ctx): Promise<number> {
+  const { io, flags } = c;
+  let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
+  if (typeof offers === "string") return c.fail(offers);
+  let account = flags.yes === true;
+  let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : undefined;
+  for (;;) {
+    const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...(tailscale ? { tailscale } : {}) });
+    if (tailscale === "install") tailscale = undefined;
+    if (!r.ok) return c.fail(whyOf(r));
+    for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(indent(`${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`));
+    if (r.installed) {
+      io.out(say("cli.setup.done"));
+      for (const o of (r.offered as OfferRow[] | undefined) ?? []) io.out(offeredLine({ ...o, name: OFFER_NAMES[o.type], word: OFFER_WORDS[o.state] }));
       return 0;
-    case "status": {
-      await look();
-      const first = await io.call({ op: "view" });
+    }
+    const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
+    if (!ask) return io.out(say("cli.setup.waiting")), 0;
+    if (ask.tailscale) {
+      if (!io.tty) return io.out(say("cli.setup.tailscale-waiting")), 0;
+      const t = (await io.prompt(`${say("cli.setup.tailscale-prompt")} `)).trim().toLowerCase();
+      tailscale = t === "later" ? "later" : t === "again" ? "install" : undefined;
+      continue;
+    }
+    if (!io.tty) return c.fail(say("cli.setup.needs-answers", { yes: ask.account ? " --yes" : "" }));
+    if (ask.offers && !offers) {
+      io.out(say("cli.setup.ask-line", { help: ASK_HELP }));
+      offers = offersOf((await io.prompt(`${say("cli.setup.offers-prompt")} `)).trim() || "none");
+      if (typeof offers === "string") return c.fail(offers);
+    }
+    if (ask.account && !account) {
+      const yes = (await io.prompt(`${say("cli.setup.account-prompt", { account: ask.account })} `)).trim().toLowerCase();
+      if (yes !== "yes" && yes !== "y") return c.fail(say("cli.setup.account-no"));
+      account = true;
+    }
+  }
+}
+
+async function offer(c: Ctx): Promise<number> {
+  const { v, on, ws } = await c.macOf(c.rest);
+  if (on && on !== v.name) return c.fail(say("cli.offer.other-mac", { mac: on }));
+  if (!ws[0]) {
+    // No list: what this Mac offers now, as a list the command takes, and how to change it.
+    const now = (v.offers as Offers | undefined) ?? (offersOf("none") as Offers);
+    const words = (["vm", "host", "github", "noSecrets", "ask", "private"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
+    c.io.out(say("cli.offer.now", { mac: String(v.name), list: words.join(",") || "none" }));
+    c.io.out(say("cli.offer.how"));
+    return 0;
+  }
+  const o = offersOf(ws[0]);
+  if (typeof o === "string") return c.fail(o);
+  return c.answer(await c.send({ type: "set-offers", offers: o }, on), say("cli.offer.set", { mac: on ?? "this Mac", list: ws[0] }));
+}
+
+async function pauseOrResume(c: Ctx): Promise<number> {
+  const { v, on } = await c.macOf(c.rest);
+  if (c.cmd.name === "pause") return c.answer(await c.send({ type: c.flags.now ? "pause-now" : "pause" }, on), say("cli.paused", { mac: on ?? String(v.name) }));
+  const generation = on ? (v.generations as Record<string, number>)[on] : (v.generation as number);
+  if (generation === undefined) return c.fail(say("cli.not-read", { mac: on! }));
+  return c.answer(await c.send({ type: "resume", generation }, on), say("cli.resumed", { mac: on ?? String(v.name) }));
+}
+
+// A command on this Mac or the Mac it names, which prints what the background process answers: the shared shape
+// of check, about, report, restart, update and vm list. ask builds the request, show prints the answer.
+async function onMac(c: Ctx, o: { ask: (on: string | undefined, v: Record<string, unknown>) => Record<string, unknown>; show: (r: Record<string, unknown>, on: string | undefined, v: Record<string, unknown>) => void; look?: boolean; json?: (r: Record<string, unknown>) => unknown }): Promise<number> {
+  const { v, on, ws } = await c.macOf(c.rest);
+  if (ws[0]) return c.noMac(ws[0]);
+  if (o.look && !on) await c.look();
+  const r = await c.io.call(o.ask(on, v));
+  if (!r.ok) return c.fail(whyOf(r));
+  if (c.flags.json && o.json) return c.io.out(JSON.stringify(o.json(r))), 0;
+  o.show(r, on, v);
+  return 0;
+}
+
+export const COMMANDS: Command[] = [
+  {
+    name: "status", args: "[MAC]", max: 1, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.status"),
+    async run(c) {
+      await c.look();
+      const first = await c.io.call({ op: "view" });
       // Stopped is a state, not a failure: status says it, and how to start it.
-      if (!first.ok && first.stopped === true) return io.out(flags.json ? JSON.stringify({ ok: true, stopped: true, why: whyOf(first) }) : `This Mac: Stopped. ${whyOf(first)}`), 0;
-      const v = await view();
-      if (flags.json) return io.out(JSON.stringify(v)), 0;
-      for (const l of show(v, now(), rest[0])) io.out(l);
+      if (!first.ok && first.stopped === true) return c.io.out(c.flags.json ? JSON.stringify({ ok: true, stopped: true, why: whyOf(first) }) : say("cli.status.stopped", { why: whyOf(first) })), 0;
+      const v = await c.view();
+      if (c.flags.json) return c.io.out(JSON.stringify(v)), 0;
+      for (const l of show(v, c.now(), c.rest[0])) c.io.out(l);
       return 0;
-    }
-    case "watch":
-      await io.stream({ op: "watch" }, (v) => io.out(flags.json ? JSON.stringify(v) : show(v, now()).join("\n")));
+    },
+  },
+  {
+    name: "watch", max: 0, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.watch"),
+    async run(c) {
+      await c.io.stream({ op: "watch" }, (v) => c.io.out(c.flags.json ? JSON.stringify(v) : show(v, c.now()).join("\n")));
       return 0;
-    case "setup": {
-      let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
-      if (typeof offers === "string") return fail(offers);
-      let account = flags.yes === true;
-      let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : undefined;
-      for (;;) {
-        const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...(tailscale ? { tailscale } : {}) });
-        if (tailscale === "install") tailscale = undefined;
-        if (!r.ok) return fail(whyOf(r));
-        for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(`  ${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-        if (r.installed) {
-          io.out("taskbox is set up on this Mac.");
-          for (const o of (r.offered as OfferRow[] | undefined) ?? []) io.out(offeredLine({ ...o, name: OFFER_NAMES[o.type], word: OFFER_WORDS[o.state] }));
-          return 0;
-        }
-        const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
-        if (!ask) return io.out("Setup is waiting for the step above and goes on by itself once it's met; taskbox status shows it."), 0;
-        if (ask.tailscale) {
-          if (!io.tty) return io.out("Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later"), 0;
-          const t = (await io.prompt("Press Return once Tailscale is up, type again to open its installer again, or later to set it up before pairing: ")).trim().toLowerCase();
-          tailscale = t === "later" ? "later" : t === "again" ? "install" : undefined;
-          continue;
-        }
-        if (!io.tty) return fail(`Setup needs answers: taskbox setup --offer LIST${ask.account ? " --yes" : ""}`);
-        if (ask.offers && !offers) {
-          io.out(`ask: ${ASK_HELP}`);
-          offers = offersOf((await io.prompt("What does this Mac offer? vm, host, github, no-secrets, ask, or none: ")).trim() || "none");
-          if (typeof offers === "string") return fail(offers);
-        }
-        if (ask.account && !account) {
-          const yes = (await io.prompt(`taskbox will run work as ${ask.account}. Other Macs will run host work in this account's files. Use this account? (yes/no) `)).trim().toLowerCase();
-          if (yes !== "yes" && yes !== "y") return fail(`Log in as the account taskbox should use, and run taskbox setup there.`);
-          account = true;
-        }
-      }
-    }
-    case "offer": {
-      const { v, on, ws } = await macOf(rest);
-      if (on && on !== v.name) return fail(`To change what ${on} offers, use the taskbox menu on ${on}.`);
-      if (!ws[0]) {
-        // No list: what this Mac offers now, as a list the command takes, and how to change it.
-        const now = (v.offers as Offers | undefined) ?? (offersOf("none") as Offers);
-        const words = (["vm", "host", "github", "noSecrets", "ask", "private"] as const).filter((k) => now[k]).map((k) => (k === "noSecrets" ? "no-secrets" : k));
-        io.out(`${v.name} offers ${words.join(",") || "none"}`);
-        io.out("To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none");
-        return 0;
-      }
-      const o = offersOf(ws[0]);
-      if (typeof o === "string") return fail(o);
-      return answer(await send({ type: "set-offers", offers: o }, on), `${on ?? "this Mac"} now offers ${ws[0]}`);
-    }
-    case "pause":
-    case "resume": {
-      const { v, on } = await macOf(rest);
-      if (cmd === "pause") return answer(await send({ type: flags.now ? "pause-now" : "pause" }, on), `Paused ${on ?? v.name}`);
-      const generation = on ? (v.generations as Record<string, number>)[on] : (v.generation as number);
-      if (generation === undefined) return fail(`taskbox hasn't read ${on} yet: try again in 15 s`);
-      return answer(await send({ type: "resume", generation }, on), `Resumed ${on ?? v.name}`);
-    }
-    case "run":
-      return runJob(io, flags, send);
-    case "check": {
-      const { on } = await macOf(rest);
-      if (!on) await look();
-      const r = await io.call({ op: "checks", ...(on ? { on } : {}) });
-      if (!r.ok) return fail(whyOf(r));
-      if (flags.json) return io.out(JSON.stringify(r)), 0;
-      for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [])) io.out(l);
-      return 0;
-    }
-    case "log": {
-      const { on, ws } = await macOf(rest);
-      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-      return log(io, flags, on);
-    }
-    case "restart": {
-      const { v, on, ws } = await macOf(rest);
-      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-      const r = await io.call({ op: "restart", ...(flags.now ? { now: true } : {}), ...(on ? { on } : {}) });
-      return r.ok ? (io.out(`${on ?? v.name}: ${r.said}.`), 0) : fail(whyOf(r));
-    }
-    case "report": {
-      const { on, ws } = await macOf(rest);
-      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-      const r = await io.call({ op: "report", by: `the CLI, taskbox ${io.version ?? "unknown"}`, ...(on ? { on } : {}) });
-      if (!r.ok) return fail(whyOf(r));
-      if (flags.json) return io.out(JSON.stringify({ ok: true, path: r.path, text: r.text })), 0;
-      io.out(`Saved ${on ? `${on}'s` : "this Mac's"} report: ${r.path}`);
-      io.out("Keys and tokens are cut out of it, and it went nowhere: read it, then attach it to your bug report.");
-      return 0;
-    }
-    case "about": {
-      const { on, ws } = await macOf(rest);
-      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-      const r = await io.call({ op: "about", ...(on ? { on } : {}) });
-      if (!r.ok) return fail(whyOf(r));
-      if (flags.json) return io.out(JSON.stringify(r.about)), 0;
-      for (const l of (r.lines as string[] | undefined) ?? []) io.out(l);
-      return 0;
-    }
-    case "vm": {
-      const [sub, ...more] = rest;
-      const { v, on, ws } = await macOf(more);
-      if (sub === "list") {
-        if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-        const r = await io.call({ op: "vms", ...(on ? { on } : {}) });
-        if (!r.ok) return fail(whyOf(r));
-        if (flags.json) return io.out(JSON.stringify(r)), 0;
-        for (const l of vmLines(String(r.name), (r.vms as { name: string; state: string; progress?: string; for: string; since?: number }[]) ?? [])) io.out(l);
-        return 0;
-      }
-      if (sub === "stop") {
-        if (!ws[0]) return fail("taskbox vm stop VM [MAC]: taskbox vm list names them");
-        const r = await io.call({ op: "vm-stop", vm: ws[0], ...(on ? { on } : {}) });
-        return r.ok ? (io.out(`${on ?? v.name}: ${r.said}`), 0) : fail(whyOf(r));
-      }
-      return fail("taskbox vm list [MAC], or taskbox vm stop VM [MAC]");
-    }
-    case "exec": {
-      const { on, ws } = await macOf(rest);
-      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with. taskbox exec [MAC] -- COMMAND...`);
-      return exec(io, now, flags, send, on);
-    }
-    case "job": {
-      const [sub, ...more] = rest;
-      const { v, on, ws } = await macOf(more);
-      type Row = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean };
-      const items: Row[] = on ? ((v.peerItems as Record<string, Row[]>)[on] ?? []) : (v.items as Row[]);
-      const said = (i: Row) => progressText(i) ?? i.reason;
-      const row = (i: Row) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${i.private ? " (private)" : ""}${said(i) ? `: ${said(i)}` : ""}`;
-      // Jobs that finished more than a day ago aren't in status: the items op reads them, a page at a time.
-      const older = async (q: Record<string, unknown>): Promise<{ ok: true; items: Row[]; next?: unknown } | { ok: false; why: string }> => {
-        const r = await io.call({ op: "items", ...q, ...(on ? { on } : {}) });
-        return r.ok ? { ok: true, items: Array.isArray(r.items) ? (r.items as Row[]) : [], ...(r.next ? { next: r.next } : {}) } : { ok: false, why: whyOf(r) };
-      };
-      if (sub === "list") {
-        if (flags.all) {
-          let n = 0;
-          for (let before: unknown; ; ) {
-            const r = await older(before ? { before } : {});
-            if (!r.ok) return fail(r.why);
-            for (const i of r.items) io.out(row(i)), n++;
-            if (!r.next) break;
-            before = r.next;
-          }
-          if (!n) io.out(`Nothing on ${on ?? v.name}.`);
-          return 0;
-        }
-        if (!items.length) io.out(`Nothing on ${on ?? v.name}.`);
-        for (const i of items) io.out(row(i));
-        const left = Number((on ? (v.peerOlder as Record<string, number> | undefined)?.[on] : v.older) ?? 0);
-        if (left) io.out(`${left} finished more than a day ago: taskbox job list --all${on ? ` ${on}` : ""} lists them.`);
-        return 0;
-      }
-      const id = ws[0];
-      if (!id) return fail(`taskbox job ${sub ?? "show"} ID`);
-      if (sub === "show") {
-        let i = items.find((x) => x.id === id);
-        if (!i) {
-          const r = await older({ id });
-          if (!r.ok) return fail(r.why);
-          i = r.items.find((x) => x.id === id);
-        }
-        if (!i) return fail(`No ${id} on ${on ?? v.name}: taskbox job list --all${on ? ` ${on}` : ""} lists every job it holds.`);
-        // The checklist comes with its log, which only the Mac that sent it and the box may read. END: none of
-        // the log's text, only where it stands.
-        const r = await io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });
-        const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
-        const first = p?.steps[0]?.at;
-        io.out(`${id} on ${on ?? v.name}: ${i.state}${first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` for ${took(now() - first)}` : ""}, ${i.kind}, from ${i.from}${i.private ? " (private)" : ""}${said(i) ? `: ${said(i)}` : ""}`);
-        // Private, and this isn't the Mac that sent it: the box says why there's no checklist.
-        if (!r.ok && i.private) io.out(`  ${whyOf(r)}`);
-        if (!p?.steps.length) return 0;
-        for (const l of checklist(p, now())) io.out(`  ${l}`);
-        io.out(`  The steps are what the job reports. taskbox job logs ${id}${on ? ` ${on}` : ""} ${r.final === true ? "prints" : "follows"} its log.`);
-        return 0;
-      }
-      if (sub === "logs") return (await follow(io, id, on)) ? 0 : 1;
-      if (sub === "outputs") {
-        if (!ws[1]) return fail(`taskbox job outputs ${id} DIR${on ? ` ${on}` : ""}: the folder its outputs go into`);
-        return (await outputs(io, id, ws[1], on, flags.force === true)) ? 0 : 1;
-      }
-      if (sub === "cancel" || sub === "end") return answer(await send({ type: sub, id }, on), `${sub === "end" ? "Ending" : "Cancelling"} ${id}`);
-      return fail("taskbox job list, show, logs, outputs, cancel or end");
-    }
-    case "serve":
-      return serve(io, now, rest, flags);
-    case "services": {
-      const v = await view();
-      const list = servicesOf(v).filter((x) => !rest[0] || x.mac === rest[0]);
-      if (!list.length) return io.out("No services."), 0;
+    },
+  },
+  {
+    name: "check", args: "[MAC]", max: 1, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.check"),
+    run: (c) => onMac(c, {
+      look: true,
+      ask: (on) => ({ op: "checks", ...(on ? { on } : {}) }),
+      json: (r) => r,
+      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [])) c.io.out(l); },
+    }),
+  },
+  {
+    name: "log", args: "[MAC]", max: 1, flags: [{ name: "since", arg: "1h" }, { name: "follow" }, JSON_FLAG], group: 1, help: () => say("cli.help.log"),
+    async run(c) {
+      const { on, ws } = await c.macOf(c.rest);
+      if (ws[0]) return c.noMac(ws[0]);
+      return log(c.io, c.flags, on);
+    },
+  },
+  {
+    name: "report", args: "[MAC]", max: 1, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.report"),
+    run: (c) => onMac(c, {
+      ask: (on) => ({ op: "report", by: say("cli.report.by", { version: c.io.version ?? say("cli.unknown-version") }), ...(on ? { on } : {}) }),
+      json: (r) => ({ ok: true, path: r.path, text: r.text }),
+      show: (r, on) => {
+        c.io.out(say("cli.report.saved", { whose: on ? `${on}'s` : "this Mac's", path: String(r.path) }));
+        c.io.out(say("cli.report.note"));
+      },
+    }),
+  },
+  {
+    name: "restart", args: "[MAC]", max: 1, flags: [{ name: "now" }], group: 1, help: () => say("cli.help.restart"),
+    run: (c) => onMac(c, {
+      ask: (on) => ({ op: "restart", ...(c.flags.now ? { now: true } : {}), ...(on ? { on } : {}) }),
+      show: (r, on, v) => c.io.out(sentence(say("cli.said", { mac: on ?? String(v.name), said: String(r.said) }))),
+    }),
+  },
+  {
+    name: "about", args: "[MAC]", max: 1, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.about"),
+    run: (c) => onMac(c, {
+      ask: (on) => ({ op: "about", ...(on ? { on } : {}) }),
+      json: (r) => r.about,
+      show: (r) => { for (const l of (r.lines as string[] | undefined) ?? []) c.io.out(l); },
+    }),
+  },
+  {
+    name: "vm list", args: "[MAC]", max: 1, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.vm-list"),
+    run: (c) => onMac(c, {
+      ask: (on) => ({ op: "vms", ...(on ? { on } : {}) }),
+      json: (r) => r,
+      show: (r) => { for (const l of vmLines(String(r.name), (r.vms as { name: string; state: string; progress?: string; for: string; since?: number }[]) ?? [])) c.io.out(l); },
+    }),
+  },
+  {
+    name: "vm stop", args: "VM [MAC]", max: 2, group: 1, help: () => say("cli.help.vm-stop"),
+    async run(c) {
+      const { v, on, ws } = await c.macOf(c.rest);
+      if (!ws[0]) return c.fail(say("cli.vm.stop-usage"));
+      const r = await c.io.call({ op: "vm-stop", vm: ws[0], ...(on ? { on } : {}) });
+      return r.ok ? (c.io.out(say("cli.said", { mac: on ?? String(v.name), said: String(r.said) })), 0) : c.fail(whyOf(r));
+    },
+  },
+  { name: "vm", hidden: true, group: 1, help: () => "", run: async (c) => c.fail(say("cli.vm.usage")) },
+  {
+    name: "exec", args: "[MAC]", max: 1, flags: [{ name: "timeout", arg: "10m" }, JSON_FLAG], command: true, group: 1, help: () => say("cli.help.exec"),
+    async run(c) {
+      const { on, ws } = await c.macOf(c.rest);
+      if (ws[0]) return c.fail([say("cli.no-mac", { mac: ws[0] }), say("cli.exec.usage")].join(" "));
+      return exec(c.io, c.now, c.flags, c.send, on);
+    },
+  },
+  {
+    name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
+    run: setup,
+  },
+  { name: "offer", args: "[LIST]", max: 2, group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
+  { name: "pause", args: "[MAC]", max: 1, flags: [{ name: "now" }], group: 1, help: () => say("cli.help.pause"), run: pauseOrResume },
+  { name: "resume", args: "[MAC]", max: 1, group: 1, help: () => say("cli.help.resume"), run: pauseOrResume },
+
+  {
+    name: "run", max: 0, group: 2, command: true, help: () => say("cli.help.run"),
+    flags: [
+      { name: "kind", arg: "linux|macos|host", required: true },
+      { name: "on", arg: "MAC" }, { name: "memory", arg: "GB" }, { name: "out", arg: "DIR" }, { name: "force" }, { name: "source", arg: "DIR" },
+      { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" },
+      { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
+    ],
+    more: [{ usage: "taskbox run --whole-mac --on MAC [-- COMMAND...]", help: () => say("cli.help.run-whole") }],
+    run: (c) => runJob(c.io, c.flags, c.send),
+  },
+  { name: "job list", args: "[MAC]", max: 1, flags: [{ name: "all" }], group: 2, help: () => say("cli.help.job-list"), run: jobList },
+  { name: "job show", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-show"), run: jobShow },
+  { name: "job logs", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-logs"), run: (c) => jobWith(c, "logs") },
+  { name: "job outputs", args: "ID DIR [MAC]", max: 3, flags: [{ name: "force" }], group: 2, help: () => say("cli.help.job-outputs"), run: (c) => jobWith(c, "outputs") },
+  { name: "job cancel", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-cancel"), run: (c) => jobWith(c, "cancel") },
+  { name: "job end", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-end"), run: (c) => jobWith(c, "end") },
+  { name: "job", hidden: true, group: 2, help: () => "", run: async (c) => c.fail(say("cli.job.usage")) },
+
+  {
+    name: "serve", args: "DIR|REPO@REF PORT", max: 2, group: 3, help: () => say("cli.help.serve"),
+    command: "optional", flags: [{ name: "for", arg: "1h" }, { name: "domain", arg: "HOST" }, { name: "on", arg: "MAC" }, { name: "memory", arg: "GB", hidden: true }, { name: "id", arg: "ID", hidden: true }, { name: "image", arg: "IMAGE", hidden: true }],
+    run: (c) => serve(c.io, c.now, c.rest, c.flags),
+  },
+  {
+    name: "services", args: "[MAC]", max: 1, group: 3, help: () => say("cli.help.services"),
+    async run(c) {
+      const v = await c.view();
+      const list = servicesOf(v).filter((x) => !c.rest[0] || x.mac === c.rest[0]);
+      if (!list.length) return c.io.out(say("cli.services.none")), 0;
       for (const { mac, s } of list) {
         const open = s.state === "starting" || s.state === "live";
-        io.out(`${mac.padEnd(14)} ${s.id.padEnd(16)} ${s.state.padEnd(9)} ${s.url ?? ""}${open ? `  closes ${hhmm(s.until)}${s.state === "starting" && s.reason ? `  ${s.reason}` : ""}` : s.reason ? `  ${s.reason}` : ""}`);
+        const closes = open ? `  ${say("cli.services.closes", { time: hhmm(s.until) })}${s.state === "starting" && s.reason ? `  ${s.reason}` : ""}` : s.reason ? `  ${s.reason}` : "";
+        const row = `${mac.padEnd(14)} ${s.id.padEnd(16)} ${s.state.padEnd(9)} ${s.url ?? ""}${closes}`;
+        c.io.out(row);
       }
       return 0;
-    }
-    case "close":
-    case "extend": {
-      const [id, time] = rest;
-      if (!id || (cmd === "extend" && !time)) return fail(cmd === "close" ? "taskbox close ID" : "taskbox extend ID TIME, such as 30m or 2h");
-      const forMs = cmd === "extend" ? durationOf(time!) : 0;
-      if (forMs === undefined) return fail(`${time} isn't a time: use 90s, 30m or 2h`);
-      const v = await view();
-      const held = servicesOf(v).find((x) => x.s.id === id && (x.s.state === "starting" || x.s.state === "live"));
-      if (!held) return fail(`No open service ${id} on this Mac or a paired one. taskbox services lists them.`);
-      const on = held.mac === v.name ? undefined : held.mac;
-      if (cmd === "close") return answer(await send({ type: "close", id }, on), `Closing ${id} on ${held.mac}`);
-      return answer(await send({ type: "extend", id, forMs }, on), `${id} on ${held.mac} now closes ${forMs >= 60_000 ? `${Math.round(forMs / 60_000)} min` : `${forMs / 1000} s`} later`);
-    }
-    case "approve":
-    case "deny": {
-      const { ws } = await macOf(rest);
-      // Only a person approves, and only Taskbox.app can ask them: any process can run the CLI.
-      return fail(`The CLI can't ${cmd}: it needs a person. Open Taskbox's menu in the menu bar and choose ${cmd === "approve" ? "Approve" : "Deny"}${ws[0] ? ` under ${ws[0]}` : ""}, in "Needs you", then use Touch ID or the Mac's password.`);
-    }
-    case "pair": {
-      if (rest[0] === "confirm") {
-        // A person approves, and only Taskbox.app can ask them: any process can run the CLI.
-        return fail("Approving a pairing needs a person: Taskbox shows the pairing on this Mac. Check its code matches the other Mac's, then choose Approve and use Touch ID or the Mac's password.");
-      }
-      if (rest[0] === "cancel") {
-        if (!rest[1]) return fail("taskbox pair cancel MAC");
-        return answer(await send({ type: "cancel-pairing", peer: rest[1] }), `Stopped pairing with ${rest[1]}`);
-      }
-      if (!rest[0]) for (const l of show(await view(), now()).filter((l) => l.startsWith("Pairing"))) io.out(l);
-      return pairPicked(io, now, rest[0]);
-    }
-    case "unpair": {
-      if (!rest[0]) return fail("taskbox unpair MAC");
-      const r = await send({ type: "unpair", peer: rest[0] });
-      if (r.ok) return io.out(`Unpaired from ${rest[0]}. ${unpairEnds(rest[0])}`), 0;
+    },
+  },
+  { name: "close", args: "ID", max: 1, group: 3, help: () => say("cli.help.close"), run: closeOrExtend },
+  { name: "extend", args: "ID TIME", max: 2, group: 3, help: () => say("cli.help.extend"), run: closeOrExtend },
+
+  {
+    name: "pair", args: "[MAC]", max: 1, group: 4, help: () => say("cli.help.pair"),
+    async run(c) {
+      if (!c.rest[0]) for (const l of show(await c.view(), c.now()).filter((l) => l.startsWith("Pairing"))) c.io.out(l);
+      return pairPicked(c.io, c.now, c.rest[0]);
+    },
+  },
+  {
+    name: "pair cancel", args: "MAC", max: 1, group: 4, help: () => say("cli.help.pair-cancel"),
+    async run(c) {
+      if (!c.rest[0]) return c.fail(say("cli.pair.cancel-usage"));
+      return c.answer(await c.send({ type: "cancel-pairing", peer: c.rest[0] }), say("cli.pair.cancelled", { mac: c.rest[0] }));
+    },
+  },
+  // A person approves, and only Taskbox.app can ask them: any process can run the CLI.
+  { name: "pair confirm", hidden: true, group: 4, help: () => "", run: async (c) => c.fail(say("cli.pair.confirm-person")) },
+  {
+    name: "unpair", args: "MAC", max: 1, group: 4, help: () => say("cli.help.unpair"),
+    async run(c) {
+      const mac = c.rest[0];
+      if (!mac) return c.fail(say("cli.unpair.usage"));
+      const r = await c.send({ type: "unpair", peer: mac });
+      if (r.ok) return c.io.out(say("cli.unpair.done", { mac, ends: unpairEnds(mac) })), 0;
       // A Mac whose key changed is forgotten here rather than told: it no longer proves it is that Mac.
-      const f = await send({ type: "forget", peer: rest[0] });
-      return f.ok ? (io.out(`Forgot ${rest[0]}, whose key had changed`), 0) : fail(whyOf(r));
-    }
-    case "version":
-      io.out(io.version ?? "unknown");
-      return 0;
-    case "update": {
-      const { on, ws } = await macOf(rest);
-      if (ws[0]) return fail(`No Mac called ${ws[0]} here: taskbox status lists this Mac and the ones it's paired with.`);
-      const r = await io.call({ op: "update", ...(on ? { on } : {}) });
-      if (!r.ok) return fail(whyOf(r));
-      return io.out(`${on ? `${on}: ` : ""}Taskbox is checking for the newest release. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about${on ? ` ${on}` : ""} shows its version.`), 0;
-    }
-    case "connect": {
-      if (rest[0] !== "github") return fail("taskbox connects only GitHub: taskbox connect github");
-      if (!io.connectGithub || !io.tty) return fail("Connect GitHub needs a person at this Mac's screen: its browser makes the App.");
-      const v = await view();
-      const org = rest[1] ?? io.connectedOrg?.() ?? (await io.prompt("Which GitHub organisation's jobs should this Mac run? ")).trim();
-      if (!org) return fail("No organisation given, so nothing was made.");
-      const ok = await io.connectGithub(org, String(v.name));
-      await look();
+      const f = await c.send({ type: "forget", peer: mac });
+      return f.ok ? (c.io.out(say("cli.unpair.forgot", { mac })), 0) : c.fail(whyOf(r));
+    },
+  },
+  { name: "approve", hidden: true, group: 4, help: () => "", run: refuseApproval },
+  { name: "deny", hidden: true, group: 4, help: () => "", run: refuseApproval },
+
+  {
+    name: "quit", args: "", flags: [{ name: "yes" }, { name: "force", hidden: true }], group: 5, help: () => say("cli.help.quit"),
+    async run(c) {
+      if (c.rest.length) return c.fail(say("cli.acts-here", { cmd: "quit", mac: c.rest[0]! }));
+      return quit(c.io, c.flags.yes === true || c.flags.force === true);
+    },
+  },
+  {
+    name: "start", group: 5, help: () => say("cli.help.start"),
+    async run(c) {
+      if (c.rest.length) return c.fail(say("cli.acts-here", { cmd: "start", mac: c.rest[0]! }));
+      if ((await c.io.call({ op: "view" })).ok) return c.io.out(say("cli.start.already")), 0;
+      if (!c.io.start) return c.fail(say("cli.start.cant"));
+      c.io.out(say("cli.start.opening"));
+      const r = await c.io.start();
+      return r.ok ? (c.io.out(say("cli.start.running")), 0) : c.fail(r.why);
+    },
+  },
+  {
+    name: "update", args: "[MAC]", max: 1, group: 5, help: () => say("cli.help.update"),
+    run: (c) => onMac(c, {
+      ask: (on) => ({ op: "update", ...(on ? { on } : {}) }),
+      show: (_, on) => c.io.out([on ? `${on}:` : "", say("cli.update.started", { on: on ? ` ${on}` : "" })].filter(Boolean).join(" ")),
+    }),
+  },
+  {
+    name: "connect", args: "github", max: 2, group: 5, help: () => say("cli.help.connect"),
+    async run(c) {
+      if (c.rest[0] !== "github") return c.fail(say("cli.connect.only-github"));
+      if (!c.io.connectGithub || !c.io.tty) return c.fail(say("cli.connect.needs-person"));
+      const v = await c.view();
+      const org = c.rest[1] ?? c.io.connectedOrg?.() ?? (await c.io.prompt(`${say("cli.connect.prompt")} `)).trim();
+      if (!org) return c.fail(say("cli.connect.no-org"));
+      const ok = await c.io.connectGithub(org, String(v.name));
+      await c.look();
       return ok ? 0 : 1;
-    }
-    case "remove":
-      return fail("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
-    case "quit":
-    case "start": {
-      if (rest.length) return fail(`taskbox ${cmd} acts on this Mac only: run it on ${rest[0]}, or use Taskbox's menu there.`);
-      if (cmd === "quit") return quit(io, flags.yes === true || flags.force === true);
-      if ((await io.call({ op: "view" })).ok) return io.out("taskbox is already running on this Mac."), 0;
-      if (!io.start) return fail("This taskbox can't start itself: open Taskbox.");
-      io.out("Opening Taskbox, which starts taskbox on this Mac…");
-      const r = await io.start();
-      return r.ok ? (io.out("taskbox is running on this Mac."), 0) : fail(r.why);
-    }
-    default:
-      return fail(`taskbox doesn't know "${cmd}".\n\n${USAGE}`);
-  }
+    },
+  },
+  { name: "remove", hidden: true, group: 5, help: () => "", run: async (c) => c.fail(say("cli.remove.menu")) },
+  {
+    name: "version", max: 0, group: 5, help: () => say("cli.help.version"),
+    run: async (c) => (c.io.out(c.io.version ?? say("cli.unknown-version")), 0),
+  },
+  {
+    name: "help", args: "[COMMAND]", max: 2, group: 5, help: () => say("cli.help.help"),
+    async run(c) {
+      const one = find(c.rest);
+      if (one && !one.hidden) return c.io.out(helpRows({ usage: usageOf(one), help: one.help() }).join("\n")), 0;
+      return c.io.out(USAGE), 0;
+    },
+  },
+];
+
+// The help, from the table.
+export const USAGE = usageText();
+
+async function closeOrExtend(c: Ctx): Promise<number> {
+  const cmd = c.cmd.name;
+  const [id, time] = c.rest;
+  if (!id || (cmd === "extend" && !time)) return c.fail(cmd === "close" ? say("cli.close.usage") : say("cli.extend.usage"));
+  const forMs = cmd === "extend" ? durationOf(time!) : 0;
+  if (forMs === undefined) return c.fail(say("cli.extend.bad-time", { time: time! }));
+  const v = await c.view();
+  const held = servicesOf(v).find((x) => x.s.id === id && (x.s.state === "starting" || x.s.state === "live"));
+  if (!held) return c.fail(say("cli.service.none-open", { id }));
+  const on = held.mac === v.name ? undefined : held.mac;
+  if (cmd === "close") return c.answer(await c.send({ type: "close", id }, on), say("cli.close.closing", { id, mac: held.mac }));
+  return c.answer(await c.send({ type: "extend", id, forMs }, on), say("cli.extend.done", { id, mac: held.mac, later: forMs >= 60_000 ? `${Math.round(forMs / 60_000)} min` : `${forMs / 1000} s` }));
+}
+
+// Only a person approves, and only Taskbox.app can ask them: any process can run the CLI.
+async function refuseApproval(c: Ctx): Promise<number> {
+  const { ws } = await c.macOf(c.rest);
+  const approve = c.cmd.name === "approve";
+  return c.fail(say("cli.person-only", { verb: c.cmd.name, action: approve ? "Approve" : "Deny", under: ws[0] ? ` under ${ws[0]}` : "" }));
 }
 
 // taskbox quit, as the menu's Quit: with work running it says what ends and asks (--yes: don't ask), then
@@ -569,23 +722,23 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
 export const QUIT_GONE_MS = 60_000;
 async function quit(io: Io, yes: boolean): Promise<number> {
   let r = await io.call({ op: "quit", ...(yes ? { force: true } : {}) });
-  if (!r.ok && r.stopped === true) return io.out("taskbox isn't running on this Mac, so there's nothing to quit."), 0;
+  if (!r.ok && r.stopped === true) return io.out(say("cli.quit.not-running")), 0;
   if (!r.ok && r.confirm === true) {
     io.out(whyOf(r));
-    for (const e of (r.ends as string[] | undefined) ?? []) io.out(`  - ${e}`);
-    if (!io.tty) return io.out("Nothing was stopped. To quit anyway: taskbox quit --yes"), 1;
-    const a = (await io.prompt("Quit taskbox and end this work? (yes/no) ")).trim().toLowerCase();
-    if (a !== "yes" && a !== "y") return io.out("taskbox is still running; nothing was stopped."), 1;
+    for (const e of (r.ends as string[] | undefined) ?? []) io.out(indent(say("cli.quit.end-item", { what: e })));
+    if (!io.tty) return io.out(say("cli.quit.nothing-stopped")), 1;
+    const a = (await io.prompt(`${say("cli.quit.prompt")} `)).trim().toLowerCase();
+    if (a !== "yes" && a !== "y") return io.out(say("cli.quit.still-running")), 1;
     r = await io.call({ op: "quit", force: true });
   }
   if (!r.ok) return io.out(whyOf(r)), 1;
-  if (((r.ends as string[] | undefined) ?? []).length) io.out("Ending the running work…");
+  if (((r.ends as string[] | undefined) ?? []).length) io.out(say("cli.quit.ending"));
   for (let waited = 0; waited < QUIT_GONE_MS; waited += 500) {
     const v = await io.call({ op: "view" });
-    if (!v.ok && v.stopped === true) return io.out("taskbox has quit on this Mac. Open Taskbox or run taskbox start to start it again."), 0;
+    if (!v.ok && v.stopped === true) return io.out(say("cli.quit.gone")), 0;
     await io.sleep(500);
   }
-  return io.out(`taskbox was asked to quit but is still running after ${QUIT_GONE_MS / 1000} s. taskbox log says what it's doing; if it doesn't stop, this is ${BUG}.`), 1;
+  return io.out(say("cli.quit.stuck", { secs: QUIT_GONE_MS / 1000 })), 1;
 }
 
 // taskbox log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until
@@ -593,17 +746,17 @@ async function quit(io: Io, yes: boolean): Promise<number> {
 async function log(io: Io, flags: Record<string, string | true>, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
   const sinceMs = typeof flags.since === "string" ? durationOf(flags.since) : undefined;
-  if (flags.since !== undefined && !sinceMs) return fail(`--since ${flags.since === true ? "" : flags.since} isn't a time: use 90s, 30m or 2h`);
+  if (flags.since !== undefined && !sinceMs) return fail(say("cli.log.bad-since", { since: flags.since === true ? "" : flags.since }));
   const at = on ? { on } : {};
   const print = (r: Record<string, unknown>) => (flags.json ? io.out(JSON.stringify(r)) : r.tail ? io.out(String(r.tail)) : undefined);
   const r = await io.call({ op: "log", ...at, ...(sinceMs ? { sinceMs } : {}) });
   if (!r.ok) return fail(whyOf(r));
-  if (!flags.json && r.cut) io.out(`(earlier lines left out: taskbox sends at most 64 KB of its log. All of it is ${LOG_PATH}${on ? ` on ${on}` : ""}.)`);
-  if (!flags.json && !r.tail && !flags.follow) io.out(sinceMs ? `Nothing in taskbox's log${on ? ` on ${on}` : ""} in the last ${flags.since}.` : "taskbox's log is empty.");
+  if (!flags.json && r.cut) io.out(say("cli.log.cut", { path: LOG_PATH, on: on ? ` on ${on}` : "" }));
+  if (!flags.json && !r.tail && !flags.follow) io.out(sinceMs ? say("cli.log.none-since", { on: on ? ` on ${on}` : "", since: String(flags.since) }) : say("cli.log.empty"));
   else print(r);
   if (!flags.follow) return 0;
   for (let end = Number(r.end); ; ) {
-    if (!Number.isSafeInteger(end)) return fail(`taskbox${on ? ` on ${on}` : " here"} can't follow its log: update it`);
+    if (!Number.isSafeInteger(end)) return fail(say("cli.log.cant-follow", { where: on ? ` on ${on}` : " here" }));
     const n = await io.call({ op: "log", offset: end, ...at });
     if (!n.ok) return fail(whyOf(n));
     if (n.tail) print(n);
@@ -621,14 +774,14 @@ export const TIMED_OUT = 124; // as timeout(1) exits
 async function exec(io: Io, now: () => number, flags: Record<string, string | true>, send: (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
-  if (!command.length) return fail("taskbox exec [MAC] -- COMMAND...: the command to run");
+  if (!command.length) return fail(say("cli.exec.usage"));
   const limit = flags.timeout === undefined ? EXEC_MS : typeof flags.timeout === "string" ? durationOf(flags.timeout) : undefined;
-  if (!limit) return fail(`--timeout ${flags.timeout === true ? "" : flags.timeout} isn't a time: use 90s, 10m or 1h`);
+  if (!limit) return fail(say("cli.exec.bad-timeout", { timeout: flags.timeout === true ? "" : String(flags.timeout) }));
   const id = `exec-${randomBytes(8).toString("hex")}`;
   const where = on ?? "this Mac";
   const item: ItemSpec = { id, kind: "host", memoryGB: 0, shape: "job" };
   const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
-  if (!r.ok) return fail(`${where} didn't take it: ${whyOf(r)}`);
+  if (!r.ok) return fail(say("cli.exec.not-taken", { where, why: whyOf(r) }));
   const t0 = now();
   // The command's stdout here on stdout, its stderr on stderr, and taskbox's words around it on stderr too.
   const stdout: string[] = [];
@@ -643,8 +796,8 @@ async function exec(io: Io, now: () => number, flags: Record<string, string | tr
   if (end.state === "timeout") {
     const c = await send({ type: "cancel", id }, on);
     state = "cancelled";
-    reason = `ran past --timeout ${typeof flags.timeout === "string" ? flags.timeout : "10m"}${c.ok ? "" : `, and cancelling it failed: ${whyOf(c)}`}`;
-    if (!flags.json) err(`taskbox: ${id} ${reason}${c.ok ? ": cancelled" : ""}`);
+    reason = `${say("cli.exec.ran-past", { timeout: typeof flags.timeout === "string" ? flags.timeout : "10m" })}${c.ok ? "" : say("cli.exec.cancel-failed", { why: whyOf(c) })}`;
+    if (!flags.json) err(say("cli.exec.cancelled", { id, reason, cancelled: c.ok ? ": cancelled" : "" }));
     code = TIMED_OUT;
   } else {
     const exit = /^exit (\d+)$/.exec(end.reason ?? "");
@@ -654,7 +807,7 @@ async function exec(io: Io, now: () => number, flags: Record<string, string | tr
   return code;
 }
 
-const whyOf = (r: Record<string, unknown>): string => (typeof r.why === "string" && r.why ? r.why : `taskbox's background process answered without a reason: ${BUG}`);
+const whyOf = (r: Record<string, unknown>): string => (typeof r.why === "string" && r.why ? r.why : say("cli.no-reason"));
 
 // Memory a job gets when it names none: a Linux VM, a macOS VM, the box itself (no declared limit).
 export const DEFAULT_MEMORY_GB: Record<WorkKind, number> = { linux: 4, macos: 8, host: 0 };
@@ -666,20 +819,20 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   const whole = flags["whole-mac"] === true;
   const workspace = whole || flags.workspace === true;
   const kind = (flags.kind ?? (whole ? "host" : undefined)) as WorkKind;
-  if (!kinds.includes(kind)) return fail("--kind linux, macos or host: where it runs (a Linux or macOS VM, or the Mac itself)");
-  if (whole && kind !== "host") return fail("--whole-mac holds the Mac itself: leave out --kind, or use --kind host");
+  if (!kinds.includes(kind)) return fail(say("cli.run.kind"));
+  if (whole && kind !== "host") return fail(say("cli.run.whole-kind"));
   const memoryGB = flags.memory === undefined ? DEFAULT_MEMORY_GB[kind] : Number(flags.memory);
-  if (!Number.isFinite(memoryGB) || memoryGB < 0) return fail("--memory GB: how much memory it needs");
+  if (!Number.isFinite(memoryGB) || memoryGB < 0) return fail(say("cli.run.memory"));
   if (kind !== "host" && memoryGB < VM_MEMORY_MIN_GB) return fail(say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB }));
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
-  if (!workspace && !command.length) return fail("taskbox run --kind KIND -- COMMAND...: the command to run");
+  if (!workspace && !command.length) return fail(say("cli.run.command"));
   const image = kind === "host" ? undefined : typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES[kind];
-  if (image !== undefined && imageProblem(image)) return fail(`--image ${image}: ${imageProblem(image)}`);
-  if (flags.out !== undefined && (typeof flags.out !== "string" || !flags.out)) return fail("--out DIR: the folder its outputs go into");
-  if (flags.out && (workspace || flags.detach)) return fail("--out waits for the job's end: leave out --detach, or fetch them later with taskbox job outputs ID DIR");
+  if (image !== undefined && imageProblem(image)) return fail(say("cli.run.image", { image, why: imageProblem(image)! }));
+  if (flags.out !== undefined && (typeof flags.out !== "string" || !flags.out)) return fail(say("cli.run.out"));
+  if (flags.out && (workspace || flags.detach)) return fail(say("cli.run.out-detach"));
   const priv = flags.private === true;
   // A private job's id is random: a name chosen for it could say what it is about.
-  if (priv && flags.id !== undefined) return fail("--private gives the job a random id, so its name says nothing about it: leave out --id");
+  if (priv && flags.id !== undefined) return fail(say("cli.run.private-id"));
   const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(8).toString("hex")}`;
   const on = typeof flags.on === "string" ? flags.on : undefined;
   const where = on ?? "this Mac";
@@ -688,12 +841,12 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (typeof flags.source === "string" || !workspace) {
     const p = io.pack ? await io.pack(typeof flags.source === "string" ? flags.source : undefined) : undefined;
     if (p && "why" in p) return fail(p.why);
-    if (!p) io.out("No code sent: this folder isn't in a git repo. --source DIR sends a folder.");
+    if (!p) io.out(say("cli.run.no-code"));
     else {
       try {
-        io.out(`Sending ${p.what} to ${where}...`);
+        io.out(say("cli.run.sending", { what: p.what, where }));
         const u = await io.upload!({ op: "upload", size: p.size, sha256: p.sha256, ...(on ? { on } : {}) }, p.file);
-        if (!u.ok) return fail(`The code didn't reach ${where}: ${whyOf(u)}`);
+        if (!u.ok) return fail(say("cli.run.not-reached", { where, why: whyOf(u) }));
       } finally {
         p.drop();
       }
@@ -706,15 +859,16 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (!r.ok) return fail(whyOf(r));
   const state = ((r.status as StatusAnswer | undefined)?.items ?? []).find((i) => i.id === id)?.state;
   const later = on ? ` ${on}` : "";
-  io.out(`${id} placed on ${where}${priv ? ", private: only this Mac sees its steps, log and outputs" : ""}${state === "asking" ? `: waiting for a person to approve it in Taskbox's menu on ${where}` : ""}.`);
+  const placed = `${say("cli.run.placed", { id, where })}${priv ? say("cli.run.placed-private") : ""}${state === "asking" ? say("cli.run.placed-asking", { where }) : ""}.`;
+  io.out(placed);
   if (workspace) {
     // The address taskbox reached it on: a bare name may resolve to another tailnet node.
     const at = on && typeof r.address === "string" ? r.address : undefined;
-    if (whole) io.out(`Once it runs, ${where} is yours${at ? `: reach it with Screen Sharing (vnc://${at}) or ssh ${at}, as its logged-in user` : on ? ", as its logged-in user, over Screen Sharing or ssh" : ""}. New jobs wait meanwhile.`);
-    io.out(`taskbox job show ${id}${later} shows it; taskbox job end ${id}${later} ends it.`);
+    if (whole) io.out(say("cli.run.whole-yours", { where, how: at ? say("cli.run.whole-at", { at }) : on ? say("cli.run.whole-remote") : "" }));
+    io.out(say("cli.run.workspace-next", { id, later }));
     return 0;
   }
-  if (flags.detach) return io.out(`taskbox job logs ${id}${later} follows it; taskbox job outputs ${id} DIR${later} brings back its out/ folder.`), 0;
+  if (flags.detach) return io.out(say("cli.run.detached", { id, later })), 0;
   const end = await follow(io, id, on);
   if (!end) return 1;
   if (typeof flags.out === "string" && !(await outputs(io, id, flags.out, on, flags.force === true))) return 1;
@@ -742,7 +896,7 @@ export function checklist(p: JobProgress, now: number): string[] {
     const how = s.state === "doing" ? `${took(now - s.at)} so far` : s.state === "skipped" ? "skipped" : `${took((s.end ?? now) - s.at)}${s.state === "stopped" ? ", stopped" : s.state === "failed" ? ", failed" : ""}`;
     return `${MARKS[s.state] ?? "?"} ${s.name.padEnd(width)}  ${how}`;
   });
-  if (p.more) out.push(`… and ${p.more.toLocaleString("en")} more step${p.more === 1 ? "" : "s"}, in its log`);
+  if (p.more) out.push(say("cli.checklist.more", { n: p.more.toLocaleString("en"), steps: p.more === 1 ? say("cli.checklist.step") : say("cli.checklist.steps") }));
   if (p.percent !== undefined) out.push(`${p.percent}%${p.text ? `, ${p.text}` : ""}`);
   return out;
 }
@@ -757,7 +911,7 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
     if (o.over?.()) return { state: "timeout" };
     const r = await io.call({ op: "logs", id, offset, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) });
     if (!r.ok) {
-      note(`${whyOf(r)}${on ? `. taskbox job logs ${id} ${on} follows it again.` : ""}`);
+      note(on ? say("cli.follow.again", { why: whyOf(r), id, on }) : whyOf(r));
       return undefined;
     }
     const text = String(r.text ?? "");
@@ -766,10 +920,10 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
     const state = String(r.state);
     if (r.final === true) {
       const reason = typeof r.reason === "string" ? r.reason : undefined;
-      note(`taskbox: ${id} ${state}${reason ? `: ${reason}` : ""}`);
+      note(say("cli.follow.ended", { id, state, reason: reason ? `: ${reason}` : "" }));
       return { state, ...(reason ? { reason } : {}) };
     }
-    if (state !== said && (state === "asking" || state === "waiting")) note(`taskbox: ${id} is ${state === "asking" ? "waiting for a person to approve it" : "waiting for room"}...`);
+    if (state !== said && (state === "asking" || state === "waiting")) note(state === "asking" ? say("cli.follow.asking", { id }) : say("cli.follow.waiting", { id }));
     said = state;
     if (!text) await io.sleep(1_000);
   }
@@ -782,10 +936,10 @@ async function outputs(io: Io, id: string, dir: string, on?: string, force = fal
   if (!r.ok) return io.out(whyOf(r)), false;
   const why = await io.unpack!(String(r.file), resolve(dir), force);
   if (why) return io.out(why), false;
-  io.out(`${id}'s outputs are in ${resolve(dir)}`);
+  io.out(say("cli.outputs.in", { id, dir: resolve(dir) }));
   if (r.private === true) {
     const got = await io.call({ op: "outputs-got", id, ...(on ? { on } : {}) });
-    if (!got.ok) io.out(`${on ?? "This Mac"} keeps a copy until 24 h after ${id} ended, as it couldn't be told they arrived: ${whyOf(got)}`);
+    if (!got.ok) io.out(say("cli.outputs.kept", { where: on ?? "This Mac", id, why: whyOf(got) }));
   }
   return true;
 }
@@ -795,24 +949,24 @@ async function outputs(io: Io, id: string, dir: string, on?: string, force = fal
 async function serve(io: Io, now: () => number, rest: string[], flags: Record<string, string | true>): Promise<number> {
   const fail = (why: string) => (io.out(why), 1);
   const [from, portText] = rest;
-  if (!from || !portText) return fail("taskbox serve DIR|REPO@REF PORT: a folder on this Mac, or a public repo at a commit, and the server's port");
+  if (!from || !portText) return fail(say("cli.serve.usage"));
   const port = Number(portText);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return fail(`${portText} isn't a port: 1 to 65535`);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return fail(say("cli.serve.bad-port", { port: portText }));
   const forMs = typeof flags.for === "string" ? durationOf(flags.for) : SERVICE_DEFAULT_MS;
-  if (forMs === undefined) return fail(`--for ${flags.for} isn't a time: use 30m or 2h (at most 24h)`);
+  if (forMs === undefined) return fail(say("cli.serve.bad-for", { time: String(flags.for) }));
   const on = typeof flags.on === "string" ? flags.on : undefined;
   const dir = io.folder?.(from);
   const repo = dir ? undefined : repoOf(from);
-  if (!dir && !repo) return fail(`${from} is neither a folder on this Mac nor a repo at a commit (owner/name@COMMIT)`);
+  if (!dir && !repo) return fail(say("cli.serve.bad-from", { from }));
   const wide = dir ? serveFolderProblem(dir, homedir()) : undefined;
   if (wide) return fail(wide);
-  if (dir && on) return fail(`A folder is served from this Mac only. Push it, then: taskbox serve OWNER/REPO@COMMIT ${port} --on ${on}`);
+  if (dir && on) return fail(say("cli.serve.folder-here", { port, on }));
   const domain = typeof flags.domain === "string" ? flags.domain.toLowerCase() : undefined;
   const exit: ServiceExit = domain ? "cloudflare-named" : "cloudflare-quick";
   const token = domain ? io.env?.("TUNNEL_TOKEN") : undefined;
-  if (domain && !token) return fail(`--domain needs your tunnel's token in TUNNEL_TOKEN (cloudflared's own variable), and the tunnel routing ${domain} to http://localhost:${port}`);
+  if (domain && !token) return fail(say("cli.serve.no-token", { domain, port }));
   const memoryGB = flags.memory === undefined ? 2 : Number(flags.memory);
-  if (!(memoryGB > 0)) return fail("--memory GB: how much memory its VM gets");
+  if (!(memoryGB > 0)) return fail(say("cli.serve.memory"));
   const id = typeof flags.id === "string" ? flags.id : `svc-${randomBytes(3).toString("hex")}`;
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   const service: ServiceSpec = { id, port, memoryGB, forMs, exit, ...(domain ? { domain, token: true } : {}) };
@@ -821,8 +975,8 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const r = await io.call({ op: "command", event: { type: "serve", service }, payload, ...(on ? { on } : {}), ...(token ? { token } : {}) });
   if (!r.ok) return fail(whyOf(r));
   const where = on ?? "this Mac";
-  io.out(`${id}: starting on ${where} in its own Linux VM...`);
-  if (domain) io.out(`  Your tunnel's token goes to cloudflared in the VM, not to your server. Use a tunnel made for ${domain} alone, and rotate its token in Cloudflare once the service closes.`);
+  io.out(say("cli.serve.starting", { id, where }));
+  if (domain) io.out(indent(say("cli.serve.token-note", { domain })));
   // While its image downloads it says how far, and the wait counts from the last word it gave.
   let said = "";
   let heard = t0;
@@ -833,15 +987,15 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
     if (s?.state === "starting" && s.reason && s.reason !== said) {
       said = s.reason;
       heard = now();
-      io.out(`  ${said}`);
+      io.out(indent(said));
     }
     if (s?.state === "live") {
       io.out(s.url!);
-      io.out(`  live in ${((now() - t0) / 1000).toFixed(1)} s on ${where}; closes at ${hhmm(s.until)}. taskbox close ${id}, or taskbox extend ${id} 30m`);
+      io.out(indent(say("cli.serve.live", { secs: ((now() - t0) / 1000).toFixed(1), where, time: hhmm(s.until), id })));
       return 0;
     }
-    if (s && s.state !== "starting") return fail(`${id} didn't go live: ${s.reason ?? s.state}`);
-    if (now() - heard > 6 * 60_000) return fail(`${id} isn't live, and has said nothing new for 6 min. taskbox services shows it; taskbox close ${id} ends it.`);
+    if (s && s.state !== "starting") return fail(say("cli.serve.not-live", { id, why: s.reason ?? s.state }));
+    if (now() - heard > 6 * 60_000) return fail(say("cli.serve.silent", { id }));
   }
 }
 
@@ -860,17 +1014,17 @@ async function pairPicked(io: Io, now: () => number, typed?: string): Promise<nu
     const p = pick(macs, typed);
     if (!p) {
       const a = available();
-      return fail(`No Mac called ${typed} on this tailnet. ${a.length ? `Macs you can pair with: ${a.join(", ")}.` : EMPTY_HINT}`);
+      return fail(say("cli.pair.no-mac", { mac: typed, then: a.length ? say("cli.pair.available", { list: a.join(", ") }) : EMPTY_HINT }));
     }
-    if ("why" in p) return fail(`${p.why}.`);
+    if ("why" in p) return fail(say("cli.pair.why", { why: p.why }));
     return pairWhenReady(io, p.mac.address!, p.mac.name);
   }
-  if (!list.ok) return fail(`${whyOf(r)}\nOr: taskbox pair MAC, with the other Mac's tailnet name.`);
-  io.out("Macs on this tailnet:");
+  if (!list.ok) return fail(say("cli.pair.list-failed", { why: whyOf(r) }));
+  io.out(say("cli.pair.listing"));
   for (const l of listing()) io.out(l);
-  if (!available().length) return macs.length ? fail("None of them can be paired now: see why above.") : 1;
-  if (!io.tty) return fail("taskbox pair MAC: name one of the Macs above.");
-  const a = (await io.prompt("Which Mac? Its number or name (Return to stop): ")).trim();
+  if (!available().length) return macs.length ? fail(say("cli.pair.none-now")) : 1;
+  if (!io.tty) return fail(say("cli.pair.name-one"));
+  const a = (await io.prompt(`${say("cli.pair.which")} `)).trim();
   if (!a) return 0;
   const n = Number(a);
   const chosen = Number.isInteger(n) && n >= 1 && n <= macs.length ? macs[n - 1]! : undefined;
@@ -884,8 +1038,8 @@ async function pairWhenReady(io: Io, host: string, name = host): Promise<number>
     const r = await io.call({ op: "hello", address: host });
     const h = r.hello as { name?: string; install?: string; setup?: { n: number; of: number; waiting?: string } } | undefined;
     if (h?.install === "installed") return pair(io, host);
-    const now = !r.ok ? "not answering yet: install taskbox there and open it (at its screen or through Screen Sharing)" : h?.install === "setting-up" ? `setting up: step ${h.setup?.n} of ${h.setup?.of}${h.setup?.waiting ? `, waiting for ${h.setup.waiting}` : ""}` : "not set up yet: finish Taskbox's setup there";
-    if (now !== last) io.out(`  ${h?.name ?? name}: ${now}`), (last = now);
+    const now = !r.ok ? say("cli.pair.not-answering") : h?.install === "setting-up" ? say("cli.pair.setting-up", { n: h.setup?.n ?? 0, of: h.setup?.of ?? 0, waiting: h.setup?.waiting ? say("cli.pair.waiting-for", { what: h.setup.waiting }) : "" }) : say("cli.pair.not-set-up");
+    if (now !== last) io.out(indent(say("cli.pair.state", { name: h?.name ?? name, state: now }))), (last = now);
     await io.sleep(5_000);
   }
 }

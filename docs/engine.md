@@ -18,7 +18,7 @@ Setup is the Mac's own steps: installer, offers, account, checks (only what the 
 
 ## Changing it
 
-`step(model, event, now)` is the only way to change a model. It returns `{ model, effects, fired, refused? }`.
+`step(model, event, now)` is the only way to change a model. It returns `{ model, effects, fired, storedChanged, refused? }`; the shell saves only when `storedChanged`.
 
 1. A command (a person's or a peer's request) must come from this Mac, or from a paired Mac with its pinned key, signed within 5 min. `SENDERS` (types.ts) lists each command and who may send it: some only this Mac, the rest a paired Mac too. Anything else is a fact, which only this Mac's own observers and executors report: the engine refuses one sent over the socket or from another Mac. No Mac pairs under a name taskbox uses for its own senders (`github`, `taskbox`). An engine running as another user than the box's takes nothing. Approve, deny, approving a pairing, setting up again and removing also need a person's yes: a signature by the Mac's person key, which Taskbox.app makes in the Secure Enclave on every Mac and uses only after Touch ID or the Mac's login password. The shell checks it (src/shell/person.ts) and alone sets `by.person`; no socket or flag stands in for it.
 2. The event fires the first declared row in `tables.ts` that leaves the current state and whose guard passes. A row may fire other declared rows (Pause now cancels what runs through W9 and W10).

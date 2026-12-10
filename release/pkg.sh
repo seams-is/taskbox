@@ -1,7 +1,8 @@
 #!/bin/sh
 # taskbox's installer: release/pkg.sh APP OUT [--notarize]. One pkg, one Installer approval, holding
 #   /Applications/Taskbox.app                               APP as built by app/build.sh (the postinstall gives it to
-#                                                           the person at the screen, so it updates itself)
+#                                                           the person at the screen, so it updates itself, and moves
+#                                                           it to their ~/Applications if they can't write /Applications)
 #   /Library/Application Support/Taskbox/network/softnet    Softnet at the pin in versions.json, root's and setuid, in a
 #                                                           folder of root's that the postinstall lets one account open
 #   /usr/local/bin/taskbox                                  a link to the engine in the app (the CLI)

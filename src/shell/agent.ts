@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
 import {
-  type By, type Code, type Command, create, isCode, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Item, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, history, historyQuery, step, stored, view, type View,
+  type By, type Code, type Command, create, isCode, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type StatusAnswer, type Effect, type Event, type Facts, type Fact, type Item, type Model, pairingGrant, PROTOCOL, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, history, historyQuery, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -136,6 +136,7 @@ export class Agent {
   private seen = new Seen();
   private pending = new Map<string, Pending>(); // pairing under way, by the other Mac's name
   private watchers = new Set<() => void>(); // told of each change; each sends what it shows, if that changed
+  changes = 0; // counts what the watchers were told of, so they can share one view of each
   private stops: (() => void)[] = [];
   private turning = false;
   readonly notices: Notice[] = []; // the latest, in memory only: a notice is news, not state
@@ -245,8 +246,7 @@ export class Agent {
       if (r.refused.bug) this.d.log(`bug: ${e.type} refused${r.refused.from ? ` from ${r.refused.from}` : ""}: ${r.refused.why}`);
       return r;
     }
-    const changed = JSON.stringify(stored(r.model)) !== JSON.stringify(stored(this.model));
-    if (changed) {
+    if (r.storedChanged) {
       try {
         this.persist(r.model);
       } catch (x) {
@@ -277,6 +277,7 @@ export class Agent {
   }
 
   private tellWatchers(): void {
+    this.changes++;
     for (const w of this.watchers) w();
   }
 
