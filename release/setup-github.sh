@@ -6,6 +6,9 @@
 #   DEVELOPER_ID_P12, DEVELOPER_ID_P12_PASSWORD  the Developer ID Application and Installer identities, one .p12
 #   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER     the App Store Connect API key (.p8) that notarizes
 #   SPARKLE_ED_KEY                               Sparkle's private EdDSA key (generate_keys -x FILE)
+#   DEVELOPER_ID_PROFILE                         the app's Developer ID provisioning profile, with Keychain Sharing:
+#                                                in developer.apple.com, Identifiers: is.seams.taskbox with Keychain
+#                                                Sharing on; Profiles: Developer ID, for it; download the .provisionprofile
 # Settings: the release environment needs your approval (admins can't skip it) and runs only from v* tags;
 # GitHub Pages is published by the release run (the appcast), from v* tags; main takes changes only by PR, with
 # CI passing, and is never force-pushed or deleted.
@@ -42,6 +45,8 @@ read -r -p "Its Issuer ID: " iss
 printf '%s' "$iss" | put NOTARY_ISSUER
 ed=$(ask_file "Path to Sparkle's private key (made with: generate_keys -x FILE)")
 put SPARKLE_ED_KEY < "$ed"
+prof=$(ask_file "Path to the app's Developer ID provisioning profile (is.seams.taskbox, Keychain Sharing; a .provisionprofile)")
+/usr/bin/base64 -i "$prof" | put DEVELOPER_ID_PROFILE
 
 echo "Settings."
 # The release environment: your approval, which admins can't skip, and only from v* tags.

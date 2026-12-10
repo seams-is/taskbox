@@ -1,12 +1,15 @@
 // The v4.0.0 security review's findings, each as the attack it names, refused: pairing takeover (C1), a person's
 // yes as proof (H1), a job's code never a path on the box (H2), and secrets off the disk once delivered.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { confirm, FakeClock, installed, mac, Net, OFFERS, personKey, proof, replyOf, settle, testKey, yes } from "./shell-kit.ts";
 import { commit, seal } from "../src/shell/wire.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { COMMAND_SHOWN, commandLine } from "../src/shell/agent.ts";
+import { create, stored } from "../src/engine/index.ts";
+import { freshShell } from "../src/shell/store.ts";
+import { say } from "../src/copy/copy.ts";
 
 async function two() {
   const clock = new FakeClock();
@@ -126,15 +129,34 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     expect(a.agent.local({ type: "remove", now: true }, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() })).ok).toBe(true);
   });
 
-  test("a person key is pinned once: a different one later is never taken", async () => {
+  test("a person key in this account's files is never taken: a planted key file and an earlier version's pin are ignored, and the pin is dropped", async () => {
     const clock = new FakeClock();
-    const first = personKey();
-    const a = mac("mac-a", { clock, person: first });
+    const a = mac("mac-a", { clock, person: null });
+    const planted = personKey();
+    mkdirSync(join(a.dir, "state", "key"), { recursive: true });
+    writeFileSync(join(a.dir, "state", "key", "person.pub"), `${planted.key}\n`);
+    writeFileSync(join(a.dir, "state", "state.json"), `${JSON.stringify({ v: 1, model: stored(create({ name: "mac-a", uid: 501 }, "4.0.0")), shell: { ...freshShell(), person: planted.key } })}\n`);
     await a.agent.start({ loop: false });
-    a.agent.stop();
-    const again = mac("mac-a", { clock, dir: a.dir, key: a.key, person: personKey() });
-    await again.agent.start({ loop: false });
-    expect(again.agent.shell.person).toBe(first.key);
+    installed(a.agent, { vm: false, host: false, github: false, noSecrets: false, ask: false });
+    expect((a.agent.shell as { person?: string }).person).toBeUndefined();
+    expect(readFileSync(join(a.dir, "state", "state.json"), "utf8")).not.toContain(planted.key);
+    const remove = (k: typeof planted) => proof(k, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() });
+    expect(a.agent.local({ type: "remove", now: true }, await remove(planted))).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
+    // The key the app gives is the one that counts.
+    const k = personKey();
+    (a.agent.d as { person?: () => string }).person = () => k.key;
+    expect(a.agent.local({ type: "remove", now: true }, await remove(planted)).ok).toBe(false);
+    expect(a.agent.local({ type: "remove", now: true }, await remove(k)).ok).toBe(true);
+  });
+
+  test("a changed person key approves nothing here, and Needs you says to accept it in the app", async () => {
+    const { a, clock } = await two();
+    a.agent.model.facts.failing = ["person-key"];
+    const r = a.agent.local({ type: "remove", now: true }, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() }));
+    expect(r).toMatchObject({ ok: false, why: say("person.key-changed", { mac: "mac-a" }) });
+    expect(a.agent.view().needsYou).toContainEqual(expect.objectContaining({ mac: "mac-a", action: say("app.accept-key") }));
+    a.agent.model.facts.failing = [];
+    expect(a.agent.local({ type: "remove", now: true }, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() })).ok).toBe(true);
   });
 });
 
@@ -157,11 +179,10 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     expect(await a.agent.pair("taskbox-1")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on this Mac once/) });
     const ask = await seal(b.key, { kind: "pair-ask", from: "taskbox-1", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
     expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
-    // Once the app has made it, it is read, pinned and used.
+    // Once the app has made it, it is read and used.
     const k = personKey();
     (a.agent.d as { person?: () => string }).person = () => k.key;
     expect(a.agent.local({ type: "remove", now: true }, await proof(k, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() })).ok).toBe(true);
-    expect(a.agent.shell.person).toBe(k.key);
   });
 
   test("a pair-ask with no approval key is refused before anything is pending", async () => {

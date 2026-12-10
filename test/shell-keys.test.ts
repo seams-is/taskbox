@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deviceLabel, enclaveKey, IOREG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
+import { appPersonKey, deviceLabel, enclaveKey, IOREG, PERSON_ARG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
 import type { RunResult, Runner } from "../src/shell/run.ts";
 import { keyPair } from "./sshsig.ts";
 
@@ -160,5 +160,37 @@ describe("this Mac's device key", () => {
     expect(screenLocked(line(true), 502)).toBe(false);
     expect(screenLocked(line(true), 50)).toBe(false);
     expect(screenLocked("", UID)).toBe(false);
+  });
+});
+
+describe("this Mac's person key", () => {
+  test("is the line the app prints, asked with HOME alone; changed when the app says so; anything else is no key", async () => {
+    const { key } = keyPair({ app: "ssh:taskbox-person" });
+    const asked: { argv: string[]; env: unknown }[] = [];
+    const answer = (r: RunResult | Error): Runner => async (argv, o) => {
+      asked.push({ argv, env: o.env });
+      if (r instanceof Error) throw r;
+      return r;
+    };
+    const app = "/Applications/Taskbox.app";
+    expect(await appPersonKey(answer(ok(`${key}\n`)), app, "/Users/a")).toEqual({ key });
+    expect(asked[0]).toEqual({ argv: [`${app}/Contents/MacOS/Taskbox`, PERSON_ARG], env: { HOME: "/Users/a" } });
+    expect(await appPersonKey(answer(ok(`changed ${key}\n`)), app, "/Users/a")).toEqual({ key, changed: true });
+    for (const r of [exit(1), ok("ssh-ed25519 AAAA"), ok("changed"), ok(""), new Error("no such file")]) expect(await appPersonKey(answer(r), app, "/Users/a")).toBeUndefined();
+  });
+
+  test("the second line says what became of the key from before rc.6: signed, due, or lost", async () => {
+    const key = `sk-ecdsa-sha2-nistp256@openssh.com ${keyPair().blob.toString("base64")}`;
+    const old = `sk-ecdsa-sha2-nistp256@openssh.com ${keyPair().blob.toString("base64")}`;
+    const sig = "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n";
+    const run = (stdout: string): Runner => async () => ok(stdout);
+    const app = "/Applications/Taskbox.app";
+    expect(await appPersonKey(run(`${key}\nhandover ${old} ${Buffer.from(sig).toString("base64")}\n`), app, "/Users/a")).toEqual({ key, handover: { state: "made", old, sig } });
+    expect(await appPersonKey(run(`${key}\nhandover-due\n`), app, "/Users/a")).toEqual({ key, handover: { state: "due" } });
+    expect(await appPersonKey(run(`changed ${key}\nhandover-lost\n`), app, "/Users/a")).toEqual({ key, changed: true, handover: { state: "lost" } });
+    // A statement that can't be read can't be sent: lost, never trusted.
+    for (const bad of [`handover ${old}`, `handover ssh-ed25519 AAAA ${Buffer.from(sig).toString("base64")}`, `handover ${old} ${Buffer.from("not a signature").toString("base64")}`])
+      expect((await appPersonKey(run(`${key}\n${bad}\n`), app, "/Users/a"))?.handover).toEqual({ state: "lost" });
+    expect(await appPersonKey(run(`${key}\nsomething else\n`), app, "/Users/a")).toEqual({ key });
   });
 });

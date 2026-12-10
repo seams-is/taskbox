@@ -164,6 +164,10 @@ export const ENGINE = {
   "pair.grant-none": { kind: "label", text: "see this Mac and pause it, but this Mac offers it no work" },
   "pair.unpair-ends": { kind: "label", text: "Neither Mac can run work on the other or pause it any more, and {mac} forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it." },
   "mac.new-key": { kind: "fix", text: "{mac} has a new key" },
+  "mac.handover-lost": { kind: "fix", text: "{mac} still trusts this Mac's old approval key, which couldn't be handed over to the new one, so it refuses approvals from here: unpair {mac}, then pair again" },
+  "pair.handover-not-own": { kind: "fix", text: "{mac} can't hand over {peer}'s approval key: only {peer} hands over its own" },
+  "pair.handover-unsigned": { kind: "fix", text: "{mac}'s new approval key came without its old key's signature, so it wasn't taken: this is a bug in taskbox, please report it" },
+  "pair.handover-other-key": { kind: "fix", text: "{mac} handed over from an approval key {me} doesn't have for it, so the new one wasn't taken: unpair {mac}, then pair again" },
   "mac.stopped": { kind: "fix", text: "taskbox was quit on {mac}: open Taskbox there to start it" },
   "mac.unlock": { kind: "fix", text: "unlock {mac} at its screen or through Screen Sharing" },
   "mac.offline-disk": { kind: "fix", text: "may be waiting for its disk to be unlocked: {unlock}" },
@@ -197,6 +201,8 @@ export const ENGINE = {
   "check.memory": { kind: "progress", text: "memory is short: new work waits" },
   "check.macos": { kind: "fix", text: "needs macOS 26 or later" },
   "check.clock": { kind: "fix", text: "the clock is more than 5 min off" },
+  "check.person-handover": { kind: "fix", text: "this Mac's approval key moved into Taskbox's protected keychain, and paired Macs still trust the old one: hand it over in Taskbox's menu, with Touch ID or the Mac's password, so they take approvals from here again" },
+  "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one it had: if nobody here reset Taskbox's keys, look into that first; then accept the new key in Taskbox's menu, with Touch ID or the Mac's password" },
   // What this Mac offers, each in its state (computed.ts offerRows), and a paired Mac's offers in words.
   "offer.vm": { kind: "label", text: "VM work" },
   "offer.host": { kind: "label", text: "Host work" },
@@ -289,5 +295,6 @@ export const ENGINE = {
   "invariant.folder-orphan": { kind: "label", text: "{id}'s folder went from the model, but the shell wasn't told to delete it" },
   "invariant.setup-order": { kind: "label", text: "{step} is {state} before {before} started" },
   "invariant.whole-mac-own": { kind: "label", text: "whole-Mac work is for {name}, the account taskbox runs as" },
+  "invariant.person-key-swapped": { kind: "label", text: "{mac}'s approval key changed other than by pairing or its own signed handover" },
   "invariant.whole-mac-none": { kind: "label", text: "{id} is whole-Mac work, taken with no account for it" },
 } as const satisfies Record<string, Entry>;
