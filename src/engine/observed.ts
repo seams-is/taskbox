@@ -6,8 +6,8 @@ import type { Facts, Peer, ReachState, SessionState } from "./types.ts";
 export const SESSION_TRANSITIONS: readonly { id: string; from: SessionState; to: SessionState; trigger: string }[] = [
   { id: "S1", from: "down", to: "logged-out", trigger: "boots or wakes to the login window" },
   { id: "S2", from: "down", to: "logged-in", trigger: "wakes with the user's session, or boots with automatic login" },
-  { id: "S3", from: "logged-out", to: "logged-in", trigger: "the box's user logs in" },
-  { id: "S4", from: "logged-in", to: "logged-out", trigger: "the box's user logs out" },
+  { id: "S3", from: "logged-out", to: "logged-in", trigger: "this Mac's user logs in" },
+  { id: "S4", from: "logged-in", to: "logged-out", trigger: "this Mac's user logs out" },
   { id: "S5", from: "logged-in", to: "down", trigger: "sleep, shut down, restart, power cut, panic" },
   { id: "S6", from: "logged-out", to: "down", trigger: "shut down, power cut" },
 ];

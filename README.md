@@ -4,9 +4,11 @@ taskbox shares your Apple silicon Macs' compute. Every Mac on your tailnet that 
 
 ## Install
 
-Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/taskbox/releases) and open it. Installer asks for an admin password once. It places Taskbox.app, the `taskbox` command and Softnet, the VMs' network filter (the one part that runs as root). If taskbox v3 was on the Mac, the installer removes it and Taskbox shows what it removed.
+Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/taskbox/releases) and open it. Installer asks for an admin approval once. It puts Taskbox.app in `/Applications` (`~/Applications` for a standard account), links the `taskbox` command and adds Softnet, the VMs' network filter (the one part that runs as root). If taskbox v3 was on the Mac, the installer removes it and Taskbox shows what it removed.
 
-Taskbox opens in the menu bar and walks you through setup, Tailscale included: it opens Tailscale's installer if the Mac lacks it, and ticks each step off as it's done. Updates install themselves. taskbox never runs `sudo`.
+Taskbox opens in the menu bar and asks, in order: what this Mac shares, which account runs the work, and (with host jobs) which separate account whole-Mac work uses. It then ticks off the Mac's settings, Tailscale (it opens Tailscale's installer if the Mac lacks it) and pairing. Updates install themselves, with no prompt and nothing typed in a terminal.
+
+**Upgrading from rc.5:** each Mac needs one admin approval (the pkg moves Softnet to a protected folder); after that updates install with no prompt. Choose **Hand over key** under Needs you once, so paired Macs keep trusting this Mac.
 
 - **One account per Mac:** taskbox runs as the account that installed it, while it's logged in. It never switches accounts, and adds none itself: for whole-Mac work, setup opens System Settings so you can add one.
 - **No macOS settings changed:** sleep, the firewall, updates and sharing stay as you set them. Taskbox shows each one that matters as a check, with a button that opens its Settings pane.
@@ -42,11 +44,11 @@ A job shows how far it has got by printing `::taskbox-step::NAME` as each step s
 taskbox run --whole-mac --on taskbox-1
 ```
 
-Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, in its whole-Mac account, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. That account is a separate one, never the Mac person's own: setup lists the Mac's accounts to choose from, or opens System Settings to add one (`taskbox setup --whole-mac-account ACCOUNT` later). taskbox runs nothing in it. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host or whole-Mac request from another Mac.
+Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, in its whole-Mac account, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. That account is a separate one, never the Mac person's own: setup lists the Mac's accounts to choose from, or opens System Settings to add one (`taskbox setup --whole-mac-account ACCOUNT` later). taskbox runs nothing in it. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host job or whole-Mac request from another Mac.
 
 ## Secrets
 
-Jobs may carry secrets unless told not to. A Mac that runs untrusted code, such as pull requests, should take none:
+Jobs may carry secrets unless told not to. A Mac that runs untrusted code, such as pull requests, should be set to No secrets:
 
 ```
 taskbox offer vm,host,no-secrets
@@ -64,11 +66,11 @@ taskbox run --kind linux --private -- make test
 taskbox offer vm,host,private
 ```
 
-A private job gets a random id, and only the Mac that sent it sees its steps, log and outputs; they're deleted once they have arrived, or 24 h after it ends. Every Mac still sees that it runs, its size and who sent it. It isn't a sandbox: the box's own person could still look at its files while it runs. `private` in a Mac's offers makes every job it takes private, its GitHub jobs included, and refuses one sent with `--id`.
+A private job gets a random id, and only the Mac that sent it sees its steps, log and outputs; they're deleted once they have arrived, or 24 h after it ends. Every Mac still sees that it runs, its size and who sent it. It isn't a sandbox: that Mac's own person could still look at its files while it runs. `private` in a Mac's offers makes every job it takes private, its GitHub jobs included, and refuses one sent with `--id`.
 
 ## GitHub jobs
 
-`taskbox setup --offer vm,github` and then `taskbox connect github` make this Mac's own GitHub App: it asks for the organisation, and the browser does the rest. Its VMs then take jobs as one-job runners labelled `self-hosted, taskbox` (or `taskbox-no-secrets` on a Mac that takes none).
+Turn on GitHub jobs, then choose **Connect GitHub** under it in Taskbox's menu (or run `taskbox connect github`). Give the GitHub org; your browser makes and installs the App. Its VMs then take jobs as one-job runners labelled `self-hosted, taskbox` (or `taskbox-no-secrets` on a Mac that takes none).
 
 ## Serve
 

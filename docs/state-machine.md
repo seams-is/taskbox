@@ -271,7 +271,7 @@ stateDiagram-v2
 | P8 | hand-over | paired | paired |
 | P9 | handover-due, handover-taken | paired | paired |
 
-## Session (macOS's, checked only)
+## macOS login (checked only)
 
 ```mermaid
 stateDiagram-v2
@@ -298,12 +298,12 @@ stateDiagram-v2
 
 | Row | On | From | To |
 | --- | --- | --- | --- |
-| B.quit | quit | box | box |
-| B.offers | set-offers | box | box |
-| B.wholeMac | set-whole-mac | box | box |
-| B.woke | woke | box | box |
-| B.facts | facts | box | box |
-| B.prune | tick | box | box |
+| B.quit | quit | this Mac | this Mac |
+| B.offers | set-offers | this Mac | this Mac |
+| B.wholeMac | set-whole-mac | this Mac | this Mac |
+| B.woke | woke | this Mac | this Mac |
+| B.facts | facts | this Mac | this Mac |
+| B.prune | tick | this Mac | this Mac |
 
 ## Reach (observed)
 
@@ -347,18 +347,18 @@ stateDiagram-v2
 
 - 1: One writer per fact
 - 2: An item runs at most once
-- 3: A paused box admits nothing new
+- 3: A paused Mac admits nothing new
 - 4: Only Installed admits
 - 6: Capacity is never exceeded
 - 7: Silence is never success
-- 8: No state needs the terminal or sudo to leave
+- 8: No state needs the terminal or an admin command to leave
 - 9: Every change is signed
 - 10: No secrets holds at both ends
-- 11: One account per box
+- 11: One account per Mac
 - 12: taskbox changes no macOS settings
 - 14: Every state is visible on every paired Mac
 - 15: A service never outlives its lifetime
-- 16: A tokened service is never on a no-secrets box
+- 16: A tokened service is never on a no-secrets Mac
 - 17: Live needs a passing check
 - 18: A private job shows no content
 - 19: Nothing times out for time the Mac slept

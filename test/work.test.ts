@@ -26,7 +26,7 @@ const sent = (root: string, id: string, bytes = "tar") => {
   return { commit: "abc1234", size: bytes.length, sha256: sha256(Buffer.from(bytes)) };
 };
 
-describe("host work", () => {
+describe("host jobs", () => {
   test("a host job: code in, command as the box's user, logs streamed, exit as the result, outputs back", async () => {
     const r = rig();
     r.items.set("h1", item("h1"));
@@ -224,7 +224,7 @@ describe("host work", () => {
   });
 });
 
-describe("VM work", () => {
+describe("VM jobs", () => {
   test("a Linux job: clone, size, boot behind Softnet, seal, code in, run, exit, outputs out, stop, delete", async () => {
     const r = rig();
     r.items.set("j1", item("j1", { kind: "linux", memoryGB: 4 }));

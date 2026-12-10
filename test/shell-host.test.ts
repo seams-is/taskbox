@@ -1,5 +1,5 @@
 // What the background process reads from this Mac, with Apple's tools faked: memory pressure held for 10 min
-// holds new work back, VM work needs the pkg's Softnet, a paired Mac needs Tailscale up, and the clock is checked.
+// holds new work back, VM jobs needs the pkg's Softnet, a paired Mac needs Tailscale up, and the clock is checked.
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +35,7 @@ test("memory pressure above normal for 10 min is reported as the memory check; b
   expect((await host.facts()).failing).not.toContain("memory");
 });
 
-test("VM work without the pkg's Softnet is the softnet check; a file that isn't setuid root isn't Softnet", async () => {
+test("VM jobs without the pkg's Softnet is the softnet check; a file that isn't setuid root isn't Softnet", async () => {
   const { m, host } = fakeMac();
   expect((await host.facts()).failing).not.toContain("softnet");
   m.softnet = false;

@@ -19,13 +19,15 @@ const DIMS: { dim: RowDim; title: string }[] = [
   { dim: "service", title: "Services" },
   { dim: "warm", title: "Warm VMs" },
   { dim: "pairing", title: "Pairing" },
-  { dim: "session", title: "Session (macOS's, checked only)" },
+  { dim: "session", title: "macOS login (checked only)" },
   { dim: "box", title: "The Mac's settings and facts" },
 ];
 
 // A row whose "to" is worked out when it fires declares every state it may give (reaches).
+// The one state of the Mac's own settings rows is called "box" in the tables; the spec says what it is.
+const show = (state: string): string => (state === "box" ? "this Mac" : state);
 const targets = (r: Row): string[] => (typeof r.to === "string" ? (r.to === KEEP ? [] : [r.to]) : [...(r.reaches ?? [])]);
-const toCell = (r: Row) => (r.to === KEEP ? "(same)" : targets(r).join(" or "));
+const toCell = (r: Row) => (r.to === KEEP ? "(same)" : targets(r).map(show).join(" or "));
 
 const cell = (s: string) => s.replace(/\|/g, "\\|");
 const node = (s: string) => (s === "none" ? "[*]" : s.replace(/-/g, "_"));
@@ -72,7 +74,7 @@ export function spec(): string {
       const k = [r.id, r.from.join(", "), toCell(r)].join("\0");
       lines.set(k, [...new Set([...(lines.get(k) ?? []), ...r.on])]);
     }
-    out.push(...table(["Row", "On", "From", "To"], [...lines].map(([k, on]) => { const [id, from, to] = k.split("\0") as [string, string, string]; return [id, on.join(", "), from, to]; })));
+    out.push(...table(["Row", "On", "From", "To"], [...lines].map(([k, on]) => { const [id, from, to] = k.split("\0") as [string, string, string]; return [id, on.join(", "), from.split(", ").map(show).join(", "), to]; })));
   }
   for (const [title, ts] of [
     ["Reach (observed)", REACH_TRANSITIONS],

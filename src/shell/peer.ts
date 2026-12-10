@@ -477,9 +477,9 @@ export class Peers {
     const me = this.me;
     const a = this.a;
     if (typeof m.body.commit !== "string" || !/^[0-9a-f]{64}$/.test(m.body.commit)) return unsigned(say("pair.not-request"), "bad-request");
-    if ([...this.pending.values()].some((p) => p.theirCommit && p.address === from)) return unsigned(say("pair.address-busy", { me }), "pairing-busy");
+    if ([...this.pending.values()].some((p) => p.theirCommit && p.address === from)) return unsigned(say("pair.busy", { me }), "pairing-busy");
     // One pairing per name at a time, and only with a Mac that isn't paired: a second ask never replaces the first.
-    if (this.pending.has(m.from) || (a.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return unsigned(say("pair.busy-with", { me, peer: m.from }), "pairing-busy");
+    if (this.pending.has(m.from) || (a.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return unsigned(say("pair.busy", { me }), "pairing-busy");
     if (this.pending.size >= PENDING_MAX) return unsigned(say("pair.busy", { me }), "pairing-busy");
     const theirPerson = m.body.person;
     if (skKeyProblem(theirPerson)) return unsigned(say("pair.no-their-key", { peer: m.from }), "no-approval-key");
@@ -523,9 +523,9 @@ export class Peers {
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: say("pair.not-taskbox", { address }) };
     if (peer === this.me) return { ok: false, why: say("pair.this-mac") };
-    if ((a.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: say("pair.already-with", { me: this.me, peer }) };
+    if ((a.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: say("pair.busy", { me: this.me }) };
     const myPerson = a.myPerson();
-    if (!myPerson) return { ok: false, why: say("pair.no-key-here", { me: this.me }) };
+    if (!myPerson) return { ok: false, why: say("pair.no-my-key", { me: this.me }) };
     const mine = randomBytes(16).toString("hex");
     const ask = await seal(a.d.key, {
       kind: "pair-ask", from: this.me, to: peer, at: a.now, key: a.d.key.key,

@@ -53,7 +53,7 @@ export type GithubRead = { state: "done" | "waiting-on-you" | "failed"; detail: 
 // not suspended, with its own rights. No webhook tells taskbox of a change, so this read is how it notices.
 export async function proveGithub(sys: GithubSys, support: string): Promise<GithubRead> {
   const got = readGithub(support);
-  if (!got) return { state: "waiting-on-you", detail: say("github.not-connected") };
+  if (!got) return { state: "waiting-on-you", detail: say("need.github") };
   const { org, slug } = got.rec;
   const offline: GithubRead = { state: "failed", detail: say("github.offline") };
   const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: say("github.odd", { status, slug, what }) });

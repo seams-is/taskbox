@@ -109,8 +109,8 @@ describe("setup from the CLI", () => {
     expect(c.out.join("\n")).toContain(`done           This Mac's settings: read, never changed: macOS 26 or later; FileVault is on: after a restart this Mac waits at the login screen and takes no work until someone logs in.`);
     // Tart may be ready by now or still getting ready: what the services need goes on beside setup.
     expect(c.out.slice(-3)[0]).toBe("taskbox is set up on this Mac.");
-    expect(c.out.slice(-3)[1]).toMatch(/^ {2}VM work: (Active|Waiting for setup, getting Tart ready for VMs)$/);
-    expect(c.out.slice(-3)[2]).toBe("  Host work: Active");
+    expect(c.out.slice(-3)[1]).toMatch(/^ {2}VM jobs: (Active|Waiting for setup, getting Tart ready for VMs)$/);
+    expect(c.out.slice(-3)[2]).toBe("  Host jobs: Active");
   });
 
   test("whole-Mac work: a separate account, picked from this Mac's own and never the person's, or added in System Settings", async () => {
@@ -119,7 +119,7 @@ describe("setup from the CLI", () => {
     const h = new FakeSetupHost();
     h.people = [{ ...ACCOUNT }];
     const c = cli(a.agent, { tty: false, h });
-    // Host work offered: setup waits for the account, listing only the others (none yet).
+    // Host jobs offered: setup waits for the account, listing only the others (none yet).
     expect(await c.go("setup", "--offer", "host", "--yes")).toBe(1);
     expect(c.out.at(-1)).toBe(say("cli.setup.needs-whole-mac", { list: say("cli.setup.whole-mac-none") }));
     expect(a.agent.model.install.setup["whole-mac"]).toEqual({ state: "waiting-on-you", detail: say("whole.choose") });
@@ -141,7 +141,7 @@ describe("setup from the CLI", () => {
     expect(c.out.join("\n")).toContain(`done           ${say("setup.step-whole-mac")}: ${say("whole.chosen", { name: WHOLE_MAC.name })}`);
   });
 
-  test("no host work offered: the whole-Mac step is skipped, and whole-Mac work is refused with how to set it", async () => {
+  test("no host jobs offered: the whole-Mac step is skipped, and whole-Mac work is refused with how to set it", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
@@ -420,7 +420,7 @@ describe("commands", () => {
     expect(await c.go("offer", "vm,private")).toBe(0);
     await c.go("offer");
     expect(c.out.at(-3)).toBe("box offers vm,private");
-    expect(peerOffers(status(a.agent.model, a.agent.now))).toBe("Offers: VM work; Private");
+    expect(peerOffers(status(a.agent.model, a.agent.now))).toBe("Offers: VM jobs; Private");
   });
 
   test("a refused change of offers says why, the same in the CLI as to the app", async () => {

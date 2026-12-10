@@ -86,7 +86,7 @@ enum Agent {
       } catch {
         return Reply(why: error.localizedDescription)
       }
-      return got ?? Reply(why: Copy.appAgentClosed)
+      return got ?? Reply(why: Copy.socketCutOff)
     }.value
   }
 

@@ -101,7 +101,7 @@ export const dropWork = (f: Folder) => {
 // The submitting side: a repo at one commit, as a tar archive. Apple's git, by full path.
 export async function packRepo(p: Procs, repo: string, commit: string, out: string): Promise<string | undefined> {
   const r = await p.run({ argv: ["/usr/bin/git", "-C", repo, "archive", "--format=tar", "-o", out, commit], env: SYS_ENV, timeoutMs: 10 * 60_000 });
-  return r.ok ? undefined : say("job.archive-failed", { why: r.stderr.trim().slice(0, 200) });
+  return r.ok ? undefined : say("source.archive-failed", { why: r.stderr.trim().slice(0, 200) });
 }
 
 export async function unpack(p: Procs, archive: string, into: string): Promise<string | undefined> {

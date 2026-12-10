@@ -83,7 +83,7 @@ describe("the engine's queue", () => {
     b.submit({ id: "one-more", kind: "host", memoryGB: 0 }, b.from(MAC_B));
   });
 
-  test("a VM with less than 1 GB of memory is refused (memoryGB 0 skipped the guard); host work names none", () => {
+  test("a VM with less than 1 GB of memory is refused (memoryGB 0 skipped the guard); host jobs names none", () => {
     const b = paired(installed());
     for (const memoryGB of [0, 0.5]) b.no({ type: "submit", by: b.from(MAC_B), item: { id: "v", kind: "linux", shape: "job", memoryGB } }, `a VM needs at least ${VM_MEMORY_MIN_GB} GB of memory: use --memory 1 or more`);
     b.submit({ id: "v", kind: "linux", memoryGB: 1 }, b.from(MAC_B));

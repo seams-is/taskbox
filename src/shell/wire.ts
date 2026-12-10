@@ -58,7 +58,7 @@ export function open(raw: unknown, me: string, now: number, keyOf: (m: Message) 
     return { ok: false, why: say("wire.not-taskbox"), code: "not-taskbox" };
   }
   if (m?.v !== 1 || !KINDS.includes(m.kind) || !isName(m.from) || m.to !== me || !Number.isFinite(m.at) || !ID.test(m.id) || typeof m.body !== "object" || m.body === null) return { ok: false, why: say("wire.not-for-here"), code: "not-for-here" };
-  if (Math.abs(now - m.at) > SKEW_MS) return { ok: false, why: say("wire.clock"), code: "clock" };
+  if (Math.abs(now - m.at) > SKEW_MS) return { ok: false, why: say("check.clock"), code: "clock" };
   const key = keyOf(m);
   if (!key) return { ok: false, why: say("peer.not-paired", { peer: m.from, me }), code: "not-paired" };
   if (!verify(key, e.m, e.s)) return { ok: false, why: say("wire.bad-signature", { peer: m.from }), code: "untrusted-key" };

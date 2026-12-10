@@ -54,7 +54,7 @@ describe("failure walks", () => {
     tick(3 * M);
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "may be waiting for its disk to be unlocked: unlock taskbox-1 at its screen or through Screen Sharing, or log in there" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock taskbox-1 at its screen or through Screen Sharing" });
     const other = pair2();
     other.box.ok({ type: "facts", facts: { fileVault: false } });
     relay(other.box, other.b, BOX_KEY);
@@ -142,7 +142,7 @@ describe("failure walks", () => {
     expect(late.refused?.bug).toBe(false);
   });
 
-  test("full disk: VM work waits for space (the Mac's headline unchanged), Needs you at the hard floor with the newest work ended, then work resumes", () => {
+  test("full disk: VM jobs waits for space (the Mac's headline unchanged), Needs you at the hard floor with the newest work ended, then work resumes", () => {
     const { box, b } = pair2();
     box.submit({ id: "old" });
     box.ok({ type: "item-up", id: "old" });
@@ -243,7 +243,7 @@ describe("headlines of the combined states (section 6)", () => {
     for (const id of ["a", "ws"]) box.ok({ type: "cleaned-up", id });
     expect(self()).toMatchObject({ word: "Paused", detail: "by taskbox-1", action: "Resume" });
     box.ok({ type: "facts", facts: { failing: ["clock"] } });
-    expect(self()).toMatchObject({ word: "Needs you", detail: "the clock is more than 5 min off", action: "Open Date & Time" });
+    expect(self()).toMatchObject({ word: "Needs you", detail: "a clock is off by more than 5 min: on the Mac whose clock is wrong, open System Settings, General, Date & Time, and turn on Set time and date automatically", action: "Open Date & Time" });
     box.ok({ type: "facts", facts: { failing: ["memory"] } });
     expect(self().word).toBe("Paused"); // memory pressure is a reason, not Needs you
     box.ok({ type: "resume", by: box.me(), generation: box.m.admission.generation });
@@ -272,15 +272,15 @@ describe("headlines of the combined states (section 6)", () => {
   test("a peer's offers, read-only from its status: each in its state, No secrets, nothing from an older Mac", () => {
     const { box, b } = pair2();
     const offers = () => view(b.m, b.now).peers.find((p) => p.name === BOX)?.offers;
-    expect(offers()).toBe("Offers: VM work, Host work, GitHub jobs");
+    expect(offers()).toBe("Offers: VM jobs, Host jobs, GitHub jobs");
     box.ok({ type: "set-offers", by: box.me(), offers: { ...ALL_OFFERS, host: false, noSecrets: true } });
     box.ok({ type: "requirement", need: "github", state: "waiting-on-you" });
     relay(box, b, BOX_KEY);
-    expect(offers()).toBe("Offers: VM work, GitHub jobs (Waiting for setup); No secrets");
+    expect(offers()).toBe("Offers: VM jobs, GitHub jobs (Waiting for setup); No secrets");
     // Paused shows once, in the Mac's word, not after each offer.
     box.ok({ type: "pause", by: box.me() });
     relay(box, b, BOX_KEY);
-    expect(offers()).toBe("Offers: VM work, GitHub jobs; No secrets");
+    expect(offers()).toBe("Offers: VM jobs, GitHub jobs; No secrets");
     box.ok({ type: "set-offers", by: box.me(), offers: { vm: false, host: false, github: false, noSecrets: false, ask: false } });
     relay(box, b, BOX_KEY);
     expect(offers()).toBe("Offers no work");
@@ -289,7 +289,7 @@ describe("headlines of the combined states (section 6)", () => {
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 1, status: old });
     expect(offers()).toBeUndefined();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 1, status: { ...old, offered: [{ type: "vm", state: "active" }, { type: "rm -rf", state: "active" } as never, null as never] } });
-    expect(offers()).toBe("Offers: VM work");
+    expect(offers()).toBe("Offers: VM jobs");
     // A Mac whose key changed is trusted for nothing: no offers shown.
     b.ok({ type: "peer-answered", peer: BOX, key: "a-new-key", protocol: 1, status: b.m.peers[BOX]!.read!.status });
     expect(offers()).toBeUndefined();
@@ -298,9 +298,9 @@ describe("headlines of the combined states (section 6)", () => {
   test("a peer: key changed, version mismatch and this Mac offline", () => {
     const { b } = pair2();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is newer than this Mac's: update this Mac", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox-1 runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update" });
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox on taskbox-1 is older than this Mac's: update it", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "taskbox-1 runs an older version of taskbox than this Mac: check for updates on it (taskbox update taskbox-1)", action: "Update" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
     b.at(10 * M);
     const v = view(b.m, b.now);

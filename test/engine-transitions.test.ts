@@ -32,7 +32,7 @@ describe("Install", () => {
     b.no({ type: "setup-step", step: "offers", state: "doing" }, /can't go from done/);
     let r = b.ok({ type: "tick" });
     b.ok({ type: "setup-step", step: "account", state: "done" });
-    // Nothing offers host work here, so the whole-Mac account isn't needed; with no account it can't be done.
+    // Nothing offers host jobs here, so the whole-Mac account isn't needed; with no account it can't be done.
     b.no({ type: "setup-step", step: "whole-mac", state: "done" }, /choose the account whole-Mac work runs in/);
     b.ok({ type: "setup-step", step: "whole-mac", state: "skipped" });
     for (const s of ["checks", "tailscale", "agent"] as const) r = b.ok({ type: "setup-step", step: s, state: "done" });
@@ -278,17 +278,17 @@ describe("Item", () => {
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
     expect(b.item("whole").state).toBe("starting");
     expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*Pause now in Taskbox.s menu.*taskbox job end whole/) });
-    // Still refused: an unpaired Mac, host work not offered, and nothing starts while paused.
+    // Still refused: an unpaired Mac, host jobs not offered, and nothing starts while paused.
     b.no({ type: "submit", by: b.from(MAC_C, "key-c-1"), item: { id: "u", kind: "host", shape: "job", memoryGB: 1 } }, /isn't paired/);
     const off = paired(installed({ ...ALL_OFFERS, host: false }));
-    off.no({ type: "submit", by: off.from(MAC_B), item: { id: "n", kind: "host", shape: "job", memoryGB: 1 } }, /doesn't offer host work/);
+    off.no({ type: "submit", by: off.from(MAC_B), item: { id: "n", kind: "host", shape: "job", memoryGB: 1 } }, /doesn't offer host jobs/);
     const p = paired(installed());
     p.ok({ type: "pause", by: p.me() });
     p.submit({ id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, p.from(MAC_B));
     expect(p.item("w").state).toBe("waiting");
   });
 
-  test("W1 and W3: with Ask first, host work from another Mac asks; approving needs a person, and the first answer wins", () => {
+  test("W1 and W3: with Ask first, host jobs from another Mac asks; approving needs a person, and the first answer wins", () => {
     const b = paired(installed({ ...ALL_OFFERS, ask: true }), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
     const r = b.submit({ id: "h1", kind: "host", memoryGB: 4 }, b.from(MAC_B));
     expect(b.item("h1")).toMatchObject({ state: "asking", from: MAC_B, lease: b.now + 24 * H });
@@ -297,7 +297,7 @@ describe("Item", () => {
     const a = b.ok({ type: "approve", by: b.from(MAC_C), id: "h1" });
     expect(a.fired).toEqual(["W3(h1)", "W6(h1)"]);
     b.no({ type: "approve", by: b.from(MAC_B), id: "h1" }, /already approved by mac-c/);
-    // This Mac's own host work never asks: its person is here.
+    // This Mac's own host jobs never asks: its person is here.
     b.submit({ id: "h2", kind: "host", memoryGB: 4 });
     expect(b.item("h2").state).toBe("waiting");
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
@@ -336,11 +336,11 @@ describe("Item", () => {
   test("W2 refuses work the box doesn't offer, bad ids, and secrets on a no-secrets box or item", () => {
     const b = installed({ ...ALL_OFFERS, host: false, noSecrets: true });
     const sub = (item: object) => ({ type: "submit" as const, by: b.me(), item: { id: "x", kind: "linux" as const, shape: "job" as const, memoryGB: 1, ...item } });
-    b.no(sub({ kind: "host" }), /doesn't offer host work/);
+    b.no(sub({ kind: "host" }), /doesn't offer host jobs/);
     b.no(sub({ id: "../x" }), /item id/);
     b.no(sub({ secrets: true }), /secrets/);
     b.no(sub({ memoryGB: -1 }), /memory/);
-    b.no(sub({ wholeMac: true }), /whole Mac/);
+    b.no(sub({ wholeMac: true }), /whole-Mac workspace/);
     const open = installed();
     open.no({ type: "submit", by: open.me(), item: { id: "y", kind: "linux", shape: "job", memoryGB: 1, secrets: true, noSecrets: true } }, /secrets/);
     new Box().no({ type: "submit", by: new Box().me(), item: { id: "z", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't set up/);
@@ -618,7 +618,7 @@ describe("Session, settings and facts", () => {
     const b = installed();
     for (const to of ["down", "logged-out", "down", "logged-in", "logged-out", "logged-in"] as const) b.ok({ type: "session", to });
     b.no({ type: "session", to: "logged-in" }, /other-change/);
-    b.no({ type: "facts", facts: { session: "down" } }, /session events/);
+    b.no({ type: "facts", facts: { session: "down" } }, /login or logout/);
     expect([...FIRED].filter((f) => f.startsWith("S"))).toEqual(expect.arrayContaining(["S1", "S2", "S3", "S4", "S5", "S6"]));
   });
 
@@ -637,7 +637,7 @@ describe("Session, settings and facts", () => {
     const fact = b.no({ type: "item-up", id: "ghost" });
     expect(fact.refused?.bug).toBe(true);
     expect(fact.effects).toEqual([{ do: "log-bug", text: expect.stringContaining("refused:") }]);
-    const ask = b.no({ type: "cancel", by: b.me(), id: "ghost" }, /no item ghost/);
+    const ask = b.no({ type: "cancel", by: b.me(), id: "ghost" }, /no job ghost/);
     expect(ask.refused?.bug).toBe(false);
     expect(ask.effects[0]?.do).toBe("log");
   });
@@ -965,7 +965,7 @@ describe("security review fixes", () => {
     const was = b.m.settings;
     // Each way of lowering one, alone, without a person: refused, coded, and saying what it would lower.
     const low = [
-      [{ ...was.offers, host: true }, undefined, /Turning on host work needs a person at taskbox-1/],
+      [{ ...was.offers, host: true }, undefined, /Turning on host jobs needs a person at taskbox-1/],
       [{ ...was.offers, github: true }, undefined, /Turning on GitHub jobs/],
       [{ ...was.offers, noSecrets: false }, undefined, /Turning off No secrets/],
       [{ ...was.offers, ask: false }, undefined, /Turning off Ask first/],
@@ -978,8 +978,8 @@ describe("security review fixes", () => {
       expect(r.refused?.code).toBe("needs-person");
     }
     // Two at once say both.
-    b.no({ type: "set-offers", by: b.me(false), offers: { ...was.offers, host: true }, caps: { ...was.caps, host: 3 } }, /Turning on host work and raising host jobs at once to 3/);
-    // Raising safety needs no one: VM work off, a cap lowered, the same settings again.
+    b.no({ type: "set-offers", by: b.me(false), offers: { ...was.offers, host: true }, caps: { ...was.caps, host: 3 } }, /Turning on host jobs and raising host jobs at once to 3/);
+    // Raising safety needs no one: VM jobs off, a cap lowered, the same settings again.
     b.ok({ type: "set-offers", by: b.me(false), offers: was.offers });
     b.ok({ type: "set-offers", by: b.me(false), offers: { ...was.offers, vm: false }, caps: { ...was.caps, linux: 1 } });
     expect(b.m.settings.offers.vm).toBe(false);
@@ -1003,11 +1003,11 @@ describe("security review fixes", () => {
     b.no({ type: "set-offers", by: b.me(false), offers: b.m.settings.offers, caps: { ...b.m.settings.caps, host: 1 } }, /from what runs now/);
   });
 
-  test("new installs offer nothing, host work included, until the person chooses", () => {
+  test("new installs offer nothing, host jobs included, until the person chooses", () => {
     const m = create({ name: BOX, uid: ACCOUNT.uid }, "4.0.0");
     expect(m.settings.offers).toEqual({ vm: false, host: false, github: false, noSecrets: false, ask: false });
     expect(m.settings.caps.host).toBe(1);
-    // A Mac set up before keeps what it offered, host work and its caps included: nothing asks its person again.
+    // A Mac set up before keeps what it offered, host jobs and its caps included: nothing asks its person again.
     const old = installed({ vm: true, host: true, github: false, noSecrets: false, ask: false }, { macos: 2, linux: 2, host: 3 });
     const kept = migrate(stored(old.m) as Parameters<typeof migrate>[0], create({ name: BOX, uid: ACCOUNT.uid }, "4.0.0"));
     expect(kept.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });

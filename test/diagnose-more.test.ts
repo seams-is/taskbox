@@ -104,7 +104,7 @@ describe("taskbox restart", () => {
     const { here, box } = await twoMacs(fm);
     (box.agent.d as { restart?: () => void }).restart = undefined;
     expect(await cli(fm, here, ["restart", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe("taskbox on box isn't running as its LaunchAgent (it was started by hand), so it can't restart itself: stop it there and start it again");
+    expect(here.out.at(-1)).toBe("taskbox on box was started by hand, so it can't restart itself: quit it there, then open Taskbox to start it again");
     here.agent.peers.ops.set("box", ["about"]);
     expect(await cli(fm, here, ["restart", "box"])).toBe(1);
     expect(here.out.at(-1)).toMatch(older("box", "restart taskbox from another Mac"));

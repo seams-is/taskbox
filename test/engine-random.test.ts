@@ -97,7 +97,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),
     () => ({ type: "submit", by: by(), item: spec() }),
     () => ({ type: "submit", by: by(), item: spec() }),
-    // Host work from a paired Mac: it asks while this Mac asks first.
+    // Host jobs from a paired Mac: it asks while this Mac asks first.
     () => ({ type: "submit", by: { mac: MAC_B, key: KEY_B, at: now, person: false }, item: { ...spec(), kind: "host" } }),
     () => ({ type: "approve", by: by(), id: idIn("asking") }),
     () => ({ type: pick(["approve", "approve", "deny", "cancel", "end"] as const), by: by(), id: r() < 0.5 ? idIn("asking") : idIn("waiting", "starting", "running") }),

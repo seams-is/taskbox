@@ -56,7 +56,7 @@ export async function bridge(d: Deps, version: string): Promise<number> {
     if (!v.ok) throw new Stop(`the signature isn't one rc.5 takes (${v.why}): most likely Touch ID wasn't confirmed. Nothing was uploaded; run this again.`);
     await gh(["release", "upload", tag, `${file}.sig`], "the signature couldn't be uploaded");
     await gh(["release", "edit", tag, "--draft=false", `--prerelease=${version.includes("-rc.")}`], "the draft couldn't be published");
-    d.out(`published ${tag}: Macs on rc.5 take it at their next check, within the hour`);
+    d.out(`published ${tag}: each Mac on rc.5 needs one admin approval to install it (Softnet moves to a protected folder); after that updates install with no prompt`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;

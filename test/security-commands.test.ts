@@ -110,7 +110,7 @@ describe("a paired Mac sends only commands", () => {
       const r = await c.agent.remote("taskbox-1", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
       expect(r.ok).toBe(false);
       // A person's action is first refused for want of that person's yes, before it reaches the engine.
-      if (!["confirm-code", "remove", "set-up-again"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, `${type} is done at taskbox-1 itself, in Taskbox or with taskbox there: another Mac can't ask for it`]);
+      if (!["confirm-code", "remove", "set-up-again"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, `to ${type.replace(/-/g, " ")} on taskbox-1, use Taskbox's menu or taskbox on taskbox-1 itself: another Mac can't ask for it`]);
       await settle();
       expect([type, state(b)]).toEqual([type, before]);
     }
@@ -120,7 +120,7 @@ describe("a paired Mac sends only commands", () => {
     const { b, c } = await three();
     for (const type of ["cancel", "end"] as const) {
       const r = await c.agent.remote("taskbox-1", { type, id: "job-a1" });
-      expect(!r.ok && r.why).toBe(`only mac-a, which placed job-a1, or taskbox-1 can ${type} it`);
+      expect(!r.ok && r.why).toBe(`only mac-a, which placed job-a1, or taskbox-1 can ${type} it: ${type} it there`);
     }
     const r = await c.agent.remote("taskbox-1", { type: "unpair", peer: "mac-a" });
     expect(!r.ok && r.why).toBe("only taskbox-1 or mac-a itself can unpair mac-a");

@@ -183,10 +183,10 @@ describe("taskbox exec", () => {
     expect(box.logs.join("\n")).not.toContain("echo local");
   }, 30_000);
 
-  e2e("it's host work: a Mac that doesn't offer it says so, and with Ask first it waits for a person there", async (fm) => {
+  e2e("it's host jobs: a Mac that doesn't offer it says so, and with Ask first it waits for a person there", async (fm) => {
     const { here, box } = await twoMacs(fm, "vm");
     expect(await cli(fm, here, ["exec", "box", "--", "echo", "hi"])).toBe(1);
-    expect(here.out.at(-1)).toBe("box didn't take it: this Mac doesn't offer host work");
+    expect(here.out.at(-1)).toBe("box didn't take it: this Mac doesn't offer host jobs");
     expect(await box.cli(["offer", "vm,host,ask"])).toBe(0);
     here.out.length = 0;
     expect(await cli(fm, here, ["exec", "box", "--timeout", "1m", "--", "echo", "hi"])).toBe(124);
