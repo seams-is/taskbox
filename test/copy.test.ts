@@ -114,7 +114,7 @@ describe("codes, not words", () => {
 });
 
 // The copy lint. Report mode: it lists, it doesn't fail, until a directory joins ENFORCED as its words move.
-const ENFORCED: string[] = ["src/copy"];
+const ENFORCED: string[] = ["src/copy", "src/shell/main.ts"];
 const TS_SINK = /(\bwhy:|\brefused:|\breason:|\bdetail:|\bsaid:|\bfail\(|\bio\.out\(|\bno\()\s*[`"']/;
 const SWIFT_SINK = /\b(Text|Button|Label|Toggle)\(\s*"|\.(alert|help|navigationTitle)\(\s*"|\btitle:\s*"/;
 
@@ -142,7 +142,7 @@ describe("the copy lint", () => {
     const total = [...found.values()].reduce((x, y) => x + y, 0);
     console.log(`copy lint (report): ${total} lines in ${found.size} files still say their own words`);
     for (const [f, n] of [...found].sort((x, y) => y[1] - x[1])) console.log(`  ${String(n).padStart(4)}  ${f}`);
-    const enforced = [...found.keys()].filter((f) => ENFORCED.some((d) => f.startsWith(`${d}/`)));
+    const enforced = [...found.keys()].filter((f) => ENFORCED.some((d) => f === d || f.startsWith(`${d}/`)));
     expect(enforced).toEqual([]);
     expect(total).toBeGreaterThan(0); // the scan sees the code it means to: a broken pattern finds nothing
   });
