@@ -38,10 +38,10 @@ struct EnclaveStore: PersonKeyStore {
   }
 
   func make() throws -> PersonSigner {
-    guard SecureEnclave.isAvailable else { throw PersonKey.Failure(why: "this Mac has no Secure Enclave, so it can't make the key approvals are signed with") }
+    guard SecureEnclave.isAvailable else { throw PersonKey.Failure(why: Copy.appKeyNoEnclave) }
     var error: Unmanaged<CFError>?
     guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &error) else {
-      throw PersonKey.Failure(why: "the Secure Enclave's access control couldn't be made: \(error?.takeRetainedValue().localizedDescription ?? "no reason given")")
+      throw PersonKey.Failure(why: Copy.appKeyNoAccess(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason))
     }
     let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
     try PersonKey.write(key.dataRepresentation, to: handle)
@@ -96,12 +96,12 @@ enum PersonKey {
   // Asks the person (Touch ID, or the Mac's password where there's no Touch ID), then signs text. Blocking.
   static func sign(_ text: String, reason: String) throws -> String {
     try ensure()
-    guard let key = store.load(asking: reason) else { throw Failure(why: "this Mac's approval key can't be read: quit Taskbox and open it again") }
+    guard let key = store.load(asking: reason) else { throw Failure(why: Copy.appKeyUnreadable) }
     do {
       return try SSHSig.armoured(message: Data(text.utf8), namespace: namespace, x963: key.x963, application: application, flags: 0x01,
                                  counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: key.sign)
     } catch {
-      throw Failure(why: "Touch ID or the password wasn't given, so nothing was done.")
+      throw Failure(why: Copy.appKeyNotGiven)
     }
   }
 }

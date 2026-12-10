@@ -27,7 +27,7 @@ enum Agent {
     let path = Array(socketPath.utf8)
     guard path.count < MemoryLayout.size(ofValue: addr.sun_path) else {
       close(fd)
-      throw Failure(why: "the socket path is too long: \(socketPath)")
+      throw Failure(why: Copy.appAgentPathTooLong(path: socketPath))
     }
     withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }
     let size = socklen_t(MemoryLayout<sockaddr_un>.size)
@@ -60,7 +60,7 @@ enum Agent {
     while true {
       let n = read(fd, &chunk, chunk.count)
       if n == 0 { return }
-      if n < 0 { throw Failure(why: errno == EAGAIN ? "taskbox didn't answer in time" : String(cString: strerror(errno))) }
+      if n < 0 { throw Failure(why: errno == EAGAIN ? Copy.appAgentTimeout : String(cString: strerror(errno))) }
       buf.append(chunk, count: n)
       while let nl = buf.firstIndex(of: 0x0A) {
         let one = buf[buf.startIndex..<nl]
@@ -72,21 +72,21 @@ enum Agent {
 
   // One request and its first answer. Never throws: a failure comes back as { ok: false, why }.
   @MainActor static func ask(_ request: [String: Any]) async -> Reply {
-    guard let data = try? JSONSerialization.data(withJSONObject: request) else { return Reply(why: "bug: a request the app couldn't write") }
+    guard let data = try? JSONSerialization.data(withJSONObject: request) else { return Reply(why: Copy.appAgentCantWrite) }
     return await Task.detached {
       var got: Reply?
       do {
         // Setup's checks can take a while; nothing else comes near this.
         try exchange(data, timeout: 120) { l in
-          got = (try? JSONDecoder().decode(Reply.self, from: l)) ?? Reply(why: "bug: an answer the app couldn't read")
+          got = (try? JSONDecoder().decode(Reply.self, from: l)) ?? Reply(why: Copy.appAgentCantRead)
           return false
         }
       } catch let e as Failure {
-        return Reply(why: "taskbox isn't answering on this Mac (\(e.why)). Its log is \(logPath).")
+        return Reply(why: Copy.appAgentNotAnswering(why: e.why, path: logPath))
       } catch {
         return Reply(why: error.localizedDescription)
       }
-      return got ?? Reply(why: "taskbox closed the connection without answering")
+      return got ?? Reply(why: Copy.appAgentClosed)
     }.value
   }
 

@@ -26,7 +26,7 @@ final class Feed {
   func start() {
     Notifier.setUp()
     // The key approvals are signed with: made here, on every Mac, before the agent first needs it.
-    do { try PersonKey.ensure() } catch { problem = .init(text: "Taskbox couldn't make this Mac's approval key: \((error as? PersonKey.Failure)?.why ?? error.localizedDescription). This is \(Report.bug).", action: .showLog) }
+    do { try PersonKey.ensure() } catch { problem = .init(text: Copy.appFeedNoKey(why: (error as? PersonKey.Failure)?.why ?? error.localizedDescription), action: .showLog) }
     Thread.detachNewThread { Feed.follow() }
   }
 
@@ -38,7 +38,7 @@ final class Feed {
     // that to finish, then starts taskbox again.
     if s.quitting == true {
       if sawRunning { NSApp.terminate(nil) }
-      lost(.init(text: "taskbox is quitting; it starts again in a moment…", action: nil))
+      lost(.init(text: Copy.appFeedQuitting, action: nil))
       return
     }
     sawRunning = true
@@ -61,7 +61,7 @@ final class Feed {
     let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch"])
     var outage = Background.Outage()
     while true {
-      var why = "it isn't running"
+      var why = Copy.appFeedNotRunning
       var answered = false
       do {
         try Agent.exchange(watch) { line in
@@ -71,7 +71,7 @@ final class Feed {
           }
           return true
         }
-        why = "it stopped answering"
+        why = Copy.appFeedStoppedAnswering
       } catch let e as Agent.Failure {
         why = e.why
       } catch {
@@ -82,7 +82,7 @@ final class Feed {
       // the menu shows this meanwhile rather than nothing.
       if outage.since == nil {
         outage.since = Date()
-        let first = Feed.Problem(text: "taskbox isn't answering (\(why)). Checking its background process…", action: .showLog)
+        let first = Feed.Problem(text: Copy.appFeedChecking(why: why), action: .showLog)
         DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(first) } }
       }
       let problem = Background.ensure(why: why, outage: &outage)
@@ -146,7 +146,7 @@ enum Background {
 
   nonisolated static func ensure(why: String, outage: inout Outage) -> Feed.Problem {
     if let socket = Agent.override {
-      return .init(text: "Nothing answers at \(socket) (\(why)).", action: nil)
+      return .init(text: Copy.appFeedNothingAt(socket: socket, why: why), action: nil)
     }
     let service = SMAppService.agent(plistName: plist)
     switch service.status {
@@ -154,17 +154,17 @@ enum Background {
     case .notRegistered, .notFound:
       do {
         try service.register()
-        return .init(text: "Starting taskbox…", action: nil)
+        return .init(text: Copy.appStarting, action: nil)
       } catch {
-        return .init(text: "taskbox couldn't start its background process: \(error.localizedDescription). Quit and open Taskbox again; if it lasts, this is \(Report.bug).", action: .showLog)
+        return .init(text: Copy.appFeedCantRegister(why: error.localizedDescription), action: .showLog)
       }
     case .requiresApproval:
-      return .init(text: "taskbox needs to run in the background. Turn it on in System Settings, Login Items.", action: .openLoginItems)
+      return .init(text: Copy.appFeedNeedsApproval, action: .openLoginItems)
     case .enabled:
       // Quit leaves it registered but stopped: opening Taskbox starts it.
       if !outage.started {
         outage.started = true
-        if start() { return .init(text: "Starting taskbox…", action: nil) }
+        if start() { return .init(text: Copy.appStarting, action: nil) }
         // Registered but not in launchd (Quit took out one loaded as it was before Quit): register it again now.
         outage.since = .distantPast
       }
@@ -172,21 +172,21 @@ enum Background {
       let ownCopy = Identity.dev || Placement.places.contains(Bundle.main.bundleURL.resolvingSymlinksInPath().path)
       switch Heal.step(downFor: Date().timeIntervalSince(outage.since ?? Date()), tried: outage.tried, ownCopy: ownCopy) {
       case .wait:
-        return .init(text: "taskbox's background process isn't answering (\(why)). It restarts by itself; if this lasts, its log says why.", action: .showLog)
+        return .init(text: Copy.appFeedWaiting(why: why), action: .showLog)
       case .reregister:
         outage.tried = true
         do {
           try service.unregister()
           try service.register()
-          return .init(text: "taskbox's background process wasn't answering, so Taskbox registered it again. Starting taskbox…", action: nil)
+          return .init(text: Copy.appFeedRegistered, action: nil)
         } catch {
-          return .init(text: "taskbox's background process isn't answering (\(why)), and registering it again failed: \(error.localizedDescription). Turn taskbox off and on in System Settings, General, Login Items, then quit and open Taskbox; if it lasts, this is \(Report.bug).", action: .openLoginItems)
+          return .init(text: Copy.appFeedCantReregister(why: why, error: error.localizedDescription), action: .openLoginItems)
         }
       case .report:
-        return .init(text: "taskbox's background process isn't answering (\(why))\(outage.tried ? ", even after Taskbox registered it again" : ""). Quit Taskbox and open it from Applications; if it lasts, this is \(Report.bug).", action: .showLog)
+        return .init(text: Copy.appFeedStillNot(why: why, tried: outage.tried ? Copy.appFeedEvenAfter : ""), action: .showLog)
       }
     @unknown default:
-      return .init(text: "macOS can't find taskbox's background process in this app. Install taskbox again; if it lasts, this is \(Report.bug).", action: nil)
+      return .init(text: Copy.appFeedNotFound, action: nil)
     }
   }
 }
@@ -203,8 +203,8 @@ enum Skew {
 
   static func check(_ s: Snapshot) -> String? {
     guard !mine.isEmpty, s.agent != mine else { return nil }
-    let was = s.agent.map { "still \($0)" } ?? "an older version"
-    guard Agent.override == nil else { return "taskbox's background process is \(was), but this app is \(mine)." }
+    let was = s.agent.map { Copy.cliSkewStill(version: $0) } ?? Copy.cliSkewOlder
+    guard Agent.override == nil else { return Copy.appSkewDev(was: was, mine: mine) }
     let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
     if let onDisk = NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String, onDisk != mine {
       if !reopening {
@@ -215,10 +215,10 @@ enum Skew {
           DispatchQueue.main.async { NSApp.terminate(nil) }
         }
       }
-      return "Opening Taskbox \(onDisk), just installed…"
+      return Copy.appSkewOpening(version: onDisk)
     }
     let busy = (s.items ?? []).contains { ["starting", "running", "ending"].contains($0.state) } || (s.services ?? []).contains(where: \.open)
-    if busy { return "taskbox's background process is \(was): it restarts on \(mine) when the running work ends." }
+    if busy { return Copy.cliSkewRestarting(was: was, mine: mine) }
     // Idle: one that restarts by itself does so within a turn; an older one is restarted here, at most once a minute.
     if s.restartDue == nil, Date().timeIntervalSince(asked) > 60 {
       asked = Date()
@@ -226,10 +226,10 @@ enum Skew {
       restart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
       restart.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Background.label)"]
       do { try restart.run() } catch {
-        return "taskbox's background process is \(was), but this app is \(mine), and it couldn't be restarted (\(error.localizedDescription)). Quit Taskbox and open it again."
+        return Copy.appSkewCantRestart(was: was, mine: mine, why: error.localizedDescription)
       }
     }
-    return "Restarting taskbox's background process on \(mine)…"
+    return Copy.appSkewRestarting(mine: mine)
   }
 }
 
@@ -247,18 +247,17 @@ enum MovedNote {
     guard UserDefaults.standard.double(forKey: key) != at.timeIntervalSince1970 else { return }
     UserDefaults.standard.set(at.timeIntervalSince1970, forKey: key)
     let alert = NSAlert()
-    alert.messageText = "taskbox v4 replaced taskbox v3 on this Mac"
+    alert.messageText = Copy.appMovedFromV3
     alert.informativeText = text
     NSApp.activate()
     alert.runModal()
   }
 }
 
-// Where a bug is reported, and the log to attach: one place, as src/shell/report.ts.
+// Where a bug is reported, and the log to attach, as src/engine/report.ts. Copy.bug says both.
 enum Report {
   static let issues = "https://github.com/seams-is/taskbox/issues"
   static let log = "~/Library/Logs/taskbox/agent.log"
-  static let bug = "a bug to report at \(issues) (attach \(log))"
 }
 
 // Alarms, approval requests and notices become notifications, each once while it lasts. The menu shows them
@@ -272,8 +271,8 @@ enum Notifier {
   static func setUp() {
     let center = UNUserNotificationCenter.current()
     center.delegate = NotificationActions.shared
-    let approve = UNNotificationAction(identifier: "approve", title: "Approve", options: [.foreground])
-    let deny = UNNotificationAction(identifier: "deny", title: "Deny", options: [.foreground])
+    let approve = UNNotificationAction(identifier: "approve", title: Copy.appApprove, options: [.foreground])
+    let deny = UNNotificationAction(identifier: "deny", title: Copy.appDeny, options: [.foreground])
     center.setNotificationCategories([UNNotificationCategory(identifier: "approval", actions: [approve, deny], intentIdentifiers: [])])
   }
 
@@ -309,7 +308,7 @@ enum Notifier {
     guard (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
     for n in notes {
       let c = UNMutableNotificationContent()
-      c.title = n.item == nil ? "taskbox" : "taskbox: approve?"
+      c.title = n.item == nil ? Copy.appNotifyTitle : Copy.appNotifyApprove
       c.body = n.body
       if let mac = n.mac, let item = n.item {
         c.categoryIdentifier = "approval"
@@ -342,7 +341,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate, Sen
 @MainActor
 enum Approvals {
   static func answer(_ item: String, on box: String, yes: Bool) async -> Reply {
-    guard let me = Feed.shared.snapshot?.name else { return Reply(why: "taskbox isn't answering on this Mac yet: try again in a moment") }
+    guard let me = Feed.shared.snapshot?.name else { return Reply(why: Copy.appNotAnsweringYet) }
     let action = yes ? "approve" : "deny"
     var req: [String: Any] = ["op": "command", "event": ["type": action, "id": item]]
     if box != me { req["on"] = box }

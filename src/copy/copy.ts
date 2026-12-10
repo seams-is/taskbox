@@ -4,6 +4,7 @@
 // bug (what happened, and {BUG}: where to report it). {BUG} is filled in by say(); every other slot by the caller.
 // Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
 import { BUG } from "../engine/report.ts";
+import { APP } from "./app.ts";
 import { CLI } from "./cli.ts";
 import { ENGINE } from "./engine.ts";
 
@@ -16,6 +17,7 @@ export interface Entry {
 
 export const COPY = {
   ...CLI, // the CLI's words (cli.ts)
+  ...APP, // the app's own words (app.ts)
   ...ENGINE, // the engine's words (engine.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
@@ -74,10 +76,10 @@ export const COPY = {
   // Lowering a safety setting on this Mac (B.offers): only its person can, with Touch ID or the Mac's password.
   "setting.vm": { kind: "label", text: "VM work" },
   "setting.host": { kind: "label", text: "host work" },
-  "setting.github": { kind: "label", text: "GitHub jobs" },
-  "setting.no-secrets": { kind: "label", text: "No secrets" },
-  "setting.ask": { kind: "label", text: "Ask first" },
-  "setting.private": { kind: "label", text: "Private" },
+  "setting.github": { kind: "label", text: "GitHub jobs", app: true },
+  "setting.no-secrets": { kind: "label", text: "No secrets", app: true },
+  "setting.ask": { kind: "label", text: "Ask first", app: true },
+  "setting.private": { kind: "label", text: "Private", app: true },
   "setting.cap-host": { kind: "label", text: "host jobs at once" },
   "setting.cap-macos": { kind: "label", text: "macOS VMs at once" },
   "setting.cap-linux": { kind: "label", text: "Linux VMs at once" },
@@ -133,7 +135,6 @@ export const COPY = {
   "app.whole-mac-ask": { kind: "label", text: "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it.", app: true },
   "app.whole-mac-none": { kind: "label", text: "This Mac has no other account yet: add a user for whole-Mac work.", app: true },
   "app.whole-mac-add": { kind: "label", text: "Add a user…", app: true },
-  "app.whole-mac-use": { kind: "label", text: "Use {name}", app: true },
   // The agent itself: a promise that failed with nothing waiting for it.
   "agent.unhandled": { kind: "bug", text: "taskbox hit an error nothing handled ({why}) and carried on. This is {BUG}." },
   // The app: what macOS's Touch ID or password sheet says for a change of settings, and the menu's Host jobs at once.
