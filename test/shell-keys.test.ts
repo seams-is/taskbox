@@ -281,7 +281,7 @@ describe("the app asks for a read at once", () => {
     await m.agent.start({ loop: false });
     let asked = 0;
     const h = { recheckPerson: () => void asked++, github: async () => ({ state: "done" as const, detail: "" }) };
-    const dir = mkdtempSync(join(tmpdir(), "recheck-"));
+    const dir = tmp("recheck-");
     const handle = localHandler(m.agent, h as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
     const r = await new Promise((res) => void handle({ op: "recheck" }, res, () => {}, () => {}));
     expect(r).toMatchObject({ ok: true });

@@ -64,22 +64,21 @@ describe("failure walks", () => {
   });
 
   test("power cut: Stale, Offline with lost contact, Waiting for login, then the work shows interrupted", () => {
-    const { box, b, tick } = pair2();
+    const { box, b } = pair2();
     box.ok({ type: "facts", facts: { sleeps: true } });
     box.submit({ id: "j" }, box.from(MAC_B));
     box.ok({ type: "item-up", id: "j" });
     relay(box, b, BOX_KEY);
     expect(word(b.m, b.now, BOX)?.word).toBe("Running");
-    tick(41 * S); // the box is down: no answers
+    b.at(41 * S).ok({ type: "tick" }); // the box is down: no answers, and no turns of its own
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Running", grey: true, asOf: b.now - 41 * S });
-    tick(3 * M);
+    b.at(3 * M).ok({ type: "tick" });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake the-box, or turn its sleep off in System Settings" });
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j", peer: BOX }));
     // It boots to the login window: its Tailscale is up, taskbox isn't.
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
     expect(word(b.m, b.now, BOX)?.word).toBe("Waiting for login");
-    for (const to of ["down", "logged-out", "logged-in"] as const) box.ok({ type: "session", to });
-    box.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    box.at(3 * M + 41 * S).ok({ type: "agent-started", version: "4.0.0", alive: [] });
     relay(box, b, BOX_KEY);
     expect(word(b.m, b.now, BOX)?.word).toBe("Ready");
     expect(view(b.m, b.now).alarms).toEqual([]);
@@ -186,13 +185,23 @@ describe("failure walks", () => {
     box.no({ type: "resume", by: box.from(MAC_B), generation: seenByB }, /paused again by mac-c/);
     box.ok({ type: "resume", by: box.from(MAC_C), generation: box.m.admission.generation });
     box.submit({ id: "h", kind: "host" }, box.from(MAC_B));
-    box.ok({ type: "approve", by: box.from(MAC_C), id: "h" });
-    box.no({ type: "approve", by: box.from(MAC_B), id: "h" }, /already approved by mac-c/);
+    box.ok({ type: "approve", by: box.me(), id: "h" });
+    box.no({ type: "approve", by: box.me(), id: "h" }, /already approved by the-box/);
     box.submit({ id: "late", rank: 1 }, box.from(MAC_C));
     // A lost reply: mac-b sends the same id again and gets the same item back.
     box.submit({ id: "r" }, box.from(MAC_B));
     expect(box.submit({ id: "r" }, box.from(MAC_B)).fired).toEqual(["W2.x(r)"]);
     expect(Object.keys(box.m.items).filter((i) => i === "r")).toHaveLength(1);
+  });
+
+  test("Ask first: the job asks at the box only, never in the sending Mac's Needs you", () => {
+    const { box, b } = pair2();
+    box.ok({ type: "set-offers", by: box.me(), offers: { ...ALL_OFFERS, ask: true } });
+    box.submit({ id: "h", kind: "host" }, box.from(MAC_B));
+    relay(box, b, BOX_KEY);
+    expect(view(box.m, box.now).needsYou).toContainEqual(expect.objectContaining({ mac: BOX, id: "h", action: "Approve or Deny" }));
+    expect(b.m.peers[BOX]?.read?.status.items).toContainEqual(expect.objectContaining({ id: "h", state: "asking" }));
+    expect(view(b.m, b.now).needsYou.filter((n) => n.id === "h")).toEqual([]);
   });
 
   test("two Macs placing work at once: the box orders it by class, then age", () => {

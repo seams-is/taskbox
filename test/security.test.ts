@@ -61,8 +61,8 @@ describe("C1: pairing takeover", () => {
   });
 });
 
-// The owner's flows: a MacBook pairs with a box, then approves a whole-Mac workspace on the box from the
-// MacBook's menu. Each Mac's yes is its own person key's signature, made after Touch ID or its password.
+// The owner's flows: a MacBook pairs with a box that asks first, and sends it a whole-Mac workspace; the person at
+// the box approves it there. Each Mac's yes is its own person key's signature, made after Touch ID or its password.
 describe("H1: a person's yes is a presence signature at the Mac it comes from", () => {
   async function pairedOwner() {
     const t = await two();
@@ -80,28 +80,25 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     return t;
   }
 
-  test("approving from the MacBook needs its Touch ID proof for this box and this item; a flag or another item's proof does nothing", async () => {
+  test("Ask first: only the box's own person approves, with its Touch ID proof for this item; the sending Mac can't, flagged or with its own proof", async () => {
     const { a, b, clock } = await pairedOwner();
     const at = clock.now();
     // The old way: the caller says a person was there.
     const flagged = await seal(a.key, { kind: "command", from: "mac-a", to: "the-box", at, body: { event: { type: "approve", id: "ws" }, person: true } });
     expect(replyOf(await b.agent.receive(flagged, "mac-a")).body.refused).toMatch(/needs a person/);
     expect((await a.agent.remote("the-box", { type: "approve", id: "ws" })).ok).toBe(false);
-    for (const wrong of [
-      { mac: "mac-a", on: "other-box", action: "approve" as const, id: "ws", at },
-      { mac: "mac-a", on: "the-box", action: "approve" as const, id: "other", at },
-      { mac: "mac-a", on: "the-box", action: "deny" as const, id: "ws", at },
-      { mac: "mac-a", on: "the-box", action: "approve" as const, id: "ws", at: at - 10 * 60_000 },
-    ])
-      expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, await proof(a.person!, wrong))).ok).toBe(false);
-    // Signed by the right key with no user-present flag: not Touch ID.
-    const noTouch = { mac: "mac-a", on: "the-box", action: "approve" as const, id: "ws", at };
-    const p0 = { ...noTouch, sig: await testKey(0, "taskbox-person").sign("x") };
-    expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, p0)).ok).toBe(false);
+    // The sending Mac's person, with a real proof from its own Touch ID: still not the box's person.
+    for (const type of ["approve", "deny"] as const)
+      expect(await a.agent.remote("the-box", { type, id: "ws" }, await yes(a, type, "ws", "the-box"))).toMatchObject({ ok: false, why: expect.stringMatching(/another Mac can't ask for it/) });
+    // At the box: a proof for another Mac, item, action or time, or with no user-present flag, does nothing.
+    const me = { mac: "the-box", on: "the-box", action: "approve" as const, id: "ws", at };
+    for (const wrong of [{ ...me, on: "other-box" }, { ...me, id: "other" }, { ...me, action: "deny" as const }, { ...me, at: at - 10 * 60_000 }])
+      expect(b.agent.local({ type: "approve", id: "ws" }, await proof(b.person!, wrong)).ok).toBe(false);
+    expect(b.agent.local({ type: "approve", id: "ws" }, { ...me, sig: await testKey(0, "taskbox-person").sign("x") }).ok).toBe(false);
+    expect(b.agent.local({ type: "approve", id: "ws" }).ok).toBe(false);
     expect(b.agent.model.items.ws!.state).toBe("asking");
-    const ok = await a.agent.remote("the-box", { type: "approve", id: "ws" }, await proof(a.person!, noTouch));
-    expect(ok.ok).toBe(true);
-    expect(b.agent.model.items.ws).toMatchObject({ approvedBy: "mac-a" });
+    expect(b.agent.local({ type: "approve", id: "ws" }, await proof(b.person!, me)).ok).toBe(true);
+    expect(b.agent.model.items.ws).toMatchObject({ approvedBy: "the-box" });
     expect(b.agent.model.items.ws!.state).not.toBe("asking");
   });
 
@@ -192,7 +189,7 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     expect(b.agent.model.peers["mac-a"]).toBeUndefined();
   });
 
-  test("a box takes a peer's approval only with that peer's pinned key's signature; its own socket's word is nothing", async () => {
+  test("a box takes no paired Mac's approval, whoever's key signs it; its own socket's word is nothing", async () => {
     const { a, b, clock } = await two();
     const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
@@ -200,11 +197,12 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     await confirm(b, "mac-a", r.code);
     await settle();
     expect((await a.agent.remote("the-box", { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
-    // The box's own key signing for mac-a, or the box's socket with no proof: refused.
+    // The box's own key signing for mac-a, mac-a's own yes, or the box's socket with no proof: refused.
     expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, await proof(b.person!, { mac: "mac-a", on: "the-box", action: "approve", id: "ws", at: clock.now() }))).ok).toBe(false);
+    expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, await yes(a, "approve", "ws", "the-box"))).ok).toBe(false);
     expect(b.agent.local({ type: "approve", id: "ws" }).ok).toBe(false);
     expect(b.agent.model.items.ws!.state).toBe("asking");
-    expect((await a.agent.remote("the-box", { type: "approve", id: "ws" }, await yes(a, "approve", "ws", "the-box"))).ok).toBe(true);
+    expect(b.agent.local({ type: "approve", id: "ws" }, await yes(b, "approve", "ws")).ok).toBe(true);
   });
 });
 

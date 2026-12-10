@@ -43,7 +43,7 @@ describe("the engine", () => {
 
   test("a box that makes every job private takes only taskbox's random ids: a chosen one could say what the job is about", () => {
     const b = paired(installed({ ...ALL_OFFERS, private: true }));
-    for (const id of ["client-x-build", "job-1234", "gh-warm-1", "job-9f2c01ab9f2c01a"]) {
+    for (const id of ["client-x-build", "job-1234", "exec-warm-1", "job-9f2c01ab9f2c01a"]) {
       const r = step(b.m, { type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 4 } }, b.now);
       expect(r.refused?.why).toBe(`${b.m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`);
     }

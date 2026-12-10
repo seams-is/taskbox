@@ -80,11 +80,10 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "tailscale", "macos"] as const)] } }),
     () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
     () => ({ type: "facts", facts: { beat: { until: now + (r() < 0.2 ? -10 * M : 24 * 60 * M) }, tailnet: { selfOnline: r() < 0.9, peers: { [MAC_B]: r() < 0.5, [MAC_C]: r() < 0.5 } } } }),
-    () => ({ type: "session", to: pick(["down", "logged-out", "logged-in", "logged-in"] as const) }),
     () => (r() < 0.5 ? { type: "pause", by: by() } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "pause-now", by: by() } : { type: "tick" }),
     () => ({ type: "resume", by: by(), generation: m.admission.generation - (r() < 0.2 ? 1 : 0) }),
-    () => ({ type: pick(["removal-done", "removal-done", "app-trashed"] as const) }),
+    () => ({ type: "removal-done" }),
     () => ({ type: "agent-started", version: version(), alive: ids.filter(() => r() < 0.5) }),
     // The Mac sleeps: the clock jumps, then the shell says how long (sometimes a sleep that is no time).
     () => {
@@ -92,7 +91,6 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
       now += slept;
       return { type: "woke", slept: r() < 0.1 ? -slept : slept };
     },
-    () => (r() < 0.3 ? { type: "app-trashed" } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "remove", by: by(), now: r() < 0.5 } : { type: "tick" }),
     () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),
     () => ({ type: "submit", by: by(), item: spec() }),

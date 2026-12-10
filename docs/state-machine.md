@@ -12,10 +12,9 @@ stateDiagram-v2
   not_installed --> installed: I1
   not_installed --> setting_up: I1
   setting_up --> installed: I2
-  setting_up --> not_installed: I3, I10
+  setting_up --> not_installed: I3
   installed --> removing: I8
   removing --> not_installed: I9
-  installed --> not_installed: I10
   installed --> setting_up: I11
 ```
 
@@ -27,7 +26,6 @@ stateDiagram-v2
 | I8 | remove | installed | removing |
 | I9 | removal-done | removing | not-installed |
 | I9.step | removal-step | removing | (same) |
-| I10 | app-trashed | setting-up, installed | not-installed |
 | I11 | set-up-again | installed | setting-up |
 | I.account | account-read | setting-up, installed | (same) |
 | REC | agent-started | not-installed, setting-up, installed, removing | (same) |
@@ -85,7 +83,7 @@ stateDiagram-v2
   done --> pending: RQ
   pending --> doing: RQ
   waiting_on_you --> doing: RQ
-  failed --> doing: RQ
+  failed --> doing: RQ, GH3
   done --> doing: RQ, RQ2
   pending --> waiting_on_you: RQ
   doing --> waiting_on_you: RQ
@@ -121,6 +119,7 @@ stateDiagram-v2
 | GH1 | connect-github | pending, doing, waiting-on-you, failed, done, waiting-for-browser, created | waiting-for-browser |
 | GH2 | connect-back | waiting-for-browser | created |
 | GH3 | connect-made | waiting-for-browser, created | doing |
+| GH3 | connect-made | failed | doing |
 | GH4 | connect-failed | waiting-for-browser, created | failed |
 | GH5 | tick | waiting-for-browser, created | failed |
 | GH6 | agent-started | waiting-for-browser, created | failed |
@@ -156,9 +155,9 @@ stateDiagram-v2
   starting --> running: W8
   starting --> ending: W9
   running --> ending: W10
-  ending --> done: W11
+  ending --> done: W11, W14c
   ending --> failed: W12, W14c
-  ending --> cancelled: W13
+  ending --> cancelled: W13, W14c
   starting --> failed: W14a
   running --> failed: W14b
   [*] --> running: W16
@@ -184,9 +183,11 @@ stateDiagram-v2
 | W13 | cleaned-up, tick | ending | cancelled |
 | W14a | agent-started, cascade | starting | failed |
 | W14b | agent-started, cascade | running | failed |
-| W14c | agent-started, cascade | ending | failed |
+| W14c | agent-started | ending | done or failed or cancelled |
+| W14c | cascade | ending | failed |
+| W14.x | agent-started | starting, running | (same) |
 | W16 | warm-took-job | none | running |
-| W16.x | warm-took-job | none | none |
+| W16.x | warm-took-job | none, asking, waiting, starting, running, ending, done, failed, cancelled, denied | (same) |
 | W.beat | item-beat | starting, running | (same) |
 | W.woke | woke | asking, starting, running, ending | (same) |
 | W.progress | item-progress | starting, running, ending | (same) |
@@ -270,29 +271,6 @@ stateDiagram-v2
 | P7 | forget | key-changed | not-paired |
 | P8 | hand-over | paired | paired |
 | P9 | handover-due, handover-taken | paired | paired |
-
-## Session (macOS's, checked only)
-
-```mermaid
-stateDiagram-v2
-  state "logged-in" as logged_in
-  state "logged-out" as logged_out
-  down --> logged_out: S1
-  down --> logged_in: S2
-  logged_out --> logged_in: S3
-  logged_in --> logged_out: S4
-  logged_in --> down: S5
-  logged_out --> down: S6
-```
-
-| Row | On | From | To |
-| --- | --- | --- | --- |
-| S1 | session | down | logged-out |
-| S2 | session | down | logged-in |
-| S3 | session | logged-out | logged-in |
-| S4 | session | logged-in | logged-out |
-| S5 | session | logged-in | down |
-| S6 | session | logged-out | down |
 
 ## The Mac's settings and facts
 
