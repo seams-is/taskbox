@@ -3,7 +3,8 @@
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
 import { say } from "../copy/copy.ts";
-import { blockedBy, failingNow, load, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
+import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
+import type { Code } from "./engine.ts";
 import {
   ASK_MS, CODE_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
@@ -25,6 +26,8 @@ export interface Ctx {
   out: Effect[];
   go: (id: string, key: string, data?: Cascade) => void; // fire another declared row
 }
+// A guard's refusal: its words, and a code when a caller acts on it (engine.ts CODES).
+export type Why = string | { why: string; code: Code };
 export interface Row {
   id: string;
   dim: RowDim;
@@ -32,7 +35,7 @@ export interface Row {
   from: readonly string[];
   to: string | ((c: Ctx) => string);
   reaches?: readonly string[]; // a "to" worked out as the row fires: every state it may give (test/engine-random checks it)
-  guard?: (c: Ctx) => string | undefined;
+  guard?: (c: Ctx) => Why | undefined;
   run?: (c: Ctx) => void;
 }
 
@@ -943,6 +946,8 @@ function prunable(m: Model, now: number): { items: string[]; services: string[] 
 export const oldestFirst = (a: { since: number; id: string }, b: { since: number; id: string }) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 const QUITTING = "taskbox is quitting on this Mac";
+// The most of one kind of work a Mac runs at once, whatever its cap says.
+export const CAP_MAX = 64;
 const SLEEPS_KEPT = 8;
 const boxRows: Row[] = [
   // Quit: what runs here ends now, open services close and warm VMs stop; nothing new starts while they do.
@@ -963,10 +968,14 @@ const boxRows: Row[] = [
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
       const away = here("what a Mac offers is set at that Mac, in its taskbox menu")(c);
       if (away) return away;
-      const caps = E<"set-offers">(c).caps;
+      const e = E<"set-offers">(c);
+      const caps = e.caps;
       // A cap only bounds new starts: lowering it below what runs would leave the box over it.
       const l = load(c.m);
-      return caps && WORK_KINDS.some((k) => !Number.isInteger(caps[k]) || caps[k] < 0 || caps[k] < l.perKind[k]) ? "each cap is a whole number, at least what runs now" : undefined;
+      if (caps && WORK_KINDS.some((k) => !Number.isInteger(caps[k]) || caps[k] < 0 || caps[k] > CAP_MAX || caps[k] < l.perKind[k])) return `each cap is a whole number from what runs now up to ${CAP_MAX}`;
+      // Lowering a safety setting takes the person here (Touch ID or the Mac's password); raising one, nothing.
+      const low = lowered(c.m.settings, e.offers, caps);
+      return low.length && !e.by.person ? { why: loweredText(c.m.self.name, low), code: "needs-person" } : undefined;
     },
     run: (c) => {
       c.m.settings.offers = { ...E<"set-offers">(c).offers };

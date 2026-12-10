@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { userInfo } from "node:os";
 import type { Executor, ExecutorCtx, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
-import { appendLog, dropSource, ERR, NOTE, type Folder, folderIn, freshFolder, packOutputs, unpack } from "./folder.ts";
+import { appendLog, dropWork, ERR, NOTE, type Folder, folderIn, hostFolders, packOutputs, unpack } from "./folder.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
@@ -99,7 +99,8 @@ export class HostExecutor implements Executor {
       return;
     }
     try {
-      run.f = freshFolder(run.f.dir);
+      const bad = hostFolders(run.f.dir);
+      if (bad) return this.failed(run, bad);
       run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f, l, NOTE));
       if (o.source) {
         run.steps.setup("Unpack the code");
@@ -116,12 +117,12 @@ export class HostExecutor implements Executor {
         return this.up(run, o.maxMinutes);
       }
       const me = userInfo();
-      mkdirSync(join(run.f.dir, "tmp"), { recursive: true, mode: 0o700 });
       let started = false;
+      // Each job runs in its own src/ with its own TMPDIR, so host jobs that run at once can't clash there.
       const child = this.d.procs.start({
         argv: launchArgv(LOGIN_SHELL, o.command),
-        env: { HOME: me.homedir, USER: me.username, LOGNAME: me.username, SHELL: "/bin/zsh", TMPDIR: join(run.f.dir, "tmp"), ...SYS_ENV },
-        cwd: run.f.dir,
+        env: { HOME: me.homedir, USER: me.username, LOGNAME: me.username, SHELL: "/bin/zsh", TMPDIR: run.f.tmp, ...SYS_ENV },
+        cwd: run.f.src,
         stdin: exportsOf(varsOf(this.d, it, o, run.f.src)),
         group: true,
         onLine: (l, from) => {
@@ -182,7 +183,7 @@ export class HostExecutor implements Executor {
     run.ctx.report({ type: "item-over-limit", id: run.id, reason: "memory" });
   }
 
-  // Ending: the command stops (TERM, then KILL after 10 s), the outputs are packed, and the code goes.
+  // Ending: the command stops (TERM, then KILL after 10 s), the outputs are packed, and the code and tmp/ go.
   private async cleanUp(id: string, ctx: ExecutorCtx): Promise<void> {
     const run = this.runs.get(id) ?? { id, ctx, f: folderIn(ctx.dir(id)), live: false, cleaning: false, stops: [] };
     run.cleaning = true;
@@ -200,7 +201,7 @@ export class HostExecutor implements Executor {
       const why = await packOutputs(this.d.procs, run.f, o.outputs);
       if (why) this.note(run, why);
     }
-    dropSource(run.f);
+    dropWork(run.f);
     this.runs.delete(id);
     ctx.report({ type: "cleaned-up", id });
   }

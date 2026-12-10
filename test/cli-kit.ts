@@ -12,9 +12,10 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { pack, unpackInto } from "../src/shell/source.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
-import { FakeExecutor } from "./shell-kit.ts";
+import { FakeExecutor, offersYes } from "./shell-kit.ts";
+import type { Offers, WorkKind } from "../src/engine/index.ts";
 
-export function cliFor(a: Agent, o: { cwd?: string; folders?: string[]; env?: Record<string, string>; answer?: () => string } = {}) {
+export function cliFor(a: Agent, o: { cwd?: string; folders?: string[]; env?: Record<string, string>; answer?: () => string; app?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cli-"));
   const handle = localHandler(a, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
@@ -32,7 +33,14 @@ export function cliFor(a: Agent, o: { cwd?: string; folders?: string[]; env?: Re
     });
   const call = async (req: Record<string, unknown>) => {
     let got: Record<string, unknown> = {};
-    await run(req, (v) => ((got = v), false));
+    const p = run(req, (v) => ((got = v), false));
+    // Taskbox.app, as it answers an ask: the person's yes, with this Mac's person key (app: false, nobody there).
+    const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
+    if (k) {
+      const e = k.event as { offers: Offers; caps?: Record<WorkKind, number> };
+      await run({ op: "answer-ask", id: k.id, proof: offersYes(a, e.offers, e.caps) }, () => false);
+    }
+    await p;
     return got;
   };
   const io: Io = {

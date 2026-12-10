@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
-  type Model, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS,
+  type Model, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
 
@@ -894,6 +894,60 @@ describe("security review fixes", () => {
     b.no({ type: "set-offers", by: b.from(MAC_B), offers: { ...ALL_OFFERS, noSecrets: false } }, /another Mac can't ask for it/);
     b.no({ type: "remove", by: b.from(MAC_B), now: true }, /another Mac can't ask for it/);
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
+  });
+
+  test("B.offers: lowering a safety setting needs the person here; raising one needs no one", () => {
+    const b = installed({ vm: true, host: false, github: false, noSecrets: true, ask: true, private: true });
+    const was = b.m.settings;
+    // Each way of lowering one, alone, without a person: refused, coded, and saying what it would lower.
+    const low = [
+      [{ ...was.offers, host: true }, undefined, /Turning on host work needs a person at taskbox-1/],
+      [{ ...was.offers, github: true }, undefined, /Turning on GitHub jobs/],
+      [{ ...was.offers, noSecrets: false }, undefined, /Turning off No secrets/],
+      [{ ...was.offers, ask: false }, undefined, /Turning off Ask first/],
+      [{ ...was.offers, private: false }, undefined, /Turning off Private/],
+      [was.offers, { ...was.caps, host: 2 }, /Raising host jobs at once to 2/],
+      [was.offers, { ...was.caps, linux: 3 }, /Raising Linux VMs at once to 3/],
+    ] as const;
+    for (const [offers, caps, why] of low) {
+      const r = b.no({ type: "set-offers", by: b.me(false), offers, ...(caps ? { caps } : {}) }, why);
+      expect(r.refused?.code).toBe("needs-person");
+    }
+    // Two at once say both.
+    b.no({ type: "set-offers", by: b.me(false), offers: { ...was.offers, host: true }, caps: { ...was.caps, host: 3 } }, /Turning on host work and raising host jobs at once to 3/);
+    // Raising safety needs no one: VM work off, a cap lowered, the same settings again.
+    b.ok({ type: "set-offers", by: b.me(false), offers: was.offers });
+    b.ok({ type: "set-offers", by: b.me(false), offers: { ...was.offers, vm: false }, caps: { ...was.caps, linux: 1 } });
+    expect(b.m.settings.offers.vm).toBe(false);
+    expect(b.m.settings.caps.linux).toBe(1);
+    // With the person: each of them goes through.
+    b.ok({ type: "set-offers", by: b.me(), offers: { vm: true, host: true, github: true, noSecrets: false, ask: false }, caps: { macos: 2, linux: 4, host: 3 } });
+    expect(b.m.settings).toMatchObject({ offers: { vm: true, host: true, github: true, noSecrets: false, ask: false }, caps: { macos: 2, linux: 4, host: 3 } });
+    // A cap is whole, at least what runs now, at most 64.
+    b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 65 } }, /up to 64/);
+    b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 1.5 } }, /whole number/);
+  });
+
+  test("host jobs at once: 1 by default, so a second waits; raised to 2 by the person, two run", () => {
+    const b = installed({ vm: false, host: true, github: false, noSecrets: false, ask: false });
+    for (const id of ["h1", "h2"]) b.submit({ id, kind: "host", memoryGB: 1 });
+    expect([b.item("h1").state, b.item("h2").state]).toEqual(["starting", "waiting"]);
+    expect(waitingFor(b.m, b.item("h2"), b.now)).toMatch(/host full/);
+    b.ok({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { ...b.m.settings.caps, host: 2 } });
+    expect(b.item("h2").state).toBe("starting");
+    // Lowered below what runs: refused; to what runs: taken, by anyone here.
+    b.no({ type: "set-offers", by: b.me(false), offers: b.m.settings.offers, caps: { ...b.m.settings.caps, host: 1 } }, /from what runs now/);
+  });
+
+  test("new installs offer nothing, host work included, until the person chooses", () => {
+    const m = create({ name: BOX, uid: ACCOUNT.uid }, "4.0.0");
+    expect(m.settings.offers).toEqual({ vm: false, host: false, github: false, noSecrets: false, ask: false });
+    expect(m.settings.caps.host).toBe(1);
+    // A Mac set up before keeps what it offered, host work and its caps included: nothing asks its person again.
+    const old = installed({ vm: true, host: true, github: false, noSecrets: false, ask: false }, { macos: 2, linux: 2, host: 3 });
+    const kept = migrate(stored(old.m) as Parameters<typeof migrate>[0], create({ name: BOX, uid: ACCOUNT.uid }, "4.0.0"));
+    expect(kept.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });
+    expect(kept.settings.caps).toEqual({ macos: 2, linux: 2, host: 3 });
   });
 
   test("H1: removing taskbox needs a person's proof, even at the Mac", () => {

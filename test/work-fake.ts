@@ -363,7 +363,7 @@ export function rig(): Rig {
     payload: (id) => r.orders.get(id) as unknown as Record<string, unknown> | undefined,
     dir: (id) => {
       const f = join(root, "items", id);
-      mkdirSync(f, { recursive: true });
+      mkdirSync(f, { recursive: true, mode: 0o700 }); // as the agent makes it
       return f;
     },
     report: (e: WorkFact) => r.events.push(e),

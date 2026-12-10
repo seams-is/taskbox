@@ -2,7 +2,7 @@
 // engine as a setup-step fact; the engine moves Install to Installed (I2) once every step is done or skipped.
 // Steps are idempotent, so running setup again resumes at the first step not done. What each service needs
 // (Tart, GitHub) is judged apart, on the agent's turn (resumeNeeds), and never holds the Mac's setup.
-import { type Need, type NeedState, type Offers, type OfferRow, offerRows, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
+import { type Code, type Need, type NeedState, type Offers, type OfferRow, offerRows, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
 import type { Agent } from "./agent.ts";
 import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
@@ -23,7 +23,7 @@ export interface StepView {
   detail?: string;
 }
 
-export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: { account?: string; offers?: boolean; tailscale?: boolean } } | { ok: false; why: string };
+export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: { account?: string; offers?: boolean; tailscale?: boolean } } | { ok: false; why: string; code?: Code };
 
 // One pass: the pkg's stand-in (I1), the person's answers, then every step it can judge, in order, stopping at
 // the first one that waits on the person or failed.
@@ -34,7 +34,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
     const me = await h.account();
     if ("why" in me) return { ok: false, why: me.why };
     const gone = await h.accountGone(bound);
-    const r = a.local({ type: "set-up-again", account: me, boundAccountGone: gone }, proof);
+    const r = a.local({ type: "set-up-again", account: me, boundAccountGone: gone }, proof?.action === "set-up-again" ? proof : undefined);
     if (!r.ok) return r;
   }
   if (m().install.state === "not-installed") {
@@ -56,7 +56,8 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   const ask: { account?: string; offers?: boolean } = {};
 
   if (ans.offers) {
-    const r = a.local({ type: "set-offers", offers: ans.offers });
+    // What it offers lowers safety from nothing offered: the person's yes comes with it (B.offers).
+    const r = a.local({ type: "set-offers", offers: ans.offers }, proof?.action === "set-offers" ? proof : undefined);
     if (!r.ok) return r;
     const no = put("offers", "done");
     if (no) return failed(no);

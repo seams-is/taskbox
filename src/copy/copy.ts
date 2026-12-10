@@ -59,6 +59,36 @@ export const COPY = {
     text: "This taskbox is a release in {app}, and a release runs only from Taskbox.app in /Applications or ~/Applications, so it did nothing. Use the taskbox command, or open Taskbox from Applications; if it isn't there, install taskbox from its pkg.",
   },
   "placement.agent-elsewhere": { kind: "progress", text: "stopping: this background process runs from {app}, not from Taskbox.app in /Applications or ~/Applications. Taskbox there registers it again." },
+  // Lowering a safety setting on this Mac (B.offers): only its person can, with Touch ID or the Mac's password.
+  "setting.vm": { kind: "label", text: "VM work" },
+  "setting.host": { kind: "label", text: "host work" },
+  "setting.github": { kind: "label", text: "GitHub jobs" },
+  "setting.no-secrets": { kind: "label", text: "No secrets" },
+  "setting.ask": { kind: "label", text: "Ask first" },
+  "setting.private": { kind: "label", text: "Private" },
+  "setting.cap-host": { kind: "label", text: "host jobs at once" },
+  "setting.cap-macos": { kind: "label", text: "macOS VMs at once" },
+  "setting.cap-linux": { kind: "label", text: "Linux VMs at once" },
+  "setting.turn-on": { kind: "label", text: "turning on {what}" },
+  "setting.turn-off": { kind: "label", text: "turning off {what}" },
+  "setting.raise": { kind: "label", text: "raising {what} to {n}" },
+  "setting.needs-person": { kind: "fix", text: "{changes} needs a person at {mac}: do it in Taskbox's menu there, with Touch ID or the Mac's password." },
+  // The command line asks Taskbox for the person's yes to a change that lowers a safety setting.
+  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers is asked of its person this way. This is {BUG}." },
+  "person.ask-replaced": { kind: "fix", text: "another change was asked for after this one, so this one wasn't made: run it again if you still want it" },
+  "person.no-answer": { kind: "fix", text: "nobody answered in Taskbox on {mac} within 2 minutes, so nothing changed: run it again and confirm in Taskbox, or change it in Taskbox's menu on {mac}" },
+  "person.ask-gone": { kind: "fix", text: "that change isn't waiting any more (it was answered, replaced or timed out): run it again" },
+  "person.declined": { kind: "fix", text: "not changed: {why}" },
+  "person.no-reason": { kind: "label", text: "Taskbox said no" },
+  "person.asking": { kind: "progress", text: "This needs you: Taskbox on {mac} asks for Touch ID or the Mac's password. Waiting for your answer there…" },
+  // A host job's own folders (work/folder.ts hostFolders).
+  "job.folder-not-private": { kind: "fix", text: "taskbox's folder {path} for this job isn't a folder only this account can open, so the job didn't start. Delete it, then run the job again." },
+  // The app: what macOS's Touch ID or password sheet says for a change of settings, and the menu's Host jobs at once.
+  "app.person-offers": { kind: "label", text: "set {mac} to offer: {offers}", app: true },
+  "app.offers-none": { kind: "label", text: "nothing", app: true },
+  "app.person-asked": { kind: "label", text: "taskbox offer, on this Mac's command line, asks to {reason}", app: true },
+  "app.host-jobs": { kind: "label", text: "Host jobs at once", app: true },
+  "app.host-jobs-help": { kind: "label", text: "how many host jobs run here together, each in its own folder; more needs Touch ID or the password", app: true },
 } as const satisfies Record<string, Entry>;
 
 export type Id = keyof typeof COPY;

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendLog, closeLog, dropSource, freshFolder, LOGS_OPEN, NOTE, openLogs } from "../src/shell/work/folder.ts";
+import { appendLog, closeLog, dropWork, freshFolder, LOGS_OPEN, NOTE, openLogs } from "../src/shell/work/folder.ts";
 
 const root = mkdtempSync(join(tmpdir(), "log-fd-"));
 
@@ -14,7 +14,7 @@ test("lines go to one open log, in order, and the run's end closes it", () => {
   appendLog(f, "a note", NOTE);
   expect(openLogs()).toContain(f.log);
   expect(readFileSync(f.log, "utf8").split("\n").slice(-3)).toEqual(["line 99", `${NOTE}a note`, ""]);
-  dropSource(f);
+  dropWork(f);
   expect(openLogs()).not.toContain(f.log);
   appendLog(f, "after");
   expect(readFileSync(f.log, "utf8").endsWith("after\n")).toBe(true);

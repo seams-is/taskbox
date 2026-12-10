@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Account, type Offers, pairingGrant, peerOffers, status } from "../src/engine/index.ts";
+import { type Account, type Offers, pairingGrant, peerOffers, status, type WorkKind } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -12,7 +12,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { BUG } from "../src/shell/report.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, settle } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, settle } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
@@ -42,7 +42,8 @@ class FakeSetupHost implements SetupHost {
   }
 }
 
-function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string } = {}) {
+function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string; app?: boolean } = {}) {
+  const asked: string[] = []; // each op the CLI sent
   const h = o.h ?? new FakeSetupHost();
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cli-"));
   const handle = localHandler(a, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
@@ -64,7 +65,15 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
   const io: Io = {
     call: async (req) => {
       let got: Record<string, unknown> = {};
-      await run(req, (v) => ((got = v), false));
+      const p = run(req, (v) => ((got = v), false));
+      // Taskbox.app answers an ask with the person's yes (app: false, nobody there to give it).
+      const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
+      if (k) {
+        const e = k.event as { offers: Offers; caps?: Record<WorkKind, number> };
+        await run({ op: "answer-ask", id: k.id, proof: offersYes(a, e.offers, e.caps) }, () => false);
+      }
+      await p;
+      asked.push(req.op as string);
       return got;
     },
     stream: (req, onLine) => run(req, onLine),
@@ -73,7 +82,7 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
     prompt: async () => answers.shift() ?? "",
     sleep: async () => {},
   };
-  return { io, out, h, dir, go: (...argv: string[]) => main(argv, io, () => a.now) };
+  return { io, out, h, dir, asked, go: (...argv: string[]) => main(argv, io, () => a.now) };
 }
 
 describe("setup from the CLI", () => {
@@ -342,11 +351,11 @@ describe("commands", () => {
     installed(a.agent, { vm: true, host: false, github: true, noSecrets: true, ask: true });
     const c = cli(a.agent);
     expect(await c.go("offer")).toBe(0);
-    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none"]);
+    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "Host jobs at once: 1", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none"]);
     expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true, ask: true });
     expect(await c.go("offer", "vm,private")).toBe(0);
     await c.go("offer");
-    expect(c.out.at(-2)).toBe("box offers vm,private");
+    expect(c.out.at(-3)).toBe("box offers vm,private");
     expect(peerOffers(status(a.agent.model, a.agent.now))).toBe("Offers: VM work; Private");
   });
 

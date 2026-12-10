@@ -6,14 +6,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Clock } from "../src/shell/clock.ts";
-import type { Facts } from "../src/engine/index.ts";
+import type { Facts, Offers, WorkKind } from "../src/engine/index.ts";
 import { Agent, type Host, type Transport } from "../src/shell/agent.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
-import { PERSON_NS, type Proof, proofText } from "../src/shell/person.ts";
+import { offersId, PERSON_NS, type Proof, proofText } from "../src/shell/person.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope } from "../src/shell/wire.ts";
+import { ask, request } from "../src/shell/socket.ts";
 
 export const T0 = Date.UTC(2026, 11, 4, 9, 0, 0);
 
@@ -81,7 +82,7 @@ const mpint = (b: Buffer) => {
 const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 
 // A P-256 key that signs as Apple's Secure Enclave provider does through ssh-keygen -Y sign.
-export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer } {
+export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; signNow(message: string): string } {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
   const q = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
@@ -91,6 +92,9 @@ export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer } {
     blob,
     key: `${SK} ${blob.toString("base64")}`,
     async sign(message: string) {
+      return this.signNow(message);
+    },
+    signNow(message: string) {
       const digest = createHash("sha512").update(message).digest();
       const signed = Buffer.concat([Buffer.from("SSHSIG"), str(ns), str(""), str("sha512"), str(digest)]);
       const counter = Buffer.alloc(4);
@@ -197,6 +201,15 @@ export interface Mac {
   logs: string[];
 }
 
+// Each test Mac's person key, by the function its agent reads it with: installed() gives the person's yes with it,
+// as setup does. personDep() makes one for an agent built by hand.
+const persons = new WeakMap<() => string | undefined, ReturnType<typeof testKey>>();
+export function personDep(k = personKey()): () => string {
+  const f = () => k.key;
+  persons.set(f, k);
+  return f;
+}
+
 // Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
 export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), `shell-${name}-`));
@@ -211,7 +224,7 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
   const net = o.net ?? new Net();
   const person = o.person === null ? undefined : (o.person ?? personKey());
   const agent = new Agent({
-    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, person: () => person?.key, host, transport: net.transportFor(name), executors: [exec],
+    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, person: person && "signNow" in person ? personDep(person as ReturnType<typeof testKey>) : () => person?.key, host, transport: net.transportFor(name), executors: [exec],
     lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log,
   });
   net.agents.set(name, agent);
@@ -239,13 +252,37 @@ export async function proof(person: DeviceKey, p: Omit<Proof, "sig">): Promise<P
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
 export const OFFERS = { vm: true, host: true, github: false, noSecrets: false, ask: false };
 
+// The person's yes at a's Mac to these settings, as the app signs it after Touch ID (none: a Mac with no person key).
+export function offersYes(a: Agent, offers: Offers, caps?: Record<WorkKind, number>): Proof | undefined {
+  const k = a.d.person && persons.get(a.d.person);
+  if (!k) return undefined;
+  const p = { mac: a.model.self.name, on: a.model.self.name, action: "set-offers" as const, id: offersId(offers, caps), at: a.now };
+  return { ...p, sig: k.signNow(proofText(p)) };
+}
+
+// Taskbox.app on a Mac, as far as asks go: it watches over the socket and answers each ask from the command line with
+// the person's yes, as Touch ID gives it. Ends when stop() says so or the socket closes.
+export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () => number): { stop(): void } {
+  let stopped = false;
+  const answered = new Set<string>();
+  void request(socket, { op: "watch" }, (v) => {
+    const k = v.asking as { id: string; event: { offers: Offers; caps?: Record<WorkKind, number> } } | undefined;
+    if (k && !answered.has(k.id)) {
+      answered.add(k.id);
+      void proof(person, { mac, on: mac, action: "set-offers", id: offersId(k.event.offers, k.event.caps), at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
+    }
+    return !stopped;
+  }).catch(() => undefined);
+  return { stop: () => void (stopped = true) };
+}
+
 // Setting up through the engine's own setup facts, as setup.ts does, without a real Mac.
 export function installed(a: Agent, offers = OFFERS): void {
   const ok = (r: { ok: boolean; why?: string }) => {
     if (!r.ok) throw new Error(r.why);
   };
   ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
-  ok(a.local({ type: "set-offers", offers }));
+  ok(a.local({ type: "set-offers", offers }, offersYes(a, offers)));
   ok(a.fact({ type: "account-read", account: ACCOUNT }));
   for (const s of ["offers", "account", "checks", "tailscale", "agent", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
   for (const need of ["tools", "github"] as const) ok(a.fact({ type: "requirement", need, state: "done" }));

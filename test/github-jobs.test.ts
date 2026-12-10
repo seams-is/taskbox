@@ -14,7 +14,7 @@ import { pathsFor } from "../src/shell/store.ts";
 import { Guard } from "../src/shell/work/guard.ts";
 import { jobHasSecrets, VmExecutor } from "../src/shell/work/vm.ts";
 import { Tart } from "../src/shell/work/tart.ts";
-import { FakeClock, FakeHost, installed, Net, OFFERS, testKey } from "./shell-kit.ts";
+import { FakeClock, FakeHost, installed, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 
 const APP_ID = 4242;
@@ -86,7 +86,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   const paths = pathsFor(dir, join(dir, "state"));
   const host = new FakeHost();
   const agent = new Agent({
-    paths, clock, self: { name: "taskbox-1", uid: 501 }, version: "4.0.0", key: testKey(), host, transport: new Net().transportFor("taskbox-1"), executors: [vm],
+    paths, clock, self: { name: "taskbox-1", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("taskbox-1"), executors: [vm],
     lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l),
   });
   await agent.start({ loop: false });

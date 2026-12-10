@@ -1,7 +1,7 @@
-// Each item's work folder on the box, inside the folder the shell gives it: src/ (the code it runs), log, and
-// outputs.tar once it ends. The code goes when the item ends; the rest 7 days later (24 h for a private job, or
+// Each item's work folder on the box, inside the folder the shell gives it: src/ (the code it runs), tmp/ (a host
+// job's temporary files), log, and outputs.tar once it ends. The code goes when the item ends; the rest 7 days later (24 h for a private job, or
 // once fetched), when the engine says so (W.files: remove-folder).
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { say } from "../../copy/copy.ts";
 import { LOG_MAX, OUTPUTS_MAX, sizeText } from "../limits.ts";
@@ -13,11 +13,12 @@ const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
 export interface Folder {
   dir: string;
   src: string;
+  tmp: string;
   log: string;
   outputs: string;
 }
 
-export const folderIn = (dir: string): Folder => ({ dir, src: join(dir, "src"), log: join(dir, "log"), outputs: join(dir, "outputs.tar") });
+export const folderIn = (dir: string): Folder => ({ dir, src: join(dir, "src"), tmp: join(dir, "tmp"), log: join(dir, "log"), outputs: join(dir, "outputs.tar") });
 
 // A fresh src/: code and outputs left by an earlier try of the same item go first.
 export function freshFolder(dir: string): Folder {
@@ -76,7 +77,26 @@ export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeo
   }
 }
 
-export const dropSource = (f: Folder) => (closeLog(f), rmSync(f.src, { recursive: true, force: true }));
+// A host job's own folders for this run, made fresh: src/, where it runs, and tmp/, its TMPDIR. Each is checked as
+// the installer's `enter` checks a folder: a real folder (no symlink), this account's, that no one else may open.
+// Host jobs that run at once never share one, and both go when the job ends (dropWork). Why not, or undefined.
+export function hostFolders(dir: string): string | undefined {
+  const f = freshFolder(dir);
+  rmSync(f.tmp, { recursive: true, force: true });
+  mkdirSync(f.tmp, { mode: 0o700 });
+  for (const p of [f.src, f.tmp]) {
+    const s = lstatSync(p);
+    if (!s.isDirectory() || s.uid !== process.getuid!() || (s.mode & 0o077) !== 0) return say("job.folder-not-private", { path: p });
+  }
+  return undefined;
+}
+
+// The run ended: its code and temporary files go, and its log is closed; the log and outputs stay until W.files.
+export const dropWork = (f: Folder) => {
+  closeLog(f);
+  rmSync(f.src, { recursive: true, force: true });
+  rmSync(f.tmp, { recursive: true, force: true });
+};
 
 // The submitting side: a repo at one commit, as a tar archive. Apple's git, by full path.
 export async function packRepo(p: Procs, repo: string, commit: string, out: string): Promise<string | undefined> {

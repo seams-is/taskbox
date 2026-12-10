@@ -12,7 +12,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
 import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, installed, MAC_B } from "./engine-kit.ts";
-import { ACCOUNT, FakeClock, mac } from "./shell-kit.ts";
+import { ACCOUNT, FakeClock, mac, offersYes } from "./shell-kit.ts";
 
 const rows = (m: Model) => Object.fromEntries(offerRows(m).map((r) => [r.type, r.state]));
 
@@ -135,7 +135,7 @@ async function box(dir?: string) {
 describe("setup on a Mac short on space", () => {
   test("setup finishes: low space no longer fails the checks step", async () => {
     const x = await box();
-    const r = await x.call({ op: "setup", offers: ALL_OFFERS, account: true });
+    const r = await x.call({ op: "setup", offers: ALL_OFFERS, account: true, proof: offersYes(x.a.agent, ALL_OFFERS) });
     expect(r.ok).toBe(true);
     expect(x.a.agent.model.install.setup.checks.state).toBe("done");
     expect(x.a.agent.model.install.state).toBe("installed");
@@ -144,7 +144,7 @@ describe("setup on a Mac short on space", () => {
   test("a setup check that starts passing moves setup on by itself, on the agent's turn", async () => {
     const x = await box();
     x.h.failed = [{ text: "something the Mac itself needs", fix: "Fix it" }];
-    await x.call({ op: "setup", offers: ALL_OFFERS, account: true });
+    await x.call({ op: "setup", offers: ALL_OFFERS, account: true, proof: offersYes(x.a.agent, ALL_OFFERS) });
     expect(x.a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "something the Mac itself needs: Fix it" });
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
     expect(x.a.agent.model.install.state).toBe("setting-up");

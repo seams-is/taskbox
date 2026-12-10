@@ -4,8 +4,9 @@ import Foundation
 
 enum Agent {
   // TASKBOX_SOCKET points the app at a background process on temp folders (app/dev.ts) and stops it
-  // registering the real one.
-  static let override = ProcessInfo.processInfo.environment["TASKBOX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
+  // registering the real one. Only a dev build, or a test harness with no bundle, reads it: the app as it ships
+  // always talks to this account's own background process, so nothing can stand in for it and collect a yes.
+  static let override = Identity.dev || Bundle.main.bundleIdentifier == nil ? ProcessInfo.processInfo.environment["TASKBOX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 } : nil
   static let socketPath = override ?? FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/\(Identity.name)/agent.sock").path
   static let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(Identity.name)/agent.log").path
