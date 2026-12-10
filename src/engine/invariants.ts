@@ -1,4 +1,4 @@
-// The invariants (state-machine.md section 5: the 14, the services' 15 to 17, and 18 to 20), as checks. The engine runs them on every step's result and
+// The invariants (listed in docs/state-machine.md), as checks. The engine runs them on every step's result and
 // refuses a step that would break one; the tests also try to break each. Invariant 8 is about the tables
 // themselves, so it is checked once, here, when the module loads.
 import { load } from "./computed.ts";

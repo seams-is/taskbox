@@ -3,6 +3,7 @@
 // on the model as it stands, and every Mac's view shows one of the nine words.
 import { expect, test } from "bun:test";
 import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stored, view, WORDS } from "../src/engine/index.ts";
+import type { Ctx, Row } from "../src/engine/tables.ts";
 import { ACCOUNT, ALL_OFFERS, BOX, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
 
 function rng(seed: number) {
@@ -176,4 +177,27 @@ test("random events never break an invariant", () => {
   // The walk reaches deep: most declared rows fire at least once.
   const ids = new Set(ROWS.map((r) => r.id));
   expect(fired.size / ids.size).toBeGreaterThan(0.8);
+});
+
+// A row that works out its state as it fires declares every state it may give (reaches), which the spec prints:
+// over the walks, each gives only states it declared, so the declaration can't drift from the code.
+test("a row's worked-out state is always one it declares", () => {
+  const worked = ROWS.filter((r) => typeof r.to === "function");
+  const gave = new Map<string, Set<string>>();
+  const real = worked.map((r) => r.to as (c: Ctx) => string);
+  worked.forEach((r, i) => {
+    expect([r.id, (r.reaches ?? []).length > 0]).toEqual([r.id, true]);
+    (r as Row).to = (c: Ctx) => {
+      const s = real[i]!(c);
+      if (!r.reaches!.includes(s)) throw new Error(`${r.id} gave ${s}, which isn't in its reaches: ${r.reaches!.join(", ")}`);
+      gave.set(r.id, (gave.get(r.id) ?? new Set()).add(s));
+      return s;
+    };
+  });
+  try {
+    for (const seed of [1, 7, 42, 2026, 31337]) walk(seed, 1500, new Set());
+  } finally {
+    worked.forEach((r, i) => ((r as Row).to = real[i]!));
+  }
+  expect([...gave.keys()].sort()).toEqual(worked.map((r) => r.id).sort());
 });
