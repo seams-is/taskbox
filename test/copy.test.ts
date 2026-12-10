@@ -115,7 +115,7 @@ describe("codes, not words", () => {
 
 // The copy lint. Report mode: it lists, it doesn't fail, until a directory joins ENFORCED as its words move.
 // src/engine has its own, stricter check below, which every string there passes.
-const ENFORCED: string[] = ["src/copy", "src/shell/main.ts", "app/Sources"];
+const ENFORCED: string[] = ["src/copy", "src/shell", "app/Sources"];
 const TS_SINK = /(\bwhy:|\brefused:|\breason:|\bdetail:|\bsaid:|\bfail\(|\bio\.out\(|\bno\()\s*[`"']/;
 // Swift: where the app shows or says a string, and a literal there with words of its own (Copy.swift aside).
 // Interpolations don't count, so "\(mac): \(text)" is layout, not words. A branch after ? or ?? counts once it
@@ -237,6 +237,24 @@ function literals(src: string): { line: number; text: string; before: string }[]
     i++;
     push(at, text);
   };
+  // A / starts a regex literal, not a division, after an operator, a bracket or a keyword such as return.
+  const regexHere = () => {
+    const before = src.slice(Math.max(0, i - 12), i).trimEnd();
+    return !before || /[(,=:[!&|?{};+\-*%<>~^]$/.test(before) || /\b(return|typeof|case|of|in|void|yield|await)$/.test(before);
+  };
+  // Skips a regex literal: its own quotes and slashes aren't strings.
+  const regex = () => {
+    i++;
+    while (i < src.length && src[i] !== "/" && src[i] !== "\n") {
+      if (src[i] === "\\") i += 2;
+      else if (src[i] === "[") {
+        while (i < src.length && src[i] !== "]") i += src[i] === "\\" ? 2 : 1;
+        i++;
+      } else i++;
+    }
+    i++;
+    while (/[a-z]/.test(src[i] ?? "")) i++;
+  };
   // Code up to the end, or (inside a template) to the } that closes its ${.
   function code(inner: boolean): void {
     let depth = 0;
@@ -244,6 +262,7 @@ function literals(src: string): { line: number; text: string; before: string }[]
       const c = src[i]!;
       if (c === "/" && src[i + 1] === "/") i = src.indexOf("\n", i) < 0 ? src.length : src.indexOf("\n", i);
       else if (c === "/" && src[i + 1] === "*") i = src.indexOf("*/", i) + 2;
+      else if (c === "/" && regexHere()) regex();
       else if (c === '"' || c === "'") {
         const at = i++;
         let text = "";
@@ -266,6 +285,19 @@ function engineWords(): string[] {
     .flatMap((f) => literals(readFileSync(f, "utf8")).filter((l) => WORDY.test(l.text) && !ENGINE_SIGNAL.test(l.before)).map((l) => `${relative(REPO, f)}:${l.line}: ${l.text}`));
 }
 
+// src/shell is held to the same. A string there that is code, not words (a script run in a VM, a path, a pattern
+// matched in a tool's output, a page's markup), says so with a "// not copy: why" on its line or the line above.
+const NOT_COPY = /\/\/ not copy: \S/;
+export function unmarked(src: string): { line: number; text: string }[] {
+  const lines = src.split("\n");
+  const marked = (n: number) => NOT_COPY.test(lines[n - 1] ?? "") || NOT_COPY.test(lines[n - 2] ?? "");
+  return literals(src).filter((l) => WORDY.test(l.text) && !ENGINE_SIGNAL.test(l.before) && !marked(l.line));
+}
+
+function shellWords(): string[] {
+  return files(join(REPO, "src", "shell"), ".ts").flatMap((f) => unmarked(readFileSync(f, "utf8")).map((l) => `${relative(REPO, f)}:${l.line}: ${l.text}`));
+}
+
 describe("the engine's words", () => {
   test("the scan sees words in strings and templates, and not in comments, signals or values alone", () => {
     const src = ['const a = "two words";', "// a comment with words", 'const b = `by ${who}`;', "const c = `${n} ${one}`;", 'x({ action: "Pair again" });', "const d = 'one';", 'const e = `${a ? `nested words` : ""}`;'].join("\n");
@@ -275,5 +307,16 @@ describe("the engine's words", () => {
 
   test("src/engine holds no words outside the copy table: move them to src/copy/engine.ts and say() them", () => {
     expect(engineWords()).toEqual([]);
+  });
+});
+
+describe("the shell's words", () => {
+  test("a regex's quotes aren't strings, and a marked line isn't words", () => {
+    const src = ['const a = /isn\'t paired with/.test(x) ? "two words" : "";', "// not copy: a script for the VM", 'const b = "exec tar -cf -";', 'const d = x / 2 + "three more words";', 'const c = "exec tar -xf -"; // not copy: a script'].join("\n");
+    expect(unmarked(src).map((l) => l.text)).toEqual(["two words", "three more words"]);
+  });
+
+  test("src/shell holds no words outside the copy table: move them to src/copy/shell.ts and say() them", () => {
+    expect(shellWords()).toEqual([]);
   });
 });

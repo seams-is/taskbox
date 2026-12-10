@@ -24,13 +24,13 @@ const same = (a: string, b: string) => {
 };
 
 export function setupProblem(v: unknown): string | undefined {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return "not a setup";
+  if (!v || typeof v !== "object" || Array.isArray(v)) return say("connect.not-setup");
   const s = v as Record<string, unknown>;
-  if (typeof s.org !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(s.org)) return "no org";
-  if (typeof s.appName !== "string" || !/^[a-z0-9][a-z0-9-]{0,33}$/.test(s.appName)) return "no App name";
-  if (typeof s.state !== "string" || !TOKEN.test(s.state) || typeof s.pageToken !== "string" || !TOKEN.test(s.pageToken)) return "no tokens";
-  if (!Number.isInteger(s.minutes) || (s.minutes as number) < 1 || (s.minutes as number) > LISTEN_MINUTES_MAX) return "no time";
-  if (s.open !== undefined && typeof s.open !== "boolean") return "bad open";
+  if (typeof s.org !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(s.org)) return say("connect.no-org");
+  if (typeof s.appName !== "string" || !/^[a-z0-9][a-z0-9-]{0,33}$/.test(s.appName)) return say("connect.no-app-name");
+  if (typeof s.state !== "string" || !TOKEN.test(s.state) || typeof s.pageToken !== "string" || !TOKEN.test(s.pageToken)) return say("connect.no-tokens");
+  if (!Number.isInteger(s.minutes) || (s.minutes as number) < 1 || (s.minutes as number) > LISTEN_MINUTES_MAX) return say("connect.no-time");
+  if (s.open !== undefined && typeof s.open !== "boolean") return say("connect.bad-open");
   return undefined;
 }
 
@@ -40,6 +40,7 @@ let dropStart: () => void = () => {};
 export function openPrivately(url: string, opener: (file: string) => void = (f) => void spawnSync("/usr/bin/open", [f], { env: {}, stdio: "ignore" }), clock: Clock = realClock): void {
   const dir = mkdtempSync(join(tmpdir(), "taskbox-connect-"));
   const file = join(dir, "start.html");
+  // not copy: a page's markup, which only sends the browser on
   writeFileSync(file, `<!doctype html><meta http-equiv="refresh" content="0;url=${url.replace(/[^A-Za-z0-9:/._-]/g, "")}"><title>taskbox</title>`, { mode: 0o600 });
   opener(file);
   const gone = () => rmSync(dir, { recursive: true, force: true });
@@ -56,12 +57,12 @@ export interface ServeOpts {
 // A request with a wrong host, path, method or token is answered 404 and isn't one of the two, so a favicon or a stranger can't use one up.
 export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: ServeOpts = {}): { stop(): void; port: number } {
   const why = setupProblem(s);
-  if (why) throw new Error(`bad setup: ${why}`);
+  if (why) throw new Error(say("connect.bad-setup", { why }));
   const clock = o.clock ?? realClock;
   let answered = 0;
   let started = false;
   let done = false;
-  const no = () => new Response("Not found", { status: 404, headers: pageHeaders() });
+  const no = () => new Response(say("connect.not-found"), { status: 404, headers: pageHeaders() });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -85,6 +86,7 @@ export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: Ser
         done = true;
         emit({ code, state });
         clock.after(50, () => stop());
+        // not copy: the page's markup; its words are said
         return new Response(`<!doctype html><title>taskbox</title><p>${say("connect.page-done")}</p>`, { headers: pageHeaders() });
       }
       return no();

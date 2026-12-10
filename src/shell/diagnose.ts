@@ -68,12 +68,13 @@ export function readLog(file: string, want: LogWant): LogRead {
 }
 
 // The command that does an action the engine names, where the CLI has one.
-const COMMANDS: Record<string, string> = {
-  "Connect GitHub": "taskbox connect github",
-  "Reconnect GitHub": "taskbox connect github",
-  "Open installer": `open https://github.com/${RELEASES_REPO}/releases/latest, then open the Taskbox pkg`,
+// Keyed by the engine's action names, which it matches on.
+const COMMANDS: Record<string, () => string> = {
+  "Connect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
+  "Reconnect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
+  "Open installer": () => say("diagnose.open-installer", { repo: RELEASES_REPO }), // not copy: an action name
 };
-export const commandFor = (action: string) => COMMANDS[action] ?? action;
+export const commandFor = (action: string) => COMMANDS[action]?.() ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 // taskbox check's lines: each failing check and each service waiting on a person, with its fix.
@@ -83,13 +84,13 @@ export function checkLines(name: string, failing: string[], offered: OfferRow[] 
   const checks = failing.filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
   const waiting = offered.filter((o) => o.needsYou);
   const fv = fileVault ? [`${name}: ${say("check.filevault")}`] : [];
-  if (!checks.length && !waiting.length) return [`${name}: every check passes.`, ...fv];
+  if (!checks.length && !waiting.length) return [say("diagnose.all-pass", { mac: name }), ...fv];
   return [
     ...checks.map((c) => {
       const i = CHECK_INFO[c as keyof typeof CHECK_INFO];
-      return i ? `${name}: ${i.text}${i.fix ? `. Fix: ${commandFor(i.fix)}` : ""}` : `${name}: ${c} fails (a check this version doesn't know: update taskbox here)`;
+      return i ? (i.fix ? say("diagnose.fails", { mac: name, text: i.text, fix: commandFor(i.fix) }) : `${name}: ${i.text}`) : say("diagnose.unknown-check", { mac: name, check: c });
     }),
-    ...waiting.map((o) => `${name}: ${OFFER_NAMES[o.type]}: ${o.detail}${o.action ? `. Fix: ${commandFor(o.action)}` : ""}`),
+    ...waiting.map((o) => (o.action ? say("diagnose.waiting-fix", { mac: name, offer: OFFER_NAMES[o.type], detail: o.detail ?? "", fix: commandFor(o.action) }) : `${name}: ${OFFER_NAMES[o.type]}: ${o.detail}`)),
     ...fv,
   ];
 }
@@ -97,11 +98,11 @@ export function checkLines(name: string, failing: string[], offered: OfferRow[] 
 export type VmLine = { name: string; state: string; progress?: string; for: string; since?: number };
 // taskbox vm list's lines. A VM waiting for its image says how far the download is.
 export function vmLines(name: string, vms: VmLine[]): string[] {
-  if (!vms.length) return [`No taskbox VMs on ${name}.`];
+  if (!vms.length) return [say("diagnose.no-vms", { mac: name })];
   const w = Math.max(...vms.map((x) => x.name.length)) + 2;
-  const state = (x: VmLine) => (x.state === "downloading" ? `downloading its image${x.progress ? `, ${x.progress}` : ""}` : x.state);
+  const state = (x: VmLine) => (x.state === "downloading" ? (x.progress ? say("diagnose.downloading-at", { progress: x.progress }) : say("diagnose.downloading")) : x.state);
   const sw = Math.max(9, ...vms.map((x) => state(x).length));
-  return vms.map((x) => `${x.name.padEnd(w)} ${state(x).padEnd(sw)} ${x.since ? `since ${hhmm(x.since)}  ` : ""}${x.for}`);
+  return vms.map((x) => `${x.name.padEnd(w)} ${state(x).padEnd(sw)} ${x.since ? `${say("diagnose.since", { time: hhmm(x.since) })}  ` : ""}${x.for}`);
 }
 
 // One part of a report: its lines, or why they couldn't be read.
@@ -119,16 +120,16 @@ export interface ReportParts {
 
 // taskbox report: one plain-text file a person reads, then sends with a bug.
 export function reportText(r: ReportParts): string {
-  const part = (title: string, p: Part) => [`== ${title}`, ...("why" in p ? [`couldn't read it: ${p.why}`] : p.lines), ""];
+  const part = (title: string, p: Part) => [`== ${title}`, ...("why" in p ? [say("report.unread", { why: p.why })] : p.lines), ""];
   return [
-    `taskbox report for ${r.mac}, made on ${r.madeOn} at ${new Date(r.at).toISOString()}`,
-    "Keys and tokens are cut out. Read it before you send it.",
+    say("report.title", { mac: r.mac, madeOn: r.madeOn, at: new Date(r.at).toISOString() }),
+    say("report.holds"),
     "",
-    ...part("versions", { lines: r.versions }),
-    ...part(`taskbox about ${r.mac}`, r.about),
-    ...part(`taskbox check ${r.mac}`, r.check),
-    ...part(`taskbox vm list ${r.mac}`, r.vms),
-    ...part(`taskbox log ${r.mac} (its last lines)`, r.log),
+    ...part(say("report.versions"), { lines: r.versions }),
+    ...part(say("report.about", { mac: r.mac }), r.about),
+    ...part(say("report.check", { mac: r.mac }), r.check),
+    ...part(say("report.vms", { mac: r.mac }), r.vms),
+    ...part(say("report.log", { mac: r.mac }), r.log),
   ].join("\n");
 }
 

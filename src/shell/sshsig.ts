@@ -1,6 +1,7 @@
 // A security key's SSH signatures (PROTOCOL.sshsig, PROTOCOL.u2f): decoded, and checked in process for a
 // P-256 key line (signsInProcess). skKeyProblem says whether a key line is one such key.
 import { createHash, createPublicKey, verify as ecVerify } from "node:crypto";
+import { say } from "../copy/copy.ts";
 
 export const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 
@@ -89,7 +90,7 @@ function sshStrings(blob: Buffer): Buffer[] | undefined {
 
 // Why v isn't one sk-ecdsa-sha2-nistp256@openssh.com key line (type and base64, no comment), or undefined.
 export function skKeyProblem(v: unknown): string | undefined {
-  const shape = "not one ssh public key line of type sk-ecdsa-sha2-nistp256@openssh.com with no comment";
+  const shape = say("key.shape");
   if (typeof v !== "string" || v.length > 1000) return shape;
   const m = /^([a-z0-9@.-]+) ([A-Za-z0-9+/]+={0,2})$/.exec(v);
   if (!m || m[1] !== SK) return shape;
@@ -97,12 +98,12 @@ export function skKeyProblem(v: unknown): string | undefined {
   const blob = Buffer.from(m[2]!, "base64");
   if (blob.toString("base64") !== m[2]) return shape;
   const s = sshStrings(blob);
-  if (!s || s[0]?.toString("latin1") !== type) return `${shape}. Its base64 isn't a ${type} key`;
+  if (!s || s[0]?.toString("latin1") !== type) return say("key.not-type", { shape, type });
   const point = (b: Buffer | undefined) => b !== undefined && b.length === 65 && b[0] === 4;
   const app = (b: Buffer | undefined) => b !== undefined && /^ssh:[\x21-\x7e]{0,60}$/.test(b.toString("latin1"));
   const curve = s[1]?.toString("latin1") === "nistp256";
   const ok = s.length === 4 && curve && point(s[2]) && app(s[3]);
-  return ok ? undefined : `${shape}. Its base64 isn't a ${type} key`;
+  return ok ? undefined : say("key.not-type", { shape, type });
 }
 
 // A signature by key over message under namespace, checked in process. presence: the user-present flag is needed.

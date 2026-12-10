@@ -250,7 +250,7 @@ export async function main(argv: string[], io: Io, now: () => number): Promise<n
     const check = (r: Record<string, unknown>) => {
       if (said || (r.ok !== true && !("agent" in r)) || r.agent === mine) return;
       said = true;
-      io.out(agentSkew(r, mine, "this CLI"));
+      io.out(agentSkew(r, mine, say("cli.this-cli")));
     };
     const { call, stream } = io;
     io = { ...io, call: async (req) => {
@@ -335,7 +335,7 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
 type JobRow = { id: string; state: string; kind: string; from: string; reason?: string; step?: string; n?: number; percent?: number; text?: string; private?: boolean };
 const said = (i: JobRow) => progressText(i) ?? i.reason;
 const privately = (i: JobRow) => (i.private ? ` ${say("cli.job.private")}` : "");
-const jobRow = (i: JobRow) => `${i.id.padEnd(20)} ${i.state.padEnd(10)} ${i.kind.padEnd(6)} from ${i.from}${privately(i)}${said(i) ? `: ${said(i)}` : ""}`;
+const jobRow = (i: JobRow) => `${say("cli.job-row", { id: i.id.padEnd(20), state: i.state.padEnd(10), kind: i.kind.padEnd(6), from: i.from })}${privately(i)}${said(i) ? `: ${said(i)}` : ""}`;
 
 // What a job command reads: the Mac it names, and that Mac's jobs, with the older ones a page at a time.
 async function jobSide(c: Ctx) {
@@ -639,19 +639,22 @@ export const COMMANDS: Command[] = [
       { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" },
       { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
     ],
-    more: [{ usage: "taskbox run --whole-mac --on MAC", help: () => say("cli.help.run-whole") }],
+    more: [{ usage: "taskbox run --whole-mac --on MAC", // not copy: the command's syntax
+      help: () => say("cli.help.run-whole") }],
     run: runJob,
   },
   { name: "job list", args: "[MAC]", max: 1, flags: [{ name: "all" }], group: 2, help: () => say("cli.help.job-list"), run: jobList },
   { name: "job show", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-show"), run: jobShow },
   { name: "job logs", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-logs"), run: (c) => jobWith(c, "logs") },
+  // not copy: the command's syntax
   { name: "job outputs", args: "ID DIR [MAC]", max: 3, flags: [{ name: "force" }], group: 2, help: () => say("cli.help.job-outputs"), run: (c) => jobWith(c, "outputs") },
   { name: "job cancel", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-cancel"), run: (c) => jobWith(c, "cancel") },
   { name: "job end", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-end"), run: (c) => jobWith(c, "end") },
   { name: "job", hidden: true, group: 2, help: () => "", run: async (c) => c.fail(say("cli.job.usage")) },
 
   {
-    name: "serve", args: "DIR|REPO@REF PORT", max: 2, group: 3, help: () => say("cli.help.serve"),
+    name: "serve", args: "DIR|REPO@REF PORT", // not copy: the command's syntax
+      max: 2, group: 3, help: () => say("cli.help.serve"),
     command: "optional", flags: [{ name: "for", arg: "1h" }, { name: "domain", arg: "HOST" }, { name: "on", arg: "MAC" }, { name: "memory", arg: "GB", hidden: true }, { name: "id", arg: "ID", hidden: true }, { name: "image", arg: "IMAGE", hidden: true }],
     run: serve,
   },
@@ -671,6 +674,7 @@ export const COMMANDS: Command[] = [
     },
   },
   { name: "close", args: "ID", max: 1, group: 3, help: () => say("cli.help.close"), run: closeOrExtend },
+  // not copy: the command's syntax
   { name: "extend", args: "ID TIME", max: 2, group: 3, help: () => say("cli.help.extend"), run: closeOrExtend },
 
   {
@@ -790,7 +794,7 @@ async function closeOrExtend(c: Ctx): Promise<number> {
   if (!held) return c.fail(say("cli.service.none-open", { id }));
   const on = held.mac === v.name ? undefined : held.mac;
   if (cmd === "close") return c.answer(await c.send({ type: "close", id }, on), say("cli.close.closing", { id, mac: held.mac }));
-  return c.answer(await c.send({ type: "extend", id, forMs }, on), say("cli.extend.done", { id, mac: held.mac, later: forMs >= 60_000 ? `${Math.round(forMs / 60_000)} min` : `${forMs / 1000} s` }));
+  return c.answer(await c.send({ type: "extend", id, forMs }, on), say("cli.extend.done", { id, mac: held.mac, later: forMs >= 60_000 ? say("cli.mins", { n: Math.round(forMs / 60_000) }) : say("cli.secs", { n: forMs / 1000 }) }));
 }
 
 // Only a person approves, and only Taskbox.app can ask them: any process can run the CLI.
@@ -834,12 +838,12 @@ async function log({ io, flags }: Ctx, on?: string): Promise<number> {
   const print = (r: Record<string, unknown>) => (flags.json ? io.out(JSON.stringify(r)) : r.tail ? io.out(String(r.tail)) : undefined);
   const r = await io.call({ op: "log", ...at, ...(sinceMs ? { sinceMs } : {}) });
   if (!r.ok) return fail(whyOf(r));
-  if (!flags.json && r.cut) io.out(say("cli.log.cut", { path: LOG_PATH, on: on ? ` on ${on}` : "" }));
-  if (!flags.json && !r.tail && !flags.follow) io.out(sinceMs ? say("cli.log.none-since", { on: on ? ` on ${on}` : "", since: String(flags.since) }) : say("cli.log.empty"));
+  if (!flags.json && r.cut) io.out(say("cli.log.cut", { path: LOG_PATH, on: on ? ` ${say("cli.on", { mac: on })}` : "" }));
+  if (!flags.json && !r.tail && !flags.follow) io.out(sinceMs ? say("cli.log.none-since", { on: on ? ` ${say("cli.on", { mac: on })}` : "", since: String(flags.since) }) : say("cli.log.empty"));
   else print(r);
   if (!flags.follow) return 0;
   for (let end = Number(r.end); ; ) {
-    if (!Number.isSafeInteger(end)) return fail(say("cli.log.cant-follow", { where: ` ${on ? `on ${on}` : say("cli.here")}` }));
+    if (!Number.isSafeInteger(end)) return fail(say("cli.log.cant-follow", { where: ` ${on ? say("cli.on", { mac: on }) : say("cli.here")}` }));
     const n = await io.call({ op: "log", offset: end, ...at });
     if (!n.ok) return fail(whyOf(n));
     if (n.tail) print(n);
@@ -964,9 +968,9 @@ const END = Number.MAX_SAFE_INTEGER;
 // How long, said short: "40 s", "12 min", "2 h 5 min".
 export const took = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s} s`;
+  if (s < 60) return say("cli.secs", { n: s });
   const m = Math.round(s / 60);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  return m < 60 ? say("cli.mins", { n: m }) : m % 60 ? say("cli.hours-mins", { h: Math.floor(m / 60), m: m % 60 }) : say("cli.hours", { h: Math.floor(m / 60) });
 };
 
 const MARKS = { done: "✓", failed: "✗", skipped: "-", stopped: "■", doing: "▸" } as const;
@@ -974,7 +978,8 @@ const MARKS = { done: "✓", failed: "✗", skipped: "-", stopped: "■", doing:
 export function checklist(p: JobProgress, now: number): string[] {
   const width = Math.max(...p.steps.map((s) => s.name.length));
   const out = p.steps.map((s) => {
-    const how = s.state === "doing" ? `${took(now - s.at)} so far` : s.state === "skipped" ? "skipped" : `${took((s.end ?? now) - s.at)}${s.state === "stopped" ? ", stopped" : s.state === "failed" ? ", failed" : ""}`;
+    const ran = took((s.end ?? now) - s.at);
+    const how = s.state === "doing" ? say("cli.so-far", { took: took(now - s.at) }) : s.state === "skipped" ? say("cli.skipped") : s.state === "stopped" ? say("cli.took-stopped", { took: ran }) : s.state === "failed" ? say("cli.took-failed", { took: ran }) : ran;
     return `${MARKS[s.state] ?? "?"} ${s.name.padEnd(width)}  ${how}`;
   });
   if (p.more) out.push(say("cli.checklist.more", { n: p.more.toLocaleString("en"), steps: p.more === 1 ? say("cli.checklist.step") : say("cli.checklist.steps") }));
@@ -1020,7 +1025,7 @@ async function outputs(io: Io, id: string, dir: string, on?: string, force = fal
   io.out(say("cli.outputs.in", { id, dir: resolve(dir) }));
   if (r.private === true) {
     const got = await io.call({ op: "outputs-got", id, ...(on ? { on } : {}) });
-    if (!got.ok) io.out(say("cli.outputs.kept", { where: on ?? "This Mac", id, why: whyOf(got) }));
+    if (!got.ok) io.out(say("cli.outputs.kept", { where: on ?? say("cli.this-mac-cap"), id, why: whyOf(got) }));
   }
   return true;
 }

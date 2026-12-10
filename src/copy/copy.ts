@@ -7,6 +7,7 @@ import { BUG } from "../engine/report.ts";
 import { APP } from "./app.ts";
 import { CLI } from "./cli.ts";
 import { ENGINE } from "./engine.ts";
+import { SHELL } from "./shell.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
 export interface Entry {
@@ -19,6 +20,7 @@ export const COPY = {
   ...CLI, // the CLI's words (cli.ts)
   ...APP, // the app's own words (app.ts)
   ...ENGINE, // the engine's words (engine.ts)
+  ...SHELL, // the shell's words (shell.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },

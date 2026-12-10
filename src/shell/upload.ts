@@ -60,7 +60,7 @@ export class Incoming {
   finish(): string | undefined {
     this.end();
     closeSync(this.fd);
-    const why = this.over ? "more bytes came than the archive's size" : this.got !== this.size ? `the archive ended after ${this.got} of its ${this.size} bytes` : this.h.digest("hex") !== this.sha256 ? "the archive doesn't match its sha256" : undefined;
+    const why = this.over ? say("upload.too-many") : this.got !== this.size ? say("upload.short", { got: this.got, size: this.size }) : this.h.digest("hex") !== this.sha256 ? say("upload.mismatch") : undefined;
     if (why) rmSync(this.part, { force: true });
     else renameSync(this.part, this.file);
     return why;
@@ -77,9 +77,9 @@ export class Incoming {
 
 // Why size and sha256 can't name an archive taskbox takes, or undefined.
 export const archiveProblem = (size: unknown, sha256: unknown): string | undefined =>
-  typeof size !== "number" || !Number.isInteger(size) || size < 1 ? "an archive's size is a whole number of bytes"
-  : size > SOURCE_MAX ? `the archive is ${Math.ceil(size / 1024 ** 2)} MB, over taskbox's ${SOURCE_MAX / 1024 ** 3} GB`
-  : typeof sha256 !== "string" || !SHA.test(sha256) ? "an archive's sha256 is 64 hex digits"
+  typeof size !== "number" || !Number.isInteger(size) || size < 1 ? say("upload.size-whole")
+  : size > SOURCE_MAX ? say("upload.too-big", { size: Math.ceil(size / 1024 ** 2), max: SOURCE_MAX / 1024 ** 3 })
+  : typeof sha256 !== "string" || !SHA.test(sha256) ? say("upload.sha-shape")
   : undefined;
 
 // Why code of this size can't be staged at file now, or undefined. From a paired Mac (peer), its archives
@@ -101,7 +101,7 @@ export function stagingProblem(file: string, size: number, o: { me: string; peer
       return say("bounds.staged-full", { peer: o.peer, me: o.me, held: sizeText(bytes), files: STAGED_FILES_MAX, max: sizeText(STAGED_BYTES_MAX) });
   }
   const free = o.free ?? freeBytes(nearest(dir));
-  if (free !== undefined && free - size < DISK_FLOOR_GB * 1e9) return say("bounds.no-room-code", { me: o.me, free: sizeText(Math.max(0, free)), size: sizeText(size), floor: `${DISK_FLOOR_GB} GB` });
+  if (free !== undefined && free - size < DISK_FLOOR_GB * 1e9) return say("bounds.no-room-code", { me: o.me, free: sizeText(Math.max(0, free)), size: sizeText(size), floor: say("unit.gb", { n: DISK_FLOOR_GB }) });
   return undefined;
 }
 

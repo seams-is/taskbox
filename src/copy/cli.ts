@@ -229,4 +229,17 @@ export const CLI = {
   "cli.quit.ending": { kind: "progress", text: "Ending the running work…" },
   "cli.quit.gone": { kind: "progress", text: "taskbox has quit on this Mac. Open Taskbox or run taskbox start to start it again." },
   "cli.quit.stuck": { kind: "bug", text: "taskbox was asked to quit but is still running after {secs} s. taskbox log says what it's doing; if it doesn't stop, this is {BUG}." },
+  // Words main.ts fits into others: who is asked, where, and how long.
+  "cli.this-cli": { kind: "label", text: "this CLI" },
+  "cli.job-row": { kind: "label", text: "{id} {state} {kind} from {from}" },
+  "cli.on": { kind: "label", text: "on {mac}" },
+  "cli.this-mac-cap": { kind: "label", text: "This Mac" },
+  "cli.secs": { kind: "label", text: "{n} s" },
+  "cli.mins": { kind: "label", text: "{n} min" },
+  "cli.hours": { kind: "label", text: "{h} h" },
+  "cli.hours-mins": { kind: "label", text: "{h} h {m} min" },
+  "cli.so-far": { kind: "label", text: "{took} so far" },
+  "cli.skipped": { kind: "label", text: "skipped" },
+  "cli.took-stopped": { kind: "label", text: "{took}, stopped" },
+  "cli.took-failed": { kind: "label", text: "{took}, failed" },
 } as const satisfies Record<string, Entry>;

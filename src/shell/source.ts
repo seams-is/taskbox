@@ -31,31 +31,31 @@ export async function pack(run: Runner, cwd: string, dir?: string): Promise<Pack
   if (dir !== undefined) {
     const d = resolve(cwd, dir);
     try {
-      if (!statSync(d).isDirectory()) return fail(`--source ${dir} isn't a folder`);
+      if (!statSync(d).isDirectory()) return fail(say("source.not-folder", { dir }));
     } catch {
-      return fail(`--source ${dir} isn't a folder`);
+      return fail(say("source.not-folder", { dir }));
     }
     const r = await run([TAR, "-cf", file, "-C", d, "."], { limitMs: 30 * 60_000, maxBytes: 64_000 });
-    if (r.code !== 0) return fail(`the folder ${d} couldn't be packed: ${r.stderr.trim().slice(0, 200)}`);
-    what = `the folder ${d}`;
+    if (r.code !== 0) return fail(say("source.cant-pack", { dir: d, why: r.stderr.trim().slice(0, 200) }));
+    what = say("source.folder", { dir: d });
   } else {
     const top = await run([GIT, "-C", cwd, "rev-parse", "--show-toplevel"], { limitMs: 30_000, maxBytes: 64_000 });
     if (top.code !== 0) return drop(), undefined;
     const root = top.stdout.trim();
     const head = await run([GIT, "-C", root, "rev-parse", "HEAD"], { limitMs: 30_000, maxBytes: 64_000 });
-    if (head.code !== 0) return fail(`${root} has no commit yet: commit, or use --source DIR`);
+    if (head.code !== 0) return fail(say("source.no-commit", { root }));
     commit = head.stdout.trim();
     const r = await run([GIT, "-C", root, "archive", "--format=tar", "-o", file, commit], { limitMs: 30 * 60_000, maxBytes: 64_000 });
-    if (r.code !== 0) return fail(`git archive failed: ${r.stderr.trim().slice(0, 200)}`);
+    if (r.code !== 0) return fail(say("source.archive-failed", { why: r.stderr.trim().slice(0, 200) }));
     const dirty = await run([GIT, "-C", root, "status", "--porcelain", "--untracked-files=no"], { limitMs: 60_000, maxBytes: 64_000 });
-    what = `${root} at ${commit.slice(0, 12)}${dirty.code === 0 && dirty.stdout.trim() ? " (uncommitted changes stay here: commit them, or use --source DIR)" : ""}`;
+    what = say(dirty.code === 0 && dirty.stdout.trim() ? "source.repo-dirty" : "source.repo", { root, commit: commit.slice(0, 12) });
   }
   const h = await hashFile(file);
-  if (h.size > SOURCE_MAX) return fail(`the code is ${Math.ceil(h.size / 1024 ** 2)} MB, over taskbox's ${SOURCE_MAX / 1024 ** 3} GB: send a smaller folder with --source DIR`);
-  return { file, ...h, ...(commit ? { commit } : {}), what: `${what}, ${mb(h.size)}`, drop };
+  if (h.size > SOURCE_MAX) return fail(say("source.too-big", { size: Math.ceil(h.size / 1024 ** 2), max: SOURCE_MAX / 1024 ** 3 }));
+  return { file, ...h, ...(commit ? { commit } : {}), what: say("source.what", { what, size: mb(h.size) }), drop };
 }
 
-const mb = (n: number) => (n < 1024 ** 2 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+const mb = (n: number) => (n < 1024 ** 2 ? say("unit.kb", { n: Math.max(1, Math.round(n / 1024)) }) : say("unit.mb", { n: (n / 1024 ** 2).toFixed(1) }));
 
 // Outputs into dir: the archive holds out/..., and what is inside out/ lands in dir. A file already there stops
 // it before anything is written, named, unless force; and tar's -k keeps any that appears meanwhile.
@@ -73,10 +73,10 @@ export async function unpackInto(run: Runner, archive: string, dir: string, forc
         } catch {}
       },
     });
-    if (l.code !== 0) return `the outputs couldn't be read: ${l.stderr.trim().slice(0, 200)}`;
+    if (l.code !== 0) return say("source.outputs-unread", { why: l.stderr.trim().slice(0, 200) });
     if (there) return say("out.exists", { file: there });
   }
   mkdirSync(dir, { recursive: true });
   const r = await run([TAR, force ? "-xf" : "-xkf", archive, "-C", dir, "--strip-components", "1"], { limitMs: 30 * 60_000, maxBytes: 64_000 });
-  return r.code === 0 ? undefined : `the outputs couldn't be unpacked into ${dir}: ${r.stderr.trim().slice(0, 200)}`;
+  return r.code === 0 ? undefined : say("source.outputs-unpack", { dir, why: r.stderr.trim().slice(0, 200) });
 }

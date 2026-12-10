@@ -10,11 +10,11 @@ import { startViaApp } from "./launchagent.ts";
 import { main, NOT_RUNNING } from "./main.ts";
 import { runAgent, SHELL_VERSION } from "./service.ts";
 import { ask, notAnswering, request, send } from "./socket.ts";
-import { BUG } from "./report.ts";
 import { pack, unpackInto } from "./source.ts";
 import { pathsFor } from "./store.ts";
 import { bundleOf, misplaced } from "./placement.ts";
 import { DEV } from "./dev.ts";
+import { say } from "../copy/copy.ts";
 
 const argv = process.argv.slice(2);
 const paths = pathsFor(homedir());
@@ -36,7 +36,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
   const notRunning = (e: unknown) =>
     notAnswering(e)
       ? { ok: false, stopped: true, why: NOT_RUNNING }
-      : { ok: false, why: `taskbox's answer broke off (${(e as Error).message}). This is ${BUG}; taskbox log shows what the background process said.` };
+      : { ok: false, why: say("bin.broke-off", { why: (e as Error).message }) };
   // taskbox start: Taskbox.app starts the background process (it registers it with macOS, or asks launchd to
   // start it), so open it and wait for the socket, at most 30 s. A dev build's CLI opens its own app.
   const start = async (): Promise<{ ok: true } | { ok: false; why: string }> => {
@@ -46,7 +46,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
       if (await ask(paths.socket, { op: "view" }).then(() => true, () => false)) return { ok: true };
       await realClock.sleep(500);
     }
-    return { ok: false, why: `Taskbox opened, but taskbox didn't answer in 30 s. Taskbox's menu says why; its log is ${paths.log}.` };
+    return { ok: false, why: say("bin.no-answer", { log: paths.log }) };
   };
   const call = (req: Record<string, unknown>) => ask(paths.socket, req).catch(notRunning);
   let rl: ReturnType<typeof createInterface> | undefined;

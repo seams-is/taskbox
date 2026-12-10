@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { dirname } from "node:path";
 import type { Account } from "../../engine/index.ts";
 
-export const MACHINE_BINDING = "/Library/Application Support/Taskbox/binding.json";
+export const MACHINE_BINDING = "/Library/Application Support/Taskbox/binding.json"; // not copy: a path
 
 export interface Binding {
   read(): Account | undefined;
