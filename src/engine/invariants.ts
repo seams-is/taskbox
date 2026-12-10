@@ -6,7 +6,7 @@ import { awakeSince, reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
 import { KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
-import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE } from "./types.ts";
+import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
 
 interface StepContext {
@@ -232,6 +232,31 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
         return !next || (next as Item).filesGone;
       });
       return gone ? `${gone.id}'s folder went from the model, but the shell wasn't told to delete it` : undefined;
+    },
+  },
+  {
+    // Setup goes in order (SETUP_AFTER): a step that has started comes after steps that have all started too. A
+    // step only starts once those before it are done or skipped (row SU); none goes back to pending but by a fresh setup.
+    n: 21, name: "Setup goes in order",
+    check: (m) => {
+      if (m.install.state !== "setting-up") return undefined;
+      const s = m.install.setup;
+      for (const step of SETUP_STEPS) {
+        const early = s[step].state !== "pending" && SETUP_AFTER[step].find((b) => s[b].state === "pending");
+        if (early) return `${step} is ${s[step].state} before ${early} started`;
+      }
+      return undefined;
+    },
+  },
+  {
+    // Whole-Mac work is for a separate account the person chose here, never the one taskbox runs as; and whole-Mac
+    // work is taken only once there is one.
+    n: 22, name: "Whole-Mac work is never in taskbox's own account",
+    check: (m, c) => {
+      const w = m.settings.wholeMac;
+      if (w && (w.uid === m.self.uid || w.uid === m.install.account?.uid)) return `whole-Mac work is for ${w.name}, the account taskbox runs as`;
+      const took = Object.values(m.items).find((i) => i.wholeMac && !c.prev.items[i.id]);
+      return took && !w ? `${took.id} is whole-Mac work, taken with no account for it` : undefined;
     },
   },
 ];

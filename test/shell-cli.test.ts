@@ -10,13 +10,13 @@ import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
-import { BUG } from "../src/shell/report.ts";
+import { say } from "../src/copy/copy.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, settle } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, settle, WHOLE_MAC } from "./shell-kit.ts";
 
 class FakeSetupHost implements SetupHost {
   me: Account = { ...ACCOUNT };
-  failed: { text: string; fix: string }[] = [];
+  failed: string[] = [];
   gone = false;
   ts: "up" | "no-app" | "not-up" = "up";
   async macos() {
@@ -25,11 +25,20 @@ class FakeSetupHost implements SetupHost {
   async account() {
     return { ...this.me };
   }
+  // This Mac's people: the account taskbox runs as is listed too, as dscl lists it; setup leaves it out.
+  people: Account[] = [{ ...ACCOUNT }, { ...WHOLE_MAC }];
+  usersOpened = 0;
+  async accounts() {
+    return this.people.map((p) => ({ ...p }));
+  }
+  async openUsers() {
+    this.usersOpened++;
+  }
   async accountGone() {
     return this.gone;
   }
   async checks(_o: Offers) {
-    return { failed: this.failed, shown: ["FileVault is On"] };
+    return { failed: this.failed, shown: [say("check.macos-ok"), say("check.filevault")] };
   }
   async tailscale() {
     return this.ts;
@@ -90,14 +99,69 @@ describe("setup from the CLI", () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
-    const c = cli(a.agent, { answers: ["vm,host", "yes"] });
+    const c = cli(a.agent, { answers: ["vm,host", "yes", "studio"] });
     expect(await c.go("setup")).toBe(0);
+    expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
     expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
-    expect(c.out.join("\n")).toMatch(/FileVault is On: shown, not changed/);
-    expect(c.out.slice(-3)).toEqual(["taskbox is set up on this Mac.", "  VM work: Waiting for setup, getting Tart ready for VMs", "  Host work: Active"]);
+    expect(c.out.join("\n")).toContain(`done           This Mac's settings: read, never changed: macOS 26 or later; FileVault is on: after a restart this Mac waits at the login screen and takes no work until someone logs in.`);
+    // Tart may be ready by now or still getting ready: what the services need goes on beside setup.
+    expect(c.out.slice(-3)[0]).toBe("taskbox is set up on this Mac.");
+    expect(c.out.slice(-3)[1]).toMatch(/^ {2}VM work: (Active|Waiting for setup, getting Tart ready for VMs)$/);
+    expect(c.out.slice(-3)[2]).toBe("  Host work: Active");
+  });
+
+  test("whole-Mac work: a separate account, picked from this Mac's own and never the person's, or added in System Settings", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const h = new FakeSetupHost();
+    h.people = [{ ...ACCOUNT }];
+    const c = cli(a.agent, { tty: false, h });
+    // Host work offered: setup waits for the account, listing only the others (none yet).
+    expect(await c.go("setup", "--offer", "host", "--yes")).toBe(1);
+    expect(c.out.at(-1)).toBe(say("cli.setup.needs-whole-mac", { list: say("cli.setup.whole-mac-none") }));
+    expect(a.agent.model.install.setup["whole-mac"]).toEqual({ state: "waiting-on-you", detail: say("whole.choose") });
+    // Its own account is never taken, by name or otherwise.
+    expect(await c.go("setup", "--whole-mac-account", ACCOUNT.name)).toBe(1);
+    expect(c.out.at(-1)).toBe(say("whole.own-account", { name: ACCOUNT.name }));
+    expect(await c.go("setup", "--whole-mac-account", "nobody-here")).toBe(1);
+    expect(c.out.at(-1)).toBe(say("whole.unknown", { name: "nobody-here" }));
+    // Add a user: System Settings opens (macOS asks an admin there), and setup says what to do.
+    expect(await c.go("setup", "--whole-mac-account", "add")).toBe(1);
+    expect(h.usersOpened).toBe(1);
+    expect(a.agent.model.install.setup["whole-mac"]).toEqual({ state: "waiting-on-you", detail: say("whole.added") });
+    // The person added it: it is listed, and picked.
+    h.people.push({ ...WHOLE_MAC });
+    expect(await c.go("setup", "--whole-mac-account", WHOLE_MAC.name)).toBe(0);
+    expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
+    expect(a.agent.model.install.setup["whole-mac"]).toEqual({ state: "done", detail: say("whole.chosen", { name: WHOLE_MAC.name }) });
+    expect(a.agent.model.install.state).toBe("installed");
+    expect(c.out.join("\n")).toContain(`done           ${say("setup.step-whole-mac")}: ${say("whole.chosen", { name: WHOLE_MAC.name })}`);
+  });
+
+  test("no host work offered: the whole-Mac step is skipped, and whole-Mac work is refused with how to set it", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
+    expect(a.agent.model.install.setup["whole-mac"]).toEqual({ state: "skipped", detail: say("whole.not-needed") });
+    expect(a.agent.local({ type: "set-offers", offers: { ...a.agent.model.settings.offers, host: true } }, offersYes(a.agent, { ...a.agent.model.settings.offers, host: true })).ok).toBe(true);
+    const r = a.agent.local({ type: "submit", item: { id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 } });
+    expect(r).toMatchObject({ ok: false, why: say("whole.none", { mac: "box" }) });
+    // Chosen once set up, as an older Mac does.
+    expect(await c.go("setup", "--whole-mac-account", WHOLE_MAC.name)).toBe(0);
+    expect(a.agent.local({ type: "submit", item: { id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 } }).ok).toBe(true);
+  });
+
+  test("whole-Mac work runs no command in taskbox's own account", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent, { tty: false });
+    expect(await c.go("run", "--whole-mac", "--", "blender", "-b")).toBe(1);
+    expect(c.out.at(-1)).toBe(say("whole.no-command"));
   });
 
   test("without a terminal it says which answers it needs; with them it runs through", async () => {
@@ -116,7 +180,7 @@ describe("setup from the CLI", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
+    c.h.failed = ["taskbox needs macOS 26 or later: Open Software Update"];
     expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
     expect(a.agent.model.install.setup.checks.state).toBe("failed");
     expect(c.out.join("\n")).toMatch(/taskbox needs macOS 26 or later: Open Software Update/);
@@ -130,9 +194,9 @@ describe("setup from the CLI", () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = [{ text: "an old reason", fix: "Fix it" }];
+    c.h.failed = ["an old reason: Fix it"];
     await c.go("setup", "--offer", "vm", "--yes");
-    c.h.failed = [{ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" }];
+    c.h.failed = ["taskbox needs macOS 26 or later: Open Software Update"];
     await c.go("setup");
     // One line per thing: a note that is only shown never joins a failure.
     expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update" });
@@ -145,7 +209,7 @@ describe("setup from the CLI", () => {
     const fact = a.agent.fact.bind(a.agent);
     a.agent.fact = (f) => (f.type === "setup-step" && f.step === "checks" ? { ok: false, why: "refused in a test" } : fact(f));
     expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(1);
-    expect(c.out.at(-1)).toBe(`setup couldn't record its checks step (refused in a test): ${BUG}`);
+    expect(c.out.at(-1)).toBe(say("setup.cant-record", { step: "checks", why: "refused in a test" }));
   });
 
   test("a renamed account keeps its binding: the new name reaches peers with the next status", async () => {

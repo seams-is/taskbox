@@ -2,6 +2,7 @@
 // macOS setting is shown as a check, never changed. Tests use a fake Host.
 import { readFileSync, statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
+import { say } from "../copy/copy.ts";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
 import { readTailnet, type StatusRead } from "./tailnet.ts";
@@ -14,6 +15,9 @@ export const PMSET = "/usr/bin/pmset";
 export const FDESETUP = "/usr/bin/fdesetup";
 export const DSCL = "/usr/bin/dscl";
 export const SCUTIL = "/usr/sbin/scutil";
+export const OPEN = "/usr/bin/open";
+// System Settings > Users & Groups, where an account is added (Apple's own pane, macOS 13 and later).
+export const USERS_SETTINGS = "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension";
 // Asks the Mac's own time server for the offset and prints it; it sets nothing (that needs -S and root).
 export const SNTP = "/usr/bin/sntp";
 // The clock is read against the time server this often, not every turn: one UDP query.
@@ -69,12 +73,32 @@ const read = async (run: Runner, argv: string[]): Promise<string | undefined> =>
   return r.code === 0 ? r.stdout.trim() : undefined;
 };
 
+// dscl . -list /Users UniqueID and GeneratedUID, as "name   value" lines: the accounts of this Mac's people, by
+// UID 501 and up, leaving out macOS's own (_name, nobody) and any name a shell or path could read as more.
+export function accountsOf(ids: string, guids: string): Account[] {
+  const g = new Map(guids.split("\n").map((l) => l.trim().split(/\s+/)).filter((p) => p.length === 2).map(([n, v]) => [n!, v!.toUpperCase()]));
+  return ids
+    .split("\n")
+    .map((l) => l.trim().split(/\s+/))
+    .flatMap(([name, id]) => {
+      const uid = Number(id);
+      const guid = name ? g.get(name) : undefined;
+      if (!name || !Number.isInteger(uid) || uid < 501 || name.startsWith("_") || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name) || !guid || !/^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/.test(guid)) return [];
+      return [{ uid, guid, name }];
+    });
+}
+
 export interface SetupHost {
   macos(): Promise<number>;
   account(): Promise<Account | { why: string }>;
+  // This Mac's people's accounts (UID 501 and up, none of macOS's own), read only, for the whole-Mac account.
+  accounts(): Promise<Account[] | { why: string }>;
+  // System Settings at Users & Groups, where the person adds an account (macOS asks an admin; taskbox never does).
+  openUsers(): Promise<void>;
   // The account bound earlier still on this Mac, with the same GeneratedUID?
   accountGone(a: Account): Promise<boolean>;
-  checks(o: Offers): Promise<{ failed: { text: string; fix: string }[]; shown: string[] }>;
+  // This Mac's settings, read and never changed: each failed one with its fix, and each result to show plainly.
+  checks(o: Offers): Promise<{ failed: string[]; shown: string[] }>;
   tailscale(): Promise<"up" | "no-app" | "not-up">;
   // Tailscale's status, read now: the tailnet's machines, for Add a Mac (macs.ts).
   tailnet?(): Promise<StatusRead>;
@@ -210,13 +234,23 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     },
     // Only what the Mac itself needs to join. What work needs (space, Softnet, Tart) is each service's own,
     // judged every turn (facts, resumeNeeds); taskbox runs only on Apple silicon, so that needs no check.
+    // FileVault is the person's choice: only what it means is shown, never a fix.
     async checks() {
-      const failed: { text: string; fix: string }[] = [];
+      const failed: string[] = [];
       const shown: string[] = [];
-      if ((await macos()) < 26) failed.push({ text: "taskbox needs macOS 26 or later", fix: "Open Software Update" });
-      const fv = await read(run, [FDESETUP, "status"]);
-      if (fv) shown.push(fv.split("\n")[0]!.replace(/\.$/, ""));
+      if ((await macos()) < 26) failed.push(say("check.macos-old"));
+      else shown.push(say("check.macos-ok"));
+      if ((await fileVault()) === true) shown.push(say("check.filevault"));
       return { failed, shown };
+    },
+    async accounts() {
+      const ids = await read(run, [DSCL, ".", "-list", "/Users", "UniqueID"]);
+      const guids = await read(run, [DSCL, ".", "-list", "/Users", "GeneratedUID"]);
+      if (ids === undefined || guids === undefined) return { why: "dscl didn't answer" };
+      return accountsOf(ids, guids);
+    },
+    async openUsers() {
+      await run([OPEN, USERS_SETTINGS], { limitMs: 10_000, maxBytes: 4_096 });
     },
     tailnet,
     async tailscale() {

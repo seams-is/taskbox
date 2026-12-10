@@ -36,7 +36,7 @@ enum Remove {
     // The log stays while anything is left, for a bug report.
     if r.left.isEmpty { delete(logs, as: "taskbox's log (~/Library/Logs/\(Identity.name))", &r) } else { r.stays.append("taskbox's log, \(logs.path): attach it to a bug report at \(issues)") }
     if there(home.appendingPathComponent(".tart").path) { r.stays.append("Tart's VM images in ~/.tart: delete them there if you don't need them") }
-    if let github { r.stays.append("Your GitHub App \(github) on GitHub: delete it in your organisation's settings, Developer settings, GitHub Apps, if no other Mac uses it") }
+    if let github { r.stays.append(Copy.removeGithubApp(slug: github.slug, url: "https://github.com/organizations/\(github.org)/settings/apps/\(github.slug)/advanced")) }
     r.stays.append("Tailscale: it is Tailscale's own app, not taskbox's")
     show(r)
     return r.left.isEmpty ? 0 : 1
@@ -77,12 +77,14 @@ enum Remove {
     for a in others where alive(a) { a.forceTerminate() }
   }
 
-  // The GitHub App setup made, by its name, before its record goes with the folder.
-  private static func githubApp() -> String? {
+  // The GitHub App setup made, by its name and org, before its record goes with the folder: Remove names the page
+  // on GitHub that deletes it.
+  private static func githubApp() -> (slug: String, org: String)? {
     guard let d = try? Data(contentsOf: support.appendingPathComponent("github/app.json")),
-      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let slug = o["slug"] as? String
+      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let slug = o["slug"] as? String, let org = o["org"] as? String,
+      slug.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) != nil, org.range(of: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", options: .regularExpression) != nil
     else { return nil }
-    return slug
+    return (slug, org)
   }
 
   // The Secure Enclave keys taskbox made, by the hashes it wrote when it made them (src/shell/keys.ts).

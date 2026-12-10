@@ -45,6 +45,8 @@ export async function macAt(name: string, fm: FakeMac, work: boolean) {
     macos: async () => 26,
     account: async () => ({ uid: process.getuid!(), guid: "11111111-2222-3333-4444-555555555555", name: "builder" }),
     accountGone: async () => false,
+    accounts: async () => [{ uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" }],
+    openUsers: async () => {},
     checks: async () => ({ failed: [], shown: [] }),
     tailscale: async () => "up" as const,
     tools: async () => ({ state: "done" as const, detail: "Tart" }),
@@ -113,7 +115,7 @@ export async function twoMacs(fm: FakeMac, offer = "vm,host") {
   const here = await macAt("mac-a", fm, false);
   const box = await macAt("box", fm, true);
   expect(await here.cli(["setup", "--offer", "none", "--yes"])).toBe(0);
-  expect(await box.cli(["setup", "--offer", offer, "--yes"])).toBe(0);
+  expect(await box.cli(["setup", "--offer", offer, "--yes", ...(offer.split(",").includes("host") ? ["--whole-mac-account", "studio"] : [])])).toBe(0);
   await pairUp(fm, here, box);
   here.out.length = 0;
   return { here, box };

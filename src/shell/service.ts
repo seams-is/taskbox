@@ -168,7 +168,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write({ ok: true });
         return end();
       case "setup":
-        write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
+        write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(typeof req.wholeMac === "string" ? { wholeMac: req.wholeMac } : {}), ...(req.addUser === true ? { addUser: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
         // What the services need starts now, not at the next turn: Tart downloads while the person reads on.
         void resumeNeeds(a, h, a.now).catch((e) => a.d.log(`bug: judging what a service needs: ${(e as Error).message}`));
         return end();
@@ -217,7 +217,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       return (on ? a.remoteOp(on, "outputs-got", { id }) : Promise.resolve(a.outputsGot(id))).then((r) => done(r.ok ? { ok: true } : r));
     }
     case "checks":
-      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered) } : r));
+      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r));
     // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow).
     case "log": {
       const want: LogWant = typeof req.sinceMs === "number" ? { since: a.now - req.sinceMs } : typeof req.offset === "number" ? { offset: req.offset } : { lines: 100 };
@@ -273,13 +273,13 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
 }
 
 // taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
-async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[] } | { ok: false; why: string; code?: Code }> {
-  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model) };
+async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean } | { ok: false; why: string; code?: Code }> {
+  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}) };
   if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: on }), code: "not-paired" };
   const why = await a.readPeer(on);
   const read = a.model.peers[on]?.read;
   if (why || !read) return { ok: false, why: `${on} didn't answer just now: ${why ?? "no reply"}. taskbox status shows when it last did` };
-  return { ok: true, name: on, failing: read.status.failing, offered: [] };
+  return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}) };
 }
 
 // taskbox report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
@@ -294,7 +294,7 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
       const x = r.body.about as About | undefined;
       return x && typeof x.name === "string" && x.install && x.launchd ? { lines: aboutLines(x) } : { why: `${mac} answered an about taskbox can't read` };
     }),
-    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered) } : r)),
+    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r)),
     (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
     (on ? a.peerLog(on, { lines: 300 }) : Promise.resolve({ ok: true as const, ...a.ownLog({ lines: 300 }) })).then((r) => part(r.ok ? { ok: true, lines: r.text ? r.text.split("\n") : ["(empty)"] } : r)),
   ]);
@@ -383,6 +383,12 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   return { agent, peerPort: () => peers.port, stop };
 }
 
+// A promise that failed with nothing waiting for it would end Bun, and with it every job running here: it is
+// logged plainly, with where to report it, and the agent keeps running.
+export function keepRunning(on: (event: "unhandledRejection", f: (reason: unknown) => void) => void, log: (line: string) => void): void {
+  on("unhandledRejection", (r) => log(say("agent.unhandled", { why: (r instanceof Error ? r.message : String(r)).slice(0, 500) })));
+}
+
 // The LaunchAgent's process, put together from this Mac's real parts.
 // exe: the engine's own file, as bin.ts read it. A dev build updates nothing: Sparkle and the restart act on the
 // installed app.
@@ -392,6 +398,7 @@ export async function runAgent(exe: string): Promise<never> {
   const uid = process.getuid!();
   mkdirSync(dirname(paths.log), { recursive: true });
   const log = (l: string) => appendFileSync(paths.log, `${new Date(realClock.now()).toISOString()} ${l}\n`);
+  keepRunning((event, f) => void process.on(event, f), log);
   // Its app gone, or not the installed one: it stops cleanly and stays stopped; the app starts it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
   let leaving = false;

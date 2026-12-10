@@ -12,7 +12,7 @@ import { lifecycle } from "../src/shell/lifecycle.ts";
 import { API, PERMISSIONS } from "../src/shell/setup/github-app.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { Guard } from "../src/shell/work/guard.ts";
-import { jobHasSecrets, VmExecutor } from "../src/shell/work/vm.ts";
+import { GITHUB_MAX_MINUTES, jobHasSecrets, RUNNER_POLL_MS, VmExecutor } from "../src/shell/work/vm.ts";
 import { Tart } from "../src/shell/work/tart.ts";
 import { FakeClock, FakeHost, installed, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
@@ -28,6 +28,10 @@ class FakeGithub {
   refuseKey = false;
   nextRunner = 100;
   runners = new Set<number>();
+  // The org's runner groups: only the Default one at first. A free plan can't make another.
+  groups: { id: number; name: string; default: boolean; allows_public_repositories: boolean }[] = [{ id: 1, name: "Default", default: true, allows_public_repositories: false }];
+  plan: "team" | "free" = "team";
+  offline = false; // GitHub sees the runners offline
   server = Bun.serve({ port: 0, fetch: (r) => this.answer(r) });
   url = `http://127.0.0.1:${this.server.port}`;
 
@@ -58,8 +62,16 @@ class FakeGithub {
       this.runners.add(id);
       return Response.json({ runner: { id }, encoded_jit_config: `JIT-${id}` }, { status: 201 });
     }
+    if (path === `/orgs/${ORG}/actions/runner-groups` && r.method === "GET") return Response.json({ runner_groups: this.groups });
+    if (path === `/orgs/${ORG}/actions/runner-groups` && r.method === "POST") {
+      const g = { id: 7, name: (body as { name: string }).name, default: false, allows_public_repositories: (body as { allows_public_repositories: boolean }).allows_public_repositories };
+      if (this.plan === "free") return Response.json({ message: "Upgrade" }, { status: 403 });
+      this.groups.push(g);
+      return Response.json(g, { status: 201 });
+    }
     const del = /^\/orgs\/acme\/actions\/runners\/(\d+)$/.exec(path);
     if (del && r.method === "DELETE") return new Response(null, { status: this.runners.delete(Number(del[1])) ? 204 : 404 });
+    if (del && r.method === "GET") return this.runners.has(Number(del[1])) ? Response.json({ id: Number(del[1]), status: this.offline ? "offline" : "online", busy: true }) : Response.json({}, { status: 404 });
     return Response.json({}, { status: 404 });
   }
 }
@@ -177,6 +189,8 @@ describe("GitHub jobs against a fake GitHub", () => {
     expect(b.mac.vms.has(linux)).toBe(false);
     expect(b.gh.runners.size).toBe(1); // the macOS warm VM's runner is the only one left
     expect(b.logs.join("\n")).toMatch(/gave this job secrets, and this box takes none/);
+    // The guest sent the job message once, not the whole log over and over.
+    expect(b.mac.messageReads).toBe(1);
   });
 
   test("on a box that takes no secrets, a job with only its own GITHUB_TOKEN runs", async () => {
@@ -232,6 +246,81 @@ describe("GitHub jobs against a fake GitHub", () => {
     const { rmSync } = await import("node:fs");
     rmSync(runnerTarball(b.dir, "macos"));
     expect(keepWarm(b.agent.model, b.hub)).toEqual([]);
+  });
+});
+
+describe("GitHub runners: their group, their time, and GitHub's word", () => {
+  // A warm Linux VM that has taken a job: its item, its runner's id, and the runner.
+  async function took(o: Parameters<typeof box>[0] = {}) {
+    const b = await box(o);
+    await b.warm();
+    const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
+    const r = b.runner(linux)!;
+    r.line("2026-12-04 10:00:00Z: Running job: build");
+    await b.settle();
+    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    expect(b.agent.model.items[id]?.state).toBe("running");
+    return { ...b, id, linux, r, runnerId: Number(String(r.o.stdin).slice(4)) };
+  }
+
+  test("runners join taskbox's own group, made with public repositories turned off", async () => {
+    const b = await box();
+    await b.warm();
+    const made = b.gh.calls.find((c) => c.method === "POST" && c.path.endsWith("/runner-groups"));
+    expect(made?.body).toEqual({ name: "taskbox", visibility: "all", allows_public_repositories: false });
+    const jits = b.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig"));
+    expect(jits.length).toBe(2);
+    expect(jits.every((c) => (c.body as { runner_group_id: number }).runner_group_id === 7)).toBe(true);
+  });
+
+  test("a plan with only the Default group uses it, but never one that lets public repositories in", async () => {
+    const ok = await box();
+    ok.gh.plan = "free";
+    await ok.warm();
+    expect(ok.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig")).every((c) => (c.body as { runner_group_id: number }).runner_group_id === 1)).toBe(true);
+    gh?.server.stop(true);
+
+    const open = await box();
+    open.gh.plan = "free";
+    open.gh.groups[0]!.allows_public_repositories = true;
+    await open.warm();
+    expect(open.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig"))).toEqual([]);
+    expect(open.hub.failing()).toEqual(["github"]);
+    expect(open.logs.join("\n")).toContain("lets public repositories use its runners, so taskbox registers none there: turn off Allow public repositories at https://github.com/organizations/acme/settings/actions/runner-groups/1");
+  });
+
+  test("GitHub ends the job: once GitHub has let its runner go, two reads in a row, the job fails and its VM goes", async () => {
+    const b = await took();
+    b.gh.offline = true;
+    await b.mac.advance(RUNNER_POLL_MS);
+    await b.settle();
+    // One read could be a blip: the job still runs.
+    expect(b.agent.model.items[b.id]?.state).toBe("running");
+    b.gh.offline = false;
+    await b.mac.advance(RUNNER_POLL_MS);
+    await b.settle();
+    b.gh.offline = true;
+    await b.mac.advance(RUNNER_POLL_MS);
+    await b.settle();
+    expect(b.agent.model.items[b.id]?.state).toBe("running");
+    await b.mac.advance(RUNNER_POLL_MS);
+    await b.settle();
+    expect(["ending", "failed"]).toContain(b.agent.model.items[b.id]!.state);
+    expect(b.agent.model.items[b.id]!.ending?.reason ?? b.agent.model.items[b.id]!.reason).toBe("lost: runner");
+  });
+
+  test("a runner GitHub deleted (404) counts as gone too", async () => {
+    const b = await took();
+    b.gh.runners.delete(b.runnerId);
+    for (let i = 0; i < 2; i++) await b.mac.advance(RUNNER_POLL_MS), await b.settle();
+    expect(["ending", "failed"]).toContain(b.agent.model.items[b.id]!.state);
+  });
+
+  test("a GitHub job holds its VM 6 h at most: its lease is never renewed past that", async () => {
+    const b = await took();
+    const start = b.mac.now();
+    for (let h = 0; h < 7; h++) await b.mac.advance(60 * 60_000), await b.settle();
+    expect(b.agent.model.items[b.id]!.lease!).toBeLessThanOrEqual(start + GITHUB_MAX_MINUTES * 60_000);
   });
 });
 

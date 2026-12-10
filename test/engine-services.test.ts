@@ -2,7 +2,7 @@
 // pairing follows, each service shows its own state, and an rc.2 Mac stuck on them comes out set up.
 import { describe, expect, test } from "bun:test";
 import { create, migrate, type Model, NEEDS, offerRows, SETUP_STEPS, stored, view } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired, WHOLE_MAC } from "./engine-kit.ts";
 
 // Setup walked through the Mac's own steps only: Tart is downloading and GitHub isn't connected.
 function setUpWaiting(): Box {
@@ -10,6 +10,7 @@ function setUpWaiting(): Box {
   b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
   b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS });
   b.ok({ type: "account-read", account: ACCOUNT });
+  b.ok({ type: "set-whole-mac", by: b.me(), account: WHOLE_MAC });
   b.ok({ type: "requirement", need: "tools", state: "doing" });
   b.ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "GitHub isn't connected yet" });
   for (const s of SETUP_STEPS.slice(1)) b.ok({ type: "setup-step", step: s, state: s === "pair" ? "skipped" : "done" });

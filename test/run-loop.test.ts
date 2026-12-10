@@ -162,7 +162,7 @@ describe("taskbox run", () => {
     // Pairing is the consent: no approval, and the hint names the address taskbox reached the Mac on, never a bare
     // name that may resolve to another tailnet node.
     expect(c.out).toContainEqual(`w placed on ${box}.`);
-    expect(c.out).toContainEqual(expect.stringContaining("Screen Sharing (vnc://100.64.0.9) or ssh 100.64.0.9, as its logged-in user"));
+    expect(c.out).toContainEqual(expect.stringContaining("Screen Sharing (vnc://100.64.0.9) or ssh 100.64.0.9, as its whole-Mac account"));
     expect(c.out.join("\n")).not.toContain("approve");
     expect(c.out.join("\n")).not.toContain(`vnc://${box}`);
     expect(b.agent.model.items.w).toMatchObject({ wholeMac: true, kind: "host", shape: "workspace", state: "running" });

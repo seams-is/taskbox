@@ -161,7 +161,12 @@ struct Reply: Decodable {
   var confirm: Bool?
   var ends: [String]?
 
-  struct Ask: Decodable { let account: String?; let offers: Bool? }
+  struct Ask: Decodable {
+    let account: String?
+    let offers: Bool?
+    let wholeMac: WholeMac?  // the accounts whole-Mac work may use: never the person's own
+    struct WholeMac: Decodable { let accounts: [String] }
+  }
   struct Hello: Decodable {
     let name: String?
     let install: String?

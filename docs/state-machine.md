@@ -276,6 +276,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | B.quit | quit | box | box |
 | B.offers | set-offers | box | box |
+| B.wholeMac | set-whole-mac | box | box |
 | B.woke | woke | box | box |
 | B.facts | facts | box | box |
 | B.prune | tick | box | box |
@@ -338,3 +339,5 @@ stateDiagram-v2
 - 18: A private job shows no content
 - 19: Nothing times out for time the Mac slept
 - 20: Finished work is kept for its time, and no longer
+- 21: Setup goes in order
+- 22: Whole-Mac work is never in taskbox's own account

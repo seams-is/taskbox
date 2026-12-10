@@ -13,6 +13,8 @@ export const S = 1000;
 export const M = 60 * S;
 export const H = 60 * M;
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
+// The separate account whole-Mac work is for (setup's whole-mac step): never ACCOUNT.
+export const WHOLE_MAC = { uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" };
 export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, noSecrets: false, ask: false };
 
 // Every row that fired in any test, for the check that each declared transition is exercised.
@@ -79,7 +81,8 @@ export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, n
   b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
   b.ok({ type: "set-offers", by: b.me(), offers, ...(caps ? { caps } : {}) });
   b.ok({ type: "account-read", account: ACCOUNT });
-  for (const s of SETUP_STEPS.slice(1)) b.ok({ type: "setup-step", step: s, state: "done" });
+  if (offers.host) b.ok({ type: "set-whole-mac", by: b.me(), account: WHOLE_MAC });
+  for (const s of SETUP_STEPS.slice(1)) b.ok({ type: "setup-step", step: s, state: s === "whole-mac" && !offers.host ? "skipped" : "done" });
   for (const need of NEEDS) b.ok({ type: "requirement", need, state: "done" });
   b.ok({ type: "facts", facts: { ramGB: 64 } });
   expect(b.m.install.state).toBe("installed");

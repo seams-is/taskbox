@@ -78,8 +78,8 @@ if (argv[0] === "agent" && argv[1] === "run") {
       unpack: (archive, dir, force) => unpackInto(realRun, archive, dir, force),
       start,
       connectedOrg: () => readGithub(paths.dir)?.rec.org,
-      connectGithub: (org, mac) =>
-        connectGithub({ sys: realGithubSys, support: paths.dir, mac, say: (l) => console.log(l), open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }, org),
+      connectGithub: (org) =>
+        connectGithub({ sys: realGithubSys, support: paths.dir, say: (l) => console.log(l), open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }, org),
     },
     () => realClock.now(),
   );

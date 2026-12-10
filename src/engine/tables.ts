@@ -9,7 +9,7 @@ import {
   ASK_MS, CODE_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
+import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -49,6 +49,8 @@ const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.
 export const KEEP = "=";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+// A macOS short name, as the pkg's postinstall takes one: never anything a shell or a path reads as more.
+const ACCOUNT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 const ALL_INSTALL = ["not-installed", "setting-up", "installed", "removing"];
 const ALL_ITEM: readonly ItemState[] = ITEM;
 const takesWork = (m: Model) => m.install.state === "installed";
@@ -183,6 +185,7 @@ const installRows: Row[] = [
     id: "I3", dim: "install", on: ["cancel-setup"], from: ["setting-up"], to: "not-installed",
     run: (c) => {
       delete c.m.install.account;
+      delete c.m.settings.wholeMac;
       c.m.install.setup = freshSetup();
       c.m.settings.needs = freshNeeds();
       c.out.push({ do: "unregister-agent" }, { do: "delete-own-files" });
@@ -208,6 +211,7 @@ const installRows: Row[] = [
     guard: (c) => (busyWith(c.m) ? "still cleaning up" : undefined),
     run: (c) => {
       delete c.m.install.account;
+      delete c.m.settings.wholeMac;
       c.m.install.setup = freshSetup();
       c.m.settings.needs = freshNeeds();
       // The app's --remove does the rest: this account's files and keys, the root parts with one admin
@@ -232,6 +236,8 @@ const installRows: Row[] = [
     run: (c) => {
       endAll(c, "interrupt", "interrupted: the box's account was removed");
       delete c.m.install.account;
+      delete c.m.settings.wholeMac; // chosen again, beside the new account
+
       c.m.install.setup = freshSetup();
       c.m.settings.needs = freshNeeds();
       c.m.install.setup.installer.state = "done";
@@ -290,6 +296,11 @@ const setupRows: Row[] = [
       const e = E<"setup-step">(c);
       if (c.m.install.state !== "setting-up") return "not setting up";
       if (e.step === "account" && e.state === "done" && !c.m.install.account) return "confirm the account first";
+      if (e.step === "whole-mac" && e.state === "done" && !c.m.settings.wholeMac) return say("whole.choose");
+      if (e.step === "whole-mac" && e.state === "skipped" && c.m.settings.offers.host) return say("whole.choose");
+      // A step starts only once the steps it comes after are done or skipped (SETUP_AFTER).
+      const open = SETUP_AFTER[e.step].filter((s) => !["done", "skipped"].includes(c.m.install.setup[s].state));
+      if (e.state !== "pending" && c.m.install.setup[e.step].state === "pending" && open.length) return say("setup.out-of-order", { step: e.step, before: open.join(", ") });
       return STEP_MOVES[c.m.install.setup[e.step].state].includes(e.state) ? undefined : `step ${e.step} can't go from ${c.m.install.setup[e.step].state} to ${e.state}`;
     },
     run: (c) => {
@@ -360,6 +371,7 @@ function accepts(m: Model, s: ItemSpec, from: string): string | undefined {
   const o = m.settings.offers;
   if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
   if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
+  if (s.wholeMac && !m.settings.wholeMac) return say("whole.none", { mac: m.self.name });
   if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
   if (s.kind !== "host" && s.memoryGB < VM_MEMORY_MIN_GB) return say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB });
   if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
@@ -983,6 +995,25 @@ const boxRows: Row[] = [
       if (caps) c.m.settings.caps = { ...caps };
       // A token never stays on a box that now takes no secrets: its services close.
       if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
+    },
+  },
+  // The separate account whole-Mac work is for: chosen by the person here from this Mac's own accounts (the shell
+  // lists them), never the account taskbox runs as, and never changed under whole-Mac work that waits or runs.
+  {
+    id: "B.wholeMac", dim: "box", on: ["set-whole-mac"], from: ["box"], to: "box",
+    guard: (c) => {
+      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
+      const away = here("the account for whole-Mac work is chosen at that Mac, in its Taskbox setup")(c);
+      if (away) return away;
+      const a = E<"set-whole-mac">(c).account;
+      if (a && (a.uid === c.m.self.uid || a.uid === c.m.install.account?.uid || a.guid === c.m.install.account?.guid)) return say("whole.own-account", { name: a.name });
+      if (a && (!Number.isInteger(a.uid) || a.uid < 501 || !ACCOUNT_NAME.test(a.name))) return say("whole.unknown", { name: String(a.name) });
+      return Object.values(c.m.items).some((i) => i.wholeMac && !isFinal(i.state)) ? say("whole.in-use") : undefined;
+    },
+    run: (c) => {
+      const a = E<"set-whole-mac">(c).account;
+      if (a) c.m.settings.wholeMac = { uid: a.uid, guid: a.guid, name: a.name };
+      else delete c.m.settings.wholeMac;
     },
   },
   {

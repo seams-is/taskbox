@@ -13,10 +13,12 @@ import { clean, type StepEnd, type Steps } from "./progress.ts";
 
 export const WORKER_EVERY_MS = 5_000;
 export const WORKER_BYTES_MAX = 1_000_000; // of the log per read; the rest waits for the next
-// The guest's side: the lines above, from the byte past those already read. It prints the bytes it took (a line
+// The guest's side: the lines above, from the byte past those already read, of the one worker log a one-job runner
+// writes (the newest, should there be more), which tail reads from there on without reading what came before. It prints the bytes it took (a line
 // still being written, unless the job has ended, waits for the next read), then the step lines among them.
 export const WORKER_READ = `t=$(mktemp) || exit 1
-cat "$1"/Worker_*.log 2>/dev/null | tail -c "+$3" | head -c "$4" > "$t"
+f=$(ls -t "$1"/Worker_*.log 2>/dev/null | head -n 1)
+if [ -n "$f" ]; then tail -c "+$3" "$f" | head -c "$4" > "$t"; fi
 b=$(wc -c < "$t" | tr -d ' ')
 p=0
 if [ "$5" != all ] && [ "$b" -gt 0 ] && [ "$(tail -c 1 "$t" | od -An -tx1 | tr -d ' ')" != 0a ]; then

@@ -23,6 +23,10 @@ class Host implements SetupHost {
   async account(): Promise<Account> {
     return { ...ACCOUNT };
   }
+  async accounts() {
+    return [{ uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" }];
+  }
+  async openUsers() {}
   async accountGone() {
     return false;
   }

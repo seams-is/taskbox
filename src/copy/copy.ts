@@ -83,6 +83,47 @@ export const COPY = {
   "person.asking": { kind: "progress", text: "This needs you: Taskbox on {mac} asks for Touch ID or the Mac's password. Waiting for your answer there…" },
   // A host job's own folders (work/folder.ts hostFolders).
   "job.folder-not-private": { kind: "fix", text: "taskbox's folder {path} for this job isn't a folder only this account can open, so the job didn't start. Delete it, then run the job again." },
+  // Setup's order (SETUP_AFTER): a step starts only after the ones before it.
+  "setup.out-of-order": { kind: "bug", text: "setup tried its {step} step before {before} was finished. This is {BUG}." },
+  // Setup's steps, by name, in the app and on the command line alike.
+  "setup.step-installer": { kind: "label", text: "taskbox installed", app: true },
+  "setup.step-offers": { kind: "label", text: "What this Mac shares", app: true },
+  "setup.step-account": { kind: "label", text: "The account taskbox runs as", app: true },
+  "setup.step-whole-mac": { kind: "label", text: "The account for whole-Mac work", app: true },
+  "setup.step-checks": { kind: "label", text: "This Mac's settings: read, never changed", app: true },
+  "setup.step-tailscale": { kind: "label", text: "Tailscale", app: true },
+  "setup.step-agent": { kind: "label", text: "taskbox in the background", app: true },
+  "setup.step-pair": { kind: "label", text: "Your other Macs", app: true },
+  "check.macos-ok": { kind: "label", text: "macOS 26 or later" },
+  "check.macos-old": { kind: "fix", text: "taskbox needs macOS 26 or later: Open Software Update" },
+  "setup.cant-record": { kind: "bug", text: "setup couldn't record its {step} step ({why}). This is {BUG}." },
+  // The whole-Mac account: a separate macOS account whole-Mac work is for, chosen or added in setup.
+  "whole.not-needed": { kind: "progress", text: "not needed: this Mac doesn't offer host work, so it takes no whole-Mac work" },
+  "whole.chosen": { kind: "progress", text: "whole-Mac work runs in {name}'s account" },
+  "whole.choose": { kind: "fix", text: "choose the account whole-Mac work runs in, or add a user for it: it is never your own account" },
+  "whole.added": { kind: "fix", text: "System Settings is open at Users & Groups: click Add User, make a Standard account (an admin approves it with Touch ID), then come back and choose it here" },
+  "whole.own-account": { kind: "fix", text: "{name} is the account taskbox runs as, and whole-Mac work needs a separate one: choose another account, or add a user in System Settings > Users & Groups" },
+  "whole.unknown": { kind: "fix", text: "{name} isn't an account on this Mac that whole-Mac work can use: choose one from the list, or add a user in System Settings > Users & Groups" },
+  "whole.cant-list": { kind: "fix", text: "taskbox couldn't read this Mac's accounts ({why}): open setup again; if it happens again, restart the Mac" },
+  "whole.in-use": { kind: "fix", text: "whole-Mac work is waiting or running here: end it first (taskbox job list), then change the account" },
+  "whole.none": { kind: "fix", text: "{mac} has no account for whole-Mac work yet: on {mac}, choose one in Taskbox's setup, or run taskbox setup --whole-mac-account ACCOUNT there" },
+  "whole.no-command": { kind: "fix", text: "whole-Mac work runs nothing in taskbox's own account: leave out the command, then reach the Mac with Screen Sharing or ssh as its whole-Mac account and run it there" },
+  "whole.no-command-here": { kind: "bug", text: "{id} is whole-Mac work with a command, which taskbox never runs in its own account, so it didn't start. This is {BUG}." },
+  // FileVault is the person's choice: its effect is said, never raised as something to fix.
+  "check.filevault": { kind: "label", text: "FileVault is on: after a restart this Mac waits at the login screen and takes no work until someone logs in." },
+  // GitHub runners (setup/github.ts, hub.ts).
+  "github.group-public": { kind: "fix", text: "the runner group {group} on {org} lets public repositories use its runners, so taskbox registers none there: turn off Allow public repositories at {url}" },
+  "github.group-unread": { kind: "progress", text: "GitHub answered {status} for {org}'s runner groups: retrying each minute" },
+  "github.old-rights": { kind: "fix", text: "{slug} was made by an earlier taskbox with Contents read, which taskbox no longer needs: run taskbox connect github {org} to make one with fewer rights, then delete {slug} at {url}" },
+  "github.job-ended": { kind: "fix", text: "GitHub says this job's runner is gone or offline, so GitHub has ended the job and taskbox stopped its VM: see the job's run on GitHub" },
+  "remove.github-app": { kind: "fix", text: "Your GitHub App {slug} on GitHub: delete it at {url} if no other Mac uses it", app: true },
+  // The app's setup: the whole-Mac account form.
+  "app.whole-mac-ask": { kind: "label", text: "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it.", app: true },
+  "app.whole-mac-none": { kind: "label", text: "This Mac has no other account yet: add a user for whole-Mac work.", app: true },
+  "app.whole-mac-add": { kind: "label", text: "Add a user…", app: true },
+  "app.whole-mac-use": { kind: "label", text: "Use {name}", app: true },
+  // The agent itself: a promise that failed with nothing waiting for it.
+  "agent.unhandled": { kind: "bug", text: "taskbox hit an error nothing handled ({why}) and carried on. This is {BUG}." },
   // The app: what macOS's Touch ID or password sheet says for a change of settings, and the menu's Host jobs at once.
   "app.person-offers": { kind: "label", text: "set {mac} to offer: {offers}", app: true },
   "app.offers-none": { kind: "label", text: "nothing", app: true },

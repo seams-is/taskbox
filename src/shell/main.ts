@@ -6,12 +6,13 @@
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
 // in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
-import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
+import type { SetupAsk } from "./setup.ts";
 import { LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
@@ -393,6 +394,18 @@ async function jobWith(c: Ctx, sub: "logs" | "outputs" | "cancel" | "end"): Prom
   return c.answer(await c.send({ type: sub, id }, on), sub === "end" ? say("cli.job.ending", { id }) : say("cli.job.cancelling", { id }));
 }
 
+// Setup's steps, by name, as the app shows them.
+const STEP_TITLES: Record<SetupStep, string> = {
+  installer: say("setup.step-installer"),
+  offers: say("setup.step-offers"),
+  account: say("setup.step-account"),
+  "whole-mac": say("setup.step-whole-mac"),
+  checks: say("setup.step-checks"),
+  tailscale: say("setup.step-tailscale"),
+  agent: say("setup.step-agent"),
+  pair: say("setup.step-pair"),
+};
+
 // Sets this Mac up, answering what it asks: the background process says what it needs, and goes on once it has it.
 async function setup(c: Ctx): Promise<number> {
   const { io, flags } = c;
@@ -400,9 +413,13 @@ async function setup(c: Ctx): Promise<number> {
   if (typeof offers === "string") return c.fail(offers);
   let account = flags.yes === true;
   let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : undefined;
+  // The whole-Mac account, by name; "add" opens System Settings to add one.
+  let whole = typeof flags["whole-mac-account"] === "string" ? flags["whole-mac-account"] : undefined;
   for (;;) {
-    const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...(tailscale ? { tailscale } : {}) });
+    const pick = whole === "add" ? { addUser: true } : whole ? { wholeMac: whole } : {};
+    const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...pick, ...(tailscale ? { tailscale } : {}) });
     if (tailscale === "install") tailscale = undefined;
+    if (whole === "add") whole = undefined;
     // What it offers lowers safety from nothing offered: the person says yes in Taskbox, then setup goes on.
     if (!r.ok && r.code === "needs-person" && offers) {
       const yes = await withPerson(c, r, { type: "set-offers", offers }, say("cli.this-mac"));
@@ -410,13 +427,13 @@ async function setup(c: Ctx): Promise<number> {
       continue;
     }
     if (!r.ok) return c.fail(whyOf(r));
-    for (const s of r.steps as { step: string; state: string; detail?: string }[]) io.out(indent(`${s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`));
+    for (const s of r.steps as { step: SetupStep; state: string; detail?: string }[]) io.out(indent(`${s.state.padEnd(14)} ${STEP_TITLES[s.step] ?? s.step}${s.detail ? `: ${s.detail}` : ""}`));
     if (r.installed) {
       io.out(say("cli.setup.done"));
       for (const o of (r.offered as OfferRow[] | undefined) ?? []) io.out(offeredLine({ ...o, name: OFFER_NAMES[o.type], word: OFFER_WORDS[o.state] }));
       return 0;
     }
-    const ask = r.ask as { account?: string; offers?: boolean; tailscale?: boolean } | undefined;
+    const ask = r.ask as SetupAsk | undefined;
     if (!ask) return io.out(say("cli.setup.waiting")), 0;
     if (ask.tailscale) {
       if (!io.tty) return io.out(say("cli.setup.tailscale-waiting")), 0;
@@ -424,7 +441,9 @@ async function setup(c: Ctx): Promise<number> {
       tailscale = t === "later" ? "later" : t === "again" ? "install" : undefined;
       continue;
     }
-    if (!io.tty) return c.fail(say("cli.setup.needs-answers", { yes: ask.account ? " --yes" : "" }));
+    const names = ask.wholeMac ? ask.wholeMac.accounts.join(", ") || say("cli.setup.whole-mac-none") : "";
+    if (!io.tty && ask.wholeMac && !ask.offers && !ask.account) return c.fail(say("cli.setup.needs-whole-mac", { list: names }));
+    if (!io.tty) return c.fail(say("cli.setup.needs-answers", { yes: ask.account || ask.offers ? " --yes" : "" }));
     if (ask.offers && !offers) {
       io.out(say("cli.setup.ask-line", { help: ASK_HELP }));
       offers = offersOf((await io.prompt(`${say("cli.setup.offers-prompt")} `)).trim() || "none");
@@ -434,6 +453,11 @@ async function setup(c: Ctx): Promise<number> {
       const yes = (await io.prompt(`${say("cli.setup.account-prompt", { account: ask.account })} `)).trim().toLowerCase();
       if (yes !== "yes" && yes !== "y") return c.fail(say("cli.setup.account-no"));
       account = true;
+    }
+    if (ask.wholeMac) {
+      const typed = (await io.prompt(`${say("cli.setup.whole-mac-prompt", { list: names })} `)).trim();
+      if (!typed) return c.fail(say("cli.setup.needs-whole-mac", { list: names }));
+      whole = typed;
     }
   }
 }
@@ -519,7 +543,7 @@ export const COMMANDS: Command[] = [
       look: true,
       ask: (on) => ({ op: "checks", ...(on ? { on } : {}) }),
       json: (r) => r,
-      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [])) c.io.out(l); },
+      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [], r.fileVault === true)) c.io.out(l); },
     }),
   },
   {
@@ -583,7 +607,7 @@ export const COMMANDS: Command[] = [
     },
   },
   {
-    name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
+    name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "whole-mac-account", arg: "ACCOUNT" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
     run: setup,
   },
   { name: "offer", args: "[LIST]", max: 2, flags: [{ name: "host-jobs", arg: "N" }], group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
@@ -598,7 +622,7 @@ export const COMMANDS: Command[] = [
       { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" },
       { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
     ],
-    more: [{ usage: "taskbox run --whole-mac --on MAC [-- COMMAND...]", help: () => say("cli.help.run-whole") }],
+    more: [{ usage: "taskbox run --whole-mac --on MAC", help: () => say("cli.help.run-whole") }],
     run: (c) => runJob(c.io, c.flags, c.send),
   },
   { name: "job list", args: "[MAC]", max: 1, flags: [{ name: "all" }], group: 2, help: () => say("cli.help.job-list"), run: jobList },
@@ -849,6 +873,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (kind !== "host" && memoryGB < VM_MEMORY_MIN_GB) return fail(say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB }));
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   if (!workspace && !command.length) return fail(say("cli.run.command"));
+  if (whole && command.length) return fail(say("whole.no-command"));
   const image = kind === "host" ? undefined : typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES[kind];
   if (image !== undefined && imageProblem(image)) return fail(say("cli.run.image", { image, why: imageProblem(image)! }));
   if (flags.out !== undefined && (typeof flags.out !== "string" || !flags.out)) return fail(say("cli.run.out"));

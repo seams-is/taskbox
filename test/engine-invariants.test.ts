@@ -16,8 +16,8 @@ const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[
 
 // 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
-test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy and sleep", () => {
-  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20]);
+test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy, sleep and setup", () => {
+  expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
 });
 
 describe("1. One writer per fact", () => {

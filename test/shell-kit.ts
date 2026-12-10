@@ -276,6 +276,9 @@ export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () 
   return { stop: () => void (stopped = true) };
 }
 
+// The separate account whole-Mac work is for: the fake setup hosts list it beside ACCOUNT.
+export const WHOLE_MAC = { uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" };
+
 // Setting up through the engine's own setup facts, as setup.ts does, without a real Mac.
 export function installed(a: Agent, offers = OFFERS): void {
   const ok = (r: { ok: boolean; why?: string }) => {
@@ -284,6 +287,7 @@ export function installed(a: Agent, offers = OFFERS): void {
   ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
   ok(a.local({ type: "set-offers", offers }, offersYes(a, offers)));
   ok(a.fact({ type: "account-read", account: ACCOUNT }));
-  for (const s of ["offers", "account", "checks", "tailscale", "agent", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: "done" }));
+  if (offers.host) ok(a.local({ type: "set-whole-mac", account: WHOLE_MAC }));
+  for (const s of ["offers", "account", "whole-mac", "checks", "tailscale", "agent", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: s === "whole-mac" && !offers.host ? "skipped" : "done" }));
   for (const need of ["tools", "github"] as const) ok(a.fact({ type: "requirement", need, state: "done" }));
 }

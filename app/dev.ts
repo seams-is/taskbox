@@ -35,6 +35,8 @@ async function macAt(name: string, offers: string, app: boolean) {
     macos: async () => 26,
     account: async () => ({ uid: process.getuid!(), guid: "11111111-2222-3333-4444-555555555555", name: "builder" }),
     accountGone: async () => false,
+    accounts: async () => [{ uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" }],
+    openUsers: async () => {},
     checks: async () => ({ failed: [], shown: ["FileVault is On"] }),
     tailscale: async () => "up" as const,
     tools: async () => ({ state: "done" as const, detail: "Tart" }),
