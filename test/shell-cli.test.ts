@@ -417,6 +417,6 @@ describe("parsing", () => {
     expect(offersOf("host,ask")).toEqual({ vm: false, host: true, github: false, noSecrets: false, ask: true });
     expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, ask, private or none`);
     expect(typeof offersOf("lasers")).toBe("string");
-    expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true, "--": '["a","--b"]' } });
+    expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true }, command: ["a", "--b"] });
   });
 });
