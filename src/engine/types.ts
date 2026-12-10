@@ -1,5 +1,5 @@
-// The engine's vocabulary: the nine dimensions (the spec's eight, and services) and their states, the model one
-// Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. The spec is state-machine.md (taskbox v3 notes).
+// The engine's vocabulary: the nine dimensions and their states, the model one
+// Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. docs/state-machine.md is generated from tables.ts.
 
 // Stored: written by this Mac only, through declared transitions.
 export const INSTALL = ["not-installed", "setting-up", "installed", "removing"] as const;
@@ -39,7 +39,7 @@ export type Word = (typeof WORDS)[number];
 export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 // "pending" is a step not reached yet: the app lists every step from the start.
-const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
+export const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
 export type StepState = (typeof STEP_STATES)[number];
 
 // What a service needs beyond the Mac's setup, judged on its own and never holding the Mac's setup or another
