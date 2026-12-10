@@ -5,6 +5,7 @@
 // Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
 import { BUG } from "../engine/report.ts";
 import { CLI } from "./cli.ts";
+import { ENGINE } from "./engine.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
 export interface Entry {
@@ -15,6 +16,7 @@ export interface Entry {
 
 export const COPY = {
   ...CLI, // the CLI's words (cli.ts)
+  ...ENGINE, // the engine's words (engine.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },

@@ -157,7 +157,7 @@ const installRows: Row[] = [
   {
     id: "I1", dim: "install", on: ["pkg-installed"], from: ["not-installed"],
     to: (c) => (E<"pkg-installed">(c).kept && c.m.install.account ? "installed" : "setting-up"), reaches: ["installed", "setting-up"],
-    guard: (c) => (E<"pkg-installed">(c).macos < 26 ? "taskbox needs macOS 26 or later. Update macOS in Software Update, then open the installer again." : undefined),
+    guard: (c) => (E<"pkg-installed">(c).macos < 26 ? say("install.macos-old") : undefined),
     run: (c) => {
       const e = E<"pkg-installed">(c);
       c.m.install.version = e.version;
@@ -172,9 +172,9 @@ const installRows: Row[] = [
   {
     id: "I2", dim: "install", on: ["tick"], from: ["setting-up"], to: "installed",
     guard: (c) => {
-      if (!c.m.install.account) return "no account bound";
+      if (!c.m.install.account) return "no-account";
       const open = SETUP_STEPS.filter((s) => !["done", "skipped"].includes(c.m.install.setup[s].state));
-      return open.length ? `steps left: ${open.join(", ")}` : undefined;
+      return open.length ? `steps-left: ${open.join(", ")}` : undefined;
     },
     run: (c) => {
       c.m.admission = { state: "open", generation: c.m.admission.generation, since: c.now, by: c.m.self.name };
@@ -195,20 +195,20 @@ const installRows: Row[] = [
     id: "I8", dim: "install", on: ["remove"], from: ["installed"], to: "removing",
     guard: (c) => {
       const e = E<"remove">(c);
-      if (e.by.mac !== c.m.self.name) return "taskbox is removed at the Mac itself";
-      if (!e.by.person) return "removing taskbox needs a person, in Taskbox's menu (Touch ID or the Mac's password)";
+      if (e.by.mac !== c.m.self.name) return say("install.remove-here");
+      if (!e.by.person) return say("install.remove-person");
       const n = busyWith(c.m);
-      return n && !E<"remove">(c).now ? `${n} running. Remove now cancels ${n === 1 ? "it" : "them"} first.` : undefined;
+      return n && !E<"remove">(c).now ? (n === 1 ? say("install.remove-running-one") : say("install.remove-running", { n })) : undefined;
     },
     run: (c) => {
-      endAll(c, "cancel", `taskbox removed by ${who(c)}`);
+      endAll(c, "cancel", say("install.removed-by", { who: who(c) }));
       stopWarm(c, "removing");
       c.out.push({ do: "run-removal" });
     },
   },
   {
     id: "I9", dim: "install", on: ["removal-done"], from: ["removing"], to: "not-installed",
-    guard: (c) => (busyWith(c.m) ? "still cleaning up" : undefined),
+    guard: (c) => (busyWith(c.m) ? say("install.still-cleaning") : undefined),
     run: (c) => {
       delete c.m.install.account;
       delete c.m.settings.wholeMac;
@@ -222,19 +222,19 @@ const installRows: Row[] = [
   {
     id: "I10", dim: "install", on: ["app-trashed"], from: ["setting-up", "installed"], to: "not-installed",
     // The binding and kept state stay, so a later pkg install returns to Installed (I1).
-    run: (c) => endAll(c, "interrupt", "interrupted: taskbox was put in the Trash"),
+    run: (c) => endAll(c, "interrupt", say("install.trashed")),
   },
   {
     id: "I11", dim: "install", on: ["set-up-again"], from: ["installed"], to: "setting-up",
     guard: (c) => {
       const e = E<"set-up-again">(c);
-      if (e.by.mac !== c.m.self.name || !e.by.person) return "set up again needs a person at this Mac";
+      if (e.by.mac !== c.m.self.name || !e.by.person) return say("install.again-person");
       // Only the user now at the Mac, and only once the bound account is gone: never a takeover of a live box.
-      if (e.account.uid !== c.m.self.uid || c.m.self.uid === c.m.install.account?.uid || !e.boundAccountGone) return `${c.m.install.account?.name}'s account is still on this Mac`;
+      if (e.account.uid !== c.m.self.uid || c.m.self.uid === c.m.install.account?.uid || !e.boundAccountGone) return say("install.account-still-here", { name: String(c.m.install.account?.name) });
       return undefined;
     },
     run: (c) => {
-      endAll(c, "interrupt", "interrupted: the box's account was removed");
+      endAll(c, "interrupt", say("install.account-removed"));
       delete c.m.install.account;
       delete c.m.settings.wholeMac; // chosen again, beside the new account
 
@@ -249,8 +249,8 @@ const installRows: Row[] = [
     guard: (c) => {
       const a = E<"account-read">(c).account;
       const b = c.m.install.account;
-      if (c.m.install.state === "setting-up") return a.uid === c.m.self.uid ? undefined : "the account must be the one at the screen";
-      return b && b.uid === a.uid && b.guid === a.guid ? undefined : "a different account than the one bound";
+      if (c.m.install.state === "setting-up") return a.uid === c.m.self.uid ? undefined : say("install.account-not-at-screen");
+      return b && b.uid === a.uid && b.guid === a.guid ? undefined : say("install.account-different");
     },
     run: (c) => {
       // Bound by UID and GeneratedUID, never by name: a rename only changes what peers are told.
@@ -275,7 +275,7 @@ const installRows: Row[] = [
 // The VM leak sweep: stop taskbox-named VMs that no open item or warm VM owns. Never touches the person's own.
 export function sweep(c: Ctx): void {
   const owned = new Set([...Object.values(c.m.items).filter((i) => !isFinal(i.state)).map((i) => i.vm), ...openServices(c.m).map((s) => s.vm), ...Object.keys(c.m.warm)]);
-  for (const v of c.m.facts.vms) if (v.taskbox && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: "leak: no item owns it" });
+  for (const v of c.m.facts.vms) if (v.taskbox && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: say("vm.leak") });
 }
 
 // --- Setup steps -----------------------------------------------------------------------------------------
@@ -294,14 +294,14 @@ const setupRows: Row[] = [
     id: "SU", dim: "setup", on: ["setup-step"], from: ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"], to: (c) => E<"setup-step">(c).state, reaches: STEP_STATES,
     guard: (c) => {
       const e = E<"setup-step">(c);
-      if (c.m.install.state !== "setting-up") return "not setting up";
-      if (e.step === "account" && e.state === "done" && !c.m.install.account) return "confirm the account first";
+      if (c.m.install.state !== "setting-up") return say("setup.not-setting-up");
+      if (e.step === "account" && e.state === "done" && !c.m.install.account) return say("setup.confirm-account");
       if (e.step === "whole-mac" && e.state === "done" && !c.m.settings.wholeMac) return say("whole.choose");
       if (e.step === "whole-mac" && e.state === "skipped" && c.m.settings.offers.host) return say("whole.choose");
       // A step starts only once the steps it comes after are done or skipped (SETUP_AFTER).
       const open = SETUP_AFTER[e.step].filter((s) => !["done", "skipped"].includes(c.m.install.setup[s].state));
       if (e.state !== "pending" && c.m.install.setup[e.step].state === "pending" && open.length) return say("setup.out-of-order", { step: e.step, before: open.join(", ") });
-      return STEP_MOVES[c.m.install.setup[e.step].state].includes(e.state) ? undefined : `step ${e.step} can't go from ${c.m.install.setup[e.step].state} to ${e.state}`;
+      return STEP_MOVES[c.m.install.setup[e.step].state].includes(e.state) ? undefined : say("setup.cant-move", { step: e.step, from: c.m.install.setup[e.step].state, to: e.state });
     },
     run: (c) => {
       const d = E<"setup-step">(c).detail;
@@ -311,7 +311,7 @@ const setupRows: Row[] = [
   // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer.
   {
     id: "RQ", dim: "need", on: ["requirement"], from: NEED_STATES, to: (c) => E<"requirement">(c).state, reaches: NEED_STATES,
-    guard: (c) => (c.m.install.account ? undefined : "taskbox isn't set up on this Mac"),
+    guard: (c) => (c.m.install.account ? undefined : say("install.not-set-up")),
     run: (c) => {
       const e = E<"requirement">(c);
       if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
@@ -324,8 +324,8 @@ const setupRows: Row[] = [
   // any warm VM starts. Tart is on this Mac, and is checked where it's used.
   {
     id: "RQ2", dim: "need", on: ["agent-started"], from: ["done"], to: "doing",
-    guard: (c) => (c.key === "github" ? undefined : "only GitHub's connection changes away from this Mac"),
-    run: (c) => void (c.m.settings.needs.github.detail = "checking the GitHub connection"),
+    guard: (c) => (c.key === "github" ? undefined : "not-github"),
+    run: (c) => void (c.m.settings.needs.github.detail = say("need.github-checking")),
   },
 ];
 
@@ -335,11 +335,11 @@ const pause = (c: Ctx) => {
   c.m.admission = { ...c.m.admission, generation: c.m.admission.generation + 1, since: c.now, by: who(c) };
   stopWarm(c, "paused");
 };
-const pausable = (c: Ctx) => (takesWork(c.m) ? undefined : "taskbox isn't set up on this Mac");
+const pausable = (c: Ctx) => (takesWork(c.m) ? undefined : say("install.not-set-up"));
 // Pause cancels only what runs: waiting items stay queued while paused.
 const endRunning = (c: Ctx) => {
-  for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: `by ${who(c)} (pause now)` });
-  closeServices(c, "closed", `by ${who(c)} (pause now)`);
+  for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: say("admission.paused-now", { who: who(c) }) });
+  closeServices(c, "closed", say("admission.paused-now", { who: who(c) }));
 };
 const admissionRows: Row[] = [
   { id: "A1", dim: "admission", on: ["pause"], from: ["open"], to: "paused", guard: pausable, run: pause },
@@ -355,7 +355,7 @@ const admissionRows: Row[] = [
   },
   {
     id: "A4", dim: "admission", on: ["resume"], from: ["paused"], to: "open",
-    guard: (c) => (E<"resume">(c).generation === c.m.admission.generation ? undefined : `paused again by ${c.m.admission.by} since you looked: resume anyway?`),
+    guard: (c) => (E<"resume">(c).generation === c.m.admission.generation ? undefined : say("admission.paused-again", { by: c.m.admission.by })),
     run: (c) => {
       c.m.admission = { ...c.m.admission, since: c.now, by: who(c) };
     },
@@ -365,18 +365,18 @@ const admissionRows: Row[] = [
 // --- Items -----------------------------------------------------------------------------------------------
 
 function accepts(m: Model, s: ItemSpec, from: string): string | undefined {
-  if (!ID.test(s.id)) return "an item id is 1 to 64 letters, digits, dots, dashes or underscores";
-  if (m.services[s.id]) return `${s.id} is a service's id`;
-  if (!takesWork(m)) return "taskbox isn't set up on this Mac, so it takes no work";
+  if (!ID.test(s.id)) return say("item.bad-id");
+  if (m.services[s.id]) return say("item.id-is-service", { id: s.id });
+  if (!takesWork(m)) return say("item.not-set-up");
   const o = m.settings.offers;
-  if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
-  if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
+  if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return say("item.not-offered", { what: s.kind === "host" ? say("setting.host") : s.github ? say("setting.github") : say("setting.vm") });
+  if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return say("item.whole-mac-host-only");
   if (s.wholeMac && !m.settings.wholeMac) return say("whole.none", { mac: m.self.name });
-  if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
+  if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return say("item.bad-memory");
   if (s.kind !== "host" && s.memoryGB < VM_MEMORY_MIN_GB) return say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB });
-  if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
+  if (s.secrets && (o.noSecrets || s.noSecrets)) return say("item.no-secrets");
   // A chosen id could say what the job is about, and every Mac sees it.
-  if (o.private && !RANDOM_ID.test(s.id)) return `${m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`;
+  if (o.private && !RANDOM_ID.test(s.id)) return say("item.private-random-id", { mac: m.self.name });
   if (from !== m.self.name && Object.values(m.items).filter((i) => i.from === from && (i.state === "asking" || i.state === "waiting")).length >= QUEUED_MAX)
     return say("bounds.queue-full", { peer: from, me: m.self.name, max: QUEUED_MAX });
   return undefined;
@@ -392,16 +392,16 @@ const create = (c: Ctx, s: ItemSpec, from: string): Item => {
   return it;
 };
 export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
-  if (m.install.state !== "installed") return "not installed";
-  if (m.facts.session !== "logged-in") return "the box's user isn't logged in";
+  if (m.install.state !== "installed") return say("item.wait-not-installed");
+  if (m.facts.session !== "logged-in") return say("item.wait-logged-out");
   if (m.facts.quitting) return QUITTING;
-  if (m.admission.state === "paused") return "paused";
-  if (failingNow(m, now)) return "taskbox is failing";
+  if (m.admission.state === "paused") return say("item.wait-paused");
+  if (failingNow(m, now)) return say("item.wait-failing");
   const b = blockedBy(m, it);
-  if (b) return `blocked: ${b}`;
-  if (it.kind !== "host" && !offeredKinds(m.settings.offers).includes(it.kind)) return "no longer offered";
+  if (b) return say("item.wait-blocked", { check: b });
+  if (it.kind !== "host" && !offeredKinds(m.settings.offers).includes(it.kind)) return say("item.wait-not-offered");
   const need = unmet(m, it);
-  if (need) return `${OFFER_NAMES[it.github ? "github" : "vm"]} is waiting for setup: ${needText(m, need)}`;
+  if (need) return say("item.wait-setup", { offer: OFFER_NAMES[it.github ? "github" : "vm"], need: needText(m, need) });
   return room(m, it);
 }
 const toEnding = (c: Ctx, to: Cascade["to"], reason: string) => {
@@ -419,13 +419,12 @@ const finish = (c: Ctx, reason: string) => {
   delete it.ending;
   if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
 };
-const by = (c: Ctx) => `by ${who(c)}`;
 // An item is cancelled, ended or moved only by the Mac that placed it, or by the box that holds it.
-const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : `only ${item(c).from}, which placed ${c.key}, or ${c.m.self.name} can ${c.e.type} it`);
-const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "not this outcome");
-const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease current");
+const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : say("item.only-sender", { from: item(c).from, id: c.key, me: c.m.self.name, type: c.e.type }));
+const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "other-outcome");
+const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease-current");
 // The Mac slept: a sleep is some time. Each deadline that was running moves on by it (W.woke, SV.woke).
-const asleep = (c: Ctx) => (Number.isFinite(E<"woke">(c).slept) && E<"woke">(c).slept > 0 ? undefined : "a sleep is some time");
+const asleep = (c: Ctx) => (Number.isFinite(E<"woke">(c).slept) && E<"woke">(c).slept > 0 ? undefined : "no-sleep");
 const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state === "running").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
 
 const itemRows: Row[] = [
@@ -446,11 +445,11 @@ const itemRows: Row[] = [
   {
     // The same id again returns the same item: a lost reply is retried safely.
     id: "W2.x", dim: "item", on: ["submit"], from: ALL_ITEM, to: KEEP,
-    guard: (c) => (item(c).from === who(c) ? undefined : `${c.key} is already used by another Mac's item`),
+    guard: (c) => (item(c).from === who(c) ? undefined : say("item.id-taken", { id: c.key })),
   },
   {
     id: "W3", dim: "item", on: ["approve"], from: ["asking"], to: "waiting",
-    guard: (c) => (E<"approve">(c).by.person ? undefined : "approving needs a person, in Taskbox's menu (Touch ID or the Mac's password)"),
+    guard: (c) => (E<"approve">(c).by.person ? undefined : say("item.approve-person")),
     run: (c) => {
       item(c).approvedBy = who(c);
       delete item(c).lease;
@@ -459,18 +458,18 @@ const itemRows: Row[] = [
   {
     // Asking first turned off here (or an update from when every Mac asked): pairing is the consent.
     id: "W3", dim: "item", on: ["tick"], from: ["asking"], to: "waiting",
-    guard: (c) => (c.m.settings.offers.ask ? "this Mac asks first" : undefined),
+    guard: (c) => (c.m.settings.offers.ask ? "asks-first" : undefined),
     run: (c) => void delete item(c).lease,
   },
-  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : "denying needs a person, in Taskbox's menu (Touch ID or the Mac's password)"), run: (c) => finish(c, `denied by ${who(c)}`) },
-  { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, "nobody answered in 24 h") },
-  { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `withdrawn ${by(c)}`) },
+  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : say("item.deny-person")), run: (c) => finish(c, say("item.denied-by", { who: who(c) })) },
+  { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, say("item.no-answer")) },
+  { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, say("item.withdrawn", { who: who(c) })) },
   { id: "W5", dim: "item", on: ["cascade"], from: ["asking"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
-  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, `cancelled ${by(c)}`) },
+  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, say("item.cancelled", { who: who(c) })) },
   {
     id: "W7", dim: "item", on: ["move"], from: ["waiting", "asking"], to: "cancelled",
-    guard: (c) => mayCancel(c) ?? (E<"move">(c).to === c.m.self.name ? "it is already here" : undefined),
-    run: (c) => finish(c, `moved to ${E<"move">(c).to}`),
+    guard: (c) => mayCancel(c) ?? (E<"move">(c).to === c.m.self.name ? say("item.move-here") : undefined),
+    run: (c) => finish(c, say("item.moved", { mac: E<"move">(c).to })),
   },
   { id: "W7", dim: "item", on: ["cascade"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
   {
@@ -489,7 +488,7 @@ const itemRows: Row[] = [
     id: "W15", dim: "item", on: ["item-no-room"], from: ["starting"], to: "waiting",
     run: (c) => {
       const it = item(c);
-      it.reason = "a VM outside taskbox is using a slot";
+      it.reason = say("item.outside-vm");
       delete it.doing;
       delete it.lease;
       delete it.vm;
@@ -505,17 +504,17 @@ const itemRows: Row[] = [
       it.lease = c.now + RUN_LEASE_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
       if (it.wholeMac && it.from !== c.m.self.name)
-        c.out.push({ do: "notify", text: `${it.from} is using this Mac (whole-Mac, ${it.id}). New jobs wait. To end it: Pause now in Taskbox's menu, or taskbox job end ${it.id} on this Mac.` });
+        c.out.push({ do: "notify", text: say("item.whole-mac-started", { from: it.from, id: it.id }) });
     },
   },
   // A private job's reason is the plain word: the executor's own words (its image, its code) stay in its log.
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", (!item(c).private && E<"item-start-failed">(c).why) || E<"item-start-failed">(c).reason) },
-  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
+  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", say("item.cancelled", { who: who(c) })) },
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
   { id: "W10", dim: "item", on: ["item-finished"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", E<"item-finished">(c).result) },
-  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "done", `ended ${by(c)}`) },
-  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", `cancelled ${by(c)}`) },
+  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "done", say("item.ended", { who: who(c) })) },
+  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", say("item.cancelled", { who: who(c) })) },
   { id: "W10", dim: "item", on: ["item-over-limit"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-over-limit">(c).reason) },
   // Its VM, runner or process ended by itself: failed at once with the true reason, not at its lease.
   { id: "W10", dim: "item", on: ["item-lost"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", `lost: ${E<"item-lost">(c).reason}`) },
@@ -524,7 +523,7 @@ const itemRows: Row[] = [
     id: "W10", dim: "item", on: ["tick"], from: ["running"], to: "ending",
     // One at a time: the next newest ends only once the last one's cleanup has freed what it could.
     guard: (c) =>
-      c.m.facts.failing.includes("disk-hard") && newestRunning(c.m)?.id === c.key && !Object.values(c.m.items).some((i) => i.state === "ending" && i.ending?.reason === "disk") ? undefined : "disk fine",
+      c.m.facts.failing.includes("disk-hard") && newestRunning(c.m)?.id === c.key && !Object.values(c.m.items).some((i) => i.state === "ending" && i.ending?.reason === "disk") ? undefined : "disk-fine",
     run: (c) => toEnding(c, "failed", "disk"),
   },
   { id: "W10", dim: "item", on: ["cascade"], from: ["running"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
@@ -548,7 +547,7 @@ const itemRows: Row[] = [
     return [
       {
         id, dim: "item", on: ["agent-started"], from: [from], to: "failed",
-        guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still running" : undefined),
+        guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still-running" : undefined),
         run: (c) => finish(c, "interrupted"),
       },
       { id, dim: "item", on: ["cascade"], from: [from], to: "failed", run: (c) => finish(c, c.data!.reason) },
@@ -558,11 +557,11 @@ const itemRows: Row[] = [
     id: "W16", dim: "item", on: ["warm-took-job"], from: ["none"], to: "running",
     guard: (c) => {
       const e = E<"warm-took-job">(c);
-      if (!c.m.warm[e.vm]) return `${e.vm} isn't a warm VM of this box`;
-      if (c.m.install.state !== "installed" || c.m.facts.session !== "logged-in") return "not taking work while removing or logged out";
-      if (c.m.admission.state === "paused") return "paused";
-      if (c.m.settings.offers.noSecrets && e.repoUsesSecrets) return "this box takes no jobs from repos that use secrets";
-      return ID.test(e.item.id) ? undefined : "bad item id";
+      if (!c.m.warm[e.vm]) return say("item.not-warm", { vm: e.vm });
+      if (c.m.install.state !== "installed" || c.m.facts.session !== "logged-in") return say("item.warm-not-taking");
+      if (c.m.admission.state === "paused") return say("item.wait-paused");
+      if (c.m.settings.offers.noSecrets && e.repoUsesSecrets) return say("item.warm-no-secrets");
+      return ID.test(e.item.id) ? undefined : say("item.warm-bad-id");
     },
     run: (c) => {
       const e = E<"warm-took-job">(c);
@@ -580,16 +579,16 @@ const itemRows: Row[] = [
   {
     // GitHub gave a job to a runner this box no longer admits: stop it rather than run it unadmitted.
     id: "W16.x", dim: "item", on: ["warm-took-job"], from: ["none"], to: "none",
-    guard: (c) => (c.m.warm[E<"warm-took-job">(c).vm] ? undefined : "not a warm VM"),
+    guard: (c) => (c.m.warm[E<"warm-took-job">(c).vm] ? undefined : say("item.not-a-warm-vm")),
     run: (c) => {
       const vm = E<"warm-took-job">(c).vm;
       delete c.m.warm[vm];
-      c.out.push({ do: "stop-vm", vm, why: "the box isn't admitting work" });
+      c.out.push({ do: "stop-vm", vm, why: say("warm.not-admitting") });
     },
   },
   {
     id: "W.beat", dim: "item", on: ["item-beat"], from: ["starting", "running"], to: KEEP,
-    guard: (c) => (E<"item-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
+    guard: (c) => (E<"item-beat">(c).until > c.now ? undefined : say("lease.beat-past")),
     run: (c) => {
       const it = item(c);
       const { until, doing } = E<"item-beat">(c);
@@ -603,7 +602,7 @@ const itemRows: Row[] = [
     // while it slept fails with its true reason when its executor says so (item-lost), not as timed out.
     // Asking moves on too: nobody could answer this Mac while it slept.
     id: "W.woke", dim: "item", on: ["woke"], from: ["asking", "starting", "running", "ending"], to: KEEP,
-    guard: (c) => asleep(c) ?? (item(c).lease === undefined ? "no lease" : undefined),
+    guard: (c) => asleep(c) ?? (item(c).lease === undefined ? "no-lease" : undefined),
     run: (c) => void (item(c).lease! += E<"woke">(c).slept),
   },
   {
@@ -617,7 +616,7 @@ const itemRows: Row[] = [
     // A finished job's folder (its code, log and outputs) goes 7 days after it ended, a private job's after 24 h;
     // its record stays (B.prune). The shell deletes the folder; a read after that says why it's gone.
     id: "W.files", dim: "item", on: ["tick"], from: FINAL, to: KEEP,
-    guard: (c) => (!item(c).filesGone && c.now - item(c).since > filesKeptMs(item(c)) ? undefined : "files kept"),
+    guard: (c) => (!item(c).filesGone && c.now - item(c).since > filesKeptMs(item(c)) ? undefined : "files-kept"),
     run: (c) => {
       item(c).filesGone = true;
       c.out.push({ do: "remove-folder", id: c.key });
@@ -629,13 +628,13 @@ export const filesKeptMs = (it: Item) => (it.private ? PRIVATE_FILES_KEPT_MS : F
 
 // Why a checklist isn't one the engine takes: the shell cuts it to these limits (work/progress.ts) first.
 export function progressProblem(p: JobProgress): string | undefined {
-  if (!p || !Array.isArray(p.steps) || p.steps.length > STEPS_MAX) return `a checklist is at most ${STEPS_MAX} steps`;
+  if (!p || !Array.isArray(p.steps) || p.steps.length > STEPS_MAX) return say("progress.too-many", { max: STEPS_MAX });
   for (const s of p.steps)
     if (typeof s?.name !== "string" || !s.name || s.name.length > STEP_NAME_MAX || !JOB_STEP_STATES.includes(s.state) || !Number.isFinite(s.at) || (s.end !== undefined && !Number.isFinite(s.end)))
-      return `a step is a name of 1 to ${STEP_NAME_MAX} characters, its state and its times`;
-  if (p.more !== undefined && !(Number.isInteger(p.more) && p.more > 0)) return "the steps past the list are a count";
-  if (p.percent !== undefined && !(Number.isInteger(p.percent) && p.percent >= 0 && p.percent <= 100)) return "a percentage is a whole number from 0 to 100";
-  if (p.text !== undefined && (typeof p.text !== "string" || p.text.length > STEP_NAME_MAX)) return `a progress text is at most ${STEP_NAME_MAX} characters`;
+      return say("progress.bad-step", { max: STEP_NAME_MAX });
+  if (p.more !== undefined && !(Number.isInteger(p.more) && p.more > 0)) return say("progress.bad-more");
+  if (p.percent !== undefined && !(Number.isInteger(p.percent) && p.percent >= 0 && p.percent <= 100)) return say("progress.bad-percent");
+  if (p.text !== undefined && (typeof p.text !== "string" || p.text.length > STEP_NAME_MAX)) return say("progress.bad-text", { max: STEP_NAME_MAX });
   return undefined;
 }
 
@@ -643,15 +642,15 @@ export function progressProblem(p: JobProgress): string | undefined {
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 function serviceProblem(m: Model, s: ServiceSpec): string | undefined {
-  if (!ID.test(s.id)) return "a service id is 1 to 64 letters, digits, dots, dashes or underscores";
-  if (m.items[s.id]) return `${s.id} is an item's id`;
-  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return "the port is a number from 1 to 65535";
-  if (!Number.isFinite(s.memoryGB) || s.memoryGB <= 0) return "memory must be some GB";
-  if (!Number.isFinite(s.forMs) || s.forMs < SERVICE_MIN_MS || s.forMs > SERVICE_MAX_MS) return "a service lives from 1 minute to 24 hours";
-  if (!SERVICE_EXITS.includes(s.exit)) return `the way out is one of ${SERVICE_EXITS.join(", ")}`;
-  if (s.exit === "cloudflare-named" && !(s.domain && HOSTNAME.test(s.domain) && s.token)) return "your own domain needs its hostname and the token of the tunnel that routes it";
-  if (s.exit === "cloudflare-quick" && (s.domain || s.token)) return "a quick tunnel takes no domain or token";
-  if (s.token && (m.settings.offers.noSecrets || s.noSecrets)) return "a tunnel token is a secret, and this box (or the service) is set to take none";
+  if (!ID.test(s.id)) return say("service.bad-id");
+  if (m.items[s.id]) return say("service.id-is-item", { id: s.id });
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return say("service.bad-port");
+  if (!Number.isFinite(s.memoryGB) || s.memoryGB <= 0) return say("service.bad-memory");
+  if (!Number.isFinite(s.forMs) || s.forMs < SERVICE_MIN_MS || s.forMs > SERVICE_MAX_MS) return say("service.bad-time");
+  if (!SERVICE_EXITS.includes(s.exit)) return say("service.bad-exit", { exits: SERVICE_EXITS.join(", ") });
+  if (s.exit === "cloudflare-named" && !(s.domain && HOSTNAME.test(s.domain) && s.token)) return say("service.domain-needs");
+  if (s.exit === "cloudflare-quick" && (s.domain || s.token)) return say("service.quick-no-domain");
+  if (s.token && (m.settings.offers.noSecrets || s.noSecrets)) return say("service.no-secrets");
   return undefined;
 }
 const svc = (c: Ctx) => c.m.services[c.key]!;
@@ -675,14 +674,14 @@ const credit = (c: Ctx) => {
   sv.until += c.now - (sv.counted ?? sv.startedAt);
   sv.counted = c.now;
 };
-const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease current");
+const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease-current");
 const OPEN: readonly ServiceState[] = ["starting", "live"];
 // A service is extended or closed only by the Mac that asked for it, or by the box that runs it.
 const mayClose = (c: Ctx) => {
   const from = svc(c).from;
   const me = c.m.self.name;
   if (who(c) === from || who(c) === me) return undefined;
-  return `${c.key} was started by ${from}: only ${from === me ? me : `${from} or ${me}`} can ${c.e.type} it, so ${c.e.type} it there`;
+  return from === me ? say("service.only-starter", { id: c.key, from, type: c.e.type }) : say("service.only-starter-or", { id: c.key, from, me, type: c.e.type });
 };
 
 const serviceRows: Row[] = [
@@ -694,7 +693,7 @@ const serviceRows: Row[] = [
       const why = serviceProblem(c.m, s);
       if (why) return why;
       const no = canStart(c.m, { kind: "linux", memoryGB: s.memoryGB }, c.now);
-      return no ? `${c.m.self.name} can't start a service now: ${no}` : undefined;
+      return no ? say("service.cant-start", { me: c.m.self.name, why: no }) : undefined;
     },
     run: (c) => {
       const s = E<"serve">(c).service;
@@ -706,7 +705,7 @@ const serviceRows: Row[] = [
   {
     // Live only once a check from outside reached the server through its URL.
     id: "SV2", dim: "service", on: ["service-live"], from: ["starting"], to: "live",
-    guard: (c) => (/^https:\/\/[^\s/]+\/?$/.test(E<"service-live">(c).url) ? undefined : "a service's URL is https://HOST"),
+    guard: (c) => (/^https:\/\/[^\s/]+\/?$/.test(E<"service-live">(c).url) ? undefined : say("service.bad-url")),
     run: (c) => {
       const sv = svc(c);
       credit(c);
@@ -733,21 +732,21 @@ const serviceRows: Row[] = [
       const no = mayClose(c);
       if (no) return no;
       const ms = E<"extend">(c).forMs;
-      if (!Number.isFinite(ms) || ms <= 0) return "extend by some minutes or hours";
-      return svc(c).until + ms - c.now > SERVICE_MAX_MS ? "a service closes within 24 hours of now: extend it by less" : undefined;
+      if (!Number.isFinite(ms) || ms <= 0) return say("service.extend-some");
+      return svc(c).until + ms - c.now > SERVICE_MAX_MS ? say("service.extend-less") : undefined;
     },
     run: (c) => {
       svc(c).until += E<"extend">(c).forMs;
     },
   },
-  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", guard: mayClose, run: (c) => closeTo(c, "closed", `closed by ${who(c)}`) },
-  { id: "SV.wait", dim: "service", on: ["tick"], from: ["starting"], to: KEEP, guard: (c) => (c.now > (svc(c).counted ?? svc(c).startedAt) ? undefined : "counted to now"), run: credit },
-  { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time left"), run: (c) => closeTo(c, "closed", "its time ran out") },
-  { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "not live within 5 min: no check from outside reached it") },
-  { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", "its URL stopped answering from outside for 2 min") },
+  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", guard: mayClose, run: (c) => closeTo(c, "closed", say("service.closed-by", { who: who(c) })) },
+  { id: "SV.wait", dim: "service", on: ["tick"], from: ["starting"], to: KEEP, guard: (c) => (c.now > (svc(c).counted ?? svc(c).startedAt) ? undefined : "counted-to-now"), run: credit },
+  { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time-left"), run: (c) => closeTo(c, "closed", say("service.time-out")) },
+  { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", say("service.never-live")) },
+  { id: "SV8", dim: "service", on: ["tick"], from: ["live"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", say("service.stopped-answering")) },
   {
     id: "SV.beat", dim: "service", on: ["service-beat"], from: ["starting"], to: KEEP,
-    guard: (c) => (E<"service-beat">(c).until > c.now ? undefined : "a beat must reach past now"),
+    guard: (c) => (E<"service-beat">(c).until > c.now ? undefined : say("lease.beat-past")),
     run: (c) => {
       const sv = svc(c);
       const { until, doing } = E<"service-beat">(c);
@@ -758,7 +757,7 @@ const serviceRows: Row[] = [
   },
   // The Mac slept: its outside checks and deadlines move on by the sleep. Its lifetime doesn't: a service closes
   // at its time and never later (invariant 15), so one whose time passed while the Mac slept closes now (SV6).
-  { id: "SV.woke", dim: "service", on: ["woke"], from: ["starting", "live", "closing"], to: KEEP, guard: (c) => asleep(c) ?? (svc(c).lease === undefined ? "no lease" : undefined), run: (c) => void (svc(c).lease! += E<"woke">(c).slept) },
+  { id: "SV.woke", dim: "service", on: ["woke"], from: ["starting", "live", "closing"], to: KEEP, guard: (c) => asleep(c) ?? (svc(c).lease === undefined ? "no-lease" : undefined), run: (c) => void (svc(c).lease! += E<"woke">(c).slept) },
   { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
   { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
   {
@@ -785,7 +784,7 @@ const serviceRows: Row[] = [
   {
     // At agent start: a service whose VM is gone was interrupted. Its token went with the old process.
     id: "SV14", dim: "service", on: ["agent-started"], from: ["starting", "live", "closing"], to: (c) => svc(c).ending?.to ?? "failed", reaches: ["closed", "failed"],
-    guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still running" : undefined),
+    guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still-running" : undefined),
     run: (c) => {
       const sv = svc(c);
       sv.ending = { to: "failed", reason: sv.ending?.reason ?? "interrupted" };
@@ -799,11 +798,11 @@ const serviceRows: Row[] = [
 // Why no warm VM should be there now, if none should: one there is stopped (WV3), and none is started (WV1).
 export function warmUnwanted(m: Model): string | undefined {
   if (m.facts.quitting) return QUITTING;
-  if (!m.settings.offers.github) return "GitHub jobs aren't offered";
-  if (m.settings.needs.github.state !== "done") return `GitHub jobs is waiting for setup: ${needText(m, "github")}`;
-  if (m.facts.failing.includes("github")) return "GitHub stopped answering";
+  if (!m.settings.offers.github) return say("github.not-offered");
+  if (m.settings.needs.github.state !== "done") return say("item.wait-setup", { offer: OFFER_NAMES.github, need: needText(m, "github") });
+  if (m.facts.failing.includes("github")) return say("github.stopped");
   // Whole-Mac work runs alone, and a warm VM is only ever standing by: it gives the Mac up.
-  if (Object.values(m.items).some((i) => i.wholeMac && (i.state === "waiting" || ACTIVE.includes(i.state)))) return "whole-Mac work needs the Mac";
+  if (Object.values(m.items).some((i) => i.wholeMac && (i.state === "waiting" || ACTIVE.includes(i.state)))) return say("github.whole-mac");
   return undefined;
 }
 // Each warm VM not stopping yet is asked to stop, once.
@@ -820,7 +819,7 @@ const warmRows: Row[] = [
     id: "WV1", dim: "warm", on: ["warm-wanted"], from: ["none"], to: "warm",
     guard: (c) => {
       const e = E<"warm-wanted">(c);
-      if (!ID.test(e.vm)) return "bad VM name";
+      if (!ID.test(e.vm)) return say("warm.bad-name");
       return warmUnwanted(c.m) ?? canStart(c.m, { kind: e.kind, memoryGB: e.memoryGB, github: true }, c.now);
     },
     run: (c) => {
@@ -833,7 +832,7 @@ const warmRows: Row[] = [
   // GitHub turned off, no longer connected or not answering, or whole-Mac work waiting: warm VMs stop.
   {
     id: "WV3", dim: "warm", on: ["tick"], from: ["warm"], to: KEEP,
-    guard: (c) => (c.m.warm[c.key]!.ending ? "stopping already" : warmUnwanted(c.m) ? undefined : "still wanted"),
+    guard: (c) => (c.m.warm[c.key]!.ending ? "stopping" : warmUnwanted(c.m) ? undefined : "wanted"),
     run: (c) => {
       const w = c.m.warm[c.key]!;
       w.ending = warmUnwanted(c.m)!;
@@ -844,14 +843,14 @@ const warmRows: Row[] = [
 
 // --- Pairing ---------------------------------------------------------------------------------------------
 
-const local = here("pairing is done by a person at this Mac");
+const local = here(say("pair.here-only"));
 // Names taskbox gives its own senders: an item from "github" is GitHub's, so no Mac may pair under one.
 const RESERVED_NAMES = ["github", "taskbox"] as const;
 const pairable = (c: Ctx) => {
-  if (c.key === c.m.self.name) return "a Mac can't pair with itself";
+  if (c.key === c.m.self.name) return say("pair.self");
   if ((RESERVED_NAMES as readonly string[]).includes(c.key.toLowerCase()))
-    return `taskbox keeps the name ${c.key} for its own use, so it pairs with no Mac of that name. Give that Mac another Local hostname (System Settings > General > Sharing), then pair again`;
-  return takesWork(c.m) ? undefined : "set up taskbox first";
+    return say("pair.reserved", { name: c.key });
+  return takesWork(c.m) ? undefined : say("pair.set-up-first");
 };
 // The keys the code was computed over are kept with it: confirming pins those, never a key named later.
 // asked: the other Mac asked, so this one shows "MAC wants to pair"; both show the code and each person approves.
@@ -882,11 +881,11 @@ const pairingRows: Row[] = [
     id: "P2", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "paired",
     guard: (c) => {
       const p = c.m.peers[c.key]!;
-      if (!E<"confirm-code">(c).by.person) return "approve the pairing in Taskbox on this Mac (Touch ID or the Mac's password)";
-      if (c.now - (p.codeSince ?? 0) > CODE_MS) return "the code expired";
-      if (!p.askedKey) return "no key came with this pairing: start again";
+      if (!E<"confirm-code">(c).by.person) return say("pair.approve-person");
+      if (c.now - (p.codeSince ?? 0) > CODE_MS) return say("pair.code-expired");
+      if (!p.askedKey) return say("pair.no-key");
       // The code the person compared and said yes to must be this pairing's: one shown earlier was another's.
-      return E<"confirm-code">(c).code === p.code ? (local(c) ?? undefined) : "the code approved isn't this pairing's";
+      return E<"confirm-code">(c).code === p.code ? (local(c) ?? undefined) : say("pair.wrong-code");
     },
     run: (c) => {
       const p = c.m.peers[c.key]!;
@@ -905,18 +904,18 @@ const pairingRows: Row[] = [
   },
   { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).code !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
   { id: "P3", dim: "pairing", on: ["cancel-pairing"], from: ["pairing"], to: "not-paired", run: unpaired },
-  { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code current"), run: unpaired },
+  { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code-current"), run: unpaired },
   // A pairing's nonce is held in memory only (src/shell/peer.ts), so a restart ends it: the person pairs again.
   { id: "P3", dim: "pairing", on: ["agent-started"], from: ["pairing"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "notify", text: say("pair.restarted", { peer: c.key }) })) },
   // A paired Mac may unpair itself, never a third Mac.
-  { id: "P4", dim: "pairing", on: ["unpair"], from: ["paired"], to: "not-paired", guard: (c) => (who(c) === c.m.self.name || who(c) === c.key ? undefined : `only ${c.m.self.name} or ${c.key} itself can unpair ${c.key}`), run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  { id: "P4", dim: "pairing", on: ["unpair"], from: ["paired"], to: "not-paired", guard: (c) => (who(c) === c.m.self.name || who(c) === c.key ? undefined : say("pair.only-ends", { me: c.m.self.name, mac: c.key })), run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
   { id: "P4", dim: "pairing", on: ["peer-removed"], from: ["paired"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
   {
     id: "P5", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "key-changed",
-    guard: (c) => (E<"peer-answered">(c).key !== c.m.peers[c.key]!.key ? undefined : "same key"),
+    guard: (c) => (E<"peer-answered">(c).key !== c.m.peers[c.key]!.key ? undefined : "same-key"),
     run: (c) => {
       c.m.peers[c.key]!.newKey = E<"peer-answered">(c).key;
-      c.out.push({ do: "notify", text: `${c.key} answered with a new key: nothing from it is trusted until you pair again.` });
+      c.out.push({ do: "notify", text: say("pair.new-key", { mac: c.key }) });
     },
   },
   {
@@ -941,7 +940,7 @@ const sessionRows: Row[] = (
     ["S5", "logged-in", "down"],
     ["S6", "logged-out", "down"],
   ] as const
-).map(([id, from, to]) => ({ id, dim: "session" as const, on: ["session"] as const, from: [from], to, guard: (c: Ctx) => (E<"session">(c).to === to ? undefined : "another change") }));
+).map(([id, from, to]) => ({ id, dim: "session" as const, on: ["session"] as const, from: [from], to, guard: (c: Ctx) => (E<"session">(c).to === to ? undefined : "other-change") }));
 
 // --- The box's settings and observed facts ---------------------------------------------------------------
 
@@ -959,7 +958,7 @@ function prunable(m: Model, now: number): { items: string[]; services: string[] 
 }
 export const oldestFirst = (a: { since: number; id: string }, b: { since: number; id: string }) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-const QUITTING = "taskbox is quitting on this Mac";
+const QUITTING = say("box.quitting");
 // The most of one kind of work a Mac runs at once, whatever its cap says.
 export const CAP_MAX = 64;
 const SLEEPS_KEPT = 8;
@@ -970,7 +969,7 @@ const boxRows: Row[] = [
     id: "B.quit", dim: "box", on: ["quit"], from: ["box"], to: "box",
     run: (c) => {
       c.m.facts = { ...c.m.facts, quitting: true };
-      const why = `taskbox was quit on ${c.m.self.name}`;
+      const why = say("box.quit", { mac: c.m.self.name });
       for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: why });
       closeServices(c, "closed", why);
       stopWarm(c, why);
@@ -979,14 +978,14 @@ const boxRows: Row[] = [
   {
     id: "B.offers", dim: "box", on: ["set-offers"], from: ["box"], to: "box",
     guard: (c) => {
-      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
-      const away = here("what a Mac offers is set at that Mac, in its taskbox menu")(c);
+      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
+      const away = here(say("box.offers-here"))(c);
       if (away) return away;
       const e = E<"set-offers">(c);
       const caps = e.caps;
       // A cap only bounds new starts: lowering it below what runs would leave the box over it.
       const l = load(c.m);
-      if (caps && WORK_KINDS.some((k) => !Number.isInteger(caps[k]) || caps[k] < 0 || caps[k] > CAP_MAX || caps[k] < l.perKind[k])) return `each cap is a whole number from what runs now up to ${CAP_MAX}`;
+      if (caps && WORK_KINDS.some((k) => !Number.isInteger(caps[k]) || caps[k] < 0 || caps[k] > CAP_MAX || caps[k] < l.perKind[k])) return say("box.bad-caps", { max: CAP_MAX });
       // Lowering a safety setting takes the person here (Touch ID or the Mac's password); raising one, nothing.
       const low = lowered(c.m.settings, e.offers, caps);
       return low.length && !e.by.person ? { why: loweredText(c.m.self.name, low), code: "needs-person" } : undefined;
@@ -996,7 +995,7 @@ const boxRows: Row[] = [
       const caps = E<"set-offers">(c).caps;
       if (caps) c.m.settings.caps = { ...caps };
       // A token never stays on a box that now takes no secrets: its services close.
-      if (c.m.settings.offers.noSecrets) closeServices(c, "closed", "this box now takes no secrets", (sv) => !!sv.token);
+      if (c.m.settings.offers.noSecrets) closeServices(c, "closed", say("box.no-secrets-now"), (sv) => !!sv.token);
     },
   },
   // The separate account whole-Mac work is for: chosen by the person here from this Mac's own accounts (the shell
@@ -1004,8 +1003,8 @@ const boxRows: Row[] = [
   {
     id: "B.wholeMac", dim: "box", on: ["set-whole-mac"], from: ["box"], to: "box",
     guard: (c) => {
-      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return "taskbox isn't set up on this Mac";
-      const away = here("the account for whole-Mac work is chosen at that Mac, in its Taskbox setup")(c);
+      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
+      const away = here(say("box.whole-mac-here"))(c);
       if (away) return away;
       const a = E<"set-whole-mac">(c).account;
       if (a && (a.uid === c.m.self.uid || a.uid === c.m.install.account?.uid || a.guid === c.m.install.account?.guid)) return say("whole.own-account", { name: a.name });
@@ -1032,7 +1031,7 @@ const boxRows: Row[] = [
     id: "B.facts", dim: "box", on: ["facts"], from: ["box"], to: "box",
     guard: (c) => {
       const s = E<"facts">(c).facts.session;
-      return s === undefined || s === c.m.facts.session ? undefined : "session changes come as session events";
+      return s === undefined || s === c.m.facts.session ? undefined : say("box.session-facts");
     },
     run: (c) => {
       c.m.facts = { ...c.m.facts, ...E<"facts">(c).facts };
@@ -1045,7 +1044,7 @@ const boxRows: Row[] = [
     id: "B.prune", dim: "box", on: ["tick"], from: ["box"], to: "box",
     guard: (c) => {
       const p = prunable(c.m, c.now);
-      return p.items.length || p.services.length ? undefined : "nothing to prune";
+      return p.items.length || p.services.length ? undefined : "nothing";
     },
     run: (c) => {
       const p = prunable(c.m, c.now);
