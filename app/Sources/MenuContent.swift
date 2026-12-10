@@ -20,7 +20,7 @@ struct MenuContent: View {
       } else if let p = feed.problem {
         problem(p)
       } else {
-        Text("Connecting to taskbox…").foregroundStyle(.secondary)
+        Text(Copy.appMenuConnecting).foregroundStyle(.secondary)
       }
       if let note {
         Text(note).font(.caption).foregroundStyle(noteIsSteps ? Color.primary : Color.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -31,17 +31,17 @@ struct MenuContent: View {
       }
       Divider()
       HStack {
-        Button("Add a Mac…") { show("add") }
-        if let s = feed.snapshot, s.install != "installed" { Button("Set up…") { show("setup") } }
-        if let s = feed.snapshot, s.install == "installed" { Button("Update…") { update() } }
+        Button(Copy.appAddMac) { show("add") }
+        if let s = feed.snapshot, s.install != "installed" { Button(Copy.appMenuSetUp) { show("setup") } }
+        if let s = feed.snapshot, s.install == "installed" { Button(Copy.appMenuUpdate) { update() } }
         Spacer()
         if let s = feed.snapshot, s.install == "installed" {
-          Button("Remove…") { removing = true }
-            .confirmationDialog("Remove taskbox from \(s.name)?", isPresented: $removing) {
-              Button("Remove taskbox", role: .destructive) { remove(s.name) }
-            } message: { Text("Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it.") }
+          Button(Copy.appMenuRemove) { removing = true }
+            .confirmationDialog(Copy.appMenuRemoveAsk(mac: s.name), isPresented: $removing) {
+              Button(Copy.appMenuRemoveConfirm, role: .destructive) { remove(s.name) }
+            } message: { Text(Copy.appMenuRemoveSays) }
         }
-        Button("Quit") { Task { await Quitter.quit() } }
+        Button(Copy.appQuit) { Task { await Quitter.quit() } }
       }
     }
     .padding(14)
@@ -59,7 +59,7 @@ struct MenuContent: View {
     }
     if !s.view.needsYou.isEmpty {
       Divider()
-      Text("Needs you").font(.headline)
+      Text(Copy.appMenuNeedsYou).font(.headline)
       ForEach(s.view.needsYou) { n in needs(n, s) }
     }
     ForEach(s.pairing ?? []) { p in PairingRow(pairing: p, me: s.name, act: act) }
@@ -86,22 +86,22 @@ struct MenuContent: View {
       if let c = n.command { Text(Copy.approvalRuns(command: c)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
       HStack {
         if let item = n.item {
-          Button("Approve") { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent)
-          Button("Deny") { act { await Approvals.answer(item, on: n.mac, yes: false) } }
+          Button(Copy.appApprove) { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent)
+          Button(Copy.appDeny) { act { await Approvals.answer(item, on: n.mac, yes: false) } }
         } else if n.action == "Resume" {
-          Button("Resume") { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
+          Button(Copy.appMenuResume) { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
         } else if n.action == Copy.appAcceptKey && on == nil {
           Button(Copy.appAcceptKey) { act { await Person.acceptKey() } }
         } else if n.action == Copy.appHandOverKey && on == nil {
           Button(Copy.appHandOverKey) { act { await Person.handOver() } }
         } else if n.action == "Pair again" {
-          Button("Pair again") { show("add", n.mac) }
+          Button(Copy.appMenuPairAgain) { show("add", n.mac) }
         } else if setupSteps.contains(n.action) || (n.action == "Set up" && on == nil) {
-          Button("Open setup") { show("setup") }
+          Button(Copy.appMenuOpenSetup) { show("setup") }
         } else if n.action == "Update" && on == nil {
-          Button("Update") { update() }
+          Button(Copy.appMenuUpdateNow) { update() }
         } else if !n.action.isEmpty {
-          Button(n.action) { steps(Open.fix(n.action == "Update" ? "Update on" : n.action, mac: n.mac, here: on == nil)) }
+          Button(n.action) { steps(Open.fix(n.action == "Update" ? Open.updateThere : n.action, mac: n.mac, here: on == nil)) }
         }
       }
     }
@@ -110,8 +110,8 @@ struct MenuContent: View {
   @ViewBuilder private func problem(_ p: Feed.Problem) -> some View {
     Text(p.text).fixedSize(horizontal: false, vertical: true)
     switch p.action {
-    case .openLoginItems: Button("Open Login Items") { Open.loginItems() }
-    case .showLog: Button("Show the log") { Open.log() }
+    case .openLoginItems: Button(Copy.appMenuOpenLoginItems) { Open.loginItems() }
+    case .showLog: Button(Copy.appMenuShowLog) { Open.log() }
     case nil: EmptyView()
     }
   }
@@ -124,12 +124,12 @@ struct MenuContent: View {
   // taskbox update: Sparkle checks now, and installs a newer release at once (Updates.swift). The background
   // process restarts on it once no work runs.
   private func update() {
-    note = "Looking for a newer release…"
+    note = Copy.appMenuLooking
     noteIsSteps = true
     Task { @MainActor in
       let r = await Agent.ask(["op": "update"])
       if !r.ok { note = r.why ?? Copy.appRefusedNoReason; noteIsSteps = false; return }
-      note = "Looking for a newer release. A newer one installs by itself, and taskbox restarts on it once no work runs."
+      note = Copy.appMenuUpdateStarted
     }
   }
 
@@ -168,16 +168,15 @@ struct SettingsSection: View {
   @State private var asked: [String: Bool] = [:] // a switch moved, its answer not back yet
   @State private var refused: [String: String] = [:]
   static let rows: [(key: String, title: String, help: String)] = [
-    ("vm", "VM jobs", "macOS and Linux jobs in fresh Tart VMs, deleted afterwards"),
-    ("host", "Host jobs", "jobs and whole-Mac workspaces on this Mac itself, as this account"),
-    ("github", "GitHub jobs", "GitHub Actions jobs, each in a fresh VM"),
-    ("noSecrets", "No secrets", "never take work that holds secrets: for untrusted code, such as pull requests from forks"),
+    ("vm", Copy.appSettingsVm, Copy.appSettingsVmHelp),
+    ("host", Copy.appSettingsHost, Copy.appSettingsHostHelp),
+    ("github", Copy.settingGithub, Copy.appSettingsGithubHelp),
+    ("noSecrets", Copy.settingNoSecrets, Copy.appSettingsNoSecretsHelp),
     ask,
-    // The same words as run --private's (USAGE in src/shell/main.ts).
-    ("private", "Private", "only the Mac that sent a job sees its steps, log and outputs; every Mac still sees that it runs, its size and who sent it. Not a sandbox: you could still look at its files here"),
+    ("private", Copy.settingPrivate, Copy.appSettingsPrivateHelp),
   ]
-  // The same words as the CLI's (ASK_HELP in src/shell/main.ts) and setup's.
-  static let ask = (key: "ask", title: "Ask first", help: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent")
+  // The same words as the CLI's (cli.ask-help) and setup's.
+  static let ask = (key: "ask", title: Copy.settingAsk, help: Copy.cliAskHelp)
 
   init(offers: [String: Bool], caps: [String: Int]? = nil, open: Bool = false) {
     self.offers = offers
@@ -186,7 +185,7 @@ struct SettingsSection: View {
   }
 
   var body: some View {
-    DisclosureGroup("Settings: what this Mac offers", isExpanded: $open) {
+    DisclosureGroup(Copy.appSettingsTitle, isExpanded: $open) {
       ForEach(Self.rows, id: \.key) { row in
         VStack(alignment: .leading, spacing: 2) {
           HStack(alignment: .top, spacing: 8) {
@@ -265,19 +264,20 @@ struct MacRow: View {
       HStack(spacing: 6) {
         Circle().fill(headline?.color ?? .gray).frame(width: 8, height: 8)
         Text(name).font(.headline)
-        if here { Text("this Mac").font(.caption).foregroundStyle(.secondary) }
+        if here { Text(Copy.cliThisMac).font(.caption).foregroundStyle(.secondary) }
         Spacer()
         control
         RowActions(name: name, here: here, headline: headline, items: items, services: services, act: act, about: about)
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in
-        Text(headline?.line(t.date) ?? "not paired").font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
+        Text(headline?.line(t.date) ?? Copy.cliStatusNotPaired).font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
       }
       if let offers { Text(offers).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       ForEach(items.filter(\.live)) { i in
         // A waiting item says what it waits for; a starting one, what it is doing (its image's download).
         let why = i.state == "waiting" || i.state == "starting" ? i.reason.map { ": \($0)" } ?? "" : ""
-        Text("\(i.private == true ? "Private " : "")\(i.shape == "workspace" ? (i.private == true ? "workspace" : "Workspace") : (i.private == true ? "job" : "Job")) \(i.id): \(i.kind), \(i.state)\(i.from == name ? "" : ", from \(i.from)")\(why)\(i.progress)")
+        let what = i.shape == "workspace" ? (i.private == true ? Copy.appItemPrivateWorkspace : Copy.appItemWorkspace) : (i.private == true ? Copy.appItemPrivateJob : Copy.appItemJob)
+        Text(Copy.appItemLine(what: what, id: i.id, kind: i.kind, state: i.state, from: i.from == name ? "" : Copy.appItemFrom(mac: i.from), why: why, progress: i.progress))
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         // A thin bar when the job says how far it is.
         if i.state == "running", let p = i.percent { ProgressView(value: Double(min(max(p, 0), 100)), total: 100).controlSize(.mini) }
@@ -290,9 +290,9 @@ struct MacRow: View {
     let on = here ? nil : name
     if let h = headline, h.grey != true {
       if h.word == "Paused", let g = generation {
-        Button("Resume") { act { await Agent.send(["type": "resume", "generation": g], on: on) } }.controlSize(.small)
+        Button(Copy.appMenuResume) { act { await Agent.send(["type": "resume", "generation": g], on: on) } }.controlSize(.small)
       } else if ["Ready", "Running", "Needs you"].contains(h.word) {
-        Button("Pause") { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
+        Button(Copy.appMenuPause) { act { await Agent.send(["type": "pause"], on: on) } }.controlSize(.small)
       }
     }
   }
@@ -314,8 +314,11 @@ struct RowActions: View {
 
   // What Pause now cancels (A2/A3: starting and running items, open services); waiting work stays queued.
   private var running: [String] {
-    items.filter { $0.state == "starting" || $0.state == "running" }.map { "\($0.shape == "workspace" ? "workspace" : "job") \($0.id)\($0.from == name ? "" : " from \($0.from)")" }
-      + services.filter(\.open).map { "service \($0.id)" }
+    items.filter { $0.state == "starting" || $0.state == "running" }.map { (i) -> String in
+      let ws = i.shape == "workspace"
+      if i.from == name { return ws ? Copy.appRowEndsWorkspace(id: i.id) : Copy.appRowEndsJob(id: i.id) }
+      return ws ? Copy.appRowEndsWorkspaceFrom(id: i.id, mac: i.from) : Copy.appRowEndsJobFrom(id: i.id, mac: i.from)
+    } + services.filter(\.open).map { Copy.appRowEndsService(id: $0.id) }
   }
 
   // As taskbox unpair: a Mac whose key changed can't be told, so it is forgotten here instead.
@@ -329,23 +332,23 @@ struct RowActions: View {
   var body: some View {
     let live = headline.map { $0.grey != true } ?? false
     Menu {
-      Button("About this Mac") { about() }
-      Button("Log") { Diagnose.show(.log, name: name, on: here ? nil : name) }
-      Button("Make a report") { Diagnose.show(.report, name: name, on: here ? nil : name) }
-      if live && !running.isEmpty { Button("Pause now…") { asking = .pauseNow } }
-      if !here { Button("Unpair…") { asking = .unpair } }
+      Button(Copy.appRowAbout) { about() }
+      Button(Copy.appRowLog) { Diagnose.show(.log, name: name, on: here ? nil : name) }
+      Button(Copy.appRowReport) { Diagnose.show(.report, name: name, on: here ? nil : name) }
+      if live && !running.isEmpty { Button(Copy.appRowPauseNow) { asking = .pauseNow } }
+      if !here { Button(Copy.appRowUnpair) { asking = .unpair } }
     } label: { Image(systemName: "ellipsis.circle") }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .confirmationDialog(asking == .unpair ? "Unpair \(name)?" : "Pause \(name) now?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+      .confirmationDialog(asking == .unpair ? Copy.appRowUnpairAsk(mac: name) : Copy.appRowPauseAsk(mac: name), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
         switch a {
-        case .pauseNow: Button("Pause now", role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
-        case .unpair: Button("Unpair", role: .destructive) { act { await unpair() } }
+        case .pauseNow: Button(Copy.appRowPauseConfirm, role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
+        case .unpair: Button(Copy.appRowUnpairConfirm, role: .destructive) { act { await unpair() } }
         }
       } message: { a in
         switch a {
-        case .pauseNow: Text("This cancels \(running.joined(separator: ", ")). Work waiting stays queued; Resume starts it again.")
+        case .pauseNow: Text(Copy.appRowPauseEnds(list: running.joined(separator: ", ")))
         // The same words as taskbox unpair (unpairEnds in src/engine/view.ts).
-        case .unpair: Text("Neither Mac can run work on the other or pause it any more, and \(name) forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.")
+        case .unpair: Text(Copy.appRowUnpairEnds(mac: name))
         }
       }
   }
@@ -358,7 +361,7 @@ struct OfferedLine: View {
   private static let hhmm = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
 
   var body: some View {
-    let at = row.checked.map { "checked " + OfferedLine.hhmm.string(from: Date(timeIntervalSince1970: $0 / 1000)) } ?? "" // as the CLI says it
+    let at = row.checked.map { Copy.cliStatusChecked(time: OfferedLine.hhmm.string(from: Date(timeIntervalSince1970: $0 / 1000))) } ?? "" // as the CLI says it
     let text = [row.word ?? row.state, row.detail, at].filter { !$0.isEmpty }.joined(separator: ", ")
     Text("\(row.name ?? row.type): \(text)").font(.caption)
       .foregroundStyle(row.state == "active" ? Color.secondary : row.state == "error" ? Color.red : Color.orange)
@@ -375,19 +378,19 @@ struct ServiceLine: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 6) {
-        Text("Service \(service.id)").font(.caption)
+        Text(Copy.appServiceName(id: service.id)).font(.caption)
         TimelineView(.periodic(from: .now, by: 30)) { t in
           Text(left(t.date)).font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
-        Button("Extend") { act { await Agent.send(["type": "extend", "id": service.id, "forMs": 3_600_000], on: on) } }.controlSize(.small)
-          .help("Keep it open one hour longer")
-        Button("Close") { act { await Agent.send(["type": "close", "id": service.id], on: on) } }.controlSize(.small)
+        Button(Copy.appServiceExtend) { act { await Agent.send(["type": "extend", "id": service.id, "forMs": 3_600_000], on: on) } }.controlSize(.small)
+          .help(Copy.appServiceExtendHelp)
+        Button(Copy.appServiceClose) { act { await Agent.send(["type": "close", "id": service.id], on: on) } }.controlSize(.small)
       }
       if let u = service.url, let url = URL(string: u), url.scheme == "https" {
         Link(u, destination: url).font(.caption)
       } else {
-        Text(service.reason.map { "Starting: \($0)" } ?? "Starting: the URL shows once it answers from outside").font(.caption).foregroundStyle(.secondary)
+        Text(service.reason.map { Copy.appServiceStarting(why: $0) } ?? Copy.appServiceStartingUrl).font(.caption).foregroundStyle(.secondary)
       }
     }
   }
@@ -395,8 +398,8 @@ struct ServiceLine: View {
   private func left(_ now: Date) -> String {
     guard let until = service.until else { return "" }
     let mins = Int(((until / 1000) - now.timeIntervalSince1970) / 60)
-    if mins < 1 { return "closing" }
-    return mins < 60 ? "\(mins) min left" : "\(mins / 60) h \(mins % 60) min left"
+    if mins < 1 { return Copy.appServiceClosing }
+    return mins < 60 ? Copy.appServiceMinLeft(mins: String(mins)) : Copy.appServiceHoursLeft(hours: String(mins / 60), mins: String(mins % 60))
   }
 }
 
@@ -404,8 +407,8 @@ extension Headline {
   func line(_ now: Date) -> String {
     let clock = Date.FormatStyle().hour().minute()
     var tail = detail.isEmpty ? [] : [detail]
-    if let since { tail.append("since \(Date(timeIntervalSince1970: since / 1000).formatted(clock))") }
-    if grey == true, let asOf { tail.append("as of \(max(0, Int(now.timeIntervalSince1970 - asOf / 1000))) s ago") }
+    if let since { tail.append(Copy.cliStatusSince(time: Date(timeIntervalSince1970: since / 1000).formatted(clock))) }
+    if grey == true, let asOf { tail.append(Copy.cliStatusAsOf(secs: String(max(0, Int(now.timeIntervalSince1970 - asOf / 1000))))) }
     return tail.isEmpty ? word : "\(word): \(tail.joined(separator: ", "))"
   }
 

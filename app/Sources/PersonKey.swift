@@ -59,7 +59,7 @@ struct DataProtectionStore: PersonKeyStore {
   func make() throws -> PersonSigner {
     var error: Unmanaged<CFError>?
     guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &error) else {
-      throw PersonKey.Failure(why: "the Secure Enclave's access control couldn't be made: \(error?.takeRetainedValue().localizedDescription ?? "no reason given")")
+      throw PersonKey.Failure(why: Copy.appKeyNoAccess(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason))
     }
     let attrs: [String: Any] = [
       kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256, kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
@@ -67,7 +67,7 @@ struct DataProtectionStore: PersonKeyStore {
       kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true, kSecAttrApplicationTag as String: Self.tag, kSecAttrAccessControl as String: access, kSecAttrLabel as String: "taskbox-person"] as [String: Any],
     ]
     guard let made = SecKeyCreateRandomKey(attrs as CFDictionary, &error), let s = signer(made) else {
-      throw PersonKey.Failure(why: "the Secure Enclave didn't make the key approvals are signed with: \(error?.takeRetainedValue().localizedDescription ?? "no reason given")")
+      throw PersonKey.Failure(why: Copy.appKeyNotMade(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason))
     }
     return s
   }
@@ -77,7 +77,7 @@ struct DataProtectionStore: PersonKeyStore {
     return PersonSigner(x963: x963) { message in
       var error: Unmanaged<CFError>?
       guard let der = SecKeyCreateSignature(k, .ecdsaSignatureMessageX962SHA256, message as CFData, &error) as Data? else {
-        throw PersonKey.Failure(why: error?.takeRetainedValue().localizedDescription ?? "no signature")
+        throw PersonKey.Failure(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason)
       }
       return try P256.Signing.ECDSASignature(derRepresentation: der).rawRepresentation
     }
@@ -92,7 +92,7 @@ struct DataProtectionStore: PersonKeyStore {
   func pin(_ line: String) throws {
     SecItemDelete(pinItem as CFDictionary)
     let r = SecItemAdd(pinItem.merging([kSecValueData as String: Data(line.utf8)]) { $1 } as CFDictionary, nil)
-    guard r == errSecSuccess else { throw PersonKey.Failure(why: "the keychain didn't keep the approval key's pin (error \(r))") }
+    guard r == errSecSuccess else { throw PersonKey.Failure(why: Copy.appKeyPinNotKept(code: "\(r)")) }
   }
 
   func forget() {
@@ -119,9 +119,10 @@ struct EnclaveFileStore: PersonKeyStore {
   }
 
   func make() throws -> PersonSigner {
+    guard SecureEnclave.isAvailable else { throw PersonKey.Failure(why: Copy.appKeyNoEnclave) }
     var error: Unmanaged<CFError>?
     guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &error) else {
-      throw PersonKey.Failure(why: "the Secure Enclave's access control couldn't be made: \(error?.takeRetainedValue().localizedDescription ?? "no reason given")")
+      throw PersonKey.Failure(why: Copy.appKeyNoAccess(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason))
     }
     let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
     try PersonKey.write(key.dataRepresentation, to: handle)
@@ -231,7 +232,7 @@ enum PersonKey {
   static func handOver(reason: String) throws {
     guard store is DataProtectionStore, !FileManager.default.fileExists(atPath: statement.path) else { return }
     guard let old = EnclaveFileStore(handle: oldHandle).load(asking: reason) else {
-      throw Failure(why: "this Mac's approval key from before can't be read, so paired Macs must be paired again: unpair each, then pair again")
+      throw Failure(why: Copy.appKeyOldUnreadable)
     }
     let new = try ensure().line
     let oldLine = SSHSig.publicLine(x963: old.x963, application: application)
@@ -240,7 +241,7 @@ enum PersonKey {
       sig = try SSHSig.armoured(message: Data("taskbox-person handover v1\n\(oldLine)\n\(new)\n".utf8), namespace: namespace, x963: old.x963, application: application, flags: 0x01,
                                 counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: old.sign)
     } catch {
-      throw Failure(why: "Touch ID or the password wasn't given, so nothing was done.")
+      throw Failure(why: Copy.appKeyNotGiven)
     }
     try write(Data("\(oldLine) \(Data(sig.utf8).base64EncodedString())".utf8), to: statement)
   }
@@ -255,12 +256,12 @@ enum PersonKey {
   // Asks the person (Touch ID, or the Mac's password where there's no Touch ID), then signs text. Blocking.
   static func sign(_ text: String, reason: String) throws -> String {
     try ensure()
-    guard let key = store.load(asking: reason) else { throw Failure(why: "this Mac's approval key can't be read: quit Taskbox and open it again") }
+    guard let key = store.load(asking: reason) else { throw Failure(why: Copy.appKeyUnreadable) }
     do {
       return try SSHSig.armoured(message: Data(text.utf8), namespace: namespace, x963: key.x963, application: application, flags: 0x01,
                                  counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: key.sign)
     } catch {
-      throw Failure(why: "Touch ID or the password wasn't given, so nothing was done.")
+      throw Failure(why: Copy.appKeyNotGiven)
     }
   }
 }

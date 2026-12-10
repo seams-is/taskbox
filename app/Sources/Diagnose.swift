@@ -3,7 +3,16 @@
 import AppKit
 import SwiftUI
 
-enum Diagnosis: String { case about = "About", log = "Log", report = "Report" }
+enum Diagnosis: String {
+  case about, log, report
+  func title(_ mac: String) -> String {
+    switch self {
+    case .about: Copy.appDiagnoseAbout(mac: mac)
+    case .log: Copy.appDiagnoseLog(mac: mac)
+    case .report: Copy.appDiagnoseReport(mac: mac)
+    }
+  }
+}
 
 @MainActor
 enum Diagnose {
@@ -18,7 +27,7 @@ enum Diagnose {
       return
     }
     let w = NSWindow(contentViewController: NSHostingController(rootView: DiagnoseView(kind: kind, name: name, on: on)))
-    w.title = "\(kind.rawValue): \(name)"
+    w.title = kind.title(name)
     w.styleMask.insert(.resizable)
     w.setContentSize(NSSize(width: 720, height: 480))
     w.isReleasedWhenClosed = false
@@ -49,20 +58,20 @@ enum Diagnose {
   }
 
   static func ask(_ request: [String: Any]) async -> Answer {
-    guard let data = try? JSONSerialization.data(withJSONObject: request) else { return Answer(why: "bug: a request the app couldn't write") }
+    guard let data = try? JSONSerialization.data(withJSONObject: request) else { return Answer(why: Copy.appAgentCantWrite) }
     return await Task.detached {
       var got: Answer?
       do {
         try Agent.exchange(data, timeout: 60) { l in
-          got = (try? JSONDecoder().decode(Answer.self, from: l)) ?? Answer(why: "bug: an answer the app couldn't read")
+          got = (try? JSONDecoder().decode(Answer.self, from: l)) ?? Answer(why: Copy.appAgentCantRead)
           return false
         }
       } catch let e as Agent.Failure {
-        return Answer(why: "taskbox isn't answering on this Mac (\(e.why)). Its log is \(Agent.logPath).")
+        return Answer(why: Copy.appAgentNotAnswering(why: e.why, path: Agent.logPath))
       } catch {
         return Answer(why: error.localizedDescription)
       }
-      return got ?? Answer(why: "taskbox closed the connection without answering")
+      return got ?? Answer(why: Copy.appAgentClosed)
     }.value
   }
 }
@@ -81,31 +90,31 @@ struct DiagnoseView: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
         if kind == .log {
-          Picker("Show", selection: $since) {
-            Text("Last 100 lines").tag(0)
-            Text("Last hour").tag(3600)
-            Text("Last day").tag(86400)
+          Picker(Copy.appDiagnoseShow, selection: $since) {
+            Text(Copy.appDiagnoseLastLines).tag(0)
+            Text(Copy.appDiagnoseLastHour).tag(3600)
+            Text(Copy.appDiagnoseLastDay).tag(86400)
           }.fixedSize()
-          Text("New lines appear as they come.").font(.caption).foregroundStyle(.secondary)
+          Text(Copy.appDiagnoseFollows).font(.caption).foregroundStyle(.secondary)
         }
         if kind == .report, let path {
-          Text("Saved to \(path). Keys and tokens are cut out; it went nowhere. Read it, then attach it to your bug report.")
+          Text(Copy.appDiagnoseSaved(path: path))
             .font(.caption).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         Spacer()
         if kind == .report, let path {
-          Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+          Button(Copy.appDiagnoseShowInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
         }
-        Button("Copy") {
+        Button(Copy.appDiagnoseCopy) {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(text, forType: .string)
         }.disabled(text.isEmpty)
-        if kind != .log { Button(kind == .report ? "Make another" : "Refresh") { round += 1 } }
+        if kind != .log { Button(kind == .report ? Copy.appDiagnoseAgain : Copy.appDiagnoseRefresh) { round += 1 } }
       }
       if let problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
       ScrollViewReader { proxy in
         ScrollView([.vertical, .horizontal]) {
-          Text(text.isEmpty && problem == nil ? "Reading \(name)…" : text)
+          Text(text.isEmpty && problem == nil ? Copy.appDiagnoseReading(mac: name) : text)
             .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading).padding(4)
           Color.clear.frame(height: 1).id("end")
@@ -133,7 +142,7 @@ struct DiagnoseView: View {
       if r.ok { text = (r.lines ?? []).joined(separator: "\n") } else { problem = r.why }
     case .report:
       var req = request("report")
-      req["by"] = "Taskbox.app \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")"
+      req["by"] = Copy.appDiagnoseBy(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
       let r = await Diagnose.ask(req)
       if r.ok { text = r.text ?? ""; path = r.path } else { problem = r.why }
     case .log:
@@ -141,8 +150,8 @@ struct DiagnoseView: View {
       if since > 0 { req["sinceMs"] = since * 1000 }
       let r = await Diagnose.ask(req)
       guard r.ok else { problem = r.why; return }
-      let empty = since > 0 ? "Nothing in taskbox's log in that time yet." : "taskbox's log is empty."
-      text = (r.cut == true ? "(earlier lines left out: taskbox sends at most 64 KB of its log. All of it is \(Report.log)\(on.map { " on \($0)" } ?? "").)\n" : "") + (r.tail?.isEmpty == false ? r.tail! : empty)
+      let empty = since > 0 ? Copy.appDiagnoseNoneSince : Copy.cliLogEmpty
+      text = (r.cut == true ? Copy.cliLogCut(path: Report.log, on: on.map { " on \($0)" } ?? "") + "\n" : "") + (r.tail?.isEmpty == false ? r.tail! : empty)
       var end = r.end
       // Follow, as taskbox log --follow does, while the window is open.
       while !Task.isCancelled, let at = end {

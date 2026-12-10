@@ -10,8 +10,10 @@ enum Person {
   static func proof(me: String, on: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
     let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
-    let verb = ["approve": "approve", "deny": "deny", "confirm-code": "pair with", "set-up-again": "set up again", "remove": "remove taskbox from", "set-offers": "change what this Mac offers on"][action] ?? action
-    let reason = reason ?? (action == "approve" || action == "deny" ? "\(verb) \(id) on \(on)" : action == "confirm-code" ? "pair with \(id)" : "\(verb) \(on)")
+    let reason = reason ?? [
+      "approve": Copy.appSheetApprove(id: id, mac: on), "deny": Copy.appSheetDeny(id: id, mac: on), "confirm-code": Copy.appSheetPair(mac: id),
+      "set-up-again": Copy.appSheetSetUpAgain(mac: on), "remove": Copy.appSheetRemove(mac: on), "set-offers": Copy.appSheetSetOffers(mac: on),
+    ][action] ?? "\(action) \(on)"
     let signed = await Task.detached { () -> Result<String, PersonKey.Failure> in
       do { return .success(try PersonKey.sign(text, reason: reason)) } catch let f as PersonKey.Failure { return .failure(f) } catch {
         return .failure(PersonKey.Failure(why: error.localizedDescription))
@@ -156,11 +158,14 @@ enum Open {
   static func loginItems() { SMAppService.openSystemSettingsLoginItems() }
 
   private static let panes: [String: (pane: String, path: String)] = [
-    "Open Software Update": ("com.apple.Software-Update-Settings.extension", "System Settings, General, Software Update"),
-    "Open Date & Time": ("com.apple.Date-Time-Settings.extension", "System Settings, General, Date & Time, and turn on \"Set time and date automatically\""),
-    "Open Privacy settings": ("com.apple.settings.PrivacySecurity.extension", "System Settings, Privacy & Security"),
-    "Free space": ("com.apple.settings.Storage", "System Settings, General, Storage, and free some space"),
+    "Open Software Update": ("com.apple.Software-Update-Settings.extension", Copy.appFixSoftwareUpdate),
+    "Open Date & Time": ("com.apple.Date-Time-Settings.extension", Copy.appFixDateTime),
+    "Open Privacy settings": ("com.apple.settings.PrivacySecurity.extension", Copy.appFixPrivacy),
+    "Free space": ("com.apple.settings.Storage", Copy.appFixStorage),
   ]
+
+  // A paired Mac's Update: the steps to take there, as Update here is done here.
+  static let updateThere = "update-there"
 
   // The fix a check or headline names: done here when it's this Mac's and can be, else the exact steps to take,
   // on the Mac it's about. nil: done.
@@ -171,29 +176,29 @@ enum Open {
     }
     switch action {
     case _ where panes[action] != nil:
-      return "On \(mac), open \(panes[action]!.path)."
+      return Copy.appFixOpenPane(mac: mac, pane: panes[action]!.path)
     case "Open Tailscale":
       if here { tailscale(); return nil }
-      return "On \(mac), open the Tailscale app and sign in. If macOS asks, allow its VPN in System Settings."
+      return Copy.appFixTailscale(mac: mac)
     case "Report a bug":
       NSWorkspace.shared.open(URL(string: Report.issues)!)
-      if here { log(); return "Describe what happened at the page that opened, and attach the log shown in Finder (\(Report.log))." }
-      return "Describe what happened at the page that opened, and attach \(mac)'s log, \(Report.log) on \(mac)."
+      if here { log(); return Copy.appFixReportHere(log: Report.log) }
+      return Copy.appFixReportThere(mac: mac, log: Report.log)
     case "Open installer":
       NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/taskbox/releases/latest")!)
-      return "\(here ? "Here" : "On \(mac)"): download the newest Taskbox pkg from the page that opened, and open it. An admin approves once."
+      return here ? Copy.appFixInstallerHere : Copy.appFixInstallerThere(mac: mac)
     case "Ask an admin":
-      return "An admin of \(mac) must open the Taskbox pkg on \(mac) and approve it once."
+      return Copy.appFixAskAdmin(mac: mac)
     case "Connect GitHub", "Reconnect GitHub":
-      return "On \(mac), in Terminal: taskbox connect github. It asks for the GitHub organisation whose jobs \(mac) runs, then its browser opens GitHub to make and install the App."
+      return Copy.appFixConnectGithub(mac: mac)
     case "Retry download":
-      return "On \(mac), check the internet connection: taskbox downloads the image again with the next job."
+      return Copy.appFixRetryDownload(mac: mac)
     case "Stop it":
-      return "On \(mac), open Activity Monitor, find the tart process of the VM that won't stop, and quit it."
-    case "Update on":
-      return "On \(mac), choose Update… in Taskbox's menu. Both Macs need the same version of taskbox to work together."
+      return Copy.appFixStopVm(mac: mac)
+    case updateThere:
+      return Copy.appFixUpdate(mac: mac)
     default:
-      return "On \(mac): \(action). If you can't tell how, it's \(Report.bug)."
+      return Copy.appFixOther(mac: mac, action: action)
     }
   }
 }

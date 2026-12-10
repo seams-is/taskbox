@@ -29,15 +29,15 @@ enum Remove {
     unregister(&r)
     let github = githubApp()
     deleteKeys(&r)
-    delete(support, as: "taskbox's settings, state and keys (~/Library/Application Support/\(Identity.name))", &r)
+    delete(support, as: Copy.appRemoveSettings(folder: Identity.name), &r)
     if rootParts.contains(where: there) { root(&r) }
     // Its uninstall stays at hand while a root part is left.
     if !rootParts.contains(where: there) { trashApp(&r) }
     // The log stays while anything is left, for a bug report.
-    if r.left.isEmpty { delete(logs, as: "taskbox's log (~/Library/Logs/\(Identity.name))", &r) } else { r.stays.append("taskbox's log, \(logs.path): attach it to a bug report at \(issues)") }
-    if there(home.appendingPathComponent(".tart").path) { r.stays.append("Tart's VM images in ~/.tart: delete them there if you don't need them") }
+    if r.left.isEmpty { delete(logs, as: Copy.appRemoveLog(folder: Identity.name), &r) } else { r.stays.append(Copy.appRemoveLogStays(path: logs.path, url: issues)) }
+    if there(home.appendingPathComponent(".tart").path) { r.stays.append(Copy.appRemoveTart) }
     if let github { r.stays.append(Copy.removeGithubApp(slug: github.slug, url: "https://github.com/organizations/\(github.org)/settings/apps/\(github.slug)/advanced")) }
-    r.stays.append("Tailscale: it is Tailscale's own app, not taskbox's")
+    r.stays.append(Copy.appRemoveTailscale)
     show(r)
     return r.left.isEmpty ? 0 : 1
   }
@@ -54,9 +54,9 @@ enum Remove {
     if service.status == .enabled || service.status == .requiresApproval {
       do {
         try service.unregister()
-        r.removed.append("taskbox's background process")
+        r.removed.append(Copy.appRemoveBackground)
       } catch {
-        r.left.append("taskbox's background process (\(error.localizedDescription)): turn it off in System Settings, General, Login Items")
+        r.left.append(Copy.appRemoveBackgroundLeft(why: error.localizedDescription))
       }
     }
     // macOS stops it; its files go only once it no longer writes them.
@@ -103,9 +103,9 @@ enum Remove {
       p.standardOutput = FileHandle.nullDevice
       p.standardError = FileHandle.nullDevice
       if (try? p.run()) != nil { p.waitUntilExit() }
-      if p.terminationStatus == 0 { gone += 1 } else { r.left.append("a Secure Enclave key of taskbox's (\(hash)): sc_auth delete-ctk-identity -h \(hash) removes it") }
+      if p.terminationStatus == 0 { gone += 1 } else { r.left.append(Copy.appRemoveKeyLeft(hash: hash)) }
     }
-    if gone > 0 { r.removed.append("taskbox's Secure Enclave key\(gone == 1 ? "" : "s") on this Mac") }
+    if gone > 0 { r.removed.append(gone == 1 ? Copy.appRemoveKey : Copy.appRemoveKeys) }
   }
 
   private static func delete(_ url: URL, as what: String, _ r: inout Report) {
@@ -130,10 +130,10 @@ enum Remove {
       case let .failure(f):
         let why = f.why
         let a = NSAlert()
-        a.messageText = "Removing taskbox needs an admin"
-        a.informativeText = "Softnet, the taskbox command and this Mac's taskbox record were installed for every account, so macOS asks an admin to remove them (\(why))."
-        a.addButton(withTitle: "Try Again")
-        a.addButton(withTitle: "Leave Them")
+        a.messageText = Copy.appRemoveAdminTitle
+        a.informativeText = Copy.appRemoveAdminWhy(why: why)
+        a.addButton(withTitle: Copy.appRemoveTryAgain)
+        a.addButton(withTitle: Copy.appRemoveLeave)
         NSApp.activate()
         if a.runModal() == .alertFirstButtonReturn { continue }
         r.left.append(contentsOf: rootParts.filter(there).map { Copy.removeRootLeft(path: $0) })
@@ -154,15 +154,17 @@ enum Remove {
       do { try p.run() } catch { return .failure(Failure(why: error.localizedDescription)) }
       let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
       p.waitUntilExit()
-      return p.terminationStatus == 0 ? .success(text) : .failure(Failure(why: "sudo exit \(p.terminationStatus)"))
+      return p.terminationStatus == 0 ? .success(text) : .failure(Failure(why: Copy.appRemoveSudoExit(status: String(p.terminationStatus))))
     }
     // Base64 has no character AppleScript or the shell would read as anything but text.
     let b64 = Data(script.utf8).base64EncodedString()
-    let src = "do shell script \"/bin/sh -c \\\"$(/bin/echo \(b64) | /usr/bin/base64 --decode)\\\"\" with prompt \"Taskbox is removing what it installed for every account on this Mac: Softnet, the taskbox command and this Mac's taskbox record.\" with administrator privileges"
+    // The prompt's words, as an AppleScript string.
+    let prompt = Copy.appRemoveAdminPrompt.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    let src = "do shell script \"/bin/sh -c \\\"$(/bin/echo \(b64) | /usr/bin/base64 --decode)\\\"\" with prompt \"\(prompt)\" with administrator privileges"
     var err: NSDictionary?
     guard let out = NSAppleScript(source: src)?.executeAndReturnError(&err) else {
-      if (err?[NSAppleScript.errorNumber] as? Int) == -128 { return .failure(Failure(why: "the admin prompt was cancelled")) }
-      return .failure(Failure(why: (err?[NSAppleScript.errorMessage] as? String) ?? "macOS didn't run it"))
+      if (err?[NSAppleScript.errorNumber] as? Int) == -128 { return .failure(Failure(why: Copy.appRemoveCancelled)) }
+      return .failure(Failure(why: (err?[NSAppleScript.errorMessage] as? String) ?? Copy.appRemoveNotRun))
     }
     // do shell script ends lines with a carriage return.
     return .success((out.stringValue ?? "").replacingOccurrences(of: "\r", with: "\n"))
@@ -173,16 +175,17 @@ enum Remove {
     guard Placement.places.contains(app.path), fm.fileExists(atPath: app.path) else { return }
     do {
       try fm.trashItem(at: app, resultingItemURL: nil)
-      r.removed.append("Taskbox.app (in the Trash)")
+      r.removed.append(Copy.appRemoveApp)
     } catch {
-      r.left.append("Taskbox.app: drag it from Applications to the Trash (\(error.localizedDescription))")
+      r.left.append(Copy.appRemoveAppLeft(why: error.localizedDescription))
     }
   }
 
   static func text(_ r: Report) -> String {
-    var s = "Removed:\n" + (r.removed.isEmpty ? "- nothing\n" : r.removed.map { "- \($0)\n" }.joined())
-    if !r.left.isEmpty { s += "\nNot removed:\n" + r.left.map { "- \($0)\n" }.joined() }
-    s += "\nStays, as it isn't taskbox's to remove:\n" + r.stays.map { "- \($0)\n" }.joined()
+    let list = { (lines: [String]) in lines.map { "- \($0)\n" }.joined() }
+    var s = "\(Copy.appRemoveRemoved)\n" + list(r.removed.isEmpty ? [Copy.appRemoveNothing] : r.removed)
+    if !r.left.isEmpty { s += "\n\(Copy.appRemoveNotRemoved)\n" + list(r.left) }
+    s += "\n\(Copy.appRemoveStays)\n" + list(r.stays)
     return s
   }
 
@@ -194,7 +197,7 @@ enum Remove {
       return
     }
     let a = NSAlert()
-    a.messageText = r.left.isEmpty ? "taskbox is removed from this Mac" : "taskbox is removed, except what's listed"
+    a.messageText = r.left.isEmpty ? Copy.appRemoveDone : Copy.appRemovePartly
     a.informativeText = body
     NSApp.activate()
     a.runModal()

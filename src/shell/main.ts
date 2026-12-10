@@ -185,7 +185,7 @@ export function line(name: string, h: Headline | undefined, now: number, width =
 }
 
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
-export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? `checked ${hhmm(r.checked)}` : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
+export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? say("cli.status.checked", { time: hhmm(r.checked) }) : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
 
 export function show(v: Record<string, unknown>, now: number, only?: string): string[] {
   const view = v.view as View;

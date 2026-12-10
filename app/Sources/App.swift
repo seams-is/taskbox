@@ -36,9 +36,9 @@ struct TaskboxApp: App {
       MenuIcon(feed: feed)
     }
     .menuBarExtraStyle(.window)
-    Window("Set up taskbox", id: "setup") { SetupView(feed: feed) }
+    Window(Copy.appSetupTitle, id: "setup") { SetupView(feed: feed) }
       .windowResizability(.contentSize)
-    WindowGroup("Add a Mac", id: "add", for: String.self) { $host in AddMacView(feed: feed, host: host ?? "") }
+    WindowGroup(Copy.appAddTitle, id: "add", for: String.self) { $host in AddMacView(feed: feed, host: host ?? "") }
       .windowResizability(.contentSize)
   }
 }
@@ -103,19 +103,19 @@ enum Misplaced {
     let offer = Placement.offer(mine: mine, installed: there, canWrite: canWrite)
 
     let a = NSAlert()
-    a.messageText = "Taskbox runs from Applications"
-    let at = "This copy is in \(here.deletingLastPathComponent().path), so it does nothing."
+    a.messageText = Copy.appMisplacedTitle
+    let at = Copy.appMisplacedHere(folder: here.deletingLastPathComponent().path)
     switch offer {
     case .move:
-      a.informativeText = at + (there.map { " Moving it replaces the older Taskbox (v\($0)) in Applications, which goes to the Trash." } ?? "")
-      a.addButton(withTitle: "Move to Applications")
+      a.informativeText = at + (there.map { " " + Copy.appMisplacedReplaces(version: $0) } ?? "")
+      a.addButton(withTitle: Copy.appMisplacedMove)
     case .openInstalled:
-      a.informativeText = at + " Taskbox\(there.map { $0.isEmpty ? "" : " v\($0)" } ?? "") is installed in Applications."
-      a.addButton(withTitle: "Open the installed Taskbox")
+      a.informativeText = at + " " + Copy.appMisplacedInstalled(version: there.map { $0.isEmpty ? "" : " v\($0)" } ?? "")
+      a.addButton(withTitle: Copy.appMisplacedOpen)
     case .neither:
-      a.informativeText = at + " It can't be put in Applications from here: install taskbox from its pkg."
+      a.informativeText = at + " " + Copy.appMisplacedNeither
     }
-    a.addButton(withTitle: "Quit")
+    a.addButton(withTitle: Copy.appQuit)
     NSApp.activate()
     // With neither, the first button is Quit.
     guard a.runModal() == .alertFirstButtonReturn, offer != .neither else { return 0 }
@@ -128,8 +128,8 @@ enum Misplaced {
         do { try fm.moveItem(at: here, to: dest) } catch { try fm.copyItem(at: here, to: dest) }
       } catch {
         let e = NSAlert()
-        e.messageText = "Taskbox couldn't be moved to Applications"
-        e.informativeText = "\(error.localizedDescription). Install taskbox from its pkg instead."
+        e.messageText = Copy.appMisplacedCantMove
+        e.informativeText = Copy.appMisplacedCantMoveWhy(why: error.localizedDescription)
         e.runModal()
         return 1
       }
