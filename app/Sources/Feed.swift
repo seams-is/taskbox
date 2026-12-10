@@ -49,6 +49,7 @@ final class Feed {
     Notifier.post(s)
     PairPopups.update(s)
     PersonAsks.update(s)
+    PersonHandover.update(s)
   }
 
   private func lost(_ p: Problem) {

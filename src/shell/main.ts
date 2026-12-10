@@ -756,7 +756,7 @@ export const COMMANDS: Command[] = [
   },
 ];
 
-// GitHub's connection as the agent has it (service.ts githubOf): the engine's rows C1-C6 move it, the CLI only shows it.
+// GitHub's connection as the agent has it (service.ts githubOf): the engine's rows GH1-GH6 move it, the CLI only shows it.
 type Connecting = { state: string; detail?: string; org?: string };
 // taskbox connect github follows the connect it started, each change as it comes: the browser's part, then GitHub
 // read until it says the App is installed as it should be, for up to 10 minutes after the App is made.

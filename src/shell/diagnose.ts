@@ -73,6 +73,8 @@ const COMMANDS: Record<string, () => string> = {
   "Connect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
   "Reconnect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
   "Open installer": () => say("diagnose.open-installer", { repo: RELEASES_REPO }), // not copy: an action name
+  [say("app.accept-key")]: () => say("cli.accept-key"),
+  [say("app.hand-over-key")]: () => say("cli.hand-over-key"),
 };
 export const commandFor = (action: string) => COMMANDS[action]?.() ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);

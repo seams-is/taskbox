@@ -79,7 +79,7 @@ describe("the release workflow", () => {
 
   test("each secret is read by the one step that needs it", () => {
     expect(Object.keys(named("signing keychain").env!)).toEqual(["DEVELOPER_ID_P12", "DEVELOPER_ID_P12_PASSWORD"]);
-    expect(Object.keys(named("notarized").env!)).toEqual(["NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER"]);
+    expect(Object.keys(named("notarized").env!)).toEqual(["NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER", "DEVELOPER_ID_PROFILE"]);
     expect(Object.keys(named("signed for Sparkle").env!)).toEqual(["SPARKLE_ED_KEY"]);
     for (const s of steps) if (s.run?.includes("set -x")) throw new Error("a step traces its commands, secrets and all");
   });
@@ -111,6 +111,22 @@ describe("the release's keys and pins", () => {
     expect(b).toContain('for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do');
     expect(b).not.toMatch(/codesign[^\n]*--deep[^\n]*--sign/);
     expect(b).toContain('[ "$kind" = release ] || /usr/bin/plutil -remove SUFeedURL "$app/Contents/Info.plist"');
+  });
+
+  test("a signed release embeds its provisioning profile and claims its keychain group; without the profile it stops before building; dev and ad hoc builds claim nothing", () => {
+    const b = read("app/build.sh");
+    const early = b.indexOf('if [ -n "${IDENTITY:-}" ] && [ "$kind" = release ] && [ ! -f "${PROFILE:-}" ]; then');
+    expect(early).toBeGreaterThan(0);
+    expect(early).toBeLessThan(b.indexOf("swiftc"));
+    expect(b).toContain("DEVELOPER_ID_PROFILE secret");
+    expect(b).toContain('cp "$PROFILE" "$app/Contents/embedded.provisionprofile"');
+    expect(b).toContain('app_ents=(--entitlements "$out/Taskbox.entitlements")');
+    // Only the signed release's app signing takes app_ents; the ad hoc app is signed without it.
+    expect(b).toContain('if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"');
+    expect(b).toContain('"${sign[@]}" ${app_ents[@]+"${app_ents[@]}"} "$app"; fi');
+    expect(read("app/Taskbox.entitlements")).toContain("<key>keychain-access-groups</key><array><string>TEAMID.BUNDLEID</string></array>");
+    expect(read(".github/workflows/release.yml")).toContain('[ -n "$DEVELOPER_ID_PROFILE" ] || { echo "::error::the DEVELOPER_ID_PROFILE secret is missing');
+    expect(read("release/setup-github.sh")).toContain("put DEVELOPER_ID_PROFILE");
   });
 
   test("the release run's keychain takes only identities of the team the app pins", () => {

@@ -18,6 +18,7 @@ import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type She
 import { type Envelope, type Message, seal } from "./wire.ts";
 import { host, Peers, type Reply, type Sent, type Whois } from "./peer.ts";
 import { needsPerson, type Proof, proofProblem } from "./person.ts";
+import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
 import { folderIn, plainLog } from "./work/folder.ts";
 import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./upload.ts";
@@ -35,9 +36,9 @@ export const QUIT_TELL_MS = 5_000; // and this long for paired Macs to hear it s
 export const PLACE_RETRY_MS = 2 * 60_000; // a lost placement reply is retried with the same id this long (3.3)
 // What this version answers beyond what every paired Mac does, told in hello and each status reply, so a Mac
 // asking one that lacks it says which version it runs rather than showing a misleading refusal.
-export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since", "outputs-got", "items"] as const;
+export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-since", "outputs-got", "items", "hand-over"] as const;
 export type Op = (typeof OPS)[number];
-const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived", items: "list jobs that finished more than a day ago" };
+const DOES: Record<Op, string> = { about: "answer taskbox about", "vm-list": "list its VMs", "vm-stop": "stop a VM", update: "be updated from another Mac", restart: "restart taskbox from another Mac", "log-since": "read its log by time or follow it", "outputs-got": "be told a private job's outputs arrived", items: "list jobs that finished more than a day ago", "hand-over": "take a paired Mac's new approval key" };
 // A finished job's log and outputs are kept FILES_KEPT_MS (a private job's PRIVATE_FILES_KEPT_MS): W.files.
 const filesGone = (it: Item) => say("job.files-gone", { id: it.id, kept: it.private ? "24 hours" : "7 days" });
 const sizeOf = (f: string) => {
@@ -84,7 +85,8 @@ export interface AgentDeps {
   self: { name: string; uid: number };
   version: string;
   key: DeviceKey;
-  person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it: pinned the first time it's read
+  person?(): string | undefined; // this Mac's person key, from Taskbox.app (keys.ts appPersonKey), once made and while not changed
+  handover?(): Handover | undefined; // what became of the person key from before rc.6, until its handover is done (handover.ts)
   host: Host;
   transport: Transport;
   executors: Executor[];
@@ -173,7 +175,8 @@ export class Agent {
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);
     this.shell.running = true;
     this.shell.boot = boot;
-    this.myPerson(false);
+    // Before rc.6 the person key was pinned here, in a file this account could write: never used again.
+    delete (this.shell as { person?: string }).person;
     this.persist(this.model);
     await this.observe();
     const alive = (await Promise.all(this.d.executors.map((x) => x.alive(this.ctx).catch(() => [] as string[])))).flat();
@@ -342,21 +345,49 @@ export class Agent {
     return this.command({ ...body, by: { mac: this.model.self.name, at: this.now } } as Command, proof, payload, token);
   }
 
-  // This Mac's person key: pinned the first time the app's key is read, and never replaced, so a key file swapped
-  // later is never taken.
-  myPerson(save = true): string | undefined {
-    if (this.shell.person) return this.shell.person;
-    const k = this.d.person?.();
-    if (!k) return undefined;
-    this.shell.person = k;
-    if (save) this.persist(this.model);
-    return k;
+  // This Mac's person key, as Taskbox.app reads it from its protected keychain, where it is pinned (keys.ts
+  // appPersonKey, PersonKey.swift): never from a file. None while it is changed and not yet accepted.
+  myPerson(): string | undefined {
+    return this.d.person?.();
+  }
+
+  // The person key from before rc.6 hands over to this one (handover.ts). Each paired Mac is marked once as still
+  // pinning the old key, then sent the statement as it next answers (peer.ts). Once none waits, or none can be
+  // made, the statement and the old key's files go. Nobody paired: nothing needs signing, and they go at once.
+  handovers(): void {
+    const h = this.d.handover?.();
+    if (!h) return;
+    const paired = this.peers.paired();
+    if (h.state === "due") {
+      if (!paired.length) this.dropOldKey();
+      return;
+    }
+    const mine = this.myPerson();
+    if (h.state === "made" && !mine) return; // not read yet, or changed and not accepted: wait
+    const bad = h.state === "made" ? handoverProblem(this.model.self.name, h.old, mine, h.sig) : undefined;
+    if (bad) this.d.log(`this Mac's approval key handover can't be sent: ${bad}`);
+    const lost = h.state === "lost" || !!bad;
+    const mark = lost ? "lost" : mine!;
+    if (this.shell.handover !== mark) {
+      for (const p of paired) if (this.model.peers[p]!.handover !== "lost") this.apply({ type: "handover-due", peer: p, ...(lost ? { lost } : {}) });
+      this.shell.handover = mark;
+      this.persist(this.model);
+    }
+    if (lost || !paired.some((p) => this.model.peers[p]!.handover === "due")) this.dropOldKey();
+  }
+
+  private dropOldKey(): void {
+    for (const f of HANDOVER_FILES) rmSync(join(this.d.paths.key, f), { force: true });
+    delete this.shell.handover;
+    this.persist(this.model);
+    this.d.log("this Mac's approval key from before rc.6 is deleted: no paired Mac needs it any more");
   }
 
   // Whether a person at by.mac said yes, with Touch ID or the Mac's password there. Nothing a caller says counts
   // but the proof, here as from a paired Mac: every Mac's app makes a person key, so there is no other way.
   private person(c: Command, proof: unknown): string | undefined {
     const me = this.model.self.name;
+    if (c.by.mac === me && this.model.facts.failing.includes("person-key")) return say("person.key-changed", { mac: me });
     const key = c.by.mac === me ? this.myPerson() : this.model.peers[c.by.mac]?.pairing === "paired" ? this.model.peers[c.by.mac]!.personKey : undefined;
     return proofProblem(c, proof, { box: me, mac: c.by.mac, key, now: this.now });
   }
@@ -367,6 +398,12 @@ export class Agent {
     if (needsPerson(c) || (c.type === "set-offers" && proof !== undefined)) {
       const why = this.person(c, proof);
       if (why) return { ok: false, why, ...(proof === undefined ? { code: "needs-person" as const } : {}) };
+      c = { ...c, by: { ...c.by, person: true } };
+    }
+    // A paired Mac's handover to its new person key: its old key's signature, with its person's yes there.
+    if (c.type === "hand-over") {
+      const why = handoverProblem(c.by.mac, c.old, c.new, c.sig);
+      if (why) return { ok: false, why };
       c = { ...c, by: { ...c.by, person: true } };
     }
     const id = c.type === "submit" ? c.item.id : c.type === "serve" ? c.service.id : undefined;

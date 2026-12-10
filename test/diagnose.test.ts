@@ -214,7 +214,7 @@ describe("secrets never leave in log or about", () => {
       m.out.length = 0;
       expect(await cli(fm, m, [...argv])).toBe(0);
       const text = m.out.join("\n");
-      for (const s of [GH, JWT, TUNNEL, "MIIEowIBAAKCAQEA0zv1example", box.agent.d.key.key, here.agent.d.key.key, box.agent.shell.person!]) expect(text).not.toContain(s);
+      for (const s of [GH, JWT, TUNNEL, "MIIEowIBAAKCAQEA0zv1example", box.agent.d.key.key, here.agent.d.key.key, box.agent.d.person!()!]) expect(text).not.toContain(s);
     }
     expect((await ask(box.agent.d.paths.socket, { op: "log" })).tail).toEndWith("last line");
   }, 30_000);

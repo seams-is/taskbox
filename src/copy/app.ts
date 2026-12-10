@@ -272,4 +272,7 @@ export const APP = {
   "app.key.no-reason": { kind: "label", text: "no reason given", app: true },
   "app.key.unreadable": { kind: "fix", text: "this Mac's approval key can't be read: quit Taskbox and open it again", app: true },
   "app.key.not-given": { kind: "fix", text: "Touch ID or the password wasn't given, so nothing was done.", app: true },
+  "app.key.not-made": { kind: "label", text: "the Secure Enclave didn't make the key approvals are signed with: {why}", app: true },
+  "app.key.pin-not-kept": { kind: "bug", text: "the keychain didn't keep the approval key's pin (error {code}). This is {BUG}.", app: true },
+  "app.key.old-unreadable": { kind: "fix", text: "this Mac's approval key from before can't be read, so paired Macs must be paired again: unpair each, then pair again", app: true },
 } as const satisfies Record<string, Entry>;
