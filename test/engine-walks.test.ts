@@ -222,7 +222,7 @@ describe("failure walks", () => {
     next.now = box.now;
     next.no({ type: "agent-started", version: "4.0.0", alive: [] }, /runs as newname/);
     next.ok({ type: "set-up-again", by: next.me(), account: { uid: 502, guid: "g-502", name: "other" }, boundAccountGone: true });
-    expect(next.item("j")).toMatchObject({ state: "failed", reason: "interrupted: the box's account was removed" });
+    expect(next.item("j")).toMatchObject({ state: "failed", reason: "interrupted: the account taskbox runs as was removed" });
     relay(next, b, BOX_KEY);
     expect(word(b.m, b.now, BOX)?.word).toBe("Setting up");
     expect(view(b.m, b.now).alarms).toEqual([]);

@@ -114,6 +114,7 @@ describe("codes, not words", () => {
 });
 
 // The copy lint. Report mode: it lists, it doesn't fail, until a directory joins ENFORCED as its words move.
+// src/engine has its own, stricter check below, which every string there passes.
 const ENFORCED: string[] = ["src/copy", "src/shell/main.ts"];
 const TS_SINK = /(\bwhy:|\brefused:|\breason:|\bdetail:|\bsaid:|\bfail\(|\bio\.out\(|\bno\()\s*[`"']/;
 const SWIFT_SINK = /\b(Text|Button|Label|Toggle)\(\s*"|\.(alert|help|navigationTitle)\(\s*"|\btitle:\s*"/;
@@ -145,5 +146,74 @@ describe("the copy lint", () => {
     const enforced = [...found.keys()].filter((f) => ENFORCED.some((d) => f === d || f.startsWith(`${d}/`)));
     expect(enforced).toEqual([]);
     expect(total).toBeGreaterThan(0); // the scan sees the code it means to: a broken pattern finds nothing
+  });
+});
+
+// The engine says nothing in its own words: every string in src/engine that reads as words (two words, or a word
+// beside a filled-in value) comes from say(). A guard that only tells a row apart, and is never shown, is a code
+// ("lease-current"). Left out, with reason: comments; report.ts, which is {BUG} itself; the spec's own words (a
+// row's trigger, an invariant's name), which only docs/state-machine.md shows; and the headline's word and each
+// action ("Needs you", "Pair again"), which the app and diagnose.ts match on (and the engine compares), so
+// they are signals, not copy.
+const ENGINE_SIGNAL = /(\b(trigger|name|action|fix|word):\s*|===\s*|\bWORDS = \[.*)$/;
+const WORDY = /[A-Za-z]{2,} [A-Za-z\0]|[A-Za-z\0] [A-Za-z]{2,}/;
+
+// Every string and template literal in a TS source, with ${...} as \0, and the code before it on its line.
+function literals(src: string): { line: number; text: string; before: string }[] {
+  const out: { line: number; text: string; before: string }[] = [];
+  let i = 0;
+  const push = (at: number, text: string) => {
+    const start = src.lastIndexOf("\n", at - 1) + 1;
+    out.push({ line: src.slice(0, at).split("\n").length, text, before: src.slice(start, at) });
+  };
+  const template = () => {
+    const at = i++;
+    let text = "";
+    while (i < src.length && src[i] !== "`") {
+      if (src[i] === "\\") (text += src[i + 1]), (i += 2);
+      else if (src[i] === "$" && src[i + 1] === "{") (i += 2), code(true), (text += "\0");
+      else text += src[i++];
+    }
+    i++;
+    push(at, text);
+  };
+  // Code up to the end, or (inside a template) to the } that closes its ${.
+  function code(inner: boolean): void {
+    let depth = 0;
+    while (i < src.length) {
+      const c = src[i]!;
+      if (c === "/" && src[i + 1] === "/") i = src.indexOf("\n", i) < 0 ? src.length : src.indexOf("\n", i);
+      else if (c === "/" && src[i + 1] === "*") i = src.indexOf("*/", i) + 2;
+      else if (c === '"' || c === "'") {
+        const at = i++;
+        let text = "";
+        while (i < src.length && src[i] !== c) text += src[i] === "\\" ? src[(i += 2) - 1] : src[i++];
+        i++;
+        push(at, text);
+      } else if (c === "`") template();
+      else if (inner && c === "{") depth++, i++;
+      else if (inner && c === "}" && depth-- === 0) return void i++;
+      else i++;
+    }
+  }
+  code(false);
+  return out;
+}
+
+function engineWords(): string[] {
+  return files(join(REPO, "src", "engine"), ".ts")
+    .filter((f) => !f.endsWith("/report.ts"))
+    .flatMap((f) => literals(readFileSync(f, "utf8")).filter((l) => WORDY.test(l.text) && !ENGINE_SIGNAL.test(l.before)).map((l) => `${relative(REPO, f)}:${l.line}: ${l.text}`));
+}
+
+describe("the engine's words", () => {
+  test("the scan sees words in strings and templates, and not in comments, signals or values alone", () => {
+    const src = ['const a = "two words";', "// a comment with words", 'const b = `by ${who}`;', "const c = `${n} ${one}`;", 'x({ action: "Pair again" });', "const d = 'one';", 'const e = `${a ? `nested words` : ""}`;'].join("\n");
+    const found = literals(src).filter((l) => WORDY.test(l.text) && !ENGINE_SIGNAL.test(l.before)).map((l) => l.text);
+    expect(found).toEqual(["two words", "by \0", "nested words"]);
+  });
+
+  test("src/engine holds no words outside the copy table: move them to src/copy/engine.ts and say() them", () => {
+    expect(engineWords()).toEqual([]);
   });
 });

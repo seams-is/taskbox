@@ -5,6 +5,7 @@
 // Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
 import { BUG } from "../engine/report.ts";
 import { CLI } from "./cli.ts";
+import { ENGINE } from "./engine.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
 export interface Entry {
@@ -15,6 +16,7 @@ export interface Entry {
 
 export const COPY = {
   ...CLI, // the CLI's words (cli.ts)
+  ...ENGINE, // the engine's words (engine.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
@@ -140,7 +142,6 @@ export const COPY = {
   "app.person-approve-command": { kind: "label", text: "approve {id} on {mac}, which runs: {command}", app: true },
   // This Mac's approval key isn't the one pinned for it (PersonKey.swift): nothing is approved with it until the
   // person accepts it here.
-  "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one it had: if nobody here reset Taskbox's keys, look into that first; then accept the new key in Taskbox's menu, with Touch ID or the Mac's password" },
   "person.key-changed": { kind: "fix", text: "this Mac's approval key changed, so nothing is approved with it: accept the new key in Taskbox's menu on {mac}, with Touch ID or the Mac's password, then try again" },
   "cli.accept-key": { kind: "fix", text: "in Taskbox's menu on this Mac, Accept new key, with Touch ID or the Mac's password" },
   "app.accept-key": { kind: "label", text: "Accept new key", app: true },
