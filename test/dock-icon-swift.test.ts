@@ -1,12 +1,12 @@
 // Taskbox in the Dock and ⌘-Tab while one of its windows is open (app/Sources/DockIcon.swift): a titled window
 // shown makes it a regular app, closing the last one makes it menu-bar-only again, a minimised one keeps it in the
 // Dock, and the menu's own panel never counts. Driven by the windows' own notifications, as in the app.
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { describeOnScreen } from "./ui-gate.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 const dir = mkdtempSync(join(tmpdir(), "dock-icon-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -61,7 +61,7 @@ const harness = `import AppKit
 }
 `;
 
-describe.skipIf(!swiftc)("Taskbox's Dock icon", () => {
+describeOnScreen("Taskbox's Dock icon", () => {
   test("shows while a window is open or minimised, never for the menu's panel, and goes once the last closes", () => {
     writeFileSync(join(dir, "main.swift"), harness);
     const bin = join(dir, "dock");
