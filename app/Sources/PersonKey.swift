@@ -196,7 +196,7 @@ enum PersonKey {
   static func answer() -> Int32 {
     do {
       let s = try ensure()
-      print(s.changed ? "changed \(s.line)" : s.line)
+      print(s.changed ? ["changed", s.line].joined(separator: " ") : s.line) // the agent's words, not the person's
       if let h = handover() { print(h) }
       return 0
     } catch {
