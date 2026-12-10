@@ -33,6 +33,10 @@ enum Copy {
   static let appWholeMacAdd = "Add a user…"
   // app.whole-mac-use (label)
   static func appWholeMacUse(name: String) -> String { "Use \(name)" }
+  // approval.runs (label)
+  static func approvalRuns(command: String) -> String { "runs here as you: \(command)" }
+  // app.person-approve-command (label)
+  static func appPersonApproveCommand(id: String, mac: String, command: String) -> String { "approve \(id) on \(mac), which runs: \(command)" }
   // app.person-offers (label)
   static func appPersonOffers(mac: String, offers: String) -> String { "set \(mac) to offer: \(offers)" }
   // app.offers-none (label)
