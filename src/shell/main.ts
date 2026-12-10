@@ -6,7 +6,7 @@
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
 // in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
-import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { CONNECT_WAIT_MS, CONNECTING, type Headline, type ItemSpec, type NeedState, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
@@ -32,8 +32,6 @@ export interface Io {
   env?(name: string): string | undefined;
   // taskbox start: opens Taskbox, which starts the background process, and waits for it to answer.
   start?(): Promise<{ ok: true } | { ok: false; why: string }>;
-  connectGithub?(org: string, mac: string): Promise<boolean>; // runs here: the person's browser makes the App
-  connectedOrg?(): string | undefined; // the org this Mac's GitHub App is for, if one was made
   version?: string;
   // A job's code: the folder named, or the repo the CLI runs in at HEAD (undefined: in no repo). source.ts.
   pack?(dir?: string): Promise<Packed | { why: string } | undefined>;
@@ -731,13 +729,12 @@ export const COMMANDS: Command[] = [
     name: "connect", args: "github", max: 2, group: 5, help: () => say("cli.help.connect"),
     async run(c) {
       if (c.rest[0] !== "github") return c.fail(say("cli.connect.only-github"));
-      if (!c.io.connectGithub || !c.io.tty) return c.fail(say("cli.connect.needs-person"));
+      if (!c.io.tty) return c.fail(say("cli.connect.needs-person"));
       const v = await c.view();
-      const org = c.rest[1] ?? c.io.connectedOrg?.() ?? (await c.io.prompt(`${say("cli.connect.prompt")} `)).trim();
+      const org = c.rest[1] ?? (v.github as Connecting | undefined)?.org ?? (await c.io.prompt(`${say("cli.connect.prompt")} `)).trim();
       if (!org) return c.fail(say("cli.connect.no-org"));
-      const ok = await c.io.connectGithub(org, String(v.name));
-      await c.look();
-      return ok ? 0 : 1;
+      const r = await c.send({ type: "connect-github", org });
+      return r.ok ? followConnect(c) : c.fail(whyOf(r));
     },
   },
   { name: "remove", hidden: true, group: 5, help: () => "", run: async (c) => c.fail(say("cli.remove.menu")) },
@@ -754,6 +751,30 @@ export const COMMANDS: Command[] = [
     },
   },
 ];
+
+// GitHub's connection as the agent has it (service.ts githubOf): the engine's rows C1-C6 move it, the CLI only shows it.
+type Connecting = { state: string; detail?: string; org?: string };
+// taskbox connect github follows the connect it started, each change as it comes: the browser's part, then GitHub
+// read until it says the App is installed as it should be, for up to 10 minutes after the App is made.
+async function followConnect(c: Ctx): Promise<number> {
+  let code: number | undefined;
+  let said = "";
+  let until: number | undefined;
+  const stop = (n: number, line: string) => ((code = n), c.io.out(line), false);
+  await c.io.stream({ op: "watch" }, (v) => {
+    if (v.ok === false) return stop(1, whyOf(v));
+    const g = v.github as Connecting | undefined;
+    if (!g) return;
+    const detail = g.detail ?? "";
+    if (g.state === "done") return stop(0, say("cli.connect.connected", { detail }));
+    if (detail && detail !== said) c.io.out(say("cli.connect.said", { detail })), (said = detail);
+    if (g.state === "failed") return (code = 1), false;
+    if (CONNECTING.includes(g.state as NeedState)) return;
+    until ??= c.now() + CONNECT_WAIT_MS;
+    if (c.now() >= until) return stop(1, say("cli.connect.not-yet", { detail }));
+  });
+  return code ?? (c.io.out(say("cli.connect.lost")), 1);
+}
 
 // The help, from the table.
 export const USAGE = usageText();

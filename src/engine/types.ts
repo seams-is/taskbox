@@ -57,8 +57,21 @@ export type StepState = (typeof STEP_STATES)[number];
 // service: Tart and Softnet for VM work (and GitHub jobs), the GitHub connection for GitHub jobs.
 export const NEEDS = ["tools", "github"] as const;
 export type Need = (typeof NEEDS)[number];
-export const NEED_STATES = ["pending", "doing", "waiting-on-you", "failed", "done"] as const;
+// GitHub's connection also goes through the connect in the person's browser (rows C1-C6): waiting-for-browser while
+// GitHub's page to make the App is open, then created while taskbox checks the App GitHub sent back. Tart never does.
+export const NEED_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "waiting-for-browser", "created"] as const;
 export type NeedState = (typeof NEED_STATES)[number];
+export const CONNECTING: readonly NeedState[] = ["waiting-for-browser", "created"];
+// What a need is, as the shell last judged it. org: the GitHub org the last connect was for. attempt and until:
+// the connect under way (only while it is connecting): when it started, which its facts name, and its lease.
+export interface NeedRec {
+  state: NeedState;
+  detail?: string;
+  at?: number; // when the shell last judged it
+  org?: string;
+  attempt?: number;
+  until?: number;
+}
 
 // The services a Mac offers, each in one state, computed from its needs, the checks and the pause; never stored.
 export const OFFER_TYPES = ["vm", "host", "github"] as const;
@@ -274,7 +287,7 @@ export interface Settings {
   // states leave it out, and whole-Mac work waits for one.
   wholeMac?: Account;
   caps: Record<WorkKind, number>;
-  needs: Record<Need, { state: NeedState; detail?: string; at?: number }>; // at: when the shell last judged it
+  needs: Record<Need, NeedRec>;
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
@@ -350,7 +363,9 @@ export type Command =
   // both, with its person's Touch ID or password (src/shell/handover.ts), checked here before it is taken.
   | { type: "hand-over"; by: By; peer: string; old: string; new: string; sig: string }
   // Quit: taskbox stops on this Mac (the app's Quit, taskbox quit). Only this Mac quits itself.
-  | { type: "quit"; by: By };
+  | { type: "quit"; by: By }
+  // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (C1). Again, it starts over.
+  | { type: "connect-github"; by: By; org: string };
 
 export type Fact =
   | { type: "tick" }
@@ -359,6 +374,13 @@ export type Fact =
   | { type: "pkg-installed"; version: string; macos: number; kept?: boolean }
   | { type: "setup-step"; step: SetupStep; state: StepState; detail?: string }
   | { type: "requirement"; need: Need; state: NeedState; detail?: string }
+  // The connect in the browser, as the shell's connect sees it (setup/github.ts): GitHub sent the App back; it
+  // passed taskbox's checks and is kept (slug: its name); or it failed: GitHub never sent it back, couldn't be
+  // reached, made an App taskbox won't use, or made it on another account than the org. attempt: the connect it
+  // belongs to.
+  | { type: "connect-back"; attempt: number }
+  | { type: "connect-made"; attempt: number; slug: string }
+  | ({ type: "connect-failed"; attempt: number } & ({ reason: "timeout" } | { reason: "unreachable" | "refused"; app: string; why: string } | { reason: "wrong-account"; app: string; owner: string }))
   | { type: "account-read"; account: Account }
   | { type: "app-trashed" }
   | { type: "removal-done" }
@@ -428,6 +450,7 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   forget: "here",
   "hand-over": "paired", // its own person key only
   quit: "here",
+  "connect-github": "here",
 };
 export const isCommandType = (t: unknown): t is Command["type"] => typeof t === "string" && Object.hasOwn(SENDERS, t);
 
@@ -459,11 +482,13 @@ export type Effect =
   | { do: "forget-key"; peer: string }
   // An item's or service's folder (items/ID: its order, code, log and outputs) is deleted (W.files, B.prune).
   | { do: "remove-folder"; id: string }
+  // GitHub's page to make the App opens in the person's browser here, and the shell reports what comes back.
+  | { do: "connect-github"; org: string; attempt: number }
   | { do: "log"; text: string }
   | { do: "log-bug"; text: string };
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files",
   "run-removal", "ask-keep-images", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
-  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "log", "log-bug",
+  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "connect-github", "log", "log-bug",
 ];

@@ -2,10 +2,12 @@
 // answers checked, and the listener on 127.0.0.1.
 import { describe, expect, test } from "bun:test";
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectGithub } from "../src/shell/setup/github.ts";
+import { type ConnectFact, githubConnector } from "../src/shell/setup/github.ts";
+import { say } from "../src/copy/copy.ts";
+import { CONNECT_WAIT_MS } from "../src/engine/index.ts";
 import { appJwt, appName, conversionProblem, hookProblem, installationProblem, installationsOf, manifestFor, publicProblem, startPage } from "../src/shell/setup/github-app.ts";
 import { type ListenEvent, serveOnce, setupProblem } from "../src/shell/setup/listen.ts";
 import { FakeClock } from "./shell-kit.ts";
@@ -106,12 +108,12 @@ describe("GitHub's answers, checked", () => {
 });
 
 describe("the listener, a real Bun.serve", () => {
-  const setup = (x: Record<string, unknown> = {}) => ({ org: "example-org", appName: "example-org-box-jobs-1f2e", state: T64, pageToken: "b".repeat(64), minutes: 60, watch: 4242, ...x });
+  const setup = (x: Record<string, unknown> = {}) => ({ org: "example-org", appName: "example-org-box-jobs-1f2e", state: T64, pageToken: "b".repeat(64), minutes: 60, ...x });
   const get = (port: number, path: string, host = `127.0.0.1:${port}`) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { host } });
 
   test("a setup out of shape is refused before it listens", () => {
     expect(setupProblem(setup())).toBeUndefined();
-    for (const x of [{ state: "x" }, { minutes: 0 }, { minutes: 61 }, { org: "a/b" }, { appName: "A b" }, { watch: undefined }, { watch: 1 }]) expect(setupProblem(setup(x))).toBeDefined();
+    for (const x of [{ state: "x" }, { minutes: 0 }, { minutes: 61 }, { org: "a/b" }, { appName: "A b" }, { open: "yes" }]) expect(setupProblem(setup(x))).toBeDefined();
     expect(() => serveOnce(setup({ state: "short" }), () => {})).toThrow();
   });
 
@@ -119,7 +121,7 @@ describe("the listener, a real Bun.serve", () => {
     const events: ListenEvent[] = [];
     const s = serveOnce(setup(), (e) => events.push(e));
     try {
-      expect(events[0]).toEqual({ port: s.port });
+      expect(events).toEqual([]);
       expect((await get(s.port, `/start/${"b".repeat(64)}`, "localhost")).status).toBe(404);
       expect((await get(s.port, `/start/${"c".repeat(64)}`)).status).toBe(404);
       expect((await get(s.port, `/done?code=abc&state=${T64}`)).status).toBe(404);
@@ -148,19 +150,6 @@ describe("the listener, a real Bun.serve", () => {
     expect(events.at(-1)).toEqual({ timeout: true });
     s.stop();
   });
-
-  test("it ends within a second of its parent's exit", async () => {
-    const sys = new FakeClock();
-    const events: ListenEvent[] = [];
-    let alive = true;
-    const s = serveOnce(setup(), (e) => events.push(e), { clock: sys, parentAlive: () => alive });
-    await sys.advance(1500);
-    expect(events.length).toBe(1);
-    alive = false;
-    await sys.advance(1000);
-    expect(events.at(-1)).toEqual({ parent: true });
-    s.stop();
-  });
 });
 
 describe("the App's JWT", () => {
@@ -177,14 +166,17 @@ describe("the App's JWT", () => {
   });
 });
 
-describe("taskbox connect github", () => {
-  test("the start page's token goes to the browser in a private file, never on open's command line", async () => {
+describe("Connect GitHub, in the agent", () => {
+  test("the start page's token goes to the browser in a private file; what GitHub sends back is reported, never kept unchecked", async () => {
     const support = mkdtempSync(join(tmpdir(), "connect-"));
     const opened: string[] = [];
     let got: (f: string) => void = () => {};
     const first = new Promise<string>((r) => (got = r));
+    // GitHub answers taskbox's calls 500: the App isn't handed over.
     const sys = { now: () => SINCE, sleep: async () => {}, timeout: () => AbortSignal.timeout(1000), fetch: async () => new Response("", { status: 500 }) };
-    const done = connectGithub({ sys, support, say: () => {}, open: (u) => (opened.push(u), got(u)) }, "example-org");
+    const facts: ConnectFact[] = [];
+    const connect = githubConnector({ sys, support, open: (u) => (opened.push(u), got(u)) });
+    const done = connect({ org: "example-org", attempt: 7 }, (f) => void facts.push(f));
     const file = await first;
     const url = /url=([^"]+)"/.exec(readFileSync(file, "utf8"))![1]!;
     const token = url.split("/start/")[1]!;
@@ -193,8 +185,28 @@ describe("taskbox connect github", () => {
     // The page works, and GitHub's answer ends the wait.
     const page = await (await fetch(url)).text();
     const state = /state=([0-9a-f]{64})/.exec(page)![1]!;
-    await fetch(`${new URL(url).origin}/done?code=abc&state=${state}`);
-    expect(await done).toBe(false);
+    expect(await (await fetch(`${new URL(url).origin}/done?code=abc&state=${state}`)).text()).toContain(say("connect.page-done"));
+    await done;
+    expect(facts).toEqual([
+      { type: "connect-back", attempt: 7 },
+      { type: "connect-failed", attempt: 7, reason: "unreachable", app: expect.stringMatching(/^example-org-runners-[0-9a-f]{4}$/), why: "GitHub answered 500" },
+    ]);
+    expect(existsSync(join(support, "github", "app.json"))).toBe(false);
+    rmSync(support, { recursive: true, force: true });
+  });
+
+  test("nothing comes back within its time: it says so; a newer connect stops an older one, whose facts are dropped", async () => {
+    const support = mkdtempSync(join(tmpdir(), "connect-"));
+    const clock = new FakeClock();
+    const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 500 }) };
+    const facts: ConnectFact[] = [];
+    const connect = githubConnector({ sys, support, clock, open: () => {} });
+    const older = connect({ org: "example-org", attempt: 1 }, (f) => void facts.push(f));
+    const newer = connect({ org: "example-org", attempt: 2 }, (f) => void facts.push(f));
+    await older;
+    await clock.advance(CONNECT_WAIT_MS);
+    await newer;
+    expect(facts).toEqual([{ type: "connect-failed", attempt: 2, reason: "timeout" }]);
     rmSync(support, { recursive: true, force: true });
   });
 });

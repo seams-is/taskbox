@@ -68,6 +68,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     return open.length && r() < 0.8 ? pick(open).id : pick(ids);
   };
   const version = () => pick(["3.9.0", "4.0.0", "4.1.0", "4.2.0"]);
+  const attempt = () => (r() < 0.8 ? (m.settings.needs.github.attempt ?? 0) : now - M);
   const events: (() => Event)[] = [
     () => ({ type: "tick" }),
     () => ({ type: "tick" }),
@@ -127,6 +128,12 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "warm-wanted", vm: pick(vms), kind: pick(["macos", "linux"] as const), memoryGB: 8 }),
     () => ({ type: "warm-gone", vm: pick(vms) }),
     () => ({ type: "warm-took-job", vm: r() < 0.7 && Object.keys(m.warm).length ? pick(Object.keys(m.warm)) : pick(vms), item: { ...spec(), id: `gh-${Math.floor(r() * 50)}` }, repoUsesSecrets: r() < 0.3 }),
+    // Connect GitHub: a person here starts it, and the browser's part comes back, mostly for the connect under way.
+    () => ({ type: "connect-github", by: by(), org: pick(["an-org", "an-org", "not/an-org"]) }),
+    () => ({ type: "connect-back", attempt: attempt() }),
+    () => ({ type: "connect-made", attempt: attempt(), slug: "an-org-runners-1f2e" }),
+    () => ({ type: "connect-failed", attempt: attempt(), ...pick([{ reason: "timeout" }, { reason: "refused", app: "an-app", why: "the App has a webhook" }, { reason: "wrong-account", app: "an-app", owner: "someone" }] as const) }),
+    () => ({ type: "requirement", need: pick(["tools", "github"] as const), state: pick(["doing", "waiting-on-you", "failed", "done", "created"] as const) }),
     () => ({ type: "pair", by: by(), peer: pick([MAC_B, MAC_C]), code: "123456", key: KEY_B }),
     () => ({ type: "pair-asked", peer: pick([MAC_B, MAC_C, BOX]), code: "123456", key: KEY_B }),
     () => ({ type: "confirm-code", by: by(), peer: pick([MAC_B, MAC_C]), code: pick(["123456", "123456", "999999"]) }),
