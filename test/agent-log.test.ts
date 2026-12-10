@@ -1,15 +1,15 @@
 // taskbox's own log (diagnose.ts agentLog): only this account can open its folder or read it, and it moves aside
 // past its limit, keeping one older file, so it never grows without end. A follow carries on in the new file.
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentLog, readLog } from "../src/shell/diagnose.ts";
+import { tmp } from "./tmpclean.ts";
 
 const mode = (p: string) => statSync(p).mode & 0o777;
 
 test("its folder is 0700 and the file 0600, an older install's wider modes made narrow", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "agent-log-")), "taskbox");
+  const dir = join(tmp("agent-log-"), "taskbox");
   mkdirSync(dir, { mode: 0o755 });
   const file = join(dir, "agent.log");
   writeFileSync(file, "", { mode: 0o644 });
@@ -21,7 +21,7 @@ test("its folder is 0700 and the file 0600, an older install's wider modes made 
 });
 
 test("past its limit the log moves to agent.log.1, replacing the one before, and a follow starts again at 0", () => {
-  const file = join(mkdtempSync(join(tmpdir(), "agent-log-")), "logs", "agent.log");
+  const file = join(tmp("agent-log-"), "logs", "agent.log");
   const log = agentLog(file, () => 0, 200);
   for (let i = 0; i < 4; i++) log(`line ${i} ${"x".repeat(40)}`);
   const end = readLog(file, { lines: 100 }).end;
