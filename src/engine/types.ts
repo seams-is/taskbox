@@ -39,7 +39,7 @@ export type Word = (typeof WORDS)[number];
 export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 // "pending" is a step not reached yet: the app lists every step from the start.
-const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
+export const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
 export type StepState = (typeof STEP_STATES)[number];
 
 // What a service needs beyond the Mac's setup, judged on its own and never holding the Mac's setup or another

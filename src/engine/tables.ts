@@ -7,7 +7,7 @@ import {
   ASK_MS, CODE_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEPS_MAX, WORK_KINDS } from "./types.ts";
+import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -30,6 +30,7 @@ export interface Row {
   on: readonly Trigger[];
   from: readonly string[];
   to: string | ((c: Ctx) => string);
+  reaches?: readonly string[]; // a "to" worked out as the row fires: every state it may give (test/engine-random checks it)
   guard?: (c: Ctx) => string | undefined;
   run?: (c: Ctx) => void;
 }
@@ -149,7 +150,7 @@ function closeServices(c: Ctx, to: "closed" | "failed", reason: string, only: (s
 const installRows: Row[] = [
   {
     id: "I1", dim: "install", on: ["pkg-installed"], from: ["not-installed"],
-    to: (c) => (E<"pkg-installed">(c).kept && c.m.install.account ? "installed" : "setting-up"),
+    to: (c) => (E<"pkg-installed">(c).kept && c.m.install.account ? "installed" : "setting-up"), reaches: ["installed", "setting-up"],
     guard: (c) => (E<"pkg-installed">(c).macos < 26 ? "taskbox needs macOS 26 or later. Update macOS in Software Update, then open the installer again." : undefined),
     run: (c) => {
       const e = E<"pkg-installed">(c);
@@ -280,7 +281,7 @@ const STEP_MOVES: Record<StepState, StepState[]> = {
 };
 const setupRows: Row[] = [
   {
-    id: "SU", dim: "setup", on: ["setup-step"], from: ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"], to: (c) => E<"setup-step">(c).state,
+    id: "SU", dim: "setup", on: ["setup-step"], from: ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"], to: (c) => E<"setup-step">(c).state, reaches: STEP_STATES,
     guard: (c) => {
       const e = E<"setup-step">(c);
       if (c.m.install.state !== "setting-up") return "not setting up";
@@ -294,7 +295,7 @@ const setupRows: Row[] = [
   },
   // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer.
   {
-    id: "RQ", dim: "need", on: ["requirement"], from: NEED_STATES, to: (c) => E<"requirement">(c).state,
+    id: "RQ", dim: "need", on: ["requirement"], from: NEED_STATES, to: (c) => E<"requirement">(c).state, reaches: NEED_STATES,
     guard: (c) => (c.m.install.account ? undefined : "taskbox isn't set up on this Mac"),
     run: (c) => {
       const e = E<"requirement">(c);
@@ -742,12 +743,12 @@ const serviceRows: Row[] = [
   { id: "SV9", dim: "service", on: ["service-start-failed"], from: ["starting"], to: "closing", run: (c) => closeTo(c, "failed", E<"service-start-failed">(c).reason) },
   { id: "SV10", dim: "service", on: ["service-lost"], from: OPEN, to: "closing", run: (c) => closeTo(c, "failed", `lost: ${E<"service-lost">(c).reason}`) },
   {
-    id: "SV11", dim: "service", on: ["service-closed"], from: ["closing"], to: (c) => svc(c).ending!.to,
+    id: "SV11", dim: "service", on: ["service-closed"], from: ["closing"], to: (c) => svc(c).ending!.to, reaches: ["closed", "failed"],
     run: closedAs,
   },
   {
     // Cleanup has its own deadline: then the VM is force-stopped, and the sweep stops it if it survives.
-    id: "SV12", dim: "service", on: ["tick"], from: ["closing"], to: (c) => svc(c).ending!.to, guard: svcPastLease,
+    id: "SV12", dim: "service", on: ["tick"], from: ["closing"], to: (c) => svc(c).ending!.to, reaches: ["closed", "failed"], guard: svcPastLease,
     run: (c) => {
       c.out.push({ do: "force-stop", vm: svc(c).vm });
       closedAs(c);
@@ -764,7 +765,7 @@ const serviceRows: Row[] = [
   },
   {
     // At agent start: a service whose VM is gone was interrupted. Its token went with the old process.
-    id: "SV14", dim: "service", on: ["agent-started"], from: ["starting", "live", "closing"], to: (c) => svc(c).ending?.to ?? "failed",
+    id: "SV14", dim: "service", on: ["agent-started"], from: ["starting", "live", "closing"], to: (c) => svc(c).ending?.to ?? "failed", reaches: ["closed", "failed"],
     guard: (c) => (E<"agent-started">(c).alive.includes(c.key) ? "still running" : undefined),
     run: (c) => {
       const sv = svc(c);
