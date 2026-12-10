@@ -73,6 +73,7 @@ struct PairPrompt: View {
       } else if let p = pairing {
         Text("\(peer) shows a code too. If it's the same, approve here and on \(peer). If it isn't, deny: another Mac may be answering as \(peer).")
           .fixedSize(horizontal: false, vertical: true)
+        if let t = p.tailnet { Text(t).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         if let g = p.grants { Text(g).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
         HStack {
@@ -81,7 +82,7 @@ struct PairPrompt: View {
           Button("Approve") { run(close: false) { await PairActions.approve(peer, code) } }.keyboardShortcut(.defaultAction).disabled(busy)
         }
       } else {
-        Text("This pairing has ended: it was denied or cancelled, or 5 minutes passed. To pair, choose Add a Mac… again.").fixedSize(horizontal: false, vertical: true)
+        Text("This pairing has ended: it was denied or cancelled, 5 minutes passed, or taskbox restarted. To pair, choose Add a Mac… again.").fixedSize(horizontal: false, vertical: true)
         HStack { Spacer(); Button("Done") { PairPopups.close(peer) }.keyboardShortcut(.defaultAction) }
       }
     }
@@ -110,6 +111,7 @@ struct PairingRow: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("\(pairing.asked == true ? "\(pairing.peer) wants to pair" : "Pairing with \(pairing.peer)") · Code \(spacedCode(pairing.code))").font(.callout)
       Text("If \(pairing.peer) shows the same code, approve here and there.").font(.caption).foregroundStyle(.secondary)
+      if let t = pairing.tailnet { Text(t).font(.caption).foregroundStyle(.secondary) }
       if let g = pairing.grants { Text(g).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       HStack {
         Button("Deny") { act { await PairActions.deny(pairing.peer) } }

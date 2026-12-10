@@ -4,7 +4,7 @@ import { readFileSync, statfsSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
-import { readTailnet, type StatusRead } from "./tailnet.ts";
+import { namesIn, readTailnet, type StatusRead, whoisIn } from "./tailnet.ts";
 import { type Account, type CheckId, type Facts, type Offers, SKEW_MS } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
 
@@ -164,6 +164,12 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async boot() {
       return (await read(run, [SYSCTL, "-n", "kern.boottime"])) ?? "";
     },
+    // A pairing ask's address, read fresh from Tailscale (asks are few: one per address at a time).
+    async whois(ip) {
+      const t = await tailnet();
+      if (!t.ok) throw new Error(`Tailscale: ${t.why}${t.detail ? `, ${t.detail}` : ""}`);
+      return whoisIn(t.state, ip);
+    },
     async facts() {
       const o = offers();
       const failing: CheckId[] = [];
@@ -184,7 +190,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       const ram = await ramGB();
       const addresses: Record<string, boolean> = {};
       if (t.ok) for (const p of t.state.peers) if (p.address) addresses[p.address] = p.online;
-      const facts: Partial<Facts> & { addresses: Record<string, boolean> } = {
+      const facts: Partial<Facts> & { addresses: Record<string, boolean>; names?: Record<string, string> } = {
         ...(free !== undefined && (o.vm || o.github) ? { disk: { free, need: DISK_VM_GB } } : {}),
         ramGB: Number.isFinite(ram) ? Math.floor(ram) : 0,
         failing,
@@ -192,6 +198,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
         ...(await fileVault().then((on) => (on === undefined ? {} : { fileVault: on }))),
         tailnet: { selfOnline: up, peers: {} },
         addresses,
+        ...(t.ok ? { names: namesIn(t.state) } : {}),
       };
       return facts;
     },

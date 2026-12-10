@@ -11,7 +11,7 @@ import { isCommand, isCommandType, NEEDS, SENDERS, SETUP_STEPS } from "./types.t
 
 // What a refusal or error is, for callers and the app to act on: stable, unlike its words (why), which may be
 // rewritten at any time. Never match on why; add a code here instead. Older Macs send none.
-export const CODES = ["not-taskbox", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key", "replayed", "still-pairing", "wrong-account", "here-only", "unknown-request", "bad-request", "pairing-busy", "no-approval-key", "needs-person"] as const;
+export const CODES = ["not-taskbox", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key", "replayed", "still-pairing", "wrong-account", "here-only", "unknown-request", "bad-request", "pairing-busy", "no-approval-key", "needs-person", "busy"] as const;
 export type Code = (typeof CODES)[number];
 export const isCode = (v: unknown): v is Code => typeof v === "string" && (CODES as readonly string[]).includes(v);
 

@@ -23,6 +23,16 @@ export const COPY = {
   "wire.not-for-here": { kind: "fix", text: "not a taskbox message for this Mac" },
   "wire.clock": { kind: "fix", text: "the message is more than 5 min old or ahead: check both Macs' clocks" },
   "wire.bad-signature": { kind: "fix", text: "{peer}'s signature doesn't check" },
+  "peer.busy": { kind: "fix", text: "{me} is answering too many requests from this address just now: wait a minute, then try again" },
+  "peer.offline": { kind: "fix", text: "{peer} is offline, Tailscale says, so nothing was sent: wake {peer}, or open Tailscale on it, then try again" },
+  // Pairing (src/shell/peer.ts): an ask this Mac doesn't take, a pairing that ran out, and who Tailscale says asked.
+  "pair.address-busy": { kind: "fix", text: "{me} is already pairing with the Mac at this address: approve or deny that in Taskbox on {me}, or wait 5 min, then pair again" },
+  "pair.whois-unread": { kind: "fix", text: "{me} couldn't ask Tailscale which Mac this is, so it didn't pair: check Tailscale is running on {me}, then pair again" },
+  "pair.whois-unknown": { kind: "fix", text: "Tailscale on {me} doesn't know this Mac's address, so it didn't pair: check both Macs are signed in to the same tailnet, then pair again" },
+  "pair.whois-mismatch": { kind: "fix", text: "this Mac asked to pair as {peer}, but Tailscale calls it {node}, so it didn't pair: give it the same name in both (its Local hostname in System Settings > General > Sharing, and its name in the Tailscale admin console), then pair again" },
+  "pair.expired": { kind: "fix", text: "the pairing with {peer} ran out (5 minutes passed, or taskbox restarted), so nothing was paired: start again with taskbox pair {peer}, or Add a Mac… in Taskbox" },
+  "pair.restarted": { kind: "fix", text: "the pairing with {peer} ended because taskbox restarted on this Mac: pair again to finish it" },
+  "pair.tailnet": { kind: "label", text: "Tailscale says this is {node}, signed in as {owner}" },
   "engine.unknown-request": { kind: "bug", text: "{sender} sent \"{type}\", which isn't a request taskbox takes: {me} works that out for itself. This is {BUG}." },
   // The agent's start, when its saved state couldn't be read (store.ts load): told once in the activity feed.
   "state.damaged-previous": {
