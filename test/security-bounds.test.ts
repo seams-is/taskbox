@@ -35,7 +35,7 @@ describe("code sent ahead of its job", () => {
     truncateSync(staged(1), SOURCE_MAX);
     // A second archive while the first is still waiting: over STAGED_BYTES_MAX, so refused with the limit and what to do.
     expect(stagingProblem(staged(2), 1, { me: "the-box", peer: "mac-b", free: plenty })).toBe(
-      `mac-b already has 2 GB of code on the-box for jobs it hasn't placed yet, and the-box holds at most ${STAGED_FILES_MAX} archives or 2 GB from one Mac: place those jobs, or wait up to an hour for the code to be dropped, then send it again`,
+      `place the jobs mac-b already sent, or wait up to an hour for the code to be dropped, then send this one again: mac-b already has 2 GB of code on the-box for jobs it hasn't placed yet, and the-box holds at most ${STAGED_FILES_MAX} archives or 2 GB from one Mac`,
     );
     // The same archive again (a retry) replaces itself, so it doesn't count against itself.
     expect(stagingProblem(staged(1), SOURCE_MAX, { me: "the-box", peer: "mac-b", free: plenty })).toBeUndefined();
@@ -55,7 +55,7 @@ describe("code sent ahead of its job", () => {
     for (const c of coming) c.abort();
     expect(stagingProblem(file(99), 10, plenty)).toBeUndefined();
     const big = new Incoming(file(1), SOURCE_MAX, "0".repeat(64));
-    expect(stagingProblem(file(2), 1, plenty)).toMatch(/^mac-c already has 2 GB of code on the-box/);
+    expect(stagingProblem(file(2), 1, plenty)).toMatch(/mac-c already has 2 GB of code on the-box/);
     big.abort();
     expect(stagingProblem(file(2), 1, plenty)).toBeUndefined();
   });
@@ -65,7 +65,7 @@ describe("code sent ahead of its job", () => {
     await a.agent.start({ loop: false });
     const first = a.agent.incoming("mac-b", SOURCE_MAX, "a".repeat(64));
     expect(typeof first).toBe("object");
-    expect(a.agent.incoming("mac-b", SOURCE_MAX, "b".repeat(64))).toMatch(/^mac-b already has 2 GB of code on the-box/);
+    expect(a.agent.incoming("mac-b", SOURCE_MAX, "b".repeat(64))).toMatch(/mac-b already has 2 GB of code on the-box/);
     const own = a.agent.incoming("the-box", SOURCE_MAX, "c".repeat(64));
     expect(typeof own).toBe("object");
     for (const i of [first, own]) if (typeof i === "object") i.abort();

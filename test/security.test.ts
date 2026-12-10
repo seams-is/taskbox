@@ -176,7 +176,7 @@ describe("approval gap: no Mac's socket stands for a person", () => {
       expect(a.agent.local(c, await proof(personKey(), { mac: "mac-a", on: "mac-a", action: c.type, id: c.type === "remove" ? "mac-a" : "w", at: clock.now() })).ok).toBe(false);
     }
     expect(a.agent.model.items.w).toBeUndefined();
-    expect(await a.agent.pair("taskbox-1")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on this Mac once/) });
+    expect(await a.agent.pair("taskbox-1")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
     const ask = await seal(b.key, { kind: "pair-ask", from: "taskbox-1", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
     expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
     // Once the app has made it, it is read and used.

@@ -75,7 +75,7 @@ describe("lowering a safety setting needs the person here", () => {
     const other = await proof(mac("x", { clock }).person!, { mac: "box", on: "box", action: "set-offers", id: offersId(want), at: clock.now() });
     expect(a.agent.local({ type: "set-offers", offers: want }, other)).toMatchObject({ ok: false, why: expect.stringMatching(/doesn't check against box's approval key/) });
     clock.t += 10 * 60_000;
-    expect(a.agent.local({ type: "set-offers", offers: want }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/more than 5 min old/) });
+    expect(a.agent.local({ type: "set-offers", offers: want }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/off by more than 5 min/) });
     expect(a.agent.model.settings.offers).toEqual(SAFE);
     // A fresh yes to exactly this change makes it.
     expect(a.agent.local({ type: "set-offers", offers: want, caps }, offersYes(a.agent, want, caps))).toMatchObject({ ok: true });

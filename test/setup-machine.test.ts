@@ -35,7 +35,7 @@ describe("setup goes in order", () => {
 describe("the whole-Mac account", () => {
   test("only at this Mac; never the account taskbox runs as, nor one of macOS's own", () => {
     const b = paired(installed({ ...ALL_OFFERS, host: false }));
-    b.no({ type: "set-whole-mac", by: b.from(MAC_B), account: WHOLE_MAC }, /done at .* itself/);
+    b.no({ type: "set-whole-mac", by: b.from(MAC_B), account: WHOLE_MAC }, /on taskbox-1, use Taskbox's menu or taskbox on taskbox-1 itself/);
     b.no({ type: "set-whole-mac", by: b.me(), account: { ...ACCOUNT } }, /the account taskbox runs as/);
     b.no({ type: "set-whole-mac", by: b.me(), account: { ...WHOLE_MAC, uid: 88, name: "_www" } }, /isn't an account on this Mac/);
     b.ok({ type: "set-whole-mac", by: b.me(), account: WHOLE_MAC });
