@@ -12,6 +12,7 @@ export const CODE_MS = 5 * M; // a pairing code is good for 5 min
 export const ENDING_MS = 15 * M; // cleanup's own deadline
 export const START_MS = 45 * M; // Starting's phase deadline (beat.ts "starting a VM")
 export const RUN_LEASE_MS = 3 * M; // Running's lease, renewed by each beat (beat.ts "waiting for a job")
+export const JOB_MAX_MS = 24 * H; // the longest a job runs, in time the Mac was awake, whatever it asked for (W8, W16)
 export const BEAT_GRACE_MS = 5 * M; // a heartbeat past its deadline plus this reads Failing (beat.ts)
 export const RESTARTS_TO_REPORT = 3; // restarts within the window read Failing (beat.ts)
 export const RESTARTS_WINDOW_MS = 6 * H;

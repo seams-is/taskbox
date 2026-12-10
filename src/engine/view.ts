@@ -3,7 +3,7 @@
 import { capacity, CHECK_INFO, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
-import type { Facts, Item, Model, Offers, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
+import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
 import { canStart } from "./tables.ts";
@@ -59,7 +59,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(stopping ? { warmStopping: stopping } : {}),
     items: shown.items.map((i) => itemRow(m, i, now, reasons)),
     ...(shown.older ? { older: shown.older } : {}),
-    services: Object.values(m.services).map((v) => {
+    services: shownServices(m, now).map((v) => {
       const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
       return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
     }),
@@ -79,7 +79,15 @@ export function shownItems(m: Model, now: number): { items: Item[]; older: numbe
   return { items: all.filter((i) => !isFinal(i.state) || recent.has(i.id)), older: finished.length - recent.size };
 }
 
-const newest = (a: Item, b: Item) => b.since - a.since || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+// Services by the same rule: every open one, and those closed in the last day, at most RECENT_MAX of them.
+export function shownServices(m: Model, now: number): Service[] {
+  const all = Object.values(m.services);
+  const closed = all.filter((s) => !isOpenService(s.state)).sort(newest);
+  const recent = new Set(closed.filter((s) => now - s.since < RECENT_MS).slice(0, RECENT_MAX).map((s) => s.id));
+  return all.filter((s) => isOpenService(s.state) || recent.has(s.id));
+}
+
+const newest = (a: { since: number; id: string }, b: { since: number; id: string }) => b.since - a.since || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
 // One item as every Mac is told of it. reasons: a waiting item's reason worked out now (waitingFor).
 function itemRow(m: Model, i: Item, now: number, reasons: boolean): StatusAnswer["items"][number] {
@@ -263,7 +271,6 @@ export function view(m: Model, now: number): View {
   for (const p of peers) {
     if (p.headline?.word === "Needs you") needsYou.push({ mac: p.name, text: p.headline.detail, action: p.headline.action ?? "" });
     const read = m.peers[p.name]!.read;
-    if (p.reach === "fresh") for (const i of read?.status.items ?? []) if (i.state === "asking") needsYou.push({ mac: p.name, text: say("item.asks", { id: i.id, from: i.from }), action: "Approve or Deny", id: i.id });
     // It still trusts this Mac's old approval key, and no handover can be made for it (src/shell/handover.ts).
     if (m.peers[p.name]!.pairing === "paired" && m.peers[p.name]!.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });
     if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: say("pair.new-key-alarm", { mac: p.name }) });
