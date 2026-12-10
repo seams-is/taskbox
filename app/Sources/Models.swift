@@ -78,7 +78,7 @@ struct ItemRow: Decodable, Identifiable {
   // ". Step 3: Test, 62%": what it reports of itself while it runs. A starting item's reason says what it does.
   var progress: String {
     guard state == "running" else { return "" }
-    let step = n.map { n in "Step \(n)\(self.step.map { ": \($0)" } ?? "")" }
+    let step = n.map { n in self.step.map { Copy.appItemStepNamed(n: String(n), name: $0) } ?? Copy.appItemStep(n: String(n)) }
     let percent = percent.map { "\($0)%\(text.map { ", \($0)" } ?? "")" }
     let said = [step, percent].compactMap { $0 }.joined(separator: ", ")
     return said.isEmpty ? "" : ". \(said)"
@@ -190,20 +190,18 @@ struct TailnetMac: Decodable, Identifiable, Equatable {
   var id: String { "\(name) \(address ?? "")" }
   var pickable: Bool { why == nil && address != nil }
 
-  static let emptyHint = "No other Macs on this tailnet yet. On the other Mac: install Tailscale and sign in to the same tailnet as this Mac, then install taskbox and open it."
-
   // "Online, taskbox set up", "Offline, last seen 3 hours ago", "Already paired with this Mac".
   var detail: String {
-    if paired { return "Already paired with this Mac" }
-    var where_ = online ? "Online" : "Offline"
+    if paired { return Copy.appTailnetPaired }
+    var where_ = online ? Copy.appTailnetOnline : Copy.appTailnetOffline
     if !online, let t = lastSeen {
-      where_ += ", last seen " + RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: t / 1000), relativeTo: Date())
+      where_ = Copy.appTailnetLastSeen(when: RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: t / 1000), relativeTo: Date()))
     }
     let tb: String? = switch taskbox {
-    case "installed": "taskbox set up"
-    case "setting-up": "taskbox setting up"
-    case "not-set-up": "taskbox not set up yet"
-    default: online ? "taskbox not answering" : nil
+    case "installed": Copy.appTailnetSetUp
+    case "setting-up": Copy.appTailnetSettingUp
+    case "not-set-up": Copy.appTailnetNotSetUp
+    default: online ? Copy.appTailnetNotAnswering : nil
     }
     return [where_, tb].compactMap { $0 }.joined(separator: ", ")
   }

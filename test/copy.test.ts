@@ -114,9 +114,44 @@ describe("codes, not words", () => {
 });
 
 // The copy lint. Report mode: it lists, it doesn't fail, until a directory joins ENFORCED as its words move.
-const ENFORCED: string[] = ["src/copy", "src/shell/main.ts"];
+const ENFORCED: string[] = ["src/copy", "src/shell/main.ts", "app/Sources"];
 const TS_SINK = /(\bwhy:|\brefused:|\breason:|\bdetail:|\bsaid:|\bfail\(|\bio\.out\(|\bno\()\s*[`"']/;
-const SWIFT_SINK = /\b(Text|Button|Label|Toggle)\(\s*"|\.(alert|help|navigationTitle)\(\s*"|\btitle:\s*"/;
+// Swift: where the app shows or says a string, and a literal there with words of its own (Copy.swift aside).
+// Interpolations don't count, so "\(mac): \(text)" is layout, not words. A branch after ? or ?? counts once it
+// has a space: "is.seams.taskbox" and "approve" are ids, not words (so a one-word branch isn't caught).
+const SWIFT_SINK =
+  /\b(?:Text|Button|Label|Toggle|Picker|TextField|Stepper|DisclosureGroup|Window|WindowGroup|Menu|Link)\(\s*(?=")|\.(?:alert|help|navigationTitle|confirmationDialog)\(\s*(?=")|\b(?:messageText|informativeText|title|note|status|why|problem)\s*=\s*(?=")|\b(?:title|why|reason|text|body|prompt):\s*(?=")|\baddButton\(withTitle:\s*(?=")/g;
+const SWIFT_BRANCH = /\?\s*(?=")/g;
+
+// A Swift string literal starting at line[at] (its opening quote): its own text, every \( … \) left out (and any
+// string inside one), and the index after its closing quote.
+function swiftLiteral(line: string, at: number): { words: string; end: number } {
+  let i = at + 1;
+  let words = "";
+  while (i < line.length && line[i] !== '"') {
+    if (line[i] === "\\" && line[i + 1] === "(") {
+      let depth = 1;
+      i += 2;
+      while (i < line.length && depth > 0) {
+        if (line[i] === '"') {
+          i = swiftLiteral(line, i).end;
+          continue;
+        }
+        if (line[i] === "(") depth++;
+        else if (line[i] === ")") depth--;
+        i++;
+      }
+    } else if (line[i] === "\\") i += 2;
+    else words += line[i++];
+  }
+  return { words, end: i + 1 };
+}
+
+// Whether a line of Swift shows words of its own where the app shows or says a string.
+function swiftSays(line: string): boolean {
+  const at = (re: RegExp, has: RegExp) => [...line.matchAll(re)].some((m) => has.test(swiftLiteral(line, m.index! + m[0].length).words));
+  return at(SWIFT_SINK, /[A-Za-z]/) || at(SWIFT_BRANCH, /[A-Za-z].* |\s.*[A-Za-z]/);
+}
 
 function files(dir: string, ext: string): string[] {
   return readdirSync(dir).flatMap((f) => {
@@ -127,12 +162,12 @@ function files(dir: string, ext: string): string[] {
 
 function findings(): Map<string, number> {
   const found = new Map<string, number>();
-  const scan = (f: string, sink: RegExp) => {
-    const n = readFileSync(f, "utf8").split("\n").filter((l) => sink.test(l) && !/^\s*\/\//.test(l)).length;
+  const scan = (f: string, says: (l: string) => boolean) => {
+    const n = readFileSync(f, "utf8").split("\n").filter((l) => says(l) && !/^\s*\/\//.test(l)).length;
     if (n) found.set(relative(REPO, f), n);
   };
-  for (const f of files(join(REPO, "src"), ".ts")) scan(f, TS_SINK);
-  for (const f of files(join(REPO, "app", "Sources"), ".swift")) if (!f.endsWith("Copy.swift")) scan(f, SWIFT_SINK);
+  for (const f of files(join(REPO, "src"), ".ts")) scan(f, (l) => TS_SINK.test(l));
+  for (const f of files(join(REPO, "app", "Sources"), ".swift")) if (!f.endsWith("Copy.swift")) scan(f, swiftSays);
   return found;
 }
 
@@ -145,5 +180,30 @@ describe("the copy lint", () => {
     const enforced = [...found.keys()].filter((f) => ENFORCED.some((d) => f === d || f.startsWith(`${d}/`)));
     expect(enforced).toEqual([]);
     expect(total).toBeGreaterThan(0); // the scan sees the code it means to: a broken pattern finds nothing
+  });
+
+  test("Swift: words of its own where the app says a string count; layout, ids and Copy don't", () => {
+    for (const l of [
+      'Text("Needs you").font(.headline)',
+      'Button("Quit") { quit() }',
+      'a.messageText = "Quit taskbox?"',
+      'return Reply(why: "taskbox closed the connection")',
+      'Text("\\(name) wants to pair")',
+      'note = "Pair with \\(peer)"',
+      'Text(asked ? x : y ?? "not paired yet")',
+      'Button(kind == .report ? "Make another" : x)',
+      'let x = y ?? "not paired"',
+      'Text("\\(i.private == true ? "Private " : "")Job \\(i.id)")',
+    ])
+      expect([l, swiftSays(l)]).toEqual([l, true]);
+    for (const l of [
+      "Text(Copy.appMenuNeedsYou)",
+      'Text("\\(name): \\(status)")',
+      'Text("\\(count)").monospacedDigit()',
+      'let id = Bundle.main.bundleIdentifier ?? "is.seams.taskbox"',
+      'Button(Copy.appApprove) { act { await Agent.send(["type": "resume"]) } }',
+      'if n.action == "Pair again" {',
+    ])
+      expect([l, swiftSays(l)]).toEqual([l, false]);
   });
 });

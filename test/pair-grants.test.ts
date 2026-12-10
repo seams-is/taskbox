@@ -1,8 +1,7 @@
 // What pairing grants and what unpairing ends: computed from this Mac's offers and Ask first, and the same
 // words in the CLI and Taskbox's menu.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { say } from "../src/copy/copy.ts";
 import { pairingGrant, unpairEnds } from "../src/engine/index.ts";
 import { pairingLine } from "../src/shell/main.ts";
 
@@ -26,6 +25,5 @@ test("the CLI's pairing line carries the grant on its own line", () => {
 });
 
 test("Taskbox's Unpair confirmation has taskbox unpair's words", () => {
-  const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "MenuContent.swift"), "utf8");
-  expect(swift).toContain(`Text("${unpairEnds("\\(name)")}")`);
+  expect(say("app.row.unpair-ends", { mac: "mac-b" })).toBe(unpairEnds("mac-b"));
 });

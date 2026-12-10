@@ -27,10 +27,10 @@ enum PersonKey {
     if let k = load() {
       key = k
     } else {
-      guard SecureEnclave.isAvailable else { throw Failure(why: "this Mac has no Secure Enclave, so it can't make the key approvals are signed with") }
+      guard SecureEnclave.isAvailable else { throw Failure(why: Copy.appKeyNoEnclave) }
       var error: Unmanaged<CFError>?
       guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &error) else {
-        throw Failure(why: "the Secure Enclave's access control couldn't be made: \(error?.takeRetainedValue().localizedDescription ?? "no reason given")")
+        throw Failure(why: Copy.appKeyNoAccess(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason))
       }
       key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -52,12 +52,12 @@ enum PersonKey {
     try ensure()
     let context = LAContext()
     context.localizedReason = reason
-    guard let key = load(context) else { throw Failure(why: "this Mac's approval key can't be read: quit Taskbox and open it again") }
+    guard let key = load(context) else { throw Failure(why: Copy.appKeyUnreadable) }
     do {
       return try SSHSig.armoured(message: Data(text.utf8), namespace: namespace, x963: key.publicKey.x963Representation, application: application, flags: 0x01,
                                  counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970))) { try key.signature(for: $0).rawRepresentation }
     } catch {
-      throw Failure(why: "Touch ID or the password wasn't given, so nothing was done.")
+      throw Failure(why: Copy.appKeyNotGiven)
     }
   }
 }

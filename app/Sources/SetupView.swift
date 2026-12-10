@@ -18,17 +18,17 @@ struct SetupView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Set up taskbox").font(.title2.bold())
+      Text(Copy.appSetupTitle).font(.title2.bold())
       if feed.snapshot == nil {
-        Text(feed.problem?.text ?? "Starting taskbox…").foregroundStyle(.secondary)
+        Text(feed.problem?.text ?? Copy.appStarting).foregroundStyle(.secondary)
       } else if installed {
-        Text("taskbox is set up on this Mac.")
+        Text(Copy.cliSetupDone)
         // Each service's own setup goes on by itself, and never holds this Mac's.
         ForEach(feed.snapshot?.view.offered ?? []) { o in OfferedLine(row: o) }
         HStack {
-          Button("Add a Mac…") { openWindow(id: "add"); NSApp.activate() }
+          Button(Copy.appAddMac) { openWindow(id: "add"); NSApp.activate() }
           Spacer()
-          Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+          Button(Copy.appDone) { dismiss() }.keyboardShortcut(.defaultAction)
         }
       } else if reply?.ask?.offers == true {
         offerForm
@@ -65,16 +65,16 @@ struct SetupView: View {
 
   private var offerForm: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("What does this Mac share with your other Macs? Nothing is ticked; choose none for a Mac that only manages others.")
+      Text(Copy.appSetupOffersAsk)
         .fixedSize(horizontal: false, vertical: true)
-      Toggle("VM work: Linux and macOS VMs that reach the internet, never this Mac or your network", isOn: bind("vm"))
-      Toggle("Host work: commands and whole-Mac workspaces in this account", isOn: bind("host"))
-      Toggle("GitHub jobs, in VMs", isOn: bind("github"))
-      Toggle("No secrets: work here never receives secret values", isOn: bind("noSecrets"))
+      Toggle(Copy.appSetupOfferVm, isOn: bind("vm"))
+      Toggle(Copy.appSetupOfferHost, isOn: bind("host"))
+      Toggle(Copy.appSetupOfferGithub, isOn: bind("github"))
+      Toggle(Copy.appSetupOfferNoSecrets, isOn: bind("noSecrets"))
       Toggle("\(SettingsSection.ask.title): \(SettingsSection.ask.help)", isOn: bind("ask"))
       HStack {
         Spacer()
-        Button("Continue") {
+        Button(Copy.appSetupContinue) {
           Task { await pass(["offers": offers]) }
         }.keyboardShortcut(.defaultAction)
       }
@@ -85,15 +85,16 @@ struct SetupView: View {
 
   private func accountForm(_ name: String) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("taskbox will run work as **\(name)**. Other Macs will run host work in this account's files. Use this account?")
+      // Markdown, for the name in bold: the name's own marks are escaped, so it shows as it is.
+      Text(LocalizedStringKey(Copy.appSetupAccountAsk(name: name.reduce(into: "") { s, c in s += "\\*_`[]".contains(c) ? "\\\(c)" : "\(c)" })))
         .fixedSize(horizontal: false, vertical: true)
       if wrongAccount {
-        Text("Log in as the account taskbox should use, and open Taskbox there.").foregroundStyle(.orange)
+        Text(Copy.appSetupAccountWrong).foregroundStyle(.orange)
       }
       HStack {
-        Button("Not this account") { wrongAccount = true }
+        Button(Copy.appSetupAccountNot) { wrongAccount = true }
         Spacer()
-        Button("Use \(name)") { Task { await pass(["account": true]) } }.keyboardShortcut(.defaultAction)
+        Button(Copy.appUseAccount(name: name)) { Task { await pass(["account": true]) } }.keyboardShortcut(.defaultAction)
       }
     }
   }
@@ -105,7 +106,7 @@ struct SetupView: View {
       Text(Copy.appWholeMacAsk).fixedSize(horizontal: false, vertical: true)
       if accounts.isEmpty { Text(Copy.appWholeMacNone).foregroundStyle(.secondary) }
       ForEach(accounts, id: \.self) { name in
-        Button(Copy.appWholeMacUse(name: name)) { Task { await pass(["wholeMac": name]) } }
+        Button(Copy.appUseAccount(name: name)) { Task { await pass(["wholeMac": name]) } }
       }
       if let d = steps.first(where: { $0.step == "whole-mac" })?.detail { Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       HStack {
@@ -126,8 +127,8 @@ struct SetupView: View {
             // The agent opened Tailscale's installer and ticks this off once Tailscale is up.
             if s.step == "tailscale", s.state == "waiting-on-you" {
               HStack {
-                Button("Open the installer again") { Task { await pass(["tailscale": "install"]) } }
-                Button("Later") { Task { await pass(["tailscale": "later"]) } }
+                Button(Copy.appSetupTailscaleAgain) { Task { await pass(["tailscale": "install"]) } }
+                Button(Copy.appSetupLater) { Task { await pass(["tailscale": "later"]) } }
               }.controlSize(.small)
             }
           }
@@ -179,7 +180,7 @@ struct AddMacView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Add a Mac").font(.title2.bold())
+      Text(Copy.appAddTitle).font(.title2.bold())
       switch phase {
       case .pick: picker
       case let .waiting(name):
@@ -190,10 +191,10 @@ struct AddMacView: View {
       }
       if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
       HStack {
-        Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+        Button(Copy.appCancel, action: cancel).keyboardShortcut(.cancelAction)
         Spacer()
         switch phase {
-        case .pick: Button("Pair", action: pairChosen).keyboardShortcut(.defaultAction).disabled(target == nil)
+        case .pick: Button(Copy.appAddPair, action: pairChosen).keyboardShortcut(.defaultAction).disabled(target == nil)
         case .waiting: EmptyView()
         }
       }
@@ -212,10 +213,10 @@ struct AddMacView: View {
   @ViewBuilder private var picker: some View {
     if let list, list.ok, let macs = list.macs {
       if macs.isEmpty {
-        Text(TailnetMac.emptyHint).fixedSize(horizontal: false, vertical: true)
-        Button("Open Tailscale") { Open.tailscale() }
+        Text(Copy.appAddEmpty).fixedSize(horizontal: false, vertical: true)
+        Button(Copy.appOpenTailscale) { Open.tailscale() }
       } else {
-        Text("Macs on this tailnet").font(.headline)
+        Text(Copy.appAddList).font(.headline)
         ScrollView {
           VStack(spacing: 2) { ForEach(macs) { m in TailnetMacRow(mac: m, chosen: $chosen, typed: $host) } }
         }
@@ -224,11 +225,11 @@ struct AddMacView: View {
       }
     } else if let list, let w = list.why {
       Text(w).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      Button("Open Tailscale") { Open.tailscale() }
+      Button(Copy.appOpenTailscale) { Open.tailscale() }
     } else {
-      HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reading Tailscale's list of Macs…").foregroundStyle(.secondary) }
+      HStack(spacing: 8) { ProgressView().controlSize(.small); Text(Copy.appAddReading).foregroundStyle(.secondary) }
     }
-    TextField("Or type its tailnet name", text: $host).textFieldStyle(.roundedBorder)
+    TextField(Copy.appAddType, text: $host).textFieldStyle(.roundedBorder)
       .onChange(of: host) { if !host.isEmpty { chosen = nil } }
       .onSubmit(pairChosen)
   }
@@ -248,11 +249,11 @@ struct AddMacView: View {
   private func pairChosen() {
     guard let (address, name) = target else {
       let typed = host.trimmingCharacters(in: .whitespaces)
-      if let m = list?.macs?.first(where: { $0.name.lowercased() == typed.lowercased() }), let w = m.why { why = "\(m.name) is \(w)." }
+      if let m = list?.macs?.first(where: { $0.name.lowercased() == typed.lowercased() }), let w = m.why { why = Copy.appAddCantPick(mac: m.name, why: w) }
       return
     }
     why = nil
-    status = "looking for it"
+    status = Copy.appAddLooking
     phase = .waiting(name: name)
     waiting = Task { @MainActor in
       while !Task.isCancelled {
@@ -266,9 +267,9 @@ struct AddMacView: View {
           return
         case (true, "setting-up"):
           let s = h?.setup
-          status = "setting up, step \(s?.n ?? 1) of \(s?.of ?? 7)\(s?.waiting.map { ", waiting for \($0)" } ?? "")"
-        case (true, _): status = "taskbox isn't set up there yet"
-        default: status = "not answering yet: install taskbox there and open it"
+          status = Copy.appAddSettingUp(n: String(s?.n ?? 1), of: String(s?.of ?? 7), waiting: s?.waiting.map { Copy.cliPairWaitingFor(what: $0) } ?? "")
+        case (true, _): status = Copy.appAddNotSetUp
+        default: status = Copy.appAddNotAnswering
         }
         try? await Task.sleep(for: .seconds(5))
       }
@@ -305,7 +306,7 @@ struct TailnetMacRow: View {
           Text(mac.detail).font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
-        if mac.paired { Text("Paired").font(.caption).foregroundStyle(.secondary) }
+        if mac.paired { Text(Copy.appAddPaired).font(.caption).foregroundStyle(.secondary) }
       }
       .padding(.horizontal, 8).padding(.vertical, 5)
       .frame(maxWidth: .infinity, alignment: .leading)

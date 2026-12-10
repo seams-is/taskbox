@@ -11,10 +11,10 @@ enum Quitter {
     if !r.ok, r.confirm == true {
       let a = NSAlert()
       a.alertStyle = .warning
-      a.messageText = "Quit taskbox?"
+      a.messageText = Copy.appQuitAsk
       a.informativeText = ([r.why ?? ""] + (r.ends ?? []).map { "• \($0)" }).joined(separator: "\n")
-      a.addButton(withTitle: "Cancel") // the first button: Return picks it
-      a.addButton(withTitle: "Quit and End Work").hasDestructiveAction = true
+      a.addButton(withTitle: Copy.appCancel) // the first button: Return picks it
+      a.addButton(withTitle: Copy.appQuitEndWork).hasDestructiveAction = true
       NSApp.activate()
       guard a.runModal() == .alertSecondButtonReturn else { return }
       r = await Agent.ask(["op": "quit", "force": true])
