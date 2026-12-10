@@ -3,7 +3,7 @@
 // filesystem (symlinks, folders others may write, hard links to files elsewhere) it refuses, names the path and
 // says what to do, and changes nothing it was pointed at.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -32,9 +32,10 @@ function put(path: string, text = "x", mode = 0o644): void {
 const chgrp = (p: string, g = OTHER) => spawnSync("/usr/bin/chgrp", ["-h", String(g), p]);
 const gid = (p: string) => lstatSync(p).gid;
 
-// The Mac as Installer leaves it: the app, Softnet in its folder, taskbox's folder; dscl and the screen's
-// owner as stand-ins.
-function mac() {
+// The Mac as Installer leaves it: the app, Softnet in its folder, taskbox's folder, the CLI's link; dscl, sudo and
+// the screen's owner as stand-ins. With home, dscl names the account's home folder, /Users/ME in the volume;
+// with standard, the account can't write /Applications (sudo's stand-in says so).
+function mac(o: { home?: boolean; standard?: boolean } = {}) {
   const v = mkdtempSync(join(tmpdir(), "post-vol-"));
   const bin = mkdtempSync(join(tmpdir(), "post-bin-"));
   dirs.push(v, bin);
@@ -48,17 +49,35 @@ function mac() {
   put(join(dir, "network/LICENSE"), "FSL");
   chmodSync(join(dir, "network"), 0o700);
   chmodSync(dir, 0o755);
+  mkdirSync(join(v, "usr/local/bin"), { recursive: true, mode: 0o755 });
+  symlinkSync("/Applications/Taskbox.app/Contents/Helpers/taskbox", join(v, "usr/local/bin/taskbox"));
+  mkdirSync(join(v, "Users", ME), { recursive: true, mode: 0o755 });
   writeFileSync(join(bin, "console"), "");
+  if (o.standard) writeFileSync(join(bin, "standard"), "");
+  writeFileSync(join(bin, "sudo"), `#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+shift
+[ "$1 $2" = "/bin/test -w" ] && [ -f "${bin}/standard" ] && exit 1
+exec "$@"
+`);
+  chmodSync(join(bin, "sudo"), 0o755);
   writeFileSync(join(bin, "dscl"), `#!/bin/sh
 case "$*" in
-  *"-read /Users/${ME} GeneratedUID"*) echo "GeneratedUID: ${GUID}" ;;
+  *"-read /Users/${ME} GeneratedUID"*) echo "GeneratedUID: ${GUID}" ;;${o.home || o.standard ? `
+  *"-read /Users/${ME} NFSHomeDirectory"*) echo "NFSHomeDirectory: /Users/${ME}" ;;` : ""}
   *"-search /Users GeneratedUID ${GUID}"*) printf '${ME}\\t\\tGeneratedUID = (\\n    "${GUID}"\\n)\\n' ;;
   *) exit 56 ;;
 esac
 `);
   chmodSync(join(bin, "dscl"), 0o755);
-  return { v, bin, dir, app };
+  return { v, bin, dir, app, homeApp: join(v, "Users", ME, "Applications/Taskbox.app"), link: join(v, "usr/local/bin/taskbox") };
 }
+// Installer placing the app again, as it does for each install.
+function placeApp(app: string): void {
+  put(join(app, "Contents/MacOS/Taskbox"), "app", 0o755);
+  put(join(app, "Contents/Info.plist"), "<plist/>");
+}
+const HOME_LINK = `/Users/${ME}/Applications/Taskbox.app/Contents/Helpers/taskbox`;
 
 function run(m: { v: string; bin: string }) {
   const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", m.v], { env: { TASKBOX_POSTINSTALL_TEST: m.bin }, encoding: "utf8" });
@@ -84,6 +103,64 @@ describe("the pkg's postinstall", () => {
     // Again: the same, and the ACL isn't doubled.
     expect(run(m).code).toBe(0);
     expect(acl(join(m.dir, "network")).match(/allow search/g)).toHaveLength(1);
+  });
+
+  test("a standard account gets the app in its own ~/Applications, and the taskbox command links there; again, the copy there is replaced", () => {
+    const m = mac({ standard: true });
+    const x = run(m);
+    expect(x.out).not.toContain("bug");
+    expect(x.code).toBe(0);
+    expect(x.out).toContain(`gave Taskbox.app to ${ME}, in ${join(m.v, "Users", ME, "Applications")}, so it updates without an admin`);
+    expect(existsSync(m.app)).toBe(false);
+    for (const f of ["", "Contents", "Contents/MacOS/Taskbox", "Contents/Info.plist"]) expect([f, gid(join(m.homeApp, f))]).toEqual([f, STAFF]);
+    expect(readlinkSync(m.link)).toBe(HOME_LINK);
+    expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
+
+    writeFileSync(join(m.homeApp, "Contents/old"), "from before");
+    placeApp(m.app);
+    expect(run(m).code).toBe(0);
+    expect(existsSync(m.app)).toBe(false);
+    expect(existsSync(join(m.homeApp, "Contents/old"))).toBe(false);
+    expect(existsSync(join(m.homeApp, "Contents/MacOS/Taskbox"))).toBe(true);
+    expect(readlinkSync(m.link)).toBe(HOME_LINK);
+    expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
+  });
+
+  test("an admin keeps the app in /Applications, unless it keeps Taskbox in ~/Applications already", () => {
+    const m = mac({ home: true });
+    expect(run(m).code).toBe(0);
+    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(STAFF);
+    expect(existsSync(m.homeApp)).toBe(false);
+    expect(readlinkSync(m.link)).toBe("/Applications/Taskbox.app/Contents/Helpers/taskbox");
+
+    const n = mac({ home: true });
+    placeApp(n.homeApp);
+    expect(run(n).code).toBe(0);
+    expect(existsSync(n.app)).toBe(false);
+    expect(gid(join(n.homeApp, "Contents/MacOS/Taskbox"))).toBe(STAFF);
+    expect(readlinkSync(n.link)).toBe(HOME_LINK);
+  });
+
+  test("~/Applications can't be made: the app stays in /Applications, the account's, and it says so", () => {
+    const m = mac({ standard: true });
+    writeFileSync(join(m.v, "Users", ME, "Applications"), "a file");
+    const x = run(m);
+    expect(x.code).toBe(1);
+    expect(x.out).toContain(`can't put Taskbox.app in ${join(m.v, "Users", ME, "Applications")}, so it stays in ${join(m.v, "Applications")}, where each update asks for an admin`);
+    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(STAFF);
+    expect(readlinkSync(m.link)).toBe("/Applications/Taskbox.app/Contents/Helpers/taskbox");
+    expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
+  });
+
+  test("/usr/local/bin isn't root's alone: the link isn't touched, and it says how to make it", () => {
+    const m = mac({ standard: true });
+    chmodSync(join(m.v, "usr/local/bin"), 0o777);
+    const x = run(m);
+    expect(x.code).toBe(1);
+    expect(x.out).toContain(`link it yourself with ln -sfh '${HOME_LINK}' /usr/local/bin/taskbox`);
+    expect(readlinkSync(m.link)).toBe("/Applications/Taskbox.app/Contents/Helpers/taskbox");
+    expect(existsSync(join(m.homeApp, "Contents/MacOS/Taskbox"))).toBe(true);
+    expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
   });
 
   test("not root and not a test: it refuses", () => {
@@ -216,11 +293,14 @@ describe("the pkg's postinstall", () => {
     expect(y.out).toContain("no one is logged in at the screen");
   });
 
-  test("Apple's tools by full path, the test stand-ins read only when not root, and no chown outside a held app", () => {
+  test("Apple's tools by full path, the test stand-ins read only when not root, and no chown outside a held app and its folder", () => {
     const s = readFileSync(SCRIPT, "utf8");
     const code = s.split("\n").filter((l) => !/^\s*#/.test(l));
     for (const l of code) expect([l, /(^|[\s;&|(!])(chown|chmod|rm|mv|stat|mktemp|find|plutil|dscl|id|pkill|pgrep|launchctl|sudo|open|awk|grep|tr|sed|head|rmdir)\s/.test(l.replace(/"[^"]*"/g, '""'))]).toEqual([l, false]);
     expect(s.indexOf("TASKBOX_POSTINSTALL_TEST:-")).toBeGreaterThan(s.indexOf('if [ "$(/usr/bin/id -u)" = 0 ]'));
-    expect(code.filter((l) => l.includes("chown"))).toEqual([expect.stringContaining('/usr/sbin/chown -R -P "$uid:staff" "$hold/Taskbox.app"')]);
+    expect(code.filter((l) => l.includes("chown"))).toEqual([
+      expect.stringContaining('/usr/sbin/chown -R -P "$uid:staff" "$hold/Taskbox.app"'),
+      expect.stringContaining('/usr/sbin/chown "$uid" "$hold" && as_user'),
+    ]);
   });
 });

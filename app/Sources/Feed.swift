@@ -168,7 +168,7 @@ enum Background {
         outage.since = .distantPast
       }
       // macOS can say it's on while launchd can't start it (its app was deleted): register it again, once.
-      let ownCopy = Identity.dev || Bundle.main.bundleURL.resolvingSymlinksInPath().path == Placement.installed
+      let ownCopy = Identity.dev || Placement.places.contains(Bundle.main.bundleURL.resolvingSymlinksInPath().path)
       switch Heal.step(downFor: Date().timeIntervalSince(outage.since ?? Date()), tried: outage.tried, ownCopy: ownCopy) {
       case .wait:
         return .init(text: "taskbox's background process isn't answering (\(why)). It restarts by itself; if this lasts, its log says why.", action: .showLog)

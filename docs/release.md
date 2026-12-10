@@ -8,7 +8,7 @@
 
 Every Mac's Taskbox.app reads that appcast with [Sparkle](https://sparkle-project.org) every hour, installs a newer release by itself and relaunches; the background process restarts on it once no job runs. A candidate takes candidates and releases; a release, releases only. `taskbox update [MAC]` checks now. A Mac takes an update signed by the Sparkle key it pins, or by the same Developer ID team: the two can be changed one at a time, never both at once.
 
-The pkg is for a first install only: its one admin approval links `/usr/local/bin/taskbox` into the app, installs Softnet and records the Mac's account. An admin account updates with no prompt; a standard account is asked for an admin's password by Sparkle.
+The pkg is for a first install only: its one admin approval links `/usr/local/bin/taskbox` into the app, installs Softnet and records the Mac's account. It gives the app to that account where Sparkle can update it with no prompt: `/Applications` for an admin, `~/Applications` for a standard account (or one that keeps Taskbox there already). A standard account on an install from before v4.0.0-rc.6 is asked for an admin's password at each update until it installs the pkg once more.
 
 `release/selftest.sh` and `release/selftest-person.sh` check a fresh install, the candidate's pkg over the last release, and approvals in fresh Tart VMs; run them on a candidate before approving its release run.
 
