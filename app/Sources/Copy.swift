@@ -497,6 +497,10 @@ enum Copy {
   static let appWholeMacNone = "This Mac has no other account yet: add a user for whole-Mac work."
   // app.whole-mac-add (label)
   static let appWholeMacAdd = "Add a user…"
+  // approval.runs (label)
+  static func approvalRuns(command: String) -> String { "runs here as you: \(command)" }
+  // app.person-approve-command (label)
+  static func appPersonApproveCommand(id: String, mac: String, command: String) -> String { "approve \(id) on \(mac), which runs: \(command)" }
   // app.person-offers (label)
   static func appPersonOffers(mac: String, offers: String) -> String { "set \(mac) to offer: \(offers)" }
   // app.offers-none (label)

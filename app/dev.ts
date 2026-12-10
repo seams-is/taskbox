@@ -1,8 +1,8 @@
 // For working on the app without an install: two background processes (startShell) on temp folders, with a
 // fake Tart and a fake Mac, paired over loopback, one job running and one approval waiting. Prints the
 // TASKBOX_SOCKET the app should use, and deletes its folders on Ctrl-C. Usage: bun app/dev.ts
-// mac-a's approval key is the app's own (PersonKey.swift, in the temp folder): its person confirms the pairing in
-// the app's menu, with Touch ID or the password. The box's is a test key.
+// mac-a's approval key is the app's stand-in (PersonKey.swift StandInStore, a software key in the temp folder): its
+// person confirms the pairing in the app's menu, and nothing asks for Touch ID or touches the keychain. The box's is a test key.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/shell/main.ts";
@@ -68,7 +68,7 @@ await here.cli(["pair", `127.0.0.1:${box.port}`]);
 const mine = ((await ask(here.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "box")!.code;
 await box.confirm("mac-a", mine);
 box.agent.shell.addresses["mac-a"] = `127.0.0.1:${here.port}`; // one loopback: the two differ by port
-console.log("Approve the pairing in the window the app opens: check its code matches box's, then Touch ID or the password.");
+console.log("Approve the pairing in the window the app opens: check its code matches box's, then approve (the stand-in key asks nothing).");
 while (here.agent.view().peers[0]?.reach !== "fresh") await Bun.sleep(500);
 await here.cli(["run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "build-1", "--on", "box", "--detach", "--", "long"]);
 await here.cli(["run", "--kind", "host", "--memory", "16", "--whole-mac", "--id", "render-1", "--on", "box", "--", "long"]);

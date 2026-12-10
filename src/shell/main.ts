@@ -197,7 +197,8 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.offers ? [`  ${p.offers}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
-  for (const n of view.needsYou) if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action)}]` : "" }));
+  for (const n of view.needsYou)
+    if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action)}]` : "" }), ...(n.command ? [`  ${say("approval.runs", { command: n.command })}`] : []));
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
 }

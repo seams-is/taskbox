@@ -83,6 +83,7 @@ struct MenuContent: View {
     let on = n.mac == s.name ? nil : n.mac
     VStack(alignment: .leading, spacing: 4) {
       Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").fixedSize(horizontal: false, vertical: true)
+      if let c = n.command { Text(Copy.approvalRuns(command: c)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
       HStack {
         if let item = n.item {
           Button(Copy.appApprove) { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent)
