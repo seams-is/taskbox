@@ -57,7 +57,7 @@ export type StepState = (typeof STEP_STATES)[number];
 // service: Tart and Softnet for VM work (and GitHub jobs), the GitHub connection for GitHub jobs.
 export const NEEDS = ["tools", "github"] as const;
 export type Need = (typeof NEEDS)[number];
-// GitHub's connection also goes through the connect in the person's browser (rows C1-C6): waiting-for-browser while
+// GitHub's connection also goes through the connect in the person's browser (rows GH1-GH6): waiting-for-browser while
 // GitHub's page to make the App is open, then created while taskbox checks the App GitHub sent back. Tart never does.
 export const NEED_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "waiting-for-browser", "created"] as const;
 export type NeedState = (typeof NEED_STATES)[number];
@@ -358,7 +358,7 @@ export type Command =
   | { type: "forget"; by: By; peer: string }
   // Quit: taskbox stops on this Mac (the app's Quit, taskbox quit). Only this Mac quits itself.
   | { type: "quit"; by: By }
-  // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (C1). Again, it starts over.
+  // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (GH1). Again, it starts over.
   | { type: "connect-github"; by: By; org: string };
 
 export type Fact =

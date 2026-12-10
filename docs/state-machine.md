@@ -98,17 +98,17 @@ stateDiagram-v2
   doing --> done: RQ
   waiting_on_you --> done: RQ
   failed --> done: RQ
-  pending --> waiting_for_browser: C1
-  doing --> waiting_for_browser: C1
-  waiting_on_you --> waiting_for_browser: C1
-  failed --> waiting_for_browser: C1
-  done --> waiting_for_browser: C1
-  created --> waiting_for_browser: C1
-  waiting_for_browser --> created: C2
-  waiting_for_browser --> doing: C3
-  created --> doing: C3
-  waiting_for_browser --> failed: C4, C5, C6
-  created --> failed: C4, C5, C6
+  pending --> waiting_for_browser: GH1
+  doing --> waiting_for_browser: GH1
+  waiting_on_you --> waiting_for_browser: GH1
+  failed --> waiting_for_browser: GH1
+  done --> waiting_for_browser: GH1
+  created --> waiting_for_browser: GH1
+  waiting_for_browser --> created: GH2
+  waiting_for_browser --> doing: GH3
+  created --> doing: GH3
+  waiting_for_browser --> failed: GH4, GH5, GH6
+  created --> failed: GH4, GH5, GH6
 ```
 
 | Row | On | From | To |
@@ -116,13 +116,13 @@ stateDiagram-v2
 | RQ | requirement | pending, doing, waiting-on-you, failed, done | pending or doing or waiting-on-you or failed or done |
 | RQ2 | agent-started | done | doing |
 | RQ3 | requirement | waiting-for-browser, created | (same) |
-| C1 | connect-github | pending, doing, waiting-on-you, failed, done, waiting-for-browser, created | waiting-for-browser |
-| C2 | connect-back | waiting-for-browser | created |
-| C3 | connect-made | waiting-for-browser, created | doing |
-| C4 | connect-failed | waiting-for-browser, created | failed |
-| C5 | tick | waiting-for-browser, created | failed |
-| C6 | agent-started | waiting-for-browser, created | failed |
-| C.woke | woke | waiting-for-browser, created | (same) |
+| GH1 | connect-github | pending, doing, waiting-on-you, failed, done, waiting-for-browser, created | waiting-for-browser |
+| GH2 | connect-back | waiting-for-browser | created |
+| GH3 | connect-made | waiting-for-browser, created | doing |
+| GH4 | connect-failed | waiting-for-browser, created | failed |
+| GH5 | tick | waiting-for-browser, created | failed |
+| GH6 | agent-started | waiting-for-browser, created | failed |
+| GH.woke | woke | waiting-for-browser, created | (same) |
 
 ## Admission
 

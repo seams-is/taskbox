@@ -1230,13 +1230,13 @@ describe("Retention: W.files, B.prune", () => {
   });
 });
 
-describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
+describe("Connect GitHub: GH1-GH6, GH.woke, RQ3", () => {
   const ORG = "an-org";
   const APP = "an-org-runners-1f2e";
   const gh = (b: Box) => b.m.settings.needs.github;
   const connect = (b: Box) => b.ok({ type: "connect-github", by: b.me(), org: ORG });
 
-  test("C1: a person here opens GitHub's page to make the App; asked again, it starts over", () => {
+  test("GH1: a person here opens GitHub's page to make the App; asked again, it starts over", () => {
     const b = installed();
     const r = connect(b);
     expect(gh(b)).toMatchObject({ state: "waiting-for-browser", org: ORG, attempt: b.now, until: b.now + CONNECT_MS, detail: say("connect.browser", { org: ORG }) });
@@ -1252,7 +1252,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     new Box().no({ type: "connect-github", by: new Box().me(), org: ORG }, /isn't set up/);
   });
 
-  test("C2, C3: GitHub sends the App back, taskbox checks and keeps it, and GitHub is judged as ever (RQ)", () => {
+  test("GH2, GH3: GitHub sends the App back, taskbox checks and keeps it, and GitHub is judged as ever (RQ)", () => {
     const b = installed();
     connect(b);
     const attempt = b.now;
@@ -1270,7 +1270,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     expect(gh(b).state).toBe("doing");
   });
 
-  test("C4: a connect that fails says what happened and what to do; RQ3: a read meanwhile changes nothing", () => {
+  test("GH4: a connect that fails says what happened and what to do; RQ3: a read meanwhile changes nothing", () => {
     const cases = [
       [{ reason: "timeout" }, say("connect.timeout", { org: ORG })],
       [{ reason: "unreachable", app: APP, why: "GitHub answered 502" }, say("connect.unreachable", { app: APP, why: "GitHub answered 502", org: ORG })],
@@ -1292,7 +1292,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     installed().no({ type: "requirement", need: "tools", state: "created" }, /connect-only/);
   });
 
-  test("C5: the connect's lease runs out: 11 minutes in the browser, 2 to check what came back", () => {
+  test("GH5: the connect's lease runs out: 11 minutes in the browser, 2 to check what came back", () => {
     const b = installed();
     connect(b);
     b.tick(CONNECT_MS - S);
@@ -1306,7 +1306,7 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.slow", { org: ORG }) });
   });
 
-  test("C6: taskbox restarting ends the connect; C.woke: a sleep moves its time on", () => {
+  test("GH6: taskbox restarting ends the connect; GH.woke: a sleep moves its time on", () => {
     const b = installed();
     connect(b);
     const until = gh(b).until!;
@@ -1315,7 +1315,20 @@ describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
     b.tick(2 * M);
     expect(gh(b).state).toBe("waiting-for-browser");
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
-    expect(r.fired).toContain("C6(github)");
+    expect(r.fired).toContain("GH6(github)");
     expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.restarted", { org: ORG }) });
   });
+});
+
+// One id names one thing across the engine and the generated spec: a row id is reused only by the same row
+// declared for another trigger or state (one dimension), and the computed and observed transitions have ids of
+// their own. Session's rows are its observed transitions, taken as rows, so they share their ids.
+test("every row and transition id names one thing", () => {
+  const dims = new Map<string, Set<string>>();
+  for (const r of ROWS) dims.set(r.id, (dims.get(r.id) ?? new Set()).add(r.dim));
+  expect([...dims].filter(([, d]) => d.size > 1).map(([id]) => id)).toEqual([]);
+  const computed = [...CAPACITY_TRANSITIONS, ...HEALTH_TRANSITIONS, ...REACH_TRANSITIONS, ...SESSION_TRANSITIONS].map((t) => t.id);
+  expect(computed.filter((id, i) => computed.indexOf(id) !== i)).toEqual([]);
+  const clash = computed.filter((id) => dims.has(id) && !(SESSION_TRANSITIONS.some((t) => t.id === id) && dims.get(id)!.has("session")));
+  expect(clash).toEqual([]);
 });
