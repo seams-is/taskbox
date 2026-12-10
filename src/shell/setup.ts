@@ -202,7 +202,8 @@ export const steps = (a: Agent): StepView[] => SETUP_STEPS.map((s) => ({ step: s
 // when the person looks (the recheck op). Each judging is recorded with its time, even when nothing changed.
 const AGAIN_MS: Record<Need, Partial<Record<NeedState, number>>> = {
   tools: { "waiting-on-you": 15_000, failed: 60_000, done: Infinity },
-  github: { "waiting-on-you": 15_000, failed: 60_000, done: 60_000 },
+  // While GitHub's page is open in the browser the connect has the word (RQ3): only a forced read goes ahead.
+  github: { "waiting-on-you": 15_000, failed: 60_000, done: 60_000, "waiting-for-browser": Infinity, created: Infinity },
 };
 const judging = new WeakMap<Agent, { busy: Map<Need, Promise<void>>; tried: Partial<Record<Need, number>> }>();
 export async function resumeNeeds(a: Agent, h: SetupHost, now: number, force: readonly Need[] = []): Promise<void> {

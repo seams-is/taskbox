@@ -3,7 +3,7 @@
 import { say } from "../copy/copy.ts";
 import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
-import { isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
+import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
 
 export const CAPACITY_TRANSITIONS = [
   { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
@@ -197,8 +197,10 @@ export function offerRows(m: Model): OfferRow[] {
     if (!need) return { type, state: "active", detail: type === "github" ? (gh.detail ?? "") : "", action: "", needsYou: false, ...read };
     if (need === "tools" && onVm) return { type, state: "waiting-for-setup", detail: "waiting for VM work", action: "", needsYou: false };
     const n = m.settings.needs[need];
-    const action = n.state === "failed" ? "" : NEED_INFO[need].action; // failed: taskbox tries again by itself
-    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "waiting-on-you", ...read };
+    // failed: taskbox tries again by itself; connecting: the person is at it in the browser, whose page says what to do.
+    const connecting = CONNECTING.includes(n.state);
+    const action = n.state === "failed" || connecting ? "" : NEED_INFO[need].action;
+    return { type, state: n.state === "failed" ? "error" : "waiting-for-setup", detail: needText(m, need), action, needsYou: n.state === "waiting-on-you" || n.state === "waiting-for-browser", ...read };
   });
 }
 

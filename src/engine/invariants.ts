@@ -4,9 +4,9 @@
 import { load } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
-import { KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
+import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_CHECK_MS, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
-import { ACTIVE, ADMISSION, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
+import { ACTIVE, ADMISSION, CONNECTING, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
 
 interface StepContext {
@@ -259,6 +259,23 @@ export const INVARIANTS: { n: number; name: string; check: Check }[] = [
       return took && !w ? `${took.id} is whole-Mac work, taken with no account for it` : undefined;
     },
   },
+  {
+    // GitHub's page to make an App opens only when a person here asked (C1), and a connect under way is GitHub's,
+    // with its attempt and a lease no longer than the browser's time; Tart's need never connects.
+    n: 23, name: "GitHub is connected only when a person here asks",
+    check: (m, c) => {
+      if (CONNECTING.includes(m.settings.needs.tools.state)) return `Tart's need is ${m.settings.needs.tools.state}`;
+      const g = m.settings.needs.github;
+      const on = CONNECTING.includes(g.state);
+      if (on !== (g.attempt !== undefined && g.until !== undefined)) return `GitHub's need is ${g.state} ${on ? "without" : "with"} a connect under way`;
+      if (on && g.until! > c.now + CONNECT_MS) return "the connect's lease reaches past the browser's time";
+      const e = c.event;
+      const asked = e.type === "connect-github" && isCommand(e) && e.by.mac === m.self.name;
+      if (c.effects.some((x) => x.do === "connect-github") && !asked) return "GitHub's page opened with no one here asking";
+      if (g.state === "waiting-for-browser" && g.attempt !== c.prev.settings.needs.github.attempt && !asked) return "a connect started with no one here asking";
+      return undefined;
+    },
+  },
 ];
 
 export function checkInvariants(m: Model, c: StepContext): Broken[] {
@@ -277,6 +294,7 @@ export function checkTables(): string[] {
     item: ITEM,
     service: SERVICE,
     pairing: PAIRING,
+    need: NEED_STATES,
   };
   const out: string[] = [];
   for (const r of ROWS) {

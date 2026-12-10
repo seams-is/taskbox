@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { type Code, history, historyQuery, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
+import { type Code, history, historyQuery, type NeedRec, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
@@ -28,7 +28,7 @@ import { checkNow, dropOldUpdater, Restarter } from "./update/restart.ts";
 import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
 import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
 import { checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
-import { proveGithub, realGithubSys } from "./setup/github.ts";
+import { type Connector, githubConnector, proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
@@ -41,6 +41,9 @@ export const SHELL_VERSION = "4.0.0-rc.5";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
+// What the CLI follows of GitHub's connection: its state, its words and the org it is for. Never the connect's attempt.
+const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.detail } : {}), ...(g.org ? { org: g.org } : {}) });
+
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   const viewOf = () => {
     const shown = shownItems(a.model, a.now);
@@ -68,6 +71,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       notices: a.notices,
       offers: a.model.settings.offers,
       caps: a.model.settings.caps,
+      // GitHub's connection as the engine has it: the connect under way, or the last read (taskbox connect github).
+      github: githubOf(a.model.settings.needs.github),
       // A change the command line asked for that needs the person here: Taskbox asks them, and answers.
       ...(a.asking ? { asking: a.asking } : {}),
       // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
@@ -332,6 +337,7 @@ export interface ShellParts {
   update?(): Promise<Record<string, unknown>>; // taskbox update here: Taskbox's Sparkle checks now
   about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
   restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
+  connect?: Connector; // Connect GitHub in the person's browser (setup/github.ts)
   made?(a: Agent): void; // the agent, before it starts: the restarter reads its model from it
   // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
   exit?(): void;
@@ -349,6 +355,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
+    ...(p.connect ? { connect: p.connect } : {}),
     update: p.update ?? (async () => ({ ok: false, why: `taskbox on ${await p.host.name()} isn't running from its installed app, so it doesn't update itself. Install it from its pkg` })),
   });
   made = agent;
@@ -465,7 +472,8 @@ export async function runAgent(exe: string): Promise<never> {
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
+      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log,
+      connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).

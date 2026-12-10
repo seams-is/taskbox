@@ -3,9 +3,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, SESSION_TRANSITIONS, step, capacity, health,
-  type Model, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
+  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
 } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S, T0 } from "./engine-kit.ts";
+import { say } from "../src/copy/copy.ts";
 
 afterAll(() => {
   const missing = [...new Set(ROWS.map((r) => r.id))].filter((id) => !FIRED.has(id));
@@ -1226,5 +1227,95 @@ describe("Retention: W.files, B.prune", () => {
     expect(r.refused).toBeUndefined();
     expect(r.model.items).toEqual({});
     expect(r.effects).toEqual([{ do: "remove-folder", id: "old" }]);
+  });
+});
+
+describe("Connect GitHub: C1-C6, C.woke, RQ3", () => {
+  const ORG = "an-org";
+  const APP = "an-org-runners-1f2e";
+  const gh = (b: Box) => b.m.settings.needs.github;
+  const connect = (b: Box) => b.ok({ type: "connect-github", by: b.me(), org: ORG });
+
+  test("C1: a person here opens GitHub's page to make the App; asked again, it starts over", () => {
+    const b = installed();
+    const r = connect(b);
+    expect(gh(b)).toMatchObject({ state: "waiting-for-browser", org: ORG, attempt: b.now, until: b.now + CONNECT_MS, detail: say("connect.browser", { org: ORG }) });
+    expect(r.effects).toEqual([{ do: "connect-github", org: ORG, attempt: b.now }]);
+    // The menu says what the person does in the browser, with no button: they are already at it.
+    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX, text: `GitHub jobs: ${say("connect.browser", { org: ORG })}`, action: "" });
+    b.at(S);
+    connect(b);
+    expect(gh(b).attempt).toBe(b.now);
+    b.no({ type: "connect-github", by: b.me(), org: "not/an-org" }, /isn't a GitHub org name/);
+    const off = installed({ ...ALL_OFFERS, github: false });
+    off.no({ type: "connect-github", by: off.me(), org: ORG }, /doesn't offer GitHub jobs/);
+    new Box().no({ type: "connect-github", by: new Box().me(), org: ORG }, /isn't set up/);
+  });
+
+  test("C2, C3: GitHub sends the App back, taskbox checks and keeps it, and GitHub is judged as ever (RQ)", () => {
+    const b = installed();
+    connect(b);
+    const attempt = b.now;
+    b.no({ type: "connect-back", attempt: attempt - 1 }, /earlier connect/);
+    b.at(M).ok({ type: "connect-back", attempt });
+    expect(gh(b)).toMatchObject({ state: "created", until: b.now + CONNECT_CHECK_MS, detail: say("connect.checking") });
+    b.ok({ type: "connect-made", attempt, slug: APP });
+    expect(gh(b)).toEqual({ state: "doing", org: ORG, at: T0, detail: say("connect.made", { app: APP }) });
+    b.ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: `${APP}: it isn't installed on ${ORG}` });
+    b.ok({ type: "requirement", need: "github", state: "done", detail: `${APP} on ${ORG}, 2 repositories` });
+    expect(gh(b)).toMatchObject({ state: "done", org: ORG });
+    // The org's App was there already, and GitHub takes it: kept, straight from the browser's wait.
+    connect(b);
+    b.ok({ type: "connect-made", attempt: b.now, slug: APP });
+    expect(gh(b).state).toBe("doing");
+  });
+
+  test("C4: a connect that fails says what happened and what to do; RQ3: a read meanwhile changes nothing", () => {
+    const cases = [
+      [{ reason: "timeout" }, say("connect.timeout", { org: ORG })],
+      [{ reason: "unreachable", app: APP, why: "GitHub answered 502" }, say("connect.unreachable", { app: APP, why: "GitHub answered 502", org: ORG })],
+      [{ reason: "refused", app: APP, why: "the App has a webhook" }, say("connect.refused", { app: APP, why: "the App has a webhook", org: ORG })],
+      [{ reason: "wrong-account", app: APP, owner: "someone" }, say("connect.wrong-account", { app: APP, owner: "someone", org: ORG })],
+    ] as const;
+    for (const [why, words] of cases) {
+      const b = installed();
+      connect(b);
+      const r = b.ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "GitHub isn't connected yet" });
+      expect(r.fired).toEqual(["RQ3(github)"]);
+      expect(gh(b).state).toBe("waiting-for-browser");
+      b.ok({ type: "connect-back", attempt: b.now });
+      b.ok({ type: "connect-failed", attempt: b.now, ...why } as Event);
+      expect(gh(b)).toEqual({ state: "failed", org: ORG, at: T0, detail: words });
+      expect(words).toMatch(/taskbox connect github an-org again/);
+    }
+    // Only the connect gives its own states.
+    installed().no({ type: "requirement", need: "tools", state: "created" }, /only a connect/);
+  });
+
+  test("C5: the connect's lease runs out: 11 minutes in the browser, 2 to check what came back", () => {
+    const b = installed();
+    connect(b);
+    b.tick(CONNECT_MS - S);
+    expect(gh(b).state).toBe("waiting-for-browser");
+    b.tick(S);
+    expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.timeout", { org: ORG }) });
+    expect(gh(b).until).toBeUndefined();
+    connect(b);
+    b.ok({ type: "connect-back", attempt: b.now });
+    b.tick(CONNECT_CHECK_MS);
+    expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.slow", { org: ORG }) });
+  });
+
+  test("C6: taskbox restarting ends the connect; C.woke: a sleep moves its time on", () => {
+    const b = installed();
+    connect(b);
+    const until = gh(b).until!;
+    b.at(10 * M).ok({ type: "woke", slept: 10 * M });
+    expect(gh(b).until).toBe(until + 10 * M);
+    b.tick(2 * M);
+    expect(gh(b).state).toBe("waiting-for-browser");
+    const r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
+    expect(r.fired).toContain("C6(github)");
+    expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.restarted", { org: ORG }) });
   });
 });

@@ -6,10 +6,10 @@ import { say } from "../copy/copy.ts";
 import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
 import {
-  ASK_MS, CODE_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
+  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
+import { ACTIVE, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -129,6 +129,8 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
 }
 
 export const freshSetup = (): Model["install"]["setup"] => Object.fromEntries(SETUP_STEPS.map((s) => [s, { state: "pending" as StepState }])) as Model["install"]["setup"];
+// What the shell's judging may say of a need: anything but the connect's own states.
+const JUDGED = NEED_STATES.filter((s) => !CONNECTING.includes(s));
 export const freshNeeds = (): Model["settings"]["needs"] => Object.fromEntries(NEEDS.map((n) => [n, { state: "pending" as NeedState }])) as Model["settings"]["needs"];
 
 // --- Install ---------------------------------------------------------------------------------------------
@@ -278,6 +280,74 @@ export function sweep(c: Ctx): void {
   for (const v of c.m.facts.vms) if (v.taskbox && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: "leak: no item owns it" });
 }
 
+// --- Connect GitHub --------------------------------------------------------------------------------------
+
+// Connect GitHub, at this Mac only: GitHub's page to make the App opens in the person's browser (waiting-for-browser),
+// GitHub sends the App back and taskbox checks it (created), and once it is kept the GitHub need is judged as ever
+// (doing, then waiting-on-you until the person installs it, then done). Asked again, a connect starts over; its
+// facts name the connect they belong to, so an earlier one's are refused.
+const GITHUB_ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const gh = (c: Ctx) => c.m.settings.needs.github;
+const ours = (c: Ctx) => (gh(c).attempt === E<"connect-back" | "connect-made" | "connect-failed">(c).attempt ? undefined : "from an earlier connect");
+// The connect ends, here or the way it failed: its lease and attempt go with it.
+const ended = (c: Ctx, detail: string) => {
+  const { attempt: _a, until: _u, ...rest } = gh(c);
+  c.m.settings.needs.github = { ...rest, detail };
+};
+function failedText(c: Ctx): string {
+  const e = E<"connect-failed">(c);
+  const org = gh(c).org!;
+  switch (e.reason) {
+    case "timeout":
+      return say("connect.timeout", { org });
+    case "unreachable":
+      return say("connect.unreachable", { app: e.app, why: e.why, org });
+    case "refused":
+      return say("connect.refused", { app: e.app, why: e.why, org });
+    case "wrong-account":
+      return say("connect.wrong-account", { app: e.app, owner: e.owner, org });
+  }
+}
+function connectRows(): Row[] {
+  return [
+    {
+      id: "C1", dim: "need", on: ["connect-github"], from: NEED_STATES, to: "waiting-for-browser",
+      guard: (c) => {
+        const org = E<"connect-github">(c).org;
+        if (c.key !== "github") return "only GitHub is connected";
+        if (!c.m.install.account) return "taskbox isn't set up on this Mac";
+        if (!c.m.settings.offers.github) return say("connect.not-offered");
+        return GITHUB_ORG.test(org) ? undefined : say("connect.bad-org", { org: org.slice(0, 60) });
+      },
+      run: (c) => {
+        const org = E<"connect-github">(c).org;
+        c.m.settings.needs.github = { ...gh(c), org, attempt: c.now, until: c.now + CONNECT_MS, detail: say("connect.browser", { org }) };
+        c.out.push({ do: "connect-github", org, attempt: c.now });
+      },
+    },
+    {
+      id: "C2", dim: "need", on: ["connect-back"], from: ["waiting-for-browser"], to: "created", guard: ours,
+      run: (c) => void Object.assign(gh(c), { until: c.now + CONNECT_CHECK_MS, detail: say("connect.checking") }),
+    },
+    { id: "C3", dim: "need", on: ["connect-made"], from: CONNECTING, to: "doing", guard: ours, run: (c) => ended(c, say("connect.made", { app: E<"connect-made">(c).slug })) },
+    { id: "C4", dim: "need", on: ["connect-failed"], from: CONNECTING, to: "failed", guard: ours, run: (c) => ended(c, failedText(c)) },
+    // The lease ran out: the browser never sent the App back, or checking it took too long.
+    {
+      id: "C5", dim: "need", on: ["tick"], from: CONNECTING, to: "failed",
+      guard: (c) => (c.now >= (gh(c).until ?? 0) ? undefined : "the connect has time left"),
+      run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! })),
+    },
+    // taskbox restarted: the page that waited for GitHub went with it.
+    { id: "C6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "only GitHub is connected"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! })) },
+    // The Mac slept: the connect's time moves on by it, as the shell's own wait does.
+    {
+      id: "C.woke", dim: "need", on: ["woke"], from: CONNECTING, to: KEEP,
+      guard: (c) => asleep(c) ?? (c.key === "github" ? undefined : "only GitHub is connected"),
+      run: (c) => void (gh(c).until! += E<"woke">(c).slept),
+    },
+  ];
+}
+
 // --- Setup steps -----------------------------------------------------------------------------------------
 
 // A step may stay where it is with a new detail (what it waits for, or why it failed, changed); done is final.
@@ -308,10 +378,11 @@ const setupRows: Row[] = [
       c.m.install.setup[E<"setup-step">(c).step].detail = d;
     },
   },
-  // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer.
+  // What a service needs, judged by the shell whenever it likes: met, waiting, failed, or met no longer. While
+  // GitHub is being connected in the browser, the connect's rows write it instead (RQ3, C1-C6).
   {
-    id: "RQ", dim: "need", on: ["requirement"], from: NEED_STATES, to: (c) => E<"requirement">(c).state, reaches: NEED_STATES,
-    guard: (c) => (c.m.install.account ? undefined : "taskbox isn't set up on this Mac"),
+    id: "RQ", dim: "need", on: ["requirement"], from: JUDGED, to: (c) => E<"requirement">(c).state, reaches: JUDGED,
+    guard: (c) => (!c.m.install.account ? "taskbox isn't set up on this Mac" : CONNECTING.includes(E<"requirement">(c).state) ? "only a connect is in the browser" : undefined),
     run: (c) => {
       const e = E<"requirement">(c);
       if (e.detail) c.m.settings.needs[e.need].detail = e.detail;
@@ -327,6 +398,9 @@ const setupRows: Row[] = [
     guard: (c) => (c.key === "github" ? undefined : "only GitHub's connection changes away from this Mac"),
     run: (c) => void (c.m.settings.needs.github.detail = "checking the GitHub connection"),
   },
+  // A read of GitHub that lands while the connect is under way changes nothing: the connect has the word until it ends.
+  { id: "RQ3", dim: "need", on: ["requirement"], from: CONNECTING, to: KEEP },
+  ...connectRows(),
 ];
 
 // --- Admission -------------------------------------------------------------------------------------------
@@ -1073,7 +1147,7 @@ export function keyOf(dim: RowDim, e: Event): string | undefined {
     case "setup":
       return x.step;
     case "need":
-      return (e as Partial<{ need: Need }>).need;
+      return e.type.startsWith("connect-") ? "github" : (e as Partial<{ need: Need }>).need;
     default:
       return "";
   }
