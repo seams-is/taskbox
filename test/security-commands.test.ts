@@ -101,10 +101,10 @@ describe("a paired Mac sends only commands", () => {
   test("a command done only at the box itself is refused from a paired Mac, and says where to do it", async () => {
     const { b, c } = await three();
     const here = (Object.keys(SENDERS) as Command["type"][]).filter((t) => SENDERS[t] === "here");
-    expect(here.sort()).toEqual(["cancel-pairing", "cancel-setup", "confirm-code", "forget", "pair", "quit", "remove", "set-offers", "set-up-again", "set-whole-mac"]);
+    expect(here.sort()).toEqual(["cancel-pairing", "cancel-setup", "confirm-code", "connect-github", "forget", "pair", "quit", "remove", "set-offers", "set-up-again", "set-whole-mac"]);
     for (const type of here) {
       const before = state(b);
-      const r = await c.agent.remote("taskbox-1", { type, peer: "mac-a", id: "job-a1", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
+      const r = await c.agent.remote("taskbox-1", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
       expect(r.ok).toBe(false);
       // A person's action is first refused for want of that person's yes, before it reaches the engine.
       if (!["confirm-code", "remove", "set-up-again"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, `${type} is done at taskbox-1 itself, in Taskbox or with taskbox there: another Mac can't ask for it`]);
