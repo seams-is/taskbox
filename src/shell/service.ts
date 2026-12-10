@@ -11,7 +11,7 @@ import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./a
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
-import { appPersonKey, type DeviceKey, enclaveKey } from "./keys.ts";
+import { appPersonKey, type DeviceKey, enclaveKey, PersonReader, personFailing } from "./keys.ts";
 import { type Handover, HANDOVER_FILES } from "./handover.ts";
 import type { Proof } from "./person.ts";
 import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
@@ -23,7 +23,7 @@ import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
-import { APP } from "./update/app.ts";
+import type { AppTrust } from "./update/app.ts";
 import { DEV } from "./dev.ts";
 import { bundleOf, vanished } from "./placement.ts";
 import { checkNow, dropOldUpdater, Restarter } from "./update/restart.ts";
@@ -175,6 +175,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(a.d.lifecycle.plan ? { ok: true, ...(await a.d.lifecycle.plan()) } : { ok: false, why: say("remove.data-unread") });
         return end();
       case "recheck":
+        h.recheckPerson?.();
         void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
         write({ ok: true });
         return end();
@@ -451,29 +452,33 @@ export async function runAgent(exe: string): Promise<never> {
   };
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
-  const app = DEV ? bundleOf(exe) ?? "" : APP;
+  // Only ever the app the running engine is inside: never another Taskbox.app found in ~/Applications. A
+  // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
+  const app = bundleOf(exe) ?? "";
+  const trust: AppTrust = DEV ? "stand-in" : "release";
   const host = { ...base, facts: async () => {
     const f = await base.facts();
     const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");
-    if (personNow?.changed || signing) void readPerson();
-    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...(personNow?.changed ? ["person-key" as const] : []), ...(signing ? ["person-handover" as const] : [])] };
+    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing)] };
+  }, recheckPerson: () => {
+    const k = reader.now;
+    if (!k || k.changed || k.handover?.state === "due") void reader.again(true);
   } };
   const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
     log(say("agent.cant-start", { why: key.why }));
     process.exit(1);
   }
-  // The person key, from the app, which alone reads it from its protected keychain. Read again while there is
-  // none yet or it is changed (Needs you: the person accepts it in the app, and the next read finds it accepted).
-  let personNow: { key: string; changed?: true; handover?: Handover } | undefined;
-  let reading: Promise<void> | undefined;
-  const readPerson = () => (reading ??= appPersonKey(realRun, app, home).then((k) => void (personNow = k)).finally(() => (reading = undefined)));
-  await readPerson();
+  // The person key, from the app, which alone reads it from its protected keychain. Read again, at most once a
+  // minute, while there is none yet or it is changed (Needs you: the person accepts it in the app, which asks for
+  // a read at once), and while its handover is due.
+  const reader = new PersonReader(() => appPersonKey(realRun, app, home, { trust, log }), realClock.now);
+  await reader.again(true);
   // The old key's handover, while its files are there: the agent deletes them once it is done (handover.ts).
-  const handover = () => (HANDOVER_FILES.some((f) => existsSync(join(paths.key, f))) ? personNow?.handover : undefined);
+  const handover = () => (HANDOVER_FILES.some((f) => existsSync(join(paths.key, f))) ? reader.now?.handover : undefined);
   const person = () => {
-    if (!personNow || personNow.changed) void readPerson();
-    return personNow?.changed ? undefined : personNow?.key;
+    if (!reader.now || reader.now.changed) void reader.again();
+    return reader.now?.changed ? undefined : reader.now?.key;
   };
   // Only the pinned Tart that setup downloaded, by its full path. VM work waits on the softnet check until the
   // pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
@@ -489,7 +494,7 @@ export async function runAgent(exe: string): Promise<never> {
     shell?.stop();
     process.exit(RESTART_EXIT);
   };
-  const restarter = DEV ? undefined : new Restarter({ run: realRun, app: APP, version: SHELL_VERSION, model: () => agent!.model, log, restart });
+  const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),

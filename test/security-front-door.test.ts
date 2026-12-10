@@ -184,8 +184,45 @@ describe("paired Macs", () => {
     a.host.f.addresses = { "100.64.0.9": true };
     a.host.f.names = { "the-box": "100.64.0.9" };
     await a.agent.turn();
+    await settle();
     expect(a.agent.shell.addresses["the-box"]).toBe("100.64.0.9");
+    expect(a.logs).toContain("the-box is at a new tailnet address, 100.64.0.9: Tailscale no longer lists 100.64.0.2");
     expect(await a.agent.readPeer("the-box")).toBeUndefined();
+  });
+
+  test("another machine given a paired Mac's name gets only a status read, and the address stays until the real one answers", async () => {
+    const { clock, net, a, b } = await two();
+    await pair(a, b);
+    const key = a.agent.model.peers["the-box"]!.key;
+    // Another taskbox Mac, its own keys, called the-box too (shared in from another tailnet, or newly joined).
+    const other = mac("the-box", { clock, net: new Net() });
+    await other.agent.start({ loop: false });
+    installed(other.agent);
+    net.agents.set("100.64.0.9", other.agent);
+    net.agents.set("100.64.0.2", b.agent);
+    a.agent.shell.addresses["the-box"] = "100.64.0.2";
+    a.host.f.addresses = { "100.64.0.9": true };
+    a.host.f.names = { "the-box": "100.64.0.9" };
+    const sent = net.sent.length;
+    await a.agent.turn();
+    await settle();
+    await a.agent.turn();
+    await settle();
+    expect(a.agent.shell.addresses["the-box"]).toBe("100.64.0.2");
+    expect(net.sent.slice(sent).map((e) => JSON.parse(e.m).kind)).toEqual(["status", "status"]);
+    expect(a.agent.model.peers["the-box"]).toMatchObject({ pairing: "paired", key });
+    expect(a.logs.filter((l) => l.includes("isn't the the-box paired with this Mac"))).toHaveLength(1);
+    // A command goes to the address kept, never to the other machine.
+    const before = net.sent.length;
+    expect((await a.agent.remote("the-box", { type: "pause" })).ok).toBe(true);
+    expect(net.sent.length).toBeGreaterThan(before);
+    expect(b.agent.model.admission.state).toBe("paused");
+    expect(other.agent.model.admission.state).not.toBe("paused");
+    // Nothing answers at the new address: it isn't kept either.
+    net.down.add("100.64.0.9");
+    await a.agent.turn();
+    await settle();
+    expect(a.agent.shell.addresses["the-box"]).toBe("100.64.0.2");
   });
 });
 

@@ -11,9 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { status, step, stored } from "../src/engine/index.ts";
 import { realHost } from "../src/shell/host.ts";
+import { appPersonKey, PersonReader, personFailing } from "../src/shell/keys.ts";
+import { CODESIGN } from "../src/shell/update/app.ts";
 import type { Runner } from "../src/shell/run.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { bigItems } from "./bench-kit.ts";
+import { keyPair } from "./sshsig.ts";
 import { ALL_OFFERS, BOX, installed } from "./engine-kit.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
@@ -105,6 +108,30 @@ test.serial("count: an idle turn spawns at most 3 processes", async () => {
   expect(per).toBeGreaterThan(0);
   expect(per).toBeLessThanOrEqual(3);
 }, LONG);
+
+// The person key's part of a turn (service.ts host.facts): while the key is changed and not accepted, or its
+// handover is due and dismissed, each read runs codesign and the app. Today: one read a minute, so over ten
+// minutes of 5 s turns 20 spawns, not 240.
+test("count: a changed person key or a handover due runs the app at most once a minute", async () => {
+  const PERSON = keyPair({ app: "ssh:taskbox-person" }).key;
+  let spawns = 0;
+  const run: Runner = async (argv) => {
+    spawns++;
+    return { code: 0, stdout: argv[0] === CODESIGN ? "" : `changed ${PERSON}\nhandover-due\n`, stderr: "", timedOut: false, tooBig: false };
+  };
+  let now = 0;
+  const reader = new PersonReader(() => appPersonKey(run, "/Applications/Taskbox.app", tmpdir(), { trust: "release" }), () => now);
+  await reader.again(true);
+  const before = spawns;
+  for (let t = 0; t < 120; t++) {
+    expect(personFailing(reader, true)).toEqual(["person-key", "person-handover"]);
+    await Promise.resolve();
+    now += 5000;
+  }
+  const per = spawns - before;
+  console.log(`bench: ${per} spawns for the person key in ten minutes of turns`);
+  expect(per).toBeLessThanOrEqual(2 * 10);
+});
 
 // Today about 75 MB for 5,000 items and three peers.
 test.serial("memory: a 5,000-item model with three peers holds at most 250 MB", async () => {
