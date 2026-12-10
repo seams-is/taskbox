@@ -1,7 +1,7 @@
 // Each item's work folder on the box, inside the folder the shell gives it: src/ (the code it runs), log, and
 // outputs.tar once it ends. The code goes when the item ends; the rest 7 days later (24 h for a private job, or
 // once fetched), when the engine says so (W.files: remove-folder).
-import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { plain } from "../plain.ts";
 import type { Procs } from "./proc.ts";
@@ -20,6 +20,7 @@ export const folderIn = (dir: string): Folder => ({ dir, src: join(dir, "src"), 
 // A fresh src/: code and outputs left by an earlier try of the same item go first.
 export function freshFolder(dir: string): Folder {
   const f = folderIn(dir);
+  closeLog(f);
   rmSync(f.src, { recursive: true, force: true });
   rmSync(f.outputs, { force: true });
   mkdirSync(f.src, { recursive: true, mode: 0o700 });
@@ -32,16 +33,39 @@ export const ERR = "\u0002";
 export const NOTE = "\u0003";
 export const plainLog = (text: string) => text.replace(/^[\u0002\u0003]/gm, "");
 
+// Each running item's log stays open, one descriptor, so a chatty job costs one write a line, not an open, a
+// write and a close. closeLog when its run ends; past LOGS_OPEN the oldest is closed, and reopens if it writes.
+const logs = new Map<string, number>();
+export const LOGS_OPEN = 64;
+
+function shut(log: string): void {
+  const fd = logs.get(log);
+  if (fd === undefined) return;
+  logs.delete(log);
+  try {
+    closeSync(fd);
+  } catch {}
+}
+export const closeLog = (f: Folder) => shut(f.log);
+export const openLogs = () => [...logs.keys()];
 // A line goes in made plain (plain.ts), so the job can't forge a mark or put escapes in front of whoever reads it.
 export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeof NOTE = ""): void {
   try {
-    appendFileSync(f.log, `${mark}${plain(line)}\n`, { mode: 0o600 });
+    let fd = logs.get(f.log);
+    if (fd === undefined) {
+      fd = openSync(f.log, "a", 0o600);
+      logs.set(f.log, fd);
+      if (logs.size > LOGS_OPEN) shut(logs.keys().next().value!);
+    }
+    writeSync(fd, `${mark}${plain(line)}\n`);
   } catch {
     // The folder went (removed by hand): the line still reached the stream.
+    closeLog(f);
   }
 }
 
-export const dropSource = (f: Folder) => rmSync(f.src, { recursive: true, force: true });
+// The run ended: its code goes, and its log is closed.
+export const dropSource = (f: Folder) => (closeLog(f), rmSync(f.src, { recursive: true, force: true }));
 
 // The submitting side: a repo at one commit, as a tar archive. Apple's git, by full path.
 export async function packRepo(p: Procs, repo: string, commit: string, out: string): Promise<string | undefined> {
