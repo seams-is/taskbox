@@ -4,14 +4,17 @@
 // URL from outside before the engine may call it live, then keeps checking. The token of a named tunnel goes
 // in on stdin, never as an argument, and is never written to disk. The server and its code are a guest user's
 // of their own, with no sudo; cloudflared runs as admin, so the server can't read the token from it.
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { say } from "../../copy/copy.ts";
+import { sizeText, SOURCE_MAX } from "../limits.ts";
 import type { Service } from "../../engine/index.ts";
 import type { ExecutorCtx, Payload } from "../effects.ts";
 import type { WorkDeps } from "./deps.ts";
 import { appendLog, freshFolder } from "./folder.ts";
 import { OWN_VM } from "./guard.ts";
-import { imageProblem } from "./order.ts";
+import { imageProblem, serveFolderProblem } from "./order.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { type Child, exitText, type Procs } from "./proc.ts";
 import { GUEST, type VmExecutor, type VmRun } from "./vm.ts";
@@ -58,6 +61,8 @@ export function serveOrderOf(p: Payload | undefined): ServeOrder | string {
     if (!s || typeof s !== "object") return "the source is a folder or a repo";
     if ("dir" in s) {
       if (typeof s.dir !== "string" || !s.dir.startsWith("/") || Object.keys(s).length !== 1) return "the folder must be a full path";
+      const wide = serveFolderProblem(s.dir, homedir());
+      if (wide) return wide;
     } else if (typeof s.repo !== "string" || !/^https:\/\/[^\s'"]+$/.test(s.repo) || typeof s.ref !== "string" || !REF.test(s.ref) || s.ref.startsWith("-")) {
       return "the repo must be an https URL, at a commit, branch or tag";
     }
@@ -181,8 +186,11 @@ export class Services {
     if (!u.ok) return `the server's user couldn't be made in the VM: ${u.stderr.trim().slice(0, 200)}`;
     if (src && "dir" in src) {
       const tar = join(run.f!.dir, "code.tar");
-      const p = await this.d.procs.run({ argv: ["/usr/bin/tar", "-cf", tar, "--exclude", ".git", "-C", src.dir, "."], env: SYS_ENV, timeoutMs: 10 * 60_000 });
+      // Dotfiles stay here (.git, .env, .ssh): '.?*' matches each, and not the folder itself, ".".
+      const p = await this.d.procs.run({ argv: ["/usr/bin/tar", "-cf", tar, "--exclude", ".?*", "-C", src.dir, "."], env: SYS_ENV, timeoutMs: 10 * 60_000 });
       if (!p.ok) return `the folder couldn't be packed: ${p.stderr.trim().slice(0, 200)}`;
+      const size = statSync(tar).size;
+      if (size > SOURCE_MAX) return rmSync(tar, { force: true }), say("serve.too-big", { dir: src.dir, size: sizeText(size), max: sizeText(SOURCE_MAX) });
       const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", WORK], 10 * 60_000, { stdin: { file: tar } });
       rmSync(tar, { force: true });
       return r.ok ? (this.x.note(run, `code in from ${src.dir}`), undefined) : `the code couldn't be sent in: ${r.stderr.trim().slice(0, 200)}`;

@@ -2,13 +2,14 @@
 // (an event, a turn of the clock, or a cascade from another row), the states it leaves, the state it reaches,
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
+import { say } from "../copy/copy.ts";
 import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, offeredKinds, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
 import {
   ASK_MS, CODE_MS, ENDING_MS, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, WORK_KINDS } from "./types.ts";
+import { ACTIVE, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "session" | "box";
@@ -352,7 +353,7 @@ const admissionRows: Row[] = [
 
 // --- Items -----------------------------------------------------------------------------------------------
 
-function accepts(m: Model, s: ItemSpec): string | undefined {
+function accepts(m: Model, s: ItemSpec, from: string): string | undefined {
   if (!ID.test(s.id)) return "an item id is 1 to 64 letters, digits, dots, dashes or underscores";
   if (m.services[s.id]) return `${s.id} is a service's id`;
   if (!takesWork(m)) return "taskbox isn't set up on this Mac, so it takes no work";
@@ -360,9 +361,12 @@ function accepts(m: Model, s: ItemSpec): string | undefined {
   if (s.kind === "host" ? !o.host : s.github ? !o.github : !o.vm) return `this Mac doesn't offer ${s.kind === "host" ? "host work" : s.github ? "GitHub jobs" : "VM work"}`;
   if (s.wholeMac && (s.kind !== "host" || s.shape !== "workspace")) return "only a host workspace can hold the whole Mac";
   if (!Number.isFinite(s.memoryGB) || s.memoryGB < 0) return "memory must be a number of GB";
+  if (s.kind !== "host" && s.memoryGB < VM_MEMORY_MIN_GB) return say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB });
   if (s.secrets && (o.noSecrets || s.noSecrets)) return "this work carries secrets, and this box (or the work) is set to take none";
   // A chosen id could say what the job is about, and every Mac sees it.
   if (o.private && !RANDOM_ID.test(s.id)) return `${m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`;
+  if (from !== m.self.name && Object.values(m.items).filter((i) => i.from === from && (i.state === "asking" || i.state === "waiting")).length >= QUEUED_MAX)
+    return say("bounds.queue-full", { peer: from, me: m.self.name, max: QUEUED_MAX });
   return undefined;
 }
 // Host work, the whole Mac included, from a paired Mac waits for a person here only when this Mac asks first.
@@ -415,7 +419,7 @@ const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state
 const itemRows: Row[] = [
   {
     id: "W1", dim: "item", on: ["submit"], from: ["none"], to: "asking",
-    guard: (c) => accepts(c.m, E<"submit">(c).item) ?? (needsPerson(c.m, E<"submit">(c).item, who(c)) ? undefined : "allowed"),
+    guard: (c) => accepts(c.m, E<"submit">(c).item, who(c)) ?? (needsPerson(c.m, E<"submit">(c).item, who(c)) ? undefined : "allowed"),
     run: (c) => {
       const it = create(c, E<"submit">(c).item, who(c));
       it.lease = c.now + ASK_MS;
@@ -424,7 +428,7 @@ const itemRows: Row[] = [
   },
   {
     id: "W2", dim: "item", on: ["submit"], from: ["none"], to: "waiting",
-    guard: (c) => accepts(c.m, E<"submit">(c).item),
+    guard: (c) => accepts(c.m, E<"submit">(c).item, who(c)),
     run: (c) => void create(c, E<"submit">(c).item, who(c)),
   },
   {

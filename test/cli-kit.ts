@@ -61,7 +61,7 @@ export function cliFor(a: Agent, o: { cwd?: string; folders?: string[]; env?: Re
       await run(req, (v) => ((got = v), false), new Uint8Array(readFileSync(file)));
       return got;
     },
-    unpack: (archive, into) => unpackInto(realRun, archive, into),
+    unpack: (archive, into, force) => unpackInto(realRun, archive, into, force),
     version: "4.0.0",
   };
   return { io, out, go: (...argv: string[]) => main(argv, io, () => a.now) };

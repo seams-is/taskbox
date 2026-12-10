@@ -3,6 +3,7 @@
 // LAN. taskbox listens only on this Mac's tailnet address (never 0.0.0.0), answers only tailnet addresses, and
 // sends only to them. There is no taskbox-owned tailscaled: it is the Mac's own Tailscale.
 import { BUG } from "./report.ts";
+import { say } from "../copy/copy.ts";
 import { lookup } from "node:dns/promises";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
 import { Readable } from "node:stream";
@@ -11,7 +12,7 @@ import type { Clock } from "./clock.ts";
 import { isTailscaleAddress } from "./tailnet.ts";
 import type { Agent, Transport } from "./agent.ts";
 import { BODY_MAX, type Envelope, PEER_PORT } from "./wire.ts";
-import { SOURCE_MAX } from "./work/order.ts";
+import { OUTPUTS_MAX, sizeText, SOURCE_MAX } from "./limits.ts";
 
 // A signed message that travels beside bytes rides in this header, as base64url JSON.
 export const ENVELOPE_HEADER = "x-taskbox-envelope";
@@ -75,13 +76,13 @@ export const httpTransport = (clock: Pick<Clock, "timeout">, allow: Allow = onTa
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const reply = fromHeader(r.headers.get(ENVELOPE_HEADER));
     if (reply === undefined) return capped(r); // a refusal comes as a plain reply, with no bytes
-    if (Number(r.headers.get("content-length") ?? 0) > SOURCE_MAX) throw new Error("the outputs are too big");
+    if (Number(r.headers.get("content-length") ?? 0) > OUTPUTS_MAX) throw new Error(say("bounds.outputs-too-big", { max: sizeText(OUTPUTS_MAX) }));
     const fd = openSync(file, "w", 0o600);
     try {
       let n = 0;
       if (r.body)
         for await (const b of r.body) {
-          if ((n += b.length) > SOURCE_MAX) throw new Error("the outputs are too big");
+          if ((n += b.length) > OUTPUTS_MAX) throw new Error(say("bounds.outputs-too-big", { max: sizeText(OUTPUTS_MAX) }));
           writeSync(fd, b);
         }
     } finally {

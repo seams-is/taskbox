@@ -6,9 +6,10 @@
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
 // in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
-import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, type WorkKind } from "../engine/index.ts";
+import { type Headline, type ItemSpec, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
-import { DEFAULT_IMAGES, imageProblem, OUT_DIR } from "./work/order.ts";
+import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import { LOG_PATH } from "./report.ts";
@@ -38,7 +39,7 @@ export interface Io {
   // A request with a file's bytes after it, as a stream; the agent's answer.
   upload?(req: Record<string, unknown>, file: string): Promise<Record<string, unknown>>;
   // Outputs (an archive of out/) into a folder here; or why not.
-  unpack?(archive: string, dir: string): Promise<string | undefined>;
+  unpack?(archive: string, dir: string, force?: boolean): Promise<string | undefined>;
 }
 
 
@@ -387,7 +388,7 @@ async function jobWith(c: Ctx, sub: "logs" | "outputs" | "cancel" | "end"): Prom
   if (sub === "logs") return (await follow(c.io, id, on)) ? 0 : 1;
   if (sub === "outputs") {
     if (!ws[1]) return c.fail(say("cli.job.usage-outputs", { id, on: onText }));
-    return (await outputs(c.io, id, ws[1], on)) ? 0 : 1;
+    return (await outputs(c.io, id, ws[1], on, c.flags.force === true)) ? 0 : 1;
   }
   return c.answer(await c.send({ type: sub, id }, on), sub === "end" ? say("cli.job.ending", { id }) : say("cli.job.cancelling", { id }));
 }
@@ -593,7 +594,7 @@ export const COMMANDS: Command[] = [
     name: "run", max: 0, group: 2, command: true, help: () => say("cli.help.run"),
     flags: [
       { name: "kind", arg: "linux|macos|host", required: true },
-      { name: "on", arg: "MAC" }, { name: "memory", arg: "GB" }, { name: "out", arg: "DIR" }, { name: "source", arg: "DIR" },
+      { name: "on", arg: "MAC" }, { name: "memory", arg: "GB" }, { name: "out", arg: "DIR" }, { name: "force" }, { name: "source", arg: "DIR" },
       { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" },
       { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
     ],
@@ -603,7 +604,7 @@ export const COMMANDS: Command[] = [
   { name: "job list", args: "[MAC]", max: 1, flags: [{ name: "all" }], group: 2, help: () => say("cli.help.job-list"), run: jobList },
   { name: "job show", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-show"), run: jobShow },
   { name: "job logs", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-logs"), run: (c) => jobWith(c, "logs") },
-  { name: "job outputs", args: "ID DIR [MAC]", max: 3, group: 2, help: () => say("cli.help.job-outputs"), run: (c) => jobWith(c, "outputs") },
+  { name: "job outputs", args: "ID DIR [MAC]", max: 3, flags: [{ name: "force" }], group: 2, help: () => say("cli.help.job-outputs"), run: (c) => jobWith(c, "outputs") },
   { name: "job cancel", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-cancel"), run: (c) => jobWith(c, "cancel") },
   { name: "job end", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-end"), run: (c) => jobWith(c, "end") },
   { name: "job", hidden: true, group: 2, help: () => "", run: async (c) => c.fail(say("cli.job.usage")) },
@@ -845,6 +846,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (whole && kind !== "host") return fail(say("cli.run.whole-kind"));
   const memoryGB = flags.memory === undefined ? DEFAULT_MEMORY_GB[kind] : Number(flags.memory);
   if (!Number.isFinite(memoryGB) || memoryGB < 0) return fail(say("cli.run.memory"));
+  if (kind !== "host" && memoryGB < VM_MEMORY_MIN_GB) return fail(say("bounds.vm-memory", { min: VM_MEMORY_MIN_GB }));
   const command = flags["--"] ? (JSON.parse(flags["--"] as string) as string[]) : [];
   if (!workspace && !command.length) return fail(say("cli.run.command"));
   const image = kind === "host" ? undefined : typeof flags.image === "string" ? flags.image : DEFAULT_IMAGES[kind];
@@ -892,7 +894,7 @@ async function runJob(io: Io, flags: Record<string, string | true>, send: (event
   if (flags.detach) return io.out(say("cli.run.detached", { id, later })), 0;
   const end = await follow(io, id, on);
   if (!end) return 1;
-  if (typeof flags.out === "string" && !(await outputs(io, id, flags.out, on))) return 1;
+  if (typeof flags.out === "string" && !(await outputs(io, id, flags.out, on, flags.force === true))) return 1;
   if (end.state !== "done") return 1;
   const exit = /^exit (\d+)$/.exec(end.reason ?? "");
   return exit ? Number(exit[1]) : 0;
@@ -951,10 +953,11 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
 }
 
 // The item's out/ folder, into dir here. A private job's leave the Mac that ran it only once they are here.
-async function outputs(io: Io, id: string, dir: string, on?: string): Promise<boolean> {
+// A file already in dir stops it, named, unless force.
+async function outputs(io: Io, id: string, dir: string, on?: string, force = false): Promise<boolean> {
   const r = await io.call({ op: "outputs", id, ...(on ? { on } : {}) });
   if (!r.ok) return io.out(whyOf(r)), false;
-  const why = await io.unpack!(String(r.file), resolve(dir));
+  const why = await io.unpack!(String(r.file), resolve(dir), force);
   if (why) return io.out(why), false;
   io.out(say("cli.outputs.in", { id, dir: resolve(dir) }));
   if (r.private === true) {
@@ -978,6 +981,8 @@ async function serve(io: Io, now: () => number, rest: string[], flags: Record<st
   const dir = io.folder?.(from);
   const repo = dir ? undefined : repoOf(from);
   if (!dir && !repo) return fail(say("cli.serve.bad-from", { from }));
+  const wide = dir ? serveFolderProblem(dir, homedir()) : undefined;
+  if (wide) return fail(wide);
   if (dir && on) return fail(say("cli.serve.folder-here", { port, on }));
   const domain = typeof flags.domain === "string" ? flags.domain.toLowerCase() : undefined;
   const exit: ServiceExit = domain ? "cloudflare-named" : "cloudflare-quick";

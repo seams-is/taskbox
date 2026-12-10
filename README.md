@@ -32,7 +32,7 @@ taskbox run --kind linux -- make test
 taskbox run --kind macos --on taskbox-1 --out results -- xcodebuild test
 ```
 
-`run` sends the repo at HEAD (or `--source DIR`), shows the log, and exits with the job's own exit status. What the job leaves in `out/` comes back into `--out`'s folder. `taskbox job list` lists open jobs and the last day's (`--all` for older ones), `taskbox status` shows what each Mac is doing, and `taskbox check` says what needs fixing.
+`run` sends the repo at HEAD (or `--source DIR`), shows the log, and exits with the job's own exit status. What the job leaves in `out/` comes back into `--out`'s folder, never over a file already there (`--force` overwrites). `taskbox job list` lists open jobs and the last day's (`--all` for older ones), `taskbox status` shows what each Mac is doing, and `taskbox check` says what needs fixing.
 
 A job shows how far it has got by printing `::taskbox-step::NAME` as each step starts, `::taskbox-step-end::failed` (or `skipped`) when one doesn't pass, and `::taskbox-progress::40 TEXT` for a percentage. GitHub's `::group::NAME` lines count as steps too, and a GitHub job shows its workflow's own steps. Every Mac's `taskbox job list` and menu show the current step; `taskbox job show ID` shows the checklist, taskbox's own setup steps first. The result is still the exit status.
 
@@ -76,7 +76,7 @@ A private job gets a random id, and only the Mac that sent it sees its steps, lo
 taskbox serve ./site 8080 --for 2h
 ```
 
-That gives a public URL for a server in its own Linux VM, closed after `--for`. The menu shows each service's URL and time left, with Extend and Close.
+That gives a public URL for a server in its own Linux VM, closed after `--for`. Dotfiles (`.git`, `.env`) stay behind, and your home folder or the whole disk is never served. The menu shows each service's URL and time left, with Extend and Close.
 
 `taskbox help` lists every command. To find out what a Mac is doing, from any paired Mac: [docs/diagnose.md](docs/diagnose.md).
 

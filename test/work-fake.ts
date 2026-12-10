@@ -78,6 +78,7 @@ export class FakeMac implements Procs {
   guestAnswersAfter = 0;
   holdClones = false; // a clone that never ends until killed, and leaves no VM
   images = new Set<string>(); // images Tart has pulled
+  outputsBytes?: number; // how big a guest's outputs archive is, when a test says
   // How tart pull behaves; by default it says a little and the image is here.
   pullDoes?: Behave;
   private guestTries = 0;
@@ -128,7 +129,8 @@ export class FakeMac implements Procs {
     const c = this.start({ ...o, onLine: (l) => out.push(l) }) as FakeChild;
     (c as { stderr?: string[] }).stderr = err;
     const exit = await c.exited;
-    return { exit, ok: "code" in exit && exit.code === 0, stdout: out.join("\n"), stderr: err.join("\n") };
+    const over = (c as { over?: true }).over;
+    return { exit, ok: !over && "code" in exit && exit.code === 0, stdout: out.join("\n"), stderr: err.join("\n"), ...(over ? { over } : {}) };
   }
 
   private behave(argv: string[], c: FakeChild): void {
@@ -214,7 +216,7 @@ export class FakeMac implements Procs {
         this.vms.get(r[0]!)?.child?.exit({ code: 0 });
         return c.exit();
       case "delete":
-        if (!this.vms.delete(r[0]!)) return err("the VM does not exist"), c.exit({ code: 1 });
+        if (!this.vms.delete(r[0]!) && !this.images.delete(r[0]!)) return err("the VM does not exist"), c.exit({ code: 1 });
         return c.exit();
       case "exec": {
         const args = r[0] === "-i" ? r.slice(1) : r;
@@ -233,7 +235,15 @@ export class FakeMac implements Procs {
           } else if (this.diag) c.line(this.diag);
           return c.exit();
         }
-        if (g[0] === "/bin/sh" && c.o.stdout) writeFileSync(c.o.stdout.file, "tar");
+        if (g[0] === "/bin/sh" && c.o.stdout) {
+          // A guest whose outputs pass the copy's max: proc.ts kills the copy and says over.
+          if (this.outputsBytes !== undefined && c.o.stdout.max !== undefined && this.outputsBytes > c.o.stdout.max) {
+            writeFileSync(c.o.stdout.file, "part of it");
+            (c as { over?: true }).over = true;
+            return c.exit({ signal: "KILL" });
+          }
+          writeFileSync(c.o.stdout.file, "tar");
+        }
         if (g[0] === "/usr/bin/sudo" || g[0] === "/bin/sh") return c.exit();
         if (g.includes("-l") && g[3]?.includes("--jitconfig")) return this.runner(c);
         if (g.includes("-l")) return this.command(g.slice(5), c);
@@ -298,6 +308,7 @@ export interface Rig {
   orders: Map<string, WorkOrder>;
   root: string;
   noSecrets: { on: boolean };
+  disk: { free?: number; cores?: number }; // free bytes where Tart keeps images, and the Mac's cores; unknown unless set
   hub: RunnerHub & { deleted: number[]; jits: string[] };
 }
 
@@ -316,6 +327,7 @@ export function rig(): Rig {
     orders: new Map(),
     root,
     noSecrets: { on: false },
+    disk: {},
     hub: {
       deleted: [],
       jits: [],
@@ -332,7 +344,18 @@ export function rig(): Rig {
       },
     },
   } as unknown as Rig;
-  const d: WorkDeps = { procs: mac, guard, tart, state: join(root, "state"), noSecrets: () => r.noSecrets.on, onLine: (id, l) => r.lines.push([id, l]) };
+  const d: WorkDeps = {
+    procs: mac,
+    guard,
+    tart,
+    state: join(root, "state"),
+    noSecrets: () => r.noSecrets.on,
+    onLine: (id, l) => r.lines.push([id, l]),
+    freeBytes: () => r.disk.free,
+    get cores() {
+      return r.disk.cores;
+    },
+  };
   r.ctx = {
     now: () => mac.now(),
     item: (id) => r.items.get(id),

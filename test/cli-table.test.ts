@@ -32,7 +32,7 @@ describe("help, from the table", () => {
   });
 
   test("hidden commands and flags stay out of it", () => {
-    expect(USAGE).not.toMatch(/taskbox (remove|approve|deny)\b|--workspace|--force|pair confirm/);
+    expect(USAGE).not.toMatch(/taskbox (remove|approve|deny)\b|--workspace|quit \[--yes\] \[--force|pair confirm/);
   });
 
   test("no line is longer than 100 columns", () => {
