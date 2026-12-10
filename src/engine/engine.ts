@@ -88,36 +88,38 @@ const whyOf = (w: Why) => (typeof w === "string" ? w : w.why);
 // only this Mac's own observers report, is never taken from anyone.
 function authorize(m: Model, e: Event, now: number): Refusal | undefined {
   const a = m.install.account;
-  if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: `taskbox on this Mac runs as ${a.name}. Log in as ${a.name} to use it.`, code: "wrong-account", bug: false };
+  if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: say("engine.wrong-account", { name: a.name }), code: "wrong-account", bug: false };
   if (!isCommand(e)) return undefined;
-  const sender = e.by.mac === m.self.name ? "this Mac" : e.by.mac;
+  const sender = e.by.mac === m.self.name ? say("words.this-mac") : e.by.mac;
   if (!isCommandType(e.type)) return { why: say("engine.unknown-request", { sender, type: String(e.type), me: m.self.name }), code: "unknown-request", bug: true };
   if (e.by.mac === m.self.name) return undefined;
-  if (SENDERS[e.type] === "here") return { why: `${e.type} is done at ${m.self.name} itself, in Taskbox or with taskbox there: another Mac can't ask for it`, code: "here-only", bug: false };
+  if (SENDERS[e.type] === "here") return { why: say("engine.here-only", { type: e.type, me: m.self.name }), code: "here-only", bug: false };
   const p = m.peers[e.by.mac];
   if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: say("peer.not-paired", { peer: e.by.mac, me: m.self.name }), code: "not-paired", bug: false };
-  if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: `${e.by.mac} signed with a key ${m.self.name} doesn't trust: pair again`, code: "untrusted-key", bug: false };
-  if (m.facts.failing.includes("clock")) return { why: `${m.self.name}'s clock is off, so it takes no signed requests. Open Date & Time on it.`, code: "clock", bug: false };
-  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: "the request is more than 5 min old or ahead: check both Macs' clocks", code: "clock", bug: false };
+  if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: say("engine.untrusted-key", { mac: e.by.mac, me: m.self.name }), code: "untrusted-key", bug: false };
+  if (m.facts.failing.includes("clock")) return { why: say("engine.clock-off", { me: m.self.name }), code: "clock", bug: false };
+  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: say("engine.request-clock"), code: "clock", bug: false };
   return undefined;
 }
 
 // Why a person's request doesn't apply now, in their words.
 function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): string {
-  if (e.type === "pause" || (e.type === "pause-now" && cur === "paused")) return `already paused by ${m.admission.by}`;
-  if (e.type === "resume") return "not paused";
+  if (e.type === "pause" || (e.type === "pause-now" && cur === "paused")) return say("engine.already-paused", { by: m.admission.by });
+  if (e.type === "resume") return say("engine.not-paused");
   if (dim === "item") {
     const it = m.items[key];
-    if (!it) return `no item ${key} on ${m.self.name}`;
-    if (e.type === "approve" && it.approvedBy) return `already approved by ${it.approvedBy}`;
-    return `${key} is ${it.state}${it.reason ? ` (${it.reason})` : ""}`;
+    if (!it) return say("engine.no-item", { id: key, me: m.self.name });
+    if (e.type === "approve" && it.approvedBy) return say("engine.already-approved", { by: it.approvedBy });
+    return isWhy(key, it);
   }
   if (dim === "service") {
     const sv = m.services[key];
-    return sv ? `${key} is ${sv.state}${sv.reason ? ` (${sv.reason})` : ""}` : `no service ${key} on ${m.self.name}`;
+    return sv ? isWhy(key, sv) : say("engine.no-service", { id: key, me: m.self.name });
   }
-  return `can't ${e.type} while ${dim === "pairing" ? `${key} is ` : ""}${cur.replace(":", ", ")}`;
+  const state = cur.replace(":", ", ");
+  return dim === "pairing" ? say("engine.cant-while-pairing", { type: e.type, mac: key, state }) : say("engine.cant-while", { type: e.type, state });
 }
+const isWhy = (id: string, x: { state: string; reason?: string }) => (x.reason ? say("engine.is-why", { id, state: x.state, reason: x.reason }) : say("engine.is", { id, state: x.state }));
 
 function instances(m: Model, dim: RowDim): string[] {
   switch (dim) {
@@ -161,9 +163,9 @@ export function step(m: Model, e: Event, now: number): Result {
   // A cascade must find its declared row, from the state the instance is in, with its guard passing.
   function go(id: string, key: string, data?: Cascade): void {
     const r = ROWS.find((x) => x.id === id && x.on.includes("cascade") && x.from.includes(stateOf(draft, x.dim, key)));
-    if (!r) throw new Stop(`cascade ${id} on ${key}: no declared row from its state`, true);
+    if (!r) throw new Stop(say("engine.cascade-no-row", { row: id, key }), true);
     const why = r.guard?.(ctx(key, data));
-    if (why) throw new Stop(`cascade ${id} on ${key} refused: ${whyOf(why)}`, true);
+    if (why) throw new Stop(say("engine.cascade-refused", { row: id, key, why: whyOf(why) }), true);
     fire(r, key, data);
   }
   // Every row with this trigger, on every instance, whose guard passes.
@@ -182,13 +184,13 @@ export function step(m: Model, e: Event, now: number): Result {
     if (e.type === "agent-started" || e.type === "woke") all(e.type);
     else if (e.type !== "tick") one(draft, e, ctx, fire);
     let rounds = 0;
-    while (all("tick") > 0) if (++rounds > 20) throw new Stop("the automatic rows did not settle", true);
+    while (all("tick") > 0) if (++rounds > 20) throw new Stop(say("engine.unsettled"), true);
   } catch (x) {
     if (x instanceof Stop) return refuse(m, { why: x.why, bug: x.bug, ...(x.code ? { code: x.code } : {}) }, e);
     throw x;
   }
   const broken = checkInvariants(draft, { prev: m, now, event: e, effects: out });
-  if (broken.length) return refuse(m, { why: `would break ${broken.map((b) => `invariant ${b.n}: ${b.text}`).join("; ")}`, bug: true }, e);
+  if (broken.length) return refuse(m, { why: say("engine.would-break", { broken: broken.map((b) => say("engine.invariant", { n: b.n, text: b.text })).join("; ") }), bug: true }, e);
   return { model: draft, effects: out, fired, storedChanged: fired.length > 0 && !sameStored(draft, m) };
 }
 
@@ -196,12 +198,12 @@ export function step(m: Model, e: Event, now: number): Result {
 function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: string) => void): void {
   const rows = ROWS.filter((r) => r.on.includes(e.type));
   const dim = rows[0]?.dim;
-  if (!dim) throw new Stop(`no declared transition takes ${e.type}`, true);
+  if (!dim) throw new Stop(say("engine.no-row", { type: e.type }), true);
   const key = keyOf(dim, e);
-  if (key === undefined) throw new Stop(`${e.type} names no ${dim}`, true);
+  if (key === undefined) throw new Stop(say("engine.names-none", { type: e.type, dim }), true);
   const cur = stateOf(m, dim, key);
   const from = rows.filter((r) => r.from.includes(cur));
-  if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : `no declared transition takes ${e.type}`, !isCommand(e));
+  if (!from.length) throw new Stop(isCommand(e) ? notNow(m, e, dim, key, cur) : say("engine.no-row", { type: e.type }), !isCommand(e));
   let first: Why | undefined;
   for (const r of from) {
     const why = r.guard?.(ctx(key));
@@ -221,5 +223,5 @@ function fromOf(m: Model, e: Event): string | undefined {
 
 function refuse(m: Model, r: Refusal, e: Event): Result {
   r = { ...r, from: fromOf(m, e) };
-  return { model: m, effects: [{ do: r.bug ? "log-bug" : "log", text: `refused: ${r.why}` }], fired: [], storedChanged: false, refused: r };
+  return { model: m, effects: [{ do: r.bug ? "log-bug" : "log", text: say("engine.refused", { why: r.why }) }], fired: [], storedChanged: false, refused: r };
 }

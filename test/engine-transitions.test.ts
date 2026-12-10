@@ -155,7 +155,7 @@ describe("Install", () => {
     const r = b.ok({ type: "set-up-again", by: b.me(), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: true });
     expect(b.m.install.state).toBe("setting-up");
     expect(b.m.install.account).toBeUndefined();
-    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: the box's account was removed" });
+    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: the account taskbox runs as was removed" });
     expect(r.effects).toContainEqual({ do: "open-setup" });
     // The old user, still there, can't be set up over.
     const same = installed();
@@ -468,7 +468,7 @@ describe("Item", () => {
     const r = b.ok({ type: "warm-took-job", vm: "warm-2", item: { id: "gh-3", kind: "macos", shape: "job", memoryGB: 0 } });
     expect(r.fired).toEqual(["W16.x(gh-3)"]);
     expect(b.m.items["gh-3"]).toBeUndefined();
-    expect(r.effects).toEqual([{ do: "stop-vm", vm: "warm-2", why: "the box isn't admitting work" }]);
+    expect(r.effects).toEqual([{ do: "stop-vm", vm: "warm-2", why: "this Mac isn't admitting work" }]);
     const ns = installed({ ...ALL_OFFERS, noSecrets: true });
     ns.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
     expect(ns.ok({ type: "warm-took-job", vm: "warm-1", repoUsesSecrets: true, item: { id: "gh-4", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(gh-4)"]);
@@ -565,7 +565,7 @@ describe("Session, settings and facts", () => {
   test("S1 to S6 are the only session changes taken", () => {
     const b = installed();
     for (const to of ["down", "logged-out", "down", "logged-in", "logged-out", "logged-in"] as const) b.ok({ type: "session", to });
-    b.no({ type: "session", to: "logged-in" }, /another change/);
+    b.no({ type: "session", to: "logged-in" }, /other-change/);
     b.no({ type: "facts", facts: { session: "down" } }, /session events/);
     expect([...FIRED].filter((f) => f.startsWith("S"))).toEqual(expect.arrayContaining(["S1", "S2", "S3", "S4", "S5", "S6"]));
   });
@@ -845,7 +845,7 @@ describe("Service", () => {
     live(b, "a");
     b.serve({ id: "named", exit: "cloudflare-named", domain: "app.example.com", token: true });
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
-    expect(b.service("named").ending).toEqual({ to: "closed", reason: "this box now takes no secrets" });
+    expect(b.service("named").ending).toEqual({ to: "closed", reason: "this Mac now takes no secrets" });
     expect(b.service("a").state).toBe("live");
     b.ok({ type: "pause-now", by: b.me() });
     expect(b.service("a").ending).toEqual({ to: "closed", reason: "by taskbox-1 (pause now)" });

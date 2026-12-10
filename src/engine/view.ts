@@ -1,11 +1,11 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
-import { capacity, CHECK_INFO, health, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
+import { capacity, CHECK_INFO, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
-import { BUG } from "./report.ts";
+import { say } from "../copy/copy.ts";
 import { canStart } from "./tables.ts";
 
 export interface Headline {
@@ -21,7 +21,7 @@ export interface Headline {
 export function waitingFor(m: Model, it: Item, now: number): string | undefined {
   if (it.state !== "waiting") return it.reason;
   const why = canStart(m, it, now);
-  if (!why) return "starting at the next turn";
+  if (!why) return say("item.starting-next");
   if (!it.wholeMac) return why;
   const s = status(m, now, false);
   const held = running({ ...s, items: s.items.filter((i) => i.id !== it.id) });
@@ -127,7 +127,7 @@ export function progressOf(i: Item): { step?: string; n?: number; percent?: numb
 // a starting item's step says what it is doing (its image's download). undefined: it reports none.
 export function progressText(i: { state: string; reason?: string; step?: string; n?: number; percent?: number; text?: string }): string | undefined {
   const what = i.state === "starting" && i.reason ? i.reason : i.step;
-  const step = typeof i.n === "number" ? `step ${i.n}${what ? `, ${what}` : ""}` : "";
+  const step = typeof i.n !== "number" ? "" : what ? say("item.step-named", { n: i.n, what }) : say("item.step", { n: i.n });
   const percent = typeof i.percent === "number" ? `${i.percent}%${i.text ? `, ${i.text}` : ""}` : "";
   return [step, percent].filter(Boolean).join(", ") || undefined;
 }
@@ -138,11 +138,11 @@ export function peerOffers(s: StatusAnswer | undefined): string | undefined {
   if (!s || !Array.isArray(s.offered)) return undefined;
   const rows = s.offered.filter((o) => OFFER_TYPES.includes(o?.type) && OFFER_STATES.includes(o?.state));
   const words = rows.map((o) => (o.state === "active" || o.state === "paused" ? OFFER_NAMES[o.type] : `${OFFER_NAMES[o.type]} (${OFFER_WORDS[o.state]})`));
-  return `${words.length ? `Offers: ${words.join(", ")}` : "Offers no work"}${s.noSecrets === true ? "; No secrets" : ""}${s.private === true ? "; Private" : ""}`;
+  const also = [...(s.noSecrets === true ? [say("setting.no-secrets")] : []), ...(s.private === true ? [say("setting.private")] : [])];
+  return [words.length ? say("offer.offers", { list: words.join(", ") }) : say("offer.offers-none"), ...also].join("; ");
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const KIND_WORD = { macos: "macOS", linux: "Linux", host: "host" } as const;
 
 // What holds a box's room, in words: its work, services, VMs standing by for GitHub, and VMs outside taskbox.
 function running(s: StatusAnswer): string[] {
@@ -158,55 +158,58 @@ function running(s: StatusAnswer): string[] {
     return said ? [`${i.id}: ${said}`] : [];
   });
   return [
-    jobs ? plural(jobs, "job") : "",
-    host ? plural(host, "host item") : "",
+    jobs ? plural(jobs, say("running.job")) : "",
+    host ? plural(host, say("running.host-item")) : "",
     ...doing,
-    services ? plural(services, "service") : "",
-    standing ? `${plural(standing, "VM")} standing by for GitHub jobs` : "",
-    stopping ? `stopping ${plural(stopping, "VM")} that stood by for GitHub jobs` : "",
-    s.outsideVms ? plural(s.outsideVms, "VM") + " outside taskbox" : "",
+    services ? plural(services, say("running.service")) : "",
+    standing ? say("running.standing", { vms: plural(standing, say("running.vm")) }) : "",
+    stopping ? say("running.stopping", { vms: plural(stopping, say("running.vm")) }) : "",
+    s.outsideVms ? say("running.outside", { vms: plural(s.outsideVms, say("running.vm")) }) : "",
   ].filter(Boolean);
 }
 
 // Rows 5 to 12 of the headline: a box by its own status.
 export function headline(s: StatusAnswer): Headline {
   const active = s.items.filter((i) => isActive(i.state));
-  if (s.install === "not-installed") return { word: "Setting up", detail: "taskbox isn't set up on this Mac yet", action: "Set up" };
-  if (s.install === "setting-up") return { word: "Setting up", detail: `step ${s.setup?.n ?? 1} of ${s.setup?.of ?? SETUP_STEPS.length - 1}${s.setup?.waiting ? `: waiting for ${s.setup.waiting}` : ""}` };
+  if (s.install === "not-installed") return { word: "Setting up", detail: say("headline.not-set-up"), action: "Set up" };
+  if (s.install === "setting-up") {
+    const at = { n: s.setup?.n ?? 1, of: s.setup?.of ?? SETUP_STEPS.length - 1 };
+    return { word: "Setting up", detail: s.setup?.waiting ? say("headline.setup-waiting", { ...at, what: s.setup.waiting }) : say("headline.setup-step", at) };
+  }
   // A Mac on v4.0.0-rc.5 or earlier, mid-way through its own updater's swap.
-  if (s.install === "updating") return { word: "Updating", detail: s.updateTo ? `to v${s.updateTo}` : "" };
+  if (s.install === "updating") return { word: "Updating", detail: s.updateTo ? say("headline.updating", { version: s.updateTo }) : "" };
   if (s.install === "removing") return { word: "Removing", detail: "" };
-  if (s.health === "failing") return { word: "Needs you", detail: `taskbox stopped moving: ${BUG}`, action: "Report a bug" };
+  if (s.health === "failing") return { word: "Needs you", detail: say("headline.failing"), action: "Report a bug" };
   if (s.health === "needs-you") {
     const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.row);
-    return { word: "Needs you", detail: c?.text ?? "a check failed", ...(c?.fix ? { action: c.fix } : {}) };
+    return { word: "Needs you", detail: c?.text ?? say("headline.check-failed"), ...(c?.fix ? { action: c.fix } : {}) };
   }
-  if (s.admission === "paused") return { word: "Paused", detail: `by ${s.pausedBy}${active.length ? `; ${active.length} finishing` : ""}`, since: s.pausedSince, ...(active.length ? {} : { action: "Resume" }) };
-  if (s.capacity !== "idle") return { word: "Running", detail: [...running(s), ...s.fullKinds.map((k) => `${KIND_WORD[k]} full`)].join("; ") };
-  return { word: "Ready", detail: "waiting for work" };
+  if (s.admission === "paused") return { word: "Paused", detail: [say("admission.by", { who: String(s.pausedBy) }), ...(active.length ? [say("headline.finishing", { n: active.length })] : [])].join("; "), since: s.pausedSince, ...(active.length ? {} : { action: "Resume" }) };
+  if (s.capacity !== "idle") return { word: "Running", detail: [...running(s), ...s.fullKinds.map((k) => say("room.full", { kind: KIND_WORD[k] }))].join("; ") };
+  return { word: "Ready", detail: say("headline.ready") };
 }
 
 // Rows 1 to 4, then the box's own rows from its last read: how this Mac shows a paired Mac.
 export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefined {
-  if (p.pairing === "key-changed") return { word: "Needs you", detail: `${p.name} has a new key`, action: "Pair again" };
+  if (p.pairing === "key-changed") return { word: "Needs you", detail: say("mac.new-key", { mac: p.name }), action: "Pair again" };
   const r = reach(p, f, now);
   if (!r) return undefined;
   // It said it was quitting: that holds until it answers again, so it never reads as lost or asleep.
-  if (p.read?.status.stopped) return { word: "Stopped", detail: `taskbox was quit on ${p.name}: open Taskbox there to start it`, since: p.read.at };
+  if (p.read?.status.stopped) return { word: "Stopped", detail: say("mac.stopped", { mac: p.name }), since: p.read.at };
   const since = p.read?.at ?? p.watchingSince;
-  const unlock = `unlock ${p.name} at its screen or through Screen Sharing`;
+  const unlock = say("mac.unlock", { mac: p.name });
   if (r === "offline") {
     const s = p.read?.status;
-    if (s?.fileVault) return { word: "Offline", detail: `may be waiting for its disk to be unlocked: ${unlock}${s.sleeps ? `, or wake it (sleep is on)` : ""}`, since };
-    return { word: "Offline", detail: s?.sleeps ? `asleep, or off (sleep is on): wake ${p.name}, or turn its sleep off in System Settings` : `off, asleep or off the network: check ${p.name} is on and signed in to Tailscale`, since };
+    if (s?.fileVault) return { word: "Offline", detail: s.sleeps ? say("mac.offline-disk-sleeps", { unlock }) : say("mac.offline-disk", { unlock }), since };
+    return { word: "Offline", detail: s?.sleeps ? say("mac.asleep", { mac: p.name }) : say("mac.off", { mac: p.name }), since };
   }
   if (r === "not-answering")
-    return { word: "Waiting for login", detail: p.read?.status.fileVault ? `may be waiting for its disk to be unlocked: ${unlock}, or log in there` : `log in on ${p.name}, or taskbox isn't running`, since };
+    return { word: "Waiting for login", detail: p.read?.status.fileVault ? say("mac.login-disk", { unlock }) : say("mac.login", { mac: p.name }), since };
   if (r === "version-mismatch")
     return p.read!.protocol < PROTOCOL
-      ? { word: "Needs you", detail: `taskbox on ${p.name} is older than this Mac's: update it`, action: "Update" }
-      : { word: "Needs you", detail: `taskbox on ${p.name} is newer than this Mac's: update this Mac`, action: "Update" };
-  if (!p.read) return { word: "Offline", detail: "no answer yet", grey: true, asOf: p.watchingSince };
+      ? { word: "Needs you", detail: say("mac.older", { mac: p.name }), action: "Update" }
+      : { word: "Needs you", detail: say("mac.newer", { mac: p.name }), action: "Update" };
+  if (!p.read) return { word: "Offline", detail: say("mac.no-answer"), grey: true, asOf: p.watchingSince };
   const h = headline(p.read.status);
   return r === "stale" ? { ...h, grey: true, asOf: p.read.at } : h;
 }
@@ -255,57 +258,60 @@ export function view(m: Model, now: number): View {
     for (const s of SETUP_STEPS) if (m.install.setup[s].state === "waiting-on-you" || m.install.setup[s].state === "failed") needsYou.push({ mac: m.self.name, text: m.install.setup[s].detail ?? s, action: s });
   const offered = m.install.state === "not-installed" ? [] : offerRows(m).map((r) => ({ ...r, name: OFFER_NAMES[r.type], word: OFFER_WORDS[r.state] }));
   for (const r of offered) if (r.needsYou) needsYou.push({ mac: m.self.name, text: `${r.name}: ${r.detail}`, action: r.action });
-  for (const i of Object.values(m.items)) if (i.state === "asking") needsYou.push({ mac: m.self.name, text: `${i.id} from ${i.from} asks to run`, action: "Approve or Deny", id: i.id });
+  for (const i of Object.values(m.items)) if (i.state === "asking") needsYou.push({ mac: m.self.name, text: say("item.asks", { id: i.id, from: i.from }), action: "Approve or Deny", id: i.id });
   for (const p of peers) {
     if (p.headline?.word === "Needs you") needsYou.push({ mac: p.name, text: p.headline.detail, action: p.headline.action ?? "" });
     const read = m.peers[p.name]!.read;
-    if (p.reach === "fresh") for (const i of read?.status.items ?? []) if (i.state === "asking") needsYou.push({ mac: p.name, text: `${i.id} from ${i.from} asks to run`, action: "Approve or Deny", id: i.id });
-    if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: `${p.name} answered with a new key: nothing from it is trusted` });
-    for (const id of p.lostContact) alarms.push({ kind: "lost-contact", peer: p.name, id, since: read?.at, text: `${id}: lost contact with ${p.name}` });
+    if (p.reach === "fresh") for (const i of read?.status.items ?? []) if (i.state === "asking") needsYou.push({ mac: p.name, text: say("item.asks", { id: i.id, from: i.from }), action: "Approve or Deny", id: i.id });
+    if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: say("pair.new-key-alarm", { mac: p.name }) });
+    for (const id of p.lostContact) alarms.push({ kind: "lost-contact", peer: p.name, id, since: read?.at, text: say("item.lost-contact", { id, mac: p.name }) });
   }
   // Invariant 2 across the network: one id open on two boxes is never guessed away, only shown.
   const holders = new Map<string, string[]>();
   const hold = (id: string, mac: string) => holders.set(id, [...(holders.get(id) ?? []), mac]);
   for (const i of Object.values(m.items)) if (!isFinal(i.state)) hold(i.id, m.self.name);
   for (const p of Object.values(m.peers)) if (p.pairing === "paired") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
-  for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: `${id} is open on ${macs.join(" and ")}: it may run twice. Cancel it on one: taskbox job cancel ${id} MAC` });
-  if (mine.health === "failing") alarms.push({ kind: "failing", text: `taskbox stopped moving on this Mac: ${BUG}` });
+  for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: say("item.may-run-twice", { id, macs: macs.join(" and ") }) });
+  if (mine.health === "failing") alarms.push({ kind: "failing", text: say("alarm.failing") });
   const offline = !m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired");
-  if (offline) alarms.push({ kind: "this-mac-offline", text: "This Mac is offline: sign in to Tailscale" });
-  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: "This Mac is offline: sign in to Tailscale" } : {}) };
+  if (offline) alarms.push({ kind: "this-mac-offline", text: say("alarm.offline") });
+  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: say("alarm.offline") } : {}) };
 }
 
 // What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is
 // confirmed (Taskbox's Add a Mac and menu, taskbox pair). The other Mac shows what it lets this one do.
 export function pairingGrant(o: Pick<Offers, "vm" | "host" | "ask">, peer: string): string {
-  const work = [o.vm ? "VM work" : "", o.host ? "host work" : ""].filter(Boolean).join(" and ");
-  const can = work ? `run ${work} on this Mac${o.host ? ", the whole Mac included," : ""} and pause it` : "see this Mac and pause it, but this Mac offers it no work";
-  return `Once paired, ${peer} can ${can}.${o.host && o.ask ? " Host work waits for a person here to approve it." : ""} Unpair any time.`;
+  const [vm, host] = [say("setting.vm"), say("setting.host")];
+  const work = o.vm && o.host ? say("words.and", { all: vm, last: host }) : o.vm ? vm : o.host ? host : "";
+  const can = !work ? say("pair.grant-none") : o.host ? say("pair.grant-whole", { work }) : say("pair.grant-work", { work });
+  return o.host && o.ask ? say("pair.grant-ask", { mac: peer, can }) : say("pair.grant", { mac: peer, can });
 }
 
 // A pairing's six digits as "123 456": the same in Taskbox (spacedCode), taskbox pair and the notice.
 export const spaced = (code: string): string => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
 
 // What unpairing ends (P4): the same words in Taskbox's Unpair confirmation (MenuContent.swift) and taskbox unpair.
-export const unpairEnds = (peer: string) =>
-  `Neither Mac can run work on the other or pause it any more, and ${peer} forgets this Mac when it next reaches it. Work already running between them carries on to its end: cancel it first to stop it.`;
+export const unpairEnds = (peer: string) => say("pair.unpair-ends", { mac: peer });
 
 // Quit: what stopping taskbox on this Mac ends or holds up, one line each, for the confirmation the app and
 // the CLI show. Empty: nothing is running, and Quit just quits. Running work is cancelled at once, not waited
 // for: a job can run for hours, and Quit should do what it says now.
-export const QUIT_SAYS = "taskbox stops on this Mac until you open Taskbox again or next log in, and paired Macs show it as Stopped. Quitting now:";
+export const QUIT_SAYS = say("quit.says");
 export function quitEnds(m: Model): string[] {
   const me = m.self.name;
-  const from = (f: string) => (f === me ? "from this Mac" : `from ${f}`);
-  const what = (i: Item) => (i.wholeMac ? `the whole-Mac session ${i.id} ${from(i.from)}` : `${i.shape === "workspace" ? "workspace" : "job"} ${i.id} ${from(i.from)}`);
+  const from = (f: string) => (f === me ? say("quit.from-here") : say("quit.from", { mac: f }));
+  const what = (i: Item) => {
+    const x = { id: i.id, from: from(i.from) };
+    return i.wholeMac ? say("quit.whole-mac", x) : i.shape === "workspace" ? say("quit.workspace", x) : say("quit.job", x);
+  };
   const items = Object.values(m.items);
-  const out = items.filter((i) => i.state === "starting" || i.state === "running").map((i) => `cancels ${what(i)}`);
-  out.push(...Object.values(m.services).filter((s) => isOpenService(s.state) && s.state !== "closing").map((s) => `closes service ${s.id}${s.url ? ` (${s.url})` : ""}`));
+  const out = items.filter((i) => i.state === "starting" || i.state === "running").map((i) => say("quit.cancels", { what: what(i) }));
+  out.push(...Object.values(m.services).filter((s) => isOpenService(s.state) && s.state !== "closing").map((s) => (s.url ? say("quit.closes-url", { id: s.id, url: s.url }) : say("quit.closes", { id: s.id }))));
   const queued = items.filter((i) => i.state === "waiting" || i.state === "asking").length;
-  if (queued) out.push(`holds ${queued} queued ${queued === 1 ? "job" : "jobs"} until taskbox starts again`);
+  if (queued) out.push(queued === 1 ? say("quit.holds-one") : say("quit.holds", { n: queued }));
   for (const p of Object.values(m.peers))
     for (const i of p.read?.status.items ?? [])
-      if (i.from === me && !isFinal(i.state)) out.push(`leaves ${i.id} running on ${p.name}: its log and outputs reach this Mac again when taskbox starts`);
-  if (m.install.state === "setting-up") out.push("pauses setup: it carries on when taskbox starts again");
+      if (i.from === me && !isFinal(i.state)) out.push(say("quit.leaves", { id: i.id, mac: p.name }));
+  if (m.install.state === "setting-up") out.push(say("quit.setup"));
   return out;
 }
