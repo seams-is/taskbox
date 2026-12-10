@@ -138,6 +138,13 @@ export const COPY = {
   // A host job asking here (Ask first): the exact command it would run, for the person who approves it.
   "approval.runs": { kind: "label", text: "runs here as you: {command}", app: true },
   "app.person-approve-command": { kind: "label", text: "approve {id} on {mac}, which runs: {command}", app: true },
+  // This Mac's approval key isn't the one pinned for it (PersonKey.swift): nothing is approved with it until the
+  // person accepts it here.
+  "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one it had: if nobody here reset Taskbox's keys, look into that first; then accept the new key in Taskbox's menu, with Touch ID or the Mac's password" },
+  "person.key-changed": { kind: "fix", text: "this Mac's approval key changed, so nothing is approved with it: accept the new key in Taskbox's menu on {mac}, with Touch ID or the Mac's password, then try again" },
+  "cli.accept-key": { kind: "fix", text: "in Taskbox's menu on this Mac, Accept new key, with Touch ID or the Mac's password" },
+  "app.accept-key": { kind: "label", text: "Accept new key", app: true },
+  "app.person-accept-key": { kind: "label", text: "accept this Mac's new approval key", app: true },
   "app.person-offers": { kind: "label", text: "set {mac} to offer: {offers}", app: true },
   "app.offers-none": { kind: "label", text: "nothing", app: true },
   "app.person-asked": { kind: "label", text: "taskbox offer, on this Mac's command line, asks to {reason}", app: true },

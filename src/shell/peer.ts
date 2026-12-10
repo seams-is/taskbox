@@ -432,7 +432,7 @@ export class Peers {
         const p = this.pending.get(m.from)!;
         const nonce = m.body.nonce;
         if (typeof nonce !== "string" || commit(ident(p.theirKey, p.theirPerson), nonce) !== p.theirCommit) return unsigned("the pairing request didn't match what it promised", "bad-request");
-        const c = pairCode({ key: ident(p.theirKey, p.theirPerson), nonce }, { key: ident(a.d.key.key, a.shell.person), nonce: p.myNonce! });
+        const c = pairCode({ key: ident(p.theirKey, p.theirPerson), nonce }, { key: ident(a.d.key.key, a.myPerson()), nonce: p.myNonce! });
         const r = a.apply({ type: "pair-asked", peer: m.from, code: c, key: p.theirKey, ...(p.theirPerson ? { person: p.theirPerson } : {}) });
         if (r.refused) {
           this.pending.delete(m.from);

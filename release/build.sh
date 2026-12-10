@@ -6,7 +6,7 @@
 #   OUT/Taskbox-vX.pkg       the same app in the installer pkg (release/pkg.sh), for a first install
 # and nothing else: the app is built in a temp folder and deleted, so no copy is left to open outside Applications.
 # IDENTITY and INSTALLER are as release/pkg.sh takes them; without them the app is signed ad hoc and the pkg is
-# unsigned. --notarize sends the app, then the pkg, to Apple with the App Store Connect API key in NOTARY_KEY_FILE
+# unsigned. With IDENTITY, PROFILE (the app's Developer ID provisioning profile) is needed too (app/build.sh). --notarize sends the app, then the pkg, to Apple with the App Store Connect API key in NOTARY_KEY_FILE
 # (its .p8), NOTARY_KEY_ID and NOTARY_ISSUER, and staples each ticket.
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin

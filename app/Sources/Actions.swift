@@ -20,6 +20,25 @@ enum Person {
     return signed.map { ["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": $0] }
   }
 
+  // This Mac's approval key isn't the one pinned for it: the person accepts it with Touch ID or the password, and
+  // the agent reads it again at its next turn (PersonKey.accept).
+  static func acceptKey() async -> Reply {
+    let why = await Task.detached { () -> String? in
+      do {
+        try PersonKey.accept(reason: Copy.appPersonAcceptKey)
+        return nil
+      } catch {
+        return (error as? PersonKey.Failure)?.why ?? error.localizedDescription
+      }
+    }.value
+    guard let why else {
+      var done = Reply(why: "")
+      (done.ok, done.why) = (true, nil)
+      return done
+    }
+    return Reply(why: why)
+  }
+
   // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
   static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private"]
   static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {

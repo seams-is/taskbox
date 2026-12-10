@@ -12,7 +12,7 @@ import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./a
 import type { Executor, Payload } from "./effects.ts";
 import { listMacs } from "./macs.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
-import { type DeviceKey, enclaveKey, readPersonKey } from "./keys.ts";
+import { appPersonKey, type DeviceKey, enclaveKey } from "./keys.ts";
 import type { Proof } from "./person.ts";
 import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
@@ -437,16 +437,27 @@ export async function runAgent(exe: string): Promise<never> {
   };
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
+  const app = DEV ? bundleOf(exe) ?? "" : APP;
   const host = { ...base, facts: async () => {
     const f = await base.facts();
-    return { ...f, failing: [...(f.failing ?? []), ...hub.failing()] };
+    if (personNow?.changed) void readPerson();
+    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...(personNow?.changed ? ["person-key" as const] : [])] };
   } };
   const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
     log(`taskbox can't start: ${key.why}. This is ${BUG}.`);
     process.exit(1);
   }
-  const person = () => readPersonKey(paths.key);
+  // The person key, from the app, which alone reads it from its protected keychain. Read again while there is
+  // none yet or it is changed (Needs you: the person accepts it in the app, and the next read finds it accepted).
+  let personNow: { key: string; changed?: true } | undefined;
+  let reading: Promise<void> | undefined;
+  const readPerson = () => (reading ??= appPersonKey(realRun, app, home).then((k) => void (personNow = k)).finally(() => (reading = undefined)));
+  await readPerson();
+  const person = () => {
+    if (!personNow || personNow.changed) void readPerson();
+    return personNow?.changed ? undefined : personNow?.key;
+  };
   // Only the pinned Tart that setup downloaded, by its full path. VM work waits on the softnet check until the
   // pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
   const work = workExecutors({
@@ -465,13 +476,13 @@ export async function runAgent(exe: string): Promise<never> {
   try {
     shell = await startShell({
       paths, clock: realClock, uid, key, person, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
-      unregister: () => unregisterViaApp({ run: realRun, app: DEV ? bundleOf(exe) ?? "" : APP }, log), log, ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
+      unregister: () => unregisterViaApp({ run: realRun, app }, log), log, ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).
       about: () =>
         readMac({
-          run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app: DEV ? bundleOf(exe) ?? "" : APP, cli: DEV ? exe : CLI_LINK,
+          run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app, cli: DEV ? exe : CLI_LINK,
           ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
           tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => base.tailnetAddress(),
         }),

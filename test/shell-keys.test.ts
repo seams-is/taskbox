@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deviceLabel, enclaveKey, IOREG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
+import { appPersonKey, deviceLabel, enclaveKey, IOREG, PERSON_ARG, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
 import type { RunResult, Runner } from "../src/shell/run.ts";
 import { keyPair } from "./sshsig.ts";
 
@@ -160,5 +160,22 @@ describe("this Mac's device key", () => {
     expect(screenLocked(line(true), 502)).toBe(false);
     expect(screenLocked(line(true), 50)).toBe(false);
     expect(screenLocked("", UID)).toBe(false);
+  });
+});
+
+describe("this Mac's person key", () => {
+  test("is the line the app prints, asked with HOME alone; changed when the app says so; anything else is no key", async () => {
+    const { key } = keyPair({ app: "ssh:taskbox-person" });
+    const asked: { argv: string[]; env: unknown }[] = [];
+    const answer = (r: RunResult | Error): Runner => async (argv, o) => {
+      asked.push({ argv, env: o.env });
+      if (r instanceof Error) throw r;
+      return r;
+    };
+    const app = "/Applications/Taskbox.app";
+    expect(await appPersonKey(answer(ok(`${key}\n`)), app, "/Users/a")).toEqual({ key });
+    expect(asked[0]).toEqual({ argv: [`${app}/Contents/MacOS/Taskbox`, PERSON_ARG], env: { HOME: "/Users/a" } });
+    expect(await appPersonKey(answer(ok(`changed ${key}\n`)), app, "/Users/a")).toEqual({ key, changed: true });
+    for (const r of [exit(1), ok("ssh-ed25519 AAAA"), ok("changed"), ok(""), new Error("no such file")]) expect(await appPersonKey(answer(r), app, "/Users/a")).toBeUndefined();
   });
 });

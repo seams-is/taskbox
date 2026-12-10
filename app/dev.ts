@@ -13,13 +13,24 @@ import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { workExecutors } from "../src/shell/work/index.ts";
-import { readPersonKey } from "../src/shell/keys.ts";
+import { PERSON_ARG } from "../src/shell/keys.ts";
+import { skKeyProblem } from "../src/shell/sshsig.ts";
 import { FakeHost, personKey, proof, testKey } from "../test/shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "../test/work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
 const dirs: string[] = [];
 const stops: (() => void)[] = [];
+
+// mac-a's person key, as the dev app prints it for its temp folders: the stand-in's (PersonKey.swift StandInStore).
+const devApp = join(import.meta.dir, "build.noindex", "Taskbox.app", "Contents", "MacOS", "Taskbox");
+let appKey: string | undefined;
+function readAppKey(socket: string): string | undefined {
+  if (appKey) return appKey;
+  const r = Bun.spawnSync([devApp, PERSON_ARG], { env: { ...process.env, TASKBOX_SOCKET: socket } });
+  const k = r.exitCode === 0 ? r.stdout.toString().trim() : "";
+  return skKeyProblem(k) ? undefined : (appKey = k);
+}
 
 async function macAt(name: string, offers: string, app: boolean) {
   const fm = new FakeMac();
@@ -45,7 +56,7 @@ async function macAt(name: string, offers: string, app: boolean) {
   const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
   const person = personKey();
   const shell = await startShell({
-    paths, clock: fm, uid: process.getuid!(), key: testKey(), person: app ? () => readPersonKey(paths.key) : () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(fm, loopback),
+    paths, clock: fm, uid: process.getuid!(), key: testKey(), person: app ? () => readAppKey(paths.socket) : () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(fm, loopback),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => console.log(`${name}: ${l}`), peerPort: 0, allow: loopback,
   });
   stops.push(() => shell.stop());
@@ -63,7 +74,7 @@ async function macAt(name: string, offers: string, app: boolean) {
 const here = await macAt("mac-a", "none", true);
 const box = await macAt("box", "vm,host,ask", false); // box asks first, so render-1 waits for a yes
 console.log(`\nOpen the app now, so it makes mac-a's approval key:\n  TASKBOX_SOCKET="${here.paths.socket}" app/build.noindex/Taskbox.app/Contents/MacOS/Taskbox\n`);
-while (!readPersonKey(here.paths.key)) await Bun.sleep(500);
+while (!readAppKey(here.paths.socket)) await Bun.sleep(500);
 await here.cli(["pair", `127.0.0.1:${box.port}`]);
 const mine = ((await ask(here.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "box")!.code;
 await box.confirm("mac-a", mine);

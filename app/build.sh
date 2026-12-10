@@ -7,7 +7,8 @@
 # KIND=release builds the app as it ships (is.seams.taskbox, updated by Sparkle); KIND=dev, the default without IDENTITY,
 # builds a separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts) with no update feed, so a dev
 # build never registers over the installed app, is found in its place, or updates itself to a release.
-# Usage: [IDENTITY=SHA1] [KIND=release|dev] [BUN=path] [BUILD=dir] app/build.sh
+# A signed release also needs PROFILE, its Developer ID provisioning profile (below).
+# Usage: [IDENTITY=SHA1 [PROFILE=file]] [KIND=release|dev] [BUN=path] [BUILD=dir] app/build.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
@@ -42,6 +43,11 @@ case "$kind" in
   dev) id=is.seams.taskbox.dev name="Taskbox Dev" define=(--define TASKBOX_DEV=true) ;;
   *) echo "KIND is release or dev, not $kind" >&2; exit 2 ;;
 esac
+# Before anything is built: a signed release needs its provisioning profile (below).
+if [ -n "${IDENTITY:-}" ] && [ "$kind" = release ] && [ ! -f "${PROFILE:-}" ]; then
+  echo "failed: a signed release needs its Developer ID provisioning profile with Keychain Sharing, in PROFILE. The release run takes it from the DEVELOPER_ID_PROFILE secret: add it with release/setup-github.sh" >&2
+  exit 1
+fi
 
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents" "$app/Contents/Frameworks"
@@ -73,6 +79,22 @@ if [ -z "${IDENTITY:-}" ] && [ "$kind" = dev ]; then
   [ -n "$dev_identity" ] || echo "note: no Apple Development certificate in the keychain, so this dev build is signed ad hoc; after a rebuild macOS may stop its background process until Taskbox Dev registers it again" >&2
 fi
 
+# A signed release claims its own keychain access group, for the person key (PersonKey.swift), which only its
+# Developer ID provisioning profile (Keychain Sharing) allows: macOS won't open an app that claims it without one,
+# so without PROFILE the build stops here rather than make an app that can't open. Dev and ad hoc builds claim
+# nothing, and their app uses the stand-in key.
+app_ents=()
+if [ -n "${IDENTITY:-}" ] && [ "$kind" = release ]; then
+  team=$(sed -n 's/^export const TEAM = "\([A-Z0-9]\{10\}\)";$/\1/p' "$repo/src/shell/update/app.ts")
+  /usr/bin/security cms -D -i "$PROFILE" > "$out/profile.plist" || { echo "failed: PROFILE isn't a provisioning profile macOS can read" >&2; exit 1; }
+  got=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.application-identifier" "$out/profile.plist")
+  [ "$got" = "$team.$id" ] || [ "$got" = "$team.*" ] || { echo "failed: the profile in PROFILE is for $got, not $team.$id: make a Developer ID profile for $id under team $team" >&2; exit 1; }
+  rm -f "$out/profile.plist"
+  cp "$PROFILE" "$app/Contents/embedded.provisionprofile"
+  sed -e "s/TEAMID/$team/g" -e "s/BUNDLEID/$id/g" "$here/Taskbox.entitlements" > "$out/Taskbox.entitlements"
+  app_ents=(--entitlements "$out/Taskbox.entitlements")
+fi
+
 # Inside out, never --deep: Sparkle's helpers and the framework, the engine with its one entitlement, then the app
 # around them (Sparkle's sandboxing guide). The hardened runtime's library validation takes only a framework signed by
 # the app's own team, so an ad hoc build's app runs without it.
@@ -85,6 +107,6 @@ for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.fr
 done
 /usr/bin/codesign --force --options runtime "${sign[@]}" --entitlements "$here/engine.entitlements" "$app/Contents/Helpers/taskbox"
 if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"
-else /usr/bin/codesign --force --options runtime "${sign[@]}" "$app"; fi
+else /usr/bin/codesign --force --options runtime "${sign[@]}" ${app_ents[@]+"${app_ents[@]}"} "$app"; fi
 /usr/bin/codesign --verify --deep --strict "$app"
 echo "built $app ($version, $kind: $id)"

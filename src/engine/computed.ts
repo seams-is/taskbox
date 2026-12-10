@@ -140,6 +140,8 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   memory: { blocks: "all", fix: "", needsYou: false, text: "memory is short: new work waits" },
   macos: { blocks: "vm", fix: "Open Software Update", needsYou: true, text: "needs macOS 26 or later", row: "waiting-for-setup" },
   clock: { blocks: "signed", fix: "Open Date & Time", needsYou: true, text: "the clock is more than 5 min off" },
+  // Blocks no work: only the person's yes here waits, refused until they accept the key (src/shell/agent.ts).
+  "person-key": { blocks: "none", fix: say("app.accept-key"), needsYou: true, text: say("check.person-key") },
 
 };
 

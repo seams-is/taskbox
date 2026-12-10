@@ -37,6 +37,10 @@ enum Copy {
   static func approvalRuns(command: String) -> String { "runs here as you: \(command)" }
   // app.person-approve-command (label)
   static func appPersonApproveCommand(id: String, mac: String, command: String) -> String { "approve \(id) on \(mac), which runs: \(command)" }
+  // app.accept-key (label)
+  static let appAcceptKey = "Accept new key"
+  // app.person-accept-key (label)
+  static let appPersonAcceptKey = "accept this Mac's new approval key"
   // app.person-offers (label)
   static func appPersonOffers(mac: String, offers: String) -> String { "set \(mac) to offer: \(offers)" }
   // app.offers-none (label)
