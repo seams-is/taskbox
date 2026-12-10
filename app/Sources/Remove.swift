@@ -167,7 +167,7 @@ enum Remove {
 
   private static func trashApp(_ r: inout Report) {
     let app = Bundle.main.bundleURL
-    guard app.path == "/Applications/Taskbox.app", fm.fileExists(atPath: app.path) else { return }
+    guard Placement.places.contains(app.path), fm.fileExists(atPath: app.path) else { return }
     do {
       try fm.trashItem(at: app, resultingItemURL: nil)
       r.removed.append("Taskbox.app (in the Trash)")

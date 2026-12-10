@@ -37,6 +37,12 @@ export const COPY = {
   "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
   // Remove, when no admin approved its one root step: what the pkg placed for every account stays.
   "remove.root-left": { kind: "fix", text: "{path}: an admin removes it with the command sudo rm -rf '{path}', then puts Taskbox.app in the Trash", app: true },
+  // A release copy of the engine outside the two places a release runs from (src/shell/placement.ts).
+  "placement.elsewhere": {
+    kind: "fix",
+    text: "This taskbox is a release in {app}, and a release runs only from Taskbox.app in /Applications or ~/Applications, so it did nothing. Use the taskbox command, or open Taskbox from Applications; if it isn't there, install taskbox from its pkg.",
+  },
+  "placement.agent-elsewhere": { kind: "progress", text: "stopping: this background process runs from {app}, not from Taskbox.app in /Applications or ~/Applications. Taskbox there registers it again." },
 } as const satisfies Record<string, Entry>;
 
 export type Id = keyof typeof COPY;

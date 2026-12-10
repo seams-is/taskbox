@@ -173,7 +173,10 @@ for f in "$R"/opt/taskbox* "$R/etc/paths.d/taskbox" "$R"/etc/sudoers.d/taskbox* 
   /bin/rm -rf "$f" && add removed "$f" || add missed "$f couldn't be deleted"
 done
 link="$R/usr/local/bin/taskbox"
-if [ -L "$link" ] && [ "$(/usr/bin/readlink "$link")" != /Applications/Taskbox.app/Contents/Helpers/taskbox ] && root_parent "$link"; then /bin/rm -f "$link"; fi
+# taskbox v4's link names the app in /Applications or in an account's ~/Applications; any other is v3's.
+if [ -L "$link" ] && root_parent "$link"; then
+  case "$(/usr/bin/readlink "$link")" in */Taskbox.app/Contents/Helpers/taskbox) ;; *) /bin/rm -f "$link" ;; esac
+fi
 
 # 5. v3's files in each account's Library (the controller's install). v4's files there have other names.
 for d in "$R"/Users/*/"Library/Application Support/taskbox"; do
