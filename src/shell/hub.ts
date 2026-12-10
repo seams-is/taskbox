@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { type CheckId, type Fact, type Model, warmUnwanted } from "../engine/index.ts";
 import { EMBEDDED } from "./embedded.ts";
 import { type Fetch, get } from "./fetch.ts";
-import { AppClient, apiCall, bodyOf, type GithubSys, installationProblem, installationsOf } from "./setup/github-app.ts";
+import { say } from "../copy/copy.ts";
+import { AppClient, apiCall, bodyOf, type GithubSys, installationProblem, installationsOf, runnerGroup } from "./setup/github-app.ts";
 import { readGithub } from "./setup/github.ts";
 import { type Pin, toolsDir } from "./setup/tart.ts";
 import { IMAGES, sha256 } from "./work/order.ts";
@@ -62,7 +63,7 @@ export interface HubDeps {
 // The App's calls for runners. A refused key or a missing installation raises the github check (Needs you:
 // Reconnect GitHub); a later call that works clears it.
 export class GithubHub implements RunnerHub {
-  private token?: { value: string; until: number };
+  private token?: { value: string; until: number; group?: number };
   private broken?: string;
   private probedAt = 0;
   private quietUntil: Partial<Record<Os, number>> = {};
@@ -141,12 +142,35 @@ export class GithubHub implements RunnerHub {
     return apiCall(this.d.sys, method, path(encodeURIComponent(org)), token, body);
   }
 
+  // The runner group, read (and made if missing) once per installation token: one that lets public repositories
+  // in raises the github check, and no runner registers.
+  private async group(): Promise<number> {
+    const { token, org } = await this.installationToken();
+    if (this.token?.group !== undefined) return this.token.group;
+    const g = await runnerGroup(this.d.sys, token, org);
+    if ("why" in g) throw this.fail(g.why);
+    if ("status" in g) throw new Error(say("github.group-unread", { status: g.status, org }));
+    if (this.token) this.token.group = g.id;
+    return g.id;
+  }
+
   async jit(vm: string, kind: Os, noSecrets: boolean): Promise<{ encoded: string; runnerId: number }> {
     const labels = ["self-hosted", kind === "linux" ? "Linux" : "macOS", "ARM64", noSecrets ? NO_SECRETS_LABEL : LABEL];
-    const r = await this.orgCall("POST", (org) => `/orgs/${org}/actions/runners/generate-jitconfig`, { name: vm, runner_group_id: 1, labels, work_folder: "_work" });
+    const group = await this.group();
+    const r = await this.orgCall("POST", (org) => `/orgs/${org}/actions/runners/generate-jitconfig`, { name: vm, runner_group_id: group, labels, work_folder: "_work" });
     const b = (await bodyOf(r)) as { encoded_jit_config?: unknown; runner?: { id?: unknown } } | undefined;
     if (r.status !== 201 || typeof b?.encoded_jit_config !== "string" || !Number.isSafeInteger(b.runner?.id)) throw new Error(`GitHub answered ${r.status} for a runner's config`);
     return { encoded: b.encoded_jit_config, runnerId: b.runner!.id as number };
+  }
+
+  // Whether GitHub has let the runner go: deleted (a one-job runner goes once its job ends) or offline, which is how
+  // GitHub ends a job whose runner stopped answering. undefined when GitHub couldn't say.
+  async runnerGone(id: number): Promise<boolean | undefined> {
+    const r = await this.orgCall("GET", (org) => `/orgs/${org}/actions/runners/${id}`).catch(() => undefined);
+    if (!r) return undefined;
+    if (r.status === 404) return true;
+    const b = r.ok ? ((await bodyOf(r)) as { status?: unknown } | undefined) : undefined;
+    return typeof b?.status === "string" ? b.status === "offline" : undefined;
   }
 
   // true once the runner is gone from GitHub, whether this deleted it or it was gone already.

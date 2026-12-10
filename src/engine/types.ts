@@ -35,9 +35,20 @@ export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline", "Stopped"] as const;
 export type Word = (typeof WORDS)[number];
 
-// Setup: the Mac's own seven steps, the Installer's and taskbox's six. What a service needs is not among them.
-export const SETUP_STEPS = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"] as const;
+// Setup: the Mac's own eight steps, the Installer's and taskbox's seven, in order. What a service needs is not among them.
+export const SETUP_STEPS = ["installer", "offers", "account", "whole-mac", "checks", "tailscale", "agent", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
+// The steps each one comes after: it starts (leaves pending) only once they are done or skipped (row SU, invariant 21).
+export const SETUP_AFTER: Readonly<Record<SetupStep, readonly SetupStep[]>> = {
+  installer: [],
+  offers: ["installer"],
+  account: ["offers"],
+  "whole-mac": ["account"],
+  checks: ["whole-mac"],
+  tailscale: ["checks"],
+  agent: ["tailscale"],
+  pair: ["agent"],
+};
 // "pending" is a step not reached yet: the app lists every step from the start.
 export const STEP_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "skipped"] as const;
 export type StepState = (typeof STEP_STATES)[number];
@@ -257,6 +268,9 @@ export interface Offers {
 
 export interface Settings {
   offers: Offers;
+  // The separate macOS account whole-Mac work is for, chosen in setup: never the account taskbox runs as. Older
+  // states leave it out, and whole-Mac work waits for one.
+  wholeMac?: Account;
   caps: Record<WorkKind, number>;
   needs: Record<Need, { state: NeedState; detail?: string; at?: number }>; // at: when the shell last judged it
 }
@@ -322,6 +336,8 @@ export type Command =
   | { type: "close"; by: By; id: string }
   | { type: "extend"; by: By; id: string; forMs: number }
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
+  // The account whole-Mac work is for, picked by the person here from this Mac's accounts (setup); none clears it.
+  | { type: "set-whole-mac"; by: By; account?: Account }
   | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
   | { type: "confirm-code"; by: By; peer: string; code: string } // code: the one this Mac showed the person, who compared it and said yes
   | { type: "cancel-pairing"; by: By; peer: string }
@@ -395,6 +411,7 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   close: "paired",
   extend: "paired",
   "set-offers": "here",
+  "set-whole-mac": "here",
   pair: "here",
   "confirm-code": "here",
   "cancel-pairing": "here",

@@ -30,7 +30,11 @@ describe("Install", () => {
     expect(b.m.install.state).toBe("setting-up");
     b.no({ type: "setup-step", step: "offers", state: "doing" }, /can't go from done/);
     let r = b.ok({ type: "tick" });
-    for (const s of ["account", "checks", "tailscale", "agent"] as const) r = b.ok({ type: "setup-step", step: s, state: "done" });
+    b.ok({ type: "setup-step", step: "account", state: "done" });
+    // Nothing offers host work here, so the whole-Mac account isn't needed; with no account it can't be done.
+    b.no({ type: "setup-step", step: "whole-mac", state: "done" }, /choose the account whole-Mac work runs in/);
+    b.ok({ type: "setup-step", step: "whole-mac", state: "skipped" });
+    for (const s of ["checks", "tailscale", "agent"] as const) r = b.ok({ type: "setup-step", step: s, state: "done" });
     expect(b.m.install.state).toBe("setting-up");
     r = b.ok({ type: "setup-step", step: "pair", state: "done" });
     expect(r.fired).toContain("I2");
@@ -44,6 +48,14 @@ describe("Install", () => {
     b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     b.no({ type: "setup-step", step: "account", state: "done" }, /confirm the account/);
     b.no({ type: "account-read", account: { ...ACCOUNT, uid: 502 } }, /the one at the screen/);
+    // A step starts only after those before it (SETUP_AFTER).
+    b.no({ type: "setup-step", step: "tailscale", state: "doing" }, /tried its tailscale step before checks/);
+    b.ok({ type: "setup-step", step: "offers", state: "done" });
+    b.ok({ type: "account-read", account: ACCOUNT });
+    b.ok({ type: "setup-step", step: "account", state: "done" });
+    b.ok({ type: "setup-step", step: "whole-mac", state: "skipped" });
+    b.ok({ type: "setup-step", step: "checks", state: "doing" });
+    b.ok({ type: "setup-step", step: "checks", state: "skipped" });
     b.ok({ type: "setup-step", step: "tailscale", state: "waiting-on-you", detail: "Tailscale sign-in" });
     b.ok({ type: "setup-step", step: "tailscale", state: "failed", detail: "VPN not approved" });
     b.ok({ type: "setup-step", step: "tailscale", state: "failed", detail: "Tailscale isn't installed" });

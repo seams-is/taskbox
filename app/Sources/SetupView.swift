@@ -1,5 +1,6 @@
-// Setup, one guided flow over the engine's setup machine: what this Mac offers, the account, then every step
-// live. The engine judges each step; this only asks the person's two questions and shows the rest.
+// Setup, one guided flow over the engine's setup machine: what this Mac offers, the account, the account for
+// whole-Mac work, then every step live. The engine judges each step; this only asks the person's questions and
+// shows the rest.
 import AppKit
 import SwiftUI
 
@@ -33,6 +34,8 @@ struct SetupView: View {
         offerForm
       } else if let account = reply?.ask?.account {
         accountForm(account)
+      } else if let whole = reply?.ask?.wholeMac {
+        wholeMacForm(whole.accounts)
       } else {
         stepList
       }
@@ -95,6 +98,23 @@ struct SetupView: View {
     }
   }
 
+  // Whole-Mac work runs in a separate account: one of this Mac's, or one the person adds in System Settings
+  // (macOS asks an admin there). taskbox only lists them; it never makes or changes one.
+  private func wholeMacForm(_ accounts: [String]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(Copy.appWholeMacAsk).fixedSize(horizontal: false, vertical: true)
+      if accounts.isEmpty { Text(Copy.appWholeMacNone).foregroundStyle(.secondary) }
+      ForEach(accounts, id: \.self) { name in
+        Button(Copy.appWholeMacUse(name: name)) { Task { await pass(["wholeMac": name]) } }
+      }
+      if let d = steps.first(where: { $0.step == "whole-mac" })?.detail { Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+      HStack {
+        Spacer()
+        Button(Copy.appWholeMacAdd) { Task { await pass(["addUser": true]) } }
+      }
+    }
+  }
+
   private var stepList: some View {
     VStack(alignment: .leading, spacing: 8) {
       ForEach(steps) { s in
@@ -130,13 +150,14 @@ struct SetupView: View {
 }
 
 let stepNames = [
-  "installer": "taskbox installed",
-  "offers": "What this Mac shares",
-  "account": "The account work runs as",
-  "checks": "Checks: shown, never changed",
-  "tailscale": "Tailscale",
-  "agent": "taskbox in the background",
-  "pair": "Your other Macs",
+  "installer": Copy.setupStepInstaller,
+  "offers": Copy.setupStepOffers,
+  "account": Copy.setupStepAccount,
+  "whole-mac": Copy.setupStepWholeMac,
+  "checks": Copy.setupStepChecks,
+  "tailscale": Copy.setupStepTailscale,
+  "agent": Copy.setupStepAgent,
+  "pair": Copy.setupStepPair,
 ]
 
 // Adding a Mac: pick it from the Macs on this tailnet (Tailscale's own list, refreshed while this is open) or
@@ -245,7 +266,7 @@ struct AddMacView: View {
           return
         case (true, "setting-up"):
           let s = h?.setup
-          status = "setting up, step \(s?.n ?? 1) of \(s?.of ?? 6)\(s?.waiting.map { ", waiting for \($0)" } ?? "")"
+          status = "setting up, step \(s?.n ?? 1) of \(s?.of ?? 7)\(s?.waiting.map { ", waiting for \($0)" } ?? "")"
         case (true, _): status = "taskbox isn't set up there yet"
         default: status = "not answering yet: install taskbox there and open it"
         }

@@ -1,19 +1,23 @@
 // Setup as the engine's setup machine, driven from the app's window or the CLI. Each step is reported to the
 // engine as a setup-step fact; the engine moves Install to Installed (I2) once every step is done or skipped.
-// Steps are idempotent, so running setup again resumes at the first step not done. What each service needs
-// (Tart, GitHub) is judged apart, on the agent's turn (resumeNeeds), and never holds the Mac's setup.
-import { type Code, type Need, type NeedState, type Offers, type OfferRow, offerRows, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
+// The steps are judged in the engine's order (SETUP_STEPS, each after those SETUP_AFTER names), one table of
+// judges below, and a pass stops at the first step that waits on the person or failed. Steps are idempotent, so
+// running setup again resumes there. What each service needs (Tart, GitHub) is judged apart, on the agent's turn
+// (resumeNeeds), and never holds the Mac's setup.
+import { say } from "../copy/copy.ts";
+import { type Account, type Code, type Need, type NeedState, type Offers, type OfferRow, offerRows, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
 import type { Agent } from "./agent.ts";
 import type { Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
 import type { Binding } from "./setup/binding.ts";
-import { BUG } from "./report.ts";
 
 export { type Binding, fileBinding, MACHINE_BINDING } from "./setup/binding.ts";
 
 export interface SetupAnswers {
   offers?: Offers;
   account?: boolean; // the person said yes to running work as this account
+  wholeMac?: string; // the account whole-Mac work is for, by its short name, picked from the list setup gave
+  addUser?: boolean; // open System Settings > Users & Groups, to add an account for whole-Mac work
   tailscale?: "install" | "later"; // open Tailscale's installer again; or finish setup and set Tailscale up before pairing
 }
 
@@ -23,9 +27,104 @@ export interface StepView {
   detail?: string;
 }
 
-export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: { account?: string; offers?: boolean; tailscale?: boolean } } | { ok: false; why: string; code?: Code };
+// What setup waits for the person to answer. wholeMac: the accounts on this Mac whole-Mac work may use.
+export interface SetupAsk {
+  account?: string;
+  offers?: boolean;
+  wholeMac?: { accounts: string[] };
+  tailscale?: boolean;
+}
+export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: SetupAsk } | { ok: false; why: string; code?: Code };
 
-// One pass: the pkg's stand-in (I1), the person's answers, then every step it can judge, in order, stopping at
+// refuse: the pass ends with detail as its answer (nothing the person can say here changes it).
+type Judged = { state: StepState; detail?: string; ask?: SetupAsk; refuse?: true } | { ok: false; why: string; code?: Code };
+type Judge = (x: { a: Agent; h: SetupHost; b: Binding; ans: SetupAnswers; proof?: Proof }) => Promise<Judged>;
+const refused = (r: { ok: boolean; why?: string; code?: Code }): Judged | undefined => (r.ok ? undefined : { ok: false, why: r.why ?? "", ...(r.code ? { code: r.code } : {}) });
+
+// The accounts whole-Mac work may use: this Mac's own people, never the account taskbox runs as.
+async function others(a: Agent, h: SetupHost): Promise<Account[] | { why: string }> {
+  const list = await h.accounts();
+  if ("why" in list) return { why: say("whole.cant-list", { why: list.why }) };
+  const own = a.model.install.account;
+  return list.filter((x) => x.uid !== a.model.self.uid && x.uid !== own?.uid && x.guid !== own?.guid);
+}
+
+// The person's pick, or Add a user: the account is set (B.wholeMac), or System Settings opens for a new one.
+// Read-only: taskbox lists the accounts and never makes, changes or logs in to one.
+async function chooseWholeMac(a: Agent, h: SetupHost, ans: SetupAnswers): Promise<{ ok: false; why: string; code?: Code } | { ok: true; added?: true } | undefined> {
+  if (ans.addUser) return await h.openUsers(), { ok: true, added: true };
+  if (ans.wholeMac === undefined) return undefined;
+  const own = a.model.install.account;
+  if (ans.wholeMac === own?.name || ans.wholeMac === a.model.self.name) return { ok: false, why: say("whole.own-account", { name: ans.wholeMac }) };
+  const list = await others(a, h);
+  if ("why" in list) return { ok: false, why: list.why };
+  const pick = list.find((x) => x.name === ans.wholeMac);
+  if (!pick) return { ok: false, why: say("whole.unknown", { name: ans.wholeMac }) };
+  const r = a.local({ type: "set-whole-mac", account: pick });
+  return r.ok ? { ok: true } : r;
+}
+
+// Each step's judge, in SETUP_STEPS's order. "installer" is the pkg's (I1).
+const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
+  async offers({ a, ans, proof }) {
+    if (ans.offers) {
+      // What it offers lowers safety from nothing offered: the person's yes comes with it (B.offers).
+      const no = refused(a.local({ type: "set-offers", offers: ans.offers }, proof?.action === "set-offers" ? proof : undefined));
+      if (no) return no;
+      return { state: "done" };
+    }
+    if (a.model.install.setup.offers.state === "done") return { state: "done" };
+    return { state: "waiting-on-you", detail: "choose what this Mac offers: VM work, host work, GitHub jobs, no secrets", ask: { offers: true } };
+  },
+  async account({ a, h, b, ans }) {
+    const me = await h.account();
+    if ("why" in me) return { ok: false, why: me.why };
+    // The pkg recorded this Mac's one account: setup runs only there.
+    const rec = b.machine() ? b.read() : undefined;
+    if (b.machine() && (!rec || rec.uid !== me.uid || rec.guid !== me.guid)) {
+      const why = rec ? `taskbox on this Mac runs as ${rec.name}. Log in as ${rec.name} and open Taskbox there; to use ${me.name} instead, remove taskbox and install it again from ${me.name}.` : "the installer's record of this Mac's account can't be read: install taskbox again.";
+      return { state: "waiting-on-you", detail: why, refuse: true };
+    }
+    if (a.model.install.setup.account.state === "done") return { state: "done", detail: a.model.install.setup.account.detail };
+    if (!ans.account) return { state: "waiting-on-you", detail: `run work as ${me.name}?`, ask: { account: me.name } };
+    b.write(me);
+    const no = refused(a.fact({ type: "account-read", account: me }));
+    return no ?? { state: "done", detail: `work runs as ${me.name}` };
+  },
+  // Whole-Mac work runs in a separate account the person picks here, or adds in System Settings: never theirs.
+  async "whole-mac"({ a, h, ans }) {
+    if (!a.model.settings.offers.host) return { state: "skipped", detail: say("whole.not-needed") };
+    const chose = await chooseWholeMac(a, h, ans);
+    if (chose && !chose.ok) return chose;
+    const w = a.model.settings.wholeMac;
+    if (w) return { state: "done", detail: say("whole.chosen", { name: w.name }) };
+    const list = await others(a, h);
+    if ("why" in list) return { state: "failed", detail: list.why };
+    return { state: "waiting-on-you", detail: chose?.ok && chose.added ? say("whole.added") : say("whole.choose"), ask: { wholeMac: { accounts: list.map((x) => x.name) } } };
+  },
+  // This Mac's own settings, read and never changed: what failed with its fix, and each result plainly.
+  async checks({ a, h }) {
+    const c = await h.checks(a.model.settings.offers);
+    return c.failed.length ? { state: "failed", detail: c.failed.join("; ") } : { state: "done", ...(c.shown.length ? { detail: c.shown.join("; ") } : {}) };
+  },
+  // Macs reach each other only over the tailnet. Without Tailscale up, setup opens what the person needs
+  // (once, or when they ask again) and waits; the agent's turn re-judges it, so it ticks off by itself.
+  async tailscale({ a, h, ans }) {
+    const t = await h.tailscale();
+    if (t === "up") return { state: "done", detail: "Tailscale is up" };
+    const cur = a.model.install.setup.tailscale;
+    const later = "Set up later: this Mac pairs once Tailscale is up (Taskbox's menu, Add a Mac, opens it)";
+    if (ans.tailscale === "later") return { state: "skipped", detail: later };
+    if (cur.state === "skipped" && ans.tailscale !== "install") return { state: "skipped", detail: cur.detail ?? later };
+    if (cur.state === "waiting-on-you" && cur.detail && ans.tailscale !== "install") return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
+    return { state: "waiting-on-you", detail: h.installTailscale ? await h.installTailscale() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in.", ask: { tailscale: true } };
+  },
+  agent: async () => ({ state: "done", detail: "taskbox runs in the background" }),
+  // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
+  pair: async ({ a }) => (Object.values(a.model.peers).some((p) => p.pairing === "paired") ? { state: "done", detail: "paired" } : { state: "skipped", detail: "pair with another Mac any time" }),
+};
+
+// One pass: the pkg's stand-in (I1), then every step in order, each judged with the person's answers, stopping at
 // the first one that waits on the person or failed.
 export async function setup(a: Agent, h: SetupHost, b: Binding, version: string, ans: SetupAnswers, proof?: Proof): Promise<SetupResult> {
   const m = () => a.model;
@@ -43,93 +142,35 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
     const r = a.fact({ type: "pkg-installed", version, macos: await h.macos(), kept: !!kept && kept.uid === m().self.uid });
     if (!r.ok) return r;
   }
-  if (m().install.state !== "setting-up") return { ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed" };
+  const done = (ask?: SetupAsk): SetupResult => ({ ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed", ...(ask ? { ask } : {}) });
+  if (m().install.state !== "setting-up") {
+    // Set up already: the whole-Mac account can still be chosen (taskbox setup --whole-mac-account, an older Mac).
+    const chose = await chooseWholeMac(a, h, ans);
+    return chose && !chose.ok ? chose : done();
+  }
 
   // Why the engine refused to record the step, or undefined once it shows state and detail as they are now.
   const put = (step: SetupStep, state: StepState, detail?: string): string | undefined => {
     const cur = m().install.setup[step];
     if (cur.state === state && cur.detail === detail) return undefined;
     const r = a.fact({ type: "setup-step", step, state, ...(detail ? { detail } : {}) });
-    return r.ok ? undefined : `setup couldn't record its ${step} step (${r.why}): ${BUG}`;
+    return r.ok ? undefined : say("setup.cant-record", { step, why: r.why });
   };
-  const failed = (why: string): SetupResult => ({ ok: false, why });
-  const ask: { account?: string; offers?: boolean } = {};
-
-  if (ans.offers) {
-    // What it offers lowers safety from nothing offered: the person's yes comes with it (B.offers).
-    const r = a.local({ type: "set-offers", offers: ans.offers }, proof?.action === "set-offers" ? proof : undefined);
-    if (!r.ok) return r;
-    const no = put("offers", "done");
-    if (no) return failed(no);
-  }
-  if (m().install.setup.offers.state !== "done") {
-    const no = put("offers", "waiting-on-you", "choose what this Mac offers: VM work, host work, GitHub jobs, no secrets");
-    if (no) return failed(no);
-    ask.offers = true;
-  }
-  const me = await h.account();
-  if ("why" in me) return { ok: false, why: me.why };
-  // The pkg recorded this Mac's one account: setup runs only there.
-  const rec = b.machine() ? b.read() : undefined;
-  if (b.machine() && (!rec || rec.uid !== me.uid || rec.guid !== me.guid)) {
-    const why = rec ? `taskbox on this Mac runs as ${rec.name}. Log in as ${rec.name} and open Taskbox there; to use ${me.name} instead, remove taskbox and install it again from ${me.name}.` : "the installer's record of this Mac's account can't be read: install taskbox again.";
-    return failed(put("account", "waiting-on-you", why) ?? why);
-  }
-  if (ans.account && m().install.setup.account.state !== "done") {
-    b.write(me);
-    const r = a.fact({ type: "account-read", account: me });
-    if (!r.ok) return r;
-    const no = put("account", "done", `work runs as ${me.name}`);
-    if (no) return failed(no);
-  }
-  if (m().install.setup.account.state !== "done") {
-    const no = put("account", "waiting-on-you", `run work as ${me.name}?`);
-    if (no) return failed(no);
-    ask.account = me.name;
-  }
-  if (ask.offers || ask.account) return { ok: true, steps: steps(a), offered: offerRows(a.model), installed: false, ask };
-
-  const o = m().settings.offers;
-  const order: [SetupStep, () => Promise<[StepState, string?]>][] = [
-    [
-      "checks",
-      async () => {
-        const c = await h.checks(o);
-        const shown = c.shown.length ? ` (${c.shown.join("; ")}: shown, not changed)` : "";
-        return c.failed.length ? ["failed", c.failed.map((f) => `${f.text}: ${f.fix}`).join("; ")] : ["done", `checks pass${shown}`];
-      },
-    ],
-    // Macs reach each other only over the tailnet. Without Tailscale up, setup opens what the person needs
-    // (once, or when they ask again) and waits; the agent's turn re-judges it, so it ticks off by itself.
-    [
-      "tailscale",
-      async () => {
-        const t = await h.tailscale();
-        if (t === "up") return ["done", "Tailscale is up"];
-        const cur = m().install.setup.tailscale;
-        const later = "Set up later: this Mac pairs once Tailscale is up (Taskbox's menu, Add a Mac, opens it)";
-        if (ans.tailscale === "later") return ["skipped", later];
-        if (cur.state === "skipped" && ans.tailscale !== "install") return ["skipped", cur.detail ?? later];
-        if (cur.state === "waiting-on-you" && cur.detail && ans.tailscale !== "install") return ["waiting-on-you", cur.detail];
-        return ["waiting-on-you", h.installTailscale ? await h.installTailscale() : "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in."];
-      },
-    ],
-    ["agent", async () => ["done", "taskbox runs in the background"]],
-    // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
-    ["pair", async () => (Object.values(m().peers).some((p) => p.pairing === "paired") ? ["done", "paired"] : ["skipped", "pair with another Mac any time"])],
-  ];
-  for (const [step, judge] of order) {
+  for (const step of SETUP_STEPS) {
+    if (step === "installer") continue;
     const cur = m().install.setup[step].state;
+    // A step done stays done; a skipped one is judged again (Tailscale set up later, host work turned on).
     if (cur === "done") continue;
-    const no = cur === "pending" ? put(step, "doing") : undefined;
-    if (no) return failed(no);
-    const [state, detail] = await judge();
-    const not = put(step, state, detail);
-    if (not) return failed(not);
-    if (state !== "done" && state !== "skipped") break;
+    const start = cur === "pending" ? put(step, "doing") : undefined;
+    if (start) return { ok: false, why: start };
+    const j = await JUDGES[step]({ a, h, b, ans, ...(proof ? { proof } : {}) });
+    if ("ok" in j) return j;
+    const no = put(step, j.state, j.detail);
+    if (no) return { ok: false, why: no };
+    if (j.refuse) return { ok: false, why: j.detail ?? "" };
+    if (j.state !== "done" && j.state !== "skipped") return done(j.ask);
   }
-  const waitsOnTailscale = m().install.setup.tailscale.state === "waiting-on-you";
-  return { ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed", ...(waitsOnTailscale ? { ask: { tailscale: true } } : {}) };
+  return done();
 }
 
 // One pass at a time per Mac: the person's (the app or the CLI) and the agent's own re-judging take turns.
@@ -147,7 +188,8 @@ export function setupPass(a: Agent, h: SetupHost, b: Binding, version: string, a
 // judged again, so it ticks off live and setup carries on without anyone pressing anything.
 export async function resumeSetup(a: Agent, h: SetupHost, b: Binding, version: string): Promise<void> {
   const s = a.model.install.setup;
-  if (a.model.install.state !== "setting-up" || s.offers.state !== "done" || s.account.state !== "done" || (passes.get(a)?.open ?? 0) > 0) return;
+  // Only once the person has answered what setup asks them (what it offers, the account, the whole-Mac account).
+  if (a.model.install.state !== "setting-up" || (["offers", "account", "whole-mac"] as const).some((x) => !["done", "skipped"].includes(s[x].state)) || (passes.get(a)?.open ?? 0) > 0) return;
   await setupPass(a, h, b, version, {});
 }
 

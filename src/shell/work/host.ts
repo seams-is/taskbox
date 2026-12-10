@@ -1,4 +1,5 @@
-// The host executor: host jobs and whole-Mac workspaces, run on the box itself as its logged-in user. The
+// The host executor: host jobs, run on the box itself as taskbox's account, and whole-Mac workspaces, which hold
+// the Mac for its separate whole-Mac account and run nothing here. The
 // code at a commit goes to a work folder, the command runs there with its logs streamed, and the outputs come back as one archive. The command's own exit is the result; a launch
 // that fails or is refused is Failed with a reason, never Done.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
 import { Steps } from "./progress.ts";
+import { say } from "../../copy/copy.ts";
 
 // A host job that declares no memory may use up to 24 GB before it is ended.
 export const HOST_DEFAULT_LIMIT_GB = 24;
@@ -91,6 +93,8 @@ export class HostExecutor implements Executor {
     if (typeof o === "string") return this.failed(run, o);
     const bad = secretsProblem(this.d, it, o);
     if (bad) return this.failed(run, bad);
+    // Whole-Mac work is the person's, in its own account (setup's whole-mac step): nothing runs in taskbox's.
+    if (it.wholeMac && o.command.length) return this.failed(run, say("whole.no-command-here", { id }));
     const no = await this.d.guard.room(id, { kind: "host", memoryGB: it.memoryGB });
     if (no) {
       ctx.log(`${id}: no room yet: ${no}`);

@@ -13,9 +13,11 @@ import type { SetupHost } from "../src/shell/host.ts";
 import { connectGithub, proveGithub } from "../src/shell/setup/github.ts";
 import { warmUnwanted } from "../src/engine/index.ts";
 import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
+import { say } from "../src/copy/copy.ts";
+import { installationProblem } from "../src/shell/setup/github-app.ts";
 
 const PEM = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey;
-const RIGHTS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" };
+const RIGHTS = { organization_self_hosted_runners: "write", metadata: "read" };
 const SETTINGS = "https://github.com/organizations/an-org/settings/installations/9";
 
 // GitHub as the App sees it, changed by the test as the person would change it on github.com.
@@ -25,6 +27,7 @@ class FakeGithub {
   suspended = false;
   repos = 2;
   reachable = true;
+  publicGroup = false; // the taskbox runner group lets public repositories in
   reads = 0;
   gate?: Promise<void>; // GitHub slow to answer, until the test lets it
   fetch = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -36,10 +39,11 @@ class FakeGithub {
       return Response.json(this.installed ? [{ id: 9, account: { login: "an-org", type: "Organization" }, target_type: "Organization", repository_selection: this.selection, permissions: RIGHTS, suspended_at: this.suspended ? "2026-12-08T10:00:00Z" : null }] : []);
     }
     if (path === "/app/installations/9/access_tokens" && init?.method === "POST") {
-      expect(JSON.parse(String(init.body))).toEqual({ permissions: { metadata: "read" } });
+      expect(JSON.parse(String(init.body))).toEqual({ permissions: { metadata: "read", organization_self_hosted_runners: "write" } });
       return Response.json({ token: "ghs_test", expires_at: "2026-12-08T11:00:00Z" }, { status: 201 });
     }
     if (path === "/installation/repositories") return Response.json({ total_count: this.repos, repositories: [] });
+    if (path === "/orgs/an-org/actions/runner-groups") return Response.json({ runner_groups: [{ id: 3, name: "taskbox", default: false, allows_public_repositories: this.publicGroup }] });
     return new Response("", { status: 404 });
   };
 }
@@ -66,6 +70,8 @@ async function box() {
     macos: async () => 26,
     account: async () => ({ ...ACCOUNT }),
     accountGone: async () => false,
+    accounts: async () => [{ uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" }],
+    openUsers: async () => {},
     checks: async () => ({ failed: [], shown: [] }),
     tailscale: async () => "up",
     tools: async () => ({ state: "done", detail: "Tart ready" }),
@@ -89,6 +95,24 @@ async function box() {
   const row = () => a.agent.view().offered.find((o) => o.type === "github")!;
   return { a, h, gh, clock, out, need, row, go: (...argv: string[]) => main(argv, io, () => clock.now()) };
 }
+
+describe("GitHub's runner group and the App's rights, read with the installation", () => {
+  test("a runner group that lets public repositories in waits on the person, with the page that turns it off", async () => {
+    const x = await box();
+    x.gh.publicGroup = true;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    expect(x.need()).toMatchObject({ state: "waiting-on-you", detail: say("github.group-public", { group: "taskbox", org: "an-org", url: "https://github.com/organizations/an-org/settings/actions/runner-groups/3" }) });
+    x.gh.publicGroup = false;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now() + 15_000);
+    expect(x.need().state).toBe("done");
+  });
+
+  test("an App made with Contents read by an earlier taskbox is replaced: connect makes a new one, and says where to delete the old", () => {
+    const list = [{ id: 9, account: "an-org", accountType: "Organization", selection: "selected", permissions: { ...RIGHTS, contents: "read" }, suspended: false }];
+    const p = installationProblem(list, { org: "an-org", slug: "the-app" });
+    expect(p).toMatchObject({ remake: true, why: say("github.old-rights", { slug: "the-app", org: "an-org", url: "https://github.com/organizations/an-org/settings/apps/the-app/advanced" }) });
+  });
+});
 
 describe("GitHub's installation, read again", () => {
   test("the stuck case: installed on All repositories, then changed to selected on GitHub: taskbox status reads it again and shows Active", async () => {
@@ -211,7 +235,7 @@ describe("taskbox connect github, run again", () => {
     const opened: string[] = [];
     const said: string[] = [];
     const sys = { now: () => t, sleep: async (ms: number) => void ((t += ms), t >= 10_000 && (gh.selection = "selected")), timeout: () => new AbortController().signal, fetch: gh.fetch };
-    expect(await connectGithub({ sys, support, mac: "box", open: (u) => void opened.push(u), say: (l) => void said.push(l) }, "an-org")).toBe(true);
+    expect(await connectGithub({ sys, support, open: (u) => void opened.push(u), say: (l) => void said.push(l) }, "an-org")).toBe(true);
     expect(opened).toEqual([SETTINGS]);
     expect(said.at(-1)).toBe("Connected: the-app on an-org, 2 repositories.");
   });

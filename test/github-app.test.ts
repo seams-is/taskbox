@@ -12,16 +12,17 @@ import { FakeClock } from "./shell-kit.ts";
 
 const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const PEMS = [newKey().privateKey];
-const RUNNER_RIGHTS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" };
+// No contents: the App reads no repository's code.
+const RUNNER_RIGHTS = { organization_self_hosted_runners: "write", metadata: "read" };
 const T64 = "a".repeat(64);
 const SINCE = 1_800_000_000_000;
 
 describe("the manifests and the page", () => {
-  test("each App's name carries the org, the box, 4 hex, in 34 characters", () => {
-    expect(appName("example-org", "taskbox-1", "1f2e")).toBe("example-org-taskbox-1-runners-1f2e");
-    expect(appName("Example_Org", "a".repeat(40), "0000").length).toBe(34);
-    expect(appName("Example_Org", "a".repeat(40), "0000").endsWith("-runners-0000")).toBe(true);
-    expect(() => appName("o", "b", "xyz")).toThrow();
+  test("each App's name carries the org and 4 random hex, in 34 characters, never the Mac's name", () => {
+    expect(appName("example-org", "1f2e")).toBe("example-org-runners-1f2e");
+    expect(appName("Example_Org" + "a".repeat(40), "0000").length).toBe(34);
+    expect(appName("Example_Org" + "a".repeat(40), "0000").endsWith("-runners-0000")).toBe(true);
+    expect(() => appName("o", "xyz")).toThrow();
   });
 
   test("the App's manifest, exactly", () => {
@@ -183,7 +184,7 @@ describe("taskbox connect github", () => {
     let got: (f: string) => void = () => {};
     const first = new Promise<string>((r) => (got = r));
     const sys = { now: () => SINCE, sleep: async () => {}, timeout: () => AbortSignal.timeout(1000), fetch: async () => new Response("", { status: 500 }) };
-    const done = connectGithub({ sys, support, mac: "taskbox-1", say: () => {}, open: (u) => (opened.push(u), got(u)) }, "example-org");
+    const done = connectGithub({ sys, support, say: () => {}, open: (u) => (opened.push(u), got(u)) }, "example-org");
     const file = await first;
     const url = /url=([^"]+)"/.exec(readFileSync(file, "utf8"))![1]!;
     const token = url.split("/start/")[1]!;

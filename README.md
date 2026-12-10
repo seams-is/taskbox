@@ -42,7 +42,7 @@ A job shows how far it has got by printing `::taskbox-step::NAME` as each step s
 taskbox run --whole-mac --on taskbox-1
 ```
 
-Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, as its logged-in user, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host or whole-Mac request from another Mac.
+Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, in its whole-Mac account, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. That account is a separate one, never the Mac person's own: setup lists the Mac's accounts to choose from, or opens System Settings to add one (`taskbox setup --whole-mac-account ACCOUNT` later). taskbox runs nothing in it. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host or whole-Mac request from another Mac.
 
 ## Secrets
 

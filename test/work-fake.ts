@@ -232,7 +232,13 @@ export class FakeMac implements Procs {
             if (g[8] !== "all" && chunk && !chunk.endsWith("\n")) chunk = chunk.slice(0, chunk.lastIndexOf("\n") + 1);
             c.line(String(Buffer.byteLength(chunk)));
             for (const l of chunk.split("\n").filter((l) => new RegExp(g[5]!).test(l))) c.line(l);
-          } else if (this.diag) c.line(this.diag);
+            return c.exit();
+          }
+          // JOB_MESSAGE_READ (vm.ts jobSecrets): once, from the "Job message:" line on, at most g[5] bytes.
+          this.messageReads++;
+          const at = this.diag?.indexOf("Job message:") ?? -1;
+          if (at < 0) return c.exit({ code: 1 });
+          c.line(Buffer.from(this.diag!.slice(this.diag!.lastIndexOf("\n", at) + 1)).subarray(0, Number(g[5])).toString());
           return c.exit();
         }
         if (g[0] === "/bin/sh" && c.o.stdout) {
@@ -255,6 +261,7 @@ export class FakeMac implements Procs {
 
   // The runner worker's own log in the guest (_diag/Worker_*.log), as GitHub's job message leaves it.
   diag?: string;
+  messageReads = 0; // how often jobSecrets read the job message
   // A runner that waits for the test to give it a job.
   runnerChild?: FakeChild;
   private runner(c: FakeChild): void {

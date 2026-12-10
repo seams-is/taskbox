@@ -6,7 +6,8 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { realClock } from "../clock.ts";
-import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem } from "./github-app.ts";
+import { say } from "../../copy/copy.ts";
+import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem, runnerGroup } from "./github-app.ts";
 import { type ListenEvent, serveOnce } from "./listen.ts";
 
 export const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -65,9 +66,9 @@ export async function proveGithub(sys: GithubSys, support: string): Promise<Gith
   const list = r.ok ? installationsOf(await bodyOf(r)) : undefined;
   if (!list) return odd(r.status, "installations");
   const one = installationProblem(list, { org, slug });
-  if ("why" in one) return { state: "waiting-on-you", detail: `${slug}: ${one.why}`, ...(one.where === "install" ? { open: installPage(slug) } : one.where && list[0] ? { open: installationPage(org, list[0].id) } : {}) };
-  // Which repositories it reaches, with a token that may only read metadata.
-  const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`, { permissions: { metadata: "read" } }).catch(() => undefined);
+  if ("why" in one) return { state: "waiting-on-you", detail: `${slug}: ${one.why}`, ...(one.remake ? { remake: true } : {}), ...(one.where === "install" ? { open: installPage(slug) } : one.where && list[0] ? { open: installationPage(org, list[0].id) } : {}) };
+  // Which repositories it reaches, and the runner group (runnerGroup), with a token that may do only that.
+  const t = await app.call("POST", `/app/installations/${one.id}/access_tokens`, { permissions: { metadata: "read", organization_self_hosted_runners: "write" } }).catch(() => undefined);
   if (!t) return offline;
   if (t.status === 401 || t.status === 404) return refused;
   const token = ((await bodyOf(t)) as { token?: unknown } | undefined)?.token;
@@ -78,13 +79,16 @@ export async function proveGithub(sys: GithubSys, support: string): Promise<Gith
   if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return odd(repos.status, "repositories");
   const page = installationPage(org, one.id);
   if (n === 0) return { state: "waiting-on-you", detail: `${slug}: it can reach no repositories. Pick the ones whose jobs this Mac runs at ${page}`, open: page };
+  const g = await runnerGroup(sys, token, org).catch(() => undefined);
+  if (!g) return offline;
+  if ("status" in g) return { state: "failed", detail: say("github.group-unread", { status: g.status, org }) };
+  if ("why" in g) return { state: "waiting-on-you", detail: g.why, open: g.open };
   return { state: "done", detail: `${slug} on ${org}, ${n} ${n === 1 ? "repository" : "repositories"}` };
 }
 
 export interface ConnectDeps {
   sys: GithubSys;
   support: string;
-  mac: string; // this Mac's name, for the App's name
   open(urlOrFile: string): void; // the browser, with /usr/bin/open
   say(line: string): void;
 }
@@ -107,7 +111,7 @@ export async function connectGithub(d: ConnectDeps, org: string): Promise<boolea
   const since = d.sys.now();
   const state = randomBytes(32).toString("hex");
   const pageToken = randomBytes(32).toString("hex");
-  const name = appName(org, d.mac, randomBytes(2).toString("hex"));
+  const name = appName(org, randomBytes(2).toString("hex"));
   const code = await new Promise<ListenEvent>((resolve) => {
     // The page's token goes to the browser in a private file, never on open's command line.
     serveOnce({ org, appName: name, state, pageToken, minutes: 10, watch: process.pid, open: true }, (e) => {

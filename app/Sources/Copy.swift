@@ -7,6 +7,32 @@ enum Copy {
   static let appRefusedNoReason = "taskbox refused, without a reason: \(Copy.bug)"
   // remove.root-left (fix)
   static func removeRootLeft(path: String) -> String { "\(path): an admin removes it with the command sudo rm -rf '\(path)', then puts Taskbox.app in the Trash" }
+  // setup.step-installer (label)
+  static let setupStepInstaller = "taskbox installed"
+  // setup.step-offers (label)
+  static let setupStepOffers = "What this Mac shares"
+  // setup.step-account (label)
+  static let setupStepAccount = "The account taskbox runs as"
+  // setup.step-whole-mac (label)
+  static let setupStepWholeMac = "The account for whole-Mac work"
+  // setup.step-checks (label)
+  static let setupStepChecks = "This Mac's settings: read, never changed"
+  // setup.step-tailscale (label)
+  static let setupStepTailscale = "Tailscale"
+  // setup.step-agent (label)
+  static let setupStepAgent = "taskbox in the background"
+  // setup.step-pair (label)
+  static let setupStepPair = "Your other Macs"
+  // remove.github-app (fix)
+  static func removeGithubApp(slug: String, url: String) -> String { "Your GitHub App \(slug) on GitHub: delete it at \(url) if no other Mac uses it" }
+  // app.whole-mac-ask (label)
+  static let appWholeMacAsk = "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it."
+  // app.whole-mac-none (label)
+  static let appWholeMacNone = "This Mac has no other account yet: add a user for whole-Mac work."
+  // app.whole-mac-add (label)
+  static let appWholeMacAdd = "Add a user…"
+  // app.whole-mac-use (label)
+  static func appWholeMacUse(name: String) -> String { "Use \(name)" }
   // app.person-offers (label)
   static func appPersonOffers(mac: String, offers: String) -> String { "set \(mac) to offer: \(offers)" }
   // app.offers-none (label)

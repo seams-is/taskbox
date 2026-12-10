@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { say } from "../src/copy/copy.ts";
 import { type Account, CHECK_INFO, create, migrate, type Model, type Offers, offerRows, stored, view } from "../src/engine/index.ts";
 import { DISK_HARD_GB, DISK_VM_GB, OSASCRIPT, realHost, type SetupHost } from "../src/shell/host.ts";
 import type { Runner } from "../src/shell/run.ts";
@@ -54,7 +55,7 @@ describe("what this Mac reads of its free space", () => {
 
   test("setup's checks hold nothing about space or VMs, and never glue a shown note onto a failure", async () => {
     const { host } = fakeMac(5e9);
-    expect(await host.checks(ALL_OFFERS)).toEqual({ failed: [], shown: ["FileVault is On"] });
+    expect(await host.checks(ALL_OFFERS)).toEqual({ failed: [], shown: [say("check.macos-ok"), say("check.filevault")] });
   });
 });
 
@@ -97,13 +98,17 @@ describe("a Mac short on space", () => {
 
 class Host implements SetupHost {
   constructor(private real: SetupHost) {}
-  failed: { text: string; fix: string }[] | undefined;
+  failed: string[] | undefined;
   async macos() {
     return 26;
   }
   async account(): Promise<Account> {
     return { ...ACCOUNT };
   }
+  async accounts() {
+    return [{ uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" }];
+  }
+  async openUsers() {}
   async accountGone() {
     return false;
   }
@@ -135,7 +140,7 @@ async function box(dir?: string) {
 describe("setup on a Mac short on space", () => {
   test("setup finishes: low space no longer fails the checks step", async () => {
     const x = await box();
-    const r = await x.call({ op: "setup", offers: ALL_OFFERS, account: true, proof: offersYes(x.a.agent, ALL_OFFERS) });
+    const r = await x.call({ op: "setup", offers: ALL_OFFERS, account: true, wholeMac: "studio", proof: offersYes(x.a.agent, ALL_OFFERS) });
     expect(r.ok).toBe(true);
     expect(x.a.agent.model.install.setup.checks.state).toBe("done");
     expect(x.a.agent.model.install.state).toBe("installed");
@@ -143,8 +148,8 @@ describe("setup on a Mac short on space", () => {
 
   test("a setup check that starts passing moves setup on by itself, on the agent's turn", async () => {
     const x = await box();
-    x.h.failed = [{ text: "something the Mac itself needs", fix: "Fix it" }];
-    await x.call({ op: "setup", offers: ALL_OFFERS, account: true, proof: offersYes(x.a.agent, ALL_OFFERS) });
+    x.h.failed = ["something the Mac itself needs: Fix it"];
+    await x.call({ op: "setup", offers: ALL_OFFERS, account: true, wholeMac: "studio", proof: offersYes(x.a.agent, ALL_OFFERS) });
     expect(x.a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "something the Mac itself needs: Fix it" });
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
     expect(x.a.agent.model.install.state).toBe("setting-up");
@@ -164,15 +169,15 @@ describe("an rc.3 Mac stuck in setup on the old disk check", () => {
       state: "setting-up",
       account: ENGINE_ACCOUNT,
       setup: {
-        installer: done, offers: done, account: done,
-        checks: { state: "failed", detail: "69 GB free; work needs 93 GB: Free space (FileVault is On: shown, not changed)" },
+        installer: done, offers: done, account: done, "whole-mac": done,
+        checks: { state: "failed", detail: "69 GB free; work needs 93 GB: Free space" },
         tailscale: { state: "pending" }, agent: { state: "pending" }, pair: { state: "pending" },
       },
     };
     m.settings = { ...m.settings, offers: ALL_OFFERS };
     save(join(dir, "state", "state.json"), m, freshShell());
     const migrated = migrate(stored(m) as Parameters<typeof migrate>[0], create({ name: "box", uid: 501 }, "4.0.0-rc.4"));
-    expect(migrated.install.setup.checks).toEqual({ state: "pending" });
+    expect(migrated.install.setup.checks).toEqual({ state: "doing" });
 
     const x = await box(dir);
     expect(JSON.stringify(view(x.a.agent.model, x.a.agent.now))).not.toMatch(/93 GB/);

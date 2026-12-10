@@ -74,10 +74,17 @@ export interface RunnerHub {
   // A one-job runner for this VM. A box set to take no secrets registers under its own label.
   jit(vm: string, kind: Os, noSecrets: boolean): Promise<{ encoded: string; runnerId: number }>;
   deleteRunner(runnerId: number): Promise<boolean>;
+  // Whether GitHub has let the runner go (deleted, or offline): GitHub has ended its job. undefined: it couldn't say.
+  runnerGone?(runnerId: number): Promise<boolean | undefined>;
   // A warm VM ended without a job (it failed to boot, register or run): the hub waits before asking again.
   warmEnded?(kind: Os): void;
 }
 
+// The most a GitHub job holds its VM: GitHub's own limit for a job on its hosted runners. Past it the lease is no
+// longer renewed and the engine ends the job as timed out (W10), whatever the guest does.
+export const GITHUB_MAX_MINUTES = 6 * 60;
+// GitHub is asked this often whether a running job's runner is still its; two answers in a row that it's gone end the job.
+export const RUNNER_POLL_MS = 60_000;
 export const GUEST_UP_TRIES = 90;
 // A clone from an image already on this Mac: a copy-on-write copy, seconds. Downloads are pull.ts's, untimed.
 export const CLONE_MS = 15 * 60_000;
@@ -593,10 +600,35 @@ export class VmExecutor implements Executor {
     run.refused = secrets;
     run.ctx.report({ type: "warm-took-job", vm: run.vm, item, ...(secrets ? { repoUsesSecrets: true } : {}) });
     if (secrets) return;
-    run.stops.push(keepLease(this.d, run.ctx, item.id));
+    run.stops.push(keepLease(this.d, run.ctx, item.id, GITHUB_MAX_MINUTES));
+    run.stops.push(this.watchRunner(run, item.id));
     run.steps = new Steps(item.id, run.ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
     run.worker = new WorkerLog(run.steps);
     run.stops.push(this.d.procs.every(WORKER_EVERY_MS, () => void this.readWorker(run)));
+  }
+
+  // GitHub's side of a running job: once GitHub has let its runner go (the job ended there, or GitHub gave up on a
+  // runner that stopped answering), the job ends here too and its VM goes, whatever the guest still runs.
+  private watchRunner(run: VmRun, id: string): () => void {
+    const hub = this.hub;
+    if (!hub?.runnerGone || run.runnerId === undefined) return () => {};
+    let gone = 0;
+    let asking = false;
+    return this.d.procs.every(RUNNER_POLL_MS, () => {
+      if (asking || run.result || run.ended || run.cleaning) return;
+      asking = true;
+      void hub
+        .runnerGone!(run.runnerId!)
+        .then((g) => {
+          gone = g === true ? gone + 1 : g === false ? 0 : gone;
+          if (gone < 2 || run.result || run.ended || run.cleaning) return;
+          run.result = "lost";
+          for (const s of run.stops.splice(0)) s();
+          this.note(run, say("github.job-ended"));
+          if (run.ctx.item(id)?.state === "running") run.ctx.report({ type: "item-lost", id, reason: "runner" });
+        }, () => {})
+        .finally(() => (asking = false));
+    });
   }
 
   // The step lines of the worker's own log not read yet, for the job's steps. all: the job has ended, so its
@@ -611,16 +643,12 @@ export class VmExecutor implements Executor {
       .finally(() => (run.reading = undefined)));
   }
 
-  // The worker's own log, which holds the job message GitHub sent (jobHasSecrets, below), read for up to 30 s.
+  // The job message GitHub sent (jobHasSecrets, below), from the worker's own log: the guest waits up to 30 s for
+  // the line that starts it, then sends that line on, at most 1 MB, once.
   private async jobSecrets(run: VmRun): Promise<boolean | undefined> {
-    const diag = `${GUEST[run.kind].home}/runner/_diag`;
-    for (let i = 0; i < 15 && !run.cleaning && !run.ended; i++) {
-      const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'cat "$1"/Worker_*.log 2>/dev/null', "sh", diag], 15_000);
-      const s = jobHasSecrets(r.stdout);
-      if (s !== undefined) return s;
-      await this.d.procs.sleep(2_000);
-    }
-    return undefined;
+    if (run.cleaning || run.ended) return undefined;
+    const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", JOB_MESSAGE_READ, "sh", `${GUEST[run.kind].home}/runner/_diag`, String(JOB_MESSAGE_MAX)], 45_000);
+    return r.ok ? jobHasSecrets(r.stdout) : undefined;
   }
 
   // A warm VM that ends without a job: stopped, deleted, its runner deleted, and the engine told.
@@ -715,6 +743,21 @@ export function runnerResult(line: string): "passed" | "failed" | "cancelled" | 
   const r = /\bJob .+ completed with result: (\w+)\s*$/.exec(line)?.[1]?.toLowerCase();
   return r === "succeeded" ? "passed" : r === "failed" ? "failed" : r === "canceled" || r === "cancelled" ? "cancelled" : undefined;
 }
+
+// The guest's side of jobSecrets: the newest worker log, from its "Job message:" line on, read once that line is
+// there (up to 15 tries 2 s apart), never more than $2 bytes.
+export const JOB_MESSAGE_MAX = 1_000_000;
+export const JOB_MESSAGE_READ = `i=0
+while [ "$i" -lt 15 ]; do
+  f=$(ls -t "$1"/Worker_*.log 2>/dev/null | head -n 1)
+  if [ -n "$f" ] && grep -q -m 1 'Job message:' "$f"; then
+    sed -n '/Job message:/,$p' "$f" | head -c "$2"
+    exit 0
+  fi
+  i=$((i + 1))
+  sleep 2
+done
+exit 1`;
 
 // Whether the job a runner took was given secrets, from the job message the runner's worker writes to its own
 // log (_diag/Worker_*.log): any variable GitHub marked secret but the job's own GITHUB_TOKEN. undefined when

@@ -1,5 +1,6 @@
 // Diagnosing a Mac (docs/diagnose.md): its own log read by lines, by time or from an offset, the lines check
 // and vm list print, and taskbox report's one file. The same words in the CLI, in Taskbox's panels and in a report.
+import { say } from "../copy/copy.ts";
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHECK_INFO, OFFER_NAMES, type OfferRow } from "../engine/index.ts";
@@ -76,17 +77,20 @@ export const commandFor = (action: string) => COMMANDS[action] ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 // taskbox check's lines: each failing check and each service waiting on a person, with its fix.
-export function checkLines(name: string, failing: string[], offered: OfferRow[] = []): string[] {
+// fileVault: on, its effect is said once, last: the person's choice, never something to fix.
+export function checkLines(name: string, failing: string[], offered: OfferRow[] = [], fileVault?: boolean): string[] {
   // A service's own check is said once, on the service it holds.
   const checks = failing.filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
   const waiting = offered.filter((o) => o.needsYou);
-  if (!checks.length && !waiting.length) return [`${name}: every check passes.`];
+  const fv = fileVault ? [`${name}: ${say("check.filevault")}`] : [];
+  if (!checks.length && !waiting.length) return [`${name}: every check passes.`, ...fv];
   return [
     ...checks.map((c) => {
       const i = CHECK_INFO[c as keyof typeof CHECK_INFO];
       return i ? `${name}: ${i.text}${i.fix ? `. Fix: ${commandFor(i.fix)}` : ""}` : `${name}: ${c} fails (a check this version doesn't know: update taskbox here)`;
     }),
     ...waiting.map((o) => `${name}: ${OFFER_NAMES[o.type]}: ${o.detail}${o.action ? `. Fix: ${commandFor(o.action)}` : ""}`),
+    ...fv,
   ];
 }
 

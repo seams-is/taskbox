@@ -9,7 +9,9 @@
 // so a Mac it held finishes setup by itself. Until v4.0.0-rc.6 taskbox updated itself: a Mac saved mid-update by
 // rc.5 is running the version it swapped in, so it is installed, and what that updater kept is dropped. Until
 // v4.0.0-rc.6 a paired Mac could hold cancels for Run again elsewhere, which was never offered: they are dropped.
-// Finished work older than taskbox now keeps goes at the first tick (B.prune, W.files), with its folders.
+// Finished work older than taskbox now keeps goes at the first tick (B.prune, W.files), with its folders. Until
+// v4.0.0-rc.6 there was no whole-Mac account step: see below.
+import { say } from "../copy/copy.ts";
 import { freshNeeds } from "./tables.ts";
 import type { Model, NeedState } from "./types.ts";
 import { NEED_STATES, NEEDS, SETUP_STEPS } from "./types.ts";
@@ -33,7 +35,11 @@ export function migrate(m: Saved, fresh: Model): Model {
     }
   const mac = ["installer", "offers", "account", "checks", "tailscale"] as const;
   const held = m.install.state === "setting-up" && !!m.install.account && ("tools" in old || "github" in old) && mac.every((s) => ["done", "skipped"].includes(setup[s].state));
-  if (m.install.state === "setting-up" && setup.checks.state === "failed") setup.checks = { state: "pending" };
+  if (m.install.state === "setting-up" && setup.checks.state === "failed") setup.checks = { state: "doing" };
+  // Until v4.0.0-rc.6 there was no whole-Mac account step: a Mac past it is never sent back, and its whole-Mac
+  // work waits for an account chosen with taskbox setup --whole-mac-account (accepts).
+  if (!old["whole-mac"] && (m.install.state !== "setting-up" || SETUP_STEPS.slice(SETUP_STEPS.indexOf("whole-mac") + 1).some((s) => setup[s].state !== "pending")))
+    setup["whole-mac"] = { state: "skipped", detail: say("whole.choose") };
   if (held) {
     if (setup.agent.state !== "done") setup.agent = { state: "done", detail: "taskbox runs in the background" };
     if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: "pair with another Mac any time" };

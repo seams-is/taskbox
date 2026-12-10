@@ -1,6 +1,7 @@
 // A GitHub App made from a manifest and checked against GitHub's answers, and its calls to GitHub's API.
 // github.ts runs the steps; listen.ts serves the page that hands the manifest to GitHub.
 import { createPrivateKey, createSign } from "node:crypto";
+import { say } from "../../copy/copy.ts";
 import type { Clock } from "../clock.ts";
 
 export const API = "https://api.github.com";
@@ -9,8 +10,12 @@ export const CALL_LIMIT_MS = 30_000;
 // What the App's calls need of the machine: fetch, and the clock for its JWT and limits.
 export type GithubSys = Pick<Clock, "now" | "sleep" | "timeout"> & { fetch(url: string, init?: RequestInit): Promise<Response> };
 
-// The App's rights, and nothing else. metadata read comes with every App.
-export const PERMISSIONS = { organization_self_hosted_runners: "write", contents: "read", metadata: "read" } as const;
+// The App's rights, and nothing else: runners for the org, and the metadata read that comes with every App. It reads
+// no repository's contents.
+export const PERMISSIONS = { organization_self_hosted_runners: "write", metadata: "read" } as const;
+// What an App made before v4.0.0-rc.6 has: Contents read too, which taskbox never used. It is refused, with a new
+// App made in its place.
+const OLD_PERMISSIONS = { ...PERMISSIONS, contents: "read" } as const;
 
 export type Manifest = {
   name: string;
@@ -25,11 +30,12 @@ export type Manifest = {
 const NAME_MAX = 34;
 const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
-// App names are unique on all of GitHub and kept until an App is deleted, so the suffix is always there.
-export function appName(org: string, box: string, suffix: string): string {
+// App names are unique on all of GitHub and kept until an App is deleted, so the random suffix is always there.
+// Anyone can look an App's name up, so it never names the Mac.
+export function appName(org: string, suffix: string): string {
   if (!/^[0-9a-f]{4}$/.test(suffix)) throw new Error("an App's suffix is 4 hex");
   const tail = `-runners-${suffix}`;
-  return `${clean(`${org}-${box}`).slice(0, NAME_MAX - tail.length).replace(/-$/, "")}${tail}`;
+  return `${clean(org).slice(0, NAME_MAX - tail.length).replace(/-$/, "")}${tail}`;
 }
 
 // The hook's address: inert, and off. GitHub wants one in a manifest.
@@ -101,7 +107,7 @@ export function keyProblem(pem: unknown): string | undefined {
   return undefined;
 }
 
-export const RIGHTS_WORDS = "Self-hosted runners write, Contents read and Metadata read";
+export const RIGHTS_WORDS = "Self-hosted runners write and Metadata read";
 
 // Only the ID, slug and key are kept; the client and webhook secrets are never returned from here.
 export function conversionProblem(raw: unknown, o: { org: string; since: number }): Refused | Conversion {
@@ -169,7 +175,8 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
 }
 
 // grew: the App reaches more than it should, so its key is never used. waiting: not installed yet, or waiting for the admin's click.
-export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure" };
+// remake: only a new App will do (one made by an earlier taskbox, with more rights than taskbox needs).
+export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure"; remake?: true };
 
 export function installationProblem(list: Installation[], o: { org: string; slug: string }): InstallFail | Installation {
   if (list.length === 0) return { why: `it isn't installed on ${o.org}. Install it at ${installPage(o.slug)}`, grew: false, waiting: true, where: "install" };
@@ -182,12 +189,55 @@ export function installationProblem(list: Installation[], o: { org: string; slug
   if (one.selection !== "selected") return { why: `it can reach All repositories. Choose Only select repositories at ${page}`, grew: true, where: "configure" };
   if (one.suspended) return { why: `its installation on ${o.org} is suspended. Unsuspend it at ${page}`, grew: false, where: "configure" };
   const want: Record<string, string> = PERMISSIONS;
+  if (sameRights(one.permissions, OLD_PERMISSIONS)) return { why: say("github.old-rights", { slug: o.slug, org: o.org, url: appDeletePage(o.org, o.slug) }), grew: true, remake: true };
   if (!sameRights(one.permissions, want)) {
     const more = Object.keys(one.permissions).some((k) => want[k] !== one.permissions[k]);
     if (more) return { why: `the App's installation has other rights than ${RIGHTS_WORDS}`, grew: true };
     return { why: `its installation lacks some of ${RIGHTS_WORDS}. Approve its new permissions at ${page}`, grew: false, waiting: true, where: "configure" };
   }
   return one;
+}
+
+// The App's own settings page whose Delete GitHub App button removes it (Remove names it too).
+export const appDeletePage = (org: string, slug: string) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/${encodeURIComponent(slug)}/advanced`;
+
+// The org's runner group taskbox's runners join: its own, "taskbox", made with public repositories turned off. An
+// org whose plan has only the Default group uses that one. Either way, a group that lets public repositories use
+// its runners is refused: a stranger's fork could then send its jobs here.
+export const GROUP_NAME = "taskbox";
+export type RunnerGroup = { id: number; name: string; isDefault: boolean; allowsPublic: boolean };
+export function groupsOf(raw: unknown): RunnerGroup[] | undefined {
+  const list = raw && typeof raw === "object" ? (raw as { runner_groups?: unknown }).runner_groups : undefined;
+  if (!Array.isArray(list)) return undefined;
+  const out: RunnerGroup[] = [];
+  for (const g of list) {
+    const r = (g && typeof g === "object" ? g : {}) as Record<string, unknown>;
+    if (!Number.isSafeInteger(r.id) || (r.id as number) <= 0 || typeof r.name !== "string") return undefined;
+    // Unsaid counts as allowed: only GitHub's own false lets runners in.
+    out.push({ id: r.id as number, name: r.name, isDefault: r.default === true, allowsPublic: r.allows_public_repositories !== false });
+  }
+  return out;
+}
+export const groupPage = (org: string, id: number) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/actions/runner-groups/${id}`;
+export const groupProblem = (g: RunnerGroup, org: string): string | undefined => (g.allowsPublic ? say("github.group-public", { group: g.name, org, url: groupPage(org, g.id) }) : undefined);
+
+// The group to register runners in, made if it isn't there yet, read with an installation token. why: refused
+// (public repositories allowed); status: GitHub's odd answer, to try again.
+export async function runnerGroup(sys: Pick<GithubSys, "fetch" | "timeout">, token: string, org: string): Promise<RunnerGroup | { why: string; open: string } | { status: number }> {
+  const path = `/orgs/${encodeURIComponent(org)}/actions/runner-groups`;
+  const r = await apiCall(sys, "GET", `${path}?per_page=100`, token);
+  const list = r.ok ? groupsOf(await bodyOf(r)) : undefined;
+  if (!list) return { status: r.status };
+  let g = list.find((x) => x.name === GROUP_NAME && !x.isDefault);
+  if (!g) {
+    const made = await apiCall(sys, "POST", path, token, { name: GROUP_NAME, visibility: "all", allows_public_repositories: false });
+    const one = made.status === 201 ? groupsOf({ runner_groups: [await bodyOf(made)] })?.[0] : undefined;
+    // A plan without runner groups (GitHub Free) refuses: the Default group it is, if it keeps public repositories out.
+    g = one ?? list.find((x) => x.isDefault);
+  }
+  if (!g) return { status: r.status };
+  const why = groupProblem(g, org);
+  return why ? { why, open: groupPage(org, g.id) } : g;
 }
 
 export const installPage = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
