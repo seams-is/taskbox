@@ -188,45 +188,23 @@ describe("release/setup.ts", () => {
   });
 });
 
-test("sparkleTool takes generate_keys from the pinned Sparkle's cache, as sign_update", async () => {
-  const cache = tmp("taskbox-setup-cache-");
-  const sha = JSON.parse(readFileSync(join(import.meta.dir, "..", "versions.json"), "utf8")).sparkle.sha256;
-  const dir = join(cache, "taskbox-build", `sparkle-${sha}`);
-  mkdirSync(join(dir, "bin"), { recursive: true });
-  mkdirSync(join(dir, "Sparkle.framework"));
-  writeFileSync(join(dir, "bin", "generate_keys"), "");
-  const was = process.env.XDG_CACHE_HOME;
-  process.env.XDG_CACHE_HOME = cache;
-  try {
-    const run = async () => ({ code: 1, stdout: "", stderr: "no network in tests" });
-    expect(await sparkleTool(join(import.meta.dir, ".."), "generate_keys", () => {}, run)).toBe(join(dir, "bin", "generate_keys"));
-  } finally {
-    if (was === undefined) delete process.env.XDG_CACHE_HOME;
-    else process.env.XDG_CACHE_HOME = was;
-  }
-});
-
-describe("sparkleTool fetching the pinned Sparkle", () => {
+describe("sparkleTool: Sparkle at its pin, through scripts/fetch.sh", () => {
   const root = join(import.meta.dir, "..");
-  async function fetch(run: (c: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) {
-    const cache = tmp("taskbox-setup-fetch-");
-    const was = process.env.XDG_CACHE_HOME;
-    process.env.XDG_CACHE_HOME = cache;
-    try {
-      return await sparkleTool(root, "generate_keys", () => {}, run).then(() => "ok", (e: Error) => e.message);
-    } finally {
-      if (was === undefined) delete process.env.XDG_CACHE_HOME;
-      else process.env.XDG_CACHE_HOME = was;
-    }
-  }
-  test("a network failure says to check the network", async () => {
-    expect(await fetch(async () => ({ code: 6, stdout: "", stderr: "curl: (6) Could not resolve host" }))).toContain("Check the network, then run this again");
+  test("takes the tool from the folder fetch.sh names", async () => {
+    const dir = tmp("taskbox-setup-sparkle-");
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "generate_keys"), "");
+    const asked: string[][] = [];
+    const run = async (c: string[]) => (asked.push(c), { code: 0, stdout: `${dir}\n`, stderr: "" });
+    expect(await sparkleTool(root, "generate_keys", () => {}, run)).toBe(join(dir, "bin", "generate_keys"));
+    expect(asked).toEqual([["/bin/bash", join(root, "scripts", "fetch.sh"), "sparkle"]]);
   });
-  test("a download that doesn't match its pin isn't used", async () => {
-    const msg = await fetch(async (c) => {
-      writeFileSync(c[c.indexOf("-o") + 1]!, "not sparkle");
-      return { code: 0, stdout: "", stderr: "" };
-    });
-    expect(msg).toContain("doesn't match its sha256 pin");
+  test("a fetch that fails says what fetch.sh said, and that nothing was signed", async () => {
+    const lines: string[] = [];
+    const run = async () => ({ code: 1, stdout: "", stderr: "fetch.sh: failed while downloading sparkle: Check the network, then run this again." });
+    const msg = await sparkleTool(root, "generate_keys", (l) => void lines.push(l), run).then(() => "ok", (e: Error) => e.message);
+    expect(msg).toContain("Check the network");
+    expect(msg).toContain("Nothing was signed");
+    expect(lines.join("\n")).toContain("failed while downloading sparkle");
   });
 });
