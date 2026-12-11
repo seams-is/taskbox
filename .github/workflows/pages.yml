@@ -1,13 +1,15 @@
-# The Sparkle feed on GitHub Pages (https://seams-is.github.io/taskbox/appcast.xml): once the owner publishes a
-# release with release/publish.ts, this serves the appcast.xml attached to it. Every Mac checks the feed's signature
-# against the key its app pins (SURequireSignedFeed), so this job is only transport; it still refuses a feed with no
-# signature, which no Mac would take.
+# The Sparkle feed on GitHub Pages (app/Info.plist's SUFeedURL): the signed appcast.xml of the newest published release
+# that has one. It runs when the owner publishes a release (release/publish.ts), and by hand from a v* tag when
+# release/rollback.ts has made a bad release a draft again, so the one before it is served. Every Mac checks the
+# feed's signature against the key its app pins (SURequireSignedFeed), so this job is only transport; it still
+# refuses a feed with no signature, which no Mac would take.
 
 name: pages
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +20,7 @@ concurrency:
 
 jobs:
   pages:
-    if: startsWith(github.event.release.tag_name, 'v')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -29,14 +31,21 @@ jobs:
       pages: write
       id-token: write
     env:
-      TAG: ${{ github.event.release.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: The release's signed appcast.xml
+      - name: The newest published release's signed appcast.xml
         shell: bash
         run: |
           set -euo pipefail
+          # Published v* releases, newest version first (X.Y.Z after its candidates).
+          tags=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '[.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?$"))] | sort_by(capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)(-rc\\.(?<r>[0-9]+))?$") | [.a, .b, .c, (.r // "100000")] | map(tonumber)) | reverse | .[]')
+          TAG=""
+          for t in $tags; do
+            if gh release view "$t" --json assets --jq '.assets[].name' | grep -qx appcast.xml; then TAG=$t; break; fi
+          done
+          [ -n "$TAG" ] || { echo "::error::no published release has an appcast.xml: publish one with bun release/publish.ts"; exit 1; }
+          echo "serving $TAG's appcast.xml"
           mkdir -p "$RUNNER_TEMP/pages"
           gh release download "$TAG" --pattern appcast.xml --dir "$RUNNER_TEMP/pages"
           grep -q '^<!-- sparkle-signatures:$' "$RUNNER_TEMP/pages/appcast.xml" || { echo "::error::$TAG's appcast.xml isn't signed: publish releases with bun release/publish.ts"; exit 1; }

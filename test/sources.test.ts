@@ -17,8 +17,7 @@ const versions = JSON.parse(read("versions.json")) as { images: Record<string, {
 const pins = Object.entries(versions).filter(([k]) => k !== "images") as [string, Pin][];
 const pin = (name: string) => versions[name] as Pin | undefined;
 // Files that may name pins: tests and their fixtures quote them, versions.json is where they live, the lockfile is bun's.
-// .github/workflows/ joins once the owner applies the workflow patch (docs/develop.md, Workflow files).
-const code = tracked.filter((f) => !/^(test\/|\.github\/workflows\/|versions\.json$|bun\.lock$|THIRD_PARTY_NOTICES\.md$)/.test(f) && /\.(ts|sh|swift|yml|yaml|json|plist|md)$/.test(f));
+const code = tracked.filter((f) => !/^(test\/|versions\.json$|bun\.lock$|THIRD_PARTY_NOTICES\.md$)/.test(f) && /\.(ts|sh|swift|yml|yaml|json|plist|md)$/.test(f));
 
 describe("pins", () => {
   test("every download in versions.json is https and pinned by its sha256", () => {

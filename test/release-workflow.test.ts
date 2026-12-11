@@ -98,12 +98,13 @@ describe("the pages workflow", () => {
   const w = parse(read(".github/workflows/pages.yml"));
   const j = w.jobs.pages!;
 
-  test("serves the signed appcast.xml of a release once it is published, and nothing else", () => {
-    expect(w.on).toEqual({ release: { types: ["published"] } });
+  test("serves the newest published release's signed appcast.xml, when one is published or by hand (a rollback), and nothing else", () => {
+    expect(w.on).toEqual({ release: { types: ["published"] }, workflow_dispatch: null });
     expect(Object.keys(w.jobs)).toEqual(["pages"]);
     expect(j.environment).toMatchObject({ name: "github-pages" });
     expect(j.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
     expect(j.steps!.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/upload-pages-artifact", "actions/deploy-pages"]);
+    expect(j.steps![0]!.run).toContain("gh release list --exclude-drafts");
     expect(j.steps![0]!.run).toContain('gh release download "$TAG" --pattern appcast.xml');
     expect(j.steps![0]!.run).toContain("sparkle-signatures");
   });
