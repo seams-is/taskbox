@@ -56,7 +56,8 @@ export function unreachedWhy(peer: string, x: unknown): string {
   const e = (x ?? {}) as { name?: unknown; code?: unknown; message?: unknown };
   const words = `${String(e.code ?? "")} ${String(e.message ?? "")}`;
   if (e.name === "TimeoutError" || e.name === "AbortError" || /timed? ?out/i.test(words)) return say("peer.slow", { peer });
-  if (/refused/i.test(words)) return say("peer.refused", { peer });
+  // Refused, or closed by that Mac mid-answer (Taskbox quit there while a request was open): its network answered.
+  if (/refused|ECONNRESET/i.test(words)) return say("peer.refused", { peer });
   return say("peer.unreached", { peer });
 }
 

@@ -177,7 +177,7 @@ esac`);
   }, 40_000);
 
   test.serial("a Mac someone else paused is waited for, never used or resumed", () => {
-    const b = Mac({ state: "Paused", limit: 2 });
+    const b = Mac({ state: "Paused", limit: 1 });
     expect(b.r.status).not.toBe(0);
     expect(b.r.stdout).toContain("waiting: the Mac is paused");
     expect(b.calls).not.toContain("tart clone");
