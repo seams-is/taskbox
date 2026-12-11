@@ -1,6 +1,7 @@
 // Writes docs/state-machine.md from the engine's own tables: the rows (src/engine/tables.ts), the observed and
 // computed transitions, and the invariants. `bun run spec` writes it; `bun run spec --check` exits 1 if the
-// checked-in file is out of date, and test/spec.test.ts fails the same way.
+// checked-in file is out of date, and test/spec.test.ts fails the same way. A diagram's lines are sorted, so changes
+// that add different rows merge cleanly; the tables keep the declared order, which is the order rows are tried in.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS } from "../src/engine/computed.ts";
@@ -48,7 +49,7 @@ function diagram(rows: Row[]): string[] {
     "```mermaid",
     "stateDiagram-v2",
     ...[...names].sort().map((s) => `  state "${s.replace(/_/g, "-")}" as ${s}`),
-    ...[...edges].map(([k, ids]) => `  ${k}: ${[...new Set(ids)].join(", ")}`),
+    ...[...edges].map(([k, ids]) => `  ${k}: ${[...new Set(ids)].join(", ")}`).sort(),
     "```",
     "",
   ];

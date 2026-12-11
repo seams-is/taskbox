@@ -9,13 +9,13 @@ Every row the engine declares (`src/engine/tables.ts`), the observed and compute
 stateDiagram-v2
   state "not-installed" as not_installed
   state "setting-up" as setting_up
+  installed --> removing: I8
+  installed --> setting_up: I11
   not_installed --> installed: I1
   not_installed --> setting_up: I1
+  removing --> not_installed: I9
   setting_up --> installed: I2
   setting_up --> not_installed: I3
-  installed --> removing: I8
-  removing --> not_installed: I9
-  installed --> setting_up: I11
 ```
 
 | Row | On | From | To |
@@ -35,36 +35,36 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
   state "waiting-on-you" as waiting_on_you
-  doing --> pending: SU
-  waiting_on_you --> pending: SU
-  failed --> pending: SU
-  done --> pending: SU
-  skipped --> pending: SU
-  pending --> doing: SU
-  waiting_on_you --> doing: SU
-  failed --> doing: SU
-  done --> doing: SU
-  skipped --> doing: SU
-  pending --> waiting_on_you: SU
-  doing --> waiting_on_you: SU
-  failed --> waiting_on_you: SU
-  done --> waiting_on_you: SU
-  skipped --> waiting_on_you: SU
-  pending --> failed: SU
-  doing --> failed: SU
-  waiting_on_you --> failed: SU
-  done --> failed: SU
-  skipped --> failed: SU
-  pending --> done: SU
   doing --> done: SU
-  waiting_on_you --> done: SU
-  failed --> done: SU
-  skipped --> done: SU
-  pending --> skipped: SU
+  doing --> failed: SU
+  doing --> pending: SU
   doing --> skipped: SU
-  waiting_on_you --> skipped: SU
-  failed --> skipped: SU
+  doing --> waiting_on_you: SU
+  done --> doing: SU
+  done --> failed: SU
+  done --> pending: SU
   done --> skipped: SU
+  done --> waiting_on_you: SU
+  failed --> doing: SU
+  failed --> done: SU
+  failed --> pending: SU
+  failed --> skipped: SU
+  failed --> waiting_on_you: SU
+  pending --> doing: SU
+  pending --> done: SU
+  pending --> failed: SU
+  pending --> skipped: SU
+  pending --> waiting_on_you: SU
+  skipped --> doing: SU
+  skipped --> done: SU
+  skipped --> failed: SU
+  skipped --> pending: SU
+  skipped --> waiting_on_you: SU
+  waiting_on_you --> doing: SU
+  waiting_on_you --> done: SU
+  waiting_on_you --> failed: SU
+  waiting_on_you --> pending: SU
+  waiting_on_you --> skipped: SU
 ```
 
 | Row | On | From | To |
@@ -77,37 +77,37 @@ stateDiagram-v2
 stateDiagram-v2
   state "waiting-for-browser" as waiting_for_browser
   state "waiting-on-you" as waiting_on_you
-  doing --> pending: RQ
-  waiting_on_you --> pending: RQ
-  failed --> pending: RQ
-  done --> pending: RQ
-  pending --> doing: RQ
-  waiting_on_you --> doing: RQ
-  failed --> doing: RQ, GH3
-  done --> doing: RQ, RQ2
-  pending --> waiting_on_you: RQ
-  doing --> waiting_on_you: RQ
-  failed --> waiting_on_you: RQ
-  done --> waiting_on_you: RQ
-  pending --> failed: RQ
-  doing --> failed: RQ
-  waiting_on_you --> failed: RQ
-  done --> failed: RQ
-  pending --> done: RQ
-  doing --> done: RQ
-  waiting_on_you --> done: RQ
-  failed --> done: RQ
-  pending --> waiting_for_browser: GH1
-  doing --> waiting_for_browser: GH1
-  waiting_on_you --> waiting_for_browser: GH1
-  failed --> waiting_for_browser: GH1
-  done --> waiting_for_browser: GH1
+  created --> doing: GH3
+  created --> failed: GH4, GH5, GH6
   created --> waiting_for_browser: GH1
+  doing --> done: RQ
+  doing --> failed: RQ
+  doing --> pending: RQ
+  doing --> waiting_for_browser: GH1
+  doing --> waiting_on_you: RQ
+  done --> doing: RQ, RQ2
+  done --> failed: RQ
+  done --> pending: RQ
+  done --> waiting_for_browser: GH1
+  done --> waiting_on_you: RQ
+  failed --> doing: RQ, GH3
+  failed --> done: RQ
+  failed --> pending: RQ
+  failed --> waiting_for_browser: GH1
+  failed --> waiting_on_you: RQ
+  pending --> doing: RQ
+  pending --> done: RQ
+  pending --> failed: RQ
+  pending --> waiting_for_browser: GH1
+  pending --> waiting_on_you: RQ
   waiting_for_browser --> created: GH2
   waiting_for_browser --> doing: GH3
-  created --> doing: GH3
   waiting_for_browser --> failed: GH4, GH5, GH6
-  created --> failed: GH4, GH5, GH6
+  waiting_on_you --> doing: RQ
+  waiting_on_you --> done: RQ
+  waiting_on_you --> failed: RQ
+  waiting_on_you --> pending: RQ
+  waiting_on_you --> waiting_for_browser: GH1
 ```
 
 | Row | On | From | To |
@@ -145,22 +145,22 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
   [*] --> asking: W1
+  [*] --> running: W16
   [*] --> waiting: W2
-  asking --> waiting: W3
-  asking --> denied: W4
   asking --> cancelled: W5, W7
-  waiting --> cancelled: W7
-  waiting --> starting: W6
-  starting --> waiting: W15
-  starting --> running: W8
-  starting --> ending: W9
-  running --> ending: W10
+  asking --> denied: W4
+  asking --> waiting: W3
+  ending --> cancelled: W13, W14c
   ending --> done: W11, W14c
   ending --> failed: W12, W14c
-  ending --> cancelled: W13, W14c
-  starting --> failed: W14a
+  running --> ending: W10
   running --> failed: W14b
-  [*] --> running: W16
+  starting --> ending: W9
+  starting --> failed: W14a
+  starting --> running: W8
+  starting --> waiting: W15
+  waiting --> cancelled: W7
+  waiting --> starting: W6
 ```
 
 | Row | On | From | To |
@@ -198,15 +198,15 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
   [*] --> starting: SV1
-  starting --> live: SV2
-  starting --> closing: SV5, SV6, SV7, SV9, SV10, SV13
-  live --> closing: SV5, SV6, SV8, SV10, SV13
   closing --> closed: SV11, SV12, SV14
   closing --> failed: SV11, SV12, SV15, SV14
-  starting --> failed: SV15, SV14
+  live --> closed: SV14
+  live --> closing: SV5, SV6, SV8, SV10, SV13
   live --> failed: SV15, SV14
   starting --> closed: SV14
-  live --> closed: SV14
+  starting --> closing: SV5, SV6, SV7, SV9, SV10, SV13
+  starting --> failed: SV15, SV14
+  starting --> live: SV2
 ```
 
 | Row | On | From | To |
@@ -250,13 +250,13 @@ stateDiagram-v2
 stateDiagram-v2
   state "key-changed" as key_changed
   state "not-paired" as not_paired
-  not_paired --> pairing: P1
-  pairing --> paired: P2
-  pairing --> not_paired: P3
-  paired --> not_paired: P4
-  paired --> key_changed: P5
-  key_changed --> pairing: P6
   key_changed --> not_paired: P7
+  key_changed --> pairing: P6
+  not_paired --> pairing: P1
+  paired --> key_changed: P5
+  paired --> not_paired: P4
+  pairing --> not_paired: P3
+  pairing --> paired: P2
 ```
 
 | Row | On | From | To |

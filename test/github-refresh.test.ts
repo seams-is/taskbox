@@ -11,7 +11,7 @@ import { fileBinding, GITHUB_BLIPS, resumeNeeds } from "../src/shell/setup.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { githubConnector, proveGithub } from "../src/shell/setup/github.ts";
 import { CONNECT_WAIT_MS, warmUnwanted } from "../src/engine/index.ts";
-import { ACCOUNT, FakeClock, installed, mac, settle } from "./shell-kit.ts";
+import { ACCOUNT, FakeClock, installed, mac, memoryKey, settle } from "./shell-kit.ts";
 import { say } from "../src/copy/copy.ts";
 import { installationProblem } from "../src/shell/setup/github-app.ts";
 import { tmp } from "./tmpclean.ts";
@@ -63,7 +63,7 @@ async function box(o: { connect?: boolean; tty?: boolean; answer?: string } = {}
   const clock = new FakeClock();
   const gh = new FakeGithub();
   const support = connected();
-  const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: gh.fetch };
+  const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: gh.fetch, key: memoryKey() };
   const opened: string[] = [];
   const a = mac("box", { clock, ...(o.connect ? { connect: githubConnector({ sys, support, clock, open: (u) => void opened.push(u) }) } : {}) });
   await a.agent.start({ loop: false });
@@ -321,7 +321,7 @@ describe("taskbox connect github, through the engine", () => {
 
   test("GitHub refuses the App's key: only then is a new App made", async () => {
     const support = connected();
-    const sys = { now: () => 0, sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 401 }) };
+    const sys = { now: () => 0, sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 401 }), key: memoryKey() };
     const r = await proveGithub(sys, support);
     expect(r).toMatchObject({ state: "waiting-on-you", remake: true, detail: "GitHub refuses the-app (deleted, or its key revoked): reconnect GitHub" });
   });

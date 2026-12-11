@@ -4,10 +4,19 @@ import AppKit
 import ServiceManagement
 
 enum Person {
+  // One Touch ID sheet at a time for each action (OneAsk): a second ask for the same yes takes the first one's
+  // answer; the same request sent twice goes once, and both get its reply.
+  @MainActor private static let proofs = OneAsk<Result<[String: Any], PersonKey.Failure>>()
+  @MainActor private static let asks = OneAsk<Reply>()
+
   // A person's proof for the engine (src/shell/person.ts): Touch ID or the Mac's password, then this Mac's person
   // key (PersonKey.swift) signs what the person said yes to, here.
   // reason: what macOS's Touch ID or password sheet says is being approved, when not the action and id alone.
-  static func proof(me: String, on: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
+  @MainActor static func proof(me: String, on: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
+    await proofs.run("\(action) \(on)", id: id) { await sign(me: me, on: on, action: action, id: id, reason: reason) }
+  }
+
+  private static func sign(me: String, on: String, action: String, id: String, reason: String?) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
     let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
     let reason = reason ?? [
@@ -24,7 +33,11 @@ enum Person {
 
   // This Mac's approval key isn't the one pinned for it: the person accepts it with Touch ID or the password, and
   // the agent reads it again at once (PersonKey.accept).
-  static func acceptKey() async -> Reply {
+  @MainActor static func acceptKey() async -> Reply {
+    await asks.run("accept-key") { await accepted() }
+  }
+
+  private static func accepted() async -> Reply {
     let why = await Task.detached { () -> String? in
       do {
         try PersonKey.accept(reason: Copy.appPersonAcceptKey)
@@ -44,7 +57,11 @@ enum Person {
   }
 
   // The old approval key hands over to the new one (PersonKey.handOver): Touch ID or the password, once.
-  static func handOver() async -> Reply {
+  @MainActor static func handOver() async -> Reply {
+    await asks.run("hand-over") { await handedOver() }
+  }
+
+  private static func handedOver() async -> Reply {
     let why = await Task.detached { () -> String? in
       do {
         try PersonKey.handOver(reason: Copy.appPersonHandOver)
@@ -92,13 +109,16 @@ enum Person {
   }
 
   // A request that needs a person: with this Mac's proof added, or why not.
+  // Two asks for the same yes at once (two clicks on Remove) send it once: the second waits and takes the same reply.
   @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String, reason: String? = nil) async -> Reply {
-    var req = request
-    switch await proof(me: me, on: on, action: action, id: id, reason: reason) {
-    case let .success(p): req["proof"] = p
-    case let .failure(f): return Reply(why: f.why)
+    await asks.run("\(action) \(on)", id: id) {
+      var req = request
+      switch await proof(me: me, on: on, action: action, id: id, reason: reason) {
+      case let .success(p): req["proof"] = p
+      case let .failure(f): return Reply(why: f.why)
+      }
+      return await Agent.ask(req)
     }
-    return await Agent.ask(req)
   }
 }
 

@@ -9,7 +9,7 @@ import { say } from "../src/copy/copy.ts";
 import { CONNECT_WAIT_MS } from "../src/engine/index.ts";
 import { appJwt, appName, conversionProblem, hookProblem, installationProblem, installationsOf, manifestFor, publicProblem, startPage } from "../src/shell/setup/github-app.ts";
 import { type ListenEvent, serveOnce, setupProblem } from "../src/shell/setup/listen.ts";
-import { FakeClock } from "./shell-kit.ts";
+import { FakeClock, memoryKey } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
@@ -173,7 +173,7 @@ describe("Connect GitHub, in the agent", () => {
     let got: (f: string) => void = () => {};
     const first = new Promise<string>((r) => (got = r));
     // GitHub answers taskbox's calls 500: the App isn't handed over.
-    const sys = { now: () => SINCE, sleep: async () => {}, timeout: () => AbortSignal.timeout(1000), fetch: async () => new Response("", { status: 500 }) };
+    const sys = { now: () => SINCE, sleep: async () => {}, timeout: () => AbortSignal.timeout(1000), fetch: async () => new Response("", { status: 500 }), key: memoryKey() };
     const facts: ConnectFact[] = [];
     const connect = githubConnector({ sys, support, open: (u) => (opened.push(u), got(u)) });
     const done = connect({ org: "example-org", attempt: 7 }, (f) => void facts.push(f));
@@ -198,7 +198,7 @@ describe("Connect GitHub, in the agent", () => {
   test("nothing comes back within its time: it says so; a newer connect stops an older one, whose facts are dropped", async () => {
     const support = tmp("connect-");
     const clock = new FakeClock();
-    const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 500 }) };
+    const sys = { now: () => clock.now(), sleep: async () => {}, timeout: () => new AbortController().signal, fetch: async () => new Response("", { status: 500 }), key: memoryKey() };
     const facts: ConnectFact[] = [];
     const connect = githubConnector({ sys, support, clock, open: () => {} });
     const older = connect({ org: "example-org", attempt: 1 }, (f) => void facts.push(f));

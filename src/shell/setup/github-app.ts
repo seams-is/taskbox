@@ -7,8 +7,16 @@ import type { Clock } from "../clock.ts";
 export const API = "https://api.github.com";
 export const CALL_LIMIT_MS = 30_000;
 
-// What the App's calls need of the machine: fetch, and the clock for its JWT and limits.
-export type GithubSys = Pick<Clock, "now" | "sleep" | "timeout"> & { fetch(url: string, init?: RequestInit): Promise<Response> };
+// Where the App's private key is kept: the login keychain (github.ts keychainKey), a fake in tests. read: the key, or
+// undefined when none is kept; it throws when the keychain couldn't say, so a failed read is never taken for no key.
+export interface GithubKey {
+  read(): string | undefined;
+  write(pem: string): void;
+  forget(): void;
+}
+
+// What the App's calls need of the machine: fetch, the clock for its JWT and limits, and where its key is kept.
+export type GithubSys = Pick<Clock, "now" | "sleep" | "timeout"> & { fetch(url: string, init?: RequestInit): Promise<Response>; key: GithubKey };
 
 // The App's rights, and nothing else: runners for the org, and the metadata read that comes with every App. It reads
 // no repository's contents.

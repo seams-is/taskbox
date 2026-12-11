@@ -26,6 +26,15 @@ export const SHELL = {
   "socket.path-long": { kind: "bug", text: "the socket path is longer than macOS allows ({length} > {max}): {path}. This is {BUG}." },
   "socket.other-user": { kind: "progress", text: "refused a local connection from uid {uid}: taskbox answers only its own user" },
   "socket.not-json": { kind: "label", text: "not JSON" },
+  "socket.not-taskbox": { kind: "fix", text: "taskbox takes this only from Taskbox.app, and it came from something else ({why}). Use Taskbox in the menu bar; if it did come from Taskbox, install taskbox again from its pkg" },
+  "socket.not-taskbox-log": { kind: "progress", text: "refused {op} from a process that isn't Taskbox.app: {why}" },
+  // Apple's Security framework, in process (security.ts).
+  "security.no-symbol": { kind: "bug", text: "macOS's Security framework has no {name}. This is {BUG}." },
+  "security.no-token": { kind: "label", text: "macOS didn't say which process connected" },
+  "security.no-code": { kind: "label", text: "macOS couldn't read that process's code signature (OSStatus {status})" },
+  "security.not-signed": { kind: "label", text: "it isn't signed by taskbox's developer (OSStatus {status})" },
+  "security.elsewhere": { kind: "label", text: "{path} is signed by taskbox's developer but isn't the program of {app}, the Taskbox.app taskbox runs from" },
+  "security.keychain": { kind: "label", text: "the login keychain refused (OSStatus {status})" },
   // Registering the background process with macOS (launchagent.ts).
   "launch.no-app": { kind: "fix", text: "Taskbox.app isn't in {app}: install taskbox from its pkg" },
   "launch.open-failed": { kind: "fix", text: "macOS couldn't open {app} (exit {code}): {why}" },
@@ -54,6 +63,7 @@ export const SHELL = {
   "lifecycle.set-up": { kind: "fix", text: "Set up taskbox on this Mac: taskbox setup" },
   "lifecycle.removed-data": { kind: "progress", text: "removed {n} of taskbox's VMs and images: {names}" },
   "lifecycle.not-removed-data": { kind: "fix", text: "couldn't delete {name}: {why}. Delete the folder ~/.tart/vms/{name} in Finder" },
+  "lifecycle.github-key-left": { kind: "fix", text: "the GitHub App's key couldn't be deleted from the login keychain ({why}): delete the item \"taskbox: GitHub App key\" in Keychain Access" },
   "lifecycle.no-handler": { kind: "bug", text: "no handler for {effect}. This is {BUG}." },
   // The command line reaching the background process (bin.ts).
   "bin.broke-off": { kind: "bug", text: "taskbox's answer broke off ({why}). This is {BUG}; taskbox log shows what the background process said." },
@@ -123,6 +133,9 @@ export const SHELL = {
   "github.runner-mismatch": { kind: "bug", text: "the actions runner {version} download isn't the one taskbox pins, so it wasn't used: retrying each minute; if it stays, it's {BUG}" },
   "github.needs-you": { kind: "progress", text: "GitHub jobs need you: {why}" },
   "github.key-refused": { kind: "fix", text: "GitHub refuses {slug}'s key: reconnect GitHub" },
+  "github.key-label": { kind: "label", text: "taskbox: GitHub App key" },
+  "github.key-unread": { kind: "progress", text: "the GitHub App's key couldn't be read from the login keychain ({why}): retrying each minute" },
+  "github.key-not-kept": { kind: "fix", text: "the GitHub App's key couldn't be kept in the login keychain ({why}): unlock this Mac, then reconnect GitHub" },
   "github.answered-installations": { kind: "progress", text: "GitHub answered {status} for {slug}'s installations" },
   "github.installation-refused": { kind: "fix", text: "GitHub refuses {slug}'s installation on {org}: reconnect GitHub" },
   "github.answered-token": { kind: "progress", text: "GitHub answered {status} for an installation token" },

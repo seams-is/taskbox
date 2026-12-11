@@ -1,7 +1,10 @@
 // Writes app/Sources/Copy.swift from src/copy/copy.ts: the entries the app shows itself, so app and CLI say the
-// same words. And root's words (src/copy/root.ts) into each script that runs as root, between its "# --- copy"
-// and "# --- end copy" lines. `bun run copy` writes them; `bun run copy --check` exits 1 if one is out of date.
-import { readFileSync, writeFileSync } from "node:fs";
+// same words. It isn't committed: app/build.sh and the Swift tests (test/swift-kit.ts) write it before they compile.
+// And root's words (src/copy/root.ts) into each script that runs as root, between its "# --- copy" and
+// "# --- end copy" lines, sorted by id so changes that add different words merge cleanly. Those are committed: they
+// run as root before the app exists. `bun run copy` writes all of them; `bun run copy --check` exits 1 if a root
+// script's words are out of date; `bun run copy --swift` writes Copy.swift alone.
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COPY, type Entry, slotsOf } from "../src/copy/copy.ts";
 import { ROOT } from "../src/copy/root.ts";
@@ -42,6 +45,20 @@ export function swift(): string {
   ].join("\n");
 }
 
+// Copy.swift, written only when it changed, by a rename so a compiler running beside never reads half of it.
+export function writeSwift(): boolean {
+  const want = swift();
+  let have = "";
+  try {
+    have = readFileSync(SWIFT_PATH, "utf8");
+  } catch {}
+  if (have === want) return false;
+  const tmp = `${SWIFT_PATH}.${process.pid}.tmp`;
+  writeFileSync(tmp, want);
+  renameSync(tmp, SWIFT_PATH);
+  return true;
+}
+
 // The scripts that run as root, by the group of their ids in root.ts. Installer writes what they print to
 // install.log, so a bug there names that log.
 export const ROOT_SCRIPTS = {
@@ -75,7 +92,7 @@ function shMember(id: string, e: Entry): string {
 
 // A script's own words, as shell functions, between its copy lines.
 export function shBlock(script: RootScript): string {
-  const entries = (Object.entries(ROOT) as [string, Entry][]).filter(([id]) => id.startsWith(`${script}.`));
+  const entries = (Object.entries(ROOT) as [string, Entry][]).filter(([id]) => id.startsWith(`${script}.`)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return [COPY_START, ...entries.map(([id, e]) => shMember(id, e)), COPY_END].join("\n");
 }
 
@@ -89,7 +106,9 @@ export function withBlock(script: RootScript, src: string): string | undefined {
 
 if (import.meta.main) {
   const check = process.argv.includes("--check");
-  const files: [string, string, string][] = [[SWIFT_PATH, readFileSync(SWIFT_PATH, "utf8"), swift()]];
+  if (!check && writeSwift()) console.log("wrote app/Sources/Copy.swift");
+  if (process.argv.includes("--swift")) process.exit(0);
+  const files: [string, string, string][] = [];
   for (const [script, path] of Object.entries(ROOT_SCRIPTS) as [RootScript, string][]) {
     const have = readFileSync(path, "utf8");
     const want = withBlock(script, have);

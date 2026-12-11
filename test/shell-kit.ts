@@ -14,6 +14,7 @@ import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope, Message } from "../src/shell/wire.ts";
 import type { Reply } from "../src/shell/peer.ts";
 import { ask, request } from "../src/shell/socket.ts";
+import type { GithubKey } from "../src/shell/setup/github-app.ts";
 import { tmp } from "./tmpclean.ts";
 
 export const T0 = Date.UTC(2026, 11, 4, 9, 0, 0);
@@ -303,4 +304,25 @@ export function installed(a: Agent, offers = OFFERS): void {
   if (offers.host) ok(a.local({ type: "set-whole-mac", account: WHOLE_MAC }, personYes(a, "set-whole-mac", WHOLE_MAC.name)));
   for (const s of ["offers", "account", "whole-mac", "checks", "tailscale", "agent", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: s === "whole-mac" && !offers.host ? "skipped" : "done" }));
   for (const need of ["tools", "github"] as const) ok(a.fact({ type: "requirement", need, state: "done" }));
+}
+
+// The GitHub App's key in memory, as the login keychain holds it in a release (setup/github.ts keychainKey).
+// refuse: why it throws, as a locked or refusing keychain does.
+export function memoryKey(pem?: string): GithubKey & { pem?: string; refuse?: string } {
+  const k: GithubKey & { pem?: string; refuse?: string } = {
+    ...(pem !== undefined ? { pem } : {}),
+    read: () => {
+      if (k.refuse) throw new Error(k.refuse);
+      return k.pem;
+    },
+    write: (v) => {
+      if (k.refuse) throw new Error(k.refuse);
+      k.pem = v;
+    },
+    forget: () => {
+      if (k.refuse) throw new Error(k.refuse);
+      delete k.pem;
+    },
+  };
+  return k;
 }
