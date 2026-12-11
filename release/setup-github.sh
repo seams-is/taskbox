@@ -46,8 +46,9 @@ try() { "$@" || fail "the GitHub call didn't work (its message is above). Check 
 # Only from an up-to-date main (release/clone.ts); release/setup.ts checked it already when it runs this.
 if [ "${TASKBOX_CLONE_CHECKED:-}" != 1 ]; then
   CURRENT="checking this clone"
-  BUN=$(command -v bun || true)
-  if [ -z "$BUN" ]; then
+  if command -v bun > /dev/null; then
+    BUN=bun
+  else
     BUN="$("$(dirname "$0")/../scripts/fetch.sh" bun)/bun-darwin-aarch64/bun" || fail "bun, which checks the clone, couldn't be fetched (its message is above). Check the network, then run this again."
   fi
   ARGS=()
