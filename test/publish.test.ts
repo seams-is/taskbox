@@ -34,7 +34,7 @@ describe("publish", () => {
     expect(clone).toBeGreaterThan(edit(w.calls));
     expect(w.calls.at(-1)).toEqual(["bun", join(w.calls[clone]![4]!, "feed.ts"), "publish", "taskbox", join(w.d.work, "draft", "appcast.xml")]);
     expect(w.said.at(-1)).toContain(`published ${w.tag}`);
-    expect(w.said.at(-1)).toContain("releases.seams.is once https://github.com/seams-is/releases/pull/7 merges");
+    expect(w.said.at(-1)).toContain("releases.seams.is serves its feed once https://github.com/seams-is/releases/pull/7 merges");
   });
 
   test("a release is published as a release, not a pre-release", async () => {

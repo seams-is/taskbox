@@ -123,7 +123,7 @@ function show(d: Deps, version: string, p: Plan): void {
   d.out(`     Macs that installed ${version} keep it until ${p.next} is released.`);
 }
 
-async function pull(d: Deps, version: string, p: Plan): Promise<void> {
+async function pull(d: Deps, p: Plan): Promise<void> {
   if (p.draft) {
     d.out(`deleting the draft ${p.tag} and its tag`);
     await ghOut(d, ["release", "delete", p.tag, "--repo", REPO, "--yes", "--cleanup-tag"], `the draft ${p.tag} couldn't be deleted`);
@@ -189,7 +189,7 @@ export async function rollback(d: Deps, version: string, dryRun: boolean): Promi
       return 0;
     }
     if ((await d.ask(`Type ${version} to roll it back as above, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was changed");
-    await pull(d, version, p);
+    await pull(d, p);
     await forward(d, version, p);
     d.out(`rolled back ${p.tag}`);
     return 0;
