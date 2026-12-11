@@ -56,7 +56,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 // disk under Tart's VMs ignores it.
 const RESERVED_ID = /^(gh|warm)-/i;
 // A macOS short name, as the pkg's postinstall takes one: never anything a shell or a path reads as more.
-const ACCOUNT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+export const ACCOUNT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 const ALL_INSTALL = ["not-installed", "setting-up", "installed", "removing"];
 const ALL_ITEM: readonly ItemState[] = ITEM;
 const takesWork = (m: Model) => m.install.state === "installed";

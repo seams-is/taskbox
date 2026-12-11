@@ -215,7 +215,7 @@ export const ENGINE = {
   "room.full": { kind: "progress", text: "{kind} full" },
   "check.tailscale": { kind: "fix", text: "Tailscale is signed out, not approved, or its key expires soon" },
   "check.github": { kind: "fix", text: "GitHub stopped accepting taskbox's connection" },
-  "check.softnet": { kind: "fix", text: "needs taskbox's network helper, which the installer adds" },
+  "check.softnet": { kind: "fix", text: "the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once" },
   "check.disk": { kind: "fix", text: "needs more free space" },
   "check.disk-free": { kind: "fix", text: "needs {need} GB free; this Mac has {free} GB" },
   "check.disk-hard": { kind: "fix", text: "the disk is nearly full: the newest work is ended" },
@@ -244,8 +244,10 @@ export const ENGINE = {
   "headline.failing": { kind: "bug", text: "taskbox stopped moving: {BUG}" },
   "headline.check-failed": { kind: "fix", text: "a check failed" },
   "headline.check-unknown": { kind: "fix", text: "{mac} says its check \"{id}\" fails, which this Mac's taskbox doesn't know: update both to the same version (taskbox update {mac}, and taskbox update here), and taskbox check {mac} then says what to do" },
-  // v4.0.0-rc.5's own updater, on its hop to rc.6: it raises check "admin" and waits. Its pkg is staged on that Mac.
-  "check.admin-old": { kind: "fix", text: "an update for taskbox on {mac} is downloaded and waits for an admin to approve its installer: as an admin on {mac} (there, or over ssh), run sudo installer -target / -pkg with the Taskbox-v….pkg in ~/Library/Application Support/taskbox/app/.pkg-v… of the account taskbox runs as (docs/release.md has the exact command), then log in on {mac} once (Screen Sharing works) so Taskbox opens again" },
+  // v4.0.0-rc.5's own updater, on its hop to rc.6: it raises check "admin" and waits. Its pkg is staged on that Mac,
+  // in the home of the account taskbox runs as; the command names it (view.ts headline).
+  "check.admin-old": { kind: "fix", text: "Taskbox v{version} is ready on {mac}. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on {mac}, at that Mac or over ssh, run: {command} Then, if {account} isn't logged in at {mac}'s screen, log in once (Screen Sharing works) so Taskbox opens again" },
+  "check.admin-old-command": { kind: "label", text: "sudo installer -pkg ~{account}/\"Library/Application Support/taskbox/app/.pkg-v{version}/Taskbox-v{version}.pkg\" -target /" },
   "headline.finishing": { kind: "progress", text: "{n} finishing" },
   "headline.ready": { kind: "progress", text: "waiting for work" },
   "running.job": { kind: "label", text: "job" },

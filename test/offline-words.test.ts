@@ -87,7 +87,16 @@ describe("a paired Mac on another version", () => {
     Object.assign(status, { health: "needs-you", failing: ["admin"] });
     read.at = a.agent.now; // a fresh read
     const needs = () => view(a.agent.model, a.agent.now).needsYou.filter((n) => n.mac === "the-box");
-    expect(needs()).toEqual([{ mac: "the-box", text: expect.stringMatching(/^an update for taskbox on the-box is downloaded and waits for an admin to approve its installer: .*sudo installer -target \/ -pkg .*then log in on the-box once/), action: "Install as an admin" }]);
+    status.account = "builder";
+    expect(needs()).toEqual([{
+      mac: "the-box",
+      text: "Taskbox v4.0.0-rc.6 is ready on the-box. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on the-box, at that Mac or over ssh, run: sudo installer -pkg ~builder/\"Library/Application Support/taskbox/app/.pkg-v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg\" -target / Then, if builder isn't logged in at the-box's screen, log in once (Screen Sharing works) so Taskbox opens again",
+      action: "Install as an admin",
+    }]);
+    // An account name a shell would read as more never reaches the command.
+    status.account = "x; rm -rf ~";
+    expect(needs()[0]!.text).toContain("sudo installer -pkg ~ACCOUNT/\"Library");
+    expect(needs()[0]!.text).not.toContain("rm -rf");
     status.failing = ["something-new"];
     expect(needs()).toEqual([{ mac: "the-box", text: expect.stringMatching(/^the-box says its check "something-new" fails, which this Mac's taskbox doesn't know: update both/), action: "Update" }]);
   });

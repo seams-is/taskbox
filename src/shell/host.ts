@@ -293,7 +293,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if (!tools) return { state: "failed", detail: say("host.tart-unwired") };
       const t = await tools.tart();
       if (!t.ok) return { state: "failed", detail: t.why };
-      if (!softnet()) return { state: "failed", detail: say("host.no-softnet", { path: SOFTNET }) };
+      if (!softnet()) return { state: "failed", detail: say("host.no-softnet") };
       return { state: "done", detail: say(t.fetched ? "host.tart-downloaded" : "host.tart-ready", { path: t.path }) };
     },
     async github(progress) {

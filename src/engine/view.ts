@@ -7,7 +7,7 @@ import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswe
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
 export { reasonText };
-import { canStart, noRoomYet } from "./tables.ts";
+import { ACCOUNT_NAME, canStart, noRoomYet } from "./tables.ts";
 
 export interface Headline {
   word: Word;
@@ -179,6 +179,17 @@ function running(s: StatusAnswer): string[] {
   ].filter(Boolean);
 }
 
+// rc.5 takes only a release with a statement signed by the release key, and only v4.0.0-rc.6 has one
+// (release/bridge.ts), so the pkg an rc.5 Mac waits on is always that one.
+const BRIDGE_VERSION = "4.0.0-rc.6";
+// rc.5's admin check, said with the one command that installs its staged pkg: ~ACCOUNT is the home of the account
+// taskbox runs as there, whoever the admin is. An account name a shell would read as more never goes in it.
+function adminOld(s: StatusAnswer): string {
+  const account = ACCOUNT_NAME.test(s.account ?? "") ? s.account : "ACCOUNT";
+  const at = { version: BRIDGE_VERSION, account };
+  return say("check.admin-old", { ...at, mac: s.name, command: say("check.admin-old-command", at) });
+}
+
 // Rows 5 to 12 of the headline: a box by its own status.
 export function headline(s: StatusAnswer): Headline {
   const active = s.items.filter((i) => isActive(i.state));
@@ -197,7 +208,7 @@ export function headline(s: StatusAnswer): Headline {
     // A check from an older Mac that this version doesn't have: v4.0.0-rc.5's admin, for its last hop, said
     // with what to do; any other, by its id, rather than "a check failed".
     const old = s.failing.find((f) => !(f in CHECK_INFO));
-    if (old === "admin") return { word: "Needs you", detail: say("check.admin-old", { mac: s.name }), action: "Install as an admin" };
+    if (old === "admin") return { word: "Needs you", detail: adminOld(s), action: "Install as an admin" };
     if (old) return { word: "Needs you", detail: say("headline.check-unknown", { mac: s.name, id: old }), action: "Update" };
     return { word: "Needs you", detail: say("headline.check-failed") };
   }

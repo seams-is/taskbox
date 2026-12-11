@@ -71,6 +71,14 @@ if (argv[0] === "agent" && argv[1] === "run") {
         }
       },
       env: (name) => process.env[name],
+      // Over ssh, or this account isn't the one logged in at the screen (/dev/console is that account's).
+      screen: () => {
+        try {
+          return !process.env.SSH_CONNECTION && statSync("/dev/console").uid === process.getuid?.();
+        } catch {
+          return false;
+        }
+      },
       version: SHELL_VERSION,
       pack: (dir) => pack(realRun, resolve("."), dir),
       upload: (req, file) => send(paths.socket, req, file).catch(notRunning),
