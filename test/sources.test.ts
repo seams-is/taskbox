@@ -9,7 +9,9 @@ import { repin } from "../scripts/pin-images.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
-const tracked = Bun.spawnSync(["/usr/bin/git", "ls-files", "-co", "--exclude-standard"], { cwd: ROOT }).stdout.toString().split("\n").filter((f) => f && existsSync(join(ROOT, f)));
+// The tree as checked out, without git (a VM's copy has none): what is built, fetched or installed is left out.
+const tracked = [...new Bun.Glob("**/*").scanSync({ cwd: ROOT, dot: true })].filter((f) => !/(^|\/)(node_modules|\.git|build|build\.noindex|\.build)(\/|$)/.test(f)).sort();
+test("the tree is read", () => expect(tracked).toContain("versions.json"));
 type Pin = { version?: string; url?: string; sha256?: string };
 const versions = JSON.parse(read("versions.json")) as { images: Record<string, { tag: string; image: string }> } & Record<string, unknown>;
 const pins = Object.entries(versions).filter(([k]) => k !== "images") as [string, Pin][];
