@@ -197,8 +197,11 @@ describe("rollback", () => {
 });
 
 describe("tag", () => {
-  function tagWorld(o: { version?: string; tagged?: boolean; checks?: string; runFails?: boolean; typed?: string; noTerminal?: boolean } = {}) {
+  // tagged: a tag of that name at another commit, or at main's head (an earlier run's) with its release a draft or
+  // published; oldRun: a run of an earlier tag of the same name, cancelled.
+  function tagWorld(o: { version?: string; tagged?: boolean | "head" | "head-published"; oldRun?: boolean; checks?: string; runFails?: boolean; typed?: string; noTerminal?: boolean } = {}) {
     const calls: string[][] = [];
+    let made = typeof o.tagged === "string";
     const said: string[] = [];
     const asked: string[] = [];
     const gh = async (a: string[]): Promise<Run> => {
@@ -206,10 +209,11 @@ describe("tag", () => {
       const p = a[1] ?? "";
       if (a[0] === "api" && p.endsWith("/git/ref/heads/main")) return ok(`${"a".repeat(40)}\n`);
       if (a[0] === "api" && p.includes("/contents/src/shell/service.ts")) return ok(Buffer.from(svc(o.version ?? "1.0.0-rc.2")).toString("base64"));
-      if (a[0] === "api" && p.includes("/git/ref/tags/")) return o.tagged ? ok(`${"b".repeat(40)}\n`) : no("HTTP 404: Not Found");
+      if (a[0] === "api" && p.includes("/git/ref/tags/")) return o.tagged === true ? ok(`${"b".repeat(40)}\n`) : o.tagged ? ok(`${"a".repeat(40)}\n`) : no("gh: Not Found (HTTP 404)");
+      if (a[0] === "release" && a[1] === "view") return ok(o.tagged === "head-published" ? "false\n" : "true\n");
       if (a[0] === "api" && a.includes("--paginate")) return ok(o.checks ?? "test\tcompleted\tsuccess\napp\tcompleted\tsuccess\npr-check\tcompleted\tskipped\n");
-      if (a[0] === "api" && a.includes("POST")) return ok();
-      if (a[0] === "run" && a[1] === "list") return ok("55\n");
+      if (a[0] === "api" && a.includes("POST")) return (made = true), ok();
+      if (a[0] === "run" && a[1] === "list") return ok([...(made ? ["55"] : []), ...(o.oldRun ? ["40"] : [])].join("\n"));
       return no(`the fake gh doesn't know ${a.join(" ")}`);
     };
     const d: TagDeps = { gh, watch: async (a) => (calls.push(a), o.runFails ? 1 : 0), out: (l) => void said.push(l), ask: async (q) => (asked.push(q), o.noTerminal ? undefined : (o.typed ?? "")), sleep: async () => {} };
@@ -246,6 +250,25 @@ describe("tag", () => {
       expect(w.said.at(-1)).toContain(why);
     });
 
+  test("run again after a Ctrl-C once it tagged, it follows that tag's run and tags nothing", async () => {
+    const w = tagWorld({ tagged: "head" });
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.tagged()).toEqual([]);
+    expect(w.asked).toEqual([]);
+    expect(w.said).toContain("  v1.0.0-rc.2 is tagged at main's head already (an earlier run), not published: following its release run");
+    expect(w.calls).toContainEqual(["run", "watch", "55", "--repo", expect.any(String), "--exit-status", "--interval", "10"]);
+
+    const out = tagWorld({ tagged: "head-published" });
+    expect(await tag(out.d, "1.0.0-rc.2", false)).toBe(1);
+    expect(out.said.at(-1)).toContain("v1.0.0-rc.2 is published already");
+  });
+
+  test("tagged again after a cancel, it follows the new run, not the cancelled one", async () => {
+    const w = tagWorld({ oldRun: true });
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.calls).toContainEqual(["run", "watch", "55", "--repo", expect.any(String), "--exit-status", "--interval", "10"]);
+  });
+
   test("--dry-run checks and tags nothing", async () => {
     const w = tagWorld();
     expect(await tag(w.d, "1.0.0-rc.2", true)).toBe(0);
@@ -256,5 +279,6 @@ describe("tag", () => {
     const w = tagWorld({ runFails: true });
     expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
     expect(w.said.at(-1)).toContain("--log-failed says why");
+    expect(w.said.at(-1)).toContain("bun release/cancel.ts 1.0.0-rc.2 removes its tag and any draft");
   });
 });

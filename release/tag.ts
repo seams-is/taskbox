@@ -23,8 +23,9 @@ export async function ghOut(d: Pick<Deps, "gh">, args: string[], what: string): 
 
 export const versionAt = (serviceTs: string) => /^export const SHELL_VERSION = "(.*)";$/m.exec(serviceTs)?.[1];
 
-// main's head, checked: its version, its checks, a tag not used yet. Changes nothing.
-export async function ready(d: Deps, version: string): Promise<string> {
+// main's head, checked: its version, its checks, a tag not used yet; or the tag an earlier run made at main's head,
+// not published yet, whose run is followed again (tagged). Changes nothing.
+export async function ready(d: Deps, version: string): Promise<{ sha: string; tagged: boolean }> {
   try {
     bundleVersion(version);
   } catch {
@@ -38,7 +39,15 @@ export async function ready(d: Deps, version: string): Promise<string> {
   if (at !== version) throw new Stop(`main's head (${sha.slice(0, 7)}) is ${at ?? "no version"}, not ${version}. Merge the PR that sets SHELL_VERSION in src/shell/service.ts to ${version}, then run this again.`);
   d.out(`  main is ${sha.slice(0, 7)}, version ${version}`);
   const has = await d.gh(["api", `repos/${REPO}/git/ref/tags/${tag}`, "--jq", ".object.sha"]);
-  if (has.code === 0) throw new Stop(`${tag} exists already (${has.stdout.trim().slice(0, 7)}). A version is tagged once: set the next one in a PR. To pull a bad ${tag}, run bun release/rollback.ts ${version}.`);
+  if (has.code === 0) {
+    const at = has.stdout.trim();
+    if (at !== sha) throw new Stop(`${tag} exists already, at ${at.slice(0, 7)}, not main's head. If it isn't published, bun release/cancel.ts ${version} removes it and its draft; then run this again. If it is, set the next version in a PR; to pull ${tag}, run bun release/rollback.ts ${version}.`);
+    const rel = await d.gh(["release", "view", tag, "--repo", REPO, "--json", "isDraft", "--jq", ".isDraft"]);
+    if (rel.code !== 0 && !/release not found/i.test(rel.stderr)) throw new Stop(`the release ${tag} couldn't be read (${lastLine(rel)}). Check gh is logged in with access to ${REPO} (gh auth status), then run this again.`);
+    if (rel.code === 0 && rel.stdout.trim() === "false") throw new Stop(`${tag} is published already. A version is released once: set the next one in a PR. To pull ${tag}, run bun release/rollback.ts ${version}.`);
+    d.out(`  ${tag} is tagged at main's head already (an earlier run), not published: following its release run`);
+    return { sha, tagged: true };
+  }
   d.out(`checking every check on ${sha.slice(0, 7)} passed`);
   const lines = await ghOut(d, ["api", "--paginate", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`, "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'], "the commit's checks couldn't be read");
   const runs = lines.split("\n").filter(Boolean).map((l) => {
@@ -51,32 +60,37 @@ export async function ready(d: Deps, version: string): Promise<string> {
   const failed = runs.filter((r) => !["success", "skipped", "neutral"].includes(r.conclusion)).map((r) => `${r.name} (${r.conclusion})`);
   if (failed.length) throw new Stop(`checks didn't pass on ${sha.slice(0, 7)}: ${failed.join(", ")}. Fix main first.`);
   d.out(`  ${runs.length} checks passed`);
-  return sha;
+  return { sha, tagged: false };
 }
 
 export async function tag(d: Deps, version: string, dryRun: boolean): Promise<number> {
   try {
-    const sha = await ready(d, version);
+    const { sha, tagged } = await ready(d, version);
     const tag = `v${version}`;
     if (dryRun) {
-      d.out(`dry run: would tag ${sha.slice(0, 7)} ${tag}, which starts release.yml; nothing was changed`);
+      d.out(tagged ? `dry run: would follow ${tag}'s release run; nothing was changed` : `dry run: would tag ${sha.slice(0, 7)} ${tag}, which starts release.yml; nothing was changed`);
       return 0;
     }
-    d.out("");
-    d.out(`Tagging ${sha.slice(0, 7)} (main's head) ${tag} starts release.yml, which builds, signs and notarizes a draft ${tag}. Nothing is published until bun release/publish.ts ${version}.`);
-    await confirm(d.ask, `tag ${sha.slice(0, 7)} ${tag} and start the release run`, "stopped: nothing was tagged");
-    d.out(`tagging ${sha.slice(0, 7)} ${tag}`);
-    await ghOut(d, ["api", "-X", "POST", `repos/${REPO}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${sha}`], `${tag} couldn't be made`);
+    // The runs a tag of this name had before (one cancelled, then tagged again) aren't this one's.
+    const list = async () => (await ghOut(d, ["run", "list", "--repo", REPO, "--workflow", "release.yml", "--branch", tag, "--limit", "20", "--json", "databaseId", "--jq", ".[].databaseId"], "the release runs couldn't be listed")).split("\n").filter(Boolean);
+    const before = new Set(tagged ? [] : await list());
+    if (!tagged) {
+      d.out("");
+      d.out(`Tagging ${sha.slice(0, 7)} (main's head) ${tag} starts release.yml, which builds, signs and notarizes a draft ${tag}. Nothing is published until bun release/publish.ts ${version}.`);
+      await confirm(d.ask, `tag ${sha.slice(0, 7)} ${tag} and start the release run`, "stopped: nothing was tagged");
+      d.out(`tagging ${sha.slice(0, 7)} ${tag}`);
+      await ghOut(d, ["api", "-X", "POST", `repos/${REPO}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${sha}`], `${tag} couldn't be made`);
+    }
     d.out("waiting for the release run to start");
     let id = "";
     for (let i = 0; i < 30 && !id; i++) {
-      id = (await ghOut(d, ["run", "list", "--repo", REPO, "--workflow", "release.yml", "--branch", tag, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId // empty"], "the release run couldn't be listed")).trim();
+      id = (await list()).find((r) => !before.has(r)) ?? "";
       if (!id) await d.sleep(2_000);
     }
-    if (!id) throw new Stop(`${tag} is tagged, but no release run started within a minute. Look at https://github.com/${REPO}/actions/workflows/release.yml; once it has run, bun release/publish.ts ${version}.`);
-    d.out(`following the release run ${id} (Ctrl-C stops following, not the run)`);
+    if (!id) throw new Stop(`${tag} is tagged, but no release run started within a minute. Look at https://github.com/${REPO}/actions/workflows/release.yml; once it has run, bun release/publish.ts ${version}. To start over: bun release/cancel.ts ${version}, then this again.`);
+    d.out(`following the release run ${id} (Ctrl-C stops following, not the run: run this again to follow it, or bun release/cancel.ts ${version} to stop it)`);
     const code = await d.watch(["run", "watch", id, "--repo", REPO, "--exit-status", "--interval", "10"]);
-    if (code !== 0) throw new Stop(`the release run ${id} failed: gh run view ${id} --repo ${REPO} --log-failed says why. Delete its draft, if any, with bun release/rollback.ts ${version}, fix main, and release the next version.`);
+    if (code !== 0) throw new Stop(`the release run ${id} didn't finish: gh run view ${id} --repo ${REPO} --log-failed says why. bun release/cancel.ts ${version} removes its tag and any draft; fix main by PR if need be, then tag ${version} again.`);
     d.out(`the draft ${tag} is ready. Next, in Terminal: bun release/publish.ts ${version}`);
     return 0;
   } catch (e) {

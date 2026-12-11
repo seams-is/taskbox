@@ -3,10 +3,12 @@
 // on; its CI merges it only if the feed is signed by the key its namespaces.json pins for taskbox
 // (scheme sparkle), then deploys it.
 import { join } from "node:path";
+import { bundleVersion, itemsOf } from "./appcast.ts";
 import type { Run } from "./publish.ts";
 
 export const CHANNEL = "seams-is/releases";
 export const NAMESPACE = "taskbox";
+const FEED_FILE = `site/${NAMESPACE}/appcast.xml`; // where feed.ts puts taskbox's feed in the channel
 
 export interface ChannelDeps {
   gh(args: string[]): Promise<Run>;
@@ -47,3 +49,30 @@ export async function putFeed(d: ChannelDeps, file: string): Promise<{ url: stri
 // What to run by hand when putFeed fails: the release's signed feed, put up from a clone of the channel.
 export const byHand = (tag: string, repo: string) =>
   `gh release download ${tag} --repo ${repo} --pattern appcast.xml, then from a clone of ${CHANNEL}: bun feed.ts publish ${NAMESPACE} PATH/TO/appcast.xml`;
+
+// The feed the channel's main holds (what it serves, or will once deployed), or at another ref: a feed PR's head.
+// feed undefined when there's none there.
+export async function channelFeed(d: Pick<ChannelDeps, "gh">, ref = "main"): Promise<{ feed: string | undefined } | { problem: string }> {
+  const r = await d.gh(["api", `repos/${CHANNEL}/contents/${FEED_FILE}?ref=${ref}`, "--jq", ".content"]);
+  if (r.code === 0) return { feed: Buffer.from(r.stdout.trim(), "base64").toString("utf8") };
+  if (/HTTP 404/.test(r.stderr)) return { feed: undefined };
+  return { problem: `${CHANNEL}'s ${FEED_FILE} couldn't be read (${why(r)}): gh must be logged in with access to ${CHANNEL}` };
+}
+
+// Whether a feed offers version at all (served, it is out), and whether version is its newest item (it puts it up).
+export const offers = (feed: string | undefined, version: string) => !!feed && itemsOf(feed).has(bundleVersion(version));
+const newest = (feed: string | undefined, version: string) => !!feed && [...itemsOf(feed).keys()][0] === bundleVersion(version);
+
+// The open PRs feed.ts opened on the channel that put version's feed up: none once merged or closed.
+export async function feedPRs(d: Pick<ChannelDeps, "gh">, version: string): Promise<{ prs: { number: number; url: string }[] } | { problem: string }> {
+  const r = await d.gh(["pr", "list", "--repo", CHANNEL, "--state", "open", "--limit", "100", "--json", "number,url,headRefName,headRefOid"]);
+  if (r.code !== 0) return { problem: `${CHANNEL}'s open PRs couldn't be listed (${why(r)}): gh must be logged in with access to ${CHANNEL}` };
+  const prs: { number: number; url: string }[] = [];
+  for (const p of JSON.parse(r.stdout) as { number: number; url: string; headRefName: string; headRefOid: string }[]) {
+    if (!p.headRefName.startsWith(`feed/${NAMESPACE}-`)) continue;
+    const f = await channelFeed(d, p.headRefOid);
+    if ("problem" in f) return f;
+    if (newest(f.feed, version)) prs.push({ number: p.number, url: p.url });
+  }
+  return { prs };
+}

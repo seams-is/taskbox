@@ -46,7 +46,6 @@ describe("publish", () => {
   test("signs and publishes nothing for a draft that fails a check, or when Enter isn't pressed", async () => {
     for (const [o, why] of [
       [{ typed: "yes" }, "stopped: nothing was signed or published"],
-      [{ draft: false }, "is published already"],
       [{ missing: "appcast.xml" }, "has no appcast.xml"],
       [{ failTool: "/usr/bin/codesign" }, "isn't signed by taskbox's Developer ID team"],
       [{ failTool: "/usr/sbin/spctl" }, "Gatekeeper refuses the app"],
@@ -106,6 +105,49 @@ describe("publish", () => {
     expect(w.said.at(-1)).toContain("is published, but seams-is/releases didn't take its feed");
     expect(w.said.at(-1)).toContain(`gh release download ${w.tag} --repo seams-is/taskbox --pattern appcast.xml`);
     expect(w.said.at(-1)).toContain("bun feed.ts publish taskbox");
+  });
+
+  test("run again after a Ctrl-C between uploading the signed feed and publishing: it publishes that feed as it is, signing nothing again", async () => {
+    const w = publishWorld({ feedSigned: true });
+    expect(await publish(w.d, w.version)).toBe(0);
+    expect(signed(w.calls)).toBe(false);
+    expect(Object.keys(w.uploaded)).toEqual([]);
+    expect(w.said).toContain("the draft's appcast.xml is signed by the pinned key already (an earlier run stopped after uploading it): publishing it as it is");
+    expect(published(w.calls)).toBe(true);
+    expect(w.channel).toEqual([w.signedFeed]);
+  });
+
+  test("run again after a Ctrl-C between publishing and the feed going up: it puts the release's signed feed up, once Enter is pressed", async () => {
+    const w = publishWorld({ draft: false, feedSigned: true });
+    expect(await publish(w.d, w.version)).toBe(0);
+    expect(signed(w.calls)).toBe(false);
+    expect(published(w.calls)).toBe(false);
+    expect(w.said).toContain(`${w.tag} is published, but seams-is/releases doesn't have its feed yet (an earlier run stopped before it was up)`);
+    expect(w.channel).toEqual([w.signedFeed]);
+
+    const stopped = publishWorld({ draft: false, feedSigned: true, typed: "no" });
+    expect(await publish(stopped.d, stopped.version)).toBe(1);
+    expect(stopped.channel).toEqual([]);
+    expect(stopped.said.at(-1)).toContain(`stopped: ${stopped.tag} stays published with no feed`);
+  });
+
+  test("run again with the feed's PR open (feed.ts stopped before it set it to merge), it sets it to merge again and opens no other", async () => {
+    const w = publishWorld({ draft: false, feedSigned: true, feedPR: true });
+    expect(await publish(w.d, w.version)).toBe(0);
+    expect(w.channel).toEqual([]);
+    expect(w.calls).toContainEqual(["gh", "pr", "merge", "https://github.com/seams-is/releases/pull/8", "--auto", "--squash"]);
+  });
+
+  test("run again once the channel has the feed, it does nothing; a published release whose feed isn't signed is never put up", async () => {
+    const done = publishWorld({ draft: false, feedSigned: true, channelHas: true });
+    expect(await publish(done.d, done.version)).toBe(0);
+    expect(done.said.at(-1)).toBe(`${done.tag} is published, and seams-is/releases has its feed: there's nothing to do`);
+    expect(done.channel).toEqual([]);
+
+    const unsigned = publishWorld({ draft: false });
+    expect(await publish(unsigned.d, unsigned.version)).toBe(1);
+    expect(unsigned.said.at(-1)).toContain("isn't a feed for 4.0.0-rc.7 signed by the pinned key");
+    expect(unsigned.channel).toEqual([]);
   });
 
   test("a clone whose app/Info.plist pins no key stops before anything is downloaded", async () => {

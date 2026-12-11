@@ -28,6 +28,9 @@ export interface World {
   extraAssets?: string[];
   channelKey?: "none" | "other" | "scheme"; // seams-is/releases' namespaces.json for taskbox: no key, another key, or another scheme
   channelDown?: boolean; // the channel can't be cloned
+  feedSigned?: boolean; // the release's appcast.xml is signed already, as an earlier run uploaded it
+  channelHas?: boolean; // the channel's main has this version's feed
+  feedPR?: boolean; // an open PR on the channel puts this version's feed up
 }
 
 const ok = (stdout = ""): Run => ({ code: 0, stdout, stderr: "" });
@@ -39,10 +42,13 @@ export function publishWorld(o: World = {}) {
   const pinned = testKey();
   const signer = o.keychainKey === "other" ? testKey() : pinned;
   const zip = new TextEncoder().encode(`the zip of ${version}`);
+  // The feed as publish.ts leaves it: the zip's item signed, then the whole feed, with Sparkle's block.
+  const content = Buffer.from(appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: sign(null, zip, pinned.privateKey).toString("base64"), length: zip.length, date: new Date("2026-12-10T10:00:00Z") }));
+  const signedFeed = Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${sign(null, content, pinned.privateKey).toString("base64")}\nlength: ${content.length}\n-->\n`)]).toString("utf8");
   const files: Record<string, Uint8Array | string> = {
     [`Taskbox-${tag}.zip`]: zip,
     [`Taskbox-${tag}.pkg`]: "the pkg",
-    "appcast.xml": o.feed ?? appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: "", length: zip.length, date: new Date("2026-12-10T10:00:00Z") }),
+    "appcast.xml": o.feed ?? (o.feedSigned ? signedFeed : undefined) ?? appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: "", length: zip.length, date: new Date("2026-12-10T10:00:00Z") }),
   };
   const calls: string[][] = [];
   const said: string[] = [];
@@ -76,6 +82,12 @@ export function publishWorld(o: World = {}) {
     if (a[0] === "api" && a[1]!.includes("/commits/")) return ok(`${head}\n`);
     if (a[0] === "api" && a.includes("--paginate")) return ok(`${compare}\n`);
     if (a[0] === "api" && a[1]!.includes("/compare/")) return ok(`${"b".repeat(40)}\n`);
+    if (a[0] === "api" && a[1]!.startsWith("repos/seams-is/releases/contents/site/taskbox/appcast.xml?ref=")) {
+      const onMain = a[1]!.endsWith("?ref=main");
+      return onMain && !o.channelHas ? no("gh: Not Found (HTTP 404)") : ok(`${Buffer.from(signedFeed).toString("base64")}\n`);
+    }
+    if (a[0] === "pr" && a[1] === "list" && a.includes("seams-is/releases")) return ok(JSON.stringify(o.feedPR ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "feed/taskbox-1765000000000", headRefOid: "f".repeat(40) }] : []));
+    if (a[0] === "pr" && a[1] === "merge") return ok();
     if (a[0] === "pr" && a[1] === "list") return ok(JSON.stringify(prs));
     if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/namespaces.json") {
       const keys = { taskbox: { scheme: o.channelKey === "scheme" ? "signed" : "sparkle", key: o.channelKey === "none" ? "" : o.channelKey === "other" ? testKey().pub : pinned.pub } };
@@ -130,5 +142,5 @@ export function publishWorld(o: World = {}) {
   };
 
   const d: Deps = { gh, tool, signUpdate, bun, edKey: pinned.pub, work: tmp("taskbox-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? "" };
-  return { d, calls, said, uploaded, channel, version, tag, pinned, head };
+  return { d, calls, said, uploaded, channel, version, tag, pinned, head, signedFeed };
 }
