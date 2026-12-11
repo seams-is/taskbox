@@ -15,8 +15,9 @@ const PROCESS_OK = new Set(["arch", "env", "exit", "exitCode", "getuid", "getgid
 const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "listen", "connect", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
 // The entries bun runs, which read their own words as process.argv.slice(2) and nothing else of argv.
 export const ENTRIES = ["src/shell/bin.ts"];
-// Modules a named file may import beyond node's and relative ones.
-const MODULES: Record<string, string[]> = { "src/shell/socket.ts": ["bun:ffi"], "src/shell/update/swap.ts": ["bun:ffi"] };
+// Modules a named file may import beyond node's and relative ones. bun:ffi only for macOS's own libraries, by their
+// fixed system paths (security.ts: CoreFoundation and Security, for the caller check and the keychain item).
+const MODULES: Record<string, string[]> = { "src/shell/socket.ts": ["bun:ffi"], "src/shell/update/swap.ts": ["bun:ffi"], "src/shell/security.ts": ["bun:ffi"] };
 const NEVER = new Set(["module", "globalThis", "eval", "Function", "__dirname", "__filename", "createRequire"]);
 // A module a file may load: one of node's, or a relative path to one in the tree the bundle holds.
 const LOADABLE = /^(node:|\.\.?\/)/;
