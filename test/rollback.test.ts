@@ -5,7 +5,6 @@ import { sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appcast, FEED } from "../release/appcast.ts";
-import { PAGES_FEED } from "../release/channel.ts";
 import type { Run } from "../release/publish.ts";
 import { compare, nextVersion, rollback, type Deps } from "../release/rollback.ts";
 import { tag, type Deps as TagDeps } from "../release/tag.ts";
@@ -57,7 +56,6 @@ interface World {
   draft?: boolean;
   newer?: boolean; // a published release newer than the bad one
   badFeed?: boolean; // the good release's feed isn't signed by the pinned key
-  noDispatch?: boolean; // the bad tag's pages.yml can't be run by hand
   conflict?: boolean;
   typed?: string;
   channelKey?: "none"; // seams-is/releases' keys.json pins no key for taskbox
@@ -74,17 +72,15 @@ function world(o: World = {}) {
   const feed = Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${sign(null, content, signer.privateKey).toString("base64")}\nlength: ${content.length}\n-->\n`)]).toString("utf8");
   const calls: string[][] = [];
   const said: string[] = [];
-  const changing = (a: string[]) => (a[0] === "release" && ["edit", "delete"].includes(a[1]!)) || (a[0] === "workflow" && a[1] === "run") || (a[0] === "pr" && a[1] === "create") || a[0] === "bun";
+  const changing = (a: string[]) => (a[0] === "release" && ["edit", "delete"].includes(a[1]!)) || (a[0] === "pr" && a[1] === "create") || a[0] === "bun";
   // What each feed URL serves: the channel's changes once its feed.ts has opened the PR (which the fake merges at once).
-  const served = new Map([[FEED, o.channelServesGood ? feed : "the bad release's feed"], [PAGES_FEED, feed]]);
+  const served = new Map([[FEED, o.channelServesGood ? feed : "the bad release's feed"]]);
   const gh = async (a: string[]): Promise<Run> => {
     calls.push(a);
     if (a[0] === "release" && a[1] === "view" && a.includes("isDraft")) return a[2] === "v1.0.0-rc.2" ? ok(JSON.stringify({ isDraft: o.draft ?? false })) : no("release not found");
     if (a[0] === "release" && a[1] === "list") return ok([...(o.newer ? ["v1.0.0-rc.3"] : []), "v1.0.0-rc.2", "v1.0.0-rc.1", "v0.9.0"].join("\n"));
     if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ assets: a[2] === "v0.9.0" ? [] : [{ name: "appcast.xml" }] }));
     if (a[0] === "release" && a[1] === "download") return (writeFileSync(join(a[a.indexOf("--dir") + 1]!, "appcast.xml"), feed), ok());
-    if (a[0] === "api" && a[1]!.includes("pages.yml")) return ok(Buffer.from(o.noDispatch ? "on:\n  release:\n" : "on:\n  release:\n  workflow_dispatch:\n").toString("base64"));
-    if (a[0] === "run" && a[1] === "list") return ok("77\n");
     if (a[0] === "pr" && a[1] === "create") return ok("https://github.com/o/r/pull/9\n");
     if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/keys.json") return ok(Buffer.from(JSON.stringify({ taskbox: o.channelKey === "none" ? "" : key.pub })).toString("base64"));
     if (a[0] === "repo" && a[1] === "clone") return o.channelDown ? no("Could not resolve to a Repository") : (mkdirSync(a[3]!, { recursive: true }), ok());
@@ -93,7 +89,6 @@ function world(o: World = {}) {
   };
   const d: Deps = {
     gh,
-    watch: async (a) => (calls.push(a), 0),
     git: async (a, cwd) => {
       const p = Bun.spawnSync(["/usr/bin/git", ...a], { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
       return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
@@ -122,13 +117,12 @@ describe("rollback", () => {
     expect(compare("4.0.0", "4.0.0-rc.9")).toBeGreaterThan(0);
   });
 
-  test("a published release: made a draft, the earlier signed feed served again on the channel and Pages, and a PR that reverts it as the next version", async () => {
+  test("a published release: made a draft, the earlier signed feed served again on the channel, and a PR that reverts it as the next version", async () => {
     const w = world();
     expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(0);
     expect(w.changed()).toEqual([
       ["release", "edit", "v1.0.0-rc.2", "--repo", expect.any(String), "--draft=true"],
       ["bun", expect.stringMatching(/\/releases\/feed\.ts$/), "publish", "taskbox", join(w.d.work, "v1.0.0-rc.1", "appcast.xml")],
-      ["workflow", "run", "pages.yml", "--repo", expect.any(String), "--ref", "v1.0.0-rc.2"],
       ["pr", "create", "--repo", expect.any(String), "--base", "main", "--head", "rollback/v1.0.0-rc.3", "--title", "release: 1.0.0-rc.3, rolling 1.0.0-rc.2 back to 1.0.0-rc.1", "--body", expect.any(String)],
     ]);
     // The branch on origin: main, less b (the PR rc.2 brought), c kept, at the next version.
@@ -137,22 +131,21 @@ describe("rollback", () => {
     expect(sh(w.origin, "show", "rollback/v1.0.0-rc.3:src/shell/service.ts")).toContain('SHELL_VERSION = "1.0.0-rc.3"');
     expect(sh(w.root, "worktree", "list").split("\n").length).toBe(1);
     expect(w.said.join("\n")).toContain("bun release/tag.ts 1.0.0-rc.3, then bun release/publish.ts 1.0.0-rc.3");
-    for (const u of [FEED, PAGES_FEED]) expect(w.said).toContain(`  ${u} is v1.0.0-rc.1's signed feed again`);
+    expect(w.said).toContain(`  ${FEED} is v1.0.0-rc.1's signed feed again`);
   });
 
-  test("a channel that serves the earlier feed already gets no PR; one that can't take it still has Pages put back and the roll-forward made", async () => {
+  test("a channel that serves the earlier feed already gets no PR; one that can't take it says how to put it up by hand, and the roll-forward is still made", async () => {
     const already = world({ channelServesGood: true });
     expect(await rollback(already.d, "1.0.0-rc.2", false)).toBe(0);
-    expect(already.changed().map((c) => c[0])).toEqual(["release", "workflow", "pr"]);
+    expect(already.changed().map((c) => c[0])).toEqual(["release", "pr"]);
     expect(already.said).toContain(`  ${FEED} serves v1.0.0-rc.1's feed already`);
 
     const down = world({ channelDown: true });
     expect(await rollback(down.d, "1.0.0-rc.2", false)).toBe(0);
-    expect(down.changed().map((c) => c[0])).toEqual(["release", "workflow", "pr"]);
+    expect(down.changed().map((c) => c[0])).toEqual(["release", "pr"]);
     const said = down.said.join("\n");
     expect(said).toContain("FAILED seams-is/releases didn't take v1.0.0-rc.1's feed");
     expect(said).toContain("gh release download v1.0.0-rc.1 --repo seams-is/taskbox --pattern appcast.xml");
-    expect(down.said).toContain(`  ${PAGES_FEED} is v1.0.0-rc.1's signed feed again`);
   });
 
   test("--dry-run says the plan and changes nothing", async () => {
@@ -162,7 +155,7 @@ describe("rollback", () => {
     expect(sh(w.origin, "branch", "--list")).not.toContain("rollback/");
     const said = w.said.join("\n");
     expect(said).toContain("v1.0.0-rc.2 goes back to a draft");
-    expect(said).toContain(`${FEED} (a PR to seams-is/releases) and ${PAGES_FEED} (pages.yml, run from v1.0.0-rc.2) serve v1.0.0-rc.1's signed feed again`);
+    expect(said).toContain(`${FEED} (a PR to seams-is/releases) serves v1.0.0-rc.1's signed feed again`);
     expect(said).toContain("Merge pull request #2 from feature");
     expect(said).toContain("dry run: nothing was changed");
   });
@@ -183,7 +176,6 @@ describe("rollback", () => {
   for (const [o, why] of [
     [{ newer: true }, "v1.0.0-rc.3 is newer than v1.0.0-rc.2"],
     [{ badFeed: true }, "isn't signed by the Sparkle key the app pins"],
-    [{ noDispatch: true }, "can't be run by hand"],
     [{ channelKey: "none" }, "seams-is/releases's keys.json pins no key for taskbox"],
   ] as const)
     test(`it stops, changing nothing, when ${why}`, async () => {
@@ -196,7 +188,7 @@ describe("rollback", () => {
   test("a revert that conflicts with main opens no PR, and leaves no worktree", async () => {
     const w = world({ conflict: true });
     expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(1);
-    expect(w.changed().map((c) => c.slice(0, 2))).toEqual([["release", "edit"], ["bun", expect.any(String)], ["workflow", "run"]]);
+    expect(w.changed().map((c) => c.slice(0, 2))).toEqual([["release", "edit"], ["bun", expect.any(String)]]);
     expect(w.said.at(-1)).toContain("conflicts with what main has changed since, so no PR was opened");
     expect(sh(w.origin, "branch", "--list")).not.toContain("rollback/");
     expect(sh(w.root, "worktree", "list").split("\n").length).toBe(1);

@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FEED, REPO } from "../release/appcast.ts";
-import { CHANNEL, NAMESPACE, PAGES_FEED } from "../release/channel.ts";
+import { CHANNEL, NAMESPACE } from "../release/channel.ts";
 import { repin } from "../scripts/pin-images.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -51,12 +51,11 @@ describe("pins", () => {
 });
 
 describe("the repo is named once", () => {
-  test("release/appcast.ts names it, setup-github.sh the same, and every other mention is it, the release channel, or Pages' old feed", () => {
+  test("release/appcast.ts names it, setup-github.sh the same, and every other mention is it, or the release channel", () => {
     expect(read("release/setup-github.sh")).toContain(`\nREPO=${REPO}\n`);
     expect(FEED).toBe(`https://releases.seams.is/${NAMESPACE}/appcast.xml`);
-    expect(PAGES_FEED).toBe(`https://${REPO.split("/")[0]}.github.io/${REPO.split("/")[1]}/appcast.xml`);
     const owner = REPO.split("/")[0]!;
-    const ok = [REPO, CHANNEL, PAGES_FEED.replace("https://", "")];
+    const ok = [REPO, CHANNEL];
     const stray: string[] = [];
     for (const f of code) for (const m of read(f).matchAll(new RegExp(`${owner}[^\\s"'\`<)]*`, "g"))) if (!ok.some((p) => m[0].startsWith(p))) stray.push(`${f}: ${m[0]}`);
     expect(stray).toEqual([]);

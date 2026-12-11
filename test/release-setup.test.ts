@@ -16,8 +16,9 @@ const PEM = readFileSync(join(import.meta.dir, "fixtures", "setup-cert.pem"), "u
 // An older certificate of the same name, as after a renewal: find-certificate -a lists it too, and it isn't used.
 const OLD_PEM = readFileSync(join(import.meta.dir, "fixtures", "setup-cert-old.pem"), "utf8");
 const SHA1 = new X509Certificate(PEM).fingerprint.replace(/:/g, "");
+const OLD_SHA1 = new X509Certificate(OLD_PEM).fingerprint.replace(/:/g, "");
 
-function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?: string[]; gh?: (a: string[]) => { code: number; stdout?: string; stderr?: string }; now?: Date; files?: string[]; fail?: Record<string, string>; githubCheck?: number } = {}) {
+function world(o: { old?: string[]; keychain?: string; answers?: string[]; plist?: string; ids?: string[]; gh?: (a: string[]) => { code: number; stdout?: string; stderr?: string }; now?: Date; files?: string[]; fail?: Record<string, string>; githubCheck?: number } = {}) {
   let keychain = o.keychain;
   const calls: string[][] = [];
   const lines: string[] = [];
@@ -35,7 +36,9 @@ function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?:
     tool: async (p, a) => {
       calls.push([p, ...a]);
       if (p === "/usr/bin/xcode-select") return { code: 0, stdout: "/Library/Developer/CommandLineTools\n", stderr: "" };
-      if (a[0] === "find-identity") return { code: 0, stdout: ids.map((n, i) => `  ${i + 1}) ${SHA1} "${n}"`).join("\n") + `\n     ${ids.length} valid identities found\n`, stderr: "" };
+      // o.old: identities listed again with the older certificate (expires 2027-01-10), as after a renewal.
+      const all = [...ids.map((n) => [SHA1, n]), ...(o.old ?? []).map((n) => [OLD_SHA1, n])];
+      if (a[0] === "find-identity") return { code: 0, stdout: all.map(([h, n], i) => `  ${i + 1}) ${h} "${n}"`).join("\n") + `\n     ${all.length} valid identities found\n`, stderr: "" };
       if (a[0] === "find-certificate") return { code: 0, stdout: OLD_PEM + PEM, stderr: "" };
       return { code: 9, stdout: "", stderr: "unexpected" };
     },
@@ -189,6 +192,24 @@ describe("release/setup.ts", () => {
     const w = world({ keychain: KEY, answers: ["n"], now: new Date("2036-10-01T00:00:00Z") });
     expect(await setup(w.d)).toBe(0);
     expect(w.out()).toMatch(/WARNING Developer ID Application.*expires/);
+  });
+
+  test("an older identity beside its renewal: no expiry warning, one note to delete it and check the .p12", async () => {
+    const app = `Developer ID Application: Owner (${TEAM})`;
+    const w = world({ keychain: KEY, answers: ["n"], old: [app] });
+    expect(await setup(w.d)).toBe(0);
+    expect(w.out()).not.toContain("WARNING");
+    expect(w.out()).toContain(`${app}: expires 2027-01-10`);
+    const notes = w.out().split("\n").filter((l) => l.includes("NOTE"));
+    expect(notes).toEqual([expect.stringContaining(`"${app}" is here 2 times (expiring 2036-12-08, and 2027-01-10)`)]);
+    expect(notes[0]).toContain("in Keychain Access, My Certificates, delete the older one");
+    expect(notes[0]).toContain("DEVELOPER_ID_P12");
+    expect(notes[0]).toContain("bash release/setup-github.sh --secrets");
+    // The older one alone is the newest of its kind: it is the one to renew.
+    const alone = world({ keychain: KEY, answers: ["n"], ids: [`Developer ID Installer: Owner (${TEAM})`], old: [app] });
+    expect(await setup(alone.d)).toBe(0);
+    expect(alone.out()).toContain(`WARNING ${app}: expires 2027-01-10, in 30 days`);
+    expect(alone.out()).not.toContain("NOTE");
   });
 });
 

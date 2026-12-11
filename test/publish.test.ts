@@ -103,7 +103,7 @@ describe("publish", () => {
     const w = publishWorld({ channelDown: true });
     expect(await publish(w.d, w.version)).toBe(1);
     expect(published(w.calls)).toBe(true);
-    expect(w.said.at(-1)).toContain("is published and GitHub Pages serves its feed, but seams-is/releases didn't take it");
+    expect(w.said.at(-1)).toContain("is published, but seams-is/releases didn't take its feed");
     expect(w.said.at(-1)).toContain(`gh release download ${w.tag} --repo seams-is/taskbox --pattern appcast.xml`);
     expect(w.said.at(-1)).toContain("bun feed.ts publish taskbox");
   });

@@ -13,7 +13,7 @@ const P8_TEXT = "-----BEGIN PRIVATE KEY-----\nTOPSECRETKEYBODY\n-----END PRIVATE
 const PROFILE_BYTES = "profile-bytes";
 
 // The fake gh keeps one file per stored secret (its stdin), logs every call's arguments, and answers by environment:
-// FAIL_SECRET=NAME, NO_LOGIN=1, NO_PAGES=1, PAGES_ERROR=1, HAS_RULESET=1, HAS_TAG_RULE=1, FAIL_API=PATH-substring.
+// FAIL_SECRET=NAME, MISSING_SECRET=NAME, NO_LOGIN=1, HAS_RULESET=1, HAS_TAG_RULE=1, FAIL_API=PATH-substring.
 const FAKE_GH = `#!/bin/bash
 echo "gh $*" >> "$FAKE/calls.log"
 case "$1" in
@@ -41,10 +41,6 @@ case "$1" in
     [ -z "$input" ] || cat > "$FAKE/bodies/$n-$method-\${path//\\//_}"
     if [ -n "\${FAIL_API:-}" ] && [[ "$path" == *"$FAIL_API"* ]] && [ "$method" != GET ]; then echo "gh: HTTP 403 (fake)" >&2; exit 1; fi
     case "$method $path" in
-      "GET repos/seams-is/taskbox/pages")
-        [ -z "\${PAGES_ERROR:-}" ] || { echo "gh: HTTP 500 (fake)" >&2; exit 1; }
-        [ -z "\${NO_PAGES:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-        [[ "$all" != *build_type* ]] || echo workflow ;;
       "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || { if [[ "$all" == *"(.type)"* ]]; then echo "tag v*"; else echo 41; fi; } ;;
       "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
       "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
@@ -81,7 +77,7 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
 
 describe("release/setup-github.sh", () => {
   test("stores each secret from stdin, shows every step, and never prints or passes a secret as an argument", () => {
-    const { r, out, secrets, calls } = run();
+    const { r, out, secrets, calls } = run({ args: ["--secrets"] });
     expect(r.status).toBe(0);
     expect(secrets).toEqual({
       DEVELOPER_ID_P12: Buffer.from(P12_BYTES).toString("base64"),
@@ -97,7 +93,7 @@ describe("release/setup-github.sh", () => {
       expect(calls).not.toContain(s);
     }
     expect(calls).toContain("gh secret set DEVELOPER_ID_P12_PASSWORD --env release --repo seams-is/taskbox");
-    for (const step of ["checking gh is logged in", "setting the release environment", "setting GitHub Pages", "reading the repo's branch ruleset", "creating a branch ruleset for main"]) expect(out).toContain(step);
+    for (const step of ["checking gh is logged in", "setting the release environment", "reading the repo's branch ruleset", "creating a branch ruleset for main"]) expect(out).toContain(step);
     expect(out).toContain("Done.");
   });
 
@@ -114,16 +110,18 @@ describe("release/setup-github.sh", () => {
     expect(kept.calls).not.toContain("deployment-branch-policies -f");
   });
 
-  test("Pages that are off are turned on; any other Pages error stops with what to do", () => {
-    const off = run({ env: { NO_PAGES: "1" } });
-    expect(off.r.status).toBe(0);
-    expect(off.out).toContain("GitHub Pages is off: turning it on");
-    expect(off.calls).toContain("gh api -X POST repos/seams-is/taskbox/pages");
-    const broken = run({ env: { PAGES_ERROR: "1" } });
-    expect(broken.r.status).toBe(1);
-    expect(broken.out).toContain("FAILED while setting GitHub Pages");
-    expect(broken.out).toContain("HTTP 500");
-    expect(broken.out).toContain("then run this again");
+  test("every release secret set already: kept without a question, and only the settings set; one missing: all asked for", () => {
+    const all = run({ answers: () => [] });
+    expect(all.r.status).toBe(0);
+    expect(all.out).toContain("release secrets: all set on 2026-12-01, keeping them (bash release/setup-github.sh --secrets asks for them again)");
+    expect(all.out).not.toContain("Path to the .p12");
+    expect(all.secrets).toEqual({});
+    expect(all.calls).toContain("gh api -X PUT repos/seams-is/taskbox/environments/release");
+    expect(all.out).toContain("creating a branch ruleset for main");
+    const one = run({ env: { MISSING_SECRET: "NOTARY_ISSUER" } });
+    expect(one.r.status).toBe(0);
+    expect(one.out).not.toContain("keeping them");
+    expect(Object.keys(one.secrets).length).toBe(6);
   });
 
   test("gh not logged in says so and what to do, before asking for anything", () => {
@@ -137,12 +135,12 @@ describe("release/setup-github.sh", () => {
 
   test("a missing file, an empty file, an empty secret and an empty ID each stop with a message, and store nothing", () => {
     const cases: { name: string; run: ReturnType<typeof run>; says: string }[] = [
-      { name: "missing p12", run: run({ answers: () => ["/nonexistent/id.p12"] }), says: "there is no file at /nonexistent/id.p12" },
-      { name: "empty p8", run: run({ files: { p8: "" } }), says: "is empty" },
-      { name: "empty password", run: run({ answers: (f) => [f.p12, ""] }), says: "nothing was typed for \"The .p12's password\"" },
-      { name: "empty key id", run: run({ answers: (f) => [f.p12, SECRET_PASSWORD, f.p8, ""] }), says: "nothing was typed for \"Its Key ID\"" },
-      { name: "empty issuer", run: run({ answers: (f) => [f.p12, SECRET_PASSWORD, f.p8, "KEYID12345", ""] }), says: "nothing was typed for \"Its Issuer ID\"" },
-      { name: "no answers", run: run({ answers: () => [] }), says: "no path was typed" },
+      { name: "missing p12", run: run({ args: ["--secrets"], answers: () => ["/nonexistent/id.p12"] }), says: "there is no file at /nonexistent/id.p12" },
+      { name: "empty p8", run: run({ args: ["--secrets"], files: { p8: "" } }), says: "is empty" },
+      { name: "empty password", run: run({ args: ["--secrets"], answers: (f) => [f.p12, ""] }), says: "nothing was typed for \"The .p12's password\"" },
+      { name: "empty key id", run: run({ args: ["--secrets"], answers: (f) => [f.p12, SECRET_PASSWORD, f.p8, ""] }), says: "nothing was typed for \"Its Key ID\"" },
+      { name: "empty issuer", run: run({ args: ["--secrets"], answers: (f) => [f.p12, SECRET_PASSWORD, f.p8, "KEYID12345", ""] }), says: "nothing was typed for \"Its Issuer ID\"" },
+      { name: "no answers", run: run({ args: ["--secrets"], answers: () => [] }), says: "no path was typed" },
     ];
     for (const c of cases) {
       expect({ name: c.name, status: c.run.r.status }).toEqual({ name: c.name, status: 1 });
@@ -154,7 +152,7 @@ describe("release/setup-github.sh", () => {
   });
 
   test("a secret GitHub refuses stops the run with what happened and what to do, and later secrets aren't tried", () => {
-    const { r, out, secrets } = run({ env: { FAIL_SECRET: "NOTARY_KEY" } });
+    const { r, out, secrets } = run({ args: ["--secrets"], env: { FAIL_SECRET: "NOTARY_KEY" } });
     expect(r.status).toBe(1);
     expect(out).toContain("FAILED while storing the release secret NOTARY_KEY");
     expect(out).toContain("HTTP 403");
@@ -164,7 +162,7 @@ describe("release/setup-github.sh", () => {
   });
 
   test("a failed setting is named, with its message and what to do", () => {
-    for (const where of ["environments/release", "pages", "rulesets"]) {
+    for (const where of ["environments/release", "rulesets"]) {
       const { r, out } = run({ env: { FAIL_API: where } });
       expect({ where, status: r.status }).toEqual({ where, status: 1 });
       expect(out).toContain("FAILED while");
@@ -185,7 +183,7 @@ describe("release/setup-github.sh", () => {
     const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" }, answers: () => [] });
     expect(all.out).toContain("GitHub: everything the release run needs is there.");
     expect(all.r.status).toBe(0);
-    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "the github-pages environment takes v* tags only", "GitHub Pages, published by pages.yml", "workflow tokens read-only", "main: PRs only, app compiled test typecheck passing"]) expect(all.out).toContain(n);
+    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "workflow tokens read-only", "main: PRs only, app compiled test typecheck passing"]) expect(all.out).toContain(n);
     expect(all.secrets).toEqual({});
     expect(all.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
     expect(all.calls).not.toContain("secret set");
@@ -205,6 +203,6 @@ describe("release/setup-github.sh", () => {
 
   test("the secrets it stores are the ones --check looks for: one list", () => {
     const listed = /^SECRETS="([^"]+)"$/m.exec(readFileSync(SCRIPT, "utf8"))![1]!.split(" ").sort();
-    expect(Object.keys(run().secrets).sort()).toEqual(listed);
+    expect(Object.keys(run({ args: ["--secrets"] }).secrets).sort()).toEqual(listed);
   });
 });
