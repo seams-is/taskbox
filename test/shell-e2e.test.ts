@@ -43,12 +43,14 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   expect(await here.cli(["job", "show", "e2e-1", "box"])).toBe(0);
   expect(here.out.slice(n, n + 3)).toEqual(["e2e-1 on box: done, linux, from mac-a: exit 0", expect.stringMatching(/^  ✓ Make the VM +\d+ s$/), expect.stringMatching(/^  ✓ Start the VM +\d+ s$/)]);
   expect(here.out.at(-1)).toBe("  The steps are what the job reports. taskbox job logs e2e-1 box prints its log.");
+  // Its end is told here once: by the box's tell, never again by the reads that show it ended.
+  expect(here.agent.notices.map((n) => n.text).filter((t) => t.startsWith("box: e2e-1"))).toEqual(["box: e2e-1: exit 0"]);
 
   // A long job runs; then the box stops answering. Here, after 3 min, its job shows lost contact, never Done.
   fm.commands.set("long", (_a, c) => c.line(STARTED));
   expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-2", "--on", "box", "--detach", "--", "long"])).toBe(0);
   await until(fm, "the long job to run, seen from here", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-2" && i.state === "running") === true);
   box.stop();
-  await until(fm, "lost contact", () => here.agent.view().alarms.some((a) => a.kind === "lost-contact" && a.id === "e2e-2"), 400);
+  await until(fm, "lost contact", () => here.agent.view().alarms.some((a) => a.kind === "lost-contact" && a.peer === "box" && a.text.includes("running e2e-2:")), 400);
   expect(here.agent.view().peers[0]?.reach).not.toBe("fresh");
 }, 60_000);

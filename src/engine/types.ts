@@ -277,6 +277,9 @@ export interface Peer {
   asked?: boolean; // the other Mac asked: its person started this pairing there
   watchingSince: number;
   read?: { at: number; protocol: number; status: StatusAnswer }; // observed: never stored
+  // What this Mac sent there whose end it has told its person (P.read, P.told), the latest TOLD_KEPT: unset until
+  // the first read.
+  told?: string[];
 }
 
 export interface Offers {
@@ -304,6 +307,8 @@ export interface Settings {
 export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
+export type Cut = "signed-out" | "no-network";
+
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
 export interface Facts {
   vms: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
@@ -311,7 +316,15 @@ export interface Facts {
   failing: CheckId[];
   beat?: { until: number };
   restarts?: { count: number; since: number };
-  tailnet: { selfOnline: boolean; peers: Record<string, boolean> };
+  // selfOnline: Tailscale is up here. linked: false while it is up with no working network under it (Wi-Fi down,
+  // a network that wants a browser sign-in); unknown is taken as linked.
+  tailnet: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> };
+  // This Mac is cut off from the tailnet, since when and why: Tailscale is down here, or it has no working network
+  // and no paired Mac has answered for 40 s (observed.ts cutOff). Set and cleared by B.facts and P.read.
+  cut?: { since: number; why: Cut };
+  // Recent times this Mac was cut off, newest last: when it got back and for how long. Like a sleep, a paired
+  // Mac's silence then isn't held against it.
+  cutOff?: { at: number; ms: number }[];
   sleeps: boolean;
   fileVault?: boolean; // unknown until fdesetup answers
   disk?: { free: number; need: number }; // GB free, and what VM work needs: set while VM work or GitHub jobs are offered
@@ -429,6 +442,8 @@ export type Fact =
   | { type: "pair-asked"; peer: string; code: string; key: string; person?: string }
   | { type: "peer-answered"; peer: string; key: string; protocol: number; status: StatusAnswer }
   | { type: "peer-removed"; peer: string }
+  // A paired Mac's word that something this Mac sent there ended (its tell): id and why, its own text.
+  | { type: "peer-told"; peer: string; id: string; text: string }
   // This Mac's person key moved (rc.6): peer still pins the old one. lost: no handover can be made for it.
   | { type: "handover-due"; peer: string; lost?: boolean }
   | { type: "handover-taken"; peer: string };

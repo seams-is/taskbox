@@ -1,11 +1,12 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
-import { capacity, CHECK_INFO, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
+import { capacity, CHECK_INFO, reasonText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
+export { reasonText };
 import { canStart, noRoomYet } from "./tables.ts";
 
 export interface Headline {
@@ -141,26 +142,6 @@ export function progressText(i: { state: string; reason?: string; step?: string;
   return [step, percent].filter(Boolean).join(", ") || undefined;
 }
 
-// A final reason taskbox gave as a word, in a sentence with what to do: "interrupted" from mac (the Mac it ran on)
-// as "taskbox on mac restarted while it ran…". An exit status, a person's words or a reason taskbox doesn't know
-// stay as they are. on: the Mac's name as the CLI's last word, "" for this Mac.
-const REASONS = {
-  interrupted: "reason.interrupted",
-  "timed-out": "reason.timed-out",
-  prestart: "reason.prestart",
-  disk: "reason.disk",
-  memory: "reason.memory",
-  "lost: vm": "reason.lost-vm",
-  "lost: runner": "reason.lost-runner",
-  "lost: process": "reason.lost-process",
-  "lost: server": "reason.lost-server",
-  "lost: tunnel": "reason.lost-tunnel",
-} as const;
-export function reasonText(reason: string, mac: string, on = ""): string {
-  const [word, ...rest] = reason.split("; ");
-  const id = REASONS[word as keyof typeof REASONS];
-  return id ? [say(id, { mac, on: on ? ` ${on}` : "" }), ...rest].join("; ") : reason;
-}
 
 // What a paired Mac offers, in words, from its last read: "Offers: VM work, GitHub jobs (Waiting for setup); No
 // secrets". Paused isn't said per offer: the Mac's own word says it. A Mac too old to say: nothing.
@@ -293,11 +274,12 @@ export interface View {
   banner?: string;
 }
 
-// The items a peer held at its last read that are still open, once that read is 3 min old in time this Mac
-// was awake: "lost contact".
-export function lostContact(p: Peer, f: Facts, now: number): string[] {
-  if (p.pairing !== "paired" || !p.read || awakeSince(f, p.read.at, now) < LOST_MS) return [];
-  return p.read.status.items.filter((i) => !isFinal(i.state)).map((i) => i.id);
+// The items this Mac sent that a peer held at its last read and that are still open, once that read is 3 min
+// old in time this Mac was awake and on the tailnet: "lost contact". None while this Mac is itself cut off: that
+// outage is its own, and its banner says so. Other Macs' work and GitHub jobs there are theirs to watch.
+export function lostContact(p: Peer, f: Facts, now: number, me: string): string[] {
+  if (p.pairing !== "paired" || !p.read || f.cut || !f.tailnet.selfOnline || awakeSince(f, p.read.at, now) < LOST_MS) return [];
+  return p.read.status.items.filter((i) => i.from === me && !isFinal(i.state)).map((i) => i.id);
 }
 
 export function view(m: Model, now: number): View {
@@ -306,7 +288,7 @@ export function view(m: Model, now: number): View {
   const peers = Object.values(m.peers).map((p) => {
     const offers = p.pairing === "paired" ? peerOffers(p.read?.status) : undefined;
     const skew = versionSkew(p, m.install.version);
-    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
+    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.name), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
   });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];
@@ -322,7 +304,9 @@ export function view(m: Model, now: number): View {
     // It still trusts this Mac's old approval key, and no handover can be made for it (src/shell/handover.ts).
     if (m.peers[p.name]!.pairing === "paired" && m.peers[p.name]!.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });
     if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: say("pair.new-key-alarm", { mac: p.name }) });
-    for (const id of p.lostContact) alarms.push({ kind: "lost-contact", peer: p.name, id, since: read?.at, text: say("item.lost-contact", { id, mac: p.name }) });
+    // One alarm per paired Mac, however many of this Mac's jobs it held: a blip is never a notification per job.
+    const lost = p.lostContact;
+    if (lost.length) alarms.push({ kind: "lost-contact", peer: p.name, since: read?.at, text: lost.length === 1 ? say("item.lost-contact", { id: lost[0]!, mac: p.name }) : say("item.lost-contact-many", { n: lost.length, mac: p.name }) });
   }
   // Invariant 2 across the network: one id open on two boxes is never guessed away, only shown.
   const holders = new Map<string, string[]>();
@@ -331,9 +315,11 @@ export function view(m: Model, now: number): View {
   for (const p of Object.values(m.peers)) if (p.pairing === "paired") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
   for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: say("item.may-run-twice", { id, macs: macs.join(" and ") }) });
   if (mine.health === "failing") alarms.push({ kind: "failing", text: say("alarm.failing") });
-  const offline = !m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired");
-  if (offline) alarms.push({ kind: "this-mac-offline", text: say("alarm.offline") });
-  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: say("alarm.offline") } : {}) };
+  // This Mac's own outage, said as its own: Tailscale down here, or no working network under it.
+  const cut = m.facts.cut?.why ?? (!m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired") ? "signed-out" : undefined);
+  const offline = cut && say(cut === "no-network" ? "alarm.no-network" : "alarm.offline");
+  if (offline) alarms.push({ kind: "this-mac-offline", text: offline });
+  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: offline } : {}) };
 }
 
 // What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is

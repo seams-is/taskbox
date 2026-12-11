@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
-import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+import { CLOCK_EVERY_MS, FDESETUP, heldUp, TAILSCALE_DOWN_READS, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
 import { tmp } from "./tmpclean.ts";
 
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
@@ -52,6 +52,16 @@ test("Macs talk only over the tailnet: without Tailscale up there is no address 
   expect(f.failing).not.toContain("tailscale");
   m.paired = 1;
   expect((await host.facts()).failing).toContain("tailscale");
+});
+
+test("a blip in reading Tailscale isn't Tailscale down: only TAILSCALE_DOWN_READS reads in a row after it was up", () => {
+  const up = heldUp();
+  expect(up(false)).toBe(false); // never seen up: down at once (signed out at start)
+  expect(up(true)).toBe(true);
+  for (let i = 1; i < TAILSCALE_DOWN_READS; i++) expect(up(false)).toBe(true);
+  expect(up(false)).toBe(false);
+  expect(up(true)).toBe(true);
+  expect(up(false)).toBe(true); // a new run of misses starts from none
 });
 
 test("the clock check: the time server's offset past 5 min fails it, read every 30 min, and no answer keeps the last reading", async () => {

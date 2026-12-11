@@ -495,9 +495,12 @@ export class Peers {
         } else void this.readPeer(m.from);
         return reply({});
       }
-      case "tell":
-        a.notice(`${m.from}: ${String(m.body.id).slice(0, 64)}: ${reasonText(String(m.body.text).slice(0, 200), m.from, m.from)}`);
+      case "tell": {
+        // Something this Mac sent ended there: told once (P.told). A job's end missed while this Mac was away is told
+        // from the first read once it's back (P.read).
+        a.apply({ type: "peer-told", peer: m.from, id: String(m.body.id).slice(0, 64), text: reasonText(String(m.body.text).slice(0, 200), m.from, m.from) });
         return reply({});
+      }
       case "pair-ask":
         return this.asked(m, key, from);
       case "pair-reveal": {
@@ -573,7 +576,7 @@ export class Peers {
     try {
       hi = (await a.d.transport.hello(address, READ_TIMEOUT_MS)) as Record<string, unknown>;
     } catch (x) {
-      return { ok: false, why: say("pair.nothing-there", { address, why: (x as Error).message }) };
+      return { ok: false, why: unreachedWhy(address, x) };
     }
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: say("pair.not-taskbox", { address }) };
@@ -591,7 +594,7 @@ export class Peers {
     try {
       raw = await a.d.transport.post(address, ask, READ_TIMEOUT_MS);
     } catch (x) {
-      return { ok: false, why: say("peer.no-answer", { peer, why: (x as Error).message }) };
+      return { ok: false, why: unreachedWhy(peer, x) };
     }
     const refusedAsk = unsignedOf(raw);
     if (refusedAsk) return { ok: false, why: refusedAsk.why };
@@ -614,7 +617,7 @@ export class Peers {
       const refused = refusal(r.m.body);
       if (refused) return refused;
     } catch (x) {
-      return { ok: false, why: say("peer.no-answer", { peer, why: (x as Error).message }) };
+      return { ok: false, why: unreachedWhy(peer, x) };
     }
     const tp = theirPerson as string;
     const c = pairCode({ key: ident(a.d.key.key, myPerson), nonce: mine }, { key: ident(o.key, tp), nonce: theirs });

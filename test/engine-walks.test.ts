@@ -74,7 +74,7 @@ describe("failure walks", () => {
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Running", grey: true, asOf: b.now - 41 * S });
     b.at(3 * M).ok({ type: "tick" });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake the-box, or turn its sleep off in System Settings" });
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j", peer: BOX }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
     // It boots to the login window: its Tailscale is up, taskbox isn't.
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
     expect(word(b.m, b.now, BOX)?.word).toBe("Waiting for login");
@@ -128,7 +128,7 @@ describe("failure walks", () => {
     relay(box, b, BOX_KEY);
     tick(4 * M);
     expect(box.item("j").state).toBe("running"); // the box holds it and keeps running it
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j" }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
     c.submit({ id: "j" }, c.from(MAC_B));
     relay(c, b, "key-c-1");
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: taskbox job cancel j MAC$/) }));
@@ -226,7 +226,7 @@ describe("failure walks", () => {
     // Removed: the agent goes with it. Peers see Offline and lost contact, never a rerun.
     tick(4 * M);
     expect(word(b.m, b.now, BOX)?.word).toBe("Offline");
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "j" }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
     const next = new Box({ ...structuredClone(box.m), self: { name: BOX, uid: 502 } });
     next.now = box.now;
     next.no({ type: "agent-started", version: "4.0.0", alive: [] }, /runs as newname/);

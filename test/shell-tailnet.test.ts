@@ -34,6 +34,18 @@ describe("reading Tailscale", () => {
     expect(await readTailnet({ run: async () => ok("[]"), app: APP, exists: () => true })).toEqual({ ok: false, why: "not-json", detail: "" });
   });
 
+  test("Running with no working network under it (no relay, no coordination server, a captive portal) isn't linked", async () => {
+    const read = async (s: unknown) => {
+      const r = await readTailnet({ run: tailscale(s).run, app: APP, exists: () => true });
+      return r.ok ? r.state : undefined;
+    };
+    expect(await read({ BackendState: "Running", Self: { Online: true }, Health: [] })).not.toHaveProperty("linked");
+    expect(await read({ BackendState: "Running", Self: { Online: true }, Health: ["some update is available"] })).not.toHaveProperty("linked");
+    expect(await read({ BackendState: "Running", Self: { Online: false } })).toMatchObject({ running: true, linked: false });
+    for (const h of ["not connected to home DERP region 1", "Unable to connect to the Tailscale coordination server to synchronize the state of your tailnet.", "Tailscale cannot connect because the network is down.", "This network requires you to log in using your web browser."])
+      expect(await read({ BackendState: "Running", Self: { Online: true }, Health: [h] })).toMatchObject({ running: true, linked: false });
+  });
+
   test("a Tailscale address is 100.64.0.0/10, written plainly", () => {
     expect(isTailscaleAddress("100.64.0.1")).toBe(true);
     expect(isTailscaleAddress("100.127.255.254")).toBe(true);

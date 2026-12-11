@@ -448,7 +448,6 @@ export const SHELL = {
   "peer.move-unproven": { kind: "fix", text: "Tailscale now gives the name {peer} to {at}, but what answers there isn't the {peer} paired with this Mac, so nothing is sent there. If {peer} was set up again, unpair it and pair again" },
   "key.no-app": { kind: "label", text: "this taskbox isn't inside Taskbox.app" },
   "peer.where": { kind: "fix", text: "taskbox doesn't know where {peer} is: pair again" },
-  "peer.no-answer": { kind: "fix", text: "{peer} didn't answer: {why}" },
   // Nothing came back from a paired Mac (unreachedWhy in src/shell/peer.ts), by what the network said.
   "peer.slow": { kind: "fix", text: "{peer} didn't answer in time: it may be asleep, or the network slow. taskbox status shows when it last answered; try again once it does" },
   "peer.refused": { kind: "fix", text: "{peer} is on the network, but taskbox there didn't answer: its account may not be logged in, or Taskbox was quit there. Log in on {peer} (Screen Sharing works) or open Taskbox there, then try again" },
@@ -481,7 +480,6 @@ export const SHELL = {
   "pair.asked-again": { kind: "progress", text: "{peer} asked to pair again: its last pairing here broke off, so that one ended and this one goes ahead" },
   "pair.whois-failed": { kind: "progress", text: "a pairing ask from {from} wasn't taken: Tailscale couldn't say who is at that address ({why})" },
   "pair.whois-other": { kind: "progress", text: "a pairing ask from {from} as {peer} wasn't taken: Tailscale calls that Mac {node}" },
-  "pair.nothing-there": { kind: "fix", text: "nothing answered at {address}: is taskbox running there? ({why})" },
   "pair.not-taskbox": { kind: "fix", text: "{address} isn't taskbox: check the name, then pair again" },
   "pair.this-mac": { kind: "fix", text: "that's this Mac: name another Mac" },
   "pair.no-reply": { kind: "fix", text: "{peer} didn't answer a pairing request: update taskbox on {peer}, then pair again" },

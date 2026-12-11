@@ -26,6 +26,10 @@ export interface Peer {
 
 export interface TailnetState {
   running: boolean;
+  // Up and in touch: Tailscale reaches its coordination server and a relay. False while it runs with no working
+  // network under it (Wi-Fi down, a network that wants a browser sign-in): it still says Running then. Left out
+  // when it is.
+  linked?: false;
   backendState: string;
   peers: Peer[];
   self?: string; // this Mac's own tailnet IPv4 address
@@ -62,6 +66,10 @@ function peerOf(p: Record<string, unknown>, users: Record<string, unknown> = {})
   return { node: p.ID, online: p.Online === true, address: (ips.find(isTailscaleAddress) as string | undefined) ?? null, name, os: scrub(p.OS, 30), ...(lastSeen ? { lastSeen } : {}), ...(owner ? { owner } : {}) };
 }
 
+// Tailscale's own health warnings that mean it has no working network: no relay, no coordination server, the
+// network down, or a network that wants a browser sign-in first.
+const CUT_OFF = /DERP|relay server|coordination server|network is down|network down|no network|captive|log in using your web browser/i;
+
 export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
   if (!(d.exists ?? existsSync)(cli(d))) return { ok: false, why: "no-app", detail: "" };
   const r = await d.run([cli(d), "status", "--json"], { limitMs: 10_000, maxBytes: 8_000_000 });
@@ -86,8 +94,10 @@ export async function readTailnet(d: TailnetDeps): Promise<StatusRead> {
   const meRec = v.Self && typeof v.Self === "object" && !Array.isArray(v.Self) ? (v.Self as Record<string, unknown>) : undefined;
   const me = meRec?.TailscaleIPs;
   const self = Array.isArray(me) ? (me.find(isTailscaleAddress) as string | undefined) : undefined;
+  const health = Array.isArray(v.Health) ? v.Health.map((h) => scrub(h, 300)) : [];
+  const linked = meRec?.Online !== false && !health.some((h) => CUT_OFF.test(h));
   const selfNode = typeof meRec?.ID === "string" && /^[A-Za-z0-9]{2,64}$/.test(meRec.ID) ? meRec.ID : undefined;
-  return { ok: true, state: { running: backendState === "Running", backendState, peers, ...(self ? { self } : {}), ...(selfNode ? { selfNode } : {}) } };
+  return { ok: true, state: { running: backendState === "Running", ...(linked ? {} : { linked: false as const }), backendState, peers, ...(self ? { self } : {}), ...(selfNode ? { selfNode } : {}) } };
 }
 
 // Who Tailscale says is at a tailnet address: its name and owner, or undefined if no machine there.

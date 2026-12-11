@@ -18,6 +18,22 @@ describe("why nothing came back", () => {
   });
 });
 
+describe("pairing with a Mac that doesn't answer", () => {
+  test("says what to do, without the transport's words", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    const b = mac("the-box", { clock, net });
+    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+    net.down.add("the-box");
+    const r = await a.agent.pair("the-box");
+    expect(r.ok).toBe(false);
+    const why = r.ok ? "" : r.why;
+    expect(why).toMatch(/^the-box is on the network, but taskbox there didn't answer: .*then try again$/);
+    expect(why).not.toMatch(/connection refused|fetch failed/);
+  });
+});
+
 describe("why a job ended", () => {
   test("each word taskbox ends work with becomes a sentence with a next step; exit codes and people's words stay", () => {
     expect(reasonText("interrupted", "box", "box")).toBe("taskbox on box restarted while it ran (a restart, an update or the Mac starting up), and taskbox never runs work twice by itself: run it again");
