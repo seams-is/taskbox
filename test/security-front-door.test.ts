@@ -226,6 +226,66 @@ describe("paired Macs", () => {
   });
 });
 
+describe("a pairing broken off by a network blip", () => {
+  test("the reveal lost on the way: asking again goes ahead at once, not after 5 min", async () => {
+    const { net, a, b } = await two();
+    net.tamper = (e) => {
+      if (JSON.parse(e.m).kind === "pair-reveal") throw new Error("connection reset");
+      return e;
+    };
+    expect((await a.agent.pair("the-box")).ok).toBe(false);
+    delete net.tamper;
+    const r = await a.agent.pair("the-box");
+    if (!r.ok) throw new Error(r.why);
+    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
+    expect((await confirm(a, "the-box", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+    expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key });
+  });
+
+  test("the reveal landed but its answer was lost: the box's half-done code goes, and the retry's is the one shown", async () => {
+    const { net, a, b } = await two();
+    net.tamper = (e) => {
+      if (JSON.parse(e.m).kind === "pair-reveal") net.loseReplies = 1;
+      return e;
+    };
+    expect((await a.agent.pair("the-box")).ok).toBe(false);
+    const stale = b.agent.pairing()[0]!.code;
+    delete net.tamper;
+    const r = await a.agent.pair("the-box");
+    if (!r.ok) throw new Error(r.why);
+    expect(b.agent.pairing()).toHaveLength(1);
+    expect(b.agent.pairing()[0]!.code).toBe(r.code);
+    expect(r.code).not.toBe(stale);
+    expect((await confirm(a, "the-box", r.code)).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+    expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key });
+  });
+});
+
+describe("reading a paired Mac", () => {
+  test("one read at a time: a slow Mac isn't read again while a read is under way, and a read asked for then follows it", async () => {
+    const { net, a, b } = await two();
+    await pair(a, b);
+    let open = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    const receive = b.agent.receive.bind(b.agent);
+    b.agent.receive = async (raw, from) => (await gate, receive(raw, from));
+    const reads = () => net.sent.filter((e) => JSON.parse(e.m).kind === "status").length;
+    const before = reads();
+    const round = a.agent.readPeers();
+    void a.agent.readPeers();
+    void a.agent.readPeers();
+    const asked = [a.agent.readPeer("the-box"), a.agent.readPeer("the-box")];
+    await settle();
+    expect(reads() - before).toBe(1);
+    open();
+    await round;
+    expect(await Promise.all(asked)).toEqual([undefined, undefined]);
+    expect(reads() - before).toBe(2);
+  });
+});
+
 describe("a pairing whose nonce is gone", () => {
   test("a restart ends it, and says so", async () => {
     const { clock, net, a, b } = await two();

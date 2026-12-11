@@ -415,7 +415,8 @@ export type Fact =
   | { type: "cleaned-up"; id: string }
   // A service's facts: live once an outside check passed, then each later check; or it failed or ended.
   | { type: "service-live"; id: string; url: string }
-  | { type: "service-check"; id: string; ok: boolean }
+  // offline: the check couldn't leave this Mac, so it says nothing of the service (SV3).
+  | { type: "service-check"; id: string; ok: boolean; offline?: boolean }
   | { type: "service-start-failed"; id: string; reason: string }
   // While Starting, from its executor: the lease set to until (a download that moves; then 5 min once its VM
   // boots), and what it is doing now.

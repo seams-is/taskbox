@@ -875,6 +875,23 @@ describe("Service", () => {
     expect(b.service("web").lease).toBeUndefined();
   });
 
+  test("SV3: a check that couldn't leave this Mac (no internet here) isn't counted; once checks run again, 2 min of misses fails it", () => {
+    const b = installed(ALL_OFFERS, MANY);
+    b.serve({ id: "web" });
+    b.at(9 * S).ok({ type: "service-live", id: "web", url: URL });
+    const passed = b.now;
+    // Ten minutes with this Mac off the internet: still live, its last pass kept as the last pass.
+    for (let i = 0; i < 20; i++) b.at(30 * S).ok({ type: "service-check", id: "web", ok: false, offline: true });
+    b.tick(S);
+    expect(b.service("web")).toMatchObject({ state: "live", checkedAt: passed });
+    // Back online, and the URL still doesn't answer: that is a real problem, and fails it after 2 min.
+    for (let i = 0; i < 3; i++) b.at(30 * S).ok({ type: "service-check", id: "web", ok: false });
+    expect(b.service("web").state).toBe("live");
+    const t = b.tick(30 * S);
+    expect(t.fired).toContain("SV8(web)");
+    expect(b.service("web")).toMatchObject({ state: "closing", ending: { to: "failed", reason: "its URL stopped answering from outside for 2 min" } });
+  });
+
   test("SV4: extend from the Mac that asked for it, never past 24 h from now", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
     b.serve({ id: "web" }, b.from());
@@ -1244,15 +1261,24 @@ describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
     expect(b.service("short")).toMatchObject({ state: "closing", ending: { to: "closed", reason: "its time ran out" } });
   });
 
-  test("B.woke: the heartbeat's deadline moves on, so a sleep never reads as taskbox stalling; the last sleeps are kept", () => {
+  test("B.woke: the heartbeat's deadline moves on, so a sleep never reads as taskbox stalling; the sleeps that can still matter are kept", () => {
     const b = installed();
     b.ok({ type: "facts", facts: { beat: { until: b.now + M } } });
     sleep(b, 2 * H);
     expect(b.m.facts.beat!.until).toBe(b.now + M);
     expect(view(b.m, b.now).self.word).toBe("Ready");
+    // A minute awake between hour-long sleeps: a sleep with 3 min awake after it can't change a paired Mac's reach.
     for (let i = 0; i < 10; i++) sleep(b.at(M), H);
-    expect(b.m.facts.slept).toHaveLength(8);
-    expect(b.m.facts.slept!.at(-1)).toEqual({ at: b.now, ms: H });
+    expect(b.m.facts.slept).toEqual([0, 1, 2].map((n) => ({ at: b.now - n * (M + H), ms: H })).reverse());
+  });
+
+  test("many short wakes between long sleeps (Power Nap): none of the sleep is counted as awake, so a paired Mac stays Stale", () => {
+    const b = paired(installed());
+    answer(b, MAC_B);
+    for (let i = 0; i < 12; i++) sleep(b.at(10 * S), H);
+    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("stale");
+    b.tick(3 * M);
+    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("offline");
   });
 
   test("a paired Mac read before the sleep shows Stale with its age, not Offline or lost contact, until this Mac has been awake 3 min", () => {

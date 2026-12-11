@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
-import { fileBinding, resumeNeeds } from "../src/shell/setup.ts";
+import { fileBinding, GITHUB_BLIPS, resumeNeeds } from "../src/shell/setup.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { githubConnector, proveGithub } from "../src/shell/setup/github.ts";
 import { CONNECT_WAIT_MS, warmUnwanted } from "../src/engine/index.ts";
@@ -80,7 +80,7 @@ async function box(o: { connect?: boolean; tty?: boolean; answer?: string } = {}
     tools: async () => ({ state: "done", detail: "Tart ready" }),
     github: async () => {
       const r = await proveGithub(sys, support);
-      return { state: r.state, detail: r.detail };
+      return { state: r.state, detail: r.detail, ...(r.blip ? { blip: true as const } : {}) };
     },
   };
   const dir = tmp("gh-bind-");
@@ -196,13 +196,45 @@ describe("GitHub's installation, read again", () => {
     expect(x.row().detail).toBe(`the-app: it can reach no repositories. Pick the ones whose jobs this Mac runs at ${SETTINGS}`);
   });
 
-  test("a read that fails is an error with what to do, never the old answer", async () => {
+  test("a blip is quiet: GitHub not answering a read or two leaves it met, and warm VMs up", async () => {
+    const x = await box();
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    const met = x.clock.now();
+    x.gh.reachable = false;
+    for (let i = 1; i < GITHUB_BLIPS; i++) {
+      x.clock.t += 60_000;
+      await resumeNeeds(x.a.agent, x.h, x.clock.now());
+      expect(x.need().state).toBe("done");
+      expect(x.row()).toMatchObject({ state: "active", detail: "the-app on an-org, 2 repositories", checked: met });
+      expect(warmUnwanted(x.a.agent.model)).toBeUndefined();
+    }
+    // Back before the grace ran out: the count starts again.
+    x.gh.reachable = true;
+    x.clock.t += 60_000;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    x.gh.reachable = false;
+    for (let i = 1; i < GITHUB_BLIPS; i++) {
+      x.clock.t += 60_000;
+      await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    }
+    expect(x.need().state).toBe("done");
+    // An answer that says something is wrong is taken at once: no grace for it.
+    x.gh.reachable = true;
+    x.gh.installed = false;
+    x.clock.t += 60_000;
+    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    expect(x.need().state).toBe("waiting-on-you");
+  });
+
+  test("a read that keeps failing is an error with what to do, never the old answer", async () => {
     const x = await box();
     await resumeNeeds(x.a.agent, x.h, x.clock.now());
     expect(x.row().detail).toBe("the-app on an-org, 2 repositories");
     x.gh.reachable = false;
-    x.clock.t += 60_000;
-    await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    for (let i = 0; i < GITHUB_BLIPS; i++) {
+      x.clock.t += 60_000;
+      await resumeNeeds(x.a.agent, x.h, x.clock.now());
+    }
     // taskbox retries it by itself: Error, saying so, and not under Needs you, where nothing could be done.
     expect(x.row()).toMatchObject({ state: "error", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute", action: "", needsYou: false, checked: x.clock.now() });
     expect(x.need().state).toBe("failed");

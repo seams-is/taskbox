@@ -221,11 +221,27 @@ export class Peers {
   // Each paired Mac's status, every 15 s. Silence changes nothing: Reach is computed from the last answer's age.
   async readPeers(): Promise<void> {
     this.a.handovers();
-    await Promise.all(this.paired().map((p) => this.readPeer(p)));
+    await Promise.all(this.paired().map((p) => this.reading.get(p) ?? this.readPeer(p)));
   }
 
-  // Why it couldn't be read, if it couldn't.
-  async readPeer(peer: string): Promise<string | undefined> {
+  // Why it couldn't be read, if it couldn't. One read of a Mac at a time: the 15 s round waits on a Mac's read
+  // still under way (one that doesn't answer takes 20 s) rather than start another, and a read asked for then (it announced a
+  // change, it was just paired) runs once that one ends, however many asked.
+  private reading = new Map<string, Promise<string | undefined>>();
+  private again = new Map<string, Promise<string | undefined>>();
+  readPeer(peer: string): Promise<string | undefined> {
+    const going = this.reading.get(peer);
+    if (going) {
+      const next = this.again.get(peer) ?? going.catch(() => undefined).then(() => (this.again.delete(peer), this.readPeer(peer)));
+      this.again.set(peer, next);
+      return next;
+    }
+    const r = this.readOnce(peer).finally(() => this.reading.delete(peer));
+    this.reading.set(peer, r);
+    return r;
+  }
+
+  private async readOnce(peer: string): Promise<string | undefined> {
     const a = await this.send(peer, "status", {});
     if (!a.ok) {
       // Its own signed word that this Mac isn't paired there (P4: told removed): its code, or, from a Mac too old
@@ -497,6 +513,15 @@ export class Peers {
     const me = this.me;
     const a = this.a;
     if (typeof m.body.commit !== "string" || !/^[0-9a-f]{64}$/.test(m.body.commit)) return unsigned(say("pair.not-request"), "bad-request");
+    // The same Mac (its own key signed this ask) asking again: its last pairing broke off half-way, say a network
+    // blip lost the reveal or its answer. That one is dropped, code and all, so the retry goes ahead at once
+    // instead of waiting out its 5 min. Only that key could finish it, so no one else's ask can drop it.
+    const half = this.pending.get(m.from);
+    if (half?.theirCommit && half.theirKey === key) {
+      this.pending.delete(m.from);
+      if (a.model.peers[m.from]?.pairing === "pairing" && a.model.peers[m.from]?.askedKey === key) a.local({ type: "cancel-pairing", peer: m.from });
+      a.d.log(say("pair.asked-again", { peer: m.from }));
+    }
     if ([...this.pending.values()].some((p) => p.theirCommit && p.address === from)) return unsigned(say("pair.busy", { me }), "pairing-busy");
     // One pairing per name at a time, and only with a Mac that isn't paired: a second ask never replaces the first.
     if (this.pending.has(m.from) || (a.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return unsigned(say("pair.busy", { me }), "pairing-busy");

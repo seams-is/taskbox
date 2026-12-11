@@ -131,9 +131,14 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow?
 }
 
 // Follows this Mac's tailnet address: no listener while Tailscale is down, and a new one when the address
-// changes. sync() is called each turn.
+// changes. sync() is called each turn. One read of Tailscale that fails or times out isn't Tailscale down: the
+// listener, and the log follows and transfers other Macs have open on it, stay until DOWN_READS in a row lack
+// the address.
+export const DOWN_READS = 3;
 export function peerListener(agent: Agent, address: () => string | undefined, o: { port?: number; allow?: Allow; log(line: string): void }) {
   let cur: { at: string; server: ReturnType<typeof serve> } | undefined;
+  let missed = 0;
+  let down = false; // said it isn't answering, until it answers again
   let said = "";
   const tell = (l: string) => {
     if (l !== said) o.log((said = l));
@@ -145,9 +150,19 @@ export function peerListener(agent: Agent, address: () => string | undefined, o:
   return {
     sync(): void {
       const at = address();
+      if (cur && !at && ++missed < DOWN_READS) return;
+      if (at) missed = 0;
       if (cur && cur.at === at) return;
+      const was = cur !== undefined;
       stop();
-      if (!at) return tell(say("net.not-answering"));
+      missed = 0;
+      if (!at) {
+        if (was) tell(say("net.stopped-answering", { n: String(DOWN_READS) }));
+        else if (!down) tell(say("net.not-answering"));
+        down = true;
+        return;
+      }
+      down = false;
       try {
         cur = { at, server: serve(agent, { hostname: at, ...(o.port !== undefined ? { port: o.port } : {}), ...(o.allow ? { allow: o.allow } : {}) }) };
         tell(say("net.answering", { at, port: String(cur.server.port) }));
