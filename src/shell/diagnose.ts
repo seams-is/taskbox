@@ -93,21 +93,26 @@ export function readLog(file: string, want: LogWant): LogRead {
   return { text: lines.join("\n"), end: r.end, ...(cut ? { cut } : {}) };
 }
 
+// Where the CLI runs: ssh, when no one at this Mac's screen can see what it opens (Installer, a browser); then
+// what needs Installer is said as the one command to paste, for the pkg of this CLI's version.
+export type Where = { ssh?: { version: string } };
+
 // The command that does an action the engine names, where the CLI has one.
 // Keyed by the engine's action names, which it matches on.
-const COMMANDS: Record<string, () => string> = {
+const COMMANDS: Record<string, (w: Where) => string> = {
   "Connect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
   "Reconnect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
-  "Open installer": () => say("diagnose.open-installer", { repo: RELEASES_REPO }), // not copy: an action name
+  // not copy: an action name
+  "Open installer": (w) => (w.ssh ? say("diagnose.open-installer-ssh", { repo: RELEASES_REPO, version: w.ssh.version }) : say("diagnose.open-installer", { repo: RELEASES_REPO })),
   [say("app.accept-key")]: () => say("cli.accept-key"),
   [say("app.hand-over-key")]: () => say("cli.hand-over-key"),
 };
-export const commandFor = (action: string) => COMMANDS[action]?.() ?? action;
+export const commandFor = (action: string, w: Where = {}) => COMMANDS[action]?.(w) ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 // taskbox check's lines: each failing check and each service waiting on a person, with its fix.
 // fileVault: on, its effect is said once, last: the person's choice, never something to fix.
-export function checkLines(name: string, failing: string[], offered: OfferRow[] = [], fileVault?: boolean): string[] {
+export function checkLines(name: string, failing: string[], offered: OfferRow[] = [], fileVault?: boolean, w: Where = {}): string[] {
   // A service's own check is said once, on the service it holds.
   const checks = failing.filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
   const waiting = offered.filter((o) => o.needsYou);
@@ -116,9 +121,9 @@ export function checkLines(name: string, failing: string[], offered: OfferRow[] 
   return [
     ...checks.map((c) => {
       const i = CHECK_INFO[c as keyof typeof CHECK_INFO];
-      return i ? (i.fix ? say("diagnose.fails", { mac: name, text: i.text, fix: commandFor(i.fix) }) : `${name}: ${i.text}`) : say("diagnose.unknown-check", { mac: name, check: c });
+      return i ? (i.fix ? say("diagnose.fails", { mac: name, text: i.text, fix: commandFor(i.fix, w) }) : `${name}: ${i.text}`) : say("diagnose.unknown-check", { mac: name, check: c });
     }),
-    ...waiting.map((o) => (o.action ? say("diagnose.waiting-fix", { mac: name, offer: OFFER_NAMES[o.type], detail: o.detail ?? "", fix: commandFor(o.action) }) : `${name}: ${OFFER_NAMES[o.type]}: ${o.detail}`)),
+    ...waiting.map((o) => (o.action ? say("diagnose.waiting-fix", { mac: name, offer: OFFER_NAMES[o.type], detail: o.detail ?? "", fix: commandFor(o.action, w) }) : `${name}: ${OFFER_NAMES[o.type]}: ${o.detail}`)),
     ...fv,
   ];
 }

@@ -93,7 +93,8 @@ struct MenuContent: View {
   @ViewBuilder private func needs(_ n: NeedsYou, _ s: Snapshot) -> some View {
     let on = n.mac == s.name ? nil : n.mac
     VStack(alignment: .leading, spacing: 4) {
-      Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").fixedSize(horizontal: false, vertical: true)
+      // Selectable: a notice may hold a command to copy (src/engine/view.ts adminOld).
+      Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       if let c = n.command { Text(Copy.approvalRuns(command: c)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
       HStack {
         if let item = n.item {

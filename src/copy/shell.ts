@@ -108,7 +108,7 @@ export const SHELL = {
   "host.dscl-silent": { kind: "fix", text: "macOS didn't list this Mac's accounts: open setup again; if it happens again, restart the Mac" },
   "tailscale.install": { kind: "fix", text: "Install Tailscale from https://tailscale.com/download/mac, then open it and sign in." },
   "host.tart-unwired": { kind: "bug", text: "taskbox's Tart download isn't wired here. This is {BUG}." },
-  "host.no-softnet": { kind: "fix", text: "Tart is ready, but Softnet, taskbox's network filter, isn't at {path}: VM jobs need it. Install taskbox again from its pkg (an admin must approve)." },
+  "host.no-softnet": { kind: "fix", text: "Tart is ready, but the VM network filter isn't installed, so VM jobs wait. macOS protects it, so Taskbox's installer adds it: open the Taskbox pkg again, and an admin approves it once." },
   "host.tart-downloaded": { kind: "progress", text: "Tart downloaded at {path}; Softnet in place" },
   "host.tart-ready": { kind: "progress", text: "Tart ready at {path}; Softnet in place" },
   "host.github-unwired": { kind: "bug", text: "Connect GitHub isn't wired here. This is {BUG}." },
@@ -258,7 +258,9 @@ export const SHELL = {
   "time.d-ago": { kind: "label", text: "{n} d ago" },
   // Diagnosing a Mac (diagnose.ts): taskbox check, vm list and report.
   "diagnose.connect-github": { kind: "label", text: "taskbox connect github" },
-  "diagnose.open-installer": { kind: "label", text: "open https://github.com/{repo}/releases/latest, then open the Taskbox pkg" },
+  "diagnose.open-installer": { kind: "label", text: "at the Mac, open https://github.com/{repo}/releases/latest, download the Taskbox pkg and open it, and an admin approves it" },
+  // The same over ssh (or with another account at the screen), where Installer can't open: the one command to paste.
+  "diagnose.open-installer-ssh": { kind: "label", text: "Installer can't open over ssh. As an admin on the Mac, run: cd \"$(mktemp -d)\" && curl -fLO https://github.com/{repo}/releases/download/v{version}/Taskbox-v{version}.pkg && sudo installer -pkg \"Taskbox-v{version}.pkg\" -target / Then, if taskbox's account isn't logged in at the Mac's screen, log in once (Screen Sharing works) so Taskbox opens again" },
   "diagnose.all-pass": { kind: "progress", text: "{mac}: every check passes." },
   "diagnose.fails": { kind: "fix", text: "{mac}: {text}. Fix: {fix}" },
   "diagnose.unknown-check": { kind: "fix", text: "{mac}: {check} fails (a check this version doesn't know: update taskbox here)" },

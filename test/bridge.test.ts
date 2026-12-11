@@ -73,9 +73,9 @@ test("signs the draft's statement, checks it as rc.5 will, signs the zip and fee
   expect(w.p.channel).toEqual([w.p.uploaded["appcast.xml"]!]);
   expect(w.said).toContain("  PR: https://github.com/seams-is/releases/pull/7 (merges itself once its CI has checked the signature, then deploys)");
   // A Mac on rc.5 reached only remotely: the exact command, at the path rc.5 stages the pkg, then a login there.
-  const remote = `sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v${V}/Taskbox-v${V}.pkg" -target /`;
+  const remote = `sudo installer -pkg ~ACCOUNT/"Library/Application Support/taskbox/app/.pkg-v${V}/Taskbox-v${V}.pkg" -target /`;
   expect(bridgeNotes(V)).toContain(remote);
-  expect(bridgeNotes(V)).toContain("log in to that Mac once (Screen Sharing works)");
+  expect(bridgeNotes(V)).toContain("log in once (Screen Sharing works) so Taskbox opens again");
   expect(w.said.at(-1)).toContain(remote);
 });
 

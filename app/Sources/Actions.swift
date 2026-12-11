@@ -222,8 +222,9 @@ enum Open {
     case "Open installer":
       NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/taskbox/releases/latest")!)
       return here ? Copy.appFixInstallerHere : Copy.appFixInstallerThere(mac: mac)
-    case "Ask an admin":
-      return Copy.appFixAskAdmin(mac: mac)
+    // A paired Mac on v4.0.0-rc.5 waits for an admin (src/engine/view.ts): its notice holds the command to run there.
+    case "Install as an admin":
+      return Copy.appFixInstallAsAdmin(mac: mac)
     case "Connect GitHub", "Reconnect GitHub":
       return Copy.appFixConnectGithub(mac: mac)
     case "Retry download":
