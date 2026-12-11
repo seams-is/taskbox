@@ -206,7 +206,7 @@ describe("builds leave no openable release app behind", () => {
 
   test("release/build.sh builds the app in a temp folder it deletes, and keeps only the engine, the zip and the pkg", () => {
     expect(releaseBuild).toMatch(/APPDIR=\$\(mktemp -d [^\n]*\)\ntrap 'rm -rf "\$APPDIR"' EXIT/);
-    expect(releaseBuild).toContain('BUILD="$APPDIR/build.noindex" BUN=$BUN /bin/bash "$REPO/app/build.sh"');
+    expect(releaseBuild).toContain('BUILD="$APPDIR/build.noindex" BUN=$BUN ENGINE="$OUT/engine" /bin/bash "$REPO/app/build.sh"');
     expect(releaseBuild).toContain('APP="$APPDIR/build.noindex/Taskbox.app"');
     expect(releaseBuild).toContain('zipped "$APP" "$OUT/Taskbox-v$VERSION.zip"');
     expect(releaseBuild).toContain('/bin/sh "$HERE/pkg.sh" "$APP" "$OUT" $NOTARIZE');

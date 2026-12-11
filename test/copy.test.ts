@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { COPY, type Entry, say, slotsOf } from "../src/copy/copy.ts";
 import { BUG, CODES } from "../src/engine/index.ts";
 import { spawnSync } from "node:child_process";
-import { COPY_END, COPY_START, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock } from "../scripts/copy.ts";
+import { COPY_END, COPY_START, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
 import { open, seal } from "../src/shell/wire.ts";
 import { FakeClock, installed, mac, Net, confirm, settle } from "./shell-kit.ts";
 
@@ -22,8 +22,11 @@ describe("the copy table", () => {
     expect(say("wire.too-big")).toBe("too big");
   });
 
-  test("app/Sources/Copy.swift is what scripts/copy.ts makes now: run bun run copy", () => {
+  test("app/Sources/Copy.swift is made from the table, not committed: an app entry is a Swift member, a bug says where to report it", () => {
+    writeSwift();
     expect(readFileSync(SWIFT_PATH, "utf8")).toBe(swift());
+    expect(swift()).toContain(`static let ${swiftName("app.refused-no-reason")} = "taskbox refused, without a reason: \\(Copy.bug)"`);
+    expect(readFileSync(join(REPO, ".gitignore"), "utf8").split("\n")).toContain("app/Sources/Copy.swift");
   });
 
   test("ids are group.words; a bug says {BUG} and only a bug does; slots are plain names", () => {
