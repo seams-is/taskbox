@@ -6,7 +6,7 @@ import { say } from "../copy/copy.ts";
 import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
 import {
-  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
+  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, LOST_MS, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
 import { ACTIVE, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
@@ -859,13 +859,16 @@ const serviceRows: Row[] = [
     },
   },
   {
-    // Each later check: a pass renews the lease; a fail leaves it to run out.
+    // Each later check: a pass renews the lease; a fail leaves it to run out. One that couldn't leave this Mac
+    // (no internet here) isn't counted: the lease is kept from running out, as for a sleep, so a service fails
+    // only once checks run again and still don't reach it. Its lifetime still ends it (SV6).
     id: "SV3", dim: "service", on: ["service-check"], from: ["live", "closing"], to: KEEP,
     run: (c) => {
       const sv = svc(c);
-      if (sv.state !== "live" || !E<"service-check">(c).ok) return;
-      sv.checkedAt = c.now;
-      sv.lease = c.now + SERVICE_CHECK_MS;
+      const e = E<"service-check">(c);
+      if (sv.state !== "live") return;
+      if (e.ok) sv.checkedAt = c.now;
+      if (e.ok || e.offline) sv.lease = c.now + SERVICE_CHECK_MS;
     },
   },
   {
@@ -1108,7 +1111,16 @@ export const oldestFirst = (a: { since: number; id: string }, b: { since: number
 const QUITTING = say("box.quitting");
 // The most of one kind of work a Mac runs at once, whatever its cap says.
 export const CAP_MAX = 64;
-const SLEEPS_KEPT = 8;
+// This Mac's sleeps that can still matter: only whether a paired Mac was silent for LOST_MS of awake time is
+// asked of them (observed.ts), so a sleep with that much awake time after it changes no answer and goes. A
+// count alone would drop one that still matters after many short sleeps, and count it as time awake.
+const SLEEPS_MAX = 256; // a bound only: that many sleeps within 3 min awake don't happen
+export function sleepsKept(slept: readonly { at: number; ms: number }[], now: number): { at: number; ms: number }[] {
+  let after = 0; // time slept after the one looked at
+  let from = slept.length;
+  while (from > 0 && now - slept[from - 1]!.at - after < LOST_MS) after += slept[--from]!.ms;
+  return slept.slice(Math.max(from, slept.length - SLEEPS_MAX));
+}
 const boxRows: Row[] = [
   // Quit: what runs here ends now, open services close and warm VMs stop; nothing new starts while they do.
   // Queued and asking work waits for the next start. Facts aren't stored, so that start clears quitting.
@@ -1171,12 +1183,12 @@ const boxRows: Row[] = [
   },
   {
     // The Mac slept: its own heartbeat didn't stall, and a paired Mac's silence while it slept isn't held against
-    // it. The latest few sleeps are kept (facts, never stored); a pairing code's 5 min stay wall-clock time.
+    // it. The sleeps that can still matter are kept (facts, never stored); a pairing code's 5 min stay wall-clock time.
     id: "B.woke", dim: "box", on: ["woke"], from: ["box"], to: "box", guard: asleep,
     run: (c) => {
       const ms = E<"woke">(c).slept;
       const f = c.m.facts;
-      c.m.facts = { ...f, slept: [...(f.slept ?? []), { at: c.now, ms }].slice(-SLEEPS_KEPT), ...(f.beat ? { beat: { until: f.beat.until + ms } } : {}) };
+      c.m.facts = { ...f, slept: sleepsKept([...(f.slept ?? []), { at: c.now, ms }], c.now), ...(f.beat ? { beat: { until: f.beat.until + ms } } : {}) };
     },
   },
   {

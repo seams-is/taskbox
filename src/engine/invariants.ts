@@ -185,8 +185,9 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    // Judged by its lease: a passing check sets it SERVICE_CHECK_MS on, and each sleep moves it on (SV.woke), since no
-    // check could reach the Mac then. SV8 ends it the moment the lease runs out.
+    // Judged by its lease: a passing check sets it SERVICE_CHECK_MS on, and so does one that couldn't leave this Mac
+    // (SV3), as does each sleep (SV.woke), since no check could reach the Mac then. SV8 ends it the moment the
+    // lease runs out.
     n: 17, name: "Live needs a passing check", timed: true,
     check: (m, c) => {
       const bad = Object.values(m.services).find((s) => s.state === "live" && (!s.url || s.checkedAt === undefined || s.lease === undefined || c.now > s.lease));

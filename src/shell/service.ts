@@ -441,7 +441,7 @@ export async function runAgent(exe: string): Promise<never> {
     // Read from GitHub each time, then the pinned actions runners, fetched like Tart once per start.
     github: async (progress?: (r: { state: "doing"; detail: string }) => void) => {
       const g = await proveGithub(realGithubSys, paths.dir);
-      if (g.state !== "done") return { state: g.state, detail: g.detail };
+      if (g.state !== "done") return { state: g.state, detail: g.detail, ...(g.blip ? { blip: true as const } : {}) };
       await hub.recheck();
       if (runnersHere) return g;
       progress?.({ state: "doing", detail: say("service.getting-runners", { detail: g.detail ?? "" }) });

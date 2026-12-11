@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { realClock } from "../src/shell/clock.ts";
-import { httpTransport, peerListener, serve } from "../src/shell/net.ts";
+import { DOWN_READS, httpTransport, peerListener, serve } from "../src/shell/net.ts";
 import { confirm, fakeApp, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
 
@@ -54,7 +54,7 @@ test("off the tailnet nothing is answered or sent: a request from outside it is 
   }
 });
 
-test("the listener follows the tailnet address: none while Tailscale is down, then only on that address", async () => {
+test("the listener follows the tailnet address: none while Tailscale is down, then only on that address, and one failed read doesn't close it", async () => {
   const a = mac("mac-a", { clock: new FakeClock() });
   await a.agent.start({ loop: false });
   let at: string | undefined;
@@ -70,10 +70,22 @@ test("the listener follows the tailnet address: none while Tailscale is down, th
     expect(((await (await fetch(`http://127.0.0.1:${port}/v1/hello`)).json()) as { name: string }).name).toBe("mac-a");
     l.sync();
     expect(l.port).toBe(port); // the same address: the same listener
+    // One read of Tailscale that failed isn't Tailscale down: other Macs' log follows and transfers on this
+    // listener go on. Only DOWN_READS in a row without the address stop it, said once in the log.
     at = undefined;
+    for (let i = 1; i < DOWN_READS; i++) l.sync();
+    expect(l.port).toBe(port);
+    expect(((await (await fetch(`http://127.0.0.1:${port}/v1/hello`)).json()) as { name: string }).name).toBe("mac-a");
+    at = "127.0.0.1"; // back: the count starts again
+    l.sync();
+    at = undefined;
+    for (let i = 1; i < DOWN_READS; i++) l.sync();
+    expect(l.port).toBe(port);
     l.sync();
     expect(l.port).toBeUndefined();
     expect(fetch(`http://127.0.0.1:${port}/v1/hello`)).rejects.toThrow();
+    l.sync();
+    expect(logs.slice(2)).toEqual([`not answering other Macs: Tailscale wasn't up on this Mac for ${DOWN_READS} checks in a row`]);
   } finally {
     l.stop();
   }

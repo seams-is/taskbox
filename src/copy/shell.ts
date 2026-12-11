@@ -97,6 +97,7 @@ export const SHELL = {
   "guard.memory-unread": { kind: "label", text: "free memory couldn't be read" },
   "guard.memory-full": { kind: "label", text: "memory full: {free} GB free, {need} GB needed" },
   // GitHub, as setup's step and the runners read it (setup/github.ts, hub.ts).
+  "need.github-blip": { kind: "progress", text: "GitHub jobs stay on: one read of GitHub failed ({why}); after {n} in a row they stop until GitHub answers" },
   "github.offline": { kind: "progress", text: "GitHub couldn't be reached (is this Mac online?): retrying each minute" },
   "github.odd": { kind: "progress", text: "GitHub answered {status} for {slug}'s {what}: retrying each minute" },
   "github.what-installations": { kind: "label", text: "installations" },
@@ -206,6 +207,7 @@ export const SHELL = {
   "net.unsigned": { kind: "label", text: "no signed message" },
   "net.not-found": { kind: "label", text: "not found" },
   "net.not-answering": { kind: "progress", text: "not answering other Macs: Tailscale isn't up on this Mac" },
+  "net.stopped-answering": { kind: "progress", text: "not answering other Macs: Tailscale wasn't up on this Mac for {n} checks in a row" },
   "net.answering": { kind: "progress", text: "answering other Macs on {at}:{port}" },
   "net.cant-answer": { kind: "bug", text: "can't answer other Macs on {at}: {why}. Is another taskbox running? If it lasts, this is {BUG}" },
   // The tailnet's Macs, as Add a Mac lists them (macs.ts).
@@ -384,6 +386,7 @@ export const SHELL = {
   "service.didnt-start": { kind: "label", text: "{what} didn't start ({exit})" },
   "service.didnt-start-said": { kind: "label", text: "{what} didn't start ({exit}): {said}" },
   "service.stopped": { kind: "progress", text: "{what} stopped ({exit})" },
+  "service.check-offline": { kind: "progress", text: "this Mac can't reach the internet, so checks from outside don't count until it can; the tunnel reconnects by itself" },
   "service.live": { kind: "progress", text: "live at {url}, {secs} s after its start" },
   "service.closed": { kind: "progress", text: "closed: VM stopped and deleted" },
   // VM jobs (work/vm.ts): a VM's life, its image, its guest, and GitHub's runners.
@@ -459,6 +462,7 @@ export const SHELL = {
   "pair.busy": { kind: "fix", text: "{me} is already pairing or paired: approve or deny that in Taskbox on {me}, unpair it, or wait 5 min, then pair again" },
   "pair.no-their-key": { kind: "fix", text: "{peer} sent no approval key: open Taskbox on {peer} once, then pair again" },
   "pair.no-my-key": { kind: "fix", text: "{me} has no approval key yet: open Taskbox on {me} once, then pair again" },
+  "pair.asked-again": { kind: "progress", text: "{peer} asked to pair again: its last pairing here broke off, so that one ended and this one goes ahead" },
   "pair.whois-failed": { kind: "progress", text: "a pairing ask from {from} wasn't taken: Tailscale couldn't say who is at that address ({why})" },
   "pair.whois-other": { kind: "progress", text: "a pairing ask from {from} as {peer} wasn't taken: Tailscale calls that Mac {node}" },
   "pair.nothing-there": { kind: "fix", text: "nothing answered at {address}: is taskbox running there? ({why})" },
