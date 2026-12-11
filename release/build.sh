@@ -36,7 +36,7 @@ rm -f "$OUT/engine"
 echo "engine $(shasum -a 256 "$OUT/engine" | cut -c1-64)"
 APPDIR=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-app.XXXXXX")
 trap 'rm -rf "$APPDIR"' EXIT
-KIND=release BUILD="$APPDIR/build.noindex" BUN=$BUN /bin/bash "$REPO/app/build.sh"
+KIND=release BUILD="$APPDIR/build.noindex" BUN=$BUN ENGINE="$OUT/engine" /bin/bash "$REPO/app/build.sh"
 APP="$APPDIR/build.noindex/Taskbox.app"
 VERSION=$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")
 # An ad hoc build's engine runs from anywhere, and reads nothing beside itself.
