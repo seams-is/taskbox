@@ -1,5 +1,5 @@
 // Setup opens once at launch on a Mac that isn't set up (app/Sources/OfferSetup.swift), whichever comes first: the
-// agent's first answer or the menu bar icon drawn. Never on a Mac that is set up, and never a second time.
+// agent's first answer or the menu bar icon drawn. Never on a Mac that is set up (or updating), and never a second time.
 import { expect, test } from "bun:test";
 import { describeOnScreen } from "./ui-gate.ts";
 import { buildSwift, run, source } from "./swift-kit.ts";
@@ -56,6 +56,7 @@ struct Icon: View {
         ("set-up-later", nil, ["installed"]),
         ("once", "fresh", ["setting-up", "fresh"]),
         ("after-set-up", nil, ["installed", "fresh"]),
+        ("updating", "updating", []),
       ])
     }
     app.run()
@@ -65,7 +66,7 @@ struct Icon: View {
 
 describeOnScreen("setup at launch", () => {
   test("opens once on a Mac that isn't set up, whether the agent answers before the icon is drawn or after", async () => {
-    const { bin } = await buildSwift({ dir: tmp("offer-setup-"), name: "offer", main: harness, sources: [source("OfferSetup.swift")], app: true });
-    expect((await run([bin], { timeoutMs: 90_000 })).stdout.trim().split("\n")).toEqual(["answer-first 1", "icon-first 1", "set-up 0", "set-up-later 0", "once 1", "after-set-up 0"]);
+    const { bin } = await buildSwift({ dir: tmp("offer-setup-"), name: "offer", main: harness, sources: [source("OfferSetup.swift"), source("SetupShows.swift")], app: true });
+    expect((await run([bin], { timeoutMs: 90_000 })).stdout.trim().split("\n")).toEqual(["answer-first 1", "icon-first 1", "set-up 0", "set-up-later 0", "once 1", "after-set-up 0", "updating 0"]);
   }, 120_000);
 });

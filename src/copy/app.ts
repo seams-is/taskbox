@@ -157,7 +157,7 @@ export const APP = {
   "app.agent.timeout": { kind: "label", text: "taskbox didn't answer in time", app: true },
   "app.agent.cant-write": { kind: "bug", text: "the app couldn't write its request. This is {BUG}.", app: true },
   "app.agent.cant-read": { kind: "bug", text: "the app couldn't read taskbox's answer. This is {BUG}.", app: true },
-  "app.agent.not-answering": { kind: "fix", text: "taskbox isn't answering on this Mac ({why}). Its log is {path}.", app: true },
+  "app.agent.not-answering": { kind: "fix", text: "taskbox's background process on this Mac didn't answer ({why}). It restarts by itself: try again in a moment. If this lasts, its log is {path}.", app: true },
   "app.feed.not-running": { kind: "label", text: "it isn't running", app: true },
   "app.feed.stopped-answering": { kind: "label", text: "it stopped answering", app: true },
   "app.feed.no-key": { kind: "bug", text: "Taskbox couldn't make this Mac's approval key: {why}. This is {BUG}.", app: true },

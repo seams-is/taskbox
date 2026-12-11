@@ -13,7 +13,7 @@ struct SetupView: View {
   @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false]
   @State private var wrongAccount = false
 
-  private var installed: Bool { feed.snapshot?.install == "installed" || reply?.installed == true }
+  private var installed: Bool { SetupShows.setUp(feed.snapshot?.install) || reply?.installed == true }
   private var steps: [Step] { feed.snapshot?.steps ?? reply?.steps ?? [] }
 
   var body: some View {
@@ -39,12 +39,21 @@ struct SetupView: View {
       } else {
         stepList
       }
-      if let r = reply, !r.ok, let why = r.why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+      if let why = SetupShows.problem(setUp: installed, ok: reply?.ok ?? true, why: reply?.why) { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
     }
     .padding(20)
     .frame(width: 480)
     .disabled(busy)
     .task(id: feed.snapshot != nil) { if feed.snapshot != nil, !installed { await pass() } }
+    // A pass the background process didn't answer (it was restarting, say) gives way to its next answer.
+    .onChange(of: feed.at) {
+      guard feed.snapshot != nil else { return }
+      switch SetupShows.next(setUp: installed, unreachable: reply?.unreachable == true, busy: busy) {
+      case .keep: break
+      case .clear: reply = nil
+      case .again: Task { await pass() }
+      }
+    }
   }
 
   private func pass(_ answers: [String: Any] = [:]) async {

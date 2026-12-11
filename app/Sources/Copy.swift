@@ -276,7 +276,7 @@ enum Copy {
   // app.agent.cant-read (bug)
   static let appAgentCantRead = "the app couldn't read taskbox's answer. This is \(Copy.bug)."
   // app.agent.not-answering (fix)
-  static func appAgentNotAnswering(why: String, path: String) -> String { "taskbox isn't answering on this Mac (\(why)). Its log is \(path)." }
+  static func appAgentNotAnswering(why: String, path: String) -> String { "taskbox's background process on this Mac didn't answer (\(why)). It restarts by itself: try again in a moment. If this lasts, its log is \(path)." }
   // app.feed.not-running (label)
   static let appFeedNotRunning = "it isn't running"
   // app.feed.stopped-answering (label)
