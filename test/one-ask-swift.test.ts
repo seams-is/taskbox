@@ -25,16 +25,17 @@ const main = `import Foundation
 @MainActor func scenario(_ name: String, _ asks: [(action: String, id: String)]) async {
   let one = OneAsk<String>()
   let sheets = Sheets()
-  var answers: [String] = []
-  await withTaskGroup(of: String.self) { g in
-    for (i, a) in asks.enumerated() {
-      g.addTask { @MainActor in
-        try? await Task.sleep(nanoseconds: UInt64(i) * 10_000_000)
-        return await one.run(a.action, id: a.id) { await sheets.ask("\\(a.action)/\\(a.id)#\\(i)") }
-      }
-    }
-    for await a in g { answers.append(a) }
+  var tasks: [Task<String, Never>] = []
+  for i in asks.indices {
+    let action = asks[i].action
+    let id = asks[i].id
+    tasks.append(Task { @MainActor in
+      try? await Task.sleep(nanoseconds: UInt64(i) * 10_000_000)
+      return await one.run(action, id: id) { await sheets.ask("\\(action)/\\(id)#\\(i)") }
+    })
   }
+  var answers: [String] = []
+  for t in tasks { answers.append(await t.value) }
   print(name, "shown=\\(sheets.shown)", "atOnce=\\(sheets.most)", answers.sorted().joined(separator: ","))
 }
 

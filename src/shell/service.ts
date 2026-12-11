@@ -49,7 +49,7 @@ const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.d
 
 // The requests only Taskbox.app sends: a person's yes (a proof, which only the app makes, after Touch ID or the
 // password), its answer to an ask from the command line, and how its update check went. The socket takes them only
-// from Taskbox.app or its CLI, by code signature (socket.ts Gate); every other request, from any process of this user.
+// from Taskbox.app, by code signature (socket.ts Gate); every other request, from any process of this user.
 export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said";
 
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {

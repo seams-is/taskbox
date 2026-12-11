@@ -1,5 +1,5 @@
 // Who may send what only Taskbox.app sends. Any process of this user reaches the agent's socket, but a person's
-// yes (a proof), the answer to an ask and how the update check went are taken only from Taskbox.app or its CLI, by
+// yes (a proof), the answer to an ask and how the update check went are taken only from Taskbox.app, by
 // the code signature of the process that connected (its audit token). The check itself is a fake here: the real
 // one (security.ts codeOf) calls macOS's Security framework, which tests never touch.
 import { describe, expect, test } from "bun:test";
@@ -97,13 +97,14 @@ describe("Taskbox.app, by code signature", () => {
   const token = new Uint8Array(32);
   const at = (path: string) => (t: Uint8Array, req: string) => (expect([t, req]).toEqual([token, TEAM_REQUIREMENT]), { path });
 
-  test("the app this runs inside, its main program or its CLI, signed by taskbox's team", () => {
+  test("the app this runs inside, its main program, signed by taskbox's team", () => {
     expect(TEAM_REQUIREMENT).toContain(`certificate leaf[subject.OU] = "${TEAM}"`);
     expect(TEAM_REQUIREMENT).toStartWith("anchor apple generic");
-    for (const p of [APP, `${APP}/Contents/MacOS/Taskbox`, `${APP}/Contents/Helpers/taskbox`]) expect([p, callerCheck(APP, "release", at(p))(token)]).toEqual([p, undefined]);
+    for (const p of [APP, `${APP}/Contents/MacOS/Taskbox`]) expect([p, callerCheck(APP, "release", at(p))(token)]).toEqual([p, undefined]);
   });
 
-  test("taskbox's own code elsewhere, unsigned code, an unknown caller, or no app: refused, saying why", () => {
+  test("taskbox's own code elsewhere or its CLI (BUN_BE_BUN runs any code as it), unsigned code, an unknown caller, or no app: refused, saying why", () => {
+    expect(callerCheck(APP, "release", at(`${APP}/Contents/Helpers/taskbox`))(token)).toBe(say("security.elsewhere", { path: `${APP}/Contents/Helpers/taskbox`, app: APP }));
     expect(callerCheck(APP, "release", at("/Users/x/Downloads/Taskbox.app"))(token)).toBe(say("security.elsewhere", { path: "/Users/x/Downloads/Taskbox.app", app: APP }));
     expect(callerCheck(APP, "release", () => ({ why: "not signed" }))(token)).toBe("not signed");
     expect(callerCheck(APP, "release", at(APP))(undefined)).toBe(say("security.no-token"));

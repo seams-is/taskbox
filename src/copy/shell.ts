@@ -33,7 +33,7 @@ export const SHELL = {
   "security.no-token": { kind: "label", text: "macOS didn't say which process connected" },
   "security.no-code": { kind: "label", text: "macOS couldn't read that process's code signature (OSStatus {status})" },
   "security.not-signed": { kind: "label", text: "it isn't signed by taskbox's developer (OSStatus {status})" },
-  "security.elsewhere": { kind: "label", text: "{path} is signed by taskbox's developer but isn't the Taskbox.app taskbox runs from, {app}" },
+  "security.elsewhere": { kind: "label", text: "{path} is signed by taskbox's developer but isn't the program of {app}, the Taskbox.app taskbox runs from" },
   "security.keychain": { kind: "label", text: "the login keychain refused (OSStatus {status})" },
   // Registering the background process with macOS (launchagent.ts).
   "launch.no-app": { kind: "fix", text: "Taskbox.app isn't in {app}: install taskbox from its pkg" },

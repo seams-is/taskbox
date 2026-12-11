@@ -1,7 +1,7 @@
 // The local socket under the user's home: the CLI (and later the app) talks to the background process here.
 // Only the same user gets in: the socket sits in a 0700 folder, and each connection's peer credentials
 // (getpeereid) must show this process's own uid, or it is closed unanswered. A request only Taskbox.app sends
-// (Gate) is taken only from Taskbox.app or its CLI, by the code signature of the process that connected (its audit
+// (Gate) is taken only from Taskbox.app, by the code signature of the process that connected (its audit
 // token, read as it connects: security.ts). One JSON line in, JSON lines out; an upload's bytes follow its line (take).
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -86,7 +86,7 @@ export function peerToken(fd: number | undefined): Uint8Array | undefined {
 }
 
 // The requests only Taskbox.app sends (needs), and who may send them: check says why the process that connected,
-// by its audit token, isn't Taskbox.app or its CLI, or undefined when it is (security.ts callerCheck).
+// by its audit token, isn't Taskbox.app, or undefined when it is (security.ts callerCheck).
 export interface Gate {
   needs(req: Record<string, unknown>): boolean;
   check(token: Uint8Array | undefined): string | undefined;
