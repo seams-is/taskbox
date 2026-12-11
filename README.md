@@ -92,7 +92,7 @@ That gives a public URL for a server in its own Linux VM, closed after `--for`. 
 
 ## Build
 
-`release/build.sh OUT` builds the installer pkg, with Taskbox.app only inside it; `app/build.sh` builds Taskbox Dev in `app/build.noindex` to work on: its own app (`is.seams.taskbox.dev`, its own agent and folders), never the installed one. [docs/release.md](docs/release.md) says how a release is built, then signed and published from the owner's Mac. [docs/engine.md](docs/engine.md) describes the state machine both run. `bun test` runs the tests; those that put a window on screen run only on CI or with `TASKBOX_UI_TESTS=1`.
+[docs/develop.md](docs/develop.md) gives the command for each workflow: set up and check, try a build, pins, release, roll back and clean up. [docs/release.md](docs/release.md) says how a release is built, signed and published; [docs/secrets.md](docs/secrets.md) lists every key and secret. [docs/engine.md](docs/engine.md) describes the state machine both run. Tests that put a window on screen run only on CI or with `TASKBOX_UI_TESTS=1`.
 
 ## Licences
 

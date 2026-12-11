@@ -91,7 +91,8 @@ jobs:
           set -euo pipefail
           zip="$RUNNER_TEMP/out/Taskbox-v${VERSION}.zip"
           published=()
-          if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" https://seams-is.github.io/taskbox/appcast.xml; then published=("$RUNNER_TEMP/published.xml"); fi
+          feed=$(plutil -extract SUFeedURL raw -o - app/Info.plist)
+          if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" "$feed"; then published=("$RUNNER_TEMP/published.xml"); fi
           bun release/appcast.ts "$VERSION" "$zip" ${published[@]+"${published[@]}"} > "$RUNNER_TEMP/out/appcast.xml"
       - name: The bridge, for Macs on rc.5 (only while signers/allowed_signers is in the tree)
         if: steps.check.outputs.bridge == 'true'

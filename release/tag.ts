@@ -1,0 +1,105 @@
+// Starting a release: bun release/tag.ts VERSION [--dry-run], run by the owner in Terminal once the release PR
+// (SHELL_VERSION in src/shell/service.ts set to VERSION) is merged. It checks main's head is that version, that every
+// check on that commit passed and that the tag is new; once the owner types the version it tags main's head vVERSION
+// on GitHub, which starts release.yml, then follows that run live. What comes next: bun release/publish.ts VERSION.
+import { bundleVersion, REPO } from "./appcast.ts";
+import { type Run, spawn, Stop } from "./publish.ts";
+
+export interface Deps {
+  gh(args: string[]): Promise<Run>; // stdout and stderr captured
+  watch(args: string[]): Promise<number>; // gh with its output live on this Terminal
+  out(line: string): void;
+  ask(q: string): Promise<string | undefined>;
+  sleep(ms: number): Promise<void>;
+}
+
+const lastLine = (r: Run) => (r.stderr.trim() || r.stdout.trim()).split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
+export async function ghOut(d: Pick<Deps, "gh">, args: string[], what: string): Promise<string> {
+  const r = await d.gh(args);
+  if (r.code !== 0) throw new Stop(`${what} (${lastLine(r)}). Check gh is logged in with access to ${REPO} (gh auth status), then run this again.`);
+  return r.stdout.trim();
+}
+
+export const versionAt = (serviceTs: string) => /^export const SHELL_VERSION = "(.*)";$/m.exec(serviceTs)?.[1];
+
+// main's head, checked: its version, its checks, a tag not used yet. Changes nothing.
+export async function ready(d: Deps, version: string): Promise<string> {
+  try {
+    bundleVersion(version);
+  } catch {
+    throw new Stop(`${version} isn't a release version: give X.Y.Z or X.Y.Z-rc.N`);
+  }
+  const tag = `v${version}`;
+  d.out(`reading main on ${REPO}`);
+  const sha = await ghOut(d, ["api", `repos/${REPO}/git/ref/heads/main`, "--jq", ".object.sha"], "main couldn't be read");
+  const file = await ghOut(d, ["api", `repos/${REPO}/contents/src/shell/service.ts?ref=${sha}`, "--jq", ".content"], "src/shell/service.ts couldn't be read");
+  const at = versionAt(Buffer.from(file, "base64").toString("utf8"));
+  if (at !== version) throw new Stop(`main's head (${sha.slice(0, 7)}) is ${at ?? "no version"}, not ${version}. Merge the PR that sets SHELL_VERSION in src/shell/service.ts to ${version}, then run this again.`);
+  d.out(`  main is ${sha.slice(0, 7)}, version ${version}`);
+  const has = await d.gh(["api", `repos/${REPO}/git/ref/tags/${tag}`, "--jq", ".object.sha"]);
+  if (has.code === 0) throw new Stop(`${tag} exists already (${has.stdout.trim().slice(0, 7)}). A version is tagged once: set the next one in a PR. To pull a bad ${tag}, run bun release/rollback.ts ${version}.`);
+  d.out(`checking every check on ${sha.slice(0, 7)} passed`);
+  const lines = await ghOut(d, ["api", "--paginate", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`, "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'], "the commit's checks couldn't be read");
+  const runs = lines.split("\n").filter(Boolean).map((l) => {
+    const [name, status, conclusion] = l.split("\t");
+    return { name: name!, status: status!, conclusion: conclusion ?? "" };
+  });
+  if (!runs.length) throw new Stop(`${sha.slice(0, 7)} has no checks yet. Wait for CI on main, then run this again.`);
+  const waiting = runs.filter((r) => r.status !== "completed").map((r) => r.name);
+  if (waiting.length) throw new Stop(`checks still running on ${sha.slice(0, 7)}: ${waiting.join(", ")}. Run this again once they finish.`);
+  const failed = runs.filter((r) => !["success", "skipped", "neutral"].includes(r.conclusion)).map((r) => `${r.name} (${r.conclusion})`);
+  if (failed.length) throw new Stop(`checks didn't pass on ${sha.slice(0, 7)}: ${failed.join(", ")}. Fix main first.`);
+  d.out(`  ${runs.length} checks passed`);
+  return sha;
+}
+
+export async function tag(d: Deps, version: string, dryRun: boolean): Promise<number> {
+  try {
+    const sha = await ready(d, version);
+    const tag = `v${version}`;
+    if (dryRun) {
+      d.out(`dry run: would tag ${sha.slice(0, 7)} ${tag}, which starts release.yml; nothing was changed`);
+      return 0;
+    }
+    if ((await d.ask(`Type ${version} to tag ${sha.slice(0, 7)} ${tag} and start the release run, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was tagged");
+    d.out(`tagging ${sha.slice(0, 7)} ${tag}`);
+    await ghOut(d, ["api", "-X", "POST", `repos/${REPO}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${sha}`], `${tag} couldn't be made`);
+    d.out("waiting for the release run to start");
+    let id = "";
+    for (let i = 0; i < 30 && !id; i++) {
+      id = (await ghOut(d, ["run", "list", "--repo", REPO, "--workflow", "release.yml", "--branch", tag, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId // empty"], "the release run couldn't be listed")).trim();
+      if (!id) await d.sleep(2_000);
+    }
+    if (!id) throw new Stop(`${tag} is tagged, but no release run started within a minute. Look at https://github.com/${REPO}/actions/workflows/release.yml; once it has run, bun release/publish.ts ${version}.`);
+    d.out(`following the release run ${id} (Ctrl-C stops following, not the run)`);
+    const code = await d.watch(["run", "watch", id, "--repo", REPO, "--exit-status", "--interval", "10"]);
+    if (code !== 0) throw new Stop(`the release run ${id} failed: gh run view ${id} --repo ${REPO} --log-failed says why. Delete its draft, if any, with bun release/rollback.ts ${version}, fix main, and release the next version.`);
+    d.out(`the draft ${tag} is ready. Next, in Terminal: bun release/publish.ts ${version}`);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e;
+    d.out(`failed   ${e.message}`);
+    return 1;
+  }
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const version = args.find((a) => !a.startsWith("--"));
+  if (!version || args.length > (dryRun ? 2 : 1)) {
+    console.log("usage: bun release/tag.ts VERSION [--dry-run]   (tag main's head vVERSION, which starts the release run, and follow it)");
+    process.exit(2);
+  }
+  process.exitCode = await tag(
+    {
+      gh: (a) => spawn(["gh", ...a]),
+      watch: (a) => Bun.spawn(["gh", ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited,
+      out: (l) => console.log(l),
+      ask: async (q) => (process.stdin.isTTY ? (prompt(q) ?? "") : undefined),
+      sleep: (ms) => Bun.sleep(ms),
+    },
+    version,
+    dryRun,
+  );
+}

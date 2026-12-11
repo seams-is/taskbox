@@ -6,7 +6,7 @@ import { createCipheriv, createHmac, randomBytes } from "node:crypto";
 
 // rclone's own "obscure": AES-256-CTR under a key fixed in rclone's source (fs/config/obscure). Not secrecy:
 // it is how rclone reads a password from its environment.
-const OBSCURE_KEY = Buffer.from("9c935b48730a554d6bfd7c63c886a92bd390198eb8128afbf4de162b8b95f638", "hex");
+const OBSCURE_KEY = Buffer.from("nJNbSHMKVU1r/XxjyIapK9OQGY64Eor79N4WK4uV9jg=", "base64"); // not a pin: rclone's fixed key, in base64
 export function obscure(plain: string, iv: Buffer = randomBytes(16)): string {
   const c = createCipheriv("aes-256-ctr", OBSCURE_KEY, iv);
   return Buffer.concat([iv, c.update(plain, "utf8"), c.final()]).toString("base64url");

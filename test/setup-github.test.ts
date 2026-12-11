@@ -19,6 +19,11 @@ echo "gh $*" >> "$FAKE/calls.log"
 case "$1" in
   auth) [ -z "\${NO_LOGIN:-}" ] || { echo "gh: you are not logged in (fake)" >&2; exit 1; } ;;
   secret)
+    if [ "$2" = list ]; then
+      if [[ "$*" == *--env* ]]; then for n in DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER DEVELOPER_ID_PROFILE; do [ "\${MISSING_SECRET:-}" = "$n" ] || echo "$n 2026-12-01"; done
+      else echo NAME_SEARCH; fi
+      exit 0
+    fi
     [ "$2" = set ] || exit 9
     name=$3
     cat > "$FAKE/secrets/$name"
@@ -38,17 +43,20 @@ case "$1" in
     case "$method $path" in
       "GET repos/seams-is/taskbox/pages")
         [ -z "\${PAGES_ERROR:-}" ] || { echo "gh: HTTP 500 (fake)" >&2; exit 1; }
-        [ -z "\${NO_PAGES:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
-      "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || echo 41 ;;
+        [ -z "\${NO_PAGES:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        [[ "$all" != *build_type* ]] || echo workflow ;;
+      "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || { if [[ "$all" == *"(.type)"* ]]; then echo "tag v*"; else echo 41; fi; } ;;
+      "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
       "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
       "GET repos/seams-is/taskbox/rulesets/7")
-        if [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
+        if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,test,typecheck"
+        elif [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
     esac
     ;;
 esac
 `;
 
-function run(o: { env?: Record<string, string>; answers?: (f: { p12: string; p8: string; prof: string }) => string[]; files?: Record<string, string | null> } = {}) {
+function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: { p12: string; p8: string; prof: string }) => string[]; files?: Record<string, string | null> } = {}) {
   const root = tmp("taskbox-setup-gh-");
   const fake = join(root, "fake");
   const bin = join(root, "bin");
@@ -59,7 +67,7 @@ function run(o: { env?: Record<string, string>; answers?: (f: { p12: string; p8:
   const contents: Record<string, string | null> = { p12: P12_BYTES, p8: P8_TEXT, prof: PROFILE_BYTES, ...o.files };
   for (const k of ["p12", "p8", "prof"] as const) if (contents[k] !== null) writeFileSync(f[k], contents[k]!);
   const answers = o.answers ? o.answers(f) : [f.p12, SECRET_PASSWORD, f.p8, "KEYID12345", "issuer-uuid-1234", f.prof];
-  const r = spawnSync("/bin/bash", [SCRIPT], {
+  const r = spawnSync("/bin/bash", [SCRIPT, ...(o.args ?? [])], {
     input: answers.join("\n") + "\n",
     encoding: "utf8",
     env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE: fake, ...o.env },
@@ -172,5 +180,31 @@ describe("release/setup-github.sh", () => {
     expect(text).not.toMatch(/2>\s*\/dev\/null/);
     expect(text).not.toMatch(/\|\|\s*true/);
     expect(text).not.toMatch(/\bset -x\b/);
+  });
+  test("--check reads every name, date and setting, prints no secret and changes nothing", () => {
+    const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" }, answers: () => [] });
+    expect(all.out).toContain("GitHub: everything the release run needs is there.");
+    expect(all.r.status).toBe(0);
+    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "the github-pages environment takes v* tags only", "GitHub Pages, published by pages.yml", "workflow tokens read-only", "main: PRs only, app compiled test typecheck passing"]) expect(all.out).toContain(n);
+    expect(all.secrets).toEqual({});
+    expect(all.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
+    expect(all.calls).not.toContain("secret set");
+  });
+
+  test("--check says each thing missing or different, and what sets it", () => {
+    const some = run({ args: ["--check"], env: { MISSING_SECRET: "NOTARY_KEY", TOKEN_PERMS: "write true" }, answers: () => [] });
+    expect(some.r.status).toBe(1);
+    expect(some.out).toContain("MISSING  NOTARY_KEY in the release environment: bash release/setup-github.sh stores it");
+    expect(some.out).toContain("MISSING  read-only workflow tokens");
+    expect(some.out).toContain("MISSING  the release environment's v* tag rule");
+    expect(some.out).toContain("MISSING  main's ruleset (none;");
+    expect(some.out).toContain("Nothing was changed.");
+    expect(some.out).not.toContain("STOPPED");
+    expect(some.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
+  });
+
+  test("the secrets it stores are the ones --check looks for: one list", () => {
+    const listed = /^SECRETS="([^"]+)"$/m.exec(readFileSync(SCRIPT, "utf8"))![1]!.split(" ").sort();
+    expect(Object.keys(run().secrets).sort()).toEqual(listed);
   });
 });

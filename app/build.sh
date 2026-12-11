@@ -16,7 +16,7 @@ out="${BUILD:-$here/build.noindex}"
 app="$out/Taskbox.app"
 bun=${BUN:-bun}
 version=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' "$repo/src/shell/service.ts")
-pin=$(sed -n 's|.*bun-v\([0-9.]*\)/bun-darwin-aarch64.zip.*|\1|p' "$repo/versions.json")
+pin=$(/usr/bin/plutil -extract bun.version raw -o - "$repo/versions.json")
 [ "$("$bun" --version)" = "$pin" ] || echo "note: bun $("$bun" --version) builds this engine; releases use the pinned bun $pin" >&2
 # Sparkle compares CFBundleVersion and reads nothing after a "-", so it is numeric: X.Y.Z.N for X.Y.Z-rc.N, and
 # X.Y.Z.10000 for the release X.Y.Z, after every one of its candidates.
@@ -24,18 +24,7 @@ bundle_version=$(printf '%s\n' "$version" | sed -E -e 's/^([0-9]+\.[0-9]+\.[0-9]
 [[ "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "SHELL_VERSION $version isn't X.Y.Z or X.Y.Z-rc.N" >&2; exit 2; }
 
 # Sparkle at its pin in versions.json, checked by hash, kept in a cache between builds.
-sparkle_url=$(/usr/bin/plutil -extract sparkle.url raw -o - "$repo/versions.json")
-sparkle_sha=$(/usr/bin/plutil -extract sparkle.sha256 raw -o - "$repo/versions.json")
-sparkle="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build/sparkle-$sparkle_sha"
-if [ ! -d "$sparkle/Sparkle.framework" ]; then
-  echo "downloading Sparkle from $sparkle_url ..." >&2
-  mkdir -p "$sparkle.part"
-  /usr/bin/curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$sparkle.part/sparkle.tar.xz" "$sparkle_url"
-  [ "$(/usr/bin/shasum -a 256 "$sparkle.part/sparkle.tar.xz" | cut -c1-64)" = "$sparkle_sha" ] || { rm -rf "$sparkle.part"; echo "failed: the Sparkle download doesn't match its pin in versions.json" >&2; exit 1; }
-  /usr/bin/tar -xf "$sparkle.part/sparkle.tar.xz" -C "$sparkle.part" Sparkle.framework bin/sign_update LICENSE
-  rm -f "$sparkle.part/sparkle.tar.xz"
-  rm -rf "$sparkle" && mv "$sparkle.part" "$sparkle"
-fi
+sparkle=$("$repo/scripts/fetch.sh" sparkle) # Sparkle.framework and bin/, checked by SHA-256
 
 if [ -n "${IDENTITY:-}" ]; then kind=${KIND:-release}; else kind=${KIND:-dev}; fi
 case "$kind" in
