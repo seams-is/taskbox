@@ -10,15 +10,17 @@ import { repin } from "../scripts/pin-images.ts";
 const ROOT = join(import.meta.dir, "..");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 const tracked = Bun.spawnSync(["/usr/bin/git", "ls-files", "-co", "--exclude-standard"], { cwd: ROOT }).stdout.toString().split("\n").filter((f) => f && existsSync(join(ROOT, f)));
-const versions = JSON.parse(read("versions.json")) as Record<string, { version?: string; url?: string; sha256?: string }> & { images: Record<string, { tag: string; image: string }> };
+type Pin = { version?: string; url?: string; sha256?: string };
+const versions = JSON.parse(read("versions.json")) as { images: Record<string, { tag: string; image: string }> } & Record<string, unknown>;
+const pins = Object.entries(versions).filter(([k]) => k !== "images") as [string, Pin][];
+const pin = (name: string) => versions[name] as Pin | undefined;
 // Files that may name pins: tests and their fixtures quote them, versions.json is where they live, the lockfile is bun's.
 // .github/workflows/ joins once the owner applies the workflow patch (docs/develop.md, Workflow files).
 const code = tracked.filter((f) => !/^(test\/|\.github\/workflows\/|versions\.json$|bun\.lock$|THIRD_PARTY_NOTICES\.md$)/.test(f) && /\.(ts|sh|swift|yml|yaml|json|plist|md)$/.test(f));
 
 describe("pins", () => {
   test("every download in versions.json is https and pinned by its sha256", () => {
-    for (const [name, p] of Object.entries(versions)) {
-      if (name === "images") continue;
+    for (const [name, p] of pins) {
       expect({ name, url: /^https:\/\//.test(p.url ?? ""), sha: /^[0-9a-f]{64}$/.test(p.sha256 ?? "") }).toEqual({ name, url: true, sha: true });
     }
     for (const [name, i] of Object.entries(versions.images)) expect({ name, ok: /@sha256:[0-9a-f]{64}$/.test(i.image) && i.image.startsWith(i.tag.replace(/:[^:/]+$/, "@")) }).toEqual({ name, ok: true });
@@ -35,7 +37,7 @@ describe("pins", () => {
 
   test("bun's version is one: the types package follows the pin", () => {
     const pkg = JSON.parse(read("package.json")) as { devDependencies: Record<string, string> };
-    expect({ types: pkg.devDependencies["@types/bun"], linux: versions.bunLinux?.version }).toEqual({ types: versions.bun!.version, linux: versions.bun!.version });
+    expect({ types: pkg.devDependencies["@types/bun"], linux: pin("bunLinux")?.version }).toEqual({ types: pin("bun")!.version, linux: pin("bun")!.version });
   });
 
   test("pin-images pins each image to its tag's digest, and says what moved", async () => {
