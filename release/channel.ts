@@ -1,6 +1,7 @@
 // The release channel: seams-is/releases serves taskbox's signed feed at app/Info.plist's SUFeedURL
 // (https://releases.seams.is/taskbox/appcast.xml). It takes a feed only by a PR its own feed.ts opens with auto-merge
-// on; its CI merges it only if the feed is signed by the key its keys.json pins for taskbox, then deploys it.
+// on; its CI merges it only if the feed is signed by the key its namespaces.json pins for taskbox
+// (scheme sparkle), then deploys it.
 import { join } from "node:path";
 import type { Run } from "./publish.ts";
 
@@ -15,18 +16,20 @@ export interface ChannelDeps {
 
 const why = (r: Run) => (r.stderr.trim() || r.stdout.trim()).split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
 
-// Why the channel wouldn't take a feed signed by key, or undefined: its keys.json must pin that key for taskbox.
+// Why the channel wouldn't take a feed signed by key, or undefined: its namespaces.json must give taskbox the
+// sparkle scheme and that key.
 // Read before anything is signed or changed, so a release is never left served on one feed only.
 export async function channelKeyProblem(d: Pick<ChannelDeps, "gh">, key: string): Promise<string | undefined> {
-  const r = await d.gh(["api", `repos/${CHANNEL}/contents/keys.json`, "--jq", ".content"]);
-  if (r.code !== 0) return `${CHANNEL}'s keys.json couldn't be read (${why(r)}): gh must be logged in with write access to ${CHANNEL}`;
-  let pinned: unknown;
+  const r = await d.gh(["api", `repos/${CHANNEL}/contents/namespaces.json`, "--jq", ".content"]);
+  if (r.code !== 0) return `${CHANNEL}'s namespaces.json couldn't be read (${why(r)}): gh must be logged in with write access to ${CHANNEL}`;
+  let ns: { scheme?: unknown; key?: unknown } | undefined;
   try {
-    pinned = (JSON.parse(Buffer.from(r.stdout.trim(), "base64").toString("utf8")) as Record<string, unknown>)[NAMESPACE];
+    ns = (JSON.parse(Buffer.from(r.stdout.trim(), "base64").toString("utf8")) as Record<string, { scheme?: unknown; key?: unknown }>)[NAMESPACE];
   } catch {
-    return `${CHANNEL}'s keys.json isn't JSON`;
+    return `${CHANNEL}'s namespaces.json isn't JSON`;
   }
-  if (pinned !== key) return `${CHANNEL}'s keys.json pins ${pinned ? "another key" : "no key"} for ${NAMESPACE}, not app/Info.plist's SUPublicEDKey. Pin it there by PR first`;
+  if (ns?.scheme !== "sparkle") return `${CHANNEL}'s namespaces.json gives ${NAMESPACE} ${ns ? `the scheme ${String(ns.scheme)}` : "no entry"}, not sparkle. Fix it there by PR first`;
+  if (ns.key !== key) return `${CHANNEL}'s namespaces.json pins ${ns.key ? "another key" : "no key"} for ${NAMESPACE}, not app/Info.plist's SUPublicEDKey. Pin it there by PR first`;
   return undefined;
 }
 

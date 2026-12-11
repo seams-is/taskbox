@@ -1,5 +1,5 @@
 // A fake world for release/publish.ts (and the rc.6 bridge, which runs it): a fake GitHub holding the release run's
-// draft and the release channel's keys.json, the channel's feed.ts faked, fake Apple tools, and a fake sign_update that signs with a test key made here (as sign_update does, the
+// draft and the release channel's namespaces.json, the channel's feed.ts faked, fake Apple tools, and a fake sign_update that signs with a test key made here (as sign_update does, the
 // feed's signature appended as Sparkle's own block). No Keychain, no real key and no real tool is touched.
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -26,7 +26,7 @@ export interface World {
   typed?: string;
   feed?: string; // the draft's appcast.xml, when not the one the release run writes
   extraAssets?: string[];
-  channelKey?: "none" | "other"; // what seams-is/releases' keys.json pins for taskbox, when not the pinned key
+  channelKey?: "none" | "other" | "scheme"; // seams-is/releases' namespaces.json for taskbox: no key, another key, or another scheme
   channelDown?: boolean; // the channel can't be cloned
 }
 
@@ -77,8 +77,8 @@ export function publishWorld(o: World = {}) {
     if (a[0] === "api" && a.includes("--paginate")) return ok(`${compare}\n`);
     if (a[0] === "api" && a[1]!.includes("/compare/")) return ok(`${"b".repeat(40)}\n`);
     if (a[0] === "pr" && a[1] === "list") return ok(JSON.stringify(prs));
-    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/keys.json") {
-      const keys = { taskbox: o.channelKey === "none" ? "" : o.channelKey === "other" ? testKey().pub : pinned.pub };
+    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/namespaces.json") {
+      const keys = { taskbox: { scheme: o.channelKey === "scheme" ? "signed" : "sparkle", key: o.channelKey === "none" ? "" : o.channelKey === "other" ? testKey().pub : pinned.pub } };
       return ok(`${Buffer.from(JSON.stringify(keys)).toString("base64")}\n`);
     }
     if (a[0] === "repo" && a[1] === "clone" && a[2] === "seams-is/releases") return o.channelDown ? no("Could not resolve to a Repository") : (mkdirSync(a[3]!, { recursive: true }), ok());
@@ -124,7 +124,7 @@ export function publishWorld(o: World = {}) {
     calls.push(["bun", ...a]);
     if (!a[0]!.endsWith("/releases/feed.ts") || a[1] !== "publish" || a[2] !== "taskbox") return no(`the fake bun doesn't know ${a.join(" ")}`);
     const bytes = readFileSync(a[3]!);
-    if (!feedSignedBy(bytes, pinned.pub)) return no(`${a[3]} isn't signed by taskbox's key in keys.json`);
+    if (!feedSignedBy(bytes, pinned.pub)) return no(`${a[3]} isn't signed by taskbox's key in namespaces.json`);
     channel.push(bytes.toString("utf8"));
     return ok("https://github.com/seams-is/releases/pull/7\n");
   };
